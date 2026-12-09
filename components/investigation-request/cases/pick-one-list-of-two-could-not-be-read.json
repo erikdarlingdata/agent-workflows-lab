@@ -1,0 +1,14 @@
+{
+  "description": "Two families, and the list of the second could not be read. The request in it may be the oldest, so nothing is picked from the first: status unavailable, outcome could_not_list.",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {"status": "ok", "requests_returned": 1, "truncated": false, "requests": [
+        {"request_id": "b8000000-0000-0000-0000-000000000001", "server_name": "test-server-1", "family": "blocking", "state": "open", "opened_at": "2026-01-15T10:30:00Z"}
+      ]},
+      {"status": "unavailable", "message": "The investigation store is not ready."}
+    ],
+    "families": ["blocking", "jobs"]
+  },
+  "expect": {"status": "unavailable", "request_id": null, "outcome": "could_not_list", "lite_status": "unavailable"}
+}

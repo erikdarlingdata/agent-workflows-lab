@@ -1,0 +1,46 @@
+{
+  "description": "An older request that a run holds (state claimed) or that has a report is not picked, even when the list was asked for open requests only.",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 3,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "a5000000-0000-0000-0000-000000000001",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:30:00Z"
+          },
+          {
+            "request_id": "a5000000-0000-0000-0000-000000000002",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "claimed",
+            "opened_at": "2026-01-15T10:00:00Z"
+          },
+          {
+            "request_id": "a5000000-0000-0000-0000-000000000003",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "reported",
+            "opened_at": "2026-01-15T10:05:00Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "request_id": "a5000000-0000-0000-0000-000000000001",
+    "reasons_contain": [
+      "2 request(s) skipped because their state is not open"
+    ]
+  }
+}

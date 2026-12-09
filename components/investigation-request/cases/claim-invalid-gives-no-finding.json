@@ -1,0 +1,6 @@
+{
+  "description": "Lite refused the claim (status invalid, an agent_id it does not accept) is a refused claim: a clean stop, status empty, no finding.",
+  "step": "to-finding",
+  "input": {"claim": {"status": "invalid", "message": "agent_id: 1-64 letters, digits, '.', '_', ':' or '-'.", "hints": {"parameter": "agent_id"}}},
+  "expect": {"status": "empty", "outcome": "claim_refused", "no_finding": true, "reasons_contain": ["invalid"]}
+}

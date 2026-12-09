@@ -1,0 +1,18 @@
+{
+  "description": "A brief composed ten minutes after midnight gives a window that starts the evening before, and the end is copied as Lite wrote it, and the start is written in UTC.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c6000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-16T01:10:05+01:00",
+        "request": {"id": "c6000000-0000-0000-0000-000000000001", "server": "test-server-1", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 1},
+        "alerts": [],
+        "findings": []
+      }
+    }
+  },
+  "expect": {"status": "ok", "finding": {"window_start": "2026-01-15T23:10:05Z", "window_end": "2026-01-16T01:10:05+01:00"}}
+}

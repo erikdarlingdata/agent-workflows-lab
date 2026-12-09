@@ -1,0 +1,6 @@
+{
+  "description": "An empty list of list answers is no read at all, and it is a precondition, never an empty queue.",
+  "step": "pick",
+  "input": {"lists": [], "families": ["blocking"]},
+  "expect": {"status": "precondition", "request_id": null, "outcome": "bad_input", "reasons_contain": ["lists must be a list"]}
+}

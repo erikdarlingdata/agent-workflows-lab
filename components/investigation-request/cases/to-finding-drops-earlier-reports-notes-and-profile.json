@@ -1,0 +1,41 @@
+{
+  "description": "The brief carries earlier reports, notes, an environment profile and other sections. Each number below appears only in a section that the cut drops (7777 in an earlier report, 8888 in a note, 9999 in the environment profile, 5555 in next_calls, 6666 in recent_changes), so none of them may reach the detail text or the page. An earlier report is agent text that nobody checked, and its numbers must not count as data.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c4000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {"id": "c4000000-0000-0000-0000-000000000001", "server": "test-server-1", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 1},
+        "alerts": [
+          {"alert_time": "2026-01-15T10:19:00Z", "metric": "Blocking Detected", "current_value": 1, "threshold_value": 1, "muted": false, "detail_text": "1 session blocked for 74 seconds", "context": []}
+        ],
+        "findings": [],
+        "hints": [],
+        "earlier_reports": [
+          {"reported_at": "2026-01-14T09:00:00Z", "verdict": "real", "root_cause": "A report of an earlier run said 7777 sessions were blocked.", "summary": "Earlier summary."}
+        ],
+        "notes": [
+          {"noted_at": "2026-01-13T09:00:00Z", "text": "A person wrote that the wait was 8888 seconds."}
+        ],
+        "environment_profile": [
+          {"scope": "server", "text": "A profile says the server has 9999 schedulers."}
+        ],
+        "next_calls": [
+          {"tool": "get_blocked_process_reports", "arguments": {"hours_back": "1"}, "why": "Read the 5555 reports."}
+        ],
+        "recent_changes": [
+          {"changed_at": "2026-01-15T09:00:00Z", "what": "Setting changed from 6666 to 4."}
+        ]
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "cut": false,
+    "page_keys": ["alerts", "findings", "hints", "request"],
+    "absent_text": ["7777", "8888", "9999", "5555", "6666", "earlier_reports", "environment_profile", "next_calls", "recent_changes"]
+  }
+}

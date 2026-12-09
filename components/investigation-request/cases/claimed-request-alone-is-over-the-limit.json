@@ -1,0 +1,19 @@
+{
+  "description": "A limit that the request of the brief alone does not fit in: the cut cannot get under it, so the step stops with a precondition and does not send an over-size brief.",
+  "step": "to-finding",
+  "input": {
+    "max_brief_bytes": 10,
+    "claim": {
+      "status": "claimed",
+      "request_id": "e8000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {"id": "e8000000-0000-0000-0000-000000000001", "server": "test-server-1", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 1},
+        "alerts": [],
+        "findings": []
+      }
+    }
+  },
+  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["over the 10 byte limit"]}
+}
