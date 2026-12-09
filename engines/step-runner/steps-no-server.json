@@ -27,7 +27,7 @@
     },
     {
       "name": "fix-test",
-      "command": ["python", "engines/langgraph/tests/stub_step.py", "fix-test"],
+      "command": ["python", "engines/langgraph/tests/stub_step.py", "fix-test", "none"],
       "timeout_seconds": 345
     },
     {
