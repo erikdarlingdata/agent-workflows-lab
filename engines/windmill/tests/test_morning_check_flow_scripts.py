@@ -6,6 +6,7 @@ The checks, the fake servers and the data are in flow_support.py. Windmill is no
 and the cases that run Node.js are skipped without node.
 """
 
+import http.client
 import json
 import os
 import re
@@ -528,6 +529,170 @@ def many_strings_problems(lite):
     return []
 
 
+# The cap of an answer of Lite that lite_call reads, and the most bytes of one read, written out (#34). They are the
+# values of LangGraph's LiteMCP.
+ANSWER_CAP, ANSWER_BLOCK = 8 * 1024 * 1024, 64 * 1024
+
+
+# The case of a connection that stays open: the socket timeout of the call, and the bound on its time. A read to the end
+# of the answer waits out the timeout. The capped read ends when it has one byte past the cap.
+ANSWER_HELD_TIMEOUT_SECONDS, ANSWER_HELD_BOUND_SECONDS = 6, 3
+
+
+ANSWER_CAP_TOOL = "get_deadlocks"
+
+
+ANSWER_OVER_CAP = {"error": {"message": f"Lite's answer to {ANSWER_CAP_TOOL} is over {ANSWER_CAP} bytes"}}
+
+
+# Each case: its name, the bytes of the answer past the cap, how the stand-in sends it, and whether it is an event stream.
+# An answer at the cap is data, and one byte over it is ANSWER_OVER_CAP.
+ANSWER_CAP_CASES = [
+    ("an answer at the cap", 0, "plain", False),
+    ("an answer one byte over the cap", 1, "plain", False),
+    ("a chunked answer at the cap", 0, "chunked", False),
+    ("a chunked answer one byte over the cap", 1, "chunked", False),
+    ("an event stream at the cap", 0, "close", True),
+    ("an event stream one byte over the cap", 1, "close", True),
+]
+
+
+ANSWER_READS_CASE = "the reads of an answer at the cap"
+
+
+ANSWER_HELD_CASE = "an answer one byte over the cap on a connection held open"
+
+
+ANSWER_SHORT_CASE = "an answer shorter than its Content-Length"
+
+
+class CapLite(BaseHTTPRequestHandler):
+    """Answers every POST with server.body, as server.mode says. In plain the body has its Content-Length, and in short the
+    Content-Length is 10 bytes more than the body. In chunked it goes in chunks of 64 KiB. In close and held it has no
+    Content-Length. Close ends the connection after the body, and held keeps it open until server.release is set."""
+
+    disable_nagle_algorithm = True
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body, mode = self.server.body, self.server.mode
+        self.send_response(200)
+        self.send_header("Content-Type", self.server.kind)
+        if mode == "chunked":
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for start in range(0, len(body), 65536):
+                chunk = body[start:start + 65536]
+                self.wfile.write(f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        if mode in ("plain", "short"):
+            self.send_header("Content-Length", str(len(body) + (10 if mode == "short" else 0)))
+        self.end_headers()
+        self.wfile.write(body)
+        if mode == "held":
+            self.server.release.wait(30)
+
+    def log_message(self, *args):
+        pass
+
+
+class QuietLoopbackServer(LoopbackServer):
+    def handle_error(self, request, client_address):
+        pass  # lite_call ends the connection one byte past the cap, so the last write of the stand-in can fail
+
+
+def capped_answer(size, stream=False):
+    """A good answer of get_deadlocks of exactly `size` bytes, as JSON or as one event of an event stream."""
+    def build(pad):
+        text = json.dumps({"deadlocks": [{"server_name": "test-a", "pad": "a" * pad}]})
+        doc = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": text}]}})
+        return (f"event: message\ndata: {doc}\n\n" if stream else doc).encode("utf-8")
+    body = build(size - len(build(0)))
+    assert len(body) == size, (len(body), size)
+    return body
+
+
+def read_as_data(got):
+    """True when lite_call gave the one row of capped_answer as data."""
+    try:
+        rows = got["content"][0]["text"]["deadlocks"]
+    except (KeyError, IndexError, TypeError):
+        return False
+    return isinstance(rows, list) and len(rows) == 1 and rows[0].get("server_name") == "test-a"
+
+
+def said(got):
+    return "the row of the answer, read as data" if read_as_data(got) else ascii(got)[:160]
+
+
+def answer_cap_problems(lite):
+    """What goes wrong when lite_call reads answers of Lite near the cap (#34). For each case of ANSWER_CAP_CASES, an answer
+    at the cap is read as data. One byte over the cap is ANSWER_OVER_CAP, with none of its text. Each read of the
+    first case asks for ANSWER_BLOCK bytes at most. One byte over the cap on a connection held open is ANSWER_OVER_CAP
+    within ANSWER_HELD_BOUND_SECONDS. A body shorter than its Content-Length is the IncompleteRead of a whole read."""
+    server = QuietLoopbackServer(("127.0.0.1", 0), CapLite)
+    server.release = threading.Event()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/mcp"
+
+    def ask(body, mode, stream=False, timeout=10):
+        server.body, server.mode = body, mode
+        server.kind = "text/event-stream" if stream else "application/json"
+        try:
+            return lite.main(ANSWER_CAP_TOOL, {}, url, "test-lite-token", timeout_seconds=timeout)
+        except Exception as failed:
+            return f"lite_call raised {type(failed).__name__}"
+
+    problems = []
+    original_read, sizes = http.client.HTTPResponse.read, []
+
+    def counted_read(response, amt=None):
+        sizes.append(amt)
+        return original_read(response, amt)
+    try:
+        for number, (name, past, mode, stream) in enumerate(ANSWER_CAP_CASES):
+            body = capped_answer(ANSWER_CAP + past, stream)
+            if number == 0:
+                with mock.patch.object(http.client.HTTPResponse, "read", counted_read):
+                    got = ask(body, mode, stream)
+                if not sizes or any(size is None or size > ANSWER_BLOCK for size in sizes):
+                    largest = max((size for size in sizes if size is not None), default=0)
+                    problems.append(f"{ANSWER_READS_CASE}: {len(sizes)} reads, the largest of {largest} bytes, and "
+                                    f"{sizes.count(None)} of no size")
+            else:
+                got = ask(body, mode, stream)
+            if not (read_as_data(got) if past == 0 else got == ANSWER_OVER_CAP):
+                problems.append(f"{name}: gave {said(got)}")
+        body = capped_answer(ANSWER_CAP + 1)
+        started = time.monotonic()
+        got = ask(body, "held", timeout=ANSWER_HELD_TIMEOUT_SECONDS)
+        took = time.monotonic() - started
+        server.release.set()
+        if got != ANSWER_OVER_CAP or took >= ANSWER_HELD_BOUND_SECONDS:
+            problems.append(f"{ANSWER_HELD_CASE}: gave {said(got)} in {took:.1f} s, and must give the error of the cap in "
+                            f"under {ANSWER_HELD_BOUND_SECONDS} s")
+        got = ask(capped_answer(1000), "short")
+        if got != {"error": {"message": "Lite did not answer: IncompleteRead"}}:
+            problems.append(f"{ANSWER_SHORT_CASE}: gave {said(got)}")
+    finally:
+        server.release.set()
+        server.shutdown()
+        server.server_close()
+    return problems
+
+
+# Each plant takes out one part of the cap, and names the case that must find it (#34).
+ANSWER_CAP_PLANTS = [
+    ("the whole read back", [("answer.read(min(READ_BLOCK_BYTES, LITE_ANSWER_MAX_BYTES + 1 - got))", "answer.read()")],
+     ANSWER_HELD_CASE),
+    ("no cap check", [("if got > LITE_ANSWER_MAX_BYTES:", "if False:")], "an answer one byte over the cap"),
+    ("no check of the bytes still owed", [('if getattr(answer, "length", None):', "if False:")], ANSWER_SHORT_CASE),
+    ("one read to the cap", [("min(READ_BLOCK_BYTES, LITE_ANSWER_MAX_BYTES + 1 - got)", "LITE_ANSWER_MAX_BYTES + 1 - got")],
+     ANSWER_READS_CASE),
+]
+
+
 class Scripts(unittest.TestCase):
     def setUp(self):
         patcher = mock.patch.dict(os.environ, NO_PROXY)
@@ -951,6 +1116,16 @@ class Scripts(unittest.TestCase):
             with self.subTest(plant=name):
                 problems = many_strings_problems(planted_lite(*changes))
                 self.assertTrue(any(problem.startswith(MANY_STRINGS_CASE + ": took") for problem in problems), problems)
+
+    def test_lite_call_reads_an_answer_of_lite_in_blocks_to_a_cap_of_8_mib_and_refuses_one_over_it(self):
+        # #34: lite_call read the whole answer of Lite, with no limit on its size.
+        self.assertEqual(answer_cap_problems(load(FLOW_DIR / "lite_call.py", "lite_call")), [])
+
+    def test_each_answer_cap_case_finds_a_lite_call_with_one_part_of_the_cap_taken_out(self):
+        for name, changes, case in ANSWER_CAP_PLANTS:
+            with self.subTest(plant=name):
+                problems = answer_cap_problems(planted_lite(*changes))
+                self.assertTrue(any(problem.startswith(case + ":") for problem in problems), problems)
 
     def test_engine_run_gives_the_run_id_in_the_form_the_run_ledger_takes_and_the_resume_link_of_the_run(self):
         run = load(FLOW_DIR / "engine_run.py", "engine_run")
