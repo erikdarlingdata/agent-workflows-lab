@@ -1408,10 +1408,10 @@ def case_the_shard_count_follows_the_seconds_and_stops_at_five(m):
 
 
 def case_the_windows_files_go_into_fewer_shards_than_the_linux_files(m):
-    """1000 seconds of Windows files make 2 shards (a Windows minute counts double), and the same files on Linux would make 3. Nine
+    """800 seconds of Windows files make 2 shards (a Windows minute counts double), and the same files on Linux would make 3. Nine
     files of 208 seconds (1872 in all, the size of the Windows set, #14) make 4 Windows shards: a target that made 5 of them put one
     more Windows job into every run on the shared Windows runner pool (the case below holds the other side: 3 shards are too long)."""
-    weights = {"default_seconds": 5, "seconds": {CLAUDE_CLI: 400, STEP_RUNNER: 400, WINDMILL: 200}}
+    weights = {"default_seconds": 5, "seconds": {CLAUDE_CLI: 300, STEP_RUNNER: 300, WINDMILL: 200}}
     plan = m.build_plan(["engines/step-runner/steps.json"], TESTS, "changed", "yes", weights)
     nine = [f"w{n}.py" for n in range(9)]
     return is_exactly("windows shards", len(plan["windows"]), 2) + is_exactly("shards of the same files on Linux", len(m.pack(
