@@ -837,8 +837,8 @@ def new_file(d, port):
     if not (isinstance(got, mc.CheckpointRefused) and "could not be replaced by a new file" in str(got)
             and len(str(got).splitlines()) == 1 and wrote is True and rows == [("before",), ("after",)] and files == ["live.sqlite"]):
         bad.append(f"a connection open on the old file: got={got!r} wrote={wrote} rows={rows} files={files}")
-    # A side file that is still there (the old -shm name is a folder with a file in it, standing for the file of another process
-    # that has the old file open) and a move that fails: CheckpointRefused, the old file as it was, no new file left, and no
+    # A side file that is still there (a file at the old -shm name, standing for the file of another process that has the old
+    # file open) and a move that fails: CheckpointRefused, the old file as it was, no new file left, and no
     # connection to the old file given.
     for label in ("side", "move"):
         keep = d / f"keep-{label}.sqlite"
@@ -849,9 +849,10 @@ def new_file(d, port):
         db.close()
         expected = [keep.name]
         if label == "side":
-            # The database is not in WAL mode, so SQLite never touches the -shm name: only the check of it refuses.
-            Path(f"{keep}-shm").mkdir()
-            (Path(f"{keep}-shm") / "x").write_text("x")
+            # The database is not in WAL mode, so SQLite never touches the -shm name: a file there is what the run must find
+            # still there after the copy, and must not delete (a file that can be deleted on every system, so the old
+            # delete of the side files is a failure of this row on Windows as well).
+            Path(f"{keep}-shm").write_bytes(b"x")
             expected.append(f"{keep.name}-shm")
         real_os = mc.os
         if label == "move":
