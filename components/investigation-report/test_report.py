@@ -34,7 +34,7 @@ REPORT = os.path.join(HERE, "report.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 100
+MIN_CASES = 108
 
 # Lite's submit_investigation_report: the arguments this step sends, the verdicts and the limits
 # (PerformanceMonitor.Common/Investigations/InvestigationToolCore.cs).
@@ -703,7 +703,7 @@ class CaseTests(unittest.TestCase):
 
 
 class PlantedDefectTests(unittest.TestCase):
-    def test_there_are_sixty_two_planted_defects(self):
+    def test_there_are_ninety_six_planted_defects(self):
         self.assertEqual(len(DEFECTS), 96)
 
     def test_the_checks_find_nothing_without_a_defect(self):

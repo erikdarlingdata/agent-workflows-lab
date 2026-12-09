@@ -471,8 +471,14 @@ def call_is_for_run(call, run):
     if call["tool"] in TOOLS_WITHOUT_WINDOW:
         return True
     hours_back = given.get("hours_back")
-    whole = hours_back if isinstance(hours_back, int) and not isinstance(hours_back, bool) else (
-        int(hours_back) if isinstance(hours_back, str) and WHOLE_NUMBER.fullmatch(hours_back.strip()) else None)
+    whole = hours_back if isinstance(hours_back, int) and not isinstance(hours_back, bool) else None
+    if isinstance(hours_back, str) and WHOLE_NUMBER.fullmatch(hours_back.strip()):
+        try:
+            whole = int(hours_back)
+        except ValueError:
+            # Python refuses to convert a string of more than 4300 digits. That is not the hours of the window, so the call
+            # does not count (check_input reads such a string as unreadable in the same way), and the step does not stop.
+            whole = None
     return parse_time(given.get("as_of")) == end and whole == hours
 
 
