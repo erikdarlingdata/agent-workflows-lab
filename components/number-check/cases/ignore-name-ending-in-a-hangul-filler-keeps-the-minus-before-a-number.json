@@ -1,0 +1,20 @@
+{
+  "description": "A name that ends in a default ignorable character (the Hangul filler U+3164, a Lo letter that shows nothing) does not hide the sign of the next number. In the report the filler is a break between words, so the hyphen after it is a sign. The filler is blanked with a space, not an underscore, which is a word character: the number is -5, and the data holds 5, so -5 is unsupported, as it is with the name in place.",
+  "input": {
+    "data": {
+      "rows": 5
+    },
+    "ignore": [
+      "Srv1\u3164"
+    ],
+    "report": "On Srv1\u3164-5 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "-5"
+    ]
+  }
+}

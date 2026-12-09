@@ -30,9 +30,9 @@ CHECK = os.path.join(HERE, "check.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 192
+MIN_CASES = 196
 
-PLANTED_DEFECTS = 143
+PLANTED_DEFECTS = 145
 
 
 def load_cases():
@@ -279,6 +279,12 @@ def allow_numbers_only(support, allow_texts):
                 support.numbers.add(token.value)
 
 
+def real_fill(text):
+    """The fill of a hit in `blank_ignored`: an underscore for each letter, digit and underscore that is not a default
+    ignorable character, and a space for each other character."""
+    return "".join("_" if (c.isalnum() or c == "_") and not check.is_default_ignorable(c) else " " for c in text)
+
+
 def blanking_without(rule):
     """A copy of `blank_ignored` that lacks one of its rules: `letter` (a name with no letter is blanked), `digit` (a name
     with no digit is blanked), `edges` (a hit inside a word is blanked) or `longest_first` (the shortest name goes first)."""
@@ -294,8 +300,7 @@ def blanking_without(rule):
                 end = start + len(text)
                 inside = (start > 0 and report[start - 1].isalnum()) or (end < len(report) and report[end].isalnum())
                 if rule == "edges" or not inside:
-                    fill = "".join("_" if c.isalnum() or c == "_" else c for c in text)
-                    report = report[:start] + fill + report[end:]
+                    report = report[:start] + real_fill(text) + report[end:]
                     start = report.find(text, end)
                 else:
                     start = report.find(text, start + 1)
@@ -332,8 +337,14 @@ blanking_with_spaces = blanking_filled_with(lambda text: " " * len(text))
 blanking_every_character = blanking_filled_with(lambda text: "_" * len(text))
 # `blank_ignored` of the first fix of #56 with the right fill: each name is looked for in the report after the longer
 # names are blanked, so a name can match inside the blank of another.
-blanking_in_the_current_report = blanking_filled_with(
+blanking_in_the_current_report = blanking_filled_with(real_fill)
+# `blank_ignored` of round 2 of #56: the punctuation of a name stays as written, so a `~` at the end of a name makes
+# the next number approximate and a `.` takes the sign off the number after it.
+blanking_keeping_the_punctuation = blanking_filled_with(
     lambda text: "".join("_" if c.isalnum() or c == "_" else c for c in text))
+# The same fill with a default ignorable letter (U+3164) as an underscore: the reader takes it as a word break.
+blanking_a_default_ignorable_as_a_word_character = blanking_filled_with(
+    lambda text: "".join("_" if c.isalnum() or c == "_" else " " for c in text))
 
 
 def word_edge_is_a_letter_or_digit_only(report, start, end, tokens):
@@ -869,6 +880,9 @@ DEFECTS = [
     ("an ignored name is blanked with spaces", "blank_ignored", blanking_with_spaces),
     ("the punctuation of an ignored name is blanked too", "blank_ignored", blanking_every_character),
     ("a name is found inside the blank of an earlier name", "blank_ignored", blanking_in_the_current_report),
+    ("the punctuation of an ignored name stays as written", "blank_ignored", blanking_keeping_the_punctuation),
+    ("a default ignorable character of a name is an underscore", "blank_ignored",
+     blanking_a_default_ignorable_as_a_word_character),
     ("the unsupported list stops at ten", "unsupported_entries", lambda report, missing: REAL_ENTRIES(report, missing[:10])),
     ("a UTF-8 file with a byte order mark is refused", "decode", decode_without_a_byte_order_mark),
     ("a time after T in a time stamp is read as numbers", "TOKEN_PATTERN", NO_TIME_AFTER_T),
@@ -1020,6 +1034,8 @@ CAUGHT_BY = {
     "an ignored name is blanked with spaces": "ignore-name-before-a-rounded-number-does-not-make-it-approximate",
     "the punctuation of an ignored name is blanked too": "ignore-name-with-a-punctuation-edge-keeps-the-hyphen-before-a-number",
     "a name is found inside the blank of an earlier name": "ignore-name-does-not-match-inside-the-blank-of-another-name",
+    "the punctuation of an ignored name stays as written": "ignore-name-ending-in-a-tilde-does-not-make-a-number-approximate",
+    "a default ignorable character of a name is an underscore": "ignore-name-ending-in-a-hangul-filler-keeps-the-minus-before-a-number",
     "the unsupported list stops at ten": "many-unsupported",
     "a UTF-8 file with a byte order mark is refused": BOM_RULE,
     "a time after T in a time stamp is read as numbers": "timestamp-in-report",
