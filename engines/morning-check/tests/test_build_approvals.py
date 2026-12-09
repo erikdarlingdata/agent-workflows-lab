@@ -324,6 +324,33 @@ def case_a_query_text_preview_gets_no_request(mod, env):
     one_reason(mod, env, preview, findings=[finding(rows=[r])])
 
 
+def case_an_original_that_meets_a_rule_that_is_always_applied_gets_no_request(mod, env):
+    # The original runs first, as variant 1, in the session of the variants, so a rule that refuses a variant whatever the original
+    # holds refuses the original too, and the finding gets no request with the reasons of the variants check.
+    prefix = "the original query text meets a rule that the variants check always applies: "
+    for label, text, wanted in (
+            ("a USE after a dollar sign and two minus signs on one line", SQL + " AND 1 = $--1; USE master;", "the text holds USE"),
+            ("a BEGIN TRANSACTION", SQL + ";\nBEGIN TRANSACTION;", "the text opens a transaction"),
+            ("a write to the table of the harness", "UPDATE #original_results SET x = 1;", "#original_results"),
+            ("a zero-width space", SQL + chr(0x200b), "zero-width or format character"),
+            ("a procedure named by a variable", "EXEC @p;", "procedure that is named by a variable")):
+        skipped, out = reasons_of(mod, env, findings=[finding(rows=[row(query_text=text)])])
+        assert [s["finding_id"] for s in skipped] == ["cpu_regression-test-server-1"], (label, skipped)
+        reason = skipped[0]["reason"]
+        assert reason.startswith(prefix) and wanted in reason, (label, reason)
+        assert out["variants_inputs"] == [] and out["continue"] is False, (label, out)
+
+
+def case_build_makes_no_request_for_an_original_that_meets_a_rule_that_is_always_applied(mod, env):
+    # PR 32, round 1: `build` reads the findings of its input through the same function as `prepare`, so an input of `build` that
+    # holds a refused original, with a check output that passed, makes no request. The check output is not read for it.
+    text = SQL + " AND 1 = $--1; USE master;"
+    out = run_build(mod, env, {FID: passed_check("x")}, findings=[finding(rows=[row(query_text=text)])], invs=[inv_entry()])
+    assert out["requests"] == [] and out["continue"] is False, out
+    assert [s["finding_id"] for s in out["no_request"]] == [FID], out["no_request"]
+    assert "the text holds USE" in out["no_request"][0]["reason"], out["no_request"]
+
+
 def case_another_database_gets_no_request(mod, env):
     for name in ("OtherDb", "sourcedb", None):
         one_reason(mod, env, "the query is not in the database that the copy was made from",
@@ -676,9 +703,11 @@ def case_a_backslash_before_a_line_break_in_the_original_of_a_wrapped_query_gets
     for text in ("(@p int)SELECT a = 'C:\\temp', b = @p", "(@p int)SELECT a = 1 -- C:\\ \n, b = @p", "(@p int)SELECT a = 1 -- C:\n\\temp, b = @p"):
         out = mod.prepare(prepare_input(with_values(text, {"@p": "(5)"})), env.config)
         assert out["no_request"] == [] and [v["original_sql"] for v in out["variants_inputs"]] == [text[len("(@p int)"):]], out
+    # A query with no list is not wrapped, so the wrapper rule does not apply. The rule that refuses a variant with the pair whatever the
+    # original holds reads the original too, so it gives the finding no request, with that rule's own reason.
     unwrapped = "SELECT a = 1 -- C:\\\n, b = 2"
-    out = mod.prepare(prepare_input([finding(rows=[row(query_text=unwrapped)])]), env.config)
-    assert out["no_request"] == [] and [v["original_sql"] for v in out["variants_inputs"]] == [unwrapped], out
+    [skipped] = mod.prepare(prepare_input([finding(rows=[row(query_text=unwrapped)])]), env.config)["no_request"]
+    assert skipped["reason"].startswith("the original query text meets a rule that the variants check always applies: the text holds a backslash"), skipped
 
 
 def case_a_backslash_before_a_line_break_in_the_parameter_list_gets_no_request(mod, env):
@@ -1288,9 +1317,10 @@ def case_the_text_of_the_original_and_the_variants_reaches_the_approver_exactly(
 
 
 def case_a_request_that_the_gate_refuses_leaves_the_other_finding_its_request(mod, env):
-    # The format character is in the original, because the variants check refuses one in a variant first (rule 19, #209).
+    # A line separator (U+2028, category Zl) is in the original. A format character would be refused earlier, by the rules of the
+    # variants check that also read the original (rule 19, #209), and no rule of that check reads a line separator.
     first, second = two_findings()
-    first["data"]["regressions"][0]["query_text"] = SQL + " /* \u202e */"
+    first["data"]["regressions"][0]["query_text"] = SQL + " /* \u2028 */"
     out = run_build(mod, env, {"cpu_regression-a": passed_check("x"), "cpu_regression-b": passed_check("y")}, findings=[first, second])
     assert [r["finding_id"] for r in out["requests"]] == ["cpu_regression-b"], out
     [refused] = out["no_request"]
@@ -2508,6 +2538,10 @@ PLANTS = [
     ("a preview of the text passes", 'if row.get("query_text_truncated") is not False:', 'if row.get("query_text_truncated") is True:',
      "a_query_text_preview_gets_no_request"),
     ("a preview is not checked", 'if row.get("query_text_truncated") is not False:', "if False:", "a_query_text_preview_gets_no_request"),
+    ("the original is not read by the rules that always apply", "    held = check_variants.original_problems(sql)\n", "    held = []\n",
+     "an_original_that_meets_a_rule_that_is_always_applied_gets_no_request"),
+    ("build does not read the original by the rules that always apply", "    held = check_variants.original_problems(sql)\n",
+     "    held = []\n", "build_makes_no_request_for_an_original_that_meets_a_rule_that_is_always_applied"),
     ("any database gets a request", 'if row.get("database_name") != settings["copy_of"]:', "if False:",
      "another_database_gets_no_request"),
     ("the database is compared in any case", 'row.get("database_name") != settings["copy_of"]',

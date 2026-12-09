@@ -120,13 +120,17 @@ def request_id_for(run_key, digest):
 
 
 def shows_text(request_id, action, digest, expires_at):
-    """The text the approver reads. sign_approval.py rebuilds it, so what is shown is what is hashed."""
+    """The text the approver reads. sign_approval.py rebuilds it, so what is shown is what is hashed.
+
+    The kind, the target and the payload are written with every character outside ASCII as a \\u escape, so no invisible code
+    point and no right-to-left run reaches the terminal raw, whatever Unicode category it has. Only what is shown changes:
+    payload_hash covers the action as it is, so the digest and the signed bytes are the same."""
     return "\n".join([
         f"Approve this action? Request {request_id}",
-        f"Kind: {action['kind']}",
-        f"Target: {action['target']}",
+        f"Kind: {json.dumps(action['kind'], ensure_ascii=True)}",
+        f"Target: {json.dumps(action['target'], ensure_ascii=True)}",
         "Exactly this payload:",
-        json.dumps(action["payload"], indent=2, sort_keys=True, ensure_ascii=False),
+        json.dumps(action["payload"], indent=2, sort_keys=True, ensure_ascii=True),
         f"Payload hash: {digest[:12]}",
         f"Answer by {iso(expires_at)}. If nobody answers by then, nothing happens.",
     ])
@@ -145,9 +149,13 @@ def hidden_characters(action, shows):
     as U+202E, or a line or paragraph separator such as U+2028 can hide, replace or reorder what a terminal prints.
     """
     one_line = str(action.get("kind")) + str(action.get("target"))
+    # shows writes the payload with escapes for everything outside ASCII, so the payload is read as it is as well: a request
+    # whose payload holds one of these characters is still refused, as before, and the escape is what shows for the rest.
+    payload = json.dumps(action.get("payload"), indent=2, sort_keys=True, ensure_ascii=False)
     return (
         any(unicodedata.category(c) in HIDDEN_CATEGORIES for c in one_line)
         or any(unicodedata.category(c) in HIDDEN_CATEGORIES and c != "\n" for c in shows)
+        or any(unicodedata.category(c) in HIDDEN_CATEGORIES and c != "\n" for c in payload)
     )
 
 
