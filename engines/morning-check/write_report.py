@@ -83,6 +83,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mc_common as mc  # noqa: E402
 from build_findings import CATEGORIES, gate_messages_of, gate_problem, runner_token  # noqa: E402
 from check_input import step_output  # noqa: E402
+import step_records  # noqa: E402
 
 # The four lists of the build output that name a server (findings, what was checked and found nothing, what could not be
 # checked, what was left over the limit). A server in none of them was not looked at.
@@ -1366,6 +1367,8 @@ def run_fixes(doc, config, key, report_dir=None):
 def run(doc, config, report_dir=None, token_reader=None):
     """token_reader takes no argument and gives Lite's token, or raises. The command line passes runner_token. Without one, no
     token is hidden in the gates, as for a test that calls run (#648). The mode fixes writes no gate text and reads no token."""
+    # The records of a for_each become the shape of today first, and today's shape stays as it is (#170).
+    doc = step_records.normalize(doc)
     mode = doc.get("mode", "report")
     if mode not in ("report", "fixes"):
         return {"status": "precondition", "continue": False, "messages": [f"mode must be report or fixes, not {str(mode)[:40]!r}"]}
