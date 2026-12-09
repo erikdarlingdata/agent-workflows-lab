@@ -1063,46 +1063,55 @@ def _server_key(name):
     return name.strip().casefold() if isinstance(name, str) and name.strip() else None
 
 
-def _is_this_server(called_server, key, failed=False):
-    """True when a call that gave this server_name is a call for the server whose _server_key is key: a call that gave no
+def _server_keys(server, display_name=None):
+    """The keys (_server_key) that a call can name the finding's server by: its server name and its display name. Lite takes
+    either name in server_name, and list_servers, which the step may call, answers with both, so an agent can call a tool for
+    `lab-a` as `Lab A` (#85). A name that is not text or is blank gives no key. build_findings refuses a display name that is
+    the name of another entry, so the second key is never another server's."""
+    return {_server_key(server), _server_key(display_name)} - {None}
+
+
+def _is_this_server(called_server, keys, failed=False):
+    """True when a call that gave this server_name is a call for the server whose _server_keys are keys: a call that gave no
     server_name is for this server, a call whose name is blank or not text is for this server only when it failed (the safe
     side: a failed call counts against the server, and a call that worked names no server, so it is no read of this one),
-    and any other call is when its name is the same server after the strip and the case fold. Lite reads `TEST-SERVER-1` and
-    `test-server-1 ` as the one server, so an exact compare of the text took a failed call for it as a call for another
-    server, and an ok status stood."""
+    and any other call is when its name is the server name or the display name of the finding after the strip and the case
+    fold. Lite reads `TEST-SERVER-1` and `test-server-1 ` as the one server, so an exact compare of the text took a failed
+    call for it as a call for another server, and an ok status stood. A call made with the display name is the same server
+    too (#85)."""
     if called_server is None:
         return True
     called_key = _server_key(called_server)
     if called_key is None:
         return failed
-    return called_key == key
+    return called_key in keys
 
 
-def failures_for_server(calls, server):
+def failures_for_server(calls, server, display_name=None):
     """{bare tool name: [failed, ...]} for the calls of read_calls that are for this server, in the order of the first call of
-    each tool. A call is for this server when its server_name is the server (after a strip and a case fold, see
-    _server_key), when it gave no server_name, or when its server_name is blank or not text and the call failed."""
+    each tool. A call is for this server when its server_name is the server or its display name (after a strip and a case
+    fold, see _server_keys), when it gave no server_name, or when its server_name is blank or not text and the call failed."""
     mine = {}
-    key = _server_key(server)
+    keys = _server_keys(server, display_name)
     for name, called_server, failed in calls:
-        if _is_this_server(called_server, key, failed):
+        if _is_this_server(called_server, keys, failed):
             mine.setdefault(name, []).append(failed)
     return mine
 
 
-def cited_with_only_failed_calls(result, calls, server):
+def cited_with_only_failed_calls(result, calls, server, display_name=None):
     """The tools that the evidence of a write-up names, each once in the order cited, that have a call for this server
-    and no call for it that worked. A call is for this server when its server_name is the server (after a strip and a
-    case fold, see _server_key), when it gave no server_name, or when its server_name is blank or not text and the call
-    failed (as failures_for_server reads it). A tool with no call at all is left to cited_without_a_call, and a call for another server is no call of
+    and no call for it that worked. A call is for this server when its server_name is the server or its display name (after
+    a strip and a case fold, see _server_keys), when it gave no server_name, or when its server_name is blank or not text
+    and the call failed (as failures_for_server reads it). A tool with no call at all is left to cited_without_a_call, and a call for another server is no call of
     this one (#479)."""
     evidence = result.get("evidence") if isinstance(result, dict) else None
     cited = [e.get("tool") for e in evidence if isinstance(e, dict)] if isinstance(evidence, list) else []
-    mine = failures_for_server(calls, server)
+    mine = failures_for_server(calls, server, display_name)
     return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in mine and all(mine[t])))
 
 
-def uncited_with_only_failed_calls(result, calls, server, tools):
+def uncited_with_only_failed_calls(result, calls, server, tools, display_name=None):
     """The tools of the allow list `tools` that the run called for this server and the evidence does not name, each once in
     the order of the first call, whose calls for this server all failed. cited_with_only_failed_calls looks only at the tools
     the write-up cites, so a write-up that cites one tool that read and says ok passed while the other reads of the run
@@ -1111,13 +1120,14 @@ def uncited_with_only_failed_calls(result, calls, server, tools):
     that is cited is left to cited_with_only_failed_calls, so no tool is named twice."""
     evidence = result.get("evidence") if isinstance(result, dict) else None
     cited = {e.get("tool") for e in evidence if isinstance(e, dict)} if isinstance(evidence, list) else set()
-    return [t for t, results in failures_for_server(calls, server).items() if t in tools and t not in cited and all(results)]
+    return [t for t, results in failures_for_server(calls, server, display_name).items()
+            if t in tools and t not in cited and all(results)]
 
 
-def cited_for_other_servers_only(result, calls, server):
+def cited_for_other_servers_only(result, calls, server, display_name=None):
     """The tools that the evidence of a write-up names, each once in the order cited, that the run called but never for
     this server: every call of the tool gave a server_name that is another server, compared after a strip and a case fold
-    (_server_key). A call with no server_name (missing) is for this server. A blank or non-text server_name is for this
+    (_server_keys: the server name and the display name of the finding are both this server). A call with no server_name (missing) is for this server. A blank or non-text server_name is for this
     server only when its call failed (_is_this_server): a call of that kind that worked names no server of this run, so it
     is another server's, and a tool whose only good calls gave such names is named here. A tool with no call at all is
     left to cited_without_a_call. With no server in the finding there is nothing to tell a call for another server from,
@@ -1128,12 +1138,12 @@ def cited_for_other_servers_only(result, calls, server):
     cited = [e.get("tool") for e in evidence if isinstance(e, dict)] if isinstance(evidence, list) else []
     called = set()
     mine = set()
-    key = _server_key(server)
+    keys = _server_keys(server, display_name)
     for name, called_server, failed in calls:
         called.add(name)
         # A missing name is this server's, and so is a blank or non-text one on a failed call. A blank one on a call that
         # worked is another server's: it is no read of this server, as in failures_for_server.
-        if _is_this_server(called_server, key, failed):
+        if _is_this_server(called_server, keys, failed):
             mine.add(name)
     return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in called and t not in mine))
 
@@ -1381,12 +1391,15 @@ def run(raw_input, component_dir, config, get_token=None, list_tools=None, run_c
         uncalled = cited_without_a_call(out["result"], tool_names, prefix) if out["continue"] else []
         finding = doc.get("finding") if isinstance(doc, dict) else None
         finding_server = finding.get("server") if isinstance(finding, dict) else None
+        # The display name is the second name that Lite takes for the same server (#85). One that is not text is no name.
+        finding_display = finding.get("display_name") if isinstance(finding, dict) else None
         calls = read_calls(r.stdout or "", prefix)
-        elsewhere = cited_for_other_servers_only(out["result"], calls, finding_server) if out["continue"] else []
-        failed = cited_with_only_failed_calls(out["result"], calls, finding_server) if out["continue"] else []
+        elsewhere = cited_for_other_servers_only(out["result"], calls, finding_server, finding_display) if out["continue"] else []
+        failed = cited_with_only_failed_calls(out["result"], calls, finding_server, finding_display) if out["continue"] else []
         # Only an ok status claims that every part was read, so only then are the tools the write-up does not cite looked at.
         # A tool the agent called for this server whose calls all failed is a part that was not read, cited or not.
-        unread = uncited_with_only_failed_calls(out["result"], calls, finding_server, set(allowed)) if out["continue"] and out["status"] == "ok" else []
+        unread = (uncited_with_only_failed_calls(out["result"], calls, finding_server, set(allowed), finding_display)
+                  if out["continue"] and out["status"] == "ok" else [])
         if uncalled or elsewhere or failed or unread:
             # The write-up cites a tool that has no call, that was called only for another server, or whose calls for this
             # server all failed, so what it says that tool read is not supported. As for cut tool data below, only ok

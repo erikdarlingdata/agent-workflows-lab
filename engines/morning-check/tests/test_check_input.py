@@ -369,6 +369,85 @@ class ServerOfTheFinding(unittest.TestCase):
         self.assertEqual(out["number_check_input"]["data"]["tool_results"], [{"deadlocks": 7}])
 
 
+class DisplayNameOfTheFinding(unittest.TestCase):
+    """#85: Lite takes the server name or the display name in server_name, so a call made as `Lab A` is a call for `lab-a`.
+    The finding carries both (build_findings refuses a display name that is another entry's name)."""
+    CALL = {"tool": "get_deadlocks", "result": {"deadlocks_returned": 4242}, "is_error": False}
+
+    def doc(self, display_name, *servers, summary="There were 4242 deadlocks."):
+        case = cb.load(cb.MC / "cases" / "check_input" / "builds-data-from-the-slice-and-tool-results.json")
+        doc = json.loads(json.dumps(case["input"]))
+        doc["finding"]["server"] = "lab-a"
+        if display_name != "missing":
+            # build_findings puts the display name in `investigate.finding`, as the id and the window are.
+            doc["finding"]["investigate"]["finding"]["display_name"] = display_name
+        doc["investigation"]["result"]["summary"] = summary
+        doc["investigation"]["tool_data"] = [{**self.CALL, "input": {"server_name": s, **NIGHT}} for s in servers]
+        return doc
+
+    def checked(self, doc):
+        ready = check_input.run(doc, CONFIG)["number_check_input"]
+        r = subprocess.run([sys.executable, str(CHECK)], input=json.dumps(ready).encode(), capture_output=True)
+        return json.loads(r.stdout)
+
+    def test_a_call_made_with_the_display_name_is_data_and_a_number_it_holds_supports_the_write_up(self):
+        for called in ("Lab A", "lab a", "  LAB A  "):
+            with self.subTest(called=called):
+                doc = self.doc("Lab A", called)
+                out = check_input.run(doc, CONFIG)
+                self.assertEqual((out["status"], out["messages"]), ("ok", []))
+                self.assertEqual(out["number_check_input"]["data"]["tool_results"], [{"deadlocks_returned": 4242}])
+                stopped = self.checked(doc)
+                self.assertEqual((stopped["status"], stopped["continue"]), ("ok", True), stopped)
+
+    def test_the_display_name_and_the_server_name_both_name_the_finding_in_one_run(self):
+        out = check_input.run(self.doc("Lab A", "lab-a", "LAB A"), CONFIG)
+        self.assertEqual(out["messages"], [])
+        self.assertEqual(len(out["number_check_input"]["data"]["tool_results"]), 2)
+
+    def test_a_call_made_with_another_servers_display_name_stays_out_and_names_the_reason(self):
+        doc = self.doc("Lab A", "Lab B")
+        out = check_input.run(doc, CONFIG)
+        self.assertEqual(out["messages"], ["the call to get_deadlocks was left out of the data: its input names a different server_name"])
+        self.assertEqual(out["number_check_input"]["data"]["tool_results"], [])
+        stopped = self.checked(doc)
+        self.assertFalse(stopped["continue"], stopped)
+        self.assertEqual([u["number"] for u in stopped["unsupported"]], ["4242"])
+
+    def test_a_call_with_no_server_name_stays_out_also_when_the_finding_has_a_display_name(self):
+        doc = self.doc("Lab A")
+        doc["investigation"]["tool_data"] = [{**self.CALL, "input": dict(NIGHT)}]
+        out = check_input.run(doc, CONFIG)
+        self.assertEqual(out["messages"], ["the call to get_deadlocks was left out of the data: its input has no server_name"])
+        self.assertEqual(out["number_check_input"]["data"]["tool_results"], [])
+
+    def test_with_no_display_name_the_display_name_of_a_call_is_a_different_server(self):
+        # null, missing, blank and not text all read as no display name: only the server name is a key, as before #85.
+        for display_name in (None, "missing", "", "   ", 7, ["Lab A"]):
+            with self.subTest(display_name=display_name):
+                out = check_input.run(self.doc(display_name, "Lab A", "lab-a"), CONFIG)
+                self.assertEqual(out["status"], "ok")
+                self.assertEqual(out["messages"], ["the call to get_deadlocks was left out of the data: its input names a different server_name"])
+                self.assertEqual(len(out["number_check_input"]["data"]["tool_results"]), 1)
+
+    def test_a_call_made_with_the_display_name_meets_the_window_and_answer_rules(self):
+        for given, reason in (({"as_of": "2026-01-15T06:00:00Z", "hours_back": 24}, "its hours_back is not the hours of the window"),
+                              ({"as_of": "2026-01-14T06:00:00Z", "hours_back": 6}, "its as_of is not the end of the window")):
+            with self.subTest(given=given):
+                doc = self.doc("Lab A", "Lab A")
+                doc["investigation"]["tool_data"][0]["input"] = {"server_name": "Lab A", **given}
+                out = check_input.run(doc, CONFIG)
+                self.assertEqual(out["messages"], [f"the call to get_deadlocks was left out of the data: {reason}"])
+                self.assertEqual(out["number_check_input"]["data"]["tool_results"], [])
+        for answer in ("4242 deadlocks", [4242], 4242):
+            with self.subTest(answer=answer):
+                doc = self.doc("Lab A", "Lab A")
+                doc["investigation"]["tool_data"][0]["result"] = answer
+                out = check_input.run(doc, CONFIG)
+                self.assertEqual(out["messages"], ["the call to get_deadlocks was left out of the data: its answer is not a JSON object"])
+                self.assertEqual(out["number_check_input"]["data"]["tool_results"], [])
+
+
 def number_check(doc):
     """Runs check_input and then the number check on its output. Returns the report and the number check's answer."""
     ready = check_input.run(doc, CONFIG)["number_check_input"]
