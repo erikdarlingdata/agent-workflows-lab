@@ -80,6 +80,10 @@ def make_run_flow(workflow, overrides=None):
                 if http_status != 200:
                     raise RuntimeError(f"step {name} gave {http_status}")
             run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc["continue"]})
+            if name == "investigation-request-pick" and env["case"].preclaim and doc["output"].get("continue"):
+                # another agent takes the request between the pick and the claim (the case of the fixture, made by the test)
+                flow_driver.lite_call(env, flow_driver.oc.CLAIM_TOOL, {"request_id": doc["output"]["request"]["request_id"],
+                                                                        "agent_id": "another-agent"})
             return doc
 
         def lite(tool, arguments):
@@ -90,6 +94,12 @@ def make_run_flow(workflow, overrides=None):
         offline = n8n_offline.Run(workflow, step, lite, execution_id)
         order = offline.run()
         run["outcome"] = offline.seen[order[-1]]["items"][0].get("outcome")
+        # The reference driver fills collection_logs in the dict that it holds as the answer of oncall-window, so the fixture shows the
+        # answer of that step with its logs in. The same answer is recorded here (the entry that was sent on to the gate).
+        windows = [c for c in run["calls"] if c["step"] == "oncall-window"]
+        gates = [c for c in run["calls"] if c["step"] == "morning-check-lite-to-gate"]
+        if windows and gates and windows[0]["answer"]:
+            windows[0]["answer"]["entry"]["collection_logs"] = copy.deepcopy(gates[0]["body"]["collection_logs"])
         return run
     return run_flow
 
