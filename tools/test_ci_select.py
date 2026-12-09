@@ -281,21 +281,27 @@ def call_name(node):
 
 
 def skips_the_test(statement):
-    """Whether a statement skips: `raise unittest.SkipTest(...)` or `raise SkipTest`, or a call of skipTest."""
+    """Whether a statement skips: `raise unittest.SkipTest(...)` or `raise SkipTest`, or a call of skipTest, also as `return self.skipTest(...)`."""
     if isinstance(statement, ast.Raise):
         return statement.exc is not None and call_name(statement.exc) == "SkipTest"
-    return isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call) and call_name(statement.value) == "skipTest"
+    if isinstance(statement, (ast.Expr, ast.Return)):
+        return isinstance(statement.value, ast.Call) and call_name(statement.value) == "skipTest"
+    return False
 
 
 def skip_conditions(tree):
     """(line, kind, the condition) of each skip in a parsed file, where kind is "skipIf" when the skip holds if the condition does and
     "skipUnless" when it holds if the condition does not: the decorators and calls of skipUnless and skipIf, and an `if` whose body
-    skips (at module level, in setUpClass or in a case), which is a skipIf on the test of the `if`."""
+    skips (at module level, in setUpClass or in a case), which is a skipIf on the test of the `if`, and one whose else branch skips,
+    which is a skipUnless on it."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and node.args and call_name(node) in ("skipUnless", "skipIf"):
             yield node.lineno, call_name(node), node.args[0]
-        elif isinstance(node, ast.If) and any(skips_the_test(statement) for statement in node.body):
-            yield node.lineno, "skipIf", node.test
+        elif isinstance(node, ast.If):
+            if any(skips_the_test(statement) for statement in node.body):
+                yield node.lineno, "skipIf", node.test
+            if any(skips_the_test(statement) for statement in node.orelse):
+                yield node.lineno, "skipUnless", node.test
 
 
 def windows_only_skip_files():
@@ -315,7 +321,9 @@ def windows_only_skip_files():
             for system, (os_name, platform_name) in systems.items():
                 scope = Scope(os=types.SimpleNamespace(name=os_name), sys=types.SimpleNamespace(platform=platform_name))
                 try:
-                    holds = bool(eval(source, {"__builtins__": {}}, scope))
+                    # The scope is the globals, not the locals: a lambda and (before 3.12) a comprehension read their names from the
+                    # globals, and with locals they would raise NameError for os and sys, which the except below takes as "skip not found".
+                    holds = bool(eval(source, Scope(scope, __builtins__={})))
                 except Exception:
                     break
                 skipped[system] = holds if kind == "skipIf" else not holds
@@ -361,7 +369,24 @@ def case_the_windows_only_skip_finder_counts_a_skip_unless_and_not_a_skip_if_on_
         (in_class.format('    def test_a(self):\n        if os.name != "nt" and HAVE_TOOL:\n            self.skipTest("x")\n'),
          "skipTest in a case with a second part", True),
         (in_class.format('    def test_a(self):\n        if os.name != "nt":\n            print("x")\n'), "an if with no skip", False),
-        (in_class.format('    def test_a(self):\n        if not HAVE_TOOL:\n            self.skipTest("x")\n'), "skipTest on no system", False)]
+        (in_class.format('    def test_a(self):\n        if not HAVE_TOOL:\n            self.skipTest("x")\n'), "skipTest on no system", False),
+        # The else branch of an if on the system skips on the other system (skipUnless on the test of the if), and a skip can be returned.
+        (in_class.format('    def test_a(self):\n        if os.name == "nt":\n            pass\n        else:\n            self.skipTest("x")\n'),
+         "skipTest in the else branch of a test of Windows", True),
+        ('import os, unittest\nif os.name == "nt":\n    pass\nelse:\n    raise unittest.SkipTest("x")\n',
+         "module level raise in the else branch of a test of Windows", True),
+        (in_class.format('    def test_a(self):\n        if os.name != "nt":\n            pass\n        else:\n            self.skipTest("x")\n'),
+         "skipTest in the else branch of a test of Linux", False),
+        (in_class.format('    def test_a(self):\n        if os.name == "nt":\n            pass\n        else:\n            print("x")\n'),
+         "an else branch with no skip", False),
+        (in_class.format('    def test_a(self):\n        if os.name != "nt":\n            return self.skipTest("x")\n'), "return of skipTest", True),
+        (in_class.format('    def test_a(self):\n        if os.name == "nt":\n            return self.skipTest("x")\n'), "return of skipTest on Windows", False),
+        (in_class.format('    def test_a(self):\n        if os.name == "nt":\n            return 1\n'), "a return that is no skip", False),
+        # A lambda reads its names from the globals, and so does a comprehension before Python 3.12: the scope must be the globals.
+        (on_class.format('unittest.skipUnless((lambda: os.name == "nt")(), "x")'), "skipUnless with a lambda", True),
+        (on_class.format('unittest.skipIf((lambda: os.name == "nt")(), "x")'), "skipIf of Windows with a lambda", False),
+        (on_class.format('unittest.skipUnless([os.name == name for name in ("nt",)][0], "x")'), "skipUnless with a comprehension", True),
+        (on_class.format('unittest.skipIf([sys.platform == name for name in ("win32",)][0], "x")'), "skipIf of Windows with a comprehension", False)]
     for text, what, want in forms:
         with tempfile.TemporaryDirectory() as tmp:
             folder = pathlib.Path(tmp)

@@ -6,7 +6,7 @@
 # the 24 minutes a day of the hourly run.
 # It is a report. A conflict never fails the job, and a script error does (a list or a merge that did not answer, or no head fetched).
 # Each head is fetched on its own with a time limit, and a head that cannot be fetched is a "not fetched" row and not a failed job,
-# unless it is the only one.
+# unless no head is fetched at all.
 name: merge-check
 
 on:

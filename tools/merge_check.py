@@ -16,8 +16,10 @@ pairs are merged in one run, and the report says so when that cuts.
 The report is a table for the job summary and never a failure by itself. The exit code is 1 only when the check could not run: a
 list or a merge-tree that did not answer, or no head fetched at all (an expired token fails every fetch), so a green job is never
 shown for a check that did not happen. One failed fetch among fetched heads is a row and exit 0. When a head is in no pair (not
-fetched, conflicting with main, or with no merge base) or MAX_PAIRS cut the pairs, the line under the pairs table says it covers only
-the pairs that were checked, and a line names each such head (#79).
+fetched, conflicting with main, or with no merge base) or MAX_PAIRS cut the pairs, and no pair conflicts, the line under the empty
+pairs table says it covers only the pairs that were checked (when a pair conflicts the pairs table stands with no such line). A line
+names each head that is in no pair, whether or not a pair conflicts. A cut names counts (pairs checked, pairs there are) and no
+head (#79).
 Python 3.10 or later, standard library only.
 """
 

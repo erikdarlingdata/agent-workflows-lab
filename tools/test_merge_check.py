@@ -427,7 +427,9 @@ def case_the_no_conflict_sentence_covers_only_the_pairs_that_were_checked(m):
         # rest conflicts, and neither report may say that no pair of pull requests conflicts (#79).
         left = m.render("main", *m.check(repo, "main", {n: heads[n] for n in (1, 3, 4, 5)}))
         empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-        orphan = m.render("main", *m.check(repo, "main", {1: heads[1], 3: heads[3], 5: heads[5], 7: git(repo, "commit-tree", empty_tree, "-m", "no history")}))
+        # Two orphans (different messages, so two different commits): a line that names only the first of them is wrong.
+        orphan = m.render("main", *m.check(repo, "main", {1: heads[1], 3: heads[3], 5: heads[5], 7: git(repo, "commit-tree", empty_tree, "-m", "no history"),
+                                                          8: git(repo, "commit-tree", empty_tree, "-m", "no history either")}))
         # MAX_PAIRS cut the pairs and a head is not fetched as well: the line of the cut and the line of the head are both there.
         both = m.render("main", {1: [], 2: [], 3: []}, {}, [], (1, 3), [4])
     problems = []
@@ -440,8 +442,8 @@ def case_the_no_conflict_sentence_covers_only_the_pairs_that_were_checked(m):
             problems.append(f"{what}: the report does not say that it covers only the pairs that were checked")
     if "Not checked in a pair, because it conflicts with main: #4." not in left.splitlines():
         problems.append("a head that conflicts with main: the report does not name 4")
-    if "Not checked in a pair, because it shares no history with main: #7." not in orphan.splitlines():
-        problems.append("a head with no merge base: the report does not name 7")
+    if "Not checked in a pair, because it shares no history with main: #7, #8." not in orphan.splitlines():
+        problems.append("a head with no merge base: the report does not name 7 and 8")
     problems += [] if "shares no history" not in left and "shares no history" not in whole else ["a report with no orphan head names one"]
     for want in ("Only 1 of the 3 pairs were checked, the first by pull request number, because a run checks at most 1 pairs (MAX_PAIRS in tools/merge_check.py). The other 2 are not reported.",
                  "Not checked at all, because the head fetch failed or ran out of time: #4."):
