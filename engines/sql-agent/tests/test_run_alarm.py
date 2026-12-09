@@ -2723,6 +2723,13 @@ INSTALL_PLANTS = [
     ("the schedule is attached by name", "install", "sp_attach_schedule @job_name = @job_name, @schedule_id = @schedule_id;",
      "sp_attach_schedule @job_name = @job_name, @schedule_name = @schedule_name;"),
     ("the id of a new schedule is not taken from sp_add_schedule", "install", "@schedule_id = @schedule_id OUTPUT", "@schedule_id = @schedule_id"),
+    # Round 2 of PR 42 (low 3): the id is set again before the attach test, and a login is enabled before the 50116 test.
+    ("the id of a new schedule is set again as the newest schedule of any name", "install", "@schedule_id = @schedule_id OUTPUT; END; IF NOT EXISTS",
+     "@schedule_id = @schedule_id OUTPUT; END; SET @schedule_id = ( SELECT TOP (1) s.schedule_id FROM msdb.dbo.sysschedules AS s ORDER BY s.schedule_id DESC ); IF NOT EXISTS"),
+    ("a login is enabled with a static ALTER LOGIN", "install", "IF @proxy_account NOT IN (N'none', N'remove') BEGIN IF DATABASE_PRINCIPAL_ID(",
+     "IF @proxy_account NOT IN (N'none', N'remove') BEGIN ALTER LOGIN [x] ENABLE; IF DATABASE_PRINCIPAL_ID("),
+    ("a login is enabled with a lower case ALTER LOGIN in a string that is run", "install", "IF @proxy_account NOT IN (N'none', N'remove') BEGIN IF DATABASE_PRINCIPAL_ID(",
+     "IF @proxy_account NOT IN (N'none', N'remove') BEGIN EXECUTE sys.sp_executesql N'alter\tlogin [x] enable'; IF DATABASE_PRINCIPAL_ID("),
     ("the last row has no schedule_enabled", "install", ", schedule_enabled = s.enabled", ""),
     ("a disabled job is not warned about", "install", "j.enabled = 0 ) BEGIN RAISERROR(N'Warning: the job", "j.enabled = 5 ) BEGIN RAISERROR(N'Warning: the job"),
     ("a disabled schedule is not warned about", "install", "s.enabled = 0 ) BEGIN RAISERROR(N'Warning: the schedule", "s.enabled = 5 ) BEGIN RAISERROR(N'Warning: the schedule"),
@@ -3125,6 +3132,10 @@ LOGIN_STOP = (
     r"AND sp\.is_disabled = 1 \) BEGIN SELECT @message = [^;]*; THROW 50116, @message, 1; END;")
 
 
+# The pinned text of the 50117 stop, kept as plain text here: the count of the path is in UTF-16 code units, as msdb stores it.
+LENGTH_STOP = "IF DATALENGTH(N'$(alarm_folder)\\state\\job-output.txt') / 2 > 200 BEGIN THROW 50117,"
+
+
 def job_problems(install):
     """The stops that keep the script from taking over a job or a schedule of its names that it did not make, from a proxy login that is
     disabled and from a step output path that msdb would cut, and the schedule that is taken by its id, in the single-spaced text of the
@@ -3133,14 +3144,22 @@ def job_problems(install):
     if not re.search(JOB_STOP, install):
         problems.append("a job named missed-run-alarm that has another owner, step, start step or delete level does not stop with 50114")
     if not re.search(SCHEDULE_STOP, install):
-        problems.append("a schedule of this name that belongs to another login or exists twice, or another schedule of the job, does not stop with 50115")
+        problems.append("a schedule of this name that the job missed-run-alarm does not hold, a second schedule of this name, or another schedule of the job, does not stop with 50115")
     if not re.search(LOGIN_STOP, install):
         problems.append("a disabled proxy login does not stop with 50116 before its rights are read")
     # The length of the path is counted in UTF-16 code units, as msdb stores it: LEN counts a character outside the BMP once under an _SC collation.
-    if "IF DATALENGTH(N'$(alarm_folder)\\state\\job-output.txt') / 2 > 200 BEGIN THROW 50117," not in install:
+    if LENGTH_STOP not in install:
         problems.append("an alarm_folder that makes the output path longer than 200 UTF-16 code units does not stop with 50117")
-    if "@schedule_id = @schedule_id OUTPUT" not in install or "sp_attach_schedule @job_name = @job_name, @schedule_id = @schedule_id;" not in install:
-        problems.append("the schedule is not taken from sp_add_schedule and attached by its id")
+    if "sp_attach_schedule @job_name = @job_name, @schedule_id = @schedule_id;" not in install:
+        problems.append("the schedule is not attached by its id")
+    # The id of a new schedule comes from sp_add_schedule and nothing sets it again before the attach test: a later read of the newest
+    # schedule of any name would attach another schedule (round 2 of PR 42, low 3).
+    if not re.search(SCHEDULE_ID_FROM_ADD, install):
+        problems.append("the id of a new schedule is not taken from sp_add_schedule, or something sets it again before the attach test")
+    # The script never enables a login that someone disabled: an ALTER LOGIN ... ENABLE anywhere, also inside a string that is run
+    # dynamically, would make the stop of 50116 never fire (round 2 of PR 42, low 3).
+    if re.search(r"\bALTER\s+LOGIN\b[^;]*?\bENABLE\b", install, re.IGNORECASE):
+        problems.append("the script enables a login, so the stop on a disabled proxy login never fires")
     # The decisions about the schedule id and the warnings (round 1 of PR 42, finding 3), each one bound to its own line.
     if not re.search(SCHEDULE_ID_LOOKUP, install):
         problems.append("the id of an existing schedule is not read from the schedule of this name")
@@ -3175,6 +3194,16 @@ def stop_position_problems(install):
             problems.append(f"THROW {code} is not in the install script")
         elif throw > first_change:
             problems.append(f"THROW {code} comes after the first statement that changes something, so the script changes things before it stops")
+    # A place in the text is not a place in the run: a stop in the proxy branch, or inside an IF, is above the first change in the text and
+    # still never runs for a proxy_account of none. Each stop is a block of its own in the check batch (the text between the first two GO),
+    # which runs on every path: it follows the END of the block before it (round 2 of PR 42, low 2).
+    batches = install.split(" GO ")
+    if len(batches) < 3:
+        problems.append("the install script has no check batch between its first two GO, so the stops cannot be checked")
+        return problems
+    for code, pin in (("50114", JOB_STOP), ("50115", SCHEDULE_STOP), ("50117", re.escape(LENGTH_STOP))):
+        if not re.search(r"(?:END;|END CATCH;) " + pin, batches[1]):
+            problems.append(f"THROW {code} is not a block of its own in the check batch, so it may not run on every path")
     return problems
 
 
@@ -3187,11 +3216,35 @@ def move_stop_to_the_end(install, code):
     return install[:start] + install[end:].lstrip() + " " + install[start:end]
 
 
+def stop_block(install, code):
+    """The install text without the IF block of THROW <code>, and the block (cut the same way as in move_stop_to_the_end)."""
+    throw = install.index(f"THROW {code},")
+    end = install.index("END;", throw) + len("END;")
+    start = install.rfind("; IF ", 0, throw) + 2
+    return install[:start] + install[end:].lstrip(), install[start:end]
+
+
+def move_stop_after(install, code, anchor):
+    """The text of the install script with the block of THROW <code> moved to just after the one place of the text that is <anchor>."""
+    rest, block = stop_block(install, code)
+    assert rest.count(anchor) == 1, anchor
+    return rest.replace(anchor, anchor + " " + block)
+
+
+def wrap_stop_in(install, code, condition):
+    """The text of the install script with the block of THROW <code> inside IF <condition> BEGIN ... END;"""
+    _, block = stop_block(install, code)
+    at = install.index(block)
+    return install[:at] + f"IF {condition} BEGIN {block} END; " + install[at + len(block):].lstrip()
+
+
 SCHEDULE_ID_LOOKUP = r"DECLARE @schedule_id integer = \( SELECT s\.schedule_id FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = @schedule_name \); "
 SCHEDULE_ADD_WHEN_NEW = r"IF @schedule_id IS NULL BEGIN EXECUTE msdb\.dbo\.sp_add_schedule "
 SCHEDULE_ATTACH_TEST = (
     r"IF NOT EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobschedules AS js JOIN msdb\.dbo\.sysjobs AS j ON j\.job_id = js\.job_id "
     r"WHERE j\.name = @job_name AND js\.schedule_id = @schedule_id \) BEGIN EXECUTE msdb\.dbo\.sp_attach_schedule ")
+# The id from sp_add_schedule and the attach test as one run of text: nothing sets the id between them.
+SCHEDULE_ID_FROM_ADD = r"@schedule_id = @schedule_id OUTPUT; END; " + SCHEDULE_ATTACH_TEST
 
 
 class InstallScriptTests(unittest.TestCase):
@@ -3331,8 +3384,34 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertTrue(stop_position_problems(moved), f"THROW {code} at the end of the script passed")
                 self.assertTrue(job_problems(moved), f"THROW {code} at the end of the script passed job_problems")
 
+    def test_a_stop_that_does_not_run_on_every_path_is_found(self):
+        # Round 2 of PR 42, low 2: a stop moved into the proxy branch, or into the block of 50109, or wrapped in an IF, is above the first change
+        # in the text and still never runs for a proxy_account of none, so the install goes on as it did before the stops.
+        install = single_spaced(INSTALL)
+        proxy_branch = "IF @proxy_account NOT IN (N'none', N'remove') BEGIN"
+        block_of_50109 = "AND js.proxy_id IS NOT NULL ) BEGIN"
+        for code in ("50114", "50115", "50117"):
+            plants = (
+                ("moved into the proxy branch", move_stop_after(install, code, proxy_branch)),
+                ("moved into the block of 50109", move_stop_after(install, code, block_of_50109)),
+                ("wrapped in an IF on proxy_account", wrap_stop_in(install, code, "N'$(proxy_account)' <> N'none'")),
+                ("wrapped in IF 1 = 0", wrap_stop_in(install, code, "1 = 0")),
+            )
+            for what, planted in plants:
+                with self.subTest(stop=code, plant=what):
+                    if what.startswith("moved"):
+                        self.assertEqual(sorted(planted.split()), sorted(install.split()), "the move changed the words of the script")
+                    self.assertTrue(stop_position_problems(planted), f"THROW {code} {what} passed")
+                    self.assertTrue(job_problems(planted), f"THROW {code} {what} passed job_problems")
+                    self.assertTrue(install_problems(planted, single_spaced(LIVE_TEST)), f"THROW {code} {what} passed install_problems")
+            # A stop right after the CATCH of xp_fileexist is still at the top of the check batch, so it passes: the rule is not a
+            # ban on any move.
+            with self.subTest(stop=code, plant="moved to just after the CATCH of xp_fileexist"):
+                moved = move_stop_after(install, code, "@python_exists = 1, @folder_exists = 1; END CATCH;")
+                self.assertEqual(stop_position_problems(moved), [])
 
-WRAPPER =os.path.join(os.path.dirname(HERE), "install_missed_run_alarm.ps1")
+
+WRAPPER = os.path.join(os.path.dirname(HERE), "install_missed_run_alarm.ps1")
 # The stub that stands in for sqlcmd: it records its arguments and whether proxy_password, and the right value, is in its environment, and exits
 # with the code in STUB_EXIT. The password of the tests is a test value.
 STUB_PY = """import json, os, sys

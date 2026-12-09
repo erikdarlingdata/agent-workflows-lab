@@ -19,10 +19,12 @@ again: a job, a proxy or a credential that exists is updated, not made twice, a 
 lost its step or its server gets them back, and the job history is kept. The schedule is
 made once and then left alone, so a schedule that someone changed by hand stays changed.
 A rerun does not change whether the job is enabled, and says so when the job or the schedule is
-disabled. The script stops, before it changes anything, when a job of this name exists that it did
-not make (50114), when a schedule of this name exists that is not attached to the job (50115: drop
-or rename it, it may be one that an earlier run made and left, then run again), when alarm_folder makes the step output path longer
-than the 200 characters that msdb keeps (50117), and when the proxy login is disabled (50116).
+disabled. The script stops, before it changes anything, when a job of this name exists that is not
+owned by sa, has a step other than step 1, does not start at step 1 or deletes itself (50114), when
+a schedule of this name exists that is not attached to the job (50115: drop or rename it, it may be
+one that an earlier run made and left, then run again), when alarm_folder makes the step output
+path longer than the 200 characters that msdb keeps (50117), and when the proxy login is disabled
+(50116).
 
     sqlcmd -S <server> -d AgentWorkflowsLab -E -b -i install_missed_run_alarm.sql ^
         -v python_path="C:\Program Files\Python312\python.exe" alarm_folder="C:\ProgramData\AlarmHost" proxy_account="none"

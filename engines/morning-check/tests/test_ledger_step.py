@@ -1422,5 +1422,42 @@ class PlantedDefects(unittest.TestCase):
                 self.assertTrue(found, f"the planted defect '{description}' passed {check}")
 
 
+@unittest.skipUnless(os.name == "nt", "the step before sqlcmd is a line for cmd.exe, so it runs only where cmd.exe is")
+class LoginScriptStepBeforeSqlcmd(unittest.TestCase):
+    """The line in the header of ledger_login.sql that stops a run when LedgerPassword is not set, run in cmd.exe with a stub in
+    place of sqlcmd. A refusal has to leave a nonzero exit code: a window or a wrapper that reads the code (PR 31 did the same for
+    the proxy password of the sql-agent install) must not read a refusal as a run that worked."""
+
+    def line_with_a_stub(self, folder):
+        line = next(text.strip() for text in login_script_text().splitlines() if text.strip().startswith("if not defined LedgerPassword"))
+        before_sqlcmd, found, _ = line.partition(" else sqlcmd ")
+        self.assertTrue(found, "the line has no sqlcmd after its else")
+        marker, stub = os.path.join(folder, "ran.txt"), os.path.join(folder, "stub.py")
+        with open(stub, "w", encoding="utf-8") as handle:
+            handle.write(f"open({marker!r}, 'w').close()\n")
+        return before_sqlcmd + f' else "{sys.executable}" "{stub}"', marker
+
+    def run_line(self, line, password):
+        env = {key: value for key, value in os.environ.items() if key.lower() != "ledgerpassword"}
+        if password is not None:
+            env["LedgerPassword"] = password
+        return subprocess.run(f'cmd.exe /d /s /c "{line}"', env=env, capture_output=True, text=True, timeout=60)
+
+    def test_a_refusal_exits_nonzero_and_does_not_start_sqlcmd(self):
+        with tempfile.TemporaryDirectory() as folder:
+            line, marker = self.line_with_a_stub(folder)
+            done = self.run_line(line, None)
+            self.assertIn("Set LedgerPassword first", done.stdout)
+            self.assertEqual(done.returncode, 1)
+            self.assertFalse(os.path.exists(marker), "sqlcmd was started with no password")
+
+    def test_a_password_that_is_set_starts_sqlcmd_and_exits_zero(self):
+        with tempfile.TemporaryDirectory() as folder:
+            line, marker = self.line_with_a_stub(folder)
+            done = self.run_line(line, "a-test-password")
+            self.assertEqual(done.returncode, 0)
+            self.assertTrue(os.path.exists(marker), "sqlcmd was not started with a password set")
+
+
 if __name__ == "__main__":
     unittest.main()
