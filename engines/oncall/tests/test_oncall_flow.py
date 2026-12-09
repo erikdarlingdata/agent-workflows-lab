@@ -11,6 +11,7 @@ row. No case calls a model, a SQL Server or a service outside 127.0.0.1.
 """
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -129,12 +130,14 @@ class TheFlow(unittest.TestCase):
 
 
 def takeover(plants=()):
-    """A submit that fails, a run at once, and a run after the stale limit, on one ledger. Each run has a fresh replay."""
+    """A submit that fails, a run at once, and a run after the stale limit, on one ledger and one report folder. Each run has a
+    fresh replay."""
     ledger = d.LedgerStub()
-    first = d.play(d.CASES[0], plants, ledger, dead_submit=True)
-    second = d.play(d.CASES[0], plants, ledger)
-    ledger.advance(901)
-    third = d.play(d.CASES[0], plants, ledger)
+    with tempfile.TemporaryDirectory() as reports:
+        first = d.play(d.CASES[0], plants, ledger, dead_submit=True, reports=reports)
+        second = d.play(d.CASES[0], plants, ledger, reports=reports)
+        ledger.advance(901)
+        third = d.play(d.CASES[0], plants, ledger, reports=reports)
     decisions = [c["answer"]["decision"] for c in ledger.calls if c["call"]["call"] == "begin_step"]
     finished = [c["call"] for c in ledger.calls if c["call"]["call"] == "finish_step"]
     return [(r["outcome"], r["run_status"]) for r in (first, second, third)], decisions, finished, third
@@ -155,6 +158,45 @@ class TheLedger(unittest.TestCase):
         self.assertEqual([(c["attempt"], c["step_status"]) for c in finished], [(2, "finished")])
         self.assertEqual([c["answer"]["status"] for c in third["calls"] if c["step"] == "oncall-submit"], ["ok"])
         self.assertEqual([c["answer"]["lite_status"] for c in third["calls"] if c["step"] == "oncall-submit"], ["reported"])
+
+    def test_a_takeover_ends_with_local_files_that_hold_the_report_that_lite_holds(self):
+        ledger = d.LedgerStub()
+        with tempfile.TemporaryDirectory() as reports:
+            first = d.play(d.CASES[0], ledger=ledger, dead_submit=True, reports=reports)  # writes its report, Lite never gets it
+            ledger.advance(901)
+            second = d.play(d.CASES[1], ledger=ledger, reports=reports)  # another report, and Lite gets that one
+        sent = {r: [c for c in row["calls"] if c["step"] == "oncall-write-report"][0]["body"]["report"]["summary"]
+                for r, row in (("first", first), ("second", second))}
+        self.assertNotEqual(sent["first"], sent["second"])
+        self.assertEqual((first["outcome"], first["report_md"]), ("submit_failed", None))  # the final files are not made before the submit
+        self.assertEqual(second["outcome"], "submitted")
+        self.assertEqual(second["report_json"]["report"]["summary"], sent["second"])
+        self.assertIn(sent["second"].splitlines()[0][:30], second["report_md"])
+        self.assertEqual(second["report_json"]["report"], second["submit_file"])
+
+    def test_a_refused_submit_frees_the_key_so_the_next_run_goes_at_once(self):
+        ledger = d.LedgerStub()
+        first = d.play(d.CASES[0], ledger=ledger, refused_submit=True)
+        self.assertEqual((first["outcome"], first["run_status"]), ("submit_refused", "failed"))
+        self.assertEqual([c["call"]["step_status"] for c in ledger.calls if c["call"]["call"] == "finish_step"], ["failed"])
+        second = d.play(d.CASES[0], ledger=ledger)
+        self.assertEqual((second["outcome"], second["run_status"]), ("submitted", "succeeded"))
+
+    def test_a_step_that_the_ledger_holds_as_finished_is_not_submitted_again(self):
+        ledger = d.LedgerStub()
+        d.play(d.CASES[0], ledger=ledger)
+        second = d.play(d.CASES[0], ledger=ledger)
+        self.assertEqual((second["outcome"], second["run_status"]), ("already_submitted", "succeeded"))
+        self.assertNotIn("oncall-submit", names(second))
+        self.assertIsNone(second["submit_file"])
+
+    def test_a_ledger_that_cannot_start_the_run_stops_the_flow_after_the_claim(self):
+        ledger = d.LedgerStub()
+        ledger.failing = {"start_run"}
+        row = d.play(d.CASES[0], ledger=ledger)
+        self.assertEqual((row["outcome"], row["run_status"]), ("ledger_failed", None))
+        self.assertEqual(names(row)[-1], "oncall-claim")
+        self.assertEqual(ledger_calls(row), ["start_run"])
 
 
 PLANTS = [("submit_before_write", "submitted-report"), ("no_effect_key", "submitted-report"), ("stale_300", "submitted-report"),
@@ -179,6 +221,24 @@ class Plants(unittest.TestCase):
     def test_a_failed_submit_that_frees_the_key_is_caught_by_the_takeover_case(self):
         _, decisions, _, _ = takeover({"failed_submit_finishes_step"})
         self.assertNotEqual(decisions, ["go", "in_progress", "go"])
+
+    def test_a_refused_submit_that_leaves_the_key_begun_is_caught(self):
+        ledger = d.LedgerStub()
+        d.play(d.CASES[0], {"no_finish_step_after_refusal"}, ledger, refused_submit=True)
+        second = d.play(d.CASES[0], {"no_finish_step_after_refusal"}, ledger)
+        self.assertEqual(second["outcome"], "submit_in_progress")
+
+    def test_a_finished_step_that_is_submitted_again_is_caught(self):
+        ledger = d.LedgerStub()
+        d.play(d.CASES[0], ledger=ledger)
+        second = d.play(d.CASES[0], {"already_done_submits"}, ledger)
+        self.assertIn("oncall-submit", names(second))
+
+    def test_a_run_that_goes_on_after_start_run_failed_is_caught(self):
+        ledger = d.LedgerStub()
+        ledger.failing = {"start_run"}
+        row = d.play(d.CASES[0], {"failed_start_run_goes_on"}, ledger)
+        self.assertIn("oncall-window", names(row))
 
     def test_already_succeeded_that_ends_as_a_failure_is_caught(self):
         ledger = d.LedgerStub()

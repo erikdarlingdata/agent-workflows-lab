@@ -12,26 +12,25 @@ Input (JSON object):
     proposed_fix  optional: the proposed_fix of the investigation, {what, why, how_to_test}. It goes in the local files only,
                   marked "for a person, not sent". The submit never carries it.
 
-Never replaces a file. When either file of the request is on disk, neither is written and the answer says which were kept: a
-second run of a request whose lease lapsed must not overwrite the first run's report, and a pair made of two runs would
-disagree with itself.
+Never touches the final files. It writes this run's report under temporary names next to them, reports/oncall/<request_id>.<claim_id>.md.tmp
+and .json.tmp (the claim_id is the one of the report), and replaces those when the same claim writes again. oncall_submit
+moves them to <request_id>.md and .json only when Lite answers `reported`, and removes them when Lite answers `already_reported`.
+So when a run ends, the final files hold the report that Lite holds for the request, never one that Lite did not get: a run that
+takes over from another one writes a different report, and keeping the first run's files would show a person a report that
+Lite never had (#131).
 
-Output: status, lite_status, continue, outcome, request_id, written, kept, reasons.
-    ok            written lists the file names that were created (both), kept lists the names that were already there (then
-                  written is empty). continue is true in both cases, because the report is still submitted.
+Output: status, lite_status, continue, outcome, request_id, written, reasons.
+    ok            written lists the two temporary file names (md, then json). continue is true.
     precondition  the input is not valid. Outcome bad_input, continue false.
-    error         a file could not be written. Outcome write_failed, continue false. A file that was created before the failure
-                  stays, and a retry then keeps it.
+    error         a file could not be written. Outcome write_failed, continue false.
 The folder is reports/oncall under the root of the repository, and .gitignore lists it (R10).
 """
 import json
 import sys
-from pathlib import Path
 
 import oc_common as oc
 import mc_common as mc
 
-REPORT_DIR = oc.HERE.parent.parent / "reports" / "oncall"
 FIX_NOTE = "for a person, not sent"
 REQUEST_FIELDS = ("server", "family", "first_metric")
 
@@ -105,32 +104,27 @@ def run(doc, config, report_dir=None):
         return oc.bad_input("request_id must be the GUID of a request")
     if not isinstance(report, dict) or report.get("request_id") != request_id:
         return oc.bad_input("report must be the arguments of submit_investigation_report for this request_id")
+    if not isinstance(report.get("claim_id"), str) or not oc.REQUEST_ID.fullmatch(report["claim_id"]):
+        return oc.bad_input("report.claim_id must be the GUID of the claim")
     try:
         request, fix = read_request(doc.get("request")), read_fix(doc.get("proposed_fix"))
     except ValueError as e:
         return oc.bad_input(str(e))
-    folder = Path(report_dir) if report_dir else REPORT_DIR
-    paths = {"md": folder / f"{request_id}.md", "json": folder / f"{request_id}.json"}
-    names = [p.name for p in paths.values()]
-    kept = [p.name for p in paths.values() if p.exists()]
-    if kept:
-        return oc.result("ok", True, reasons=[f"{', '.join(kept)} already on disk, so nothing was written and nothing was replaced"],
-                         request_id=request_id, written=[], kept=kept)
+    paths = oc.local_paths(request_id, report["claim_id"], report_dir)
     texts = {"md": markdown(request_id, report, request, fix),
              "json": json.dumps({"request_id": request_id, "request": request, "report": report, "proposed_fix": fix},
                                 indent=2, ensure_ascii=True) + "\n"}
     written = []
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        paths["md"].parent.mkdir(parents=True, exist_ok=True)
         for kind, path in paths.items():
-            # "x" fails when the file exists, so a file that appeared since the check above is never replaced.
-            with open(path, "x", encoding="utf-8", newline="\n") as f:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:  # a temporary name of this claim: a second write replaces it
                 f.write(texts[kind])
             written.append(path.name)
     except OSError as e:
-        return oc.result("error", False, "write_failed", request_id=request_id, written=written, kept=[],
+        return oc.result("error", False, "write_failed", request_id=request_id, written=written,
                          reasons=[f"a report file could not be written: {e.__class__.__name__}: {mc.shown(e, 200)}"])
-    return oc.result("ok", True, request_id=request_id, written=written, kept=[], reasons=[f"wrote {', '.join(names)}"])
+    return oc.result("ok", True, request_id=request_id, written=written, reasons=[f"wrote {', '.join(written)}"])
 
 
 if __name__ == "__main__":

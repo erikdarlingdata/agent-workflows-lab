@@ -11,9 +11,13 @@ The step asks `tools/list` first, as oncall_claim does: Lite serves submit_inves
 mcp_allow_investigations is true and mcp_allow_writes is false.
 
 Output: status, lite_status, continue, outcome, request_id, answer, reasons.
-    reported          ok, continue true, outcome submitted.
+    reported          ok, continue true, outcome submitted. The local copy of this claim (oncall_write_report, temporary names)
+                      replaces the final files reports/oncall/<request_id>.md and .json, and `promoted` lists their names.
     already_reported  ok, continue true, outcome already_submitted. The request holds a report already (this run's own earlier
-                      submit, or another run's), and Lite's own key makes a second submit safe.
+                      submit, or another run's), and Lite's own key makes a second submit safe. The final local files that are
+                      there stay, because they hold the report that Lite holds, and the temporary files of this claim are
+                      removed (`promoted` is empty).
+    Any other answer leaves the local files as they are: the temporary ones stay, and the final ones are not touched.
     any other word of Lite (refused, invalid, lease_lost, not_found, unsupported_format, ...)
                       error, continue false, outcome submit_refused. answer is Lite's answer with the token hidden, so the
                       hints that name the cap or the problem are kept.
@@ -23,6 +27,7 @@ Output: status, lite_status, continue, outcome, request_id, answer, reasons.
     input that is not valid   precondition, outcome bad_input.
 answer is Lite's answer with the token hidden in each string. The step sends nothing but `submit`.
 """
+import os
 import sys
 
 import oc_common as oc
@@ -30,7 +35,28 @@ import oc_common as oc
 ANSWERED = {"reported": ("ok", True, "submitted"), "already_reported": ("ok", True, "already_submitted")}
 
 
-def run(doc, config, call=None, list_tools=None, get_token=None, lite_config=None):
+def settle_local_copy(request_id, claim_id, reported, report_dir, reasons):
+    """The local copy of the report of this claim (oncall_write_report), once Lite has answered that it holds a report. When
+    Lite answered `reported`, the temporary files replace the final ones (an atomic replace, so a final file is never half
+    written), because the final files must hold the report that Lite holds. When it answered `already_reported`, another report
+    is the one Lite holds, so the final files that are there stay and the temporary ones are removed. Returns the final file
+    names that were replaced. A temporary file that is not there is skipped (the write step did not run for this claim)."""
+    promoted = []
+    final, temporary = oc.local_paths(request_id, None, report_dir), oc.local_paths(request_id, claim_id, report_dir)
+    for kind, path in temporary.items():
+        try:
+            if reported:
+                if path.exists():
+                    os.replace(path, final[kind])
+                    promoted.append(final[kind].name)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as e:
+            reasons.append(f"the local file {path.name} could not be {'moved' if reported else 'removed'}: {e.__class__.__name__}")
+    return promoted
+
+
+def run(doc, config, call=None, list_tools=None, get_token=None, lite_config=None, report_dir=None):
     problem = oc.check_fields(doc, ("submit",))
     if problem:
         return oc.bad_input(problem)
@@ -40,8 +66,8 @@ def run(doc, config, call=None, list_tools=None, get_token=None, lite_config=Non
     request_id = submit.get("request_id")
     if not isinstance(request_id, str) or not oc.REQUEST_ID.fullmatch(request_id):
         return oc.bad_input("submit.request_id must be the GUID of a request")
-    if not isinstance(submit.get("claim_id"), str) or not submit["claim_id"]:
-        return oc.bad_input("submit.claim_id must be the claim_id of the claim")
+    if not isinstance(submit.get("claim_id"), str) or not oc.REQUEST_ID.fullmatch(submit["claim_id"]):
+        return oc.bad_input("submit.claim_id must be the GUID of the claim")
     token = ""
     if call is None:
         try:
@@ -63,8 +89,9 @@ def run(doc, config, call=None, list_tools=None, get_token=None, lite_config=Non
     answer = oc.without_token(payload, token)
     if payload.get("status") in ANSWERED:
         status, cont, outcome = ANSWERED[payload["status"]]
-        return oc.result(status, cont, outcome, word, [f"Lite answered {word} for request {request_id}"],
-                         request_id=request_id, answer=answer)
+        reasons = [f"Lite answered {word} for request {request_id}"]
+        promoted = settle_local_copy(request_id, submit["claim_id"], payload["status"] == "reported", report_dir, reasons)
+        return oc.result(status, cont, outcome, word, reasons, request_id=request_id, answer=answer, promoted=promoted)
     return oc.result("error", False, "submit_refused", word, [f"Lite answered {word} to the report of request {request_id}"],
                      request_id=request_id, answer=answer)
 

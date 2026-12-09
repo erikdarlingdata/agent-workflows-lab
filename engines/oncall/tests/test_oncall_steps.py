@@ -118,7 +118,8 @@ class ReplayCase(unittest.TestCase):
 
     def submit(self, lite=None, **changes):
         lite = lite or self.lite
-        return oncall_submit.run({"submit": submit_args(**changes)}, CONFIG, call=lite.call, list_tools=lite.list_tools)
+        return oncall_submit.run({"submit": submit_args(**changes)}, CONFIG, call=lite.call, list_tools=lite.list_tools,
+                                 report_dir=self.tmp / "reports")
 
 
 class TheClaim(ReplayCase):
@@ -251,6 +252,41 @@ class TheSubmit(ReplayCase):
         self.assertEqual((out["status"], out["lite_status"], out["continue"], out["outcome"]), ("ok", "reported", True, "submitted"))
         self.assertEqual(json.loads(self.submit_file.read_text(encoding="utf-8")), submit_args())
 
+    def write_local(self, **changes):
+        """The local copy of a report, as oncall_write_report makes it, in the folder of this case."""
+        out = oncall_write_report.run({"request_id": REQUEST_ID, "report": submit_args(**changes)}, CONFIG, report_dir=self.tmp / "reports")
+        self.assertEqual(out["status"], "ok", out)
+        return oc.local_paths(REQUEST_ID, folder=self.tmp / "reports"), oc.local_paths(REQUEST_ID, CLAIM_ID, self.tmp / "reports")
+
+    def test_a_reported_answer_moves_the_local_copy_of_this_claim_to_the_final_files(self):
+        self.claimed()
+        final, temporary = self.write_local()
+        for path in final.values():  # a report of an earlier run that Lite never got
+            path.write_text("an earlier run", encoding="utf-8")
+        out = self.submit()
+        self.assertEqual((out["outcome"], out["promoted"]), ("submitted", [final["md"].name, final["json"].name]))
+        self.assertFalse(any(p.exists() for p in temporary.values()))
+        self.assertEqual(json.loads(final["json"].read_text(encoding="utf-8"))["report"], submit_args())
+        self.assertIn(REQUEST_ID, final["md"].read_text(encoding="utf-8"))
+
+    def test_an_already_reported_answer_keeps_the_final_files_and_removes_the_temporary_ones(self):
+        self.claimed()
+        self.submit()  # the report that Lite holds
+        final, temporary = self.write_local(summary="a second run says something else", verdict="needs_person")
+        for path in final.values():
+            path.write_text("the files of the first run", encoding="utf-8")
+        out = self.submit(summary="a second run says something else", verdict="needs_person")
+        self.assertEqual((out["outcome"], out["promoted"]), ("already_submitted", []))
+        self.assertEqual([p.read_text(encoding="utf-8") for p in final.values()], ["the files of the first run"] * 2)
+        self.assertFalse(any(p.exists() for p in temporary.values()))
+
+    def test_an_answer_that_is_not_a_report_leaves_every_local_file_as_it_is(self):
+        final, temporary = self.write_local()  # no claim: Lite answers lease_lost
+        out = self.submit()
+        self.assertEqual(out["outcome"], "submit_refused")
+        self.assertTrue(all(p.exists() for p in temporary.values()))
+        self.assertFalse(any(p.exists() for p in final.values()))
+
     def test_a_second_submit_is_already_submitted_and_still_goes_on(self):
         self.claimed()
         self.submit()
@@ -297,7 +333,7 @@ class TheReport(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.folder = Path(self._tmp.name) / "reports" / "oncall"
-        self.md, self.js = self.folder / f"{REQUEST_ID}.md", self.folder / f"{REQUEST_ID}.json"
+        self.md, self.js = (oc.local_paths(REQUEST_ID, CLAIM_ID, self.folder)[k] for k in ("md", "json"))  # the temporary files
 
     def write(self, report=None, **fields):
         doc = {"request_id": REQUEST_ID, "report": report or submit_args(), **fields}
@@ -306,7 +342,7 @@ class TheReport(unittest.TestCase):
     def test_the_two_files_are_written_with_the_report_and_a_fix_marked_for_a_person(self):
         fix = {"what": "Shorten the transaction", "why": "Session 57 held it open", "how_to_test": "Run it on a copy"}
         out = self.write(request={"server": "lab-f", "family": "blocking", "first_metric": "Blocking Detected"}, proposed_fix=fix)
-        self.assertEqual((out["status"], out["continue"], out["outcome"], out["kept"]), ("ok", True, None, []))
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, None))
         self.assertEqual(out["written"], [self.md.name, self.js.name])
         saved = json.loads(self.js.read_text(encoding="utf-8"))
         self.assertEqual(saved["report"], submit_args())  # what Lite gets, and nothing of the fix in it
@@ -315,20 +351,22 @@ class TheReport(unittest.TestCase):
         for part in (REQUEST_ID, "Verdict: real", "Session 57 held a row lock", "lab-f", "Shorten the transaction", "for a person, not sent"):
             self.assertIn(part, text)
 
-    def test_a_file_that_is_there_is_never_replaced(self):
-        self.write()
-        before = (self.md.read_bytes(), self.js.read_bytes())
-        out = self.write(submit_args(summary="a second run says something else", verdict="needs_person"))
-        self.assertEqual((out["status"], out["continue"], out["written"], sorted(out["kept"])), ("ok", True, [], sorted([self.md.name, self.js.name])))
-        self.assertEqual((self.md.read_bytes(), self.js.read_bytes()), before)
-
-    def test_a_lone_file_means_nothing_is_written_so_no_pair_is_made_of_two_runs(self):
-        self.folder.mkdir(parents=True)
-        self.md.write_text("an earlier run", encoding="utf-8")
+    def test_the_final_files_are_never_touched_and_never_made(self):
         out = self.write()
-        self.assertEqual((out["status"], out["written"], out["kept"]), ("ok", [], [self.md.name]))
-        self.assertFalse(self.js.exists())
-        self.assertEqual(self.md.read_text(encoding="utf-8"), "an earlier run")
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), sorted(out["written"]))  # only the temporary files
+        self.folder.mkdir(parents=True, exist_ok=True)
+        final = oc.local_paths(REQUEST_ID, folder=self.folder)
+        for path in final.values():
+            path.write_text("the report that Lite holds", encoding="utf-8")
+        out = self.write(submit_args(summary="a second run says something else", verdict="needs_person"))
+        self.assertEqual((out["status"], out["continue"], out["written"]), ("ok", True, [self.md.name, self.js.name]))
+        self.assertEqual([p.read_text(encoding="utf-8") for p in final.values()], ["the report that Lite holds"] * 2)
+        self.assertEqual(json.loads(self.js.read_text(encoding="utf-8"))["report"]["verdict"], "needs_person")  # the new report replaced the old temporary one
+
+    def test_a_report_with_a_claim_id_that_is_not_a_guid_names_no_file(self):
+        out = self.write(submit_args(claim_id="../x"))
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"))
+        self.assertFalse(self.folder.exists())
 
     def test_a_request_id_that_is_not_a_guid_names_no_file(self):
         for bad in ("../outside", "NUL", REQUEST_ID + "/x", ""):
@@ -443,9 +481,18 @@ class Plants(unittest.TestCase):
         return mock.patch.object(oncall_submit, "ANSWERED", {"reported": oncall_submit.ANSWERED["reported"]})
 
     @staticmethod
-    def an_existing_file_is_not_seen():
-        real = Path.exists
-        return mock.patch.object(Path, "exists", lambda self: False if self.suffix in (".md", ".json") and self.stem == REQUEST_ID else real(self))
+    def the_local_copy_goes_to_the_final_files():
+        real = oc.local_paths
+        return mock.patch.object(oc, "local_paths", lambda request_id, claim_id=None, folder=None: real(request_id, None, folder))
+
+    @staticmethod
+    def the_submit_leaves_the_local_copy_where_it_is():
+        return mock.patch.object(oncall_submit, "settle_local_copy", lambda *args: [])
+
+    @staticmethod
+    def the_submit_replaces_the_final_files_on_every_answer():
+        real = oncall_submit.settle_local_copy
+        return mock.patch.object(oncall_submit, "settle_local_copy", lambda request_id, claim_id, reported, *rest: real(request_id, claim_id, True, *rest))
 
     @staticmethod
     def the_fix_is_dropped():
@@ -492,12 +539,14 @@ class Plants(unittest.TestCase):
             ("a failed schedule read stops the step", self.a_schedule_failure_stops(), TheWindow, "test_a_schedule_read_that_failed_is_a_read_error_for_the_gate_and_never_a_stop"),
             ("a refusal of Lite goes on as submitted", self.a_refusal_goes_on(), TheSubmit, "test_each_refusal_of_lite_is_submit_refused_and_keeps_its_hints"),
             ("already_reported is a refusal", self.already_reported_is_a_refusal(), TheSubmit, "test_a_second_submit_is_already_submitted_and_still_goes_on"),
-            ("an existing report is replaced", self.an_existing_file_is_not_seen(), TheReport, "test_a_file_that_is_there_is_never_replaced"),
+            ("the local copy goes to the final files", self.the_local_copy_goes_to_the_final_files(), TheReport, "test_the_final_files_are_never_touched_and_never_made"),
+            ("the submit leaves the local copy where it is", self.the_submit_leaves_the_local_copy_where_it_is(), TheSubmit, "test_a_reported_answer_moves_the_local_copy_of_this_claim_to_the_final_files"),
+            ("the submit replaces the final files on every answer", self.the_submit_replaces_the_final_files_on_every_answer(), TheSubmit, "test_an_already_reported_answer_keeps_the_final_files_and_removes_the_temporary_ones"),
             ("the proposed fix is not written", self.the_fix_is_dropped(), TheReport, "test_the_two_files_are_written_with_the_report_and_a_fix_marked_for_a_person"),
             ("any text names a file", self.any_request_id_names_a_file(), TheReport, "test_a_request_id_that_is_not_a_guid_names_no_file"),
             ("a refused submit ends the run as a success", self.a_refused_submit_ends_the_run_as_succeeded(), TheEnds, "test_each_stop_has_the_ledger_end_of_r5"),
         ]
-        self.assertEqual(len(plants), 13)
+        self.assertEqual(len(plants), 15)
         for description, patch, case_class, method in plants:
             with self.subTest(plant=description):
                 self.assertTrue(self.caught(case_class, method, patch), f"the planted defect '{description}' passed its case")

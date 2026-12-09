@@ -23,6 +23,22 @@ REQUEST_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-
 # Lite's own rule for an agent_id (the incident night of lite-replay applies it too).
 AGENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 
+# The folder of the local copy of each report: reports/oncall under the root of the repository, listed in .gitignore (R10). A test
+# points it elsewhere through tests/with_report_dir.py, so no test leaves files in the repository.
+REPORT_DIR = HERE.parent.parent / "reports" / "oncall"
+
+
+def local_paths(request_id, claim_id=None, folder=None):
+    """The two local files of a report, {"md": path, "json": path}. With no claim_id they are the final files, which hold the
+    report that Lite holds for the request. With a claim_id they are the temporary files of the run that holds that claim:
+    oncall_write_report writes them, and oncall_submit moves them to the final names only when Lite answers `reported`, so a run
+    that did not submit never changes the final files. Both ids are GUIDs (checked by the callers), so a name is never a path."""
+    folder = Path(folder) if folder else REPORT_DIR
+    suffix = "" if claim_id is None else f".{claim_id}"
+    tmp = "" if claim_id is None else ".tmp"
+    return {kind: folder / f"{request_id}{suffix}.{kind}{tmp}" for kind in ("md", "json")}
+
+
 CLAIM_TOOL = "claim_investigation_request"
 SUBMIT_TOOL = "submit_investigation_report"
 SCHEDULES_TOOL = "get_collector_schedules"

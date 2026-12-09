@@ -67,6 +67,7 @@ class LedgerStub:
         self.calls = []
         self.now = 0.0
         self.runs = {}
+        self.failing = set()  # the names of calls that raise an error, for a test of a ledger that is down
         self.steps = {}
 
     def advance(self, seconds):
@@ -75,6 +76,8 @@ class LedgerStub:
     def call(self, body):
         body = copy.deepcopy(body)
         try:
+            if body["call"] in self.failing:
+                raise LedgerError("50000 the ledger is down")
             answer = getattr(self, "do_" + body["call"])(body)
         except LedgerError as e:
             self.calls.append({"call": body, "answer": {"status": "error", "message": str(e)}})
@@ -183,7 +186,7 @@ CASES = [
 
 
 @contextmanager
-def environment(case, tmp, tools=None):
+def environment(case, tmp, tools=None, reports=None):
     """A fresh replay of the incident night for the case, a runner config that points at it, and the steps. Yields an object with
     the folders, the url and the steps. The replay, the night folder and the model folder are all new for each call."""
     nights = tmp / "nights"
@@ -199,7 +202,9 @@ def environment(case, tmp, tools=None):
         "lite_mcp_url": url, "lite_token_command": [sys.executable, "-c", f"print('{TOKEN}')"],
         "claude_command": [sys.executable, str(HERE / "model_wrapper.py")], "model": "replay"}), encoding="utf-8")
     steps = step_runner.load_steps(STEPS_FILE)
-    steps["oncall-write-report"] = {**steps["oncall-write-report"], "command": ["python", "engines/oncall/tests/write_report_to.py"]}
+    for name, module in (("oncall-write-report", "oncall_write_report"), ("oncall-submit", "oncall_submit")):
+        steps[name] = {**steps[name], "command": ["python", "engines/oncall/tests/with_report_dir.py", module]}
+    reports = Path(reports) if reports else tmp / "reports"
     if case.tools:
         component = tmp / "investigation-step"
         shutil.copytree(ROOT / "components" / "investigation-step", component)
@@ -207,11 +212,11 @@ def environment(case, tmp, tools=None):
         command = list(steps["investigation-step"]["command"])
         command[command.index("--component") + 1] = str(component)
         steps["investigation-step"] = {**steps["investigation-step"], "command": command}
-    env = {"ONCALL_MODEL_ROOT": str(tmp / "models"), "ONCALL_REPORT_DIR": str(tmp / "reports"), "LITE_REPLAY_NIGHT": case.name}
+    env = {"ONCALL_MODEL_ROOT": str(tmp / "models"), "ONCALL_REPORT_DIR": str(reports), "LITE_REPLAY_NIGHT": case.name}
     try:
         with mock.patch.dict(os.environ, env):
             yield {"url": url, "steps": steps, "runner_config": runner_config, "submit_file": submit_file, "step_configs": {},
-                   "models": tmp / "models" / case.name / "model" / "investigation-step", "reports": tmp / "reports",
+                   "models": tmp / "models" / case.name / "model" / "investigation-step", "reports": reports,
                    "tmp": tmp, "case": case}
     finally:
         server.shutdown()
@@ -282,11 +287,11 @@ def run_flow(env, ledger, execution_id, plants=()):
     # Lite's claim is the lock (R2), so the run row starts only now: a poll with no open request and a refused claim make no ledger
     # call at all (#131).
     started = ledger_call({"call": "start_run", "workflow_name": WORKFLOW})
-    if started is None:
+    if started is None and "failed_start_run_goes_on" not in plants:
         run["outcome"] = "ledger_failed"
         return run
     state["started"] = True
-    if started["decision"] == "already_succeeded":
+    if started is not None and started["decision"] == "already_succeeded":
         run["outcome"] = "already_succeeded"
         if "already_succeeded_fails" in plants:
             return finish("failed", "already_succeeded")
@@ -349,9 +354,9 @@ def run_flow(env, ledger, execution_id, plants=()):
     if began is None:
         run["outcome"] = "ledger_failed"
         return finish("failed", "ledger_failed")
-    if began["decision"] == "already_done":
+    if began["decision"] == "already_done" and "already_done_submits" not in plants:
         return finish(oc.ledger_end("ok", "already_submitted"), "already_submitted")
-    if began["decision"] != "go":
+    if began["decision"] not in ("go", "already_done"):
         return finish(oc.ledger_end("ok", "submit_in_progress"), "submit_in_progress")
     submitted = step("oncall-submit", submitting)
     key = {"effect_key": effect["effect_key"], "attempt": began["attempts"]}
@@ -364,7 +369,8 @@ def run_flow(env, ledger, execution_id, plants=()):
         if "failed_submit_finishes_step" in plants:
             ledger_call({"call": "finish_step", **key, "step_status": "failed"})
         return stop(submitted)
-    ledger_call({"call": "finish_step", **key, "step_status": "failed"})  # refused or not served: the report surely did not go
+    if "no_finish_step_after_refusal" not in plants:
+        ledger_call({"call": "finish_step", **key, "step_status": "failed"})  # refused or not served: the report surely did not go
     return stop(submitted)
 
 
@@ -396,29 +402,47 @@ def read_text(path):
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
-def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submit=False):
+def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submit=False, reports=None, refused_submit=False):
     """Runs the case once from a fresh replay and returns its row of the fixture. `after` is a function of (env, ledger) that runs
     a flow first on the same replay (the second run of a night), and the row is the run that follows it. `dead_submit` points
-    oncall-submit at a port that nothing listens on, so its call fails (outcome submit_failed)."""
+    oncall-submit at a port that nothing listens on, so its call fails (outcome submit_failed). `refused_submit` points it at a
+    second replay that holds no claim, so Lite answers lease_lost (outcome submit_refused). `reports` is a report folder that
+    outlives the run, so a second run of a takeover sees the files of the first."""
     import uuid
     execution_id = execution_id or str(uuid.uuid4())
     ledger = ledger or LedgerStub()
-    with tempfile.TemporaryDirectory() as folder, environment(case, Path(folder), tools=case.tools) as env:
-        if dead_submit:
-            dead = Path(folder) / "dead.json"
-            dead.write_text(json.dumps({**json.loads(env["runner_config"].read_text(encoding="utf-8")),
-                                        "lite_mcp_url": "http://127.0.0.1:9/"}), encoding="utf-8")
-            env["step_configs"]["oncall-submit"] = dead
-        if after:
-            after(env, ledger)
-            ledger.calls.clear()
-        run = run_flow(env, ledger, execution_id, plants)
-        reports = env["reports"]
-        request_id = json.loads((NIGHT_DIR / "investigation.json").read_text(encoding="utf-8"))["request_id"]
-        row = {"calls": run["calls"], "outcome": run["outcome"], "run_status": run["run_status"], "run_key": run["run_key"],
-               "submit_file": read_json(env["submit_file"]), "report_md": read_text(reports / f"{request_id}.md"),
-               "report_json": read_json(reports / f"{request_id}.json"), "ledger": ledger.calls}
-        return normalized(row, execution_id, env["tmp"])
+    with tempfile.TemporaryDirectory() as folder, environment(case, Path(folder), tools=case.tools, reports=reports) as env:
+        other = None
+        if dead_submit or refused_submit:
+            url = "http://127.0.0.1:9/"
+            if refused_submit:
+                other = lite_replay.make_server(lite_replay.Replay(NIGHT, nights_dir=Path(folder) / "nights"), 0)
+                threading.Thread(target=other.serve_forever, daemon=True).start()
+                url = f"http://127.0.0.1:{other.server_address[1]}/"
+            config = Path(folder) / "other-lite.json"
+            config.write_text(json.dumps({**json.loads(env["runner_config"].read_text(encoding="utf-8")), "lite_mcp_url": url}),
+                              encoding="utf-8")
+            env["step_configs"]["oncall-submit"] = config
+        try:
+            return play_in(env, case, plants, ledger, execution_id, after)
+        finally:
+            if other is not None:
+                other.shutdown()
+                other.server_close()
+
+
+def play_in(env, case, plants, ledger, execution_id, after):
+    """The run of `play`, and its row: the calls, the end, the file Lite got, and the final local files."""
+    if after:
+        after(env, ledger)
+        ledger.calls.clear()
+    run = run_flow(env, ledger, execution_id, plants)
+    reports = env["reports"]
+    request_id = json.loads((NIGHT_DIR / "investigation.json").read_text(encoding="utf-8"))["request_id"]
+    row = {"calls": run["calls"], "outcome": run["outcome"], "run_status": run["run_status"], "run_key": run["run_key"],
+           "submit_file": read_json(env["submit_file"]), "report_md": read_text(reports / f"{request_id}.md"),
+           "report_json": read_json(reports / f"{request_id}.json"), "ledger": ledger.calls}
+    return normalized(row, execution_id, env["tmp"])
 
 
 def second_run_setup(env, ledger):
