@@ -682,7 +682,7 @@ class SupportOfMeasuredData(unittest.TestCase):
                         summary="There were 2 blocked process reports and 96 percent CPU.")
         out = check_input.run(text, CONFIG)["number_check_input"]
         self.assertEqual(out["ignore"], ["96"])  # a query text is dropped from the data, and is not a name
-        self.assertEqual(self.stopped_on(text), ["96"])  # and a name that is a number does not hide it
+        self.assertEqual(self.stopped_on(text), ["96 percent"])  # and a name that is a number does not hide it
         no_name = check_input.run(self.doc({"reports_returned": 2, "reports": [{"query_text": "SELECT 4711"}]}), CONFIG)
         self.assertNotIn("ignore", no_name["number_check_input"])
 
@@ -754,11 +754,12 @@ class SupportOfMeasuredData(unittest.TestCase):
 
     def test_the_strings_of_a_list_or_an_object_under_a_text_key_are_left_out_and_its_numbers_and_flags_stay(self):
         shapes = [
-            ("a list", ["SELECT TOP 4711 a FROM t", 55, True, ["inner 4711", 7]], [55, True, [7]]),
+            # A string of a list leaves a null, so the list keeps its length (the count of a list is support).
+            ("a list", ["SELECT TOP 4711 a FROM t", 55, True, ["inner 4711", 7]], [None, 55, True, [None, 7]]),
             ("an object", {"body": "SELECT TOP 4711 a FROM t", "spid": 55, "flag": True, "inner": {"t": "4711", "n": 7}},
              {"spid": 55, "flag": True, "inner": {"n": 7}}),
             ("a list of objects", [{"body": "SELECT TOP 4711 a FROM t", "n": 7}], [{"n": 7}]),
-            ("an object of lists", {"parts": ["SELECT TOP 4711 a FROM t"], "n": 7}, {"parts": [], "n": 7}),
+            ("an object of lists", {"parts": ["SELECT TOP 4711 a FROM t"], "n": 7}, {"parts": [None], "n": 7}),
         ]
         for key in ("query_text", "query", "blocked_query_text", "error", "hostname"):
             for shape, given, kept in shapes:

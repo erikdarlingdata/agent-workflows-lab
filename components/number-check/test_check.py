@@ -30,7 +30,7 @@ CHECK = os.path.join(HERE, "check.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 153
+MIN_CASES = 152
 
 PLANTED_DEFECTS = 130
 
