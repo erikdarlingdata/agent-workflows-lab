@@ -359,9 +359,9 @@ def main():
          and "127.0.0.1:80" not in on_5170, f"port_80={sorted(on_80)} port_5170={sorted(on_5170)}")
 
     failed = [name for name, ok in results if not ok]
-    print(f"FLAG listen-answer {'PASS' if not failed else 'FAIL'}: {len(results) - len(failed)} of {len(results)} "
+    print(f"FLAG listen-answer {'PASS' if results and not failed else 'FAIL'}: {len(results) - len(failed)} of {len(results)} "
           f"passed{': ' + ', '.join(failed) if failed else ''}")
-    return 1 if failed else 0
+    return 1 if failed or not results else 0
 
 
 if __name__ == "__main__":

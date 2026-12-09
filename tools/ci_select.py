@@ -1,7 +1,7 @@
 """CI helper for .github/workflows/ci.yml: which test files a change needs, how to pack them into shards, and how to run them.
 
     python tools/ci_select.py plan --event pull_request --draft true --base-ref main
-    CI_TEST_FILES='["<test file>", "<test file>"]' python tools/ci_select.py run
+    CI_TEST_FILES='["<test file>", "<test file>"]' CI_TEST_COUNT=2 python tools/ci_select.py run
 
 `plan` reads the changed paths (git diff from the merge base of the base and HEAD, none for scope full), picks the test files,
 packs them into at most 8 shards (5 when the run has several Pythons) for each operating system by the seconds in tools/ci_weights.json, and writes the matrix to
@@ -63,8 +63,11 @@ What runs (the rules the cases in tools/test_ci_select.py pin):
   (no unittest.main(), or a __main__ guard that never holds), as well as one that ran no case (#558).
 - A weight in tools/ci_weights.json that is not a positive number is a plan error that names the key (#558).
 - `run` takes its files from CI_TEST_FILES, a JSON list that the plan writes (matrix `files`, `inline_files` and `sql`), so no shell
-  splits a path. It fails on a missing, empty, malformed or repeating list, and when the files it handled are not exactly the files
-  it was given. The plan fails on a test path that holds white space, a glob character (* ? [ ]) or a part that starts with -.
+  splits a path, and the plan's count of those files from CI_TEST_COUNT (matrix `count`, `inline_count` and `sql_count`). Each guard
+  of `run` catches its own fault: a missing, empty, malformed or repeating list stops the run before any file (a list cut or doubled
+  on its way to the job); a missing count, or one that is not a whole number, stops it too; a count that is not the files on its
+  TOTAL line fails it (a call site that reads another job's list, or a fixed one); the files it handled are checked against the files
+  it was given (a loop that passes a file over). The plan fails on a test path that holds white space, a glob character (* ? [ ]) or a part that starts with -.
 - A test file is a file named test_*.py, and that is the one rule. A file of the tree that looks like a test by another name
   (test.py, tests.py, x_test.py, x-tests.py, tests_x.py, Test_x.py, test-x.py, test_x.PY, test_x.pyw, test_x.py.bak, a name with
   trailing white space, or a broken link named test_*.py) is a plan error that names it, unless it is in NOT_TESTS. testing_utils.py,
@@ -377,7 +380,7 @@ def file_list_json(files):
 def matrix(prefix, shards, pythons):
     """One job for each shard and each Python (a `python` axis on the shard matrix). The name shows the Python, and ci-ok looks
     each name up in the finished jobs of the run."""
-    return {"include": [{"name": f"{prefix}-{i} py{python}", "files": file_list_json(files), "pip": any(needs_langgraph(f) for f in files),
+    return {"include": [{"name": f"{prefix}-{i} py{python}", "files": file_list_json(files), "count": len(files), "pip": any(needs_langgraph(f) for f in files),
                          "python": python, "requirements": requirements_for(python)}
                         for i, files in enumerate(shards, 1) for python in pythons]}
 
@@ -523,8 +526,10 @@ def plan_command(args):
         write_output(os_name + "_jobs", json.dumps([job["name"] for job in jobs["include"]], separators=(",", ":")))
     write_output("inline_run", "true" if plan["inline"] else "false")
     write_output("inline_files", file_list_json(plan["inline"]))
+    write_output("inline_count", str(len(plan["inline"])))
     write_output("inline_pip", "true" if any(needs_langgraph(f) for f in plan["inline"]) else "false")
     write_output("sql", file_list_json(plan["sql"]))
+    write_output("sql_count", str(len(plan["sql"])))
     write_output("sql_run", "true" if plan["sql"] else "false")
     write_output("sql_restart", "true" if plan["sql_restart"] else "false")
     write_output("selected", str(len(plan["selected"])))
@@ -595,6 +600,9 @@ def unittest_counts(lines):
 
 
 UNITTEST_FAILED = re.compile(r"^FAILED \(")
+# The line a script-style test file (no unittest import) prints for a case that passed: `PASS <what>` (the server files) or
+# `FLAG <name> PASS` (the LangGraph files).
+SCRIPT_PASS = re.compile(r"(?:PASS|FLAG [^:]*? PASS)\b")
 UNITTEST_IMPORT = re.compile(r"^\s*(?:import\s+(?:[\w.]+\s*,\s*)*unittest\b|from\s+unittest\b)", re.MULTILINE)
 
 
@@ -610,7 +618,9 @@ def file_problem(rel, rc, lines, no_case, case_counts=(0, 1)):
     holds a FAILED summary (unittest.main(exit=False), or a second suite that ended OK after a first that failed), the runner wrote
     no count file (the file quit before the end, os._exit for one, so the summary it printed proves nothing), cases started and none
     passed because every one skipped (#572), or it imports unittest and printed no `Ran N tests` line (no unittest.main(), or a
-    __main__ guard that never holds), so no case ran (#558)."""
+    __main__ guard that never holds), so no case ran (#558), or it does not import unittest and printed no PASS line (`PASS ...` or
+    `FLAG <name> PASS`, what every script-style test file prints for a case that passed), so no case ran: a sys.exit(0) before the
+    first case, or a __main__ guard that never holds (#47)."""
     if rc != 0:
         return ""
     if no_case:
@@ -627,6 +637,8 @@ def file_problem(rel, rc, lines, no_case, case_counts=(0, 1)):
         return ""
     if UNITTEST_IMPORT.search(source) and not any(UNITTEST_RAN.match(line.strip()) for line in lines):
         return "imports unittest and printed no Ran line, so no case ran"
+    if not UNITTEST_IMPORT.search(source) and not any(SCRIPT_PASS.match(line.strip()) for line in lines):
+        return "does not import unittest and printed no PASS line, so no case ran"
     return ""
 
 
@@ -646,6 +658,8 @@ def stale_weight_line(rel, seconds, weights):
 
 
 FILES_ENV = "CI_TEST_FILES"
+COUNT_ENV = "CI_TEST_COUNT"
+WHOLE_NUMBER = re.compile(r"[0-9]{1,9}")
 
 
 def given_files(positional):
@@ -668,6 +682,21 @@ def given_files(positional):
     return files, ""
 
 
+def given_count(files):
+    """(the plan's count of the files, the problem or ''). The plan writes its count of each list beside it, and the call site passes
+    it in CI_TEST_COUNT, apart from CI_TEST_FILES; `run` checks it against the files on its TOTAL line, so a call site that reads
+    another job's list, or a fixed one, fails. A local run with the files on the command line needs no count, and a count given is
+    checked all the same."""
+    text = os.environ.get(COUNT_ENV)
+    if text is None or text == "":
+        if os.environ.get(FILES_ENV):
+            return None, f"{COUNT_ENV} is missing and {FILES_ENV} names {len(files)} files"
+        return len(files), ""
+    if not WHOLE_NUMBER.fullmatch(text):
+        return None, f"{COUNT_ENV} is {text!r}, not a whole number, and {FILES_ENV} names {len(files)} files"
+    return int(text), ""
+
+
 def run_command(args):
     # A failing file's log can hold a character that cp1252 cannot encode (a Windows runner's console), and the print of it then
     # ended the run on a traceback that hid the log (#558).
@@ -683,8 +712,15 @@ def run_command(args):
     if problem:
         print(f"ci run error: {problem}: no file ran", flush=True)
         return 1
+    count, problem = given_count(files)
+    if problem:
+        print(f"ci run error: {problem}: no file ran", flush=True)
+        return 1
     env = dict(os.environ)
     env.pop("ANTHROPIC_API_KEY", None)
+    # The lists are this run's own: a test file that runs `run` itself (tools/test_ci_select.py) must not read them.
+    env.pop(FILES_ENV, None)
+    env.pop(COUNT_ENV, None)
     # Python on a Windows runner writes cp1252 to a pipe, and a test that prints a non-ASCII test value stops.
     env["PYTHONUTF8"] = "1"
     git_tools = r"C:\Program Files\Git\mingw64\bin"
@@ -733,13 +769,18 @@ def run_command(args):
     table = ["#### Test files", "", "| file | Python | system | result | run | skipped |", "|---|---|---|---|---|---|"]
     table += [f"| {rel} | {version} | {system} | {result} | {run} | {skips} |" for rel, result, run, skips in rows]
     write_summary("\n".join(table))
-    print(f"TOTAL files={len(files)} skipped_files={skipped} failed={failed} cases={cases} skipped_cases={case_skips} "
+    handled = [row[0] for row in rows]
+    print(f"TOTAL files={len(handled)} skipped_files={skipped} failed={failed} cases={cases} skipped_cases={case_skips} "
           f"seconds={time.time() - started:.0f}")
     # The files that ran or were skipped are exactly the files given, in order: a file the loop passed over is a failed run.
-    handled = [row[0] for row in rows]
     if handled != given:
         print(f"ci run error: the run handled {handled!r} and was given {given!r}", flush=True)
         write_summary(f"#### The run handled {len(handled)} of the {len(given)} files it was given")
+        return 1
+    # The plan's count, written beside the list: the files on the TOTAL line must be that many (#46).
+    if len(handled) != count:
+        print(f"ci run error: the TOTAL line counts {len(handled)} files and the plan's {COUNT_ENV} is {count}", flush=True)
+        write_summary(f"#### The run handled {len(handled)} files and the plan's count is {count}")
         return 1
     return 1 if failed else 0
 

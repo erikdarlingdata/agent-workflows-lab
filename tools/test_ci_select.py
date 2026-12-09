@@ -588,8 +588,8 @@ def case_run_reads_its_files_from_the_json_in_ci_test_files_so_a_path_is_never_s
     """The files are a JSON list in CI_TEST_FILES: a name with a space, and a name that reads as an option, run as the one file each is,
     in the order given, and the run ends with the count of the files it was given."""
     names = ["has space.py", "--help.py", "plain.py"]
-    scripts = {name: "print('fine')\n" for name in names}
-    code, text, _ = run_files(m, scripts, environ={"CI_TEST_FILES": as_json(names)})
+    scripts = {name: "print('PASS fine')\n" for name in names}
+    code, text, _ = run_files(m, scripts, environ={"CI_TEST_FILES": as_json(names), "CI_TEST_COUNT": str(len(names))})
     lines = [line.split(" rc=0 ")[0] for line in text.splitlines()]
     problems = is_exactly("exit code", code, 0) + is_exactly("lines", lines[:3], [f"OK   {name}" for name in names])
     return problems + [] if text.splitlines() and text.splitlines()[-1].startswith("TOTAL files=3 skipped_files=0 failed=0") else problems + [
@@ -598,7 +598,7 @@ def case_run_reads_its_files_from_the_json_in_ci_test_files_so_a_path_is_never_s
 
 def case_run_refuses_a_list_that_is_missing_malformed_empty_repeating_or_given_twice_and_runs_no_file(m):
     """Each of these ends with exit 1, a `ci run error` line and no file run (no OK line)."""
-    one = {"ok.py": "print('fine')\n"}
+    one = {"ok.py": "print('PASS fine')\n"}
     problems = []
     for what, environ, positional in (
             ("no list at all", {}, []), ("an empty variable", {"CI_TEST_FILES": ""}, []), ("not JSON", {"CI_TEST_FILES": "ok.py"}, []),
@@ -606,9 +606,17 @@ def case_run_refuses_a_list_that_is_missing_malformed_empty_repeating_or_given_t
             ("a number in the list", {"CI_TEST_FILES": '["ok.py", 3]'}, []), ("an empty name", {"CI_TEST_FILES": '["ok.py", ""]'}, []),
             ("a name twice", {"CI_TEST_FILES": '["ok.py", "ok.py"]'}, []),
             ("the list and a command line", {"CI_TEST_FILES": '["ok.py"]'}, ["ok.py"])):
+        if environ.get("CI_TEST_FILES"):
+            # A count that matches the list, so the refusal is the list's own and not the count's.
+            try:
+                listed = json.loads(environ["CI_TEST_FILES"])
+            except ValueError:
+                listed = [environ["CI_TEST_FILES"]]
+            environ = {**environ, "CI_TEST_COUNT": str(len(listed) if isinstance(listed, list) else 1)}
         code, text, _ = run_files(m, one, environ=environ, positional=positional)
         problems += is_exactly(what + ": exit code", code, 1)
-        problems += [] if text.startswith("ci run error: ") and "no file ran" in text and "OK   " not in text else [what + ": output " + repr(text)]
+        problems += [] if text.startswith("ci run error: ") and "no file ran" in text and "OK   " not in text and "CI_TEST_COUNT" not in text else [
+            what + ": output " + repr(text)]
     return problems
 
 
@@ -624,12 +632,71 @@ def case_run_fails_when_the_files_it_handled_are_not_the_files_it_was_given(m):
             listed.remove("b.py")
         return real(rel, env)
 
-    code, text, _ = run_files(m, {name: "print('fine')\n" for name in names}, positional=[], environ={"CI_TEST_FILES": as_json(names)},
+    code, text, _ = run_files(m, {name: "print('PASS fine')\n" for name in names}, positional=[], environ={"CI_TEST_FILES": as_json(names), "CI_TEST_COUNT": str(len(names))},
                               given_files=lambda positional: (listed, ""), run_one=removes_the_next_file)
     problems = is_exactly("exit code", code, 1)
     return problems + ([] if "ci run error: the run handled ['a.py', 'c.py'] and was given ['a.py', 'b.py', 'c.py']" in text else [
         "the run did not name the lists: " + repr(text)])
 
+
+
+def case_run_fails_when_the_count_beside_the_list_is_not_the_files_on_its_total_line(m):
+    """The plan writes its count of each list beside it, and the call site passes it in CI_TEST_COUNT. A count one too high or one too
+    low ends the run with exit 1 and a line that names both numbers, though every file passed; the right count passes (#46)."""
+    names = ["a.py", "b.py"]
+    scripts = {name: "print('PASS fine')\n" for name in names}
+    problems = []
+    for count, wanted in (("3", 1), ("1", 1), ("2", 0)):
+        code, text, _ = run_files(m, scripts, environ={"CI_TEST_FILES": as_json(names), "CI_TEST_COUNT": count})
+        problems += is_exactly(f"count {count}: exit code", code, wanted)
+        line = f"ci run error: the TOTAL line counts 2 files and the plan's CI_TEST_COUNT is {count}"
+        if wanted:
+            problems += [] if line in text and "TOTAL files=2 " in text else [f"count {count}: the run did not name both numbers: {text[-200:]!r}"]
+        else:
+            problems += [] if "ci run error" not in text else [f"count {count}: {text[-200:]!r}"]
+    return problems
+
+
+def case_run_refuses_a_count_that_is_missing_or_not_a_whole_number_and_runs_no_file(m):
+    """A list in CI_TEST_FILES with no CI_TEST_COUNT beside it, or with one that is not a whole number (a word, a sign, a point, white
+    space, a digit outside ASCII) or has ten digits or more (5000 digits are past int()'s digit limit), ends with exit 1, a `ci run error`
+    line that names the count and the files, and no file run. A count of nine digits is taken. A local run with the files on the command
+    line needs no count (#46)."""
+    scripts = {"a.py": "print('PASS fine')\n", "b.py": "print('PASS fine')\n"}
+    files = as_json(["a.py", "b.py"])
+    missing = "CI_TEST_COUNT is missing and CI_TEST_FILES names 2 files"
+    shapes = [("missing", {"CI_TEST_FILES": files}, missing), ("empty", {"CI_TEST_FILES": files, "CI_TEST_COUNT": ""}, missing)]
+    shapes += [(repr(bad), {"CI_TEST_FILES": files, "CI_TEST_COUNT": bad}, f"CI_TEST_COUNT is {bad!r}, not a whole number, and CI_TEST_FILES names 2 files")
+               for bad in ("two", "-2", "+2", "2.0", " 2", "2 ", chr(0x0662))]
+    shapes += [(f"{len(bad)} digits", {"CI_TEST_FILES": files, "CI_TEST_COUNT": bad}, f"CI_TEST_COUNT is {bad!r}, not a whole number, and CI_TEST_FILES names 2 files")
+               for bad in ("1000000000", "2" * 5000)]
+    problems = []
+    for what, environ, needle in shapes:
+        code, text, _ = run_files(m, scripts, environ=environ)
+        problems += is_exactly(what + ": exit code", code, 1)
+        problems += [] if text.startswith("ci run error: ") and needle in text and "no file ran" in text and "OK   " not in text else [
+            what + ": output " + repr(text[:200])]
+    code, text, _ = run_files(m, scripts, environ={"CI_TEST_FILES": files, "CI_TEST_COUNT": "999999999"})
+    problems += is_exactly("9 digits: exit code", code, 1)
+    problems += [] if "ci run error: the TOTAL line counts 2 files and the plan's CI_TEST_COUNT is 999999999" in text else [
+        "9 digits: the count was not read: " + repr(text[-200:])]
+    code, text, _ = run_files(m, scripts)
+    return problems + is_exactly("files on the command line and no count: exit code", code, 0)
+
+
+def case_the_plan_writes_a_count_beside_each_file_list_it_hands_a_job(m):
+    """Each Linux and Windows matrix entry has the count of its files, and inline_count and sql_count count inline_files and sql, so
+    `run` checks the list it got against the plan's own count (#46)."""
+    code, out = run_plan(m, "schedule", "", "", ["README.md"])
+    problems = is_exactly("exit code", code, 0)
+    for os_name in ("linux", "windows"):
+        entries = matrix_of(out, os_name)
+        problems += [] if entries else [os_name + ": no matrix entry"]
+        problems += [f"{entry['name']}: count {entry.get('count')!r} for {len(json.loads(entry['files']))} files" for entry in entries
+                     if entry.get("count") != len(json.loads(entry["files"]))]
+    problems += is_exactly("sql_count", out.get("sql_count"), str(len(json.loads(out["sql"]))))
+    code, out = run_plan(m, "pull_request", "", "", ["components/number-check/check.py"], draft="true", base_ref="main", tests=NO_SERVER_TESTS)
+    return problems + is_exactly("inline_count", out.get("inline_count"), str(len(json.loads(out["inline_files"]))))
 
 # ---- ci-ok
 
@@ -1011,7 +1078,7 @@ def case_a_run_fails_before_any_file_when_the_python_is_not_the_expected_one(m):
     problems = []
     for label, expected, wanted in (("the running one", f"{major}.{minor}", 0), ("the next minor", f"{major}.{minor + 1}", 1),
                                     ("another major", "2.7", 1), ("none given", "", 0)):
-        code, text, _ = run_files(m, {"ok.py": "print('fine')\n"}, environ={"EXPECTED_PYTHON": expected})
+        code, text, _ = run_files(m, {"ok.py": "print('PASS fine')\n"}, environ={"EXPECTED_PYTHON": expected})
         problems += is_exactly(label + ": exit code and whether the file ran", (code, "OK   ok.py" in text), (wanted, wanted == 0))
         if wanted:
             problems += [] if f"ci run error: this job is named for Python {expected} and runs Python " in text else [label + ": no reason printed: " + text]
@@ -1672,9 +1739,23 @@ def selector_python_problems(text):
     return ["the workflow has no step named Cases of the selector, so the case checks nothing"]
 
 
+# The count the plan writes beside each list it hands a job: a call site takes both from the same matrix entry or job output.
+COUNT_BESIDE = {"${{matrix.files}}": "${{matrix.count}}",
+                "${{steps.plan.outputs.inline_files}}": "${{steps.plan.outputs.inline_count}}",
+                "${{needs.plan.outputs.sql}}": "${{needs.plan.outputs.sql_count}}"}
+
+
+def expression(value):
+    """An env value with no quotes around it and no white space in it, so `${{ x }}`, `${{x}}` and `"${{ x }}"` read the same."""
+    return re.sub(r"\s+", "", value.strip().strip("\"'"))
+
+
 def run_files_problems(text):
     """Each step that runs `ci_select.py run` names no file on its command line and takes the list as the JSON in its env value
-    CI_TEST_FILES, so no shell splits a test path (a path with white space is two words, and one that reads as an option is not a file)."""
+    CI_TEST_FILES, so no shell splits a test path (a path with white space is two words, and one that reads as an option is not a file),
+    and the plan's count of those files in CI_TEST_COUNT, apart from the list, so `run` checks the list against the count (#46). The
+    count is the one the plan writes beside that list (COUNT_BESIDE): a count from another list or a fixed number is reported, since the
+    Windows and inline runs never start on a pull request and a wrong count there shows first on a push to main."""
     problems = []
     found = 0
     for steps in job_steps(text):
@@ -1689,8 +1770,15 @@ def run_files_problems(text):
             found += 1
             if match.group(1).strip():
                 problems.append(f"the run at line {step['line']} names files on its command line: {match.group(1).strip()!r}")
-            if not mapping(keys.get("env", ("", []))[1]).get("CI_TEST_FILES"):
+            env = mapping(keys.get("env", ("", []))[1])
+            if not env.get("CI_TEST_FILES"):
                 problems.append(f"the run at line {step['line']} has no CI_TEST_FILES in its env")
+            if not env.get("CI_TEST_COUNT"):
+                problems.append(f"the run at line {step['line']} has no CI_TEST_COUNT in its env, so the plan's count of its files is not checked")
+            elif expression(env["CI_TEST_COUNT"]) != COUNT_BESIDE.get(expression(env.get("CI_TEST_FILES", ""))):
+                wanted = COUNT_BESIDE.get(expression(env.get("CI_TEST_FILES", "")))
+                problems.append(f"the run at line {step['line']} takes its count from {env['CI_TEST_COUNT']!r}, not from {wanted!r}, the count "
+                                f"beside its list {env.get('CI_TEST_FILES', '')!r}")
     return problems + ([] if found else ["the workflow has no ci_select.py run step, so the case checks nothing"])
 
 
@@ -1742,10 +1830,18 @@ def pull_request_types(text):
     return sorted(word.strip() for word in match.group(1).split(",")) if match else None
 
 
+def pull_request_branches(text):
+    """The `branches` of the pull_request trigger as written (None when the trigger has no branches line)."""
+    match = re.search(r"^  pull_request:\n(?:    \S.*\n)*?    branches: \[([^\]]*)\]", text, re.MULTILINE)
+    return [word.strip() for word in match.group(1).split(",")] if match else None
+
+
 def pull_request_problems(text):
     """A draft that is marked ready starts a run only when ready_for_review is among the types, and that run is the one every pull
-    request waits on (3.10 and 3.13), so the trigger names all four events."""
-    return is_exactly("the types of the pull_request trigger", pull_request_types(text), sorted(["opened", "synchronize", "reopened", "ready_for_review"]))
+    request waits on (3.10 and 3.13), so the trigger names all four events. Its branches are exactly main and train/** (#46): with no
+    filter, or a wider one, a pull request into any branch starts a ci run, and a narrower one leaves a train branch's pull requests unrun."""
+    return is_exactly("the types of the pull_request trigger", pull_request_types(text), sorted(["opened", "synchronize", "reopened", "ready_for_review"])) + is_exactly(
+        "the branches of the pull_request trigger", pull_request_branches(text), ["main", '"train/**"'])
 
 
 def case_every_checkout_of_the_workflow_keeps_no_token(m):
@@ -2008,7 +2104,7 @@ THREE_CASES = ("import unittest\n"
 
 
 def case_a_passing_file_prints_ok_and_the_run_exits_zero(m):
-    code, text, _ = run_files(m, {"ok.py": "print('fine')\n"})
+    code, text, _ = run_files(m, {"ok.py": "print('PASS fine')\n"})
     lines = text.splitlines()
     return is_exactly("exit code", code, 0) + is_exactly(
         "lines", [lines[0].split(" rc=0 ")[0], lines[1].split(" seconds=")[0]],
@@ -2018,7 +2114,7 @@ def case_a_passing_file_prints_ok_and_the_run_exits_zero(m):
 def case_a_unittest_file_prints_its_run_and_skip_counts_and_the_summary_has_a_row_for_it(m):
     """The file's line, the TOTAL line and a per-file table in the job summary all carry the counts of cases run and skipped, and a
     file with no unittest summary shows a dash and keeps its exit code as the verdict."""
-    code, text, summary = run_files(m, {"three.py": THREE_CASES, "points.py": "print('3 points passed')\n"})
+    code, text, summary = run_files(m, {"three.py": THREE_CASES, "points.py": "print('PASS 3 points')\n"})
     lines = text.splitlines()
     problems = is_exactly("exit code", code, 0)
     problems += is_exactly("file line", lines[0].split(" rc=0 ")[0] + " " + lines[0].split("s ", 1)[1], "OK   three.py run=3 skipped=1")
@@ -2038,6 +2134,40 @@ def case_a_unittest_file_that_ran_no_case_fails(m):
     problems = is_exactly("exit code", code, 1)
     problems += [] if text.startswith("FAIL empty.py rc=0 ") and " ran no case" in text.splitlines()[0] else ["the first line is not the FAIL line: " + text[:90]]
     problems += [] if "| empty.py |" in summary and "| FAIL | 0 | 0 |" in summary else ["the summary has no FAIL row with no case: " + summary]
+    return problems
+
+
+# Script-style test files (no unittest import). A file that runs a case prints a PASS line, the way every such file of the tree does.
+SCRIPT_NO_CASE = {
+    "exits.py": ("import sys\nsys.exit(0)\nprint('PASS never reached')\n", "does not import unittest and printed no PASS line"),
+    "guard.py": ("def main():\n    print('FLAG never-run PASS: never reached')\nif __name__ == 'main':\n    main()\n",
+                 "does not import unittest and printed no PASS line"),
+    "quits.py": ("import os\nos._exit(0)\nprint('PASS never reached')\n", "left before the runner counted its cases"),
+    # A PASS line is PASS or `FLAG <name> PASS` at the start of a line, as a word: none of these is one.
+    "password.py": ("print('PASSWORD is not set, so no case ran')\n", "does not import unittest and printed no PASS line"),
+    "late.py": ("print('no case ran, so nothing to PASS')\n", "does not import unittest and printed no PASS line"),
+    "skipflag.py": ("print('FLAG one-case SKIP: no server')\n", "does not import unittest and printed no PASS line"),
+}
+SCRIPT_ONE_CASE = {
+    "flag.py": "import sys\nok = 1 + 1 == 2\nprint('FLAG one-case ' + ('PASS' if ok else 'FAIL') + ': one and one are two')\nsys.exit(0 if ok else 1)\n",
+    "plain.py": "print('PASS one case: one and one are two')\n",
+}
+
+
+def case_a_script_file_that_ran_no_case_fails_and_one_that_ran_a_case_passes(m):
+    """A test file with no unittest import that exits 0 having run no case (a sys.exit(0) at the top, a __main__ guard that never
+    holds, an os._exit(0) before the first case) is FAIL with a reason, the same as a unittest file that ran no case. One that ran a
+    case and printed its PASS line, in either form the script files of the tree print, passes (#47)."""
+    problems = []
+    for name, (script, reason) in SCRIPT_NO_CASE.items():
+        code, text, _ = run_files(m, {name: script})
+        first = text.splitlines()[0] if text else ""
+        problems += is_exactly(name + ": exit code", code, 1)
+        problems += [] if first.startswith(f"FAIL {name} rc=0 ") and reason in first else [name + ": the first line is not a FAIL line with its reason: " + first[:160]]
+    for name, script in SCRIPT_ONE_CASE.items():
+        code, text, _ = run_files(m, {name: script})
+        problems += is_exactly(name + ": exit code", code, 0)
+        problems += [] if text.startswith(f"OK   {name} rc=0 ") else [name + ": " + text[:160]]
     return problems
 
 
@@ -2069,7 +2199,7 @@ def case_a_file_over_twice_its_weight_and_60_seconds_writes_a_stale_weight_line_
     """#725: the line names the file, its seconds and its weight. At exactly twice the weight, under 60 s, and with the weights file
     unreadable there is none, and the run exits 0 in every case. A file that is not in the weights counts default_seconds."""
     weights = {"default_seconds": 2, "seconds": {"slow.py": 50, "edge.py": 50, "short.py": 1, "heavy.py": 29, "fine.py": 100}}
-    ok = "print('fine')\n"
+    ok = "print('PASS fine')\n"
     names = ["slow.py", "edge.py", "short.py", "heavy.py", "fine.py", "unlisted.py"]
     # slow 150 s (3 x), edge 100 s (2 x, not over), short 59 s (59 x but under 60), heavy 60 s (just over 2 x 29), fine 100 s (under its
     # weight), unlisted 60 s (30 x the default of 2).
@@ -2256,7 +2386,7 @@ def case_a_file_in_which_a_case_passed_passes_whatever_else_skipped(m):
                           ("an expected failure only", EXPECTED_FAILURE_ONLY)):
         code, text, _ = run_files(m, {"kept.py": script})
         problems += is_exactly(label + ": exit code", code, 0) + is_exactly(label + ": first line", text.splitlines()[0].split(" rc=0 ")[0], "OK   kept.py")
-    code, text, _ = run_files(m, {"script.py": RUNS_AS_A_SCRIPT, "helper.py": "VALUE = 1\n"})
+    code, text, _ = run_files(m, {"script.py": RUNS_AS_A_SCRIPT, "helper.py": "VALUE = 1\n"}, positional=["script.py"])
     return problems + is_exactly("a file that runs as a script: exit code", code, 0) + is_exactly(
         "a file that runs as a script: first line", text.splitlines()[0].split(" rc=0 ")[0], "OK   script.py")
 
@@ -2349,12 +2479,16 @@ def case_a_skipped_file_prints_skip_with_its_reason_and_is_not_run(m):
 
 
 def case_the_files_run_with_utf8_and_without_the_api_key(m):
+    """A test file runs with PYTHONUTF8=1 and without ANTHROPIC_API_KEY, CI_TEST_FILES and CI_TEST_COUNT: the list and the
+    count are the run's own, so a test file that runs `run` itself (tools/test_ci_select.py) does not read them."""
     script = ("import os, sys\n"
-              "sys.exit(0 if os.environ.get('PYTHONUTF8') == '1' and 'ANTHROPIC_API_KEY' not in os.environ else 3)\n")
+              "ok = os.environ.get('PYTHONUTF8') == '1' and not {'ANTHROPIC_API_KEY', 'CI_TEST_FILES', 'CI_TEST_COUNT'} & set(os.environ)\n"
+              "print('PASS the environment' if ok else 'FAIL the environment')\n"
+              "sys.exit(0 if ok else 3)\n")
     env = {"ANTHROPIC_API_KEY": "not-a-key"}
     with mock.patch.dict(os.environ, env):
         os.environ.pop("PYTHONUTF8", None)
-        code, text, _ = run_files(m, {"env.py": script})
+        code, text, _ = run_files(m, {"env.py": script}, environ={"CI_TEST_FILES": as_json(["env.py"]), "CI_TEST_COUNT": "1"})
     return is_exactly("exit code", code, 0) + ([] if "rc=0" in text else ["the file saw the wrong environment: " + text[:80]])
 
 
@@ -2420,6 +2554,11 @@ SUMMARY_CASE = "case_a_run_of_the_plan_names_what_the_run_skips_in_the_job_summa
 EXPECTED_CASE = "case_a_run_fails_before_any_file_when_the_python_is_not_the_expected_one"
 PYTHONS_DRAFT_CASE = "case_a_draft_pull_request_gives_python_3_10_alone_on_linux_and_no_windows_job"
 CI_OK_PYTHON = "case_ci_ok_names_a_python_job_that_is_missing_or_did_not_succeed"
+COUNT_CASE = "case_run_fails_when_the_count_beside_the_list_is_not_the_files_on_its_total_line"
+COUNT_REFUSED_CASE = "case_run_refuses_a_count_that_is_missing_or_not_a_whole_number_and_runs_no_file"
+PLAN_COUNT_CASE = "case_the_plan_writes_a_count_beside_each_file_list_it_hands_a_job"
+SCRIPT_CASE = "case_a_script_file_that_ran_no_case_fails_and_one_that_ran_a_case_passes"
+ENV_CASE = "case_the_files_run_with_utf8_and_without_the_api_key"
 
 # (name, the text it replaces, the text that goes in, the case that must fail)
 PLANTS = [
@@ -2760,6 +2899,26 @@ PLANTS = [
      "case_run_refuses_a_list_that_is_missing_malformed_empty_repeating_or_given_twice_and_runs_no_file"),
     ("run does not compare the files it handled with the files it was given", "    if handled != given:", "    if False:",
      "case_run_fails_when_the_files_it_handled_are_not_the_files_it_was_given"),
+    # The plan's count beside each list, checked by `run` against its TOTAL line (#46).
+    ("the count beside the list is not checked", "    if len(handled) != count:\n", "    if False:\n", COUNT_CASE),
+    ("a missing count is taken as the length of the list", "        if os.environ.get(FILES_ENV):\n            return None, f\"{COUNT_ENV} is missing",
+     "        if False:\n            return None, f\"{COUNT_ENV} is missing", COUNT_REFUSED_CASE),
+    ("a count that is not a whole number is read", "    if not WHOLE_NUMBER.fullmatch(text):\n", "    if not text.strip().lstrip(\"-\").isdigit():\n",
+     COUNT_REFUSED_CASE),
+    ("a shard's count is not its files", '"count": len(files),', '"count": len(files) + 1,', PLAN_COUNT_CASE),
+    ("the inline count is not the inline files", 'write_output("inline_count", str(len(plan["inline"])))', 'write_output("inline_count", "1")', PLAN_COUNT_CASE),
+    ("the sql count is not the sql files", 'write_output("sql_count", str(len(plan["sql"])))', 'write_output("sql_count", str(len(plan["selected"])))',
+     PLAN_COUNT_CASE),
+    ("the list stays in the environment of the files", "    env.pop(FILES_ENV, None)\n", "", ENV_CASE),
+    ("the count stays in the environment of the files", "    env.pop(COUNT_ENV, None)\n", "", ENV_CASE),
+    # A script-style file that ran no case fails (#47).
+    ("a script-style file that ran no case passes",
+     "    if not UNITTEST_IMPORT.search(source) and not any(SCRIPT_PASS.match(line.strip()) for line in lines):\n", "    if False:\n", SCRIPT_CASE),
+    ("a PASS line needs no word edge", 'SCRIPT_PASS = re.compile(r"(?:PASS|FLAG [^:]*? PASS)\\b")', 'SCRIPT_PASS = re.compile(r"(?:PASS|FLAG [^:]*? PASS)")', SCRIPT_CASE),
+    ("a PASS anywhere in a line is a PASS line", "SCRIPT_PASS.match(line.strip())", "SCRIPT_PASS.search(line.strip())", SCRIPT_CASE),
+    ("any FLAG line is a PASS line", 'SCRIPT_PASS = re.compile(r"(?:PASS|FLAG [^:]*? PASS)\\b")', 'SCRIPT_PASS = re.compile(r"(?:PASS\\b|FLAG )")', SCRIPT_CASE),
+    # A count of ten digits or more is refused, so no count reaches int() past its digit limit.
+    ("a count of any length is read", 'WHOLE_NUMBER = re.compile(r"[0-9]{1,9}")', 'WHOLE_NUMBER = re.compile(r"[0-9]+")', COUNT_REFUSED_CASE),
 ]
 
 
@@ -2830,19 +2989,19 @@ HARDENING_PLANTS = [
      "      - uses: actions/setup-python", checkout_problems),
     ("the ci-ok checkout keeps the token", "        with:\n          persist-credentials: false\n      # The jobs of this run",
      "      # The jobs of this run", checkout_problems),
-    ("the Linux files go into the script", "      - env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n        run: python tools/ci_select.py run",
+    ("the Linux files go into the script", "      - env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n        run: python tools/ci_select.py run",
      "      - run: python tools/ci_select.py run ${{ matrix.files }}", run_expression_problems),
-    ("the Windows files go into the script", "      - shell: bash\n        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n        run: python tools/ci_select.py run",
+    ("the Windows files go into the script", "      - shell: bash\n        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n        run: python tools/ci_select.py run",
      "      - shell: bash\n        run: python tools/ci_select.py run ${{ matrix.files }}", run_expression_problems),
-    ("the inline files go into the script", 'CI_TEST_FILES: ${{ steps.plan.outputs.inline_files }}\n          EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run',
+    ("the inline files go into the script", 'CI_TEST_FILES: ${{ steps.plan.outputs.inline_files }}\n          EXPECTED_PYTHON: "3.10"\n          CI_TEST_COUNT: ${{ steps.plan.outputs.inline_count }}\n        run: python tools/ci_select.py run',
      'EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run ${{ steps.plan.outputs.inline_files }}', run_expression_problems),
-    ("the sql files go into the script", 'CI_TEST_FILES: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run',
+    ("the sql files go into the script", 'CI_TEST_FILES: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n          CI_TEST_COUNT: ${{ needs.plan.outputs.sql_count }}\n        run: python tools/ci_select.py run',
      'EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run ${{ needs.plan.outputs.sql }}', run_expression_problems),
     # The files reach `run` as the JSON in CI_TEST_FILES and never as words on its command line.
-    ("the Linux files are words on the command line again", "          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n        run: python tools/ci_select.py run\n\n  # The merge run only",
-     "          FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n        run: python tools/ci_select.py run $FILES\n\n  # The merge run only", run_files_problems),
-    ("the sql files are words on the command line again", 'CI_TEST_FILES: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run',
-     'SQL_TESTS: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run $SQL_TESTS', run_files_problems),
+    ("the Linux files are words on the command line again", "          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n        run: python tools/ci_select.py run\n\n  # The merge run only",
+     "          FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n        run: python tools/ci_select.py run $FILES\n\n  # The merge run only", run_files_problems),
+    ("the sql files are words on the command line again", 'CI_TEST_FILES: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n          CI_TEST_COUNT: ${{ needs.plan.outputs.sql_count }}\n        run: python tools/ci_select.py run',
+     'SQL_TESTS: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n          CI_TEST_COUNT: ${{ needs.plan.outputs.sql_count }}\n        run: python tools/ci_select.py run $SQL_TESTS', run_files_problems),
     ("the inline run reads no list from the environment", 'CI_TEST_FILES: ${{ steps.plan.outputs.inline_files }}', "INLINE_FILES: ${{ steps.plan.outputs.inline_files }}",
      run_files_problems),
     ("the repository goes into the script of a block", 'reads=1\n          gh api --paginate "repos/$REPOSITORY/', 'reads=1\n          gh api --paginate "repos/${{ github.repository }}/',
@@ -2893,6 +3052,32 @@ HARDENING_PLANTS = [
      "      - if: matrix.pip\n        env:\n          REQUIREMENTS: engines/langgraph/requirements.txt\n", python_problems),
     ("the plan step passes the draft flag false", '--draft "$DRAFT"', '--draft "false"', wiring_problems),
     ("the plan step reads the scope as changed", "SCOPE: ${{ inputs.scope }}", "SCOPE: changed", wiring_problems),
+    # The plan's count reaches each call site in CI_TEST_COUNT (#46).
+    ("the inline run has no count", 'EXPECTED_PYTHON: "3.10"\n          CI_TEST_COUNT: ${{ steps.plan.outputs.inline_count }}\n', 'EXPECTED_PYTHON: "3.10"\n',
+     run_files_problems),
+    ("the Linux run has no count", "      - env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n",
+     "      - env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n", run_files_problems),
+    ("the Windows run has no count", "        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n",
+     "        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n", run_files_problems),
+    ("the sql run has no count", "          CI_TEST_COUNT: ${{ needs.plan.outputs.sql_count }}\n", "", run_files_problems),
+    # Each call site takes its count from beside its own list (#46).
+    ("the Windows run takes the sql count", "        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n",
+     "        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ needs.plan.outputs.sql_count }}\n",
+     run_files_problems),
+    ("the Windows run takes a fixed count of 4", "        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n",
+     "        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: 4\n", run_files_problems),
+    ("the Linux run takes a fixed count of 8", "      - env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n",
+     "      - env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: 8\n", run_files_problems),
+    ("the sql run takes the inline count", "          CI_TEST_COUNT: ${{ needs.plan.outputs.sql_count }}\n", "          CI_TEST_COUNT: ${{ needs.plan.outputs.inline_count }}\n",
+     run_files_problems),
+    ("the inline run takes the sql count", "          CI_TEST_COUNT: ${{ steps.plan.outputs.inline_count }}\n", "          CI_TEST_COUNT: ${{ steps.plan.outputs.sql_count }}\n",
+     run_files_problems),
+    # The pull_request trigger's branches are exactly main and train/** (#46).
+    ("the pull_request branches line is removed", 'ready_for_review]\n    branches: [main, "train/**"]\n  push:', "ready_for_review]\n  push:", pull_request_problems),
+    ("the pull_request branches are narrowed to main", 'ready_for_review]\n    branches: [main, "train/**"]\n  push:', "ready_for_review]\n    branches: [main]\n  push:",
+     pull_request_problems),
+    ("the pull_request branches are widened to every branch", 'ready_for_review]\n    branches: [main, "train/**"]\n  push:',
+     'ready_for_review]\n    branches: ["**"]\n  push:', pull_request_problems),
 ]
 
 
