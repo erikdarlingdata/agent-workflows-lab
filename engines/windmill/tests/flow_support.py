@@ -267,21 +267,44 @@ BRANCH_OWN_TESTS = {
 
 # The error text of the log read in "Log record", and the words of the flow that write it: each character of a hidden
 # category (Cc, Cf, Cs, Co, Cn, Zl and Zp, the HIDDEN of lite_call.py) as \uXXXX, or \U00XXXXXX past U+FFFF, then a cut to
-# 200 characters that leaves out an escape that does not fit, whole. A character past U+FFFF counts as one, as in Python.
-LOG_READ_TEXT = ("String(results.read_collection_log.error?.message ?? results.read_collection_log.error ?? "
-                 "JSON.stringify(results.read_collection_log))")
+# 1224 characters (200 plus the 1024 of the longest token, so that lite_to_gate, which hides the token and then cuts the message
+# at 200, finds a token that starts before character 200 whole, #10) that leaves out an escape that does not fit, whole. A
+# character past U+FFFF counts as one, as in Python.
+#
+# The text is the step's own stop line, as LangGraph's step_stop_line gives it (#10): the non-blank messages of the step's output
+# joined with "; ", else the last non-blank line of stderr_tail, else the runner's error, else a fixed text. No semicolon of
+# code (#606), so the whole of it is one expression, with its helpers as default parameters. n8n has the same text with $json
+# for the answer. The blank test and the line breaks are Python's str.strip and str.splitlines, and an error that is an object
+# with a message gives that message, as the n8n step has it when it fails. The backslash-u escapes are written with chr(92)
+# because they must reach the JavaScript as the six characters, not as the character.
+_U = chr(92) + "u"
+STOP_BLANK = r"\t-\r\x1c-\x20\x85\xa0" + "".join(_U + h if "-" not in h else _U + h.split("-")[0] + "-" + _U + h.split("-")[1] for h in (
+    "1680", "2000-200a", "2028", "2029", "202f", "205f", "3000"))
+STOP_BREAKS = r"\r\n|[\n\r\v\f\x1c-\x1e\x85" + _U + "2028" + _U + "2029]"
+STOP_LINE = (r"((answer, none = 'the step stopped and gave no line that says why', "
+             r"object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v), "
+             "blank = (s) => /^[" + STOP_BLANK + "]*$/.test(s), "
+             r"said = object(answer?.output) ? answer.output.messages : null, "
+             r"lines = Array.isArray(said) ? said.filter((m) => typeof m === 'string' && !blank(m)) : [], "
+             "tail = typeof answer?.stderr_tail === 'string' ? answer.stderr_tail.split(/" + STOP_BREAKS + "/)"
+             r".filter((l) => !blank(l)) : [], "
+             r"error = answer?.error?.message ?? answer?.error) => !object(answer) ? none : lines.length ? lines.join('; ') "
+             r": tail.length ? tail[tail.length - 1] : typeof error === 'string' && !blank(error) ? error : none)(<answer>)")
 
 
-LOG_TEXT = ("((text, size = 0) => Array.from(text).slice(0, 200).map((c) => /[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Cn}\\p{Zl}\\p{Zp}]/u.test(c) "
+LOG_READ_TEXT = STOP_LINE.replace("<answer>", "results.read_collection_log")
+
+
+LOG_TEXT = ("((text, size = 0) => Array.from(text).slice(0, 1224).map((c) => /[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Cn}\\p{Zl}\\p{Zp}]/u.test(c) "
             "? (c.codePointAt(0) > 0xffff ? '\\\\U' + c.codePointAt(0).toString(16).padStart(8, '0') "
             ": '\\\\u' + c.codePointAt(0).toString(16).padStart(4, '0')) : c)"
-            ".filter((piece) => (size += Array.from(piece).length) <= 200).join(''))(<text>)")
+            ".filter((piece) => (size += Array.from(piece).length) <= 1224).join(''))(<text>)")
 
 
 # The values of a Set step that the flow writes in other words than n8n: (a pattern of the n8n value in the words of the
 # flow, the words of the flow with <text> for the group `text` of the pattern, why). The rest of the value is checked.
 SET_VALUE_REWRITES = {
-    ("Log record", "log"): (r"(?P<text>String\(.*\))\.slice\(0, 200\)", LOG_TEXT,
+    ("Log record", "log"): (r"(?P<text>\(\(answer, none = .*\(results\.read_collection_log\))\.slice\(0, 1224\)", LOG_TEXT,
                             "the error text shows each hidden character as an escape, and the cut after the escapes keeps no part "
                             "of one, as in LangGraph's log read (#378). n8n cuts the text only"),
 }
@@ -1236,7 +1259,7 @@ PLANTS = [
     ("a set step that drops a field", lambda f: set_expr(f, "server_record_gate_stopped", "value",
         "({ server: flow_input.iter.value.server, gate: results.gate_result.gate })"), set_problems),
     ("the error text of the log read cut with no escapes", lambda f: set_expr(f, "log_record", "value", transforms(
-        module(f, "log_record"))["value"]["expr"].replace(LOG_TEXT.replace("<text>", LOG_READ_TEXT), LOG_READ_TEXT + ".slice(0, 200)")),
+        module(f, "log_record"))["value"]["expr"].replace(LOG_TEXT.replace("<text>", LOG_READ_TEXT), LOG_READ_TEXT + ".slice(0, 1224)")),
      set_problems),
     ("a stop that lets the flow go on", lambda f: module(f, "report_not_written").update(continue_on_error=True), stop_problems),
     ("a retry of the investigation", lambda f: module(f, "investigate").update(retry={"constant": {"attempts": 2, "seconds": 2}}),
