@@ -130,6 +130,10 @@ BEGIN
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_gone_rolled;
 
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_history;
+
+    DROP TABLE IF EXISTS dbo.oer_test_history_kept;
+
     IF EXISTS
     (
         SELECT
@@ -6735,6 +6739,299 @@ WITH
 
         RAISERROR(N'PASS case 31 (#11): the pushed timestamp_utc bound filters on this build, and the filtered read keeps the oldest event', 0, 1) WITH NOWAIT;
     END;
+
+    /*
+    Case 32 (#4): the job history read keeps only the rows that can reach the
+    window and the oldest row of each job, and the output is what it was when
+    it kept every row. The test writes the history of two jobs itself, in the
+    order of instance_id that an out-of-order history has: the oldest rows of a
+    job (two of them, at the same second) are written last, with the highest
+    instance_id. Times are labels: an old row is placed from @since as it is, the
+    way the read tests it (its raw local end against @since less 26 hours), so
+    that the case does not depend on the clock of the server.
+    Job oer-test-order-k: three old rows that the window cannot reach (60, 40
+    and 28 hours before @since), a failed step with its failed outcome row one
+    second after @since, and the two oldest rows (100 hours before @since).
+    The job is made before @since, so it is checked for coverage: without its
+    oldest row it would keep no row from before @since and the jobs part would
+    name it as a job whose history was trimmed.
+    Job oer-test-order-n: its failed step and outcome row are at one second
+    after @since in a zone 12 hours behind UTC (Dateline Standard Time), so
+    their raw local time is 12 hours before @since, and a window that read
+    only an hour back would lose them. Its oldest row is 50 hours back.
+    Three checks, in this order, each one the output of the installed
+    procedure against the output as it was before the read kept fewer rows
+    (the values below were taken from the read without the filter), then the
+    rows the read keeps, counted by a copy of the reader that writes the rows
+    of #job_history of the two jobs to a table just after the insert:
+    1. the events of job k and its coverage;
+    2. the events of job n with the zone 12 hours behind UTC;
+    3. the rows kept: the failed step and outcome rows of both jobs, the two
+       oldest rows of k and the oldest row of n, and none of the others.
+    A history in which a row with a later instance_id than a window row is
+    older than the window by more than 26 hours has a different chain than it
+    had (that row is no longer in the table), and the test does not cover it.
+    */
+    SELECT
+        @case = 32;
+
+    DECLARE
+        @xh_job_k uniqueidentifier = NULL,
+        @xh_job_n uniqueidentifier = NULL,
+        @xh_since datetime2(3) = NULL,
+        @xh_base datetime2(0) = NULL,
+        @xh_u datetime2(0) = NULL,
+        @xh_u_local datetime2(0) = NULL,
+        @xh_u_zone datetime2(0) = NULL,
+        @xh_marker nvarchar(200) = N'msdb times are server local time: convert them to UTC here, and only here,',
+        @xh_sql nvarchar(max) = NULL,
+        @xh_got nvarchar(max) = NULL,
+        @xh_expected nvarchar(max) = NULL;
+
+    EXECUTE msdb.dbo.sp_add_job
+        @job_name = N'oer-test-order-k',
+        @description = N'overnight-events-reader test: history written by test.sql',
+        @job_id = @xh_job_k OUTPUT;
+
+    EXECUTE msdb.dbo.sp_add_job
+        @job_name = N'oer-test-order-n',
+        @description = N'overnight-events-reader test: history written by test.sql',
+        @job_id = @xh_job_n OUTPUT;
+
+    /* @since is after the jobs were made, so they count as existing before it */
+    WAITFOR DELAY '00:00:05';
+
+    SELECT
+        @xh_since = DATEADD(SECOND, -3, SYSUTCDATETIME());
+
+    SELECT
+        @xh_base = CONVERT(datetime2(0), @xh_since);
+
+    SELECT
+        @xh_u = DATEADD(SECOND, 1, @xh_base);
+
+    SELECT
+        @xh_u_local = DATEADD(MINUTE, DATEPART(TZOFFSET, SYSDATETIMEOFFSET()), @xh_u),
+        @xh_u_zone = DATEADD(HOUR, -12, @xh_u);
+
+    INSERT INTO
+        msdb.dbo.sysjobhistory
+    (
+        job_id,
+        step_id,
+        step_name,
+        sql_message_id,
+        sql_severity,
+        message,
+        run_status,
+        run_date,
+        run_time,
+        run_duration,
+        operator_id_emailed,
+        operator_id_netsent,
+        operator_id_paged,
+        retries_attempted,
+        server
+    )
+    SELECT
+        job_id = v.job_id,
+        step_id = v.step_id,
+        step_name = v.step_name,
+        sql_message_id = 0,
+        sql_severity = 0,
+        message = N'oer test: history written by test.sql',
+        run_status = v.run_status,
+        run_date = CONVERT(integer, CONVERT(char(8), v.start_label, 112)),
+        run_time = DATEPART(HOUR, v.start_label) * 10000 + DATEPART(MINUTE, v.start_label) * 100 + DATEPART(SECOND, v.start_label),
+        run_duration = v.run_duration,
+        operator_id_emailed = 0,
+        operator_id_netsent = 0,
+        operator_id_paged = 0,
+        retries_attempted = 0,
+        server = N'oer-test'
+    FROM
+    (
+        VALUES
+            (1, @xh_job_k, 0, N'k-b', 1, DATEADD(HOUR, -60, @xh_base), 100),
+            (2, @xh_job_k, 0, N'k-c', 1, DATEADD(HOUR, -40, @xh_base), 100),
+            (3, @xh_job_k, 0, N'k-e', 1, DATEADD(HOUR, -28, @xh_base), 100),
+            (4, @xh_job_k, 1, N'k-fail', 0, @xh_u_local, 0),
+            (5, @xh_job_k, 0, N'k-outcome', 0, @xh_u_local, 0),
+            (6, @xh_job_k, 2, N'k-tie', 1, DATEADD(HOUR, -100, @xh_base), 100),
+            (7, @xh_job_k, 0, N'k-oldest', 1, DATEADD(HOUR, -100, @xh_base), 100),
+            (8, @xh_job_n, 1, N'n-fail', 0, @xh_u_zone, 0),
+            (9, @xh_job_n, 0, N'n-outcome', 0, @xh_u_zone, 0),
+            (10, @xh_job_n, 0, N'n-old', 1, DATEADD(HOUR, -50, @xh_base), 100)
+    ) AS v (n, job_id, step_id, step_name, run_status, start_label, run_duration)
+    ORDER BY
+        v.n;
+
+    SELECT
+        @s = CONVERT(nvarchar(30), @xh_since, 126) + N'Z';
+
+    /* 1: the events of job k, and its coverage */
+    EXECUTE dbo.overnight_events_reader
+        @blocked_process_session = N'oer_test_blocked_process',
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xh_got =
+            STRING_AGG
+            (
+                CONVERT(nvarchar(max), e.kind + N':' + e.step_name + N':' + CONVERT(nvarchar(11), e.step_id) + N':' + ISNULL(e.job_outcome, N'null') + N':' + ISNULL(e.started, N'null')),
+                N'|'
+            )
+            WITHIN GROUP
+            (
+                ORDER BY
+                    e.step_id,
+                    e.kind
+            )
+    FROM OPENJSON(@r, '$.parts.failed_jobs.events')
+    WITH
+    (
+        kind varchar(20) '$.kind',
+        job_name sysname '$.job_name',
+        step_id integer '$.step_id',
+        step_name nvarchar(200) '$.step_name',
+        job_outcome varchar(20) '$.job_outcome',
+        started varchar(40) '$.started'
+    ) AS e
+    WHERE e.job_name = N'oer-test-order-k';
+
+    SELECT
+        @xh_expected =
+            N'job_failed:k-outcome:0:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00' +
+            N'|step_failed:k-fail:1:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00';
+
+    IF ISNULL(@xh_got, N'') <> @xh_expected
+    OR ISNULL(JSON_VALUE(@r, '$.parts.failed_jobs.reason'), N'') LIKE N'%oer-test-order-k%'
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 32: the events of the job whose oldest rows have the highest instance_id are not what the read of every row gave, or the job is named as one whose history was trimmed (got ' +
+                ISNULL(@xh_got, N'no events') + N', expected ' + @xh_expected + N', reason names the job ' +
+                CASE WHEN ISNULL(JSON_VALUE(@r, '$.parts.failed_jobs.reason'), N'') LIKE N'%oer-test-order-k%' THEN N'yes' ELSE N'no' END + N').';
+
+        THROW 51290, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 32 (#4): an out-of-order history gives the events of the read of every row, and its oldest row keeps the job covered', 0, 1) WITH NOWAIT;
+
+    /* 2: the events of job n, whose raw local time is 12 hours before @since */
+    EXECUTE dbo.overnight_events_reader
+        @blocked_process_session = N'oer_test_blocked_process',
+        @server_time_zone = N'Dateline Standard Time',
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xh_got =
+            STRING_AGG
+            (
+                CONVERT(nvarchar(max), e.kind + N':' + e.step_name + N':' + CONVERT(nvarchar(11), e.step_id) + N':' + ISNULL(e.job_outcome, N'null') + N':' + ISNULL(e.started, N'null')),
+                N'|'
+            )
+            WITHIN GROUP
+            (
+                ORDER BY
+                    e.step_id,
+                    e.kind
+            )
+    FROM OPENJSON(@r, '$.parts.failed_jobs.events')
+    WITH
+    (
+        kind varchar(20) '$.kind',
+        job_name sysname '$.job_name',
+        step_id integer '$.step_id',
+        step_name nvarchar(200) '$.step_name',
+        job_outcome varchar(20) '$.job_outcome',
+        started varchar(40) '$.started'
+    ) AS e
+    WHERE e.job_name = N'oer-test-order-n';
+
+    SELECT
+        @xh_expected =
+            N'job_failed:n-outcome:0:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00' +
+            N'|step_failed:n-fail:1:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00';
+
+    IF ISNULL(@xh_got, N'') <> @xh_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 32: the events of a job whose raw local time is 12 hours before @since (a zone 12 hours behind UTC) are not what the read of every row gave (got ' +
+                ISNULL(@xh_got, N'no events') + N', expected ' + @xh_expected + N').';
+
+        THROW 51291, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 32 (#4): a run whose raw local time is 12 hours before @since is read, in a zone 12 hours behind UTC', 0, 1) WITH NOWAIT;
+
+    /* 3: the rows of #job_history of the two jobs, counted by a copy of the reader */
+    IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xh_marker, N''))) / LEN(@xh_marker) <> 1
+    BEGIN
+        THROW 51292, N'case 32: the installed procedure has no single comment that follows the insert of #job_history, so the test cannot make its copy.', 1;
+    END;
+
+    DROP TABLE IF EXISTS dbo.oer_test_history_kept;
+
+    CREATE TABLE
+        dbo.oer_test_history_kept
+    (
+        job_id uniqueidentifier NOT NULL,
+        step_name nvarchar(128) NOT NULL
+    );
+
+    /* the marker is inside a comment: the copy closes it, writes the rows, and opens another */
+    SELECT
+        @xh_sql = STUFF(@xr_def, @xr_head, LEN(N'dbo.overnight_events_reader'), N'dbo.oer_test_reader_history');
+
+    SELECT
+        @xh_sql = REPLACE(@xh_sql, @xh_marker, @xh_marker + N' */ INSERT dbo.oer_test_history_kept (job_id, step_name) SELECT h.job_id, h.step_name FROM #job_history AS h; /*');
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_history;
+
+    EXECUTE sys.sp_executesql
+        @xh_sql;
+
+    EXECUTE dbo.oer_test_reader_history
+        @blocked_process_session = N'oer_test_blocked_process',
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xh_got =
+            STRING_AGG(CONVERT(nvarchar(max), k.step_name), N',')
+            WITHIN GROUP
+            (
+                ORDER BY
+                    k.step_name
+            )
+    FROM dbo.oer_test_history_kept AS k
+    WHERE k.job_id IN (@xh_job_k, @xh_job_n);
+
+    SELECT
+        @xh_expected = N'k-fail,k-oldest,k-outcome,k-tie,n-fail,n-old,n-outcome';
+
+    IF ISNULL(@xh_got, N'') <> @xh_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 32: the history read did not keep exactly the rows that can reach the window and the oldest rows of each job (kept ' +
+                ISNULL(@xh_got, N'none') + N', expected ' + @xh_expected + N').';
+
+        THROW 51293, @fail_message, 1;
+    END;
+
+    DROP TABLE dbo.oer_test_history_kept;
+
+    DROP PROCEDURE dbo.oer_test_reader_history;
+
+    RAISERROR(N'PASS case 32 (#4): the history read keeps the rows that can reach the window, and the oldest rows of each job, and no others', 0, 1) WITH NOWAIT;
 END TRY
 BEGIN CATCH
     IF @impersonating = 1
