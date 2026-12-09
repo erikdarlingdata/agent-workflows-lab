@@ -1104,7 +1104,7 @@ REFUSAL_LAST = "only the account that runs the job and administrators may change
 JOB_SID = "S-1-5-21-1-2-3-1001"
 # What icacls /save writes for a folder made under a drive root with the defaults of Windows: Users and Authenticated Users can change it.
 DEFAULT_FOLDER_SDDL = "D:AI(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)(A;OICIID;0x1200a9;;;BU)(A;ID;0x1301bf;;;AU)(A;OICIIOID;SDGXGWGR;;;AU)"
-# The same defaults as icacls writes them for a folder that inherits the drive root: Users hold list and delete child as LC and DC.
+# The same defaults as icacls writes them for a folder that inherits the drive root: Users hold add file and add subfolder as DC and LC.
 LC_DC_FOLDER_SDDL = "D:AI(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)(A;CIID;LC;;;BU)(A;CIID;DC;;;BU)"
 HARD_FOLDER_SDDL = f"D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;{JOB_SID})"
 MODIFY_FOLDER_SDDL = f"D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;{JOB_SID})"
@@ -1711,7 +1711,10 @@ def case_windows_rights_are_read_with_icacls():
         # UTF-16 with a big-endian mark (FE FF) is read through the mark, as the text of icacls with a mark always was (PR 89 field-1 L1).
         ("a hard folder as UTF-16-BE with a mark", acl_tools(None, raw=b"\xfe\xff" + f"C:\\AlarmHost\r\n{HARD_FOLDER_SDDL}\r\n\r\n".encode("utf-16-be")), None),
         ("a default folder as UTF-16-BE with a mark", acl_tools(None, raw=b"\xfe\xff" + f"C:\\AlarmHost\r\n{DEFAULT_FOLDER_SDDL}\r\n\r\n".encode("utf-16-be")), "it can be changed by AU"),
-        # LC and DC are the entries that a folder under a drive root carries for Users: list and delete child, which are write bits (PR 89 field-1 L2).
+        # A little-endian mark (FF FE) is read through the mark too. A read that treats a marked file as big-endian turns the text into
+        # nonsense and loses the DACL line (PR 95 field-1 L3).
+        ("a hard folder as UTF-16-LE with a mark", acl_tools(None, raw=b"\xff\xfe" + f"C:\\AlarmHost\r\n{HARD_FOLDER_SDDL}\r\n\r\n".encode("utf-16-le")), None),
+        # LC and DC are the entries that a folder under a drive root carries for Users: on a folder the bits are add file (0x2) and add subfolder (0x4), which are write bits (PR 89 field-1 L2).
         # Each entry is one writer, so Users is named once for each of the two.
         ("a folder whose Users entries are LC and DC", acl_tools(LC_DC_FOLDER_SDDL), "it can be changed by BU, BU"),
         ("a folder whose only Users entry is LC", acl_tools(LC_DC_FOLDER_SDDL.replace("(A;CIID;DC;;;BU)", "")), "it can be changed by BU"),

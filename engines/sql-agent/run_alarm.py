@@ -59,7 +59,9 @@ SDDL_RIGHTS = {
     "GA": 0x10000000, "GR": 0x80000000, "GW": 0x40000000, "GX": 0x20000000,
     "FA": 0x1F01FF, "FR": 0x120089, "FW": 0x120116, "FX": 0x1200A0,
     "SD": 0x10000, "RC": 0x20000, "WD": 0x40000, "WO": 0x80000,
-    # Delete child (0x2) and list contents (0x4), which a folder that inherits the defaults of a drive root holds for Users.
+    # SDDL takes these names from the directory-service rights (delete child, list contents). On a folder the same bits are add file
+    # (0x2, FILE_ADD_FILE) and add subfolder (0x4, FILE_ADD_SUBDIRECTORY), which is why WINDOWS_WRITE_BITS already holds them. A folder
+    # that inherits the defaults of a drive root holds them for Users. Delete child on a folder is the separate bit 0x40.
     "DC": 0x2, "LC": 0x4,
 }
 # System, Administrators, the built-in administrator account, domain and enterprise admins, and Creator Owner (an entry
