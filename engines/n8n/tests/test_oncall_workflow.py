@@ -227,9 +227,11 @@ def case_finish_step_refused(wf):
     ledger.failing = {"finish_step"}
     got = play(wf, "submitted-report", ledger=ledger)
     names = [c["call"]["call"] for c in got["ledger"]]
-    return (differences("end", (got["outcome"], got["run_status"]), ("ledger_failed", "failed")) +
-            differences("ledger calls", names, ["start_run", "begin_step", "finish_step", "finish_run"]) +
-            differences("the step stays started", got["ledger"][-1]["call"]["run_status"], "failed") +
+    problems = (differences("end", (got["outcome"], got["run_status"]), ("ledger_failed", "failed")) +
+                differences("ledger calls", names, ["start_run", "begin_step", "finish_step", "finish_run"]))
+    if problems:
+        return problems
+    return (differences("the run row ends failed", got["ledger"][-1]["call"]["run_status"], "failed") +
             differences("finish_step answer", got["ledger"][2]["answer"]["status"], "error"))
 
 
@@ -250,6 +252,8 @@ def case_key_freed(wf, outcome):
     names = [c["call"]["call"] for c in got["ledger"]]
     want = ["start_run", "begin_step"] + (["finish_step"] if freed else []) + ["finish_run"]
     problems = differences(outcome + " ledger calls", names, want)
+    if problems:
+        return problems
     if freed:
         problems += differences(outcome + " step status", got["ledger"][2]["call"]["step_status"], "failed")
     return problems + differences(outcome + " end", (got["outcome"], got["run_status"]), (outcome, "failed"))
