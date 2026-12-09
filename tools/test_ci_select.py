@@ -77,7 +77,7 @@ WINDOWS_ALL = sorted([
     # The Windmill flow test runs in these files, so that none of them nears the cap of a file on Windows (#720).
     *[f"engines/windmill/tests/test_morning_check_flow_{part}.py" for part in (
         "resume", "scripts", "wait_step", "list_servers", "semicolons", "push_keys", "push",
-        "push_plants_1", "push_plants_2", "push_plants_3")]])
+        "push_plants_1", "push_plants_2", "push_plants_3", "split_token")]])
 
 
 def is_exactly(what, got, want):
