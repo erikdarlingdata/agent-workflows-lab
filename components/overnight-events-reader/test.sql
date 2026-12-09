@@ -5170,8 +5170,11 @@ WITH
     file written to now are read here, and the part must state that start within 250 ms.
     The check is skipped, with a SKIP line, only where the rule cannot be told from a start
     floored at the current file (the rule of 4db539e): no time zone name, or c within 250 ms
-    of the current file, or a start after @since by 250 ms or less. After a roll the current file is
-    seconds newer than c, so on a build whose gain is 0.5 s the check runs.
+    of the current file. After a roll the current file is seconds newer than c, so on a build
+    whose gain is 0.5 s the check runs. Where the start is from 20 ms before @since to 250 ms
+    after it, the reader may answer covered from @since or not_collected from its own read of
+    the start, so either passes and anything else fails (mode 3): a start floored at the
+    current file (plant 75) is seconds off both, and a skip there let it pass at a gain of 255 ms.
     */
     EXECUTE #oer_test_expected_start
         @session = N'oer_test_order',
@@ -5190,7 +5193,7 @@ WITH
                 OR (@xo_c IS NOT NULL AND @xo_c > DATEADD(MILLISECOND, -250, @xo_cur))
                 THEN 2
                 WHEN @xo_start > DATEADD(MILLISECOND, 250, @xo_first_oldest) THEN 1
-                WHEN @xo_start > DATEADD(MILLISECOND, -20, @xo_first_oldest) THEN 2 /*both sides of the window (#17)*/
+                WHEN @xo_start > DATEADD(MILLISECOND, -20, @xo_first_oldest) THEN 3 /*the band around the window: either answer (#17)*/
                 ELSE 0
             END,
         @xo_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
@@ -5211,7 +5214,7 @@ WITH
         SELECT
             @skipped += 1;
 
-        RAISERROR(N'SKIP case 25: a window at the oldest event of the first file, not checked: the start by the rule cannot be told from a start floored at the current file here (no time zone name, or c within 250 ms of that file, or the start after @since by 250 ms or less)', 0, 1) WITH NOWAIT;
+        RAISERROR(N'SKIP case 25: a window at the oldest event of the first file, not checked: the start by the rule cannot be told from a start floored at the current file here (no time zone name, or c within 250 ms of that file)', 0, 1) WITH NOWAIT;
     END;
 
     IF (@xo_mode = 0
@@ -5226,6 +5229,19 @@ WITH
              ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
           OR ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_covered, @xo_start)), 2000000) > 250
         ))
+    OR (@xo_mode = 3
+        AND NOT
+        (
+            (
+                 ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') IN ('ok', 'empty')
+             AND ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') = REPLACE(CONVERT(varchar(23), @xo_first_oldest, 121), ' ', 'T') + '+00:00'
+            )
+            OR
+            (
+                 ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') = 'not_collected'
+             AND ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_covered, @xo_start)), 2000000) <= 250
+            )
+        ))
     BEGIN
         SELECT
             @fail_message =
@@ -5233,7 +5249,7 @@ WITH
                 ISNULL(CONVERT(varchar(23), @xo_start, 121), N'missing') + N', c ' + ISNULL(CONVERT(varchar(23), @xo_c, 121), N'none') + N', current file time ' + ISNULL(CONVERT(varchar(23), @xo_cur, 121), N'none') +
                 N'; status ' +
                 ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
-                N', covered_from expected ' + CASE WHEN @xo_mode = 0 THEN REPLACE(CONVERT(varchar(23), @xo_first_oldest, 121), ' ', 'T') + '+00:00' ELSE N'the start by the rule' END +
+                N', covered_from expected ' + CASE WHEN @xo_mode = 0 THEN REPLACE(CONVERT(varchar(23), @xo_first_oldest, 121), ' ', 'T') + '+00:00' WHEN @xo_mode = 3 THEN N'@since, or the start by the rule within 250 ms' ELSE N'the start by the rule' END +
                 N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') +
                 N', reason ' + ISNULL(CONVERT(nvarchar(600), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'missing') + N').';
 
@@ -5530,7 +5546,7 @@ WITH
                 OR (@xo_c IS NOT NULL AND @xo_c > DATEADD(MILLISECOND, -250, @xo_cur))
                 THEN 2
                 WHEN @xo_start > DATEADD(MILLISECOND, 250, @xo_run_oldest) THEN 1
-                WHEN @xo_start > DATEADD(MILLISECOND, -20, @xo_run_oldest) THEN 2 /*both sides of the window (#17)*/
+                WHEN @xo_start > DATEADD(MILLISECOND, -20, @xo_run_oldest) THEN 3 /*the band around the window: either answer (#17)*/
                 ELSE 0
             END,
         @xo_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@xo_r, '$.parts.deadlocks.covered_from'), ''), 23));
@@ -5551,7 +5567,7 @@ WITH
         SELECT
             @skipped += 1;
 
-        RAISERROR(N'SKIP case 25: after a restart, a window at the oldest event of the first file of the run, not checked: the start by the rule cannot be told from a start floored at the current file here (no time zone name, or c within 250 ms of that file, or the start after @since by 250 ms or less)', 0, 1) WITH NOWAIT;
+        RAISERROR(N'SKIP case 25: after a restart, a window at the oldest event of the first file of the run, not checked: the start by the rule cannot be told from a start floored at the current file here (no time zone name, or c within 250 ms of that file)', 0, 1) WITH NOWAIT;
     END;
 
     IF (@xo_mode = 0
@@ -5566,6 +5582,19 @@ WITH
              ISNULL(JSON_VALUE(@xo_r, '$.parts.deadlocks.status'), '') <> 'not_collected'
           OR ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_covered, @xo_start)), 2000000) > 250
         ))
+    OR (@xo_mode = 3
+        AND NOT
+        (
+            (
+                 ISNULL(JSON_VALUE(@xo_r, '$.parts.deadlocks.status'), '') IN ('ok', 'empty')
+             AND ISNULL(JSON_VALUE(@xo_r, '$.parts.deadlocks.covered_from'), '') = REPLACE(CONVERT(varchar(23), @xo_run_oldest, 121), ' ', 'T') + '+00:00'
+            )
+            OR
+            (
+                 ISNULL(JSON_VALUE(@xo_r, '$.parts.deadlocks.status'), '') = 'not_collected'
+             AND ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_covered, @xo_start)), 2000000) <= 250
+            )
+        ))
     BEGIN
         SELECT
             @fail_message =
@@ -5573,7 +5602,7 @@ WITH
                 ISNULL(CONVERT(varchar(23), @xo_start, 121), N'missing') + N', c ' + ISNULL(CONVERT(varchar(23), @xo_c, 121), N'none') + N', current file time ' + ISNULL(CONVERT(varchar(23), @xo_cur, 121), N'none') +
                 N'; status ' +
                 ISNULL(JSON_VALUE(@xo_r, '$.parts.deadlocks.status'), N'missing') +
-                N', covered_from expected ' + CASE WHEN @xo_mode = 0 THEN REPLACE(CONVERT(varchar(23), @xo_run_oldest, 121), ' ', 'T') + '+00:00' ELSE N'the start by the rule' END +
+                N', covered_from expected ' + CASE WHEN @xo_mode = 0 THEN REPLACE(CONVERT(varchar(23), @xo_run_oldest, 121), ' ', 'T') + '+00:00' WHEN @xo_mode = 3 THEN N'@since, or the start by the rule within 250 ms' ELSE N'the start by the rule' END +
                 N', got ' + ISNULL(JSON_VALUE(@xo_r, '$.parts.deadlocks.covered_from'), N'missing') +
                 N', reason ' + ISNULL(CONVERT(nvarchar(600), JSON_VALUE(@xo_r, '$.parts.deadlocks.reason')), N'missing') + N').';
 
