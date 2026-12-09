@@ -1,0 +1,19 @@
+{
+ "description": "logs that is not a list of {row, log} records is a precondition with continue false and no gate input. Here one entry has no row object, and the old keyed form (an object) is refused too.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "collectors": ["deadlocks"],
+  "schedules": {},
+  "logs": [
+   {"row": {"server": "test-server-1", "display_name": null, "collector": "deadlocks"}, "log": {"collection_log": {"runs": []}}},
+   {"log": {"collection_log": {"runs": []}}}
+  ]
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": ["logs must be a list of {row, log} records"]
+ }
+}

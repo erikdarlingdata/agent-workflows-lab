@@ -1,0 +1,9 @@
+{
+ "description": "A display_name that is not text (a number here) is null in the list and in each flat row, so no later step writes it.",
+ "input": {"list": {"servers": [{"server_name": "test-a", "display_name": 7}]}, "collectors": ["deadlocks"]},
+ "expect": {
+  "status": "ok",
+  "servers": [{"server": "test-a", "display_name": null}],
+  "rows": [{"server": "test-a", "display_name": null, "collector": "deadlocks"}]
+ }
+}

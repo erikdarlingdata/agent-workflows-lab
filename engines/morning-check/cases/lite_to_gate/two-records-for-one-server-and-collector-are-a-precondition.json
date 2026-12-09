@@ -1,0 +1,21 @@
+{
+ "description": "Two records for one server and one collector are a precondition: the step does not choose between two logs. The second row names the server in another letter case, and the names are compared by controls.name_key, so it is the same server. A record of another server for the same collector is not a second record.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": ["deadlocks"],
+  "schedules": {"deadlocks": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}}},
+  "logs": [
+   {"row": {"server": "test-server-1", "display_name": null, "collector": "deadlocks"}, "log": {"collection_log": {"runs": []}}},
+   {"row": {"server": "test-server-2", "display_name": null, "collector": "deadlocks"}, "log": {"collection_log": {"runs": []}}},
+   {"row": {"server": "TEST-SERVER-1", "display_name": null, "collector": "deadlocks"}, "log": {"collection_log": {"runs": []}}}
+  ]
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": ["logs holds two records for one server and one collector"]
+ }
+}

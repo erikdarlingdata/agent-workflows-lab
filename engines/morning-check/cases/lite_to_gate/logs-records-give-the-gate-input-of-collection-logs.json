@@ -1,0 +1,44 @@
+{
+ "description": "The records of a for_each over the flat rows (#168, GW17 of #148) are kept by row.server and keyed by row.collector, not by their place in the list: the query_store record comes first, a record of another server sits between, and the gate input is the one that collection_logs gives for the same logs (deadlocks first, as the collectors list has it). A log is the whole answer of read-collection-log, as the runner gives it or as its output.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": ["deadlocks", "query_store"],
+  "schedules": {
+   "deadlocks": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}},
+   "query_store": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}}
+  },
+  "logs": [
+   {
+    "row": {"server": "test-server-1", "display_name": "Test One", "collector": "query_store"},
+    "log": {"exit_code": 0, "status": "ok", "continue": true, "output": {"collection_log": {"runs": [{"collector": "query_store", "collection_time": "2026-01-15T05:50:00", "status": "SUCCESS"}]}}}
+   },
+   {
+    "row": {"server": "test-server-2", "display_name": null, "collector": "deadlocks"},
+    "log": {"collection_log": {"runs": [{"collector": "deadlocks", "collection_time": "2026-01-15T05:40:00", "status": "SUCCESS"}]}}
+   },
+   {
+    "row": {"server": "test-server-1", "display_name": "Test One", "collector": "deadlocks"},
+    "log": {"collection_log": {"runs": [{"collector": "deadlocks", "collection_time": "2026-01-15T05:55:00", "status": "SUCCESS"}]}}
+   }
+  ]
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "server": "test-server-1",
+  "gate_input": {
+   "window_start": "2026-01-15T00:00:00Z",
+   "window_end": "2026-01-15T06:00:00Z",
+   "as_of": "2026-01-15T06:00:30Z",
+   "expected": [{"source": "deadlocks", "max_gap_seconds": 900}, {"source": "query_store", "max_gap_seconds": 900}],
+   "runs": [
+    {"source": "deadlocks", "ran_at": "2026-01-15T05:55:00Z", "succeeded": true},
+    {"source": "query_store", "ran_at": "2026-01-15T05:50:00Z", "succeeded": true}
+   ],
+   "read_errors": []
+  }
+ }
+}

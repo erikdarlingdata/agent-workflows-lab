@@ -15,3 +15,6 @@ __pycache__/
 
 # Reports written by engines/morning-check/write_report.py
 engines/morning-check/reports/
+
+# Local reports written by engines/oncall/oncall_write_report.py (#126, R10)
+reports/oncall/

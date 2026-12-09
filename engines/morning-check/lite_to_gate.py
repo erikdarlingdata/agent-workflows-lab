@@ -10,6 +10,13 @@ Input (JSON object):
     collectors       optional list of the collector names to expect. The default is expected_collectors of config.json.
     collection_logs  {collector: the answer of get_collection_log for that collector}
     schedules        {collector: the answer of get_collector_schedules for that collector and server}
+    logs             instead of collection_logs (#168, GW17 of #148): the records that a for_each over the flat rows of
+                     list_servers leaves, `[{"row": {server, display_name, collector}, "log": the answer of
+                     read-collection-log}]`, for every server. The step keeps the records whose row.server is its server
+                     (by controls.name_key) and keys them by row.collector, so the gate_input is the one that
+                     collection_logs gives for the same logs. Two records for one server and collector, or a list that is
+                     not records, are a precondition. A log answer with no collection_log reads as a failed read.
+                     `schedules` stays its own input. logs and collection_logs together are a precondition.
 
 Output: status, continue, server, gate_input (the body for the gate), messages.
     ok            gate_input is ready and no read failed.
@@ -36,6 +43,7 @@ sys.path.insert(0, str(HERE.parent / "step-runner" / "agents"))
 import mc_common as mc  # noqa: E402
 import controls  # noqa: E402
 import claude_cli  # noqa: E402
+import step_records  # noqa: E402
 
 
 def effective_frequency(doc, server):
@@ -116,6 +124,17 @@ def run(doc, config, token_reader=None):
         return {"status": "precondition", "continue": False, "messages": [str(e)]}
     collectors = doc.get("collectors", config["expected_collectors"])
     logs, schedules = doc.get("collection_logs"), doc.get("schedules")
+    if "logs" in doc:
+        # The records that a for_each over the flat rows leaves (#168, GW17 on #148). The reader is the one of step_records,
+        # so this step and the build step read the same records the same way. `schedules` stays its own input.
+        if "collection_logs" in doc:
+            return {"status": "precondition", "continue": False, "messages": ["give logs or collection_logs, not both"]}
+        try:
+            logs = step_records.collection_logs_of(doc["logs"], server)
+        except step_records.DuplicateRecord as e:
+            return {"status": "precondition", "continue": False, "messages": [str(e)]}
+        if logs is None:
+            return {"status": "precondition", "continue": False, "messages": ["logs must be a list of {row, log} records"]}
     if (not isinstance(collectors, list) or not collectors or not all(isinstance(c, str) and c for c in collectors)
             or not isinstance(logs, dict) or not isinstance(schedules, dict)):
         return {"status": "precondition", "continue": False,

@@ -1,0 +1,20 @@
+{
+ "description": "The flat rows (GW15 of #148) hold one row for each server and each collector, server by server and in the order of the collectors, with no list inside a row, so a workflow file loops over them once.",
+ "input": {
+  "list": {"servers": [
+   {"server_name": "test-a", "display_name": "Test A"},
+   {"server_name": "test-b", "display_name": null}
+  ]},
+  "collectors": ["deadlocks", "query_store"]
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "rows": [
+   {"server": "test-a", "display_name": "Test A", "collector": "deadlocks"},
+   {"server": "test-a", "display_name": "Test A", "collector": "query_store"},
+   {"server": "test-b", "display_name": null, "collector": "deadlocks"},
+   {"server": "test-b", "display_name": null, "collector": "query_store"}
+  ]
+ }
+}
