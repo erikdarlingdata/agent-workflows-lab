@@ -3190,9 +3190,10 @@ TEST_PASSWORD = "Test-pw 123"
 POWERSHELL_COMMAND = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 
 
-def run_wrapper(wrapper, account, password=None, stub_exit=0, input_text=""):
+def run_wrapper(wrapper, account, password=None, stub_exit=0, input_text="", asks=False):
     """Run the wrapper in Windows PowerShell with a stub sqlcmd first on the PATH. Returns the exit code, the stderr text and the calls that the
-    stub recorded. password is the value of proxy_password in the environment, or None for a variable that is not set."""
+    stub recorded. password is the value of proxy_password in the environment, or None for a variable that is not set. With asks set, the
+    child may ask on its input (input_text) instead of being refused at once."""
     with tempfile.TemporaryDirectory() as folder:
         stub_dir = os.path.join(folder, "stub")
         os.mkdir(stub_dir)
@@ -3208,8 +3209,9 @@ def run_wrapper(wrapper, account, password=None, stub_exit=0, input_text=""):
         env.update({"PATH": stub_dir + os.pathsep + env.get("PATH", ""), "STUB_LOG": log, "STUB_EXIT": str(stub_exit), "STUB_EXPECT": TEST_PASSWORD})
         if password is not None:
             env["proxy_password"] = password
+        command = POWERSHELL_COMMAND if not asks else [word for word in POWERSHELL_COMMAND if word != "-NonInteractive"]
         done = subprocess.run(
-            POWERSHELL_COMMAND + [wrapper, "-Server", "testserver", "-PythonPath", "C:\\Program Files\\Python312\\python.exe",
+            command + [wrapper, "-Server", "testserver", "-PythonPath", "C:\\Program Files\\Python312\\python.exe",
                                   "-AlarmFolder", "C:\\ProgramData\\AlarmHost", "-ProxyAccount", account],
             input=input_text, capture_output=True, text=True, env=env, timeout=120)
         calls = []
@@ -3228,6 +3230,10 @@ def wrapper_problems(wrapper):
         code, stderr, calls = run_wrapper(wrapper, account, password=password)
         if code != 1 or calls or "empty" not in stderr:
             problems.append(f"password {'unset' if password is None else 'empty'}: exit {code}, {len(calls)} calls, stderr {stderr.strip()[:80]!r}, wanted exit 1, no call and a message")
+    # No variable, and an answer on the input: the wrapper asks, and hands the answer to sqlcmd through the environment.
+    code, stderr, calls = run_wrapper(wrapper, account, password=None, input_text=TEST_PASSWORD + "\r\n", asks=True)
+    if code != 0 or len(calls) != 1 or not (calls[0]["has_password"] and calls[0]["password_is_right"]):
+        problems.append(f"password asked for: exit {code}, {len(calls)} calls, stderr {stderr.strip()[:80]!r}, wanted exit 0 and one call with the answer in the environment")
     # A password with a single quote cannot go in the credential batch, so it is refused the same way.
     code, stderr, calls = run_wrapper(wrapper, account, password="it's")
     if code != 1 or calls:
