@@ -156,7 +156,7 @@ class Protocol(unittest.TestCase):
         status, doc = self.lite.post("tools/list")
         self.assertEqual(status, 200)
         tools = doc["result"]["tools"]
-        self.assertEqual(len(tools), 30)
+        self.assertEqual(len(tools), 31)
         for tool in tools:
             with self.subTest(tool=tool["name"]):
                 self.assertEqual(sorted(tool), ["description", "inputSchema", "name"])

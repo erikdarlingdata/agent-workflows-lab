@@ -15,7 +15,7 @@ python3 engines/lite-replay/lite_replay.py
 The first line says the night, the number of tools and the address:
 
 ```
-lite-replay: night lab-night-1, 30 tools, listening on http://127.0.0.1:5161/ (test data only)
+lite-replay: night lab-night-1, 31 tools, listening on http://127.0.0.1:5161/ (test data only)
 ```
 
 | Flag | Default | Meaning |
@@ -90,7 +90,7 @@ A call with no recording answers a tool result with `isError` true, whose text n
 
 **Host.** The replay answers 400 to a request whose `Host` header is not `127.0.0.1` or `localhost`, with or without a port, for every method. Lite does the same (the relay `engines/n8n/lite-relay.js` says so), so an engine that works here works against Lite. The files of the lab describe only a `Host` check for Lite and none of `Origin`, so the replay checks `Host` and not `Origin`. The step runner is the one that also refuses an `Origin`.
 
-`tools.json` holds the 30 tools of the morning check and of the investigation step: the MCP Client steps of the n8n workflow, the Lite read of `read_collection_log.py` and the allow list of `components/investigation-step/tools.json`. The last four of the allow list, `get_server_config_changes`, `get_database_config_changes`, `get_trace_flag_changes` and `get_memory_trend`, are reads of change review (#147). The morning check never calls them and `lab-night-1` records an `empty` answer for each server, but the step runner refuses a step whose allow list names a tool that Lite does not serve, so the list holds them. A tool of the allow list that the night has nothing for on a server (such as the trend of a server with no blocking) answers an `empty` envelope.
+`tools.json` holds the 31 tools of the morning check and of the investigation step: the MCP Client steps of the n8n workflow, the Lite read of `read_collection_log.py` and the allow list of `components/investigation-step/tools.json`. The last four of the allow list, `get_server_config_changes`, `get_database_config_changes`, `get_trace_flag_changes` and `get_memory_trend`, are reads of change review (#147). The morning check never calls them and `lab-night-1` records an `empty` answer for each server, but the step runner refuses a step whose allow list names a tool that Lite does not serve, so the list holds them. A tool of the allow list that the night has nothing for on a server (such as the trend of a server with no blocking) answers an `empty` envelope.
 
 ## The incident night
 
