@@ -2111,6 +2111,36 @@ def cases():
     ev("a-use-after-a-pound-sign-and-a-plus-sign-and-two-minus-signs-is-a-comment", accepted(after_number("£+", "--1; USE master;")))
     ev("a-use-after-a-dollar-sign-in-a-name-and-two-minus-signs-is-a-comment", accepted(
         "SELECT p.Id AS a$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
+    # PR 32 review, round 1. A $ that follows a letter and a combining mark is part of the name, as the mark is (#209, #226), so
+    # the minus signs after it are a comment. Python's \w does not match a mark, so the name test reads the mark as the scanner's
+    # name class does.
+    ev("a-use-after-a-dollar-sign-after-a-letter-and-a-mark-and-two-minus-signs-is-a-comment", accepted(
+        "SELECT p.Id AS á$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
+    ev("a-use-after-a-dollar-sign-after-a-letter-and-a-spacing-mark-and-two-minus-signs-is-a-comment", accepted(
+        "SELECT p.Id AS aः$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
+    ev("a-use-after-a-dollar-sign-after-two-marks-and-two-minus-signs-is-a-comment", accepted(
+        "SELECT p.Id AS á́$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
+    ev("a-use-after-a-dollar-sign-after-a-digit-inside-a-name-and-two-minus-signs-is-a-comment", accepted(
+        "SELECT p.Id AS a1$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
+    # The server ends a number at a $ and reads a money constant with a sign, so the minus signs are not a comment when the $
+    # follows a number: run on SQL Server 2025, SELECT TOP 1$--1 AS a SELECT 2 AS b returns -1 and runs the second statement, and
+    # SELECT 0x1$--1 AS a and SELECT 1e$--1 AS a fail near $- (Msg 102).
+    ev("a-use-after-a-number-then-a-dollar-sign-and-two-minus-signs-is-refused", refused(
+        "SELECT TOP 1$--1 AS a; USE master;", R_USE))
+    ev("a-use-after-a-hex-number-then-a-dollar-sign-and-two-minus-signs-is-refused", refused(
+        after_number("0x1$", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-bare-e-then-a-dollar-sign-and-two-minus-signs-is-refused", refused(
+        after_number("1e$", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-pound-sign-after-a-letter-and-two-minus-signs-is-refused", refused(
+        "SELECT 1 AS a£--1; USE master;", R_USE))
+    # A money constant takes no exponent, with any symbol: SELECT $1e1, SELECT £1e1 and SELECT €1e1 each return the column e with the
+    # value 1, and SELECT $1e--1 AS a SELECT 2 AS b and the same with £ run the first statement only, so the minus signs after the
+    # e are a comment.
+    ev("a-use-after-a-dollar-amount-and-e-and-two-minus-signs-is-a-comment", accepted(after_number("$1e", "--1; USE master;")))
+    ev("a-use-after-a-pound-amount-and-e-and-two-minus-signs-is-a-comment", accepted(after_number("£1e", "--1; USE master;")))
+    ev("a-use-after-a-euro-amount-and-e-and-two-minus-signs-is-a-comment", accepted(after_number("€1e", "--1; USE master;")))
+    ev("a-use-right-after-a-pound-amount-and-e-is-accepted", accepted(after_number("£1e", "USE master;")))
+    ev("a-use-right-after-a-pound-amount-is-refused", refused(after_number("£1", "USE master;"), R_USE))
 
     # #134 finding 4 (field-2): digits and exponents of two characters, a letter that is not ASCII, a longer sequence name of
     # one part and a line break that does not end an OUTPUT clause.
@@ -3036,11 +3066,13 @@ LENGTH_ELSE = "    else:\n        if same_as_original(sql, original_sql):"
 MONEY_LINE = re.search(r"^MONEY_VALUE = .*$", SOURCE, re.M).group(0)
 MONEY_USE = '|" + MONEY_VALUE\n                            + r"|\\b(?:out'
 NUMBER_LINE = re.search(r"^NUMBER = re\.compile\(.*?re\.IGNORECASE\)$", SOURCE, re.S | re.M).group(0)
+MONEY_NUMBER_LINE = re.search(r"^MONEY_NUMBER = re\.compile\(.*\)$", SOURCE, re.M).group(0)
+MONEY_NUMBER_BODY = r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)"
 NUMBER_IF = "            if number:"
 NUMBER_TAIL = r'                tail = " " if number.end() < n and re.match(r"\w", sql[number.end()]) else ""'
 NUMBER_OUT = "                out.append(number.group(0) + tail)"
 NUMBER_SHAPE = "                shape += number.group(0) + tail"
-NUMBER_START = '            number = NUMBER.match(sql, i) if sql[i] in "0123456789.$" else None'
+NUMBER_START = '            elif sql[i] in "0123456789.":'
 SEQUENCE_PIECE_LINE = re.search(r"^SEQUENCE_PIECE = .*$", SOURCE, re.M).group(0)
 MADE_FOUND = '            found.append((m.end(), bool(m.group("insert")) or (into and output), m.group("name")))'
 MADE_OUTPUT_END = "            output = False"
@@ -3496,12 +3528,29 @@ PLANTS = [
      CALL_DEF.replace(CALL_NUMBER, CALL_NUMBER.replace(r"(?![\w.])", r"(?!\w)")),
      "a-long-value-of-digits-and-points-in-a-call-is-read-in-a-tenth-of-a-second"),
     # #144 field-1 finding 3b, plant p07: a money constant takes no exponent, as the server refuses $1e.
-    ("a money constant takes an exponent too", r"\$[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)|",
-     r"\$[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[-+]?[0-9]*)?|", "a-use-right-after-a-money-number-and-e-is-accepted"),
+    ("a money constant takes an exponent too", MONEY_NUMBER_LINE,
+     MONEY_NUMBER_LINE.replace(MONEY_NUMBER_BODY, MONEY_NUMBER_BODY + "(?:e[-+]?[0-9]*)?"),
+     "a-use-right-after-a-money-number-and-e-is-accepted"),
     # #159 item 1, #144 field-1 plant q06: only a money constant that starts with a point takes an exponent.
-    ("a money constant that starts with a point takes an exponent", r"\$[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)|",
-     r"\$[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+(?:e[-+]?[0-9]*)?)|",
+    ("a money constant that starts with a point takes an exponent", MONEY_NUMBER_LINE,
+     MONEY_NUMBER_LINE.replace(MONEY_NUMBER_BODY, r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+(?:e[-+]?[0-9]*)?)"),
      "a-use-right-after-a-money-decimal-with-no-leading-digit-and-e-is-accepted"),
+    # PR 32 review, round 1: a money constant takes no exponent after a pound sign either, a $ that is part of a name has the
+    # name class of the scanner before it, and a $ that follows a number is not part of a name.
+    ("a money constant of a pound sign takes an exponent", MONEY_NUMBER_LINE,
+     MONEY_NUMBER_LINE.replace(MONEY_NUMBER_BODY, MONEY_NUMBER_BODY + "(?:e[-+]?[0-9]*)?"),
+     "a-use-after-a-pound-amount-and-e-and-two-minus-signs-is-a-comment"),
+    ("only a dollar sign starts a money constant that is read as one", r'(sql[i] == "$" or sql[i] > "\x7f")', 'sql[i] == "$"',
+     "a-use-after-a-pound-amount-and-e-and-two-minus-signs-is-a-comment"),
+    ("a mark is no part of a name before a dollar sign", r'NAME_BEFORE = re.compile(r"[\w$#@]|" + NAME_MARK)',
+     r'NAME_BEFORE = re.compile(r"[\w$#@]")', "a-use-after-a-dollar-sign-after-a-letter-and-a-mark-and-two-minus-signs-is-a-comment"),
+    ("a mark that follows a mark is no part of a name before a dollar sign", r'NAME_BEFORE = re.compile(r"[\w$#@]|" + NAME_MARK)',
+     r'NAME_BEFORE = re.compile(r"[\w$#@]|(?<=[^\W\d_])" + MARK)',
+     "a-use-after-a-dollar-sign-after-two-marks-and-two-minus-signs-is-a-comment"),
+    ("a dollar sign after a number is part of a name", " and i != number_end", "",
+     "a-use-after-a-number-then-a-dollar-sign-and-two-minus-signs-is-refused"),
+    ("a dollar sign after a digit in a name starts a money constant", " and i != number_end", " and not sql[i - 1].isdigit()",
+     "a-use-after-a-dollar-sign-after-a-digit-inside-a-name-and-two-minus-signs-is-a-comment"),
     ("a variable name in a call ends at any character", CALL_DEF, CALL_DEF.replace(CALL_VARIABLE, r'@\w+"'),
      "many-variable-names-with-a-digit-in-a-call-are-read-in-a-tenth-of-a-second"),
     # #136 item 2b, field-1 plant 14, and field-2 M10: a number argument is the whole run of letters, digits and points.
@@ -4333,7 +4382,7 @@ PLANTS = [
      "a-use-after-a-number-in-the-arguments-of-a-call-ends-the-arguments"),
     ("a number is one digit", NUMBER_LINE, NUMBER_LINE.replace(r"(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e", r"(?:[0-9]|\.[0-9]+)(?:e"),
      "a-begin-tran-right-after-a-number-is-refused"),
-    ("a zero does not start a number", NUMBER_START, NUMBER_START.replace('"0123456789.$"', '"123456789.$"'),
+    ("a zero does not start a number", NUMBER_START, NUMBER_START.replace('"0123456789."', '"123456789."'),
      "a-create-index-filter-with-an-option-right-after-a-number-is-refused"),
     ("an exponent is not part of a number", NUMBER_LINE, NUMBER_LINE.replace("(?:e[-+]?[0-9]*)?", ""),
      "a-use-right-after-a-number-with-an-exponent-is-refused"),
@@ -4362,7 +4411,7 @@ PLANTS = [
     ("M7: a line break ends an OUTPUT clause", TEMP_MAKE_LINE, TEMP_MAKE_LINE.replace("(?P<end>;)", "(?P<end>[;\\n])"),
      "create-index-on-a-table-that-an-output-into-on-the-next-line-loads-is-refused"),
     ("a hex number is not read", NUMBER_LINE, NUMBER_LINE.replace("0x[0-9a-f]*|", ""), "a-use-right-after-a-hex-number-is-refused"),
-    ("a money number is not read", NUMBER_LINE, NUMBER_LINE.replace(r"\$[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)|", ""),
+    ("a money number is not read", "                number = MONEY_NUMBER.match(sql, i)", "                number = None",
      "a-begin-tran-right-after-a-money-number-is-refused"),
     ("a number is read in lower case only", NUMBER_LINE, NUMBER_LINE.replace("re.IGNORECASE", "0"),
      "a-use-right-after-an-upper-case-hex-number-is-refused"),
