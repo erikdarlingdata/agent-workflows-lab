@@ -926,6 +926,12 @@ class RunWithFakes(unittest.TestCase):
             "an error flag that is true": json.dumps({"isError": True}),
             "an error flag that is true, beside data": json.dumps({"isError": True, "blocked_sessions": 4}),
             "an error flag that is false, beside an empty list": json.dumps({"isError": False, "rows": []}),
+            # Round 2 of PR 23: json.loads keeps the last of two equal keys, so a repeated key is not read.
+            "a status that the top level repeats, the last one ok": '{"status": "unavailable", "status": "ok", "rows": [1]}',
+            "a status that the top level repeats in another case": '{"Status": "ok", "status": "ok", "rows": [1]}',
+            "a status that the top level repeats with spaces": '{" status": "ok", "status ": "ok", "rows": [1]}',
+            "a data key that the top level repeats": '{"rows": [1], "rows": [2]}',
+            "a data key that the top level repeats in another case": '{"Rows": [1], "rows": [2]}',
             "an empty answer for a window that Lite held in part": json.dumps(
                 {"status": "empty", "message": "none", "hints": {"window_truncated": True, "truncation_note": "part"}}),
         }
@@ -951,6 +957,7 @@ class RunWithFakes(unittest.TestCase):
             "a string in a list": json.dumps({"names": ["", "a"]}),
             "an error flag that is false, beside data": json.dumps({"isError": False, "blocked_sessions": 4}),
             "a key with a capital letter": json.dumps({"Rows": [1]}),
+            "a key that a row repeats": '{"rows": [{"a": 1, "a": 2}]}',
         }
         for label, text in worked.items():
             with self.subTest(label):
@@ -3648,7 +3655,8 @@ NO_DATA_KEY_LIST = ["status", "server", "server_name", "hours_back", "error", "m
 NO_DATA_KEYS = "ANSWER_NO_DATA_KEYS = (" + ", ".join(f'"{k}"' for k in NO_DATA_KEY_LIST) + ")"
 EMPTY_BLOCK = ('    if "ok" not in statuses:\n        hints = doc.get("hints")\n'
                '        return not (isinstance(hints, dict) and hints.get("window_truncated") is True)\n')
-ERROR_FLAG_BLOCK = '    if any(_key(k) in ("iserror", "is_error") and v is True for k, v in doc.items()):\n        return False\n'
+REPEAT_BLOCK = "    if repeats and repeats[-1]:\n        return False\n"
+ERROR_FLAG_BLOCK ='    if any(_key(k) in ("iserror", "is_error") and v is True for k, v in doc.items()):\n        return False\n'
 DATA_RETURN = ("    return any(_key(k) not in ANSWER_NO_DATA_KEYS and not (k in given and given[k] == v) and _holds_data(v)\n"
                "               for k, v in doc.items())")
 
@@ -3847,8 +3855,13 @@ RUNNER_PLANTS = [
      "RunWithFakes.test_a_result_with_a_status_word_of_lite_for_a_part_it_could_not_give_is_a_failed_call"),
     ("a result that is not an answer with data is a call that worked", '    bad = bool(block.get("is_error")) or not answer_read(block.get("content"), inputs.get(block.get("tool_use_id")))',
      '    bad = bool(block.get("is_error"))', CASE),
-    ("text that is not JSON is an answer that read", '        doc = json.loads(_result_text(content))\n    except (ValueError, RecursionError):\n        return False\n',
-     '        doc = json.loads(_result_text(content))\n    except (ValueError, RecursionError):\n        return True\n', CASE),
+    ("text that is not JSON is an answer that read", '        doc = json.loads(_result_text(content), object_pairs_hook=note_repeats)\n    except (ValueError, RecursionError):\n        return False\n',
+     '        doc = json.loads(_result_text(content), object_pairs_hook=note_repeats)\n    except (ValueError, RecursionError):\n        return True\n', CASE),
+    # Round 2 of PR 23: a key that the top level repeats.
+    ("a repeated top-level key is an answer that read", REPEAT_BLOCK, "", CASE),
+    ("a key that a row repeats is a repeated top-level key", REPEAT_BLOCK,
+     "    if repeats and any(repeats):\n        return False\n", CASE),
+    ("a repeated key is looked for in its exact case", '        keys = [_key(k) for k, _ in pairs]\n', '        keys = [k for k, _ in pairs]\n', CASE),
     ("JSON that is not an object is an answer that read", '    if not isinstance(doc, dict):\n        return False\n    statuses = ',
      '    if not isinstance(doc, dict):\n        return True\n    statuses = ', CASE),
     ("an unknown status is an answer that read", '    if any(status not in ("ok", "empty") for status in statuses):\n        return False\n',

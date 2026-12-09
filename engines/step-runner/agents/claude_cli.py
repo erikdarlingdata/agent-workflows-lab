@@ -1016,12 +1016,24 @@ def answer_read(content, given=None):
     with another status, a word of Lite or not, is an answer that read nothing, and so is one with an error flag that is true.
     An `empty` answer whose hints say window_truncated is not a read either: Lite held only part of the window, so nothing
     found says nothing of the part it did not hold (lite_to_gate does the same with the run log). Lite's answer is untrusted,
-    so a status that is not text is another status. A `status` inside a row is data and is not looked at."""
+    so a status that is not text is another status. A `status` inside a row is data and is not looked at. A key that the top
+    level repeats (after a strip and lower case) is not read either: json.loads keeps the last of two equal keys, so
+    `{"status": "unavailable", "status": "ok", "rows": [1]}` would read as ok."""
+    repeats = []
+
+    def note_repeats(pairs):
+        keys = [_key(k) for k, _ in pairs]
+        repeats.append(len(keys) != len(set(keys)))
+        return dict(pairs)
+
     try:
-        doc = json.loads(_result_text(content))
+        doc = json.loads(_result_text(content), object_pairs_hook=note_repeats)
     except (ValueError, RecursionError):
         return False
     if not isinstance(doc, dict):
+        return False
+    # The hook runs for an object after its inner objects, so the last call is the top level.
+    if repeats and repeats[-1]:
         return False
     statuses = [v for k, v in doc.items() if _key(k) == "status"] or ["ok"]
     if any(status not in ("ok", "empty") for status in statuses):
