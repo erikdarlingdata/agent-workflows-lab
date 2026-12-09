@@ -275,6 +275,27 @@ class DenyCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("body.md: line 2: deny list entry 1", result.stdout)
 
+    def test_a_hit_in_a_named_file_has_one_line_number_under_every_decoding(self):
+        # A named file splits lines on CRLF, CR and LF only. U+0085 is a line break to str.splitlines, and
+        # its bytes are two other characters under cp1252, so the same line used to get two numbers (#112).
+        self.write_deny("FabrikamSQL01\n")
+        self.stage("step.sql", "SELECT 1;\n")
+        body = os.path.join(self.temp.name, "body.md")
+        shapes = [
+            ("U+0085", "one \u0085 x\nruns on FabrikamSQL01\n".encode("utf-8"), 2),
+            ("form feed", b"one \x0c x\nruns on FabrikamSQL01\n", 2),
+            ("CR only", b"one\rruns on FabrikamSQL01\r", 2),
+            ("CRLF", b"one\r\nruns on FabrikamSQL01\r\n", 2),
+        ]
+        for label, raw, line in shapes:
+            with self.subTest(label):
+                with open(body, "wb") as f:
+                    f.write(raw)
+                result = self.run_check(body)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"body.md: line {line}: deny list entry 1", result.stdout)
+                self.assertEqual(result.stdout.count("deny list entry"), 1, result.stdout)
+
     def test_clean_files_of_every_shape_stay_clean(self):
         # Scanning under more decodings must not turn text without a name into a hit.
         self.write_deny("FabrikamSQL01\nΦαβρικάμ\n")

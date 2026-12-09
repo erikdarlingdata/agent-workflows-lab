@@ -16,8 +16,14 @@ deny list entry, never the name itself, so the output is safe to paste.
 Exit codes: 0 clean, 1 a name was found, 2 the deny list is missing, unreadable or empty,
 or a git command failed.
 """
+import re
 import subprocess
 import sys
+
+# A named file splits on CRLF, CR or LF and nothing else. str.splitlines also splits on U+0085, U+2028
+# and the control characters 0x0B, 0x0C and 0x1C to 0x1E. A decoding that reads those bytes as such a
+# character counts one more line than another that does not, so the same line got two numbers (#112).
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 
 def decode_text(raw):
@@ -199,7 +205,7 @@ def main(argv):
         # Split on \n only, so the line number is the one an editor and git show.
         hits += scan(label, raw, names, lambda text: text.split("\n"))
     for path in argv[2:]:
-        hits += scan(path, read_bytes(path), names, str.splitlines)
+        hits += scan(path, read_bytes(path), names, LINE_BREAK.split)
 
     if hits:
         print(f"{hits} hit(s). Remove those names before you commit.")
