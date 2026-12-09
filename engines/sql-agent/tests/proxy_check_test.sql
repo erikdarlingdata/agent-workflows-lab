@@ -1,6 +1,7 @@
 /*
 Live test for the proxy rights check in install_missed_run_alarm.sql (#54). Run it on a
-test instance, never on a production server, as a member of sysadmin, in any database:
+test instance, never on a production server, as a member of sysadmin, in master. In any
+other database one case stops with error 4621 (server permissions are granted only in master):
 
     sqlcmd -S <server> -d master -E -b -i engines/sql-agent/tests/proxy_check_test.sql
 
