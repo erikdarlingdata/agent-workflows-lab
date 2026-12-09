@@ -1,0 +1,27 @@
+{
+  "note": "Two names in sources differ only in letter case. They are one source, and one read of it cannot have two statuses, so the step refuses the input and writes no history.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-12",
+    "checked_at": "2026-01-12T07:05:00Z",
+    "sources": {
+      "Lab-A/deadlock": {
+        "status": "ok"
+      },
+      "lab-a/deadlock": {
+        "status": "error"
+      }
+    },
+    "findings": [],
+    "history": null
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "history": null,
+    "reasons": [
+      "sources names Lab-A/deadlock, lab-a/deadlock, which differ only in letter case; they are one source"
+    ],
+    "report": []
+  }
+}

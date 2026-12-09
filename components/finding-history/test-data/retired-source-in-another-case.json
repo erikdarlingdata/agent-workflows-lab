@@ -1,0 +1,86 @@
+{
+  "note": "retired names WAITS, and the history holds the source as waits. The two names are one source, so the open item leaves the history as retired. Without the case folding, the name would match nothing and the item would stay not checked for good.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15",
+    "checked_at": "2026-01-15T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      }
+    ],
+    "retired": [
+      "WAITS"
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-14",
+          "checked_at": "2026-01-14T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "waits": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-14T07:05:00Z",
+          "open_since": "2026-01-14T07:05:00Z",
+          "last_seen": "2026-01-14T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-14"
+          ]
+        },
+        "waits|top_wait|writelog": {
+          "source": "waits",
+          "title": "WRITELOG is the top wait",
+          "state": "open",
+          "first_seen": "2026-01-14T07:05:00Z",
+          "open_since": "2026-01-14T07:05:00Z",
+          "last_seen": "2026-01-14T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-14"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "resolved": [],
+    "retired": [
+      "waits|top_wait|writelog"
+    ],
+    "reasons": [],
+    "report": [
+      "Chronic: Sessions blocked on dbo.Posts (blocking). Open 1 day, seen in 2 runs.",
+      "Retired: WRITELOG is the top wait (waits). The workflow no longer reads waits, so the item leaves the history without a check."
+    ],
+    "history_fingerprints": [
+      "blocking|blocked_by|dbo.posts"
+    ]
+  }
+}

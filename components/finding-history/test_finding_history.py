@@ -48,7 +48,7 @@ CLASSES = ("new", "back", "not_checked", "chronic", "resolved", "retired")
 
 # The number of files in test-data/. A wrong path or a lost file would make the
 # case checks run fewer cases and pass, so the count is checked too.
-MIN_CASES = 57
+MIN_CASES = 60
 
 
 def load(path):
