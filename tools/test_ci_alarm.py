@@ -251,7 +251,7 @@ PLANTS = [
     ("the alarm always opens a new issue", "ci.yml", '          if [ -n "$number" ]; then\n            gh issue comment "$number" --body "$body"\n          else\n            gh issue create --title "$ALARM_TITLE" --body "$body"\n          fi\n',
      '          gh issue create --title "$ALARM_TITLE" --body "$body"\n'),
     ("the alarm runs the value of a field", "ci.yml", 'gh issue create --title "$ALARM_TITLE" --body "$body"', 'eval "gh issue create --title \\"$ALARM_TITLE\\" --body \\"$body\\" $WORKFLOW"'),
-    ("the alarm lists only the first 30 issues", "ci.yml", "--limit 500", "--limit 30"),
+    ("the alarm lists only the first 30 issues", "ci.yml", "--limit 500 --json", "--limit 30 --json"),
     ("the alarm opens a differently titled issue", "ci.yml", '          ALARM_TITLE: "CI: a main or nightly run is not green"\n', '          ALARM_TITLE: "CI: a main or nightly run is not green $RESULT"\n'),
     ("the repeat alarm runs for a manual run", "repeat-timed.yml", "needs.repeat-ok.result != 'success' && github.event_name == 'schedule'", "needs.repeat-ok.result != 'success'"),
     ("the repeat alarm runs for a pull request", "repeat-timed.yml", "github.event_name == 'schedule'\n    runs-on", "github.event_name == 'pull_request'\n    runs-on"),
@@ -307,7 +307,8 @@ def top_block(text, key):
 def evaluate(expression, context):
     """A GitHub expression of the kinds mutation.yml uses (&&, ||, ==, !=, true, strings, context names), evaluated for `context`. && and
     || give the operand and not a boolean, in Python as in Actions, so the group text comes out the same."""
-    python = expression.replace("&&", " and ").replace("||", " or ").replace("!= true", "!= True")
+    python = " " + expression + " "
+    python = python.replace("&&", " and ").replace("||", " or ").replace("!= true", "!= True").replace(" true ", " True ")
     for name in sorted(context, key=len, reverse=True):
         python = python.replace(name, f"context[{name!r}]")
     return eval(python, {"__builtins__": {}}, {"context": context})  # the workflow's own text, as the windows case does
