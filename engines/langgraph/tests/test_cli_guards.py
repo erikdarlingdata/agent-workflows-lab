@@ -33,7 +33,8 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
   token is in the file; on Windows an open handle makes the replace fail, and `run` is refused and writes nothing. A
   stopped night's -wal file is read into the copy, and a connection still open on the old file (its -wal name is still
   there), a side file that is still there and a move that fails are each a refusal that leaves the old file, no stray file,
-  and a later write of the open connection at the name. The POSIX branch (run on every system, with a wrapped os that answers
+  and a later write of the open connection at the name. A side file that stays gives a line that names the file and the
+  step, and a failed move one that shows its type name. The POSIX branch (run on every system, with a wrapped os that answers
   name "posix"): a different file at the new file's name when the move comes (another account that can write the folder,
   played by the same user), and a file at the checkpoint name that reads as owned by another account after the move, are
   each refused with the old file's rows in place.
@@ -592,6 +593,32 @@ class FailingMove:
         return getattr(os, attr)
 
 
+# The four things the line of a side file that stays says (SideFileStays.HINT): the other process and where it usually
+# comes from, the step while it runs, the file that can go when none has it open, and the file this account cannot write.
+SIDE_STEP_WORDS = ("Another process has the old file open", "`resume --listen`",
+                   "stop that process and run again", "do not delete the side file while it runs",
+                   "no process has the file open", "can be deleted", "mode 0400", "set the file to 0600")
+
+
+class WalNameStays:
+    """The os module of morning_check where only the -wal name of a file is there after the copy: os.path.lexists says
+    yes for a name that ends in -wal, no for one that ends in -shm, and answers as os does for any other. All else is os."""
+
+    class path:
+        @staticmethod
+        def lexists(name):
+            name = str(name)
+            return name.endswith("-wal") or (not name.endswith("-shm") and os.path.lexists(name))
+
+        def __getattr__(self, attr):
+            return getattr(os.path, attr)
+
+    path = path()
+
+    def __getattr__(self, attr):
+        return getattr(os, attr)
+
+
 class PosixOs:
     """The os module of morning_check as a POSIX system answers it, on every system: name "posix", a geteuid (uid 0 on
     Windows, where stat has no owner), and a folder that stat reads as `folder_mode` (0700 unless a case says other) owned by
@@ -733,7 +760,8 @@ def posix_folder(d):
                     outcomes["file made"] = path.exists()
                 outcomes[command] = got
             def line_ok(e):
-                return isinstance(e, mc.CheckpointRefused) and "your own profile" in str(e) and "\n" not in str(e)
+                return (isinstance(e, mc.CheckpointRefused) and "your own profile" in str(e) and "\n" not in str(e)
+                        and "set the folder to 0700" in str(e))
             if refused:
                 good = (line_ok(outcomes["run"]) and line_ok(outcomes["resume"]) and not outcomes["file made"]
                         and outcomes["state"] is None)
@@ -754,7 +782,9 @@ def new_file(d, port):
     refused and writes nothing. A stopped night's -wal file is read into the copy (SQLite's backup, not the bytes), a
     connection still open on the old file (its -wal name is still there) is a refusal, so its later write is at the name and
     not lost on a file with no name, and a copy, a side file that is still there or a move that fails is a refusal that
-    leaves the old file as it was and no stray file in the folder. On POSIX a different file at the new file's name before the move, and a file at the
+    leaves the old file as it was and no stray file in the folder. The line of a side file that stays names the side file
+    and the step (the -shm of a rollback-mode file, the -wal and -shm of a live connection, and a lone -wal name, which is
+    faked), and the line of a failed move shows its type name. On POSIX a different file at the new file's name before the move, and a file at the
     checkpoint name that reads as owned by another account after it, are refusals too (SwapNewFile, OwnerChangesAfterMove)."""
     sys.path.insert(0, str(t.ENGINE))
     import morning_check as mc
@@ -868,7 +898,8 @@ def new_file(d, port):
         rows = type(e).__name__
     files = sorted(p.name for p in d.glob("live.sqlite*"))
     if not (isinstance(got, mc.CheckpointRefused) and "could not be replaced by a new file" in str(got)
-            and len(str(got).splitlines()) == 1 and wrote is True and rows == [("before",), ("after",)] and files == ["live.sqlite"]):
+            and len(str(got).splitlines()) == 1 and wrote is True and rows == [("before",), ("after",)] and files == ["live.sqlite"]
+            and "live.sqlite-wal is still there" in str(got)):
         bad.append(f"a connection open on the old file: got={got!r} wrote={wrote} rows={rows} files={files}")
     # A side file that is still there (a file at the old -shm name, standing for the file of another process that has the old
     # file open) and a move that fails: CheckpointRefused, the old file as it was, no new file left, and no
@@ -905,6 +936,44 @@ def new_file(d, port):
         if not (isinstance(got, mc.CheckpointRefused) and "could not be replaced by a new file" in str(got)
                 and rows == [("keep",)] and files == sorted(expected)):
             bad.append(f"{label} refused: got={got!r} rows={rows} files={files}")
+        said = str(got)
+        if label == "side":
+            # The line names the side file and the step (stop the other process, delete the file only when none has it
+            # open, set a file this account cannot write to 0600), not the bare type name, on one line.
+            if not (f"{keep.name}-shm is still there" in said and "\n" not in said
+                    and all(w in said for w in SIDE_STEP_WORDS) and "FileExistsError" not in said):
+                bad.append(f"side file line: {said[:200]!r}")
+        elif not (said.endswith(": PermissionError") and "still there" not in said):
+            # Every other failure keeps the type-name line.
+            bad.append(f"{label} line: {said[:200]!r}")
+    # Only the -wal name stays (the -shm name is gone): refused too, naming the -wal. No input that leaves a lone -wal is
+    # made here (a 0400 file with a stopped night's -wal is the one the field saw, and a Windows lab box cannot make it), so
+    # the name is faked: lexists says the -wal name is there and the -shm name is not. Without this row, a loop that checks
+    # only the -shm name fails no case, as a real -shm and a real -wal+-shm are both refused through the -shm name.
+    keep = d / "keep-walonly.sqlite"
+    db = sqlite3.connect(str(keep))
+    db.execute("CREATE TABLE t (x)")
+    db.execute("INSERT INTO t VALUES ('keep')")
+    db.commit()
+    db.close()
+    real_os = mc.os
+    mc.os = WalNameStays()
+    try:
+        try:
+            mc.checkpoint_file(keep, "run").close()
+            got = None
+        except mc.CheckpointRefused as e:
+            got = e
+    finally:
+        mc.os = real_os
+    check = sqlite3.connect(str(keep))
+    rows = check.execute("SELECT x FROM t").fetchall()
+    check.close()
+    files = sorted(p.name for p in d.glob("keep-walonly.sqlite*"))
+    said = str(got)
+    if not (isinstance(got, mc.CheckpointRefused) and f"{keep.name}-wal is still there" in said and "-shm" not in said
+            and "\n" not in said and rows == [("keep",)] and files == [keep.name]):
+        bad.append(f"only the -wal name stays: got={said[:200]!r} rows={rows} files={files}")
     # A file of another account at the new file's name (POSIX, a folder it can write): a different file at the name
     # before the move is refused with the old file and its rows in place, and a file at the checkpoint name that reads
     # as owned by another account after the move is refused before any token is written. The wrappers answer name "posix",
@@ -1115,7 +1184,10 @@ def replay_window(d):
     server of the file's own list_servers, whatever the kinds of its values, and the kinds decide only in a file with no
     list_servers rows), and so is an answer that names another server than the
     call's (by its server name or display name, compared as the morning check compares them; the server of a schedule
-    answer is its `server_name`). The answers that fit are given as they are."""
+    answer is its `server_name`). The second test of a listed file (holds_other) counts any non-null `server` of an object
+    that is not the call's name (another server's, a blank text, a number, a list), counts the call's display name as its
+    own, and leaves an answer with an own key alone; an empty object is an answer in a file with no list_servers rows too.
+    The answers that fit are given as they are."""
     sys.path.insert(0, str(t.ENGINE))
     import morning_check as mc
     path = d / "replay-window.json"
@@ -1231,6 +1303,22 @@ def replay_window(d):
         # An answer of one server that holds an object naming that server is its own answer.
         "data object that names the call's server": ({"data": {"server": "lab-a", "rows": []}}, "lab-a",
                                                      ("whole", "whole", "map")),
+        # The call's display name counts as its own name (holds_other): a listed file that gives the call a display name
+        # keeps the answer; a file whose list does not name lab-a has no display name for it, so the other name is another
+        # server's there, and the file with no list reads the kinds only (#88).
+        "data object that names the call by its display name": ({"data": {"server": "Lab Server A", "rows": []}}, "lab-a",
+                                                                ("whole", "map", "map")),
+        # An answer with an own key is one server's answer, whatever its objects name: holds_other leaves it alone (#88).
+        "own key null, data object that names another server": ({"status": None, "data": {"server": "lab-c", "rows": []}},
+                                                                "lab-a", ("whole", "whole", "whole")),
+        # An empty object is no map in a file with no list_servers rows either: it is the answer, not an error (#88).
+        "an empty object": ({}, "lab-a", ("whole", "whole", "whole")),
+        # What counts as a name that is not the call's: a blank text, a number and a list, as well as another server's name
+        # (the second test reads any non-null `server` that name_key does not read as the call's name).
+        "data object whose server is a blank text": ({"data": {"server": " ", "rows": []}}, "lab-a", ("map", "map", "map")),
+        "data object whose server is a number": ({"data": {"server": 7, "rows": []}}, "lab-a", ("map", "map", "map")),
+        "data object whose server is a list": ({"data": {"server": ["lab-a"], "rows": []}}, "lab-a", ("map", "map", "map")),
+        "data object whose server is null": ({"data": {"server": None, "rows": []}}, "lab-a", ("whole", "whole", "map")),
         # A key that is blank is no name: it is not a listed server, and two entries are no map.
         "a blank key, one object, one number": ({" ": {"rows": [1]}, "n": 1}, "lab-a", ("whole", "whole", "whole")),
         # An answer of get_collector_schedules: its server_name is an own key, so two texts and three objects are no map.
@@ -1301,7 +1389,9 @@ def replay_recorded_night(d):
     """#58: no answer of the recorded night of engines/lite-replay is an `error` answer of LiteReplay. Each tool file of
     nights/lab-night-1 is given to LiteReplay as that tool's answer, and each key that is a server name is called for
     that server, with the night's window. The keys of the collection log (`<server>/<collector>`) are not server names
-    and no call of the morning check reads them by `server_name`, so they are counted and not called."""
+    and no call of the morning check reads them by `server_name`, so they are counted and not called. The `lacking` loop
+    below does call both tools: each is called for the five listed servers and lab-z, for every name its map has no entry
+    of, and each of those calls must be the map error."""
     sys.path.insert(0, str(t.ENGINE))
     import morning_check as mc
     night = t.ROOT / "engines" / "lite-replay" / "nights" / "lab-night-1"
