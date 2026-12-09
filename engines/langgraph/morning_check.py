@@ -1132,7 +1132,7 @@ def new_night_file(path):
     with the new file gone, before any token is written, and the run never goes on with the old file.
     Linux and macOS, in a folder that another account can write: SQLite opens the new file by name for the whole copy, and
     that account could put a file of its own at the name meanwhile, which the move would install as the checkpoint. So the
-    file at the name is compared (device and inode) with the one private_file made, just before the move, and refused
+    file at the name is compared (device, inode, owner) with the one private_file made, just before the move, and refused
     when it differs (the old file stays and no token is written), and after the move the file at the checkpoint name goes
     through narrow_existing_file again, which refuses one that another account owns, before the token is written. Windows
     skips both: checkpoint_file refuses a folder that other accounts can write there (windows_folder_reason), and the file
@@ -1158,7 +1158,8 @@ def new_night_file(path):
                 raise FileExistsError(f"{path.name}{side} is still there: the old file is open in another process")
         if os.name != "nt":
             now = os.lstat(new)
-            if made is None or (now.st_dev, now.st_ino) != (made.st_dev, made.st_ino):
+            # An inode number can be reused after an unlink and re-create, so the owner is what tells that file apart.
+            if made is None or (now.st_dev, now.st_ino) != (made.st_dev, made.st_ino) or now.st_uid != os.geteuid():
                 raise NewFileChanged("the new file is not the one that was made")
         os.replace(new, path)
     except (OSError, sqlite3.Error) as e:

@@ -643,6 +643,34 @@ class SwapNewFile(PosixOs):
         return os.replace(src, dst)
 
 
+class ReusedInode(PosixOs):
+    """Standing in for another account that unlinked the new file and made its own at the name, which got the same inode
+    number (a number can be reused after an unlink). The lstat of a name that ends in .new answers the device and inode
+    that fstat gave private_file, with another owner, and replace is counted: only the owner tells that file apart."""
+
+    def __init__(self):
+        super().__init__()
+        self.made = None
+        self.replaced = False
+
+    def fstat(self, fd):
+        self.made = os.fstat(fd)
+        return self.made
+
+    def lstat(self, name, *args, **kwargs):
+        info = os.lstat(name, *args, **kwargs)
+        if self.made is None or not str(name).endswith(".new"):
+            return info
+        fields = list(info)
+        fields[1], fields[2] = self.made.st_ino, self.made.st_dev
+        fields[4] = self.own_uid() + 1
+        return os.stat_result(fields)
+
+    def replace(self, *args):
+        self.replaced = True
+        return os.replace(*args)
+
+
 class OwnerChangesAfterMove(PosixOs):
     """Once replace has run, geteuid answers another uid: the file at the checkpoint name then reads as owned by another
     account, as it does when a file of another account was moved in."""
@@ -876,7 +904,9 @@ def new_file(d, port):
     # before the move is refused with the old file and its rows in place, and a file at the checkpoint name that reads
     # as owned by another account after the move is refused before any token is written. The wrappers answer name "posix",
     # so the case runs on Windows too (whose folder check refuses such a folder, so the real engine never takes this branch).
-    for label in ("swap", "owner"):
+    # "reuse": the other account's file has the same device and inode as the one that was made (an inode number is reused
+    # after an unlink and re-create), so only its owner tells it apart: refused before the move, replace never called.
+    for label in ("swap", "owner", "reuse"):
         keep = d / f"keep-{label}.sqlite"
         db = sqlite3.connect(str(keep))
         db.execute("CREATE TABLE t (x)")
@@ -885,7 +915,8 @@ def new_file(d, port):
         db.close()
         aside = d / f"keep-{label}.sqlite.aside"
         real_os = mc.os
-        mc.os = SwapNewFile(aside) if label == "swap" else OwnerChangesAfterMove()
+        fake = {"swap": lambda: SwapNewFile(aside), "owner": OwnerChangesAfterMove, "reuse": ReusedInode}[label]()
+        mc.os = fake
         try:
             try:
                 mc.checkpoint_file(keep, "run").close()
@@ -901,11 +932,12 @@ def new_file(d, port):
         except sqlite3.Error as e:
             rows = type(e).__name__
         files = sorted(p.name for p in d.glob(f"keep-{label}.sqlite*"))
-        wanted = "could not be replaced by a new file" if label == "swap" else "is owned by another account"
+        wanted = "is owned by another account" if label == "owner" else "could not be replaced by a new file"
         expected = [keep.name] + ([aside.name] if label == "swap" else [])
         if not (isinstance(got, mc.CheckpointRefused) and wanted in str(got) and "\n" not in str(got)
-                and rows == [("keep",)] and files == sorted(expected)):
-            bad.append(f"{label} of the new file: got={got!r} rows={rows} files={files}")
+                and rows == [("keep",)] and files == sorted(expected) and not getattr(fake, "replaced", False)):
+            bad.append(f"{label} of the new file: got={got!r} rows={rows} files={files} "
+                       f"moved={getattr(fake, 'replaced', False)}")
     # A folder and a file with a name outside Latin-1 (Cyrillic folder, CJK file): the read-back of real icacls (Windows) is read
     # whatever the first character of the name line is, for a new file and for one that is there.
     odd = d / "".join(map(chr, (0x43d, 0x43e, 0x432, 0x430, 0x44f)))
