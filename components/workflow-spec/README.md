@@ -67,8 +67,8 @@ Each rule has one valid and one refused file under `tests/`, and the test plants
 | `path-key` | A `key` that does not point back. |
 | `path-collect` | A `collect` that is not an id in the loop's own `do` list. |
 | `path-run-key` | A `ledger.run_key` that reads anything that runs after `start_after`. |
-| `path-effect` | An `effect` that is not `{key, around}`, an `around` that is not a run of earlier entries of the list, or a `key` that reads what runs after the first of them. |
-| `dollar-values` | A `$` value other than the ones above, a `$run.<key>` whose key is not in `input`, and a `$` value with fields. |
+| `path-effect` | An `effect` that is not `{key, around}`, an `around` that is not a run of earlier entries of the list ending at the entry just before the carrier, or a `key` that reads what runs after the first of them. |
+| `dollar-values` | A `$` value other than the ones above, a `$run.<key>` whose key is not in `input`, and a `$` value with a field, or with a dot and no field (`$now.`). |
 | `section-order` | A path in a section that reads an id of a later section (`parts` reads `report`, `report` reads `approval.then`), and a `ledger.run_key` that reads one. |
 | `ledger-start-after` | A `start_after` that is not a step of `parts`, or is inside a loop, in `report` or in `approval.then`. |
 | `approval-after` | An `approval.after` that is not a step in `parts` or `report`. |

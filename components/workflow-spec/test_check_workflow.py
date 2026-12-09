@@ -78,7 +78,7 @@ FIXTURES = {
     "path-run-key": ("path-run-key", ["path-run-key: ledger.run_key: gate.output.ledger_run_key reads gate, which does not run earlier"]),
     "path-effect": ("path-effect", [
         "path-effect: parts[4] (gap): effect.around ['a', 'c'] must be one run",
-        "path-effect: parts[5] (late_key) effect.key: b.output.key reads b, which does not run earlier",
+        "path-effect: parts[5] (late_key) effect.key: gap.output.key reads gap, which does not run earlier",
         "path-effect: parts[6] (ahead): effect.around ['later'] must name entries of this list that run earlier"]),
     "dollar-values": ("dollar-values", [
         "dollar-values: parts[0] (window) in.home: $HOME is not a value of the file", "dollar-values: parts[0] (window) in.key: $run.nokey needs",
@@ -117,6 +117,10 @@ FIXTURES = {
     "path-effect--shape": ("path-effect", ["parts[2] (x): effect is {key, around}, got {'key': '$now', 'around': ['a'], 'colour': 1}", "parts[3] (y): effect is {key, around}, got {'key': '$now'}"]),
     "path-effect--around-empty": ("path-effect", ["path-effect: parts[1] (a): effect.around must be a list of ids, got []"]),
     "path-effect--around-self": ("path-effect", ["path-effect: parts[1] (me): effect.around ['me'] must name entries of this list that run earlier"]),
+    "path-effect--gap-before-carrier": ("path-effect", [
+        "parts[4] (note): effect.around ['claim', 'read'] must end at the entry just before this one",
+        "parts[5] (short): effect.around ['claim'] must end at the entry just before this one"]),
+    "dollar-values--empty-field": ("dollar-values", ["dollar-values: parts[0] (window) in: $now has no fields"]),
     "ledger-start-after--loop": ("ledger-start-after", ["ledger-start-after: ledger.start_after: inner is not an entry of parts: in report, in approval.then or inside a loop"]),
     "ledger-start-after--unknown": ("ledger-start-after", ["ledger-start-after: ledger.start_after: nothing is not an entry of parts: not an id of this file"]),
 }
@@ -325,12 +329,21 @@ def effect_may_name_the_carrier(entry, index, *rest):
     return REAL_CHECK_EFFECT(entry, index + 1, *rest)
 
 
+def old_dollar_value_problem(path, input_keys):
+    """dollar_value_problem when the text after the dot, not the dot, tells a field."""
+    root, _, rest = path.partition(".")
+    if root in cw.DOLLAR_VALUES:
+        return None if not rest else f"{root} has no fields"
+    return REAL_DOLLAR_VALUE_PROBLEM(path, input_keys)
+
+
 def old_cron_fields(value):
     return value.split() if isinstance(value, str) else []
 
 
 REAL_CHECK_UNIQUE_IDS = cw.check_unique_ids
 REAL_CHECK_EFFECT = cw.check_effect
+REAL_DOLLAR_VALUE_PROBLEM = cw.dollar_value_problem
 
 # (rule, what went wrong, target in check_workflow, replacement, the case that must catch it)
 PLANTS = [
@@ -409,6 +422,8 @@ PLANTS = [
     ("path-effect", "an effect with other keys is accepted", "check_effect", effect_extra_keys_ignored, "refused/path-effect--shape"),
     ("path-effect", "an empty around is accepted", "check_effect", dropping("check_effect", "must be a list of ids"), "refused/path-effect--around-empty"),
     ("path-effect", "around may name the entry itself", "check_effect", effect_may_name_the_carrier, "refused/path-effect--around-self"),
+    ("path-effect", "around may end before an entry that sits between it and the carrier", "check_effect", dropping("check_effect", "must end at the entry just before"), "refused/path-effect--gap-before-carrier"),
+    ("dollar-values", "a built-in value with a dot and no field is accepted", "dollar_value_problem", old_dollar_value_problem, "refused/dollar-values--empty-field"),
     ("ledger-start-after", "an entry inside a loop is not told apart from an unknown id", "is_id_of_file", lambda doc, name: False, "refused/ledger-start-after--loop"),
     ("ledger-start-after", "an unknown id is told as one found elsewhere", "is_id_of_file", lambda doc, name: True, "refused/ledger-start-after--unknown"),
     ("file-shape", "two arguments are read as one", "check_arguments", lambda argv: [], "cli/two-arguments"),

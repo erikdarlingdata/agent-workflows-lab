@@ -350,13 +350,14 @@ def check_nested_for_each(entry, where):
 
 def dollar_value_problem(path, input_keys):
     """None for an allowed $ value, else why not. $run needs a key of `input`, a built-in value has no fields."""
-    root, _, rest = path.partition(".")
+    root, dot, rest = path.partition(".")
     if root == "$run":
         if rest in input_keys:
             return None
         return f"{path} needs $run.<key> with a key of input"
     if root in DOLLAR_VALUES:
-        return None if not rest else f"{root} has no fields"
+        # The dot decides, not the text after it: `$now.` has an empty field (#164).
+        return None if not dot else f"{root} has no fields"
     return f"{root} is not a value of the file: the values are {', '.join(DOLLAR_VALUES)} and $run.<key>"
 
 
@@ -551,6 +552,9 @@ def check_effect(entry, index, entries, outer, where, ctx):
         return [reason(role, where, f"effect.around {around} must name entries of this list that run earlier")]
     if positions != list(range(positions[0], positions[0] + len(positions))):
         return [reason(role, where, f"effect.around {around} must be one run of entries, in list order, with none between")]
+    if positions[-1] != index - 1:
+        # The finish of the key is at the carrier, so the run ends just before it and every interpreter has one place for it (#164).
+        return [reason(role, where, f"effect.around {around} must end at the entry just before this one")]
     scope = scope_at(entries, positions[0], outer)
     return resolve_path(effect["key"], scope, ctx, f"{where} effect.key", role)
 
