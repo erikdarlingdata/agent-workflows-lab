@@ -63,6 +63,13 @@ Server, the test approver's key), with nights of its own, each with its own chec
   expires_at, so the step's clock reads 20 seconds before expires_at, and the nights that end with no answer (wait-end, listen-end
   and the resume-check nights) end `expired` only because the engine passes the flag that its own wait ran out.
 The runner copy runs up to 10 runs of one step at once, so a burst of wakes gets no 429.
+
+Plants, each caught by the cases named:
+- the call log's lock given up before the file closes (`unlock(held)` right after `f.write(...)`, inside the inner
+  `with` of call_log.append): call-log-append.
+- both opens of call_log.append in one `with` statement, the lock taken and given up inside it (so the file closes
+  after the unlock): call-log-append.
+
 It prints one FLAG line for each point and exits 1 if one fails.
 """
 
@@ -353,8 +360,10 @@ def hold_self_check():
 
 
 # call-log-append: a child that runs record_step.py, with the append to calls.jsonl made as Windows makes it (a move to
-# the end, then the write) and held between the two until the test sends a byte. It sends "s" when it holds there and
-# "l" just before it takes the call log's lock (call_log.lock, where the file has one).
+# the end, then the write) and held between the two until the test sends a byte. A file object keeps what it is given
+# and writes it when it closes, so the stand-in keeps the text in write() and moves to the end and writes in __exit__:
+# a lock given up before the file closes is given up before the write. It sends "s" when it holds there and "l" just
+# before it takes the call log's lock (call_log.lock, where the file has one).
 APPEND_CHILD = r"""
 import builtins, os, runpy, socket, sys
 here, port, name = sys.argv[1], int(sys.argv[2]), sys.argv[3]
@@ -365,18 +374,23 @@ real_open = builtins.open
 class EndThenWrite:
     def __init__(self, path):
         self.fd = os.open(path, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0))
+        self.text = []
 
     def write(self, text):
-        os.lseek(self.fd, 0, os.SEEK_END)
-        sig.sendall(b"s")
-        sig.recv(1)
-        return os.write(self.fd, text.encode("utf-8"))
+        self.text.append(text)
+        return len(text)
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
-        os.close(self.fd)
+        try:
+            os.lseek(self.fd, 0, os.SEEK_END)
+            sig.sendall(b"s")
+            sig.recv(1)
+            os.write(self.fd, "".join(self.text).encode("utf-8"))
+        finally:
+            os.close(self.fd)
 
 def opener(file, mode="r", *args, **kwargs):
     if str(file).endswith("calls.jsonl") and "a" in mode:

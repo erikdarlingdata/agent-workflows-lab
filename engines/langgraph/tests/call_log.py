@@ -4,8 +4,10 @@ The runner runs the steps of several nights at once, so two step processes can a
 Windows a file opened to append moves to its end and then writes, two steps that another process can come between:
 both lines then go to the same offset and the second covers the first, so a night loses a call it made (#719: the
 fixes write of wait-end). `append` writes each line while it holds an exclusive lock of calls.jsonl.lock, taken
-before the append and given up after it, so each line goes to the end that the line before it left. The lock waits
-for as long as the holder takes; it has no timeout.
+before the append and given up after the file closes, so each line goes to the end that the line before it left. The
+lock waits for as long as the holder takes; it has no timeout. Each call opens the lock file again, and the lock is
+held by that open (flock on Linux, LockFileEx on Windows), so two threads of one process wait for each other as two
+processes do. A test that writes another log the same way (test_listen_wake.py's reads files) names the file.
 """
 
 import json
@@ -51,17 +53,18 @@ def unlock(f):
         fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
-def append(record, folder=None):
-    """Appends `record` as one JSON line to calls.jsonl of `folder` ($STUB_DIR when None), under the lock."""
+def append(record, folder=None, name="calls.jsonl"):
+    """Appends `record` as one JSON line to the file `name` of `folder` ($STUB_DIR when None), under the lock of
+    `name`.lock in the same folder."""
     d = Path(folder if folder is not None else os.environ["STUB_DIR"])
-    with open(d / "calls.jsonl.lock", "a", encoding="utf-8") as held:
+    with open(d / (name + ".lock"), "a", encoding="utf-8") as held:
         lock(held)
         try:
-            with open(d / "calls.jsonl", "a", encoding="utf-8") as f:
+            with open(d / name, "a", encoding="utf-8") as f:
                 f.write(json.dumps(record) + "\n")
         finally:
             unlock(held)
 
 
 if __name__ == "__main__":
-    sys.exit("call_log.py is imported by record_step.py and stub_step.py; it does not run on its own")
+    sys.exit("call_log.py is imported by the steps and tests that append to a log; it does not run on its own")
