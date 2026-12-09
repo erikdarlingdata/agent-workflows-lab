@@ -1,0 +1,20 @@
+{
+  "description": "A blanked name is not a gap in the text. In 'On SQL Server SRV01 2019 deadlocks ran.' the 2019 is a count that the data (1) does not hold. Blanked with spaces, 'SQL Server' reached the number and 2019 was read as a product year, so nothing was checked.",
+  "input": {
+    "data": {
+      "x": 1
+    },
+    "ignore": [
+      "SRV01"
+    ],
+    "report": "On SQL Server SRV01 2019 deadlocks ran."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "2019"
+    ]
+  }
+}

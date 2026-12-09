@@ -1,0 +1,20 @@
+{
+  "description": "A percent sign ends the number, as a space does. In 'CPU was 95%Srv2019 at peak, 3 waits.' the 95% is a number and is checked, whether or not the name is ignored. The data does not hold 95, so it is unsupported. The letters and digits after the percent sign were read as an identifier that the number was part of, so the 95% was not checked.",
+  "input": {
+    "data": {
+      "waits": 3
+    },
+    "ignore": [
+      "Srv2019"
+    ],
+    "report": "CPU was 95%Srv2019 at peak, 3 waits."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "95%"
+    ]
+  }
+}

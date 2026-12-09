@@ -1,0 +1,20 @@
+{
+  "description": "A blanked name is not a gap in the text. 'about SRV01 5000 rows' does not say about 5000: the name sits between 'about' and the number, so the 5000 is read as it is with the name in place and the data (4600) does not hold it. Blanked with spaces, the word 'about' reached the number and the rounding rule passed it.",
+  "input": {
+    "data": {
+      "r": 4600
+    },
+    "ignore": [
+      "SRV01"
+    ],
+    "report": "That was about SRV01 5000 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "5000"
+    ]
+  }
+}

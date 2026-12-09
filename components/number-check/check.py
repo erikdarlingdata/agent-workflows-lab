@@ -155,7 +155,7 @@ NUMBER_WORD = (
 #
 # One pass over the text, left to right. A date, a time, a slashed date, a month-name date,
 # a clock time or a dotted version is read before a number, so that the digits inside it are
-# not read twice. A number never starts inside a word, so SQL2019, sp_who2 and Lab12_Lock
+# not read twice. A number never starts inside a word, so Srv2019, sp_who2 and Lab12_Lock
 # hold no number. A number word and a number in scientific notation are found so that the
 # check can refuse them: it cannot read them.
 TOKEN_PATTERN = re.compile(
@@ -446,8 +446,8 @@ def ascii_tokens(text):
             ))
             consumed_to = match.end()
             continue
-        if is_identifier_glue(glue):
-            continue  # a number inside an identifier: 2019R2
+        if is_identifier_glue(glue) and not match.group("percent"):
+            continue  # a number inside an identifier: 2019R2. A percent sign ends the number, as a space does (#56).
         if not sign and match.start() in markers:
             continue  # the 1. of a numbered list
         digits = match.group("number")
@@ -661,9 +661,9 @@ def touches_a_word(report, start, end, tokens):
     """Whether the hit at report[start:end] is not at the edge of a word. A letter or a digit right beside it is part of
     the word (`e 5` in `the 5`). So is a dot or a comma with a digit beyond it, because inside a number that is a decimal
     point or a separator, also where the reader splits the number there (`5k` in `1,5k` or `5k.5`, `a 1` in `a 1,5 ms`).
-    So is a token of `tokens`, the tokens that the number reader (`find_tokens`) takes from the report before the first
-    hit of the name is blanked, that crosses an edge of the hit: the hit is at an edge only when every token that
-    overlaps it starts and ends inside it. Blanking the hit would otherwise cut the head or the tail off that number, and
+    So is a token of `tokens`, the tokens that the number reader (`find_tokens`) takes once from the report as it is
+    written, before any hit of any name is blanked, that crosses an edge of the hit: the hit is at an edge only when
+    every token that overlaps it starts and ends inside it. Blanking the hit would otherwise cut the head or the tail off that number, and
     the rest would read as another number or as none: `5k` in `2.5k`, `.5k`, `1,5k` or `2/5k`, `5 GB` in `.5 GB`,
     `500 rows` in `2,500 rows` and `a 2` in `a 2,500 row table` or `a 2/5 split`. Where the reader takes the name as a
     token of its own (`5k` in `2-5k`, `2:5k`, `2+5k` or `2 5k`), the hit is at an edge. A full stop after a name
@@ -685,34 +685,53 @@ def touches_a_word(report, start, end, tokens):
 
 
 def blank_ignored(report, ignore_texts):
-    """The report with each exact string of `ignore` replaced by spaces of the same length, so that no number inside a name
-    is read, and every place in the text stays where it was. An ignored string is a name from the data (a database, an
-    object, a login) that the workflow left out of the data because a person on the monitored server chose it, so its digits
-    must not support a number. It is never used as support, and it only keeps a write-up that quotes the name from stopping
-    on the digits of the name. A string with no letter in it (a database named `96`) is not ignored: it would hide that
-    number wherever the report writes it. A string with no digit (a database named `k`, `e` or `million`) is not ignored
-    either: it has no number to hide, and blanking it would cut a magnitude, an exponent or a number word off a claim
-    (`k` would turn `5k` into 5). A hit is blanked only when it is at the edge of a word (`touches_a_word`): no letter or
-    digit is beside it, no dot or comma with a digit beyond it is beside it, and no token that the number reader takes
-    from the report, as it is before the first hit of that name is blanked, crosses either edge of it. So a name does not
-    hide text inside another word (`e 5` in `the 5`, `96 a` in `96 active`) or a part of a number (`5k` in `2.5k`, `.5k`
-    or `1,5k`, `500 rows` in `2,500 rows`), but it does hide a number that the reader takes as a token of its own (`5k`
-    in `2-5k`). The longest string goes first, so a name that holds another is blanked whole, and two strings of the same
-    length go in sorted order, so the result does not change with the order of the list or the hash seed of the run."""
+    """The report with each exact string of `ignore` blanked: each letter, digit and underscore of it becomes an
+    underscore, and each other character of it becomes a space, so that no number inside a name is read, and every place
+    in the text stays where it was. An underscore is a word character that is not a digit, as the name's own letters
+    are, so the text beside a blanked name reads as it did with the name in place for each edge character of the name
+    that is a letter, a digit or an underscore. A default ignorable character (U+3164) is not a word character to the
+    reader, so it becomes a space too, and so does a punctuation character. A punctuation character is not kept as
+    written, because it would still act on the text beside the name: a kept `~` would make the next number approximate
+    and a kept `.` would take the sign off the number after it. A percent sign ends a number, so a name of letters right
+    after one (`95%db-1`) does not hide the 95%. Spaces for the whole name would let the reader see what is before the
+    next number differently: with the name `SRV01`, `about SRV01 5000 rows` would read 5000 as an approximate number,
+    `SQL Server SRV01 2019 deadlocks` would read 2019 as a product year, `SRV01 3. deadlocks` would read 3 as a list
+    marker and `SRV01-5 rows` would read 5 as -5.
+    An ignored string is a name from the data (a database, an object, a login) that the workflow left out of the data
+    because a person on the monitored server chose it, so its digits must not support a number. It is never used as
+    support, and it only keeps a write-up that quotes the name from stopping on the digits of the name. A string with no
+    letter in it (a database named `96`) is not ignored: it would hide that number wherever the report writes it. A
+    string with no digit (a database named `k`, `e` or `million`) is not ignored either: it has no number to hide, and
+    blanking it would cut a magnitude, an exponent or a number word off a claim (`k` would turn `5k` into 5). A hit is
+    blanked only when it is at the edge of a word (`touches_a_word`): no letter or digit is beside it, no dot or comma
+    with a digit beyond it is beside it, and no token that the number reader takes from the report as it is written
+    crosses either edge of it. So a name does not hide text inside another word
+    (`e 5` in `the 5`, `96 a` in `96 active`) or a part of a number (`5k` in `2.5k`, `.5k` or `1,5k`, `500 rows` in
+    `2,500 rows`), but it does hide a number that the reader takes as a token of its own (`5k` in `2-5k`). Every hit is
+    found in the report as it is written, never in the blank of another name. The longest string goes first, so a name
+    that holds another is blanked whole, and a hit that overlaps one already blanked is left alone (the names `Q1 _` and
+    `_ 5k` in `On Q1 _ 5k reads` blank `Q1 _` and leave the 5k). Two strings of the same length go in sorted order, so
+    the result does not change with the order of the list or the hash seed of the run."""
+    tokens = None
+    claimed = []  # the (start, end) of each hit that is blanked
     for text in sorted(set(ignore_texts), key=lambda name: (-len(name), name)):
         if not (any(c.isalpha() for c in text) and any(c.isdigit() for c in text)):
             continue
         start = report.find(text)
-        if start == -1:
-            continue
-        tokens = find_tokens(report)  # once per name, before its first hit is blanked
         while start != -1:
+            if tokens is None:
+                tokens = find_tokens(report)  # once, from the report as it is written
             end = start + len(text)
-            if not touches_a_word(report, start, end, tokens):
-                report = report[:start] + " " * len(text) + report[end:]
-                start = report.find(text, end)
-            else:
+            overlaps_a_blank = any(start < c_end and c_start < end for c_start, c_end in claimed)
+            if touches_a_word(report, start, end, tokens) or overlaps_a_blank:
                 start = report.find(text, start + 1)
+            else:
+                claimed.append((start, end))
+                start = report.find(text, end)
+    for start, end in sorted(claimed, reverse=True):
+        fill = "".join("_" if (c.isalnum() or c == "_") and not is_default_ignorable(c) else " "
+                       for c in report[start:end])
+        report = report[:start] + fill + report[end:]
     return report
 
 

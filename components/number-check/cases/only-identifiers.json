@@ -4,7 +4,7 @@
     "data": {
       "count": 4
     },
-    "report": "SQL2019 and sp_who2 were reachable."
+    "report": "Srv2019 and sp_who2 were reachable."
   },
   "expect": {
     "status": "empty",

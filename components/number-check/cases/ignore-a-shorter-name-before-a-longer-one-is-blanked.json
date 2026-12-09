@@ -1,0 +1,19 @@
+{
+  "description": "A hit is left alone only when it overlaps a blank that is already made. With the names 'Srv2019db' and 'a 5' in 'On a 5 then Srv2019db ran.', the longer name is blanked first. The shorter name sits before it with a gap between them, so it does not overlap the blank and is blanked too, and the report holds no number to check.",
+  "input": {
+    "data": {
+      "waits": 3
+    },
+    "ignore": [
+      "Srv2019db",
+      "a 5"
+    ],
+    "report": "On a 5 then Srv2019db ran."
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "checked": 0,
+    "unsupported": []
+  }
+}
