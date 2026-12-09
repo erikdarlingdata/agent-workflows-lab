@@ -101,8 +101,6 @@ class TheNight(unittest.TestCase):
                 if "/" in key:
                     server, second = key.split("/")
                     arguments.update(server_name=server, **{"wait_type" if path.stem == "get_wait_trend" else "collector_name": second})
-                if path.stem == "get_query_store_duration_trend":
-                    arguments["query_id"] = 5101
                 with self.subTest(tool=path.stem, key=key):
                     got, is_error = self.lite.call(path.stem, arguments)
                     self.assertFalse(is_error)
@@ -144,7 +142,7 @@ class TheNight(unittest.TestCase):
         stats, _ = self.lite.call("get_wait_stats", WINDOW)
         self.assertEqual([w["wait_type"] for w in stats["waits"]], ["SOS_SCHEDULER_YIELD", "CXPACKET", "PAGEIOLATCH_SH"])
         trends = {w["wait_type"]: self.lite.call("get_wait_trend", {**WINDOW, "wait_type": w["wait_type"]})[0] for w in stats["waits"]}
-        store, _ = self.lite.call("get_query_store_duration_trend", {**WINDOW, "query_id": 5101})
+        store, _ = self.lite.call("get_query_store_duration_trend", WINDOW)
         windows = {"baseline": {"start": "2026-03-08T20:00:00Z", "end": "2026-03-09T08:00:00Z"},
                    "current": {"start": "2026-03-09T20:00:00Z", "end": "2026-03-10T02:00:00Z"},
                    "confirm": {"start": "2026-03-10T02:00:00Z", "end": "2026-03-10T08:00:00Z"}}
