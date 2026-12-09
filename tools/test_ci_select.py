@@ -293,7 +293,7 @@ def skip_conditions(tree):
     """(line, kind, the condition) of each skip in a parsed file, where kind is "skipIf" when the skip holds if the condition does and
     "skipUnless" when it holds if the condition does not: the decorators and calls of skipUnless and skipIf, and an `if` whose body
     skips (at module level, in setUpClass or in a case), which is a skipIf on the test of the `if`, and one whose else branch skips,
-    which is a skipUnless on it."""
+    which is a skipUnless on it. In an elif chain only the last if is read, so an else that skips is a skipUnless on the last test alone."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and node.args and call_name(node) in ("skipUnless", "skipIf"):
             yield node.lineno, call_name(node), node.args[0]
@@ -309,8 +309,9 @@ def windows_only_skip_files():
     or sys.platform, or an `if` on one that raises SkipTest or calls skipTest. Each condition is run once with the values of each
     system, so skipUnless(os.name == "nt"), skipIf(os.name != "nt") and skipUnless(sys.platform.startswith("win")) all count, and
     skipIf(os.name == "nt") does not. A name other than os and sys is taken to hold (Holds) when it stands alone, as an attribute or
-    as a call (X, X.y, shutil.which("cmd")), so a second part of that kind is not the reason a skip is missed. A second part that
-    compares one (X == "a", platform.system() == "Linux", X in (...)) or negates one (not X) is False, and a skip behind it is missed."""
+    as a call (X, X.y, shutil.which("cmd")). After `and` such a part is not the reason a skip is missed. After `or` it makes the whole
+    condition hold, so skipUnless(os.name == "nt" or X) is missed. A comparison of one with ==, `in` or `is`, and `not X`, is False,
+    so a skip behind `and` is missed. A comparison with != or `is not` holds."""
     systems = {"Windows": ("nt", "win32"), "Linux": ("posix", "linux")}
     found = {}
     for rel in tree_test_files():
@@ -383,7 +384,7 @@ def case_the_windows_only_skip_finder_counts_a_skip_unless_and_not_a_skip_if_on_
          "an else branch with no skip", False),
         (in_class.format('    def test_a(self):\n        if os.name != "nt":\n            return self.skipTest("x")\n'), "return of skipTest", True),
         (in_class.format('    def test_a(self):\n        if os.name == "nt":\n            return self.skipTest("x")\n'), "return of skipTest on Windows", False),
-        (in_class.format('    def test_a(self):\n        if os.name == "nt":\n            return 1\n'), "a return that is no skip", False),
+        (in_class.format('    def test_a(self):\n        if os.name != "nt":\n            return 1\n'), "a return that is no skip", False),
         # A lambda reads its names from the globals, and so does a comprehension before Python 3.12: the scope must be the globals.
         (on_class.format('unittest.skipUnless((lambda: os.name == "nt")(), "x")'), "skipUnless with a lambda", True),
         (on_class.format('unittest.skipIf((lambda: os.name == "nt")(), "x")'), "skipIf of Windows with a lambda", False),
