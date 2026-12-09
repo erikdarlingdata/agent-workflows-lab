@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 import urllib.parse
@@ -83,7 +84,7 @@ def make_repo(folder):
     return repo, heads
 
 
-EXPECTED = ({1: [], 2: [], 3: [], 4: ["c.txt"], 5: [], 6: []}, {(1, 2): ["a.txt"], (3, 6): ["b.txt"]}, [4])
+EXPECTED = ({1: [], 2: [], 3: [], 4: ["c.txt"], 5: [], 6: []}, {(1, 2): ["a.txt"], (3, 6): ["b.txt"]}, [4], None)
 
 EXPECTED_REPORT = """### Open pull requests against main
 
@@ -223,7 +224,7 @@ def case_a_pull_request_with_no_shared_history_gets_its_own_row_and_the_rest_are
         empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
         orphan = git(repo, "commit-tree", empty_tree, "-m", "no history")
         got = m.check(repo, "main", {**heads, 7: orphan})
-    problems = is_exactly("check with an unrelated pull request", got, ({**EXPECTED[0], 7: None}, EXPECTED[1], EXPECTED[2]))
+    problems = is_exactly("check with an unrelated pull request", got, ({**EXPECTED[0], 7: None}, EXPECTED[1], EXPECTED[2], None))
     row = "| #7 | no merge base |  |"
     report = m.render("main", *got)
     problems += [] if row in report.splitlines() else [f"the report has no line {row!r}"]
@@ -254,7 +255,7 @@ def case_the_fetch_keeps_the_token_off_its_command_line_and_in_its_environment(m
     encoded = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     calls = []
 
-    def stub(repo, *args, env=None, ok=(0,)):
+    def stub(repo, *args, env=None, ok=(0,), timeout=None):
         calls.append((args, env or {}))
         return "", 0
 
@@ -270,19 +271,120 @@ def case_the_fetch_keeps_the_token_off_its_command_line_and_in_its_environment(m
             os.environ.pop("GH_TOKEN", None)
         else:
             os.environ["GH_TOKEN"] = kept
-    if len(calls) != 1:
-        return [f"fetch_heads made {len(calls)} git calls, wanted 1"]
-    args, env = calls[0]
+    if len(calls) != 2:
+        return [f"fetch_heads made {len(calls)} git calls, wanted 1 for each of 2 heads"]
     problems = []
-    if args[0] != "fetch":
-        problems.append(f"the git call is {args[0]!r}, wanted a fetch")
-    for refspec in ("+refs/pull/5/head:refs/merge-check/5", "+refs/pull/7/head:refs/merge-check/7"):
-        if refspec not in args:
-            problems.append(f"the fetch does not ask for {refspec!r}")
-    problems += [f"the token is in the command line: argument {i}" for i, arg in enumerate(args) if token in arg or encoded in arg]
-    if not any(encoded in value for value in env.values()):
-        problems.append("the token is not in the environment of the fetch")
+    for (args, env), refspec in zip(calls, ("+refs/pull/5/head:refs/merge-check/5", "+refs/pull/7/head:refs/merge-check/7")):
+        if args[0] != "fetch":
+            problems.append(f"the git call is {args[0]!r}, wanted a fetch")
+        if args.count(refspec) != 1 or len([a for a in args if a.startswith("+refs/pull/")]) != 1:
+            problems.append(f"the fetch is not of {refspec!r} alone: {args}")
+        problems += [f"the token is in the command line: argument {i}" for i, arg in enumerate(args) if token in arg or encoded in arg]
+        if not any(encoded in value for value in env.values()):
+            problems.append("the token is not in the environment of the fetch")
     return problems
+
+
+def case_markup_in_a_file_name_is_shown_as_text_in_both_tables(m):
+    """A conflicted file name comes from a fork head. HTML and Markdown characters in it (angle brackets, an ampersand, emphasis,
+    code, strike, a link) are escaped so that none renders, and the line keeps its three cells."""
+    names = ["<b>a</b>.txt", "x&y.txt", "*s*_u_`c`~t~[l](m).txt"]
+    escaped = "&lt;b&gt;a&lt;/b&gt;.txt, x&amp;y.txt, \\*s\\*\\_u\\_\\`c\\`\\~t\\~\\[l\\](m).txt"
+    report = m.render("main", {7: names, 8: ["c.txt"]}, {(7, 8): names}, [])
+    problems = []
+    for want in (f"| #7 | conflicts | {escaped} |", f"| #7 | #8 | {escaped} |"):
+        if want not in report.splitlines():
+            problems.append(f"the report has no line {want!r}")
+    problems += [f"a raw angle bracket is in the line {line!r}" for line in report.splitlines() if "<" in line or ">" in line]
+    return problems
+
+
+def case_a_head_that_cannot_be_fetched_is_its_own_row_and_the_table_still_prints(m):
+    """The fetch of pull request 5 times out and the others work. fetch_heads names 5 and still fetches the rest, one command each, each
+    with a time limit. The table of the others is as it was, and 5 has the row "not fetched" and is named under the pairs."""
+    calls = []
+
+    def stub(repo, *args, env=None, ok=(0,), timeout=None):
+        calls.append((args[-1], timeout))
+        if "refs/pull/5/" in args[-1]:
+            raise RuntimeError("git fetch did not finish in 120 seconds")
+        return "", 0
+
+    original = m.git
+    m.git = stub
+    try:
+        failed = m.fetch_heads(".", {n: "x" for n in (1, 2, 3, 5, 6)})
+    finally:
+        m.git = original
+    problems = is_exactly("the heads not fetched", failed, [5])
+    problems += is_exactly("the heads asked for", [call[0] for call in calls], [f"+refs/pull/{n}/head:refs/merge-check/{n}" for n in (1, 2, 3, 5, 6)])
+    problems += [f"the fetch of {call[0]!r} has the time limit {call[1]!r}" for call in calls if not (call[1] and 0 < call[1] <= m.FETCH_SECONDS)]
+    with tempfile.TemporaryDirectory() as folder:
+        repo, heads = make_repo(folder)
+        fetched = {n: heads[n] for n in heads if n not in failed}
+        got = m.check(repo, "main", fetched)
+    report = m.render("main", *got, failed)
+    lines = report.splitlines()
+    for want in ("| #5 | not fetched |  |", "| #1 | clean |  |", "| #4 | conflicts | c.txt |", "| #1 | #2 | a.txt |", "| #3 | #6 | b.txt |",
+                 "Not checked at all, because the head fetch failed or ran out of time: #5.", "Not checked in a pair, because it conflicts with main: #4."):
+        if want not in lines:
+            problems.append(f"the report has no line {want!r}")
+    problems += [] if "| #5 | clean |  |" not in lines else ["the report has a clean row for 5"]
+    return problems
+
+
+def case_the_fetches_of_one_run_have_a_total_time_and_the_heads_after_it_are_not_fetched(m):
+    """With a clock that moves 500 seconds for each head, the first fetch has the whole of its own limit, the second has what is left
+    of FETCH_TOTAL_SECONDS (100), and the third is not fetched at all, with no git call."""
+    ticks = iter([0, 0, 500, 1000])
+    calls = []
+
+    def stub(repo, *args, env=None, ok=(0,), timeout=None):
+        calls.append(timeout)
+        return "", 0
+
+    original = m.git
+    m.git = stub
+    try:
+        failed = m.fetch_heads(".", {1: "a", 2: "b", 3: "c"}, clock=lambda: next(ticks))
+    finally:
+        m.git = original
+    if m.FETCH_TOTAL_SECONDS != 600 or m.FETCH_SECONDS != 120:
+        return ["the limits are not 120 and 600, so this case does not mean what it says"]
+    return is_exactly("the heads not fetched", failed, [3]) + is_exactly("the time limits of the fetches", calls, [120, 100])
+
+
+def case_a_run_checks_at_most_max_pairs_pairs_and_the_summary_says_so(m):
+    """Five pull requests merge cleanly with main, so there are 10 pairs. With a cap of 1, one pair is merged (the first by number,
+    which conflicts) and the report says 1 of 10 and names MAX_PAIRS. With a cap equal to the pairs there is no cut and no line."""
+    with tempfile.TemporaryDirectory() as folder:
+        repo, heads = make_repo(folder)
+        cut = m.check(repo, "main", heads, max_pairs=1)
+        whole = m.check(repo, "main", heads, max_pairs=10)
+    problems = is_exactly("check with a cap of 1", cut, (EXPECTED[0], {(1, 2): ["a.txt"]}, [4], (1, 10)))
+    problems += is_exactly("check with a cap of all the pairs", whole, EXPECTED)
+    report = m.render("main", *cut)
+    problems += [] if "Only 1 of the 10 pairs were checked" in report and "MAX_PAIRS" in report else ["the report does not say that the pairs were cut"]
+    problems += [] if "were checked" not in m.render("main", *whole) else ["a report with no cut says that pairs were cut"]
+    if not isinstance(m.MAX_PAIRS, int) or m.MAX_PAIRS < 1:
+        problems.append("MAX_PAIRS is not a whole number of at least 1")
+    return problems
+
+
+def case_a_git_command_over_its_time_limit_is_killed_with_what_it_started(m):
+    """A git alias that runs `sleep` leaves a process that holds git's output pipes open, like the helpers of a fetch. git() with a
+    timeout must raise, and not wait for that process to end: it returns in a fraction of the sleep. Posix only (the kill is of the
+    process group)."""
+    if os.name != "posix":
+        return []
+    with tempfile.TemporaryDirectory() as folder:
+        started = time.monotonic()
+        try:
+            m.git(folder, "-c", "alias.hang=!sleep 10", "hang", timeout=0.5)
+            return ["a command over its limit returned"]
+        except RuntimeError as error:
+            took = time.monotonic() - started
+            return [] if took < 5 and "did not finish" in str(error) else [f"it raised {error!s} after {took:.1f} seconds"]
 
 
 def jobs_of(text):
@@ -355,16 +457,44 @@ CASES = [
     case_a_pull_request_with_no_shared_history_gets_its_own_row_and_the_rest_are_still_checked,
     case_the_check_moves_no_ref_no_head_and_no_file_of_the_repository,
     case_the_fetch_keeps_the_token_off_its_command_line_and_in_its_environment,
+    case_markup_in_a_file_name_is_shown_as_text_in_both_tables,
+    case_a_head_that_cannot_be_fetched_is_its_own_row_and_the_table_still_prints,
+    case_the_fetches_of_one_run_have_a_total_time_and_the_heads_after_it_are_not_fetched,
+    case_a_run_checks_at_most_max_pairs_pairs_and_the_summary_says_so,
+    case_a_git_command_over_its_time_limit_is_killed_with_what_it_started,
     case_the_workflow_runs_on_the_hour_only_with_read_permissions,
 ]
 CASES_BY_NAME = {case.__name__: case for case in CASES}
-CHECK, TABLE, PIPE, ERROR, FILES, UNICODE_NAME, LIST, NO_BASE, UNTOUCHED, FETCH, WORKFLOW_CASE = (case.__name__ for case in CASES)
+(CHECK, TABLE, PIPE, ERROR, FILES, UNICODE_NAME, LIST, NO_BASE, UNTOUCHED, FETCH, MARKUP, NOT_FETCHED, FETCH_TOTAL, CAP, KILL,
+ WORKFLOW_CASE) = (case.__name__ for case in CASES)
+
+PAIR_LOOP = ("    for done, (a, b) in enumerate(itertools.combinations(sorted(merged), 2)):\n        if done == max_pairs:\n"
+             "            cut = (max_pairs, len(merged) * (len(merged) - 1) // 2)\n            break\n"
+             "        _, files = merge_tree(repo, merged[a], merged[b])\n")
 
 # (name, the exact text to replace once, its replacement, the case that must fail on it)
 PLANTS = [
-    ("the pair check skips main",
-     "    for a, b in itertools.combinations(sorted(merged), 2):\n        _, files = merge_tree(repo, merged[a], merged[b])\n",
+    ("the pair check skips main", PAIR_LOOP,
      "    for a, b in itertools.combinations(sorted(heads), 2):\n        _, files = merge_tree(repo, heads[a], heads[b])\n", CHECK),
+    ("a run has no cap on its pairs", "        if done == max_pairs:\n", "        if False:\n", CAP),
+    ("a cut is not said", "    if cut:\n", "    if False:\n", CAP),
+    ("a head that is not fetched has no row", "            if number in not_fetched:\n", "            if False:\n", NOT_FETCHED),
+    ("a fetch that fails stops the run", "        except RuntimeError as error:\n", "        except KeyError as error:\n", NOT_FETCHED),
+    ("a fetch has no time limit", "timeout=min(FETCH_SECONDS, left))", "timeout=None)", NOT_FETCHED),
+    ("the fetches have no total time", "        if left <= 0:\n", "        if False:\n", FETCH_TOTAL),
+    ("a fetch has the whole limit whatever is left of the total", "timeout=min(FETCH_SECONDS, left))", "timeout=FETCH_SECONDS)", FETCH_TOTAL),
+    ("the heads are fetched with one command", "        try:\n            git(repo, \"fetch\", \"--no-tags\", \"origin\", f\"+refs/pull/{number}/head:refs/merge-check/{number}\", env=env,",
+     "        try:\n            git(repo, \"fetch\", \"--no-tags\", \"origin\", *[f\"+refs/pull/{n}/head:refs/merge-check/{n}\" for n in sorted(heads)], env=env,", NOT_FETCHED),
+    ("a command over its limit is killed without what it started", "            os.killpg(proc.pid, signal.SIGKILL)\n",
+     "            proc.kill()\n", KILL),
+    ("an angle bracket in a name is not escaped", r'"<": "&lt;", ', "", MARKUP),
+    ("a closing angle bracket in a name is not escaped", r'">": "&gt;", ', "", MARKUP),
+    ("an ampersand in a name is not escaped", r'"&": "&amp;", ', "", MARKUP),
+    ("an asterisk in a name is not escaped", r'"*": "\\*", ', "", MARKUP),
+    ("an underscore in a name is not escaped", r'"_": "\\_", ', "", MARKUP),
+    ("a backtick in a name is not escaped", r'"`": "\\`", ', "", MARKUP),
+    ("a tilde in a name is not escaped", r'"~": "\\~", ', "", MARKUP),
+    ("a bracket in a name is not escaped", r'"[": "\\[", "]": "\\]", ', "", MARKUP),
     ("a pull request that conflicts with main joins the pairs", "        if not files:\n            merged[number] =", "        if True:\n            merged[number] =", CHECK),
     ("the check against main reports every pull request clean", "        against_main[number] = files\n", "        against_main[number] = []\n", CHECK),
     ("every pair is reported, conflicting or not", "        if files:\n            pairs[(a, b)] = files\n", "        pairs[(a, b)] = files\n", CHECK),
@@ -389,13 +519,13 @@ PLANTS = [
     ("the table does not name the pull request left out of pairs", "    if left_out:\n", "    if False:\n", TABLE),
     ("the table of an empty list says nothing", '        lines.append("No pull request is open.")', "        pass", TABLE),
     ("the table of no pair says nothing", '        lines.append("No pair of pull requests conflicts.")', "        pass", TABLE),
-    ("a pipe in a name ends the cell", '    return text.replace("\\\\", "\\\\\\\\").replace("|", "\\\\|")', "    return text", PIPE),
+    ("a pipe in a name ends the cell", r'"|": "\\|", ', "", PIPE),
     ("an answer with no tree is read as a merge", "    if not re.fullmatch(", "    if False and not re.fullmatch(", ERROR),
     ("a conflict names no file", "            files.append(name)", "            pass", FILES),
     ("a clean merge names its tree as a file", "    if code == 1:\n        for name in ([rest] if rest else []) + fields[1:]:", "    if True:\n        for name in [first] + fields[1:]:", FILES),
     ("the merge runs without -z", '"--write-tree", "-z", ', '"--write-tree", ', UNICODE_NAME),
-    ("the pair loop drops the last clean pull request", "    for a, b in itertools.combinations(sorted(merged), 2):\n",
-     "    for a, b in itertools.combinations(sorted(merged)[:-1], 2):\n", CHECK),
+    ("the pair loop drops the last clean pull request", "enumerate(itertools.combinations(sorted(merged), 2))",
+     "enumerate(itertools.combinations(sorted(merged)[:-1], 2))", CHECK),
     ("the list asks for every state", "pulls?state=open&base=main", "pulls?state=all&base=main", LIST),
     ("the list reads one page", '"api", "--paginate", ', '"api", ', LIST),
 ]
