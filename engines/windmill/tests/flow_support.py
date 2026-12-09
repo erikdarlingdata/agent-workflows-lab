@@ -4181,7 +4181,7 @@ PUSH_PLANTS = [(secret_problems, "if holds_a_key(path) and not secret:", "if Fal
                (echo_problems, "json.dumps(char)[1:-1], ", "", "variable with an echo JSON-escaped"),
                # The forms of field-1's review of PR 316: the match in one letter case, no line break between two
                # characters, a line break with no spaces after it, and no \/ or \uXXXX.
-               (echo_problems, "for form in sorted(readers, key=len, reverse=True)),\n                             re.IGNORECASE)",
+               (echo_problems, "for form in sorted(readers, key=len, reverse=True)),\n                           re.IGNORECASE)",
                 "for form in sorted(readers, key=len, reverse=True)))", "variable with an echo in another case"),
                (echo_problems, RUN_LINE, 'RUN = ""', "push with an echo split by a newline"),
                (echo_problems, GAP_LINE, GAP_LINE.replace("\\t\\n\\r ", "\\n\\r"), "push with an echo split by a CRLF and a space"),

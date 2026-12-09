@@ -35,6 +35,7 @@ import base64
 import bisect
 import builtins
 import functools
+import gc
 import http.client
 import itertools
 import json
@@ -661,7 +662,21 @@ def split_pattern(secrets, text):
     fits = [secret for secret in secrets if split_fits(secret)]
     if not fits or "\\" not in text and "%" not in text and not re.search(format_run_units()[1][0], text):
         return None
-    return re.compile("|".join("(?:" + split_token_regex(secret) + ")" for secret in fits), re.IGNORECASE)
+    return compiled("|".join("(?:" + split_token_regex(secret) + ")" for secret in fits), re.IGNORECASE)
+
+
+def compiled(*args):
+    """re.compile(*args) with the cycle collector of Python off while it runs. The parse of a long pattern makes many
+    objects, and each pass of the collector reads all of them again. For the cut echo of JSON three times of
+    family_problems in the tests, a value and its two texts of escaped_texts() took about 0.5 s to compile with the
+    collector on, and 0.3 s with it off. That is the pattern of the first hide() of a process."""
+    on = gc.isenabled()
+    gc.disable()
+    try:
+        return re.compile(*args)
+    finally:
+        if on:
+            gc.enable()
 
 
 class ApiError(Exception):
@@ -795,8 +810,8 @@ class Api:
         # pattern then matches the same texts and compiles in about half the time.
         nuls = NULS if "\x00" in text else ""
         # One pass, the longest text first, so that a text inside a longer one leaves no part of the longer one.
-        pattern = re.compile("|".join(echoes(form, nuls, *readers[form]) for form in sorted(readers, key=len, reverse=True)),
-                             re.IGNORECASE)
+        pattern = compiled("|".join(echoes(form, nuls, *readers[form]) for form in sorted(readers, key=len, reverse=True)),
+                           re.IGNORECASE)
         # Where the pattern matches nothing, each text with a backslash is read as hide() read it before #403 too.
         readings = [(reading, {}) for reading in (both_steps(secret, nuls) for secret in secrets) if reading]
         runs = Runs(text)

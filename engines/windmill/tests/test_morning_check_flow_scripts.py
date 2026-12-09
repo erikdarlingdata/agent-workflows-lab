@@ -479,8 +479,10 @@ TOKEN_PLANTS = [
 # (erik-session's second review of PR 538). walked visits each string. With the pattern of the token built for each
 # string, the walk took about 5 s of CPU time on Linux, and about 0.03 s with the pattern built once. The walk goes in
 # parts of 2,000 strings and stops after the part that passes the bound, so a slow step costs about the bound. The bound
-# is CPU time, so a busy box, where the process waits for a CPU, does not fail it.
-MANY_STRINGS, MANY_STRINGS_PART, MANY_STRINGS_SECONDS = 40000, 2000, 0.5
+# is CPU time, so a busy box, where the process waits for a CPU, does not fail it. The pattern is built by a first call
+# with one string, which has a bound of its own. With the split finder in it (#620), the build of the pattern of this
+# token takes about 0.2 s of CPU time on Linux. When the walk held the build, a CI runner reached the bound.
+MANY_STRINGS, MANY_STRINGS_PART, MANY_STRINGS_SECONDS, MANY_STRINGS_BUILD_SECONDS = 40000, 2000, 0.5, 2
 
 
 MANY_STRINGS_TOKEN = "0123456789abcdef" * 4
@@ -500,9 +502,18 @@ MANY_STRINGS_PLANTS = [
 def many_strings_problems(lite):
     """What goes wrong when lite_call cleans MANY_STRINGS_CASE, as main hands it to cleaned after the parse. Each string
     that holds the token must come back with [hidden] in its place, and the walk must take under MANY_STRINGS_SECONDS of
-    CPU time in all. One string in 1,000 holds the token."""
+    CPU time in all. One string in 1,000 holds the token. Before the walk, a call with the token as its one string builds
+    the pattern, and must take under MANY_STRINGS_BUILD_SECONDS."""
     parts = [[f"s{i} {MANY_STRINGS_TOKEN}" if i % 1000 == 0 else f"s{i}" for i in range(first, first + MANY_STRINGS_PART)]
              for first in range(0, MANY_STRINGS, MANY_STRINGS_PART)]
+    start = time.process_time()
+    got = lite.cleaned([MANY_STRINGS_TOKEN], MANY_STRINGS_TOKEN)
+    built = time.process_time() - start
+    if got != ["[hidden]"]:
+        return [f"{MANY_STRINGS_CASE}: the first call came back as {ascii(got)[:120]}"]
+    if built >= MANY_STRINGS_BUILD_SECONDS:
+        return [f"{MANY_STRINGS_CASE}: the first call, which builds the pattern, took {built:.2f} s of CPU time, and must "
+                f"take under {MANY_STRINGS_BUILD_SECONDS} s"]
     spent = 0.0
     for number, strings in enumerate(parts, 1):
         given = list(strings)
