@@ -15,7 +15,7 @@ the sqlcmd call is replaced by a reader of the T-SQL that calls the recording st
 
 One end differs from the reference driver (M3 of the review of PR 200): when the runner times a step out (it answers 504), the export
 reads the body of the 504 as the answer of the step, as n8n does with "Never Error", so a timed out submit ends step_failed, sends
-finish_run failed and leaves the effect key begun. The driver raises at flow_driver.py:268 and sends no finish_run. The export keeps its
+finish_run failed and leaves the effect key begun. The driver raises in the step() of run_flow and sends no finish_run. The export keeps its
 end (R5: the ledger takes failed while a step is started), and case_submit_timed_out pins it.
 """
 import copy
@@ -318,6 +318,41 @@ def case_submit_timed_out(wf):
             differences("no submit file", got["submit_file"], None))
 
 
+def case_freed_then_refused(wf):
+    """A finish_step failed that the ledger refuses (after a freed outcome) ends ledger_failed and sends finish_run failed, as a
+    refused finish_step finished does ("Step freed?" false)."""
+    ledger = flow_driver.LedgerStub()
+    ledger.failing = {"finish_step"}
+    out = {**NOT_SENT["submit_refused"], "lite_status": None, "reasons": []}
+    got = play(wf, "submitted-report", ledger=ledger, overrides={"oncall-submit": {"output": out, "continue": False}})
+    return (differences("end", (got["outcome"], got["run_status"]), ("ledger_failed", "failed")) +
+            differences("ledger calls", [c["call"]["call"] for c in got["ledger"]], ["start_run", "begin_step", "finish_step", "finish_run"]))
+
+
+def case_attempt_of_a_takeover(wf):
+    """Both finish_step nodes send the attempt that begin_step gave: a key that an earlier attempt left failed is taken over with
+    attempt 2, and the stub refuses a finish_step with another number."""
+    problems = []
+    out = {**NOT_SENT["submit_refused"], "lite_status": None, "reasons": []}
+    for status, overrides in (("finished", None), ("failed", {"oncall-submit": {"output": out, "continue": False}})):
+        got = play(wf, "submitted-report", ledger=held_ledger("failed"), overrides=overrides)
+        sent = [(c["call"]["attempt"], c["call"]["step_status"], c["answer"]["status"]) for c in got["ledger"] if c["call"]["call"] == "finish_step"]
+        problems += differences(status + " finish_step", sent, [(2, status, "ok")])
+    return problems
+
+
+def case_already_succeeded(wf):
+    """A run key that already ended succeeded stops before any step, with no finish_run, as the driver does."""
+    keys = {"driver": "step-runner:fixed-run", "n8n": "n8n:fixed-run"}
+    ledgers = {name: flow_driver.LedgerStub() for name in keys}
+    for name, ledger in ledgers.items():
+        ledger.runs[keys[name]] = "succeeded"
+    want = flow_driver.play(CASES["submitted-report"], ledger=ledgers["driver"], execution_id="fixed-run")
+    got = play(wf, "submitted-report", ledger=ledgers["n8n"], execution_id="fixed-run")
+    return (differences("already_succeeded", as_fixture(got), want) +
+            differences("already_succeeded end", (got["outcome"], got["run_status"]), ("already_succeeded", None)))
+
+
 def case_investigation_failed(wf):
     """An investigation that answers error stops the run failed with investigation_failed, and nothing is reported or submitted."""
     out = {"status": "error", "continue": False, "outcome": None, "reasons": []}
@@ -325,6 +360,14 @@ def case_investigation_failed(wf):
     steps = [c["step"] for c in got["calls"]]
     return (differences("end", (got["outcome"], got["run_status"]), ("investigation_failed", "failed")) +
             differences("no report", [s for s in steps if s in ("investigation-report", "oncall-write-report", "oncall-submit")], []))
+
+
+KNOWN_TYPE_VERSIONS = {"@n8n/n8n-nodes-langchain.mcpClient": 1.1, "n8n-nodes-base.aggregate": 1, "n8n-nodes-base.httpRequest": 4.2,
+                       "n8n-nodes-base.if": 2.2, "n8n-nodes-base.scheduleTrigger": 1.2, "n8n-nodes-base.set": 3.4,
+                       "n8n-nodes-base.splitInBatches": 3, "n8n-nodes-base.splitOut": 1, "n8n-nodes-base.webhook": 2}
+# The offline run evaluates each expression in `node`, where process and require exist. The expression of n8n runs in a sandbox
+# that has neither, so the offline run would pass a node that fails in n8n.
+SANDBOX_NAME = re.compile(r"\b(process|require)\b")
 
 
 def case_static(wf):
@@ -362,6 +405,17 @@ def case_static(wf):
     if rows["ledger_run_key"] != "={{ 'n8n:' + $execution.id }}":
         problems.append("the run key is n8n:<execution id>")
     out = wf["connections"]
+    for source, ways in out.items():
+        for target in [c["node"] for outs in ways["main"] for c in outs] + ([] if source in nodes else [source]):
+            if target not in nodes:
+                problems.append(f"the connection of {source} names {target}, which is not a node")
+    for n in wf["nodes"]:
+        if KNOWN_TYPE_VERSIONS.get(n["type"]) != n["typeVersion"]:
+            problems.append(f"{n['name']}: {n['type']} {n['typeVersion']} is not a type and version that this export was made with")
+        if n["type"].endswith("httpRequest") and n["parameters"].get("sendBody") is not True:
+            problems.append(f"{n['name']}: a step is called with a body")
+        if SANDBOX_NAME.search(json.dumps(n["parameters"])):
+            problems.append(f"{n['name']}: an expression names process or require, which the sandbox of n8n does not give")
     reached, todo = set(), ["Run by webhook", "Every minute"]
     while todo:
         name = todo.pop()
@@ -456,6 +510,16 @@ PLANTS = [
     ("Submit sent? has a second condition that is false", lambda wf: node(wf, "Submit sent?")["parameters"]["conditions"]["conditions"].append(
         {"id": "second", "leftValue": "={{ false }}", "rightValue": "", "operator": {"type": "boolean", "operation": "true", "singleValue": True}}), ("static", None)),
     ("a timed out submit is read as sent", condition_replace("Submit sent?", "=== true", "!== false"), ("timeout", None)),
+    ("a refused finish_step after a freed outcome is ignored", reroute("Step freed?", 1, "Stopped, submit answer"), ("freedrefused", None)),
+    ("finish_step finished sends attempt 1", body_replace("Finish step, finished", "attempt: $('Begin submit').first().json.output.attempts", "attempt: 1"), ("attempt", None)),
+    ("finish_step failed sends attempt 1", body_replace("Finish step, failed", "attempt: $('Begin submit').first().json.output.attempts", "attempt: 1"), ("attempt", None)),
+    ("an already succeeded run is read as a ledger failure", condition_replace("Already succeeded?", "=== 'already_succeeded'", "=== 'never'"), ("succeeded", None)),
+    ("a connection names a node that is not there", lambda wf: wf["connections"]["Submit"]["main"][0][0].update(node="Submit sent"), ("static", None)),
+    ("a node has a version that the export was not made with", lambda wf: node(wf, "Settings").update(typeVersion=99), ("static", None)),
+    ("an If has an operator that does not exist", lambda wf: node(wf, "Window ok?")["parameters"]["conditions"]["conditions"][0]["operator"].update(operation="bogus"), ("static", None)),
+    ("an expression names process", condition_replace("Window ok?", "$json.output?.continue === true", "process.pid > 0 && $json.output?.continue === true"), ("static", None)),
+    ("an expression names require", condition_replace("Window ok?", "$json.output?.continue === true", "require('fs') && $json.output?.continue === true"), ("static", None)),
+    ("a step is called with no body", lambda wf: node(wf, "Submit")["parameters"].update(sendBody=False), ("static", None)),
 ]
 
 
@@ -476,6 +540,12 @@ def run_case(wf, kind, arg):
         return guarded(case_investigation_failed, wf)
     if kind == "timeout":
         return guarded(case_submit_timed_out, wf)
+    if kind == "freedrefused":
+        return guarded(case_freed_then_refused, wf)
+    if kind == "attempt":
+        return guarded(case_attempt_of_a_takeover, wf)
+    if kind == "succeeded":
+        return guarded(case_already_succeeded, wf)
     return guarded(case_static, wf)
 
 
@@ -517,6 +587,15 @@ class Wiring(unittest.TestCase):
 
     def test_a_submit_that_the_runner_timed_out_ends_failed_and_leaves_the_key_begun(self):
         self.check("timeout")
+
+    def test_a_refused_finish_step_after_a_freed_outcome_ends_ledger_failed(self):
+        self.check("freedrefused")
+
+    def test_finish_step_sends_the_attempt_of_begin_step(self):
+        self.check("attempt")
+
+    def test_a_run_key_that_already_succeeded_stops_with_no_finish_run(self):
+        self.check("succeeded")
 
 
 class Plants(unittest.TestCase):

@@ -1187,6 +1187,7 @@ def check_the_effect_key_calls_of_an_engine():
     with fake_ledger() as folder:
         out = ledger(begin)
         problems += is_exactly("go", (out["status"], out["continue"], out["decision"], out["attempts"]), ("ok", True, "go", 1))
+        problems += is_exactly("the step name is a quoted text in the T-SQL", "@step_name = N'oncall-submit'," in calls(folder)[0]["tsql"], True)
         out = ledger(begin)
         problems += is_exactly("second begin", (out["status"], out["continue"], out["decision"]), ("ok", False, "in_progress"))
         out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": 1, "step_status": "finished"})
@@ -1196,7 +1197,7 @@ def check_the_effect_key_calls_of_an_engine():
         out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": 2, "step_status": "failed"})
         problems += is_exactly("refused finish", (out["status"], out["continue"]), ("error", False))
         sent = len(calls(folder))
-        for label, change in (("stale 0", {"stale_after_seconds": 0}), ("take over 2", {"take_over_stale": 2}),
+        for label, change in (("stale 0", {"stale_after_seconds": 0}), ("stale 86401", {"stale_after_seconds": 86401}), ("stale 1.5", {"stale_after_seconds": 1.5}), ("take over 2", {"take_over_stale": 2}),
                               ("key with a quote", {"effect_key": "submit:'x"}), ("no step name", {"step_name": None}),
                               ("step name with a quote", {"step_name": "oncall'submit"}),
                               # review of PR 200, L3: a bool is not a whole number (True would go into the T-SQL as the text True)
@@ -1228,6 +1229,13 @@ def accepts_anything(name, value):
 
 REAL_CHECK_VALUE = ledger_step.check_value
 REAL_WHOLE_NUMBER = ledger_step.whole_number
+
+
+REAL_N = ledger_step.n
+
+
+def n_that_leaves_the_step_name_bare(text):
+    return text if text == "oncall-submit" else REAL_N(text)
 
 
 def step_name_is_not_checked(name, value):
@@ -1953,6 +1961,7 @@ DEFECTS = [
     ("the step name is not checked against the character rule", "check_value", step_name_is_not_checked,
      "check_the_effect_key_calls_of_an_engine"),
     ("a bool is a whole number", "whole_number", whole_number_takes_a_bool, "check_the_effect_key_calls_of_an_engine"),
+    ("the step name goes into the T-SQL without its quotes", "n", n_that_leaves_the_step_name_bare, "check_the_effect_key_calls_of_an_engine"),
 ]
 
 
@@ -1972,7 +1981,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 109)
+        self.assertEqual(len(DEFECTS), 110)
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:

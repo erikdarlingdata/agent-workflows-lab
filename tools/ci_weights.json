@@ -49,7 +49,7 @@
     "engines/morning-check/tests/test_write_report.py": 4,
     "engines/morning-check/tests/test_write_report_fixes.py": 1,
     "engines/n8n/tests/test_morning_check_workflow.py": 5,
-    "engines/n8n/tests/test_oncall_workflow.py": 3,
+    "engines/n8n/tests/test_oncall_workflow.py": 75,
     "engines/oncall/tests/test_oncall_flow.py": 40,
     "engines/oncall/tests/test_oncall_steps.py": 18,
     "engines/sql-agent/tests/test_run_alarm.py": 53,
