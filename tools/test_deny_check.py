@@ -38,10 +38,10 @@ class DenyCheckTests(unittest.TestCase):
             f.write(raw)
         subprocess.run(["git", "-C", self.repo, "add", name], check=True)
 
-    def run_check(self, *extra):
+    def run_check(self, *extra, cwd=None):
         return subprocess.run(
             [sys.executable, SCRIPT, self.deny, *extra],
-            cwd=self.repo, capture_output=True, text=True,
+            cwd=cwd or self.repo, capture_output=True, text=True,
         )
 
     def test_utf16_deny_list_with_windows_line_endings_finds_a_name(self):
@@ -133,6 +133,43 @@ class DenyCheckTests(unittest.TestCase):
         self.stage("new.md", "SELECT 1;\n")
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_utf16_file_without_a_bom_is_found(self):
+        self.write_deny("FabrikamSQL01\n")
+        self.stage_bytes("step.sql", "SELECT 1 FROM FabrikamSQL01;\n".encode("utf-16-le"))
+        self.assertEqual(self.run_check().returncode, 1)
+
+    def test_staged_submodule_pointer_does_not_stop_the_check(self):
+        self.write_deny("Contoso\n")
+        self.stage("step.sql", "SELECT 1;\n")
+        subprocess.run(
+            ["git", "-C", self.repo, "update-index", "--add", "--cacheinfo",
+             "160000,0123456789012345678901234567890123456789,vendor"],
+            check=True,
+        )
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_run_from_a_subfolder_with_diff_relative_set(self):
+        self.write_deny("Contoso\n")
+        subprocess.run(["git", "-C", self.repo, "config", "diff.relative", "true"], check=True)
+        os.mkdir(os.path.join(self.repo, "sub"))
+        self.stage("step.sql", "-- Contoso\n")
+        result = self.run_check(cwd=os.path.join(self.repo, "sub"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_only_a_deletion_staged_is_not_reported_as_nothing_staged(self):
+        self.write_deny("Contoso\n")
+        self.stage("old.md", "x\n")
+        subprocess.run(
+            ["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
+             "commit", "-q", "-m", "seed"],
+            check=True,
+        )
+        subprocess.run(["git", "-C", self.repo, "rm", "-q", "old.md"], check=True)
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("Nothing is staged", result.stdout)
 
 
 if __name__ == "__main__":
