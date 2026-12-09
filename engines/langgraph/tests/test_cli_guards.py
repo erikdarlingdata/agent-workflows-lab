@@ -78,9 +78,13 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
   (and not on the connect) is one refusal too: the read comes before the compare (#145).
 - checkpoint-lock (#107): `run` and `resume` hold the lock of the folder for all of checkpoint_file, so a command that is held
   inside the gap between its connect and its first read is not overtaken by another command's move; the wait for the lock
-  ends at a deadline with one `stopped` line, `state` takes no lock, and the lock is free after each command.
+  ends at a deadline with one `stopped` line, `state` takes no lock, and the lock is free after each command. The Windows
+  branch runs on every system with a fake msvcrt (no lock file in a refused folder, the first byte locked and let go), and a
+  FIFO or a link at the folder name is refused at once (Linux and macOS only). A file that a `run` made is in WAL mode, with
+  its -shm name, when checkpoint_file returns (checkpoint-resume-new-file), so a second `run` cannot move it.
 """
 
+import errno
 import http.server
 import json
 import os
@@ -2175,10 +2179,17 @@ def resume_new_file(d, port):
         db.close()
         return path
 
+    # M1 of the review of #107: the `run` of a path that is not there makes the file, and it is in WAL mode, with its -shm name,
+    # before the lock of the folder is let go (else a second `run` finds no side file and moves the night over the name).
     for label, command, mode in (("run", "run", 0o644), ("resume in place", "resume", 0o600),
-                                 ("resume of a readable file", "resume", 0o644), ("state", "state", 0o644)):
-        wal = wal_made(f"rn-shm-{label.split()[0]}-{mode:o}.sqlite")
-        fake = WideFileOs(mode, identity(wal))
+                                 ("resume of a readable file", "resume", 0o644), ("state", "state", 0o644),
+                                 ("run of a path that is not there", "run", 0o600)):
+        if label.endswith("not there"):
+            wal = d / "rn-shm-fresh.sqlite"
+            fake = WideFileOs(mode, None)
+        else:
+            wal = wal_made(f"rn-shm-{label.split()[0]}-{mode:o}.sqlite")
+            fake = WideFileOs(mode, identity(wal))
         real = mc.os
         mc.os = fake
         try:
@@ -2297,6 +2308,25 @@ class PausesInTheGap:
         return getattr(sqlite3, attr)
 
 
+class FakeMsvcrt:
+    """The msvcrt module of morning_check as a system that is not Windows can have it (with fcntl set to None, which is the
+    sign of Windows in checkpoint_lock). `locking` keeps (mode, bytes, offset of the descriptor) of each call, and a byte that
+    is held is refused with EACCES as the C runtime does."""
+    LK_NBLCK, LK_UNLCK = 2, 0
+
+    def __init__(self):
+        self.calls, self.held = [], False
+
+    def locking(self, fd, mode, nbytes):
+        self.calls.append((mode, nbytes, os.lseek(fd, 0, os.SEEK_CUR)))
+        if mode == self.LK_NBLCK:
+            if self.held:
+                raise OSError(errno.EACCES, "locking violation")
+            self.held = True
+        else:
+            self.held = False
+
+
 def checkpoint_lock(d):
     """#107: a command that writes (`run`, `resume`) holds the lock of the folder from after the folder checks to the return of
     checkpoint_file, so another command's move cannot fall between a connect and its first read. Rows (the real lock of the
@@ -2308,7 +2338,10 @@ def checkpoint_lock(d):
     - deadline: with the lock held by another holder, `run` and `resume` stop at CHECKPOINT_LOCK_WAIT_SECONDS (a fake
       clock) with one `stopped` line that names the folder and the likely cause, and leave the file as it was.
     - `state` takes no lock: it opens while the lock is held, with no wait.
-    - the lock is free again after a command returned and after one was refused."""
+    - the lock is free again after a command returned and after one was refused.
+    - the Windows branch on every system (a fake msvcrt, fcntl None): a refused folder gets no lock file, and a free folder
+      gets its first byte locked and let go at offset 0.
+    - a FIFO or a link at the folder name is refused at once with one `stopped` line (Linux and macOS only)."""
     import contextlib
     import io
     sys.path.insert(0, str(t.ENGINE))
@@ -2422,6 +2455,68 @@ def checkpoint_lock(d):
         bad.append(f"after the holder let go: got={got!r} waits={clock.sleeps}")
     if hasattr(got, "close"):
         got.close()
+
+    # L1 of the review of #107: the Windows branch on every system (fcntl None is its sign, msvcrt a fake). A folder that the
+    # checks refuse gets no lock file, so the lock is taken after folder_refused. A free folder gets its first byte locked
+    # and let go, both at offset 0, and the lock file is left there (it holds no data).
+    fake_msvcrt = FakeMsvcrt()
+    real_modules = mc.fcntl, mc.msvcrt
+    mc.fcntl, mc.msvcrt = None, fake_msvcrt
+    try:
+        shut = d / "lock-win-refused"
+        shut.mkdir()
+        got = attempt(shut / "c.sqlite", "run", PosixOs(0o777))
+        left = sorted(p.name for p in shut.iterdir())
+        if not (isinstance(got, mc.CheckpointRefused) and "open to other accounts" in str(got) and left == []
+                and not fake_msvcrt.calls):
+            bad.append(f"windows lock, refused folder: got={got!r} files={left} locking={fake_msvcrt.calls}")
+        free = d / "lock-win-free"
+        free.mkdir()
+        got = attempt(free / "c.sqlite", "run", PosixOs())
+        if hasattr(got, "close"):
+            got.close()
+        if not (hasattr(got, "execute") and (free / mc.CHECKPOINT_LOCK_NAME).is_file()
+                and fake_msvcrt.calls == [(FakeMsvcrt.LK_NBLCK, 1, 0), (FakeMsvcrt.LK_UNLCK, 1, 0)]
+                and not fake_msvcrt.held):
+            bad.append(f"windows lock, free folder: got={got!r} locking={fake_msvcrt.calls} held={fake_msvcrt.held}")
+    finally:
+        mc.fcntl, mc.msvcrt = real_modules
+
+    # Low 3 of the review of #107 (Linux and macOS, CI only: a lab machine that is Windows has no FIFO and no flock on a
+    # folder): a FIFO at the folder name, and a link to a folder, are refused at once with one `stopped` line. A plain open
+    # of a FIFO waits for a writer for ever, and one of a link follows it. The call runs in a thread so that a wait fails the
+    # row and does not hang it.
+    if os.name != "nt" and hasattr(os, "mkfifo"):
+        fifo = d / "lock-fifo"
+        os.mkfifo(fifo)
+        link = d / "lock-link"
+        os.symlink(folder, link)
+        for label, where in (("a FIFO", fifo), ("a link to a folder", link)):
+            outcome = {}
+
+            def lock_it(where=where, outcome=outcome):
+                try:
+                    with mc.checkpoint_lock(where):
+                        outcome["got"] = "locked"
+                except BaseException as e:
+                    outcome["got"] = e
+
+            worker = threading.Thread(target=lock_it, daemon=True)
+            worker.start()
+            worker.join(10)
+            if worker.is_alive():
+                # Let the waiting open go (a writer that does not block), so that the thread ends.
+                try:
+                    os.close(os.open(where, os.O_WRONLY | os.O_NONBLOCK))
+                except OSError:
+                    pass
+                worker.join(10)
+                bad.append(f"folder is {label}: the open waited")
+                continue
+            got = outcome.get("got")
+            if not (isinstance(got, mc.CheckpointRefused) and len(str(got).splitlines()) == 1
+                    and "could not be locked" in str(got) and str(where) in str(got)):
+                bad.append(f"folder is {label}: got={got!r}")
     print(f"FLAG checkpoint-lock {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:700]}")
     return not bad
 

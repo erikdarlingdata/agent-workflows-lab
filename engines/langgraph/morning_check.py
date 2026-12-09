@@ -1107,7 +1107,16 @@ def checkpoint_lock(folder):
     fd = None
     try:
         try:
-            fd = os.open(where, os.O_RDWR | os.O_CREAT, 0o600) if on_windows else os.open(where, os.O_RDONLY)
+            if on_windows:
+                fd = os.open(where, os.O_RDWR | os.O_CREAT, 0o600)
+            else:
+                # Low 3 of the review of #107: only a directory, and not through a link or a FIFO. A FIFO at the name
+                # blocks a plain open for ever, and a link swapped in after the folder checks would take the lock on its
+                # target. With these flags either one is refused at once (the line below). A flag a platform lacks is left out.
+                flags = os.O_RDONLY
+                for flag in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"):
+                    flags |= getattr(os, flag, 0)
+                fd = os.open(where, flags)
         except OSError as e:
             raise CheckpointRefused(f"Checkpoint file not opened: its folder {folder} could not be locked: "
                                     f"{type(e).__name__}") from None
@@ -1252,7 +1261,8 @@ def open_checkpoint(target, command, mode):
         # and a narrowing first (by `state`, or by a `run` whose move is then refused) would make the next resume see a
         # private file and write the token in place, where a handle that another account opened earlier reads it.
         readable = narrow_existing_file(target, keep_wide=True)
-    if command == "run" and not target.is_file():
+    made = command == "run" and not target.is_file()
+    if made:
         private_file(target)
     elif command != "state" and target.is_file() and (command == "run" or readable):
         new_night_file(target)
@@ -1287,6 +1297,17 @@ def open_checkpoint(target, command, mode):
             conn.close()
             raise CheckpointRefused(f"Checkpoint file not opened: {target} was replaced by another process while it was being "
                                     "opened. Run the command again")
+        if made:
+            # M1 of the review of #107: a file that this `run` made is in rollback mode and has no -shm name until the saver
+            # turns on WAL, after the lock is let go, so a second `run` of the same path would find no side file and move
+            # the night over the name. WAL mode and one read here, after the compare and under the lock, give the file its
+            # -wal and -shm names before the lock is let go, and the second `run` is refused by new_night_file as for any
+            # file that is open in another process. A failure is left to the saver, as above.
+            try:
+                conn.execute("PRAGMA journal_mode=WAL").fetchall()
+                conn.execute("SELECT name FROM sqlite_master").fetchall()
+            except sqlite3.Error:
+                pass
     return conn
 
 
