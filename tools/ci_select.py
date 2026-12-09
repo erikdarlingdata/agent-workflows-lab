@@ -131,6 +131,7 @@ WINDOWS_SET = frozenset((
     "engines/langgraph/tests/test_http_answers.py",
     "engines/langgraph/tests/test_listen_wake.py",
     "engines/langgraph/tests/test_wait.py",
+    "engines/morning-check/tests/test_ledger_step.py",
     "engines/sql-agent/tests/test_run_alarm.py",
     "engines/step-runner/tests/test_claude_cli.py",
     "engines/step-runner/tests/test_step_runner.py",

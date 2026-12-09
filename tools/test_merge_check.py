@@ -10,6 +10,8 @@ Needs git 2.38 or later (git merge-tree --write-tree). Python 3.10 or later, sta
 
 import ast
 import base64
+import contextlib
+import io
 import os
 import pathlib
 import re
@@ -288,14 +290,32 @@ def case_the_fetch_keeps_the_token_off_its_command_line_and_in_its_environment(m
 def case_markup_in_a_file_name_is_shown_as_text_in_both_tables(m):
     """A conflicted file name comes from a fork head. HTML and Markdown characters in it (angle brackets, an ampersand, emphasis,
     code, strike, a link) are escaped so that none renders, and the line keeps its three cells."""
-    names = ["<b>a</b>.txt", "x&y.txt", "*s*_u_`c`~t~[l](m).txt"]
-    escaped = "&lt;b&gt;a&lt;/b&gt;.txt, x&amp;y.txt, \\*s\\*\\_u\\_\\`c\\`\\~t\\~\\[l\\](m).txt"
+    names = ["<b>a</b>.txt", "x&y.txt", "*s*_u_`c`~t~[l](m).txt", "a\\b.txt", "p\\|q.txt", "l1\nl2\rl3.txt", "e\r\nf.txt"]
+    # A backslash is escaped, so that the one in front of an escaped pipe does not escape that backslash, and a line break is a space.
+    escaped = ("&lt;b&gt;a&lt;/b&gt;.txt, x&amp;y.txt, \\*s\\*\\_u\\_\\`c\\`\\~t\\~\\[l\\](m).txt, a\\\\b.txt, p\\\\\\|q.txt, "
+               "l1 l2 l3.txt, e  f.txt")
     report = m.render("main", {7: names, 8: ["c.txt"]}, {(7, 8): names}, [])
     problems = []
     for want in (f"| #7 | conflicts | {escaped} |", f"| #7 | #8 | {escaped} |"):
         if want not in report.splitlines():
             problems.append(f"the report has no line {want!r}")
     problems += [f"a raw angle bracket is in the line {line!r}" for line in report.splitlines() if "<" in line or ">" in line]
+    return problems
+
+
+def case_a_www_in_a_file_name_is_escaped_so_that_it_is_no_link(m):
+    """GitHub's Markdown makes a link of a lowercase `www.` followed by a host, at the start of the text or after a space, `(`, `*`, `_`
+    or `~`. The escape `www\\.` stops it, and the text of the name stays the same when read as text. The escape here is wider on
+    purpose: any letter case and any place in the name, as the names below are."""
+    names = ["www.example.com/a.txt", "WWW.b.txt", "dir/www.c.txt", "wwww.d.txt", "www\\.e.txt", "Www.f.txt", "d_www.g.txt", "(www.h.txt",
+             "www..i.txt", "www.a.www.b&c.txt", "www.a<b>.txt"]
+    want = ["www\\.example.com/a.txt", "WWW\\.b.txt", "dir/www\\.c.txt", "wwww\\.d.txt", "www\\\\.e.txt", "Www\\.f.txt", "d\\_www\\.g.txt",
+            "(www\\.h.txt", "www\\..i.txt", "www\\.a.www\\.b&amp;c.txt", "www\\.a&lt;b&gt;.txt"]
+    problems = is_exactly("the cells", [m.cell(name) for name in names], want)
+    report = m.render("main", {7: names, 8: []}, {(7, 8): names}, [])
+    for line in (f"| #7 | conflicts | {', '.join(want)} |", f"| #7 | #8 | {', '.join(want)} |"):
+        if line not in report.splitlines():
+            problems.append(f"the report has no line {line!r}")
     return problems
 
 
@@ -368,6 +388,134 @@ def case_a_run_checks_at_most_max_pairs_pairs_and_the_summary_says_so(m):
     problems += [] if "were checked" not in m.render("main", *whole) else ["a report with no cut says that pairs were cut"]
     if not isinstance(m.MAX_PAIRS, int) or m.MAX_PAIRS < 1:
         problems.append("MAX_PAIRS is not a whole number of at least 1")
+    problems += cap_with_a_conflict_past_it(m)
+    return problems
+
+
+def cap_with_a_conflict_past_it(m):
+    """Five pull requests, ten pairs, a cap of 3, and the first conflict at the fourth pair (1 and 5, the first pair past the cap): the
+    pair is not merged, the cut says 3 of 10, and the report does not say that no pair conflicts. With a cap of 4 the pair is found."""
+    with tempfile.TemporaryDirectory() as folder:
+        repo, made = make_repo(folder)
+        # 1 and 5 are the heads that conflict with each other. The others conflict with 1 and 5 in no pair, and 3 and 4 with each other
+        # at the eighth pair, past the cap as well.
+        heads = {1: made[1], 2: made[5], 3: made[3], 4: made[6], 5: made[2]}
+        got = m.check(repo, "main", heads, max_pairs=3)
+        found = m.check(repo, "main", heads, max_pairs=4)
+    problems = is_exactly("check with a cap of 3", got, ({n: [] for n in heads}, {}, [], (3, 10)))
+    problems += is_exactly("the pairs of a cap of 4", found[1], {(1, 5): ["a.txt"]})
+    report = m.render("main", *got)
+    if "No pair of pull requests conflicts." in report.splitlines():
+        problems.append("a report of 3 of 10 pairs says that no pair of pull requests conflicts")
+    if "No pair that was checked conflicts. This covers only the pairs that were checked, and the lines below say what was not." not in report.splitlines():
+        problems.append("a report of 3 of 10 pairs does not say that it covers only the pairs that were checked")
+    return problems
+
+
+def case_the_no_conflict_sentence_covers_only_the_pairs_that_were_checked(m):
+    """Two heads of five are not fetched (2 and 6, the partners of 1 and 3): the pairs of the three that are checked do not conflict, and
+    the report must not say that no pair of pull requests conflicts. The same when every fetch failed, with no table of pairs and every
+    row not fetched. Only a run that checked every pair keeps the plain sentence."""
+    plain, covers = "No pair of pull requests conflicts.", "No pair that was checked conflicts. This covers only the pairs that were checked, and the lines below say what was not."
+    with tempfile.TemporaryDirectory() as folder:
+        repo, heads = make_repo(folder)
+        fetched = {n: heads[n] for n in (1, 3, 4, 5)}
+        some = m.render("main", *m.check(repo, "main", fetched), [2, 6])
+        every = m.render("main", *m.check(repo, "main", {}), [1, 2, 3, 4, 5, 6])
+        whole = m.render("main", *m.check(repo, "main", {n: heads[n] for n in (1, 3, 5)}))
+        # Head 4 conflicts with main and is in no pair, and an orphan head has no merge base and is in no pair either. No pair of the
+        # rest conflicts, and neither report may say that no pair of pull requests conflicts (#79).
+        left = m.render("main", *m.check(repo, "main", {n: heads[n] for n in (1, 3, 4, 5)}))
+        empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+        orphan = m.render("main", *m.check(repo, "main", {1: heads[1], 3: heads[3], 5: heads[5], 7: git(repo, "commit-tree", empty_tree, "-m", "no history")}))
+        # MAX_PAIRS cut the pairs and a head is not fetched as well: the line of the cut and the line of the head are both there.
+        both = m.render("main", {1: [], 2: [], 3: []}, {}, [], (1, 3), [4])
+    problems = []
+    for what, report in (("two heads not fetched", some), ("every fetch failed", every), ("a head that conflicts with main", left),
+                         ("a head with no merge base", orphan)):
+        lines = report.splitlines()
+        if plain in lines:
+            problems.append(f"{what}: the report says that no pair of pull requests conflicts")
+        if covers not in lines:
+            problems.append(f"{what}: the report does not say that it covers only the pairs that were checked")
+    if "Not checked in a pair, because it conflicts with main: #4." not in left.splitlines():
+        problems.append("a head that conflicts with main: the report does not name 4")
+    if "Not checked in a pair, because it shares no history with main: #7." not in orphan.splitlines():
+        problems.append("a head with no merge base: the report does not name 7")
+    problems += [] if "shares no history" not in left and "shares no history" not in whole else ["a report with no orphan head names one"]
+    for want in ("Only 1 of the 3 pairs were checked, the first by pull request number, because a run checks at most 1 pairs (MAX_PAIRS in tools/merge_check.py). The other 2 are not reported.",
+                 "Not checked at all, because the head fetch failed or ran out of time: #4."):
+        if want not in both.splitlines():
+            problems.append(f"a cut and a head not fetched: the report has no line {want!r}")
+    for number in (1, 2, 3, 4, 5, 6):
+        if f"| #{number} | not fetched |  |" not in every.splitlines():
+            problems.append(f"every fetch failed: no row not fetched for {number}")
+    problems += [] if "| #2 | not fetched |  |" in some.splitlines() and "Not checked at all, because the head fetch failed or ran out of time: #2, #6." in some.splitlines() else ["two heads not fetched: the report does not name 2 and 6"]
+    problems += [] if plain in whole.splitlines() and covers not in whole.splitlines() else ["every pair checked: the report has no plain sentence"]
+    return problems
+
+
+def case_a_run_exits_1_when_no_head_was_fetched_and_a_failed_fetch_among_fetched_heads_is_exit_0(m):
+    """main() with the list and the fetches stubbed, on the repository of the cases. With two heads of six not fetched, or one, the exit
+    is 0 and the report is in the summary. With every fetch failed the exit is 1 and the summary still has the report, a row not
+    fetched for each head. With no open pull request the exit is 0."""
+    problems = []
+
+    def run(opened, failed):
+        with tempfile.TemporaryDirectory() as folder:
+            repo, heads = make_repo(folder)
+            for number in heads:
+                if number in opened and number not in failed:
+                    git(repo, "update-ref", f"refs/merge-check/{number}", heads[number])
+            summary = pathlib.Path(folder) / "summary.md"
+            originals = (m.list_open_pull_requests, m.fetch_heads)
+            m.list_open_pull_requests = lambda repository: {n: heads[n] for n in opened}
+            m.fetch_heads = lambda repo, listed: sorted(failed)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = m.main(["--repository", "o/r", "--repo", str(repo), "--base", "main", "--summary", str(summary)])
+            finally:
+                m.list_open_pull_requests, m.fetch_heads = originals
+            return code, summary.read_text(encoding="utf-8").splitlines() if summary.exists() else []
+
+    code, lines = run({1, 2, 3, 4, 5, 6}, {2, 6})
+    problems += is_exactly("the exit code of two failed fetches", code, 0)
+    problems += [] if "| #2 | not fetched |  |" in lines and "| #1 | clean |  |" in lines else ["two failed fetches: the summary has no table of both"]
+    code, lines = run({1, 2, 3, 4, 5, 6}, {5})
+    problems += is_exactly("the exit code of one failed fetch among others fetched", code, 0)
+    # The fetch of 5 fails and the rest work: the row of 5, the pairs of the others and the line that names 5 are all in the summary,
+    # and the check of the others does not stop on the ref that 5 does not have.
+    for want in ("| #5 | not fetched |  |", "| #1 | #2 | a.txt |", "| #3 | #6 | b.txt |",
+                 "Not checked at all, because the head fetch failed or ran out of time: #5."):
+        if want not in lines:
+            problems.append(f"one failed fetch: the summary has no line {want!r}")
+    code, lines = run({1, 2, 3}, {1, 2, 3})
+    problems += is_exactly("the exit code of every fetch failed", code, 1)
+    problems += [] if all(f"| #{n} | not fetched |  |" in lines for n in (1, 2, 3)) else ["every fetch failed: the summary lacks the rows not fetched"]
+    code, lines = run({4}, {4})
+    problems += is_exactly("the exit code of the only head not fetched", code, 1)
+    # Every head that was fetched conflicts with main: the check ran, so the exit is 0 and the row says what it found.
+    code, lines = run({4}, set())
+    problems += is_exactly("the exit code of every fetched head conflicting with main", code, 0)
+    problems += [] if "| #4 | conflicts | c.txt |" in lines else ["every fetched head conflicts with main: the summary lacks the row of 4"]
+    code, lines = run(set(), set())
+    problems += is_exactly("the exit code of no open pull request", code, 0)
+    problems += [] if "No pull request is open." in lines else ["no open pull request: the summary lacks its line"]
+    # A list that does not answer is a script error: main() raises, which is exit 1 of the script, and it is not read as no pull request.
+    original = m.list_open_pull_requests
+
+    def unanswered(repository):
+        raise RuntimeError("gh api exited 1: no answer")
+
+    m.list_open_pull_requests = unanswered
+    try:
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            m.main(["--repository", "o/r", "--repo", folder, "--summary", ""])
+        problems.append("a list that did not answer was read as a run: main() returned")
+    except RuntimeError:
+        pass
+    finally:
+        m.list_open_pull_requests = original
     return problems
 
 
@@ -468,10 +616,13 @@ CASES = [
     case_a_run_checks_at_most_max_pairs_pairs_and_the_summary_says_so,
     case_a_git_command_over_its_time_limit_is_killed_with_what_it_started,
     case_the_workflow_runs_on_the_hour_only_with_read_permissions,
+    case_a_www_in_a_file_name_is_escaped_so_that_it_is_no_link,
+    case_the_no_conflict_sentence_covers_only_the_pairs_that_were_checked,
+    case_a_run_exits_1_when_no_head_was_fetched_and_a_failed_fetch_among_fetched_heads_is_exit_0,
 ]
 CASES_BY_NAME = {case.__name__: case for case in CASES}
 (CHECK, TABLE, PIPE, ERROR, FILES, UNICODE_NAME, LIST, NO_BASE, UNTOUCHED, FETCH, MARKUP, NOT_FETCHED, FETCH_TOTAL, CAP, KILL,
- WORKFLOW_CASE) = (case.__name__ for case in CASES)
+ WORKFLOW_CASE, WWW, SENTENCE, EXIT) = (case.__name__ for case in CASES)
 
 PAIR_LOOP = ("    for done, (a, b) in enumerate(itertools.combinations(sorted(merged), 2)):\n        if done == max_pairs:\n"
              "            cut = (max_pairs, len(merged) * (len(merged) - 1) // 2)\n            break\n"
@@ -482,7 +633,33 @@ PLANTS = [
     ("the pair check skips main", PAIR_LOOP,
      "    for a, b in itertools.combinations(sorted(heads), 2):\n        _, files = merge_tree(repo, heads[a], heads[b])\n", CHECK),
     ("a run has no cap on its pairs", "        if done == max_pairs:\n", "        if False:\n", CAP),
+    ("a run checks one pair past its cap", "        if done == max_pairs:\n", "        if done > max_pairs:\n", CAP),
     ("a cut is not said", "    if cut:\n", "    if False:\n", CAP),
+    ("a report of pairs not all checked says that no pair conflicts", "    elif not_fetched or cut or left_out or no_base:\n", "    elif False:\n", SENTENCE),
+    ("a report of a cut says that no pair conflicts", "    elif not_fetched or cut or left_out or no_base:\n", "    elif not_fetched or left_out or no_base:\n", CAP),
+    ("a report of heads not fetched says that no pair conflicts", "    elif not_fetched or cut or left_out or no_base:\n", "    elif cut or left_out or no_base:\n", SENTENCE),
+    ("a report of a head that conflicts with main says that no pair conflicts", "    elif not_fetched or cut or left_out or no_base:\n",
+     "    elif not_fetched or cut or no_base:\n", SENTENCE),
+    ("a report of a head with no merge base says that no pair conflicts", "    elif not_fetched or cut or left_out or no_base:\n",
+     "    elif not_fetched or cut or left_out:\n", SENTENCE),
+    ("a head with no merge base is not named", "    if no_base:\n", "    if False:\n", SENTENCE),
+    ("the line of a cut is dropped when a head is not fetched", "    if cut:\n", "    if cut and not not_fetched:\n", SENTENCE),
+    ("a run exits 1 when every fetched head conflicts with main", "    if opened and not heads:\n",
+     "    if opened and not any(files == [] for files in against_main.values()):\n", EXIT),
+    ("a list that did not answer is read as no pull request", "    opened = list_open_pull_requests(args.repository)\n",
+     "    try:\n        opened = list_open_pull_requests(args.repository)\n    except RuntimeError:\n        return 0\n", EXIT),
+    ("a run with no head fetched exits 0", "    if opened and not heads:\n", "    if False:\n", EXIT),
+    ("a run exits 1 for any head not fetched", "    if opened and not heads:\n", "    if not_fetched:\n", EXIT),
+    ("a run with no open pull request exits 1", "    if opened and not heads:\n", "    if not heads:\n", EXIT),
+    ("a run writes no report when no head was fetched", "    print(report)\n    if args.summary:\n", "    if not heads:\n        return 1\n    print(report)\n    if args.summary:\n", EXIT),
+    ("main leaves the heads not fetched out of the report", "render(args.base, against_main, pairs, left_out, cut, not_fetched)",
+     "render(args.base, against_main, pairs, left_out, cut)", EXIT),
+    ("main reads the ref of a head that was not fetched", "for n in opened if n not in not_fetched}", "for n in opened}", EXIT),
+    ("a www in a name is not escaped", '    return WWW.sub(lambda found: found.group()[:-1] + "\\\\.", escaped)\n', "    return escaped\n", WWW),
+    ("a www in capitals is not escaped", "re.compile(r\"www\\.\", re.IGNORECASE)", "re.compile(r\"www\\.\")", WWW),
+    ("a backslash in a name is not escaped", r'"\\": "\\\\", ', "", MARKUP),
+    ("a carriage return in a name is not a space", r'"\r": " ", ', "", MARKUP),
+    ("a line feed in a name is not a space", r', "\n": " "}', "}", MARKUP),
     ("a head that is not fetched has no row", "            if number in not_fetched:\n", "            if False:\n", NOT_FETCHED),
     ("a fetch that fails stops the run", "        except RuntimeError as error:\n", "        except KeyError as error:\n", NOT_FETCHED),
     ("a fetch has no time limit", "timeout=min(FETCH_SECONDS, left))", "timeout=None)", NOT_FETCHED),

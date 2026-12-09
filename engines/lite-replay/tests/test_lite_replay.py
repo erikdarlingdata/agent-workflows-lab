@@ -273,6 +273,78 @@ class Protocol(unittest.TestCase):
         status, data, _ = self.lite.raw("POST", body, {"Authorization": "Bearer " + TOKEN})
         self.assertEqual((status, json.loads(data)["error"]["code"]), (400, -32700))
 
+    @staticmethod
+    def nested(shape, depth):
+        return ("[" * depth + "]" * depth) if shape == "list" else ('{"a":' * depth + "1" + "}" * depth)
+
+    def post_text(self, text):
+        status, data, _ = self.lite.raw("POST", text, {"Authorization": "Bearer " + TOKEN})
+        return status, json.loads(data)
+
+    def post_deep(self, text):
+        """The answer to a body that nests near the recursion limit, or None when the parse refused the body (400, -32700), which is
+        also an answer. A dropped connection raises in `raw`, and a 200 is read only when it is small enough for this client."""
+        status, doc = self.post_text(text)
+        if status == 400:
+            self.assertEqual(doc["error"]["code"], -32700)
+            return None
+        self.assertEqual(status, 200)
+        return doc
+
+    def test_an_id_that_is_a_list_or_an_object_is_refused_with_32600_and_a_null_id(self):
+        # PR 53 review, L1, and the fix probed in issue 70. The answer echoes the id, so a list or an object is refused as an id.
+        # On Python 3.10 and 3.11 an id that nests just under the recursion limit parses, and the answer that echoes it
+        # cannot be written, so the connection dropped. That reproduces only on 3.10 and 3.11 (3.12 and 3.13 have no such depth),
+        # and this passes on all four. The depth where it breaks depends on the stack under the handler thread, so a run of
+        # depths is sent, with the empty list and object and a plain one.
+        depths = [1, 2, 10] + list(range(900, 1000))
+        for shape in ("list", "dict"):
+            for with_version in (True, False):
+                for depth in depths:
+                    request = '{"jsonrpc":"2.0","method":"ping","id":%s}' if with_version else '{"method":"ping","id":%s}'
+                    with self.subTest(shape=shape, with_version=with_version, depth=depth):
+                        doc = self.post_deep(request % self.nested(shape, depth))
+                        if doc is not None:
+                            self.assertEqual((doc["id"], doc["error"]["code"]), (None, -32600))
+                        else:
+                            self.assertGreaterEqual(depth, 900)  # the shallow ones are answered, not refused by the parse
+        for text in ('{"jsonrpc":"2.0","method":"ping","id":[]}', '{"jsonrpc":"2.0","method":"ping","id":{}}'):
+            with self.subTest(text=text):
+                self.assertEqual(self.post_text(text)[1]["error"]["code"], -32600)
+
+    def test_a_body_that_is_not_a_request_object_is_refused_with_32600_and_a_null_id(self):
+        # PR 72 review. `handle` reads `id` only from an object, and a list or a number has none to read. An empty list, a list
+        # that holds a request (a batch, which this server does not take) and a number are each answered 200 with -32600.
+        for text in ("[]", '[{"jsonrpc":"2.0","id":1,"method":"ping"}]', "1"):
+            with self.subTest(text=text):
+                status, doc = self.post_text(text)
+                self.assertEqual((status, doc["error"]["code"], doc["id"]), (200, -32600, None))
+
+    def test_an_id_of_text_a_number_or_null_is_still_echoed_and_a_notification_is_still_202(self):
+        for given, shown in (("1", 1), ("1.5", 1.5), ('"a"', "a"), ("null", None), ("true", True)):
+            with self.subTest(id=given):
+                status, doc = self.post_text('{"jsonrpc":"2.0","method":"ping","id":%s}' % given)
+                self.assertEqual((status, doc), (200, {"jsonrpc": "2.0", "id": shown, "result": {}}))
+        status, data, _ = self.lite.raw("POST", '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+                                        {"Authorization": "Bearer " + TOKEN})
+        self.assertEqual((status, data), (202, b""))
+
+    def test_a_deep_name_or_server_name_in_a_call_is_answered_and_the_connection_is_not_dropped(self):
+        # PR 53 review, L1, the paths other than the id. A tool name that nests deep is shown in the unknown-tool text, and a
+        # server_name that nests deep is not a text, so it is read as no server. Neither may drop the connection.
+        tool = self.lite.replay.tools[0]["name"]
+        for shape in ("list", "dict"):
+            for depth in range(900, 1000):
+                with self.subTest(shape=shape, depth=depth):
+                    deep = self.nested(shape, depth)
+                    doc = self.post_deep('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%s}}' % deep)
+                    if doc is not None:
+                        self.assertEqual(doc["error"]["code"], -32602)
+                    doc = self.post_deep(
+                        '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":{"server_name":%s}}}' % (tool, deep))
+                    if doc is not None:
+                        self.assertIn("result", doc)
+
     def test_the_server_listens_on_127_0_0_1_only(self):
         self.assertEqual(self.lite.server.server_address[0], "127.0.0.1")
 

@@ -265,6 +265,11 @@ class Replay:
         return json.dumps({**doc, "captured_at": self.window["captured_at_text"]})
 
     def handle(self, request):
+        if isinstance(request, dict) and isinstance(request.get("id"), (list, dict)):
+            # The answer echoes the id, and on Python 3.10 and 3.11 an id that nests just under the recursion limit parses and then
+            # cannot be written back, which dropped the connection. Only a list or an object is refused: any other id, true, false
+            # and the non-finite numbers the parser reads included, is echoed as it came.
+            return rpc_error(None, -32600, "the id must not be a list or an object")
         if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
             return rpc_error(request.get("id") if isinstance(request, dict) else None, -32600, "not a JSON-RPC 2.0 request")
         method, request_id = request["method"], request.get("id")

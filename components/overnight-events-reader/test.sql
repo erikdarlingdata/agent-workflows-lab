@@ -3087,16 +3087,21 @@ WITH
             SELECT
                 @sh_pattern = LEFT(@sh_file, LEN(@sh_file) - CHARINDEX(N'_', REVERSE(@sh_file))) + N'_*.xel';
 
-            /* The start of the session by the reader's rule: the later of the two readings of create_time, unless that one is after now */
-            SELECT
-                @dr_start = DATEADD(MINUTE, 0 - DATEPART(TZOFFSET, SYSDATETIMEOFFSET()), @dr_create);
-
-            IF @dr_create > @dr_start
-            AND @dr_create <= SYSUTCDATETIME()
-            BEGIN
-                SELECT
-                    @dr_start = @dr_create;
-            END;
+            /*
+            The start of the session by the reader's rule (#735, #730), read by the
+            same helper as for case 13 and system_health below: the later of
+            create_time and the smaller of create_time plus the tick gain and the time
+            in the name of the file the session writes to now. create_time alone is
+            not the rule: a gain or a file time more than a second after it is past
+            what #oer_test_fix_start accepts (#68).
+            */
+            EXECUTE #oer_test_expected_start
+                @session = @dr_name,
+                @create_utc = @dr_create OUTPUT,
+                @gain_ms = @dr_gain OUTPUT,
+                @c_utc = @dr_cand OUTPUT,
+                @file_utc = @dr_name_utc OUTPUT,
+                @start_utc = @dr_start OUTPUT;
 
             EXECUTE dbo.overnight_events_reader
                 @blocked_process_session = @dr_name,
@@ -3170,12 +3175,26 @@ WITH
                         CONVERT(nvarchar(20), @dr_buffers) +
                         N' buffer(s), and the part was not ' +
                         @dr_status +
-                        N' with both counts and the start in its reason and its source (status ' +
+                        N' with both counts and the start in its reason and its source (the values of the start first, as a long message may be cut: create_time ' +
+                        ISNULL(CONVERT(varchar(23), @dr_create, 121), N'NULL') +
+                        N', gain ' +
+                        ISNULL(CONVERT(varchar(20), @dr_gain), N'NULL') +
+                        N' ms, c ' +
+                        ISNULL(CONVERT(varchar(23), @dr_cand, 121), N'NULL') +
+                        N', file time ' +
+                        ISNULL(CONVERT(varchar(23), @dr_name_utc, 121), N'NULL') +
+                        N', start ' +
+                        ISNULL(CONVERT(varchar(23), @dr_start, 121), N'NULL') +
+                        N'; status ' +
                         ISNULL(JSON_VALUE(@r, '$.parts.blocked_process_reports.status'), N'NULL') +
                         N', reason ' +
                         ISNULL(JSON_VALUE(@r, '$.parts.blocked_process_reports.reason'), N'NULL') +
                         N', source ' +
                         ISNULL(JSON_VALUE(@r, '$.parts.blocked_process_reports.source'), N'NULL') +
+                        N'; the test expected reason ' +
+                        @dr_expected +
+                        N', source ' +
+                        @dr_source +
                         N')';
 
                 IF @dr_loop = 1

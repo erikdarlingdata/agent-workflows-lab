@@ -1,0 +1,69 @@
+{
+  "note": "Yesterday the source was named lab-a/deadlock, with the key ending in q1. Today the workflow names it Lab-A/deadlock, the same server in another letter case, reads it clean, and sends a key that ends in q2. The old item is resolved, and the two keys differ only in digits, so the warning still names them. Without the case folding in the comparison of the source names, the warning is lost.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "Lab-A/deadlock": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "lab-a/deadlock|deadlock|q2",
+        "source": "Lab-A/deadlock",
+        "title": "Deadlock on dbo.Posts"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "lab-a/deadlock": "ok"
+          }
+        }
+      ],
+      "items": {
+        "lab-a/deadlock|deadlock|q1": {
+          "source": "lab-a/deadlock",
+          "title": "Deadlock on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [
+      "lab-a/deadlock|deadlock|q2"
+    ],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [
+      "lab-a/deadlock|deadlock|q1"
+    ],
+    "retired": [],
+    "reasons": [
+      "new item lab-a/deadlock|deadlock|q2 and earlier item lab-a/deadlock|deadlock|q1 differ only in numbers; if the number is a count, a duration or a time, take it out of the fingerprint"
+    ],
+    "report": [
+      "New: Deadlock on dbo.Posts (Lab-A/deadlock).",
+      "Resolved: Deadlock on dbo.Posts (lab-a/deadlock)."
+    ]
+  }
+}
