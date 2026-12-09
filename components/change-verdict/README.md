@@ -57,7 +57,7 @@ The rules run in this order. The first that matches gives the verdict.
 | 6 | `watch` | A metric is `watch` or `two_shapes`. | `watch` | Yes |
 | 7 | `no_effect` | Nothing above matched. The reasons list the metrics that improved. | `no effect` | Yes |
 
-Rules 1 to 3 give no agent because the data cannot be trusted, so there is nothing to explain. This is a choice the issue does not state for rules 1 and 3 beyond "no agent" for a failed gate (see the PR body, "Choices"). CPU is never judged (`change-samples` has no `percent` unit), so it is not a not-judged metric here. `change-note` names it on every note.
+Rules 1 to 3 give no agent because the data cannot be trusted, so there is nothing to explain. The design says "no agent" only for a failed gate, so the same for a set that was not placed and for a restart is a choice made here, and easy to change in `NO_AGENT`. CPU is never judged (`change-samples` has no `percent` unit), so it is not a not-judged metric here. `change-note` names it on every note.
 
 ## Output
 
