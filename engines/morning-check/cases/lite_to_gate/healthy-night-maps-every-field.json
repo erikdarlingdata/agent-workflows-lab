@@ -1,0 +1,142 @@
+{
+ "description": "collector becomes source. collection_time becomes ran_at with a Z added and the fraction cut to 6 digits. SUCCESS is succeeded. The collection_cycle row is dropped. The gap limit is twice the 5 minute frequency plus 300 seconds. A run that collected 0 rows is still a run.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": [
+   "deadlocks",
+   "query_store"
+  ],
+  "collection_logs": {
+   "deadlocks": {
+    "server": "test-server-1",
+    "hours_back": 6,
+    "effective_start": null,
+    "window_truncated": false,
+    "truncated": false,
+    "run_count": 3,
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:55:00.1234567",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "SUCCESS",
+      "error_message": null
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:50:00.5",
+      "duration_ms": 120,
+      "rows_collected": 0,
+      "status": "SUCCESS",
+      "error_message": null
+     },
+     {
+      "collector": "collection_cycle",
+      "collection_time": "2026-01-15T05:45:00.0000000",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "SKIPPED",
+      "error_message": null
+     }
+    ]
+   },
+   "query_store": {
+    "server": "test-server-1",
+    "hours_back": 6,
+    "effective_start": null,
+    "window_truncated": false,
+    "truncated": false,
+    "run_count": 1,
+    "runs": [
+     {
+      "collector": "query_store",
+      "collection_time": "2026-01-15T05:50:00Z",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "SUCCESS",
+      "error_message": null
+     }
+    ]
+   }
+  },
+  "schedules": {
+   "deadlocks": {
+    "status": "empty",
+    "collector": "x",
+    "server": "test-server-1",
+    "overrides": [],
+    "server_schedules": [
+     {
+      "server": "test-server-1",
+      "schedule": "default"
+     }
+    ],
+    "code_default": {
+     "enabled": true,
+     "frequency_minutes": 5,
+     "retention_days": 30
+    }
+   },
+   "query_store": {
+    "status": "empty",
+    "collector": "x",
+    "server": "test-server-1",
+    "overrides": [],
+    "server_schedules": [
+     {
+      "server": "test-server-1",
+      "schedule": "default"
+     }
+    ],
+    "code_default": {
+     "enabled": true,
+     "frequency_minutes": 5,
+     "retention_days": 30
+    }
+   }
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "server": "test-server-1",
+  "gate_input": {
+   "window_start": "2026-01-15T00:00:00Z",
+   "window_end": "2026-01-15T06:00:00Z",
+   "as_of": "2026-01-15T06:00:30Z",
+   "expected": [
+    {
+     "source": "deadlocks",
+     "max_gap_seconds": 900
+    },
+    {
+     "source": "query_store",
+     "max_gap_seconds": 900
+    }
+   ],
+   "runs": [
+    {
+     "source": "deadlocks",
+     "ran_at": "2026-01-15T05:55:00Z",
+     "succeeded": true
+    },
+    {
+     "source": "deadlocks",
+     "ran_at": "2026-01-15T05:50:00Z",
+     "succeeded": true
+    },
+    {
+     "source": "query_store",
+     "ran_at": "2026-01-15T05:50:00Z",
+     "succeeded": true
+    }
+   ],
+   "read_errors": []
+  }
+ },
+ "exact_gate_input_keys": true
+}

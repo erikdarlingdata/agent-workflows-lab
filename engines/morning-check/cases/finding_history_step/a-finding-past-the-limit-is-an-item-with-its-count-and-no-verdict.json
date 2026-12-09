@@ -1,0 +1,97 @@
+{
+ "description": "A finding that went to not_investigated is a finding of the night: it is an item, with its own count, the cut flag, and the verdict not investigated, and its read counts as ok.",
+ "plants": [
+  "the_count_is_left_out_of_the_detail"
+ ],
+ "initial": {},
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-15T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-14T18:00:00Z",
+      "end": "2026-01-15T06:00:00Z"
+     },
+     "findings": [],
+     "not_investigated": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "count": 7,
+       "slice_truncated": true,
+       "coverage_complete": true,
+       "coverage_reasons": [],
+       "reason": "over the limit of 5 findings"
+      }
+     ],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": []
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": true,
+    "stored": true,
+    "run_key": "morning-check:2026-01-15T06Z",
+    "reasons": [],
+    "report": [
+     "New: blocking on test-server-1 (test-server-1/blocking)."
+    ]
+   },
+   "listing": [
+    "morning-check.json"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15T06Z",
+    "checked_at": "2026-01-15T06:00:00Z",
+    "sources": {
+     "test-server-1/deadlock": {
+      "status": "empty"
+     },
+     "test-server-1/blocking": {
+      "status": "ok"
+     },
+     "test-server-1/cpu_regression": {
+      "status": "empty"
+     }
+    },
+    "findings": [
+     {
+      "fingerprint": "test-server-1/blocking|blocking|test-server-1",
+      "source": "test-server-1/blocking",
+      "title": "blocking on test-server-1",
+      "detail": {
+       "id": "blocking-test-server-1",
+       "count": 7,
+       "slice_truncated": true,
+       "verdict": "not investigated"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

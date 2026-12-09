@@ -1,0 +1,76 @@
+{
+ "description": "A build output with no coverage_complete on a finding is not trusted: the report says that the build did not say whether the window was fully seen.",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "ok",
+   "continue": true,
+   "findings": [
+    {
+     "id": "blocking-test-server-1",
+     "kind": "blocking",
+     "server": "test-server-1",
+     "category": "blocking",
+     "slice_truncated": false
+    }
+   ],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "investigations": [
+   {
+    "finding_id": "blocking-test-server-1",
+    "investigation": {
+     "status": "ok",
+     "continue": true,
+     "result": {
+      "finding_id": "blocking-test-server-1",
+      "status": "ok",
+      "summary": "There were 2 blocked process reports.",
+      "evidence": []
+     },
+     "cost_usd": 0.05,
+     "tool_data_truncated": false,
+     "tool_data": []
+    },
+    "check_input": {
+     "status": "ok",
+     "continue": true
+    },
+    "number_check": {
+     "status": "ok",
+     "continue": true,
+     "checked": 2,
+     "unsupported": []
+    }
+   }
+  ]
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_contains": [
+  "blocking-test-server-1",
+  "The window was not fully seen, so these rows may be only part of what happened: `the build did not say whether the window was fully seen`"
+ ],
+ "md_not_contains": []
+}

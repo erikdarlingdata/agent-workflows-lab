@@ -1,0 +1,37 @@
+{
+  "description": "The reader could read only part of the run log of blocking, and the part it read holds two failed runs and no successful run. The status comes from the read error, and the message names the failed runs too, so the reader of the output does not miss a collector that ran and failed.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {"source": "blocking", "max_gap_seconds": 1200},
+      {"source": "deadlocks", "max_gap_seconds": 1200}
+    ],
+    "runs": [
+      {"source": "blocking", "ran_at": "2026-01-15T00:05:00Z", "succeeded": false},
+      {"source": "blocking", "ran_at": "2026-01-15T00:20:00Z", "succeeded": false},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:05:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:20:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:35:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:50:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:05:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:20:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:35:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:50:00Z", "succeeded": true}
+    ],
+    "read_errors": [
+      {"source": "blocking", "message": "the read stopped at its row limit"}
+    ]
+  },
+  "expect": {
+    "status": "unavailable",
+    "continue": false,
+    "sources": {"blocking": "unavailable", "deadlocks": "ok"},
+    "details": {"blocking": {"runs_in_window": 2, "failed_runs": 2}},
+    "messages": [
+      "blocking: the run log could not be read: the read stopped at its row limit",
+      "blocking: no successful run was read for the window (7200 s), because the run log could not be read, and 2 failed run(s) were read"
+    ]
+  }
+}

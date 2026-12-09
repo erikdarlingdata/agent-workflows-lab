@@ -1,0 +1,290 @@
+{
+ "description": "Two servers whose names differ only in punctuation share an id with a -2 suffix. On night 2 the second server's finding has the id without the suffix. It is still the same item of the same server: chronic, not new, and the other server's is resolved.",
+ "plants": [
+  "the_finding_id_is_in_the_fingerprint"
+ ],
+ "initial": {},
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-15T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server"
+     },
+     {
+      "server": "test.server"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-14T18:00:00Z",
+      "end": "2026-01-15T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server",
+       "kind": "blocking",
+       "server": "test-server",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      },
+      {
+       "id": "blocking-test-server-2",
+       "kind": "blocking",
+       "server": "test.server",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server",
+       "category": "cpu_regression"
+      },
+      {
+       "server": "test.server",
+       "category": "deadlock"
+      },
+      {
+       "server": "test.server",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": []
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": true,
+    "stored": true,
+    "run_key": "morning-check:2026-01-15T06Z",
+    "reasons": [],
+    "report": [
+     "New: blocking on test-server (test-server/blocking).",
+     "New: blocking on test.server (test.server/blocking)."
+    ]
+   },
+   "listing": [
+    "morning-check.json"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15T06Z",
+    "checked_at": "2026-01-15T06:00:00Z",
+    "sources": {
+     "test-server/deadlock": {
+      "status": "empty"
+     },
+     "test-server/blocking": {
+      "status": "ok"
+     },
+     "test-server/cpu_regression": {
+      "status": "empty"
+     },
+     "test.server/deadlock": {
+      "status": "empty"
+     },
+     "test.server/blocking": {
+      "status": "ok"
+     },
+     "test.server/cpu_regression": {
+      "status": "empty"
+     }
+    },
+    "findings": [
+     {
+      "fingerprint": "test-server/blocking|blocking|test-server",
+      "source": "test-server/blocking",
+      "title": "blocking on test-server",
+      "detail": {
+       "id": "blocking-test-server",
+       "count": 3,
+       "slice_truncated": false,
+       "verdict": "investigation failed"
+      }
+     },
+     {
+      "fingerprint": "test.server/blocking|blocking|test.server",
+      "source": "test.server/blocking",
+      "title": "blocking on test.server",
+      "detail": {
+       "id": "blocking-test-server-2",
+       "count": 3,
+       "slice_truncated": false,
+       "verdict": "investigation failed"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "input": {
+    "window_end": "2026-01-16T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server"
+     },
+     {
+      "server": "test.server"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-15T18:00:00Z",
+      "end": "2026-01-16T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server",
+       "kind": "blocking",
+       "server": "test.server",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server",
+       "category": "blocking"
+      },
+      {
+       "server": "test-server",
+       "category": "cpu_regression"
+      },
+      {
+       "server": "test.server",
+       "category": "deadlock"
+      },
+      {
+       "server": "test.server",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": []
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": true,
+    "stored": true,
+    "run_key": "morning-check:2026-01-16T06Z",
+    "reasons": [],
+    "report": [
+     "Chronic: blocking on test.server (test.server/blocking). Open 1 day, seen in 2 runs.",
+     "Resolved: blocking on test-server (test-server/blocking)."
+    ]
+   },
+   "listing": [
+    "morning-check.json",
+    "morning-check.json.bak"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-16T06Z",
+    "checked_at": "2026-01-16T06:00:00Z",
+    "sources": {
+     "test-server/deadlock": {
+      "status": "empty"
+     },
+     "test-server/blocking": {
+      "status": "empty"
+     },
+     "test-server/cpu_regression": {
+      "status": "empty"
+     },
+     "test.server/deadlock": {
+      "status": "empty"
+     },
+     "test.server/blocking": {
+      "status": "ok"
+     },
+     "test.server/cpu_regression": {
+      "status": "empty"
+     }
+    },
+    "findings": [
+     {
+      "fingerprint": "test.server/blocking|blocking|test.server",
+      "source": "test.server/blocking",
+      "title": "blocking on test.server",
+      "detail": {
+       "id": "blocking-test-server",
+       "count": 3,
+       "slice_truncated": false,
+       "verdict": "investigation failed"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

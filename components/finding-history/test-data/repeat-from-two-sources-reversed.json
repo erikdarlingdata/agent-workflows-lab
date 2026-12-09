@@ -1,0 +1,100 @@
+{
+  "note": "The input of repeat-from-two-sources with the two findings in the other order. The order of the findings never changes the result.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      },
+      "deadlocks": {
+        "status": "empty"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "deadlocks",
+        "title": "Sessions blocked on dbo.Posts"
+      },
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "deadlocks": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        },
+        "deadlocks|deadlock|dbo.votes": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Votes",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": false,
+    "new": [],
+    "back": [],
+    "not_checked": [
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "chronic": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "resolved": [],
+    "retired": [],
+    "reasons": [
+      "deadlocks: today's read said empty but sent findings, so it does not count as a clean read",
+      "finding blocking|blocked_by|dbo.posts came from deadlocks, whose read today was empty; it is recorded as seen",
+      "finding blocking|blocked_by|dbo.posts came 2 times today, from blocking and deadlocks; it counts once, as an item of blocking"
+    ],
+    "report": [
+      "Not checked: Deadlocks on dbo.Votes (deadlocks). Today's read of deadlocks said empty but sent findings, so it stays open. Last seen 2026-01-12.",
+      "Chronic: Sessions blocked on dbo.Posts (blocking). Open 1 day, seen in 2 runs."
+    ],
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "source": "blocking"
+      },
+      "deadlocks|deadlock|dbo.votes": {
+        "source_status": "empty"
+      }
+    }
+  }
+}

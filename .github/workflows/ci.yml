@@ -1,0 +1,371 @@
+# Tests for the lab. tools/ci_select.py picks the test files from the changed paths and packs them into shards. Any change other than
+# a .md file in the top folder runs every test file (#554). A pull request runs that scope on Linux only, ready or draft, and its
+# sql job also runs the four T-SQL test files (#587). The Actions budget is small, so four Pythons run only where they prove a merge
+# or a release. Linux runs each shard on Python 3.10, 3.11, 3.12 and 3.13 as parallel jobs for a push (to main, so a break on 3.11 or
+# 3.12 shows right after the merge), the weekly schedule and a manual run with scope full, on 3.10 and 3.13 for the ready_for_review
+# event, and on 3.10 only for every other event: a draft push, a push to a ready pull request and a manual run with scope changed
+# (#554, #739).
+# The Windows job runs on the merge run: a push to main on 3.13, the weekly schedule and a manual run with windows yes
+# (gh workflow run ci.yml --ref <branch> -f scope=changed -f windows=yes) on 3.10 and 3.13.
+# The schedule runs every file once a week. Only a draft pull request with no server file selected (or a manual run with windows no
+# and none) has files few enough to run in the plan job itself: every code change selects the two server files, so the sql job
+# starts, and no other run is inline. The last job, ci-ok, fails when a job the plan asked for did
+# not succeed or when a change that is not documentation selected no file: it is the one check to read, and the one that can be
+# made required. A train is green when its run on the train branch is green.
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main, "train/**"]
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "changed: every file, unless only .md files in the top folder differ from main at the merge base. full: every file."
+        type: choice
+        options: [changed, full]
+        default: changed
+      windows:
+        description: "yes: the whole Windows set among the selected files. auto and no: none (Windows runs on the merge run, and here only with yes)."
+        type: choice
+        # Quoted: unquoted yes and no read as booleans, and a run started with windows=yes is refused.
+        options: ["auto", "yes", "no"]
+        default: auto
+  # Sunday 06:00 UTC: every file, with Windows.
+  schedule:
+    - cron: "0 6 * * 0"
+
+# A new push to a pull request cancels the run it replaces. Every other run has a group of its own and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # ubuntu-24.04 and not ubuntu-latest: the image behind ubuntu-latest moved to OpenSSL 3.5, where a plain-text answer at an
+  # https address no longer sets the reason WRONG_VERSION_NUMBER, which the TLS case of engines/windmill's test needs.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      linux: ${{ steps.plan.outputs.linux }}
+      linux_run: ${{ steps.plan.outputs.linux_run }}
+      linux_jobs: ${{ steps.plan.outputs.linux_jobs }}
+      windows: ${{ steps.plan.outputs.windows }}
+      windows_run: ${{ steps.plan.outputs.windows_run }}
+      windows_jobs: ${{ steps.plan.outputs.windows_jobs }}
+      sql: ${{ steps.plan.outputs.sql }}
+      sql_run: ${{ steps.plan.outputs.sql_run }}
+      inline_run: ${{ steps.plan.outputs.inline_run }}
+      inline_ran: ${{ steps.inline_done.outputs.ran }}
+      selected: ${{ steps.plan.outputs.selected }}
+      docs_only: ${{ steps.plan.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The plan and ci-ok both run the selector of the change itself, so a change that made it call itself documentation would
+      # select no file and pass. Its own cases run first, on every event, and a failure here fails the plan job and so ci-ok (#558).
+      # Exit 0 is not enough: a line at load that quits with 0 prints nothing and one that skips every case prints OK (skipped=N),
+      # so the summary must hold a Ran N tests line with N above 0 and end in a plain OK line. unittest writes its summary to
+      # stderr and the cases print to stdout, so the two go to files of their own and the rule reads the stderr file alone: the
+      # order of two streams in one file never decides it, with or without python3 -u (#572). Each read ends in || true, so a file
+      # with no such line reaches the if below and the ::error:: line prints (bash -e -o pipefail stops the step at the grep first).
+      - name: Cases of the selector
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/selector-cases.out"
+          err="$RUNNER_TEMP/selector-cases.err"
+          python3 tools/test_ci_select.py > "$out" 2> "$err" || { cat "$out" "$err"; exit 1; }
+          cat "$out" "$err"
+          ran=$(grep -E '^Ran [0-9]+ tests? in ' "$err" | tail -n 1 | cut -d' ' -f2 || true)
+          last=$(grep -v '^[[:space:]]*$' "$err" | tail -n 1 || true)
+          if [ "${ran:-0}" -le 0 ] || [ "$last" != "OK" ]; then
+            echo "::error::the cases of the selector must report Ran N tests with N above 0 and end in OK (Ran: '${ran}', last line: '${last}')"
+            exit 1
+          fi
+      - id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          SCOPE: ${{ inputs.scope }}
+          WINDOWS: ${{ inputs.windows }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          ACTION: ${{ github.event.action }}
+          REF_NAME: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+        run: >-
+          python3 tools/ci_select.py plan --event "$EVENT" --scope "$SCOPE" --windows "$WINDOWS" --draft "$DRAFT"
+          --action "$ACTION" --ref-name "$REF_NAME" --before "$BEFORE" --base-ref "$BASE_REF"
+      # A small run: the Linux files fit one shard on one Python and no Windows or SQL job is needed, so they run here. In practice
+      # only a draft pull request with no server file selected gets here (a ready pull request names Windows files).
+      - if: steps.plan.outputs.inline_run == 'true'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.10"
+          cache: ${{ steps.plan.outputs.inline_pip == 'true' && 'pip' || '' }}
+          cache-dependency-path: engines/langgraph/requirements-py310.txt
+      - if: steps.plan.outputs.inline_pip == 'true'
+        run: pip install --disable-pip-version-check -r engines/langgraph/requirements-py310.txt
+      - if: steps.plan.outputs.inline_run == 'true'
+        env:
+          INLINE_FILES: ${{ steps.plan.outputs.inline_files }}
+          EXPECTED_PYTHON: "3.10"
+        run: python tools/ci_select.py run $INLINE_FILES
+      # Reached only when the inline run passed, so ci-ok can tell a run that was asked for and never happened.
+      - id: inline_done
+        if: steps.plan.outputs.inline_run == 'true'
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: plan
+    if: needs.plan.outputs.linux_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.linux) }}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # The Python of the matrix entry (3.10 to 3.13, the plan decides which, #554), and the requirements file that goes with it.
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: ${{ matrix.pip && 'pip' || '' }}
+          cache-dependency-path: ${{ matrix.requirements }}
+      - if: matrix.pip
+        env:
+          REQUIREMENTS: ${{ matrix.requirements }}
+        run: pip install --disable-pip-version-check -r "$REQUIREMENTS"
+      # The run fails when the Python it runs is not the one in the job's name (#554).
+      - env:
+          FILES: ${{ matrix.files }}
+          EXPECTED_PYTHON: ${{ matrix.python }}
+        run: python tools/ci_select.py run $FILES
+
+  # The merge run only (#554): a push to main, the weekly run, and a manual run with windows yes. A pull request and a push to
+  # train/** never start it, because a Windows minute costs more than a Linux one (a train's Windows proof is a run on the lab test
+  # machine). The same test is in the WINDOWS_RUN
+  # line of ci-ok, so a skipped job is not read as one the plan asked for.
+  windows:
+    needs: plan
+    if: >-
+      needs.plan.outputs.windows_run == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.windows == 'yes'))
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.windows) }}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # The oldest and the newest Python the READMEs support (3.13 on a push to main, 3.10 and 3.13 otherwise, from the matrix).
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: ${{ matrix.pip && 'pip' || '' }}
+          cache-dependency-path: ${{ matrix.requirements }}
+      - if: matrix.pip
+        shell: bash
+        env:
+          REQUIREMENTS: ${{ matrix.requirements }}
+        run: pip install --disable-pip-version-check -r "$REQUIREMENTS"
+      - shell: bash
+        env:
+          FILES: ${{ matrix.files }}
+          EXPECTED_PYTHON: ${{ matrix.python }}
+        run: python tools/ci_select.py run $FILES
+
+  # The two files that run their server cases on a real SQL Server, with SQL Agent on, in a container with a password made for
+  # this run. The container is started here and not as a service so that the password can be made in a step, masked, and
+  # kept out of every command line.
+  sql:
+    needs: plan
+    if: needs.plan.outputs.sql_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.10"
+      - name: Start SQL Server
+        shell: bash
+        run: |
+          password="Aa1-$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+          echo "SQLCMDPASSWORD=$password" >> "$GITHUB_ENV"
+          # A fixed tag, not 2022-latest, so a new cumulative update does not change the server under the tests.
+          # The tag and its manifest digest are both pinned, so a new build or a re-push of the tag never changes
+          # the server under the tests. It is the newest security update (GDR) of CU27 that MCR lists
+          # (checked 2026-12-08). Move both by hand when a newer image is wanted.
+          MSSQL_SA_PASSWORD="$password" docker run -d --name mssql -p 127.0.0.1:1433:1433 \
+            -e ACCEPT_EULA=Y -e MSSQL_AGENT_ENABLED=true -e MSSQL_SA_PASSWORD \
+            mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd
+      - name: Install sqlcmd
+        shell: bash
+        run: |
+          curl -sSL https://packages.microsoft.com/keys/microsoft.asc | sudo tee /etc/apt/trusted.gpg.d/microsoft.asc > /dev/null
+          curl -sSL https://packages.microsoft.com/config/ubuntu/24.04/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
+          sudo apt-get update -qq
+          sudo ACCEPT_EULA=Y apt-get install -y -qq mssql-tools18
+          echo "/opt/mssql-tools18/bin" >> "$GITHUB_PATH"
+      - name: Wait for the server and install the three components
+        shell: bash
+        run: |
+          for i in $(seq 1 60); do
+            if sqlcmd -S 127.0.0.1 -U sa -C -b -Q "SELECT 1" > /dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          sqlcmd -S 127.0.0.1 -U sa -C -b -Q "CREATE DATABASE AgentWorkflowsLab"
+          sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -i components/run-ledger/install.sql
+          sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -i components/overnight-events-reader/install.sql
+          sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -i components/quoted-identifier-check/install.sql
+      - name: Run the server cases
+        shell: bash
+        env:
+          OVERNIGHT_EVENTS_RUNNER: sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -h -1 -W -Q {query}
+          RUN_LEDGER_RUNNER: sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -h -1 -W -s | -Q {query}
+          SQL_TESTS: ${{ needs.plan.outputs.sql }}
+          EXPECTED_PYTHON: "3.10"
+        run: python tools/ci_select.py run $SQL_TESTS
+      # The four T-SQL test files (#587). Each runs with sqlcmd -b from the root of the repository (run-ledger's test.sql reads
+      # install.sql with :r, a path from the folder sqlcmd runs in) and fails on a non-zero exit or when its last line is not
+      # the line it prints on success. A SKIP line (a case the instance cannot run) is shown and does not fail the file, as the
+      # file's own last line says. test-restart.sql runs last: it stops and starts system_health, which no other file may see
+      # half done. All four files run here, in the container, and none is left to a lab machine. Runs also when the Python
+      # server cases failed, so one red job shows every file that is red.
+      # The `|| true` is for a file whose output has no non-blank line: grep -v exits 1, and under the step's -e and pipefail that
+      # would end the step with no ::error and skip the later files.
+      - name: Run the T-SQL test files
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          failed=0
+          run_sql_file() {
+            local file="$1" expected="$2"
+            local out="$RUNNER_TEMP/$(echo "$file" | tr '/' '-').txt"
+            local rc=0
+            echo "::group::$file"
+            sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -i "$file" > "$out" 2>&1 || rc=$?
+            cat "$out"
+            echo "::endgroup::"
+            local last
+            last=$(grep -v '^[[:space:]]*$' "$out" | tail -n 1 | tr -d '\r' || true)
+            if [ "$rc" -ne 0 ] || ! [[ "$last" =~ $expected ]]; then
+              echo "::error file=$file::$file failed: sqlcmd exit $rc, last line '$last'"
+              failed=1
+            else
+              echo "$file passed: $last"
+              grep '^SKIP' "$out" | tr -d '\r' | sed "s|^|$file: |" || true
+            fi
+          }
+          run_sql_file components/quoted-identifier-check/test.sql '^ALL CASES PASSED$'
+          run_sql_file components/run-ledger/test.sql '^ALL CASES PASSED$'
+          run_sql_file components/overnight-events-reader/test.sql '^ALL CASES PASSED(, [0-9]+ SKIPPED)?$'
+          run_sql_file components/overnight-events-reader/test-restart.sql '^RESTART TEST PASSED$'
+          exit "$failed"
+      - if: always()
+        shell: bash
+        run: docker rm -f mssql
+
+  # The one check to read. It runs after every other job, also when one failed or was skipped, and fails when a job the plan asked
+  # for did not succeed (a skipped job counts only when the plan asked for it) or when a change that is not documentation
+  # selected no file. Its log names the job or the reason.
+  ci-ok:
+    needs: [plan, linux, windows, sql]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # actions read: the list of this run's jobs, so each Python of each shard is looked up by name (#554).
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # The jobs of this run, as the API gives them (one JSON object for each page of 100 jobs, written one after the other). A matrix
+      # job has one result for all its Pythons, so the names the plan asked for are looked up here. filter=all lists the jobs of every
+      # attempt, so a rerun of the failed jobs alone (an attempt that holds ci-ok only) still lists the jobs that passed in the first
+      # attempt, and ci_select.py takes each name's entry from its highest run_attempt (#667).
+      # It reads again, every 10 seconds and up to 6 reads in all, while a job other than ci-ok has no conclusion in its latest attempt:
+      # every other job is a need of ci-ok, so a missing conclusion there is the API lagging the results of the jobs ci-ok needs (#667).
+      # The file keeps the format of one read, so ci_select.py stays strict: a job with no result after the last read still fails ci-ok.
+      - name: List the jobs of the run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          jobs_file="$RUNNER_TEMP/jobs.json"
+          # The count of jobs other than ci-ok with a null conclusion in the latest attempt that lists them. A file this cannot read
+          # counts 0, and ci_select.py then judges it.
+          count_pending() {
+            python3 - "$jobs_file" <<'PY'
+          import json, sys
+          try:
+              text = open(sys.argv[1], encoding="utf-8").read()
+              decoder = json.JSONDecoder()
+              index = 0
+              latest = {}
+              while True:
+                  while index < len(text) and text[index].isspace():
+                      index += 1
+                  if index >= len(text):
+                      break
+                  page, index = decoder.raw_decode(text, index)
+                  for job in page["jobs"]:
+                      attempt = job.get("run_attempt", 1)
+                      if job["name"] not in latest or attempt > latest[job["name"]][0]:
+                          latest[job["name"]] = (attempt, job["conclusion"])
+              print(sum(1 for name, (attempt, conclusion) in latest.items() if name != "ci-ok" and conclusion is None))
+          except (OSError, ValueError, KeyError, TypeError):
+              print(0)
+          PY
+          }
+          reads=1
+          gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100&filter=all" > "$jobs_file"
+          pending=$(count_pending)
+          while [ "$pending" -gt 0 ] && [ "$reads" -lt 6 ]; do
+            sleep 10
+            reads=$((reads + 1))
+            gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100&filter=all" > "$jobs_file"
+            pending=$(count_pending)
+            echo "jobs list read $reads: $pending jobs with no result yet"
+          done
+      - shell: bash
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+          SQL_RESULT: ${{ needs.sql.result }}
+          LINUX_RUN: ${{ needs.plan.outputs.linux_run }}
+          WINDOWS_RUN: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.windows == 'yes')) && needs.plan.outputs.windows_run || 'false' }}
+          SQL_RUN: ${{ needs.plan.outputs.sql_run }}
+          LINUX_JOBS: ${{ needs.plan.outputs.linux_jobs }}
+          WINDOWS_JOBS: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.windows == 'yes')) && needs.plan.outputs.windows_jobs || '[]' }}
+          JOBS_FILE: ${{ runner.temp }}/jobs.json
+          INLINE_RUN: ${{ needs.plan.outputs.inline_run }}
+          INLINE_RAN: ${{ needs.plan.outputs.inline_ran }}
+          SELECTED: ${{ needs.plan.outputs.selected }}
+          DOCS_ONLY: ${{ needs.plan.outputs.docs_only }}
+        run: >-
+          python3 tools/ci_select.py check --plan "$PLAN_RESULT" --linux "$LINUX_RESULT" --windows "$WINDOWS_RESULT" --sql "$SQL_RESULT"
+          --linux-run "$LINUX_RUN" --windows-run "$WINDOWS_RUN" --sql-run "$SQL_RUN" --inline-run "$INLINE_RUN" --inline-ran "$INLINE_RAN"
+          --selected "$SELECTED" --docs-only "$DOCS_ONLY" --linux-jobs "$LINUX_JOBS" --windows-jobs "$WINDOWS_JOBS" --jobs-file "$JOBS_FILE"

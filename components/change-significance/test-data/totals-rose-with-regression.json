@@ -1,0 +1,71 @@
+{
+  "note": "Per execution worse, confirmed, and the total rose too: a regression.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "confirm": [
+      70,
+      72,
+      69,
+      71,
+      73,
+      70,
+      68,
+      72,
+      71,
+      70,
+      69,
+      74
+    ],
+    "totals": {
+      "baseline": 480000,
+      "current": 846000,
+      "baseline_hours": 24,
+      "current_hours": 24
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "regression",
+    "continue": false,
+    "stats": {
+      "total_change_relative": 0.7625
+    },
+    "reasons": [
+      "The median of current is 70.5 ms (12 samples) against 40 ms in baseline (12 samples): +30.5 ms, +76.2%.",
+      "The median of confirm, the later window, is 70.5 ms (12 samples) against 40 ms in baseline (12 samples): +30.5 ms, +76.2%.",
+      "The later window shows it too, so it is a regression.",
+      "The total per hour rose by 76.2% too, so it costs more in total as well."
+    ]
+  }
+}

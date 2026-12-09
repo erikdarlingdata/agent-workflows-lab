@@ -1,0 +1,69 @@
+{
+  "description": "The same records as unmatched-run-running.json, read at 12:45Z, before run-15's deadline of 13:00Z. An unmatched time is judged by the first start of its runs, not by its deadline, so this check, whose period holds run-15's start at 12:30:04Z, raises unmatched_run now. The run exists, so the engine and the list disagree already, and a check that waited for the deadline would miss a run that starts after it, as unmatched-run-starts-after-its-deadline.json shows.",
+  "input": {
+    "check_from": "2026-01-14T06:00:00Z",
+    "as_of": "2026-01-14T12:45:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "Z",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "scheduled_for": "2026-01-14T07:00:00.000+00:00",
+        "started_at": "2026-01-14T07:00:05.000+00:00",
+        "finished_at": "2026-01-14T07:10:00.000+00:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-15",
+        "scheduled_for": "2026-01-14T12:30:00.000+00:00",
+        "started_at": "2026-01-14T12:30:04.000+00:00",
+        "finished_at": null,
+        "status": "running",
+        "attempts": 1,
+        "open_step": "send-report"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "unmatched_run",
+        "morning-check",
+        "2026-01-14T12:30:00Z"
+      ]
+    ],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-14T07:00:00Z",
+        "ok"
+      ]
+    ],
+    "unmatched_runs": [
+      [
+        "morning-check",
+        "run-15"
+      ]
+    ],
+    "messages": [
+      "morning-check: run-15 is scheduled for 2026-01-14T12:30:00Z, which is not one of its scheduled times (daily_at 07:00 at utc_offset Z), so it counts for none. The engine and the schedule list disagree. Check daily_at, utc_offset and weekdays against the engine"
+    ]
+  }
+}

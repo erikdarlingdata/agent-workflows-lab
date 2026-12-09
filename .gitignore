@@ -1,0 +1,17 @@
+# The workflow engine's own data: its database, its credential store and its logs
+.n8n/
+n8n-data/
+
+# Local settings and secrets
+.env
+*.env
+*.local.json
+
+# Node
+node_modules/
+
+# Python bytecode
+__pycache__/
+
+# Reports written by engines/morning-check/write_report.py
+engines/morning-check/reports/

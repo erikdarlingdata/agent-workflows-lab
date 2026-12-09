@@ -1,0 +1,15 @@
+{
+  "description": "An ordinal such as 2nd, 3rd, 4th or 11th is not read as a number. The data holds 1.",
+  "input": {
+    "data": {
+      "deadlocks": 1
+    },
+    "report": "The 2nd, 3rd and 4th deadlock, the 1st of 1, and the 11th."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 1,
+    "unsupported": []
+  }
+}

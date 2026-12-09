@@ -1,0 +1,67 @@
+{
+  "note": "The same confirmed change, in microseconds as Query Store keeps it. The 5 ms default is 5000 us.",
+  "input": {
+    "metric": {
+      "name": "avg_cpu_time",
+      "unit": "us"
+    },
+    "baseline": [
+      41000,
+      39000,
+      40000,
+      42000,
+      38000,
+      40000,
+      41000,
+      43000,
+      39000,
+      40000,
+      42000,
+      40000
+    ],
+    "current": [
+      71000,
+      69000,
+      72000,
+      70000,
+      68000,
+      73000,
+      70000,
+      71000,
+      69000,
+      74000,
+      70000,
+      72000
+    ],
+    "confirm": [
+      70000,
+      72000,
+      69000,
+      71000,
+      73000,
+      70000,
+      68000,
+      72000,
+      71000,
+      70000,
+      69000,
+      74000
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "regression",
+    "continue": false,
+    "thresholds": {
+      "min_absolute": 5000
+    },
+    "stats": {
+      "change_absolute": 30500
+    },
+    "reasons": [
+      "The median of current is 70,500 us (12 samples) against 40,000 us in baseline (12 samples): +30,500 us, +76.2%.",
+      "The median of confirm, the later window, is 70,500 us (12 samples) against 40,000 us in baseline (12 samples): +30,500 us, +76.2%.",
+      "The later window shows it too, so it is a regression."
+    ]
+  }
+}

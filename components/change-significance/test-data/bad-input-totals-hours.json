@@ -1,0 +1,51 @@
+{
+  "note": "Totals need the length of each window in hours, above 0.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "totals": {
+      "baseline": 1000,
+      "current": 1200,
+      "baseline_hours": 0
+    }
+  },
+  "expect": {
+    "status": "precondition",
+    "decision": "undecided",
+    "continue": false,
+    "reasons": [
+      "totals.baseline_hours must be a number of hours above 0, not 0",
+      "totals.current_hours is missing: give the length of the current window in hours"
+    ]
+  }
+}

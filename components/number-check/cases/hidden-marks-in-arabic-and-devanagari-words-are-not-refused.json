@@ -1,0 +1,16 @@
+{
+  "description": "#290: the marks (Mn) in an Arabic word and in Devanagari words touch no digit, so they are text, and the numbers 9 and 12 are read as usual.",
+  "input": {
+    "data": {
+      "count": 9,
+      "sessions": 12
+    },
+    "report": "\u0645\u064e\u0631\u0652\u062d\u064e\u0628\u064b\u0627: 9 waits; \u0938\u0930\u094d\u0935\u0930 \u0938\u0947\u0936\u0928: 12 sessions."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

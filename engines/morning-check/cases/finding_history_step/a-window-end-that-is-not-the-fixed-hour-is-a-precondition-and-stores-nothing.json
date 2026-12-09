@@ -1,0 +1,98 @@
+{
+ "description": "The run key is the key of the window, so a window_end off the fixed hour is refused, as write_report refuses it.",
+ "plants": [],
+ "initial": {},
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-15T07:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-14T18:00:00Z",
+      "end": "2026-01-15T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "precondition",
+    "continue": true,
+    "complete": false,
+    "stored": false,
+    "run_key": null,
+    "reasons": [
+     "window_end must be 06:00:00 UTC (window_end_hour_utc of config.json), so that a rerun of the same night reads the same window"
+    ],
+    "report": []
+   },
+   "listing": [],
+   "disk": "unchanged"
+  }
+ ]
+}

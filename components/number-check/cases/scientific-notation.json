@@ -1,0 +1,24 @@
+{
+  "description": "A number in scientific notation is listed as unsupported with the note: write it out. It is never skipped. 0x1A2B and 2019R2 are identifiers and hold no number.",
+  "input": {
+    "data": {
+      "rows": 5
+    },
+    "report": "About 9.9e6 rows, 1E+5 reads and 2e-3 s were read, on 0x1A2B and 2019R2."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 3,
+    "unsupported": [
+      "9.9e6",
+      "1E+5",
+      "2e-3"
+    ],
+    "notes": [
+      "write it out",
+      "write it out",
+      "write it out"
+    ]
+  }
+}

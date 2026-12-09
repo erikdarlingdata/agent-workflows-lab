@@ -1,0 +1,99 @@
+{
+  "steps": [
+    {
+      "name": "collection-health-gate",
+      "command": ["python", "components/collection-health-gate/gate.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "number-check",
+      "command": ["python", "components/number-check/check.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "investigation-step",
+      "command": ["python", "engines/step-runner/agents/claude_cli.py", "--component", "components/investigation-step"],
+      "timeout_seconds": 400
+    },
+    {
+      "name": "query-variants",
+      "command": ["python", "engines/step-runner/agents/claude_cli.py", "--component", "components/query-variants", "--checks", "check_variants.py"],
+      "timeout_seconds": 240
+    },
+    {
+      "name": "query-variants-check",
+      "command": ["python", "components/query-variants/check_variants.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "fix-test",
+      "command": ["python", "engines/langgraph/tests/stub_step.py", "fix-test"],
+      "timeout_seconds": 345
+    },
+    {
+      "name": "approval-check-resume",
+      "command": ["python", "components/approval-gate/approval_gate.py", "check-resume"],
+      "timeout_seconds": 45
+    },
+    {
+      "name": "morning-check-approval-decide",
+      "command": ["python", "engines/morning-check/approval_decide.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "morning-check-run-window",
+      "command": ["python", "engines/morning-check/run_window.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "morning-check-lite-to-gate",
+      "command": ["python", "engines/morning-check/lite_to_gate.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "morning-check-read-collection-log",
+      "command": ["python", "engines/morning-check/read_collection_log.py"],
+      "timeout_seconds": 300
+    },
+    {
+      "name": "morning-check-build-approvals",
+      "command": ["python", "engines/morning-check/build_approvals.py", "build"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "morning-check-build-findings",
+      "command": ["python", "engines/morning-check/build_findings.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "morning-check-check-input",
+      "command": ["python", "engines/morning-check/check_input.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "morning-check-variants-input",
+      "command": ["python", "engines/morning-check/build_approvals.py", "prepare"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "morning-check-write-report",
+      "command": ["python", "engines/morning-check/write_report.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "morning-check-finding-history",
+      "command": ["python", "engines/morning-check/finding_history_step.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "morning-check-run-ledger",
+      "command": ["python", "engines/langgraph/tests/stub_step.py", "morning-check-run-ledger"],
+      "timeout_seconds": 90
+    },
+    {
+      "name": "morning-check-write-report-with-ledger",
+      "command": ["python", "engines/morning-check/write_report.py"],
+      "timeout_seconds": 180
+    }
+  ]
+}

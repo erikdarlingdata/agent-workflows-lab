@@ -1,0 +1,16 @@
+{
+  "description": "10-20 is a range of two positive numbers. A hyphen after a digit is never a minus sign.",
+  "input": {
+    "data": {
+      "lo": 10,
+      "hi": 20
+    },
+    "report": "Waits were 10-20 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

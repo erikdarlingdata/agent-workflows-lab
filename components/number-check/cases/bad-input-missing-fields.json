@@ -1,0 +1,11 @@
+{
+  "description": "The input has neither data nor report. One message for each.",
+  "input": {},
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "message_count": 2
+  }
+}

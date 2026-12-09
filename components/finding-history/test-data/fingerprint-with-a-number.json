@@ -1,0 +1,68 @@
+{
+  "note": "A documented trap: the fingerprint holds the wait time. The same chronic chain on dbo.Posts looks new every day, and yesterday's key looks resolved. The step cannot fix the key; it warns when a new key and an earlier one differ only in digits.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts|47s",
+        "source": "blocking",
+        "title": "dbo.Posts blocked for 47 s"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts|31s": {
+          "source": "blocking",
+          "title": "dbo.Posts blocked for 31 s",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [
+      "blocking|blocked_by|dbo.posts|47s"
+    ],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [
+      "blocking|blocked_by|dbo.posts|31s"
+    ],
+    "reasons": [
+      "new item blocking|blocked_by|dbo.posts|47s and earlier item blocking|blocked_by|dbo.posts|31s differ only in numbers; if the number is a count, a duration or a time, take it out of the fingerprint"
+    ],
+    "report": [
+      "New: dbo.Posts blocked for 47 s (blocking).",
+      "Resolved: dbo.Posts blocked for 31 s (blocking)."
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "description": "The length of each list in the data is a supported number, at any depth. The data holds lists of 3 and 5 items, so 3 deadlocks and 5 servers pass and 4 does not.",
+  "input": {
+    "data": {
+      "deadlocks": [
+        {
+          "victim": "a"
+        },
+        {
+          "victim": "b"
+        },
+        {
+          "victim": "c"
+        }
+      ],
+      "servers": {
+        "names": [
+          "v",
+          "w",
+          "x",
+          "y",
+          "z"
+        ]
+      }
+    },
+    "report": "There were 3 deadlocks on 5 servers, and 4 more."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 3,
+    "unsupported": [
+      "4"
+    ]
+  }
+}

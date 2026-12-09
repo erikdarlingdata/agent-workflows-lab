@@ -1,0 +1,76 @@
+{
+ "description": "An ok answer with no `complete` field is read as not complete: the lines are shown, then the incomplete note with no reason given.",
+ "plants": [
+  "a_missing_complete_reads_as_complete"
+ ],
+ "input": {
+  "run_key": "history",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "history": {
+   "status": "ok",
+   "stored": true,
+   "reasons": [],
+   "report": [
+    "New: blocking on test-server-1 (test-server-1/blocking)."
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Since the last run",
+  "lines": [
+   "",
+   "- `New: blocking on test-server-1 (test-server-1/blocking).`",
+   "",
+   "The history is not complete:",
+   "",
+   "- (no reason was given)",
+   ""
+  ]
+ },
+ "json_history": {
+  "ran": true,
+  "status": "ok",
+  "complete": false,
+  "stored": true,
+  "report": [
+   "New: blocking on test-server-1 (test-server-1/blocking)."
+  ],
+  "reasons": []
+ }
+}

@@ -1,0 +1,59 @@
+{
+  "note": "The caller lowers all three thresholds: 2 ms to 4 ms now counts, from 6 samples a side.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      2.0,
+      2.1,
+      1.9,
+      2.0,
+      2.2,
+      1.8
+    ],
+    "current": [
+      4.0,
+      4.1,
+      3.9,
+      4.0,
+      4.2,
+      3.8
+    ],
+    "confirm": [
+      4.1,
+      4.0,
+      3.9,
+      4.2,
+      4.0,
+      3.8
+    ],
+    "thresholds": {
+      "min_relative": 0.5,
+      "min_absolute": 1,
+      "min_samples": 6
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "regression",
+    "continue": false,
+    "stats": {
+      "current": {
+        "samples": 6
+      }
+    },
+    "thresholds": {
+      "min_relative": 0.5,
+      "min_absolute": 1,
+      "min_samples": 6,
+      "min_shape_share": 0.2
+    },
+    "reasons": [
+      "The median of current is 4 ms (6 samples) against 2 ms in baseline (6 samples): +2 ms, +100.0%.",
+      "The median of confirm, the later window, is 4 ms (6 samples) against 2 ms in baseline (6 samples): +2 ms, +100.0%.",
+      "The later window shows it too, so it is a regression."
+    ]
+  }
+}

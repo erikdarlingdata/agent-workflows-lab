@@ -1,0 +1,22 @@
+{
+  "description": "A magnitude after a number scales it. The data holds 5 and 3, so 5k, 3M, 3 million and 1.2 thousand (which are 5,000, 3,000,000, 3,000,000 and 1,200) are not supported. Reading them as 5, 3, 3 and 1.2 would pass them.",
+  "input": {
+    "data": {
+      "deadlocks": 5,
+      "rows": 3,
+      "ratio": 1.2
+    },
+    "report": "There were 5k deadlocks, the query read 3M rows, 3 million rows, and 1.2 thousand more."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 4,
+    "unsupported": [
+      "5k",
+      "3M",
+      "3 million",
+      "1.2 thousand"
+    ]
+  }
+}

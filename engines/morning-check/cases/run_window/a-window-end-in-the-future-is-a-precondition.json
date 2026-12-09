@@ -1,0 +1,14 @@
+{
+ "description": "The window of 06:00 tomorrow has not passed, and a run on it would read data that is not there yet.",
+ "now": "2026-12-05T07:00:00Z",
+ "input": {
+  "window_end": "2026-12-06T06:00:00Z"
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "window_end 2026-12-06T06:00:00Z has not passed yet (now is 2026-12-05T07:00:00Z)"
+  ]
+ }
+}

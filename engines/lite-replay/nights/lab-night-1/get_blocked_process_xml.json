@@ -1,0 +1,43 @@
+{
+ "lab-b": {
+  "server": "lab-b",
+  "event_time": "2026-01-15T02:14:09Z",
+  "xml": "<blocked-process-report><blocked-process><process spid=\"61\" waittime=\"41200\"/></blocked-process><blocking-process><process spid=\"55\" status=\"sleeping\"/></blocking-process></blocked-process-report>"
+ },
+ "lab-a": {
+  "status": "empty",
+  "message": "No blocked process reports in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-c": {
+  "status": "empty",
+  "message": "No blocked process reports in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-d": {
+  "status": "empty",
+  "message": "No blocked process reports in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-e": {
+  "status": "empty",
+  "message": "No blocked process reports in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ }
+}

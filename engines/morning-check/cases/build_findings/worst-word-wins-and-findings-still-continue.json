@@ -1,0 +1,65 @@
+{
+ "description": "Two entries with different words give the worst one (precondition before not_collected). A finding on another category still goes on to investigation.",
+ "input": {
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "status": "not_collected",
+     "message": "engine"
+    },
+    "deadlocks": {
+     "status": "precondition",
+     "message": "session off"
+    },
+    "query_store": {
+     "server": "x",
+     "hours_back": 6,
+     "truncated": false,
+     "regressions": [
+      {
+       "query_id": 100,
+       "cpu_regression_percent": 40
+      }
+     ]
+    }
+   }
+  ],
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": true,
+  "findings": [
+   {
+    "id": "cpu_regression-test-server-1"
+   }
+  ]
+ }
+}

@@ -1,0 +1,18 @@
+{
+  "description": "The gap limit for deadlocks is three hours, longer than the two-hour window, and the collector never ran. The whole window is shorter than the limit, so a gate without a rule for 'no successful run at all' passes it.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {"source": "deadlocks", "max_gap_seconds": 10800}
+    ],
+    "runs": []
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": false,
+    "sources": {"deadlocks": "not_collected"},
+    "details": {"deadlocks": {"runs_in_window": 0, "gaps": 1}}
+  }
+}

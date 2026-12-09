@@ -1,0 +1,30 @@
+{
+ "description": "Lite's other words on the first page come back as the status of the step, and the envelope is the collection_log.",
+ "input": {
+  "server": "test-server-1",
+  "collector": "deadlocks",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "lite": [
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T06:00:00Z"
+   },
+   "answer": {
+    "status": "not_collected",
+    "message": "This engine has no such collector."
+   }
+  }
+ ],
+ "expect": {
+  "status": "not_collected",
+  "continue": false,
+  "collection_log": {
+   "status": "not_collected"
+  }
+ }
+}

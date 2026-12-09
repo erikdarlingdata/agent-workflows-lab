@@ -1,0 +1,32 @@
+{
+  "description": "The read worked and found no run record. An empty list with a time due is a run that did not start, never an empty result.",
+  "input": {
+    "check_from": "2026-01-14T12:00:00Z",
+    "as_of": "2026-01-14T13:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "missed",
+        "morning-check",
+        "2026-01-14T12:00:00Z"
+      ]
+    ]
+  }
+}

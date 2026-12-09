@@ -1,0 +1,607 @@
+{
+ "tools": [
+  {
+   "name": "list_servers",
+   "description": "Lists the servers that the monitor collects from.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  },
+  {
+   "name": "get_collector_schedules",
+   "description": "The collection frequency of one collector on one server.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "collector_name": {
+      "type": "string",
+      "description": "The collector name."
+     }
+    },
+    "required": [
+     "server_name",
+     "collector_name"
+    ]
+   }
+  },
+  {
+   "name": "get_collection_log",
+   "description": "The runs of one collector on one server, newest first.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "collector_name": {
+      "type": "string",
+      "description": "The collector name."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "The most runs to return."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name",
+     "collector_name"
+    ]
+   }
+  },
+  {
+   "name": "get_collection_health",
+   "description": "How each collector of one server is doing.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_server_config",
+   "description": "The server settings that the monitor read when it connected.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_query_store_health",
+   "description": "The newest Query Store state of each database of one server.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_blocked_process_reports",
+   "description": "The blocked process reports of a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_blocked_process_xml",
+   "description": "The XML of one blocked process report.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_blocking_stats",
+   "description": "Totals of the blocking in a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_blocking_trend",
+   "description": "Blocking by hour over a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_lock_wait_trend",
+   "description": "Lock waits by hour over a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_object_locking",
+   "description": "The objects with lock waits in a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_deadlocks",
+   "description": "The deadlocks of a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_deadlock_detail",
+   "description": "The detail of the deadlocks of a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_deadlock_trend",
+   "description": "Deadlocks by hour over a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_cpu_utilization",
+   "description": "CPU use by hour over a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_cpu_by_database",
+   "description": "CPU use by database over a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_cpu_scheduler_pressure",
+   "description": "Scheduler pressure over a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_top_queries_by_cpu",
+   "description": "The queries that used the most CPU in a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_top_procedures_by_cpu",
+   "description": "The procedures that used the most CPU in a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_query_store_regressions",
+   "description": "The Query Store queries whose CPU got worse in a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     },
+     "full_text": {
+      "type": "boolean",
+      "description": "Return the whole query text, not a preview."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_query_store_duration_trend",
+   "description": "The duration of one Query Store query by hour.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     },
+     "query_id": {
+      "type": "integer",
+      "description": "The Query Store query id."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_query_duration_trend",
+   "description": "The duration of one query by hour.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     },
+     "query_id": {
+      "type": "integer",
+      "description": "The Query Store query id."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_procedure_duration_trend",
+   "description": "The duration of one procedure by hour.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_wait_stats",
+   "description": "The wait statistics of a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_wait_trend",
+   "description": "Wait time by hour over a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  }
+ ]
+}

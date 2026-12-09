@@ -1,0 +1,13 @@
+{
+  "sqlcmd": "sqlcmd",
+  "server": "test-instance",
+  "login": "fix_test",
+  "password_file": "~/.step-runner/fix-test-password",
+  "database": "CopyDb",
+  "copy_of": "Source",
+  "harness_sha256": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+  "approver_public_key": "~/.step-runner/approver.pub.pem",
+  "approver_key_owner": "dba.on.call",
+  "result_dir": "/srv/fix-test/results",
+  "timeout_seconds": 300
+}

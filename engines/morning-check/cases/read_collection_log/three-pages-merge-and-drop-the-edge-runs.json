@@ -1,0 +1,173 @@
+{
+ "description": "Each cut page is followed by a page whose as_of is the oldest time of the page before. The run at the edge is on both pages and is kept once. The result has every run of the window, newest first, and is not truncated. Each run keeps only collector, collection_time and status (#319).",
+ "input": {
+  "server": "test-server-1",
+  "collector": "deadlocks",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "lite": [
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T06:00:00Z"
+   },
+   "answer": {
+    "server": "test-server-1",
+    "window_truncated": false,
+    "effective_start": "2026-01-14T18:00:00.0000000Z",
+    "run_count": 3,
+    "truncated": true,
+    "order": "collection_time_desc",
+    "collector_name": "deadlocks",
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T06:00:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:58:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:56:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     }
+    ],
+    "newest_returned_collection_time": "2026-01-15T06:00:00.0000000Z",
+    "oldest_returned_collection_time": "2026-01-15T05:56:00.0000000Z"
+   }
+  },
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T05:56:00.0000000Z"
+   },
+   "answer": {
+    "server": "test-server-1",
+    "window_truncated": false,
+    "effective_start": "2026-01-14T18:00:00.0000000Z",
+    "run_count": 3,
+    "truncated": true,
+    "order": "collection_time_desc",
+    "collector_name": "deadlocks",
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:56:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:54:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:52:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     }
+    ],
+    "newest_returned_collection_time": "2026-01-15T05:56:00.0000000Z",
+    "oldest_returned_collection_time": "2026-01-15T05:52:00.0000000Z"
+   }
+  },
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T05:52:00.0000000Z"
+   },
+   "answer": {
+    "server": "test-server-1",
+    "window_truncated": false,
+    "effective_start": "2026-01-14T18:00:00.0000000Z",
+    "run_count": 2,
+    "truncated": false,
+    "order": "collection_time_desc",
+    "collector_name": "deadlocks",
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:52:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:50:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     }
+    ],
+    "newest_returned_collection_time": "2026-01-15T05:52:00.0000000Z",
+    "oldest_returned_collection_time": "2026-01-15T05:50:00.0000000Z"
+   }
+  }
+ ],
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "pages": 3,
+  "collection_log": {
+   "truncated": false,
+   "window_truncated": false,
+   "run_count": 6,
+   "server": "test-server-1"
+  }
+ },
+ "expect_exact_runs": [
+  {
+   "collector": "deadlocks",
+   "collection_time": "2026-01-15T06:00:00.0000000",
+   "status": "SUCCESS"
+  },
+  {
+   "collector": "deadlocks",
+   "collection_time": "2026-01-15T05:58:00.0000000",
+   "status": "SUCCESS"
+  },
+  {
+   "collector": "deadlocks",
+   "collection_time": "2026-01-15T05:56:00.0000000",
+   "status": "SUCCESS"
+  },
+  {
+   "collector": "deadlocks",
+   "collection_time": "2026-01-15T05:54:00.0000000",
+   "status": "SUCCESS"
+  },
+  {
+   "collector": "deadlocks",
+   "collection_time": "2026-01-15T05:52:00.0000000",
+   "status": "SUCCESS"
+  },
+  {
+   "collector": "deadlocks",
+   "collection_time": "2026-01-15T05:50:00.0000000",
+   "status": "SUCCESS"
+  }
+ ]
+}

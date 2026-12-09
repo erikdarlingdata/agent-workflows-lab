@@ -1,0 +1,182 @@
+{
+ "lab-a/blocked_process_report": {
+  "server_name": "lab-a",
+  "collector_name": "blocked_process_report",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-a/dmv_blocking_snapshot": {
+  "server_name": "lab-a",
+  "collector_name": "dmv_blocking_snapshot",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-a/deadlocks": {
+  "server_name": "lab-a",
+  "collector_name": "deadlocks",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-a/query_store": {
+  "server_name": "lab-a",
+  "collector_name": "query_store",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 60,
+   "enabled": true
+  }
+ },
+ "lab-b/blocked_process_report": {
+  "server_name": "lab-b",
+  "collector_name": "blocked_process_report",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-b/dmv_blocking_snapshot": {
+  "server_name": "lab-b",
+  "collector_name": "dmv_blocking_snapshot",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-b/deadlocks": {
+  "server_name": "lab-b",
+  "collector_name": "deadlocks",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-b/query_store": {
+  "server_name": "lab-b",
+  "collector_name": "query_store",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 60,
+   "enabled": true
+  }
+ },
+ "lab-c/blocked_process_report": {
+  "server_name": "lab-c",
+  "collector_name": "blocked_process_report",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-c/dmv_blocking_snapshot": {
+  "server_name": "lab-c",
+  "collector_name": "dmv_blocking_snapshot",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-c/deadlocks": {
+  "server_name": "lab-c",
+  "collector_name": "deadlocks",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-c/query_store": {
+  "server_name": "lab-c",
+  "collector_name": "query_store",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 60,
+   "enabled": true
+  }
+ },
+ "lab-d/blocked_process_report": {
+  "server_name": "lab-d",
+  "collector_name": "blocked_process_report",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-d/dmv_blocking_snapshot": {
+  "server_name": "lab-d",
+  "collector_name": "dmv_blocking_snapshot",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-d/deadlocks": {
+  "server_name": "lab-d",
+  "collector_name": "deadlocks",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-d/query_store": {
+  "server_name": "lab-d",
+  "collector_name": "query_store",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 60,
+   "enabled": true
+  }
+ },
+ "lab-e/blocked_process_report": {
+  "server_name": "lab-e",
+  "collector_name": "blocked_process_report",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-e/dmv_blocking_snapshot": {
+  "server_name": "lab-e",
+  "collector_name": "dmv_blocking_snapshot",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-e/deadlocks": {
+  "server_name": "lab-e",
+  "collector_name": "deadlocks",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-e/query_store": {
+  "server_name": "lab-e",
+  "collector_name": "query_store",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 60,
+   "enabled": true
+  }
+ }
+}

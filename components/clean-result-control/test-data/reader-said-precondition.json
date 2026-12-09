@@ -1,0 +1,22 @@
+{
+  "note": "The reader said precondition and gave no reason: keep its word.",
+  "result": {
+    "status": "precondition",
+    "items": [],
+    "source": "system_health deadlocks",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    }
+  },
+  "control": null,
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "can_report_clean": false,
+    "complete": false,
+    "reasons": [
+      "the reader reported precondition"
+    ]
+  }
+}

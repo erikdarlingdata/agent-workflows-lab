@@ -1,0 +1,41 @@
+{
+  "description": "#355: a line separator next to a hidden character, in either order, is one gap for every rule. Each of 1, U+2028, U+0085, then ,234 and 1, then U+0085, U+2028, then 234 and a minus sign, U+0085, U+2028, then 5 and 12. then U+000B, U+2029, then 5 and 1, U+2028, U+2060, then ,234 and a minus sign, U+2060, U+2028, then 5 can read as one number, so each is one refused run.",
+  "input": {
+    "data": {
+      "a": 1,
+      "b": 234,
+      "c": 5,
+      "d": 12
+    },
+    "report": "A 1\u2028\u0085,234 rows. B 1,\u0085\u2028234 rows. C -\u0085\u20285 rows. D 12.\u000b\u20295 rows. E 1\u2028\u2060,234 rows. F -\u2060\u20285 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 10,
+    "unsupported": [
+      "1 U+2028 U+0085",
+      "U+0085 U+2028 234",
+      "U+0085 U+2028 5",
+      "U+000B U+2029 5",
+      "1 U+2028 U+2060",
+      "U+2060 U+2028 5"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ],
+    "contexts": [
+      "A 1 U+2028 U+0085,234 rows. B 1,U+0085 U+2028 234",
+      "A 1 U+2028 U+0085,234 rows. B 1,U+0085 U+2028 234 rows. C -U+0085 U+2028 5 rows.",
+      "B 1,U+0085 U+2028 234 rows. C -U+0085 U+2028 5 rows. D 12.U+000B U+2029 5 rows",
+      ". C -U+0085 U+2028 5 rows. D 12.U+000B U+2029 5 rows. E 1 U+2028 U+2060,234 row",
+      "s. D 12.U+000B U+2029 5 rows. E 1 U+2028 U+2060,234 rows. F -U+2060 U+2028 5 ro",
+      "E 1 U+2028 U+2060,234 rows. F -U+2060 U+2028 5 rows."
+    ]
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "description": "Read at 12:10Z, today's run is still going and its deadline is 12:30Z. The two earlier mornings are judged and fine. Today's time is not judged yet, so a run still going is not did_not_finish before its deadline.",
+  "input": {
+    "check_from": "2026-01-12T00:00:00Z",
+    "as_of": "2026-01-14T12:10:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-12",
+        "started_at": "2026-01-12T07:00:05-05:00",
+        "finished_at": "2026-01-12T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-13",
+        "started_at": "2026-01-13T07:00:05-05:00",
+        "finished_at": "2026-01-13T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "started_at": "2026-01-14T07:00:05-05:00",
+        "finished_at": null,
+        "status": "running"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "alarm": false,
+    "alarms": [],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-12T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-01-13T12:00:00Z",
+        "ok"
+      ]
+    ]
+  }
+}

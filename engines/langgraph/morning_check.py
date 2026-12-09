@@ -1,0 +1,1428 @@
+"""The morning check as a LangGraph graph.
+
+Each node calls the step runner (engines/step-runner) over HTTP, with the step names and the bodies of the n8n wiring
+(engines/n8n/workflows/morning-check.json), in the same order. The graph holds no logic of its own: it passes the answer
+of one step to the next, branches on the `continue` of a step, loops over the items a step listed, and stops the run
+where the n8n wiring has a stop step. Every decision is in a step of the runner.
+
+Run it from the root of the repository:
+
+    python engines/langgraph/morning_check.py run --checkpoints <file> --thread <id> --lite-url <Lite's MCP address>
+    python engines/langgraph/morning_check.py resume --checkpoints <file> --thread <id> --approval <file>
+    python engines/langgraph/morning_check.py resume --checkpoints <file> --thread <id> --listen
+"""
+
+import argparse
+import contextvars
+import datetime
+import functools
+import http.client
+import http.server
+import io
+import json
+import os
+import re
+import socket
+import sqlite3
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from contextlib import closing
+from pathlib import Path
+from typing import Any, TypedDict
+
+from langgraph.checkpoint.base import get_checkpoint_id
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
+
+ROOT = Path(__file__).resolve().parents[2]
+# The base of the link that names a wait (see resume_link). The request and the token are bound to the link. The
+# approver's answer comes back through `resume --approval`, or through `resume --listen`, which takes the signer's POST
+# on 127.0.0.1 at the link's port and path until the wait ends. The port is above 1023, so an account that is not root
+# can listen on it.
+RESUME_BASE = "http://127.0.0.1:5170/langgraph/morning-check/resume"
+# The largest body `resume --listen` reads. A signed answer is a few kilobytes.
+LISTEN_BODY_MAX = 65536
+# How long the listener reads one request, its head and its body, as one deadline for the whole request, not a
+# timeout of each read; the deadline ends at wait_until at the latest (see AnswerHandler).
+LISTEN_REQUEST_SECONDS = 10.0
+# What the listener still reads and drops of a request it refused before its body, at most, and for how long (see
+# AnswerHandler.refuse).
+LISTEN_DRAIN_MAX = 1 << 20
+LISTEN_DRAIN_SECONDS = 2.0
+# True only in the context of the call with no token that `listen` makes at wait_until: wait_for_approval then takes
+# the end of the wait from the listener's read of the wall clock and does not read it again, so a step back of the
+# clock between the two reads cannot send the night back to the wait (#544, #559). It is a value of that one call, not
+# of the process: another listener in the same process (its own thread, so its own context) reads False. It is not in
+# the call's config, so no checkpoint holds it. Nothing an answer holds sets it, so no POST and no approval file can
+# end a wait early.
+LISTENER_WAKE = contextvars.ContextVar("listener_wake", default=False)
+
+
+class StepStopped(Exception):
+    """A step answered a stop where the n8n wiring has a stop step. The run fails, and its checkpoint stays."""
+
+
+# The two report write calls are tried 3 times, 2 seconds apart, as n8n's retryOnFail, maxTries 3, waitBetweenTries 2000
+# on "Write report" and "Write fix results". Only the write call is tried again, and only when it dropped: an answer,
+# even a refusal, is never retried, and the ledger calls of the node are made once.
+WRITE_TRIES, WRITE_WAIT_SECONDS = 3, 2.0
+
+
+class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows no redirect (301, 302, 303, 307, 308): the redirect comes back as an HTTPError with its own code, and
+    nothing is sent to the address it names. urllib keeps a request's headers on a redirect, so a followed one would
+    carry the runner key or the Lite token to that address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# The opener of the runner and Lite calls: urlopen's default handlers with RefuseRedirects in the place of the redirect
+# handler, and an empty ProxyHandler so that the key and the token go to the address given and never to a proxy from the
+# environment or the system. Every address goes direct, with no check of the host, because the lab runs on one computer
+# (#485).
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), RefuseRedirects())
+
+# The text of mc_common.STATUS_NOT_TEXT. This engine does not import mc_common: the runner's steps are the only
+# morning-check code it calls.
+STATUS_NOT_TEXT = "a status that is not text"
+
+JSON_KINDS = {list: "array", str: "string", int: "number", float: "number", bool: "boolean", type(None): "null"}
+
+
+def not_an_object(what, answer):
+    """The text of an answer that is JSON but not an object: it names the kind and never repeats the answer."""
+    return f"{what} is a JSON {JSON_KINDS.get(type(answer), 'value')}, not an object"
+
+
+# The Unicode categories that one_line writes as escapes, the set of Windmill's lite_call.py: controls (Cc), format
+# characters such as U+202E, which turns the text after it around (Cf), surrogates (Cs), private use (Co), unassigned
+# (Cn), and the line and paragraph separators (Zl, Zp). Some characters of other categories also show as nothing, such
+# as U+3164 (Lo), U+FE0F (Mn) and U+2800 (So), and they stay as they are.
+HIDDEN_CATEGORIES = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+
+
+# The finder of a token split by a run of format characters or written as escapes: the functions of
+# engines/morning-check/mc_common.py from format_characters to split_token_regex, as they are there (#620). This engine
+# does not import mc_common, so test_token_shape.py checks that both give the same pattern.
+@functools.lru_cache(maxsize=None)
+def format_characters():
+    """The code points of Unicode category Cf in the Unicode data of this Python, as a tuple. Only the planes that hold any
+    (0, 1 and 14) are read, the first time it is asked, so a process that hides no token never reads them (#620)."""
+    return tuple(cp for plane in (0, 1, 14) for cp in range(plane << 16, (plane + 1) << 16)
+                 if unicodedata.category(chr(cp)) == "Cf")
+
+
+def hex_alternatives(codes):
+    """A pattern for exactly these strings of lower case hex digits, all of one length: strings that start alike share
+    their start, so at most one branch fits at each digit. The search runs with re.IGNORECASE, so it reads upper case too."""
+    if len(codes[0]) == 1:
+        return codes[0] if len(codes) == 1 else "[" + "".join(codes) + "]"
+    groups = {}
+    for code in codes:
+        groups.setdefault(code[0], []).append(code[1:])
+    parts = [digit + hex_alternatives(rest) for digit, rest in sorted(groups.items())]
+    return parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
+
+
+@functools.lru_cache(maxsize=None)
+def format_run_units():
+    """The patterns of one format character (Unicode category Cf) of a text, in the ways that a text can hold it, as a dict
+    from the number of characters of a way to its patterns: as itself (1), as shown() writes it (\\u200b, 6, and \\U000e0001,
+    10) and as JSON writes it (\\u200b, and a pair of surrogates above U+FFFF, \\udb40\\udc01, 12), the hex digits in either
+    letter case, and as %XX of each byte of its UTF-8 (6, 9 and 12 characters). No way is the start of another, so at most
+    one way fits at each place (#620)."""
+    chars = format_characters()
+    astral = [c for c in chars if c > 0xFFFF]
+    units = {1: ["[" + "".join(re.escape(chr(c)) for c in chars) + "]"],
+             6: [ESCAPE_U + hex_alternatives([f"{c:04x}" for c in chars if c <= 0xFFFF])],
+             10: [ESCAPE_BIG_U + hex_alternatives([f"{c:08x}" for c in chars])]}
+    if astral:
+        pairs = {}
+        for c in astral:
+            pairs.setdefault(0xD800 + ((c - 0x10000) >> 10), []).append(f"{0xDC00 + ((c - 0x10000) & 0x3FF):04x}")
+        units[12] = [ESCAPE_U + f"{high:04x}" + ESCAPE_U + hex_alternatives(lows) for high, lows in sorted(pairs.items())]
+    by_length = {}
+    for c in chars:
+        by_length.setdefault(len(chr(c).encode("utf-8")), []).append("".join(f"%{b:02x}" for b in chr(c).encode("utf-8")))
+    for size, codes in sorted(by_length.items()):
+        units.setdefault(3 * size, []).append(hex_alternatives(codes))
+    return units
+
+
+@functools.lru_cache(maxsize=None)
+def format_run_unit():
+    """The pattern of one format character of a text, in every way of format_run_units (#620)."""
+    units = format_run_units()
+    return "|".join(way for size in sorted(units) for way in units[size])
+
+
+@functools.lru_cache(maxsize=None)
+def inside_a_unit():
+    """A pattern with no characters (look-behinds and look-aheads) that fails at a place where a split match must not
+    start: the first character of the written form of a format character of 2 or more characters (\\u200b, \\U000e0001,
+    \\udb40\\udc01, %E2%80%8B), or any place after some of its characters and before its end. The look-behind of each
+    distance back, from 1 to one less than the longest form, holds a look-ahead that reads a whole form from there, so the
+    place after \\u20 stands guarded only when the next characters complete the form of a format character (\\u200b), and
+    not for \\u20 and 1.
+
+    Without it a run of escapes (\\u200b repeated) starts a match at each hex digit of each escape that the first characters
+    of the token end (the 0b of \\u200b), and each match reads the rest of the run and gives it back, so the search takes
+    the square of the length of the run (#620). With it a match starts at the first character of a form only when the token
+    starts with a backslash or a percent sign, and the look-ahead of distance 0 stops those too (#620)."""
+    units = format_run_units()
+
+    def longer_than(n):
+        return "|".join(way for size in sorted(units) if size > n for way in units[size])
+
+    return "(?!" + longer_than(1) + ")" + "".join(f"(?<!(?={longer_than(k)})[\\s\\S]{{{k}}})" for k in range(1, max(units)))
+
+
+# The u of an escape is read in this letter case only: \u has 4 hex digits and \U has 8, and the search runs with
+# re.IGNORECASE, which would read each as the other (#620).
+ESCAPE_U = r"(?-i:\\u)"
+ESCAPE_BIG_U = r"(?-i:\\U)"
+# The characters that the written form of a format character holds other than its first: a hex digit, the u of \u and \U, the
+# percent sign of a %XX in the middle of a form and the backslash of the second half of a pair. A token that starts with any
+# other character cannot start inside such a form, so its split match is not guarded (#620).
+INSIDE_A_UNIT = frozenset("0123456789abcdefABCDEFuU%\\")
+# A JSON encoder that escapes the slash (PHP's json_encode does by default) writes it as a backslash and a slash (#698). It is a
+# way of the slash in both families. It starts like the escapes of Unicode, but its second character is a slash, so it never fits
+# where one of them fits, and a run of format characters never holds it, so no match starts inside it that a run could feed.
+JSON_SLASH = r"\\/"
+
+
+def plain_way(c, first):
+    """The pattern of the character c of the token written as itself. The first character of the token, `first`, when it
+    is a character that a form of a format character holds (INSIDE_A_UNIT), gets inside_a_unit(), so that no split match
+    starts inside a form. The look-ahead for c stands in front of it, so that only a place that holds c pays for the
+    look-behinds (#620)."""
+    way = re.escape(c)
+    return ("(?=" + way + ")" + inside_a_unit() + way) if first and c in INSIDE_A_UNIT else way
+
+
+def case_forms(c):
+    """The characters that the search reads as c in an escape: c, and c in lower and in upper case when each is one character
+    (the plain character is read in either case by re.IGNORECASE, but \\u0054 and \\u0074 are different text)."""
+    return [x for x in dict.fromkeys((c, c.lower(), c.upper())) if len(x) == 1]
+
+
+def unicode_ways(c, first=False):
+    """The ways that a text can write the character c of the token in the family of escapes of Unicode: as itself, as
+    \\uXXXX, as \\UXXXXXXXX (8 digits, also below U+10000) and as a pair of surrogates, each in the letter cases of c. A
+    backslash has no escape, because it is the start of the others. For the first character of the token, `first`, the
+    plain way is the one that plain_way guards."""
+    ways = [plain_way(c, first)] + ([JSON_SLASH] if c == "/" else [])
+    if c != "\\":
+        for x in case_forms(c):
+            if ord(x) <= 0xFFFF:
+                ways += [rf"{ESCAPE_U}{ord(x):04x}", rf"{ESCAPE_BIG_U}{ord(x):08x}"]
+            else:
+                high, low = 0xD800 + ((ord(x) - 0x10000) >> 10), 0xDC00 + ((ord(x) - 0x10000) & 0x3FF)
+                ways += [rf"{ESCAPE_BIG_U}{ord(x):08x}", rf"{ESCAPE_U}{high:04x}{ESCAPE_U}{low:04x}"]
+    return ways
+
+
+def percent_ways(c, first=False):
+    """The ways that a text can write the character c of the token in the family of %-encoding: as %XX of each byte of its
+    UTF-8, in the letter cases of c, and as itself, except a percent sign, because %25, its own way, starts with it. `first`
+    is as for unicode_ways."""
+    ways = ["".join(f"%{b:02x}" for b in x.encode("utf-8")) for x in case_forms(c)]
+    return ways if c == "%" else [plain_way(c, first)] + ([JSON_SLASH] if c == "/" else []) + ways
+
+
+def split_token_regex(token):
+    """The regular expression that finds a token with no white space or hidden character when a run of format characters
+    (Unicode category Cf) stands between any two of its characters, and each character is written as itself, as an escape
+    of Unicode (\\u0074, \\U00000074) or as %XX (#620). The plain token is the first alternative, with no guard, so a token
+    inside a raw escape (the hex digits 1c of \\u0b1c) is found as before. The others are one pattern for each family of
+    ways, so that at most one way fits at each place, and the search takes time in step with the text for every text: the run
+    is a repeat of one alternative that no other alternative of the run starts like, no way to write a character starts like
+    another way of the same character, and no split match starts inside the written form of a format character
+    (inside_a_unit), where a run of escapes would start one match at each of its escapes. A split token whose first characters
+    stand inside such a form (\\u20, then 0b3 and a raw zero width space, then f9a2c7d, which reads as \\u200b, 3 and the space)
+    is not found. A text that mixes the families (a \\u0074 and a %74 in one
+    echo) is not found. A slash is also read as a backslash and a slash (\\/), as a JSON encoder that escapes it writes it
+    (#698), in either family. That way starts like the escapes but never fits where one of them fits, and no run of
+    format characters holds it, so it adds one failed step to a place and no start. The split token written twice (\\\\u200b
+    after a second JSON pass, with the slash as \\\\/ after a second pass of an encoder that leaves the slash alone or as
+    \\\\\\/ after a second pass of one that escapes it, and %25 for each percent sign) is not found here, because each form
+    of a run and of a character written twice would need its own look-behind distance in inside_a_unit, and this copy has
+    no search of the text with one level undone as hidden_token of mc_common.py has. A match is the span from the first character to the
+    last, so the text around it stays, and the span is hidden as it was written. The search runs with re.IGNORECASE. Mirrors split_token_regex() of mc_common.py."""
+    run = "(?:" + format_run_unit() + ")*"
+    chains = [run.join("(?:" + "|".join(ways(c, i == 0)) + ")" for i, c in enumerate(token)) for ways in (unicode_ways, percent_ways)]
+    return re.escape(token) + "|" + "|".join(chains)
+
+
+def json_forms(c):
+    """The ways in which a JSON string can write the character c of the token, as Windmill's lite_call.py has them: as it
+    is, but \\" for a quote and \\\\ for a backslash, also \\/ for a slash, and \\uXXXX of c in either letter case."""
+    forms = {f"\\u{ord(x):04x}" for x in (c.lower(), c.upper())}
+    forms.add({'"': '\\"', "\\": "\\\\"}.get(c, c))
+    if c == "/":
+        forms.add("\\/")
+    return forms
+
+
+def percent_forms(c):
+    """The ways in which %-encoding can write the character c of the token: %XX of its UTF-8 bytes, and c as it is when c
+    is not a percent sign (an encoder leaves the characters it takes as safe as they are)."""
+    return {"".join(f"%{b:02x}" for b in c.encode("utf-8"))} | ({c} if c != "%" else set())
+
+
+def json_twice_forms(c):
+    """The ways in which JSON inside a JSON string writes the character c of the token: each of json_forms written again
+    as JSON writes it, so \\\\/ for a slash and \\\\uXXXX of c in either letter case."""
+    return {json.dumps(f)[1:-1] for f in json_forms(c)}
+
+
+def percent_twice_forms(c):
+    """The ways in which %-encoding applied twice writes the character c of the token: each of percent_forms with its
+    percent signs encoded again, so %25XX of its UTF-8 bytes, and c as it is when c is not a percent sign."""
+    return {f.replace("%", "%25") for f in percent_forms(c)}
+
+
+def token_pattern(token):
+    """The pattern that finds the token in a text that Lite wrote (#525, #620). First split_token_regex, the finder of
+    mc_common.py: the token as it is, and the token with a run of format characters (Unicode category Cf: raw, as \\uXXXX,
+    \\UXXXXXXXX, a pair of JSON surrogates or %XX bytes) between any two of its characters and each character as it is,
+    as \\uXXXX or \\UXXXXXXXX or as %XX, in the letter cases of the character. Then the forms of this engine that
+    split_token_regex does not have: JSON (json_forms, with \\/ for a slash and \\" and \\\\), JSON inside a JSON
+    string (json_twice_forms), %-encoding (percent_forms) and %-encoding applied twice (percent_twice_forms), each with
+    no run between the characters. The search runs with re.IGNORECASE. In each form no way to write one character is the
+    start of another way of the same character, so at most one way fits at each place, and no split match starts inside
+    the written form of a format character, so a search that fails takes time in step with the text; the forms applied
+    twice are patterns of their own for that, since %25, the way of a percent sign, is the start of %2525. repr writes a
+    token of LITE_TOKEN_SHAPE as it is. Not found: a text that mixes the families (a JSON escape and a %XX in one echo,
+    or an escape applied once and one applied twice), a run of format characters inside a form of this engine only, an
+    escape applied three times or more, a part of the token (an echo cut short), a split token whose first characters
+    stand inside the written form of a format character, and any other encoding (base64 writes each character by the
+    bytes around it, so no pattern of the token's own characters finds it)."""
+    forms = ["".join("(?:" + "|".join(map(re.escape, sorted(spell(c)))) + ")" for c in token)
+             for spell in (json_forms, percent_forms, json_twice_forms, percent_twice_forms)]
+    return "|".join([split_token_regex(token)] + forms)
+
+
+def one_line(text, limit, token=""):
+    """The text on one line of at most `limit` characters, counted after the escapes, so text that Lite or the runner
+    gives cannot break a line, turn the text around, hide a part of it or show Lite's token. First the token, when it is
+    not empty, becomes [hidden] in any letter case (before the cut, so a token that the cut would split is still found
+    whole), then the text is cut to its first `limit` characters, then each character of HIDDEN_CATEGORIES is written as
+    a visible escape (\\u202e, or \\U000e0001 past U+FFFF). An escape that would pass the limit is left out whole, so the
+    text never ends in a part of one; a backslash that the text itself holds is text and is kept as it is.
+    The token is looked for in the text as it comes, before any escape, in each form of token_pattern."""
+    text = str(text)
+    if token:
+        text = re.sub(token_pattern(token), "[hidden]", text, flags=re.IGNORECASE)
+    kept, size = [], 0
+    for c in text[:limit]:
+        piece = ((f"\\u{ord(c):04x}" if ord(c) < 0x10000 else f"\\U{ord(c):08x}")
+                 if unicodedata.category(c) in HIDDEN_CATEGORIES else c)
+        if size + len(piece) > limit:
+            break
+        kept.append(piece)
+        size += len(piece)
+    return "".join(kept)
+
+
+# What step_stop_line gives for a stop that names no cause at all.
+NO_STOP_LINE = "the step stopped and gave no line that says why"
+
+
+def step_stop_line(answer):
+    """The line that says why a step stopped, from the runner's answer (#702): the step's own line first, then the
+    runner's. A step that stops writes its line in the messages of its output (mc_common.main), so a stop such as a
+    config file that is not there (claude_cli.ConfigFileMissing) names its path there, with no runner `error`. A step
+    that wrote no JSON object leaves its line on stderr, which the runner gives back as stderr_tail: its last line that is
+    not blank. Then the runner's `error`, and with none of the three a fixed text, never None."""
+    if not isinstance(answer, dict):
+        return NO_STOP_LINE
+    output = answer.get("output")
+    said = output.get("messages") if isinstance(output, dict) else None
+    lines = [m for m in said if isinstance(m, str) and m.strip()] if isinstance(said, list) else []
+    if lines:
+        return "; ".join(lines)
+    tail = answer.get("stderr_tail")
+    lines = [line for line in tail.splitlines() if line.strip()] if isinstance(tail, str) else []
+    if lines:
+        return lines[-1]
+    error = answer.get("error")
+    if isinstance(error, str) and error.strip():
+        return error
+    return NO_STOP_LINE
+
+
+# The escapes that one_line writes, as mc_common.ESCAPE finds them.
+ESCAPE = re.compile(r"\\u[0-9a-f]{4}|\\U[0-9a-f]{8}")
+
+
+def cut_whole_escapes(text, limit):
+    """The first `limit` characters of a text whose escapes one_line already wrote, or fewer: an escape that the cut would
+    split is left out whole, so a second cut never ends in a part of one (a port of mc_common.cut_whole_escapes, #378)."""
+    text = str(text)
+    for m in ESCAPE.finditer(text, 0, limit + 10):
+        if m.start() < limit < m.end():
+            return text[:m.start()]
+    return text[:limit]
+
+
+class State(TypedDict, total=False):
+    request: dict
+    window: dict
+    settings: dict
+    start: dict
+    servers: list
+    build: dict
+    investigations: list
+    variants_checks: dict
+    approvals: dict
+    history: dict
+    report: dict
+    finish: dict
+    answer: dict
+    resume_check: dict
+    call_check: dict
+    decide: dict
+    fix_tests: list
+    fixes: dict
+    reopen: bool
+    ran_out: bool
+
+
+class KeyFileUnread(Exception):
+    """The runner's key file was not read. The line names the error's type only: the error's own text holds the path
+    with the home folder put in (under sudo, root's) or bytes of the file. It names --key-file as given only when the
+    value holds /, \\ or ~, as a path does: a key pasted where the path belongs is not shown."""
+
+    def __init__(self, key_file, error):
+        given = key_file if any(c in key_file for c in "/\\~") else "(not shown: it holds no /, \\ or ~)"
+        super().__init__(f"Not run: the key file of --key-file {given} was not read ({type(error).__name__}); give "
+                         f"--key-file the full path of the runner's key file (~ is the home folder of the account that "
+                         f"runs this, which is root's under sudo)")
+
+
+class Runner:
+    """POSTs a body to /steps/<name> of the step runner and returns its answer, refusals included, as n8n's
+    "Never Error" does. Each wait is the step's timeout_seconds plus 30 seconds. A call that drops before the runner
+    answers (refused, cut, or timed out) is an `error` answer too, as n8n's "On Error: continue" makes it one, so the
+    wiring takes the way of a failed step; `tries` tries a dropped call again, WRITE_WAIT_SECONDS apart."""
+
+    def __init__(self, url, key_file, steps_file):
+        self.url = url.rstrip("/")
+        # Path.expanduser raises RuntimeError for a ~name whose account does not exist.
+        try:
+            self.key = Path(key_file).expanduser().read_text(encoding="utf-8-sig").strip()
+        except (OSError, RuntimeError, UnicodeError) as e:
+            raise KeyFileUnread(key_file, e) from None
+        # The key goes in a header: http.client raises on the first step for a character it cannot send (a BOM left
+        # in, a line break inside), with the key in the error's text. A key that is not printable ASCII with no space
+        # (or is empty) is refused here, before any step, as a key file that was not read.
+        if not self.key or any(not "!" <= c <= "~" for c in self.key):
+            raise KeyFileUnread(key_file, ValueError())
+        steps = json.loads(Path(steps_file).read_text(encoding="utf-8"))["steps"]
+        self.waits = {s["name"]: s.get("timeout_seconds", 30) + 30 for s in steps}
+
+    def __call__(self, name, body, tries=1):
+        data = json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(f"{self.url}/steps/{name}", data=data, method="POST",
+                                     headers={"Content-Type": "application/json", "X-Step-Runner-Key": self.key})
+        for attempt in range(1, tries + 1):
+            try:
+                with OPENER.open(req, timeout=self.waits.get(name, 60)) as resp:
+                    answer = json.loads(resp.read().decode("utf-8"))
+                if isinstance(answer, dict):
+                    return answer
+                return {"status": "error", "continue": False, "error": not_an_object("the runner's answer", answer)}
+            except urllib.error.HTTPError as e:
+                if 300 <= e.code < 400:
+                    return {"status": "error", "continue": False,
+                            "error": f"runner answered {e.code}, a redirect, which is not followed"}
+                try:
+                    answer = json.loads(e.read().decode("utf-8"))
+                    if isinstance(answer, dict):
+                        return answer
+                    return {"status": "error", "continue": False,
+                            "error": not_an_object(f"runner answered {e.code}, and its body", answer)}
+                except (ValueError, RecursionError):
+                    return {"status": "error", "continue": False, "error": f"runner answered {e.code}"}
+                except (OSError, http.client.HTTPException) as cut:
+                    # The runner's 413 refuses a body over its max_body_bytes before reading it, and on Windows the
+                    # reset of the unread body can cut the answer's own body: the status alone then names the cause.
+                    why = f" (a body of {len(data)} bytes is over its max_body_bytes)" if e.code == 413 else ""
+                    return {"status": "error", "continue": False,
+                            "error": f"runner answered {e.code}{why}, its body could not be read: {type(cut).__name__}"}
+            except (OSError, http.client.HTTPException) as e:
+                dropped = f"{name}: no answer from the runner after {attempt} tries: {type(e).__name__}"
+            except (ValueError, RecursionError) as e:
+                return {"status": "error", "continue": False, "error": f"the runner's answer is not JSON: {type(e).__name__}"}
+            if attempt < tries:
+                time.sleep(WRITE_WAIT_SECONDS)
+        return {"status": "error", "continue": False, "error": dropped}
+
+
+class LiteReplay:
+    """Lite's MCP answers read from a file: {"<tool>": answer} or {"<tool>": {"<server>": answer}}.
+    The live MCP client is not wired yet (see README)."""
+
+    def __init__(self, path):
+        self.answers = json.loads(Path(path).read_text(encoding="utf-8"))
+
+    def __call__(self, tool, args):
+        a = self.answers.get(tool, {"status": "error", "message": f"no replay answer for {tool}"})
+        server = args.get("server_name")
+        if isinstance(a, dict) and server in a:
+            a = a[server]
+        return a
+
+
+# What the Lite token may be: printable ASCII with no space, quote, apostrophe or backslash, on one line. It is the same
+# class as TOKEN_SHAPE of engines/step-runner/agents/claude_cli.py, and tests/test_token_shape.py requires the two
+# rules to be the same. The HTTP client refuses a header with a bare line break, but sends
+# a folded line, a tab or a leading space as they are, and a Lite that echoes such a header in another form (escaped,
+# white space closed up) gives back a text where one_line does not find the token. repr and JSON write a quote, an
+# apostrophe and a backslash as escapes, so a token with none of them is written by repr as it is. The token is checked
+# as it is read, with no strip: a space around it is refused, not cut. An empty token is not checked: with no
+# LITE_MCP_TOKEN set, the calls carry "Bearer " with nothing after it.
+# The rule takes 1,024 characters at most (#547): a longer token is refused with LITE_TOKEN_REFUSED before any
+# request, and fullmatch gives up at the character past the cap, so a token of any length is refused fast. TOKEN_SHAPE
+# of claude_cli has the same cap.
+LITE_TOKEN_SHAPE = re.compile(r"[\x21\x23-\x26\x28-\x5b\x5d-\x7e]{1,1024}")
+LITE_TOKEN_REFUSED = ("Not run: LITE_MCP_TOKEN is not printable ASCII with no space, quote, apostrophe or backslash on "
+                      "one line")
+
+
+def lite_token_refused(token):
+    """LITE_TOKEN_REFUSED for a token that is not empty and not of LITE_TOKEN_SHAPE (fullmatch, so also for one
+    over 1,024 characters), else None. The line
+    holds no part of the token."""
+    return LITE_TOKEN_REFUSED if token and not LITE_TOKEN_SHAPE.fullmatch(token) else None
+
+
+WALK_DEPTH, WALK_SIZE = 32, 10000
+TEXT_TOO_BIG = "[a text nested more than 32 levels deep or holding more than 10000 values: not shown]"
+
+
+def token_walked(value, token):
+    """The str of a text of Lite's that is not a string (an object, a list, a number, None), with Lite's token hidden in
+    each string of it first (#525). str writes each string inside with repr, which doubles the backslash of a JSON
+    escape, so token_pattern would not find the token in the str. Each string, the keys of an object too, gets [hidden]
+    for each form of token_pattern in any letter case; bytes are read as Latin-1 and hidden the same way; objects, lists
+    and tuples are built again of their walked items; an integer, a float, True, False and None stay as they are (one_line
+    looks for the token in the str again); any other value becomes [not shown]. Two keys that hide to one text keep one
+    key, with the later value. The top value is level 0 and each item or key is one level below its container: a value
+    past level WALK_DEPTH, or more than WALK_SIZE values in all (keys counted), gives TEXT_TOO_BIG, which holds no part
+    of the text. The depth bound keeps the recursion far below the recursion limit of Python, and a RecursionError in
+    the walk gives TEXT_TOO_BIG too."""
+    pattern = re.compile(token_pattern(token), re.IGNORECASE) if token else None
+    seen = 0
+
+    def walk(node, depth):
+        nonlocal seen
+        seen += 1
+        if seen > WALK_SIZE or depth > WALK_DEPTH:
+            raise OverflowError
+        if isinstance(node, (bytes, bytearray)):
+            node = bytes(node).decode("latin-1")
+        if isinstance(node, str):
+            return pattern.sub("[hidden]", node) if pattern else node
+        if isinstance(node, dict):
+            return {walk(k, depth + 1): walk(v, depth + 1) for k, v in node.items()}
+        if isinstance(node, list):
+            return [walk(item, depth + 1) for item in node]
+        if isinstance(node, tuple):
+            return tuple(walk(item, depth + 1) for item in node)
+        return node if node is None or isinstance(node, (bool, int, float)) else "[not shown]"
+
+    try:
+        return str(walk(value, 0))
+    except (OverflowError, RecursionError):
+        return TEXT_TOO_BIG
+
+
+class LiteMCP:
+    """Lite's tools over MCP: one JSON-RPC tools/call POST to the Streamable HTTP address with a bearer token, read as a JSON
+    answer or as the first data line of an event stream. It gives back the tool's text parsed as JSON, which is what the
+    replay file gives and what the morning-check steps read, and a failed call as {"status": "error", "message": ...}, as a
+    replay file without the answer."""
+
+    def __init__(self, url, token):
+        self.url, self.token = url, token
+
+    def __call__(self, tool, args):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": tool, "arguments": args}}).encode("utf-8")
+        headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                   "Accept": "application/json, text/event-stream"}
+        try:
+            with OPENER.open(urllib.request.Request(self.url, body, headers), timeout=60) as resp:
+                text = resp.read().decode("utf-8")
+        except urllib.error.HTTPError as e:
+            return {"status": "error", "message": f"Lite answered {e.code} to {tool}"}
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            return {"status": "error", "message": f"Lite did not answer {tool}: {type(e).__name__}"}
+        data = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
+        try:
+            doc = json.loads(data[0] if data else text)
+        except (ValueError, RecursionError):
+            return {"status": "error", "message": f"Lite's answer to {tool} is not JSON"}
+        if not isinstance(doc, dict):
+            return {"status": "error", "message": not_an_object(f"Lite's answer to {tool}", doc)}
+        result = doc.get("result")
+        if not isinstance(result, dict):
+            # Of a JSON-RPC error object only its code, when it is an integer that fits in 32 bits, and at most 200
+            # characters of its message, counted after the escapes, with Lite's token hidden first, on one line, are kept.
+            err = doc.get("error") if isinstance(doc.get("error"), dict) else {}
+            code, said = err.get("code"), err.get("message")
+            parts = ([f"code {code}"] if isinstance(code, int) and not isinstance(code, bool) and -2**31 <= code < 2**31
+                     else [])
+            parts += [one_line(said, 200, self.token)] if isinstance(said, str) else []
+            detail = f": {', '.join(parts)}" if parts else ""
+            return {"status": "error", "message": f"Lite refused the call of {tool}{detail}"}
+        content = result.get("content")
+        if not isinstance(content, list):
+            return {"status": "error", "message": f"the content in the result of {tool} is not a list"}
+        texts = [b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+        if result.get("isError") is True or not texts or not isinstance(texts[0], str):
+            first = texts[0] if texts else f"{tool} gave no text"
+            shown = first if isinstance(first, str) else token_walked(first, self.token)
+            return {"status": "error", "message": one_line(shown, 300, self.token)}
+        try:
+            return json.loads(texts[0])
+        except (ValueError, RecursionError):
+            return {"status": "error", "message": f"the text of {tool} is not JSON"}
+
+
+def now_utc():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def out(answer):
+    """The step's own JSON, as n8n's `$json.output ?? $json`."""
+    return answer.get("output") if isinstance(answer.get("output"), dict) else answer
+
+
+def without(answer, key):
+    """The answer with one key dropped from its output, as the Set steps "Record, checked" and "Record, not checked"."""
+    if isinstance(answer.get("output"), dict):
+        return {**answer, "output": {k: v for k, v in answer["output"].items() if k != key}}
+    return answer
+
+
+def resume_link(base, thread_id):
+    """The link that names the wait of a thread: the base, then the thread id as the last path part. The approval file
+    and the approver's token carry it (build_approvals refuses a link that is not http or https), and the fixes write
+    compares it with the approval file as text, so `run` and `resume` must be given the same base. A link that urlsplit
+    does not give back as it is (a tab, CR or LF, which urlsplit drops; an empty ? or #, which geturl drops; a host
+    urlsplit refuses) is refused, so the link the listener and link_refused read is the text the fixes write
+    compares."""
+    if not isinstance(base, str) or not base.startswith(("http://", "https://")):
+        raise ValueError("--resume-url must be an http or https link")
+    link = f"{base.rstrip('/')}/{thread_id}"
+    try:
+        same = urllib.parse.urlsplit(link).geturl() == link
+    except ValueError:
+        same = False
+    if not same:
+        raise ValueError("--resume-url must give a link that reads the same once split: no tab, CR or LF (a base read "
+                         "from a file with Windows line ends keeps its CR), no empty ? or #, and a host urlsplit takes")
+    return link
+
+
+def night_link(interrupts):
+    """The night's link: the resume_url of the first request in the wait's interrupt that has one, else the interrupt's
+    own resume_url, else None. build_approvals puts its link in each request, the approval file and the approver's token
+    (`aud`), so the signer posts there and the fixes write compares it. The interrupt's own link is the one of the
+    process that ran wait_for_approval, which differs when a run that stopped between the two (the report write) is
+    picked up with another base."""
+    waits = [i for i in interrupts if isinstance(i, dict)]
+    for i in waits:
+        for r in i.get("requests") if isinstance(i.get("requests"), list) else []:
+            link = r.get("request").get("resume_url") if isinstance(r, dict) and isinstance(r.get("request"), dict) else None
+            if isinstance(link, str) and link:
+                return link
+    return next((i["resume_url"] for i in waits if isinstance(i.get("resume_url"), str) and i["resume_url"]), None)
+
+
+def link_refused(link, interrupts, thread_id, command="resume"):
+    """Why a resume (or a pick-up past the wait, `command` run) with the link of --resume-url (split) would not reach the
+    night's wait or its fixes write, or None: the signer posts to the night's link and the fixes write refuses any
+    other, so the link must be that one. The line shows the night's base (its link without the thread), the value to
+    give --resume-url. The links are compared as text, as the fixes write compares them."""
+    night = night_link(interrupts)
+    if night is None or night == link.geturl():
+        return None
+    base = night[:-len(thread_id) - 1] if night.endswith(f"/{thread_id}") else night.rsplit("/", 1)[0]
+    return (f"--resume-url gives the link {link.geturl()}, but the night's requests carry {night}: give {command} the "
+            f"base that run had, --resume-url {base}")
+
+
+def listen_refused(link, port, interrupts, thread_id):
+    """Why `resume --listen` does not bind for the wait's link (split, with its port), or None: the link must be the
+    night's (link_refused), and its port one the signer can post to."""
+    stop = link_refused(link, interrupts, thread_id)
+    if stop:
+        return stop
+    if port == 0:
+        return "cannot listen on 127.0.0.1:0, the port of --resume-url: the signer cannot post to port 0"
+    return None
+
+
+def bind_refused(link, port, error):
+    """The one line of a listener bind that failed, naming the setting and the port. On Linux only root may listen on a
+    port under 1024, so a PermissionError there names root."""
+    why = type(error).__name__
+    if isinstance(error, PermissionError) and port < 1024:
+        why += (": on Linux only root may listen on a port under 1024, so run this resume --listen as root there, with "
+                "--key-file as a full path (under sudo, ~ is root's home folder), and give the next night's run and "
+                "resume a --resume-url with a port of 1024 or more")
+    given = "" if link.port is not None else " (80: the link gives no port)"
+    return f"cannot listen on 127.0.0.1:{port}, the port of --resume-url{given}: {why}"
+
+
+def parse_end(wait_until):
+    """The end of the wait as an aware time, or None when build_approvals gave none that can be read."""
+    try:
+        end = datetime.datetime.fromisoformat(wait_until.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return end if end.tzinfo is not None else None
+
+
+def wait_ran_out(wait_until):
+    """True at or after the end of the wait. A wait with no end that can be read never runs out."""
+    end = parse_end(wait_until)
+    return end is not None and datetime.datetime.now(datetime.timezone.utc) >= end
+
+
+def verified(check):
+    """Only an answer that approval-check-resume verified ends the wait with a token."""
+    return check.get("continue") is True and out(check).get("resume") is True
+
+
+def answer_authorization(answer):
+    """The Authorization value that decide gets for an answer, read as approval-check-resume reads the answer's one token
+    (answer_token of components/approval-gate/approval_gate.py): the header when the answer has one, since with a header
+    a token in the body must be that same token or the answer is refused; with no header, `Bearer ` and the token in the
+    body, as Windmill builds it. So decide reads the token that check-resume verified, and only that one. The value
+    reaches decide only when check-resume verified the answer; for any other answer it is never read."""
+    header = answer.get("authorization")
+    if header is not None:
+        return header
+    body = answer.get("body")
+    if isinstance(body, str):
+        try:
+            body = json.loads(body)
+        except (ValueError, RecursionError):
+            return None
+    token = body.get("token") if isinstance(body, dict) else None
+    return "Bearer " + token if isinstance(token, str) else None
+
+
+# The status words of a step's output: STATUS_WORDS of engines/step-runner/step_runner.py.
+STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
+
+
+def goes_on(answer):
+    """True when the step ran clean and its own output says continue true: exit code 0, an output object with a status
+    word, and continue the boolean true. Every branch on a step's answer reads `output.continue` through it, as n8n's
+    Ifs and Windmill's branches do: "Any finding?", "Number check possible?", "Any variants input?", "Any approval?",
+    "Any approved?", and the stops that end the run, "Window set?", "Run started?", "Report written?", "Run finished?"
+    and "Fixes written?". Two branches do not: a server's gate is read from its output alone, as n8n's "Gate passed?",
+    and the end of the wait reads the top level of approval-check-resume and its `output.resume` (`verified`), where n8n
+    has no If, because its Wait checks the JWT itself. So a step that answers error with continue true goes on at every
+    branch, as in n8n: a night where one server's gate answers error and another server has findings is status error
+    with continue true, which the runner answers with continue false at the top, because an error never continues. The
+    exit code and the status word are the runner's own checks (top_level of step_runner.py), which a read of
+    `output.continue` alone loses. The runner gives a null output when the output says continue true and the exit code
+    is not 0 or the status is not a status word (#320), so such a step does not go on; the checks here stop an answer
+    that keeps that output as well. A crash, a timeout and a dropped call (no output and no exit code 0), an output that
+    is not an object, and a continue that is not the boolean true (`"true"` or `1`) do not go on either."""
+    o = answer.get("output")
+    return (answer.get("exit_code") == 0 and isinstance(o, dict) and o.get("status") in STATUS_WORDS
+            and o.get("continue") is True)
+
+
+def checkpoint_file(path, command):
+    """The SQLite connection to the checkpoint file. `run` makes the file when it is missing; `resume` and `state` open
+    only a file that is there (mode=rw), so a typo in --checkpoints makes no new empty file and runs nothing."""
+    mode = "rwc" if command == "run" else "rw"
+    uri = f"{Path(path).expanduser().resolve().as_uri()}?mode={mode}"
+    return sqlite3.connect(uri, uri=True, check_same_thread=False)
+
+
+def build_graph(step, lite, thread_id, resume_base=None):
+    resume_url = resume_link(resume_base or RESUME_BASE, thread_id)
+
+    def run_window(s):
+        r = s.get("request", {})
+        # A field the request leaves out is left out of the body too, as the n8n webhook does: the step reads a missing
+        # window_hours as the config's and a missing window_end as the latest window, and refuses a null window_hours.
+        w = step("morning-check-run-window", {**{k: r[k] for k in ("window_hours", "window_end", "rerun") if k in r},
+                                              "trigger": r.get("trigger", "webhook"), "execution_id": thread_id,
+                                              "engine": "langgraph"})
+        if not goes_on(w):
+            raise StepStopped(f"Run window failed: {json.dumps(w)[:500]}")
+        o = w["output"]
+        settings = {"window_hours": o.get("window_hours"), "window_end": o.get("window_end"), "run_key": o.get("run_key"),
+                    "run_at": now_utc(), "collectors": o.get("expected_collectors"),
+                    "ledger_run_key": o.get("ledger_run_key")}
+        return {"window": w, "settings": settings}
+
+    def start_run(s):
+        o = s["window"]["output"]
+        a = step("morning-check-run-ledger", {"call": "start_run", "run_key": s["settings"]["ledger_run_key"],
+                                              "scheduled_for": o.get("scheduled_for"), "started_by": o.get("started_by")})
+        if not goes_on(a):
+            raise StepStopped(f"Ledger start failed: {json.dumps(a)[:500]}")
+        return {"start": a}
+
+    def read_servers(s):
+        st = s["settings"]
+        listed = lite("list_servers", {})
+        # Lite answers {"servers": [...]}; n8n splits content[0].text.servers and goes on only when it is a list with a row.
+        rows = listed.get("servers") if isinstance(listed, dict) else None
+        if not isinstance(rows, list) or not rows:
+            word = listed.get("status") if isinstance(listed, dict) else None
+            token = getattr(lite, "token", "")
+            if word is None or word == "":
+                msg = "Lite listed no servers"
+            elif not isinstance(word, str):
+                # A list, an object or a number would go through its repr, whose escapes the cut does not know: the fixed
+                # text of the morning-check steps (mc_common.STATUS_NOT_TEXT), unquoted (#619).
+                msg = f"list_servers has {STATUS_NOT_TEXT}"
+            else:
+                # Lite's own text: the token step, the escapes and the cut, at 40 for the word and 200 for the message. A
+                # message that is not text gives the fixed text of mc_common.message_text, and a missing one gives "".
+                said = listed.get("message")
+                said = said if isinstance(said, str) else ("" if said is None else "the message is not text")
+                # one_line at 300 keeps every text of LiteMCP whole (it cuts at 200 and 300 itself), then the cut at 40 and
+                # 200 leaves out an escape it would split, as mc_common.status_text does (#619).
+                word_text = cut_whole_escapes(one_line(word, 300, token), 40)
+                said_text = cut_whole_escapes(one_line(said, 300, token), 200)
+                msg = f"list_servers answered {word_text}: {said_text}"
+            # The stand-in server of n8n and Windmill, so build-findings reads the gate and keeps Lite's message.
+            return {"servers": [{"server": "(server list)", "gate": {"status": "error", "continue": False,
+                                                                     "messages": [msg]}}]}
+        records = []
+        for row in rows:
+            if not isinstance(row, dict):
+                # A row that is not an object names no server: its record has none, so build-findings refuses the list.
+                records.append({"server": None, "gate": {"status": "error", "continue": False,
+                                                         "messages": ["list_servers gave a row that is not an object"]}})
+                continue
+            server, display = row.get("server_name"), row.get("display_name")
+            entry = {"server": server, "display_name": display, "window_end": st["window_end"],
+                     "window_hours": st["window_hours"], "as_of": now_utc(), "collectors": [], "collection_logs": {},
+                     "schedules": {}}
+            for collector in st["collectors"] or []:
+                # The schedules first, then the log, as n8n's "Read schedules" and "Read collection log".
+                schedule = lite("get_collector_schedules", {"server_name": server, "collector_name": collector})
+                log = step("morning-check-read-collection-log", {"server": server, "collector": collector,
+                                                                 "window_end": st["window_end"],
+                                                                 "window_hours": st["window_hours"]})
+                entry["collectors"].append(collector)
+                entry["collection_logs"][collector] = (log.get("output") or {}).get("collection_log") or {
+                    "status": "error", "message": "the log read gave no answer: " + one_line(step_stop_line(log), 200,
+                                                                   getattr(lite, "token", ""))}
+                entry["schedules"][collector] = schedule
+            mapped = step("morning-check-lite-to-gate", entry)
+            gate = out(step("collection-health-gate", (mapped.get("output") or {}).get("gate_input") or {}))
+            if gate.get("continue") is not True:
+                records.append({"server": server, "display_name": display, "gate": gate})
+                continue
+            window = {"server_name": server, "hours_back": st["window_hours"], "as_of": st["window_end"]}
+            records.append({"server": server, "display_name": display, "gate": gate,
+                            "blocking": lite("get_blocked_process_reports", window),
+                            "deadlocks": lite("get_deadlocks", window),
+                            "query_store": lite("get_query_store_regressions", {**window, "full_text": True}),
+                            "collection_logs": entry["collection_logs"],
+                            "server_config": lite("get_server_config", {"server_name": server}),
+                            "query_store_health": lite("get_query_store_health", {"server_name": server})})
+        return {"servers": records}
+
+    def build_findings(s):
+        st = s["settings"]
+        b = step("morning-check-build-findings", {"servers": s["servers"], "window_end": st["window_end"],
+                                                  "window_hours": st["window_hours"]})
+        return {"build": b, "investigations": []}
+
+    def findings(s):
+        # goes_on: the step's own continue, with the runner's exit-code and status-word checks.
+        return (s["build"]["output"].get("findings") or []) if goes_on(s["build"]) else []
+
+    def after_findings(s):
+        return "investigate" if len(s["investigations"]) < len(findings(s)) else "variants"
+
+    def investigate(s):
+        f = findings(s)[len(s["investigations"])]
+        inv = step("investigation-step", f.get("investigate"))
+        chk = step("morning-check-check-input", {"finding": f, "investigation": inv})
+        # goes_on, as n8n's "Number check possible?" reads output.continue.
+        num = step("number-check", chk["output"]["number_check_input"]) if goes_on(chk) else None
+        record = {"finding_id": f.get("id"), "investigation": without(inv, "tool_data"),
+                  "check_input": without(chk, "number_check_input"), "number_check": num}
+        return {"investigations": s["investigations"] + [record]}
+
+    def variants(s):
+        st = s["settings"]
+        v = step("morning-check-variants-input", {"build": s["build"], "investigations": s["investigations"],
+                                                  "run_key": st["run_key"]})
+        checks = {}
+        # goes_on, as findings(): a night where one investigation answered error and another finding has an input is
+        # `status` error with continue true, and query-variants runs for that input, as in n8n and Windmill.
+        if goes_on(v):
+            for item in v["output"].get("variants_inputs") or []:
+                q = step("query-variants", item)
+                checks[item.get("finding_id")] = out(step("query-variants-check", {"input": item, "output": out(q)}))
+        return {"variants_checks": checks}
+
+    def build_approvals(s):
+        st = s["settings"]
+        a = step("morning-check-build-approvals", {"build": s["build"], "investigations": s["investigations"],
+                                                   "run_key": st["run_key"], "variants_checks": s["variants_checks"],
+                                                   "resume_url": resume_url, "now": now_utc()})
+        return {"approvals": a}
+
+    def finding_history(s):
+        h = step("morning-check-finding-history", {"window_end": s["settings"]["window_end"],
+                                                   "servers": [{"server": r["server"], "gate": r["gate"]} for r in s["servers"]],
+                                                   "build": s["build"], "investigations": s["investigations"]})
+        return {"history": h}
+
+    def write_report(s):
+        st = s["settings"]
+        if s.get("reopen"):
+            # A pick-up at the report write. The failed write finished the ledger run as failed, and the ledger refuses a
+            # step of a run that ended, so start_run opens it again first (decision restarted, or resumed when it never
+            # ended).
+            o = s["window"]["output"]
+            a = step("morning-check-run-ledger", {"call": "start_run", "run_key": st["ledger_run_key"],
+                                                  "scheduled_for": o.get("scheduled_for"), "started_by": o.get("started_by")})
+            if not goes_on(a):
+                raise StepStopped(f"Ledger restart failed: {json.dumps(a)[:500]}")
+        w = step("morning-check-write-report-with-ledger", {
+            "window_end": st["window_end"], "window_hours": st["window_hours"], "run_key": st["run_key"],
+            "run_at": st["run_at"], "servers": [{"server": r["server"], "gate": r["gate"]} for r in s["servers"]],
+            "build": s["build"], "investigations": s["investigations"], "history": s["history"],
+            "approvals": s["approvals"], "ledger_run_key": st["ledger_run_key"],
+            "rerun": s["window"]["output"].get("rerun")}, tries=WRITE_TRIES)
+        if not goes_on(w):
+            step("morning-check-run-ledger", {"call": "finish_run", "run_key": st["ledger_run_key"], "run_status": "failed"})
+            raise StepStopped(f"Report not written: {json.dumps(w)[:500]}")
+        return {"report": w, "reopen": False}
+
+    def finish_run(s):
+        # The run ends succeeded only when the report write's own output says findings_complete the boolean true, and
+        # incomplete otherwise (false, a missing field, null, "true", 1, no output), as n8n's "Finish run" reads
+        # `output?.findings_complete === true` (#418). A write that did not go on ended the run failed in write_report,
+        # before this node, as n8n's "Report written?" goes to "Finish run, failed" first.
+        r = s.get("report")
+        o = r.get("output") if isinstance(r, dict) else None
+        complete = isinstance(o, dict) and o.get("findings_complete") is True
+        f = step("morning-check-run-ledger", {"call": "finish_run", "run_key": s["settings"]["ledger_run_key"],
+                                              "run_status": "succeeded" if complete else "incomplete"})
+        if not goes_on(f):
+            raise StepStopped(f"Run not finished: {json.dumps(f)[:500]}")
+        return {"finish": f}
+
+    def any_approval(s):
+        return "wait_for_approval" if goes_on(s["approvals"]) else END
+
+    def wait_for_approval(s):
+        # LangGraph checks nothing on a resume, so the answer goes to the approval gate's check-resume before any other
+        # step: only a token signed by the approver's key, for the requests of this wait, ends the wait (the n8n Wait
+        # checks its JWT itself). Any other answer goes back to a new wait, and no other step runs, until the wait ends.
+        # The end is build_approvals' wait_until, read from the state on every wait, so a refused answer never moves it.
+        # An answer at or after the end with no verified token goes to decide with no token, as the n8n Wait at its
+        # limit: every request is then expired, and the fixes record is written.
+        requests = s["approvals"]["output"].get("requests")
+        wait_until = s["approvals"]["output"].get("wait_until")
+        answer = interrupt({"requests": requests, "resume_url": resume_url, "wait_until": wait_until})
+        answer = answer if isinstance(answer, dict) else {}
+        c = step("approval-check-resume", {"authorization": answer.get("authorization"), "body": answer.get("body"),
+                                           "requests": requests})
+        new = {"answer": {"authorization": answer_authorization(answer)}, "resume_check": c,
+               "ran_out": not verified(c) and (LISTENER_WAKE.get() or wait_ran_out(wait_until))}
+        # An answer with neither a header nor a body is no call that came in: the listener sends it at wait_until. Only
+        # the check of a call that came in is kept for decide, so the wake's own check never reads as a refused answer.
+        if answer.get("authorization") is not None or answer.get("body") is not None:
+            new["call_check"] = c
+        return new
+
+    def resume_checked(s):
+        return "decide" if verified(s["resume_check"]) or s.get("ran_out") is True else "wait_for_approval"
+
+    def decide(s):
+        # The claims are the ones check-resume verified, not the ones the answer says it has. A wait that ran out with no
+        # verified token passes null for both, so nothing the answer holds reaches decide. resume_check is the output of
+        # the check of the last call that came in, or null when no call came in or that check has no output (a dropped
+        # call), as n8n's `$('Check resume').last().json.output ?? null`. The same check, not the same calls: every POST
+        # the listener takes, and every approval file with a header or a body, is a call that came in, where n8n's Wait
+        # refuses a call with no valid token before "Check resume" runs.
+        ok = verified(s["resume_check"])
+        d = step("morning-check-approval-decide", {"requests": s["approvals"]["output"].get("requests"),
+                                                   "jwt_payload": out(s["resume_check"]).get("jwt_payload") if ok else None,
+                                                   "authorization": s["answer"].get("authorization") if ok else None,
+                                                   # The engine's own end of the wait (ran_out, from wait_until or the listener's wake),
+                                                   # never a field of the answer, so no call can end a request early (#576).
+                                                   "wait_ran_out": s.get("ran_out") is True and not ok,
+                                                   "resume_check": (s.get("call_check") or {}).get("output")})
+        return {"decide": d}
+
+    def fix_tests(s):
+        tests = []
+        # goes_on, as n8n's "Any approved?" reads output.continue.
+        if goes_on(s["decide"]):
+            for entry in s["decide"]["output"].get("approved") or []:
+                tests.append({"request_id": entry.get("request_id"), "fix_test": step("fix-test", entry)})
+        return {"fix_tests": tests}
+
+    def write_fix_results(s):
+        st = s["settings"]
+        w = step("morning-check-write-report", {"mode": "fixes", "window_end": st["window_end"],
+                                                "window_hours": st["window_hours"], "run_key": st["run_key"],
+                                                "run_at": st["run_at"], "resume_url": resume_url,
+                                                "decide": s["decide"], "fix_tests": s["fix_tests"]}, tries=WRITE_TRIES)
+        if not goes_on(w):
+            raise StepStopped(f"Fixes not written: {json.dumps(w)[:500]}")
+        return {"fixes": w}
+
+    g = StateGraph(State)
+    for name, fn in [("run_window", run_window), ("start_run", start_run), ("read_servers", read_servers),
+                     ("build_findings", build_findings), ("investigate", investigate), ("variants", variants),
+                     ("build_approvals", build_approvals), ("finding_history", finding_history),
+                     ("write_report", write_report), ("finish_run", finish_run),
+                     ("wait_for_approval", wait_for_approval), ("decide", decide), ("fix_tests", fix_tests),
+                     ("write_fix_results", write_fix_results)]:
+        g.add_node(name, fn)
+    g.add_edge(START, "run_window")
+    g.add_edge("run_window", "start_run")
+    g.add_edge("start_run", "read_servers")
+    g.add_edge("read_servers", "build_findings")
+    g.add_conditional_edges("build_findings", after_findings, ["investigate", "variants"])
+    g.add_conditional_edges("investigate", after_findings, ["investigate", "variants"])
+    g.add_edge("variants", "build_approvals")
+    g.add_edge("build_approvals", "finding_history")
+    g.add_edge("finding_history", "write_report")
+    g.add_edge("write_report", "finish_run")
+    g.add_conditional_edges("finish_run", any_approval, ["wait_for_approval", END])
+    g.add_conditional_edges("wait_for_approval", resume_checked, ["decide", "wait_for_approval"])
+    g.add_edge("decide", "fix_tests")
+    g.add_edge("fix_tests", "write_fix_results")
+    g.add_edge("write_fix_results", END)
+    return g
+
+
+class DeadlineReader(io.RawIOBase):
+    """The read side of the listener's socket. Each read waits only for what is left of `deadline`, a time.monotonic()
+    value that the handler sets, and a read at or past it raises TimeoutError. So a sender that sends one byte at a
+    time is cut at the deadline, not one timeout after its last byte."""
+
+    def __init__(self, sock, deadline):
+        self.sock, self.deadline = sock, deadline
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the listener's deadline for this request passed")
+        self.sock.settimeout(left)
+        return self.sock.recv_into(b)
+
+
+class AnswerHandler(http.server.BaseHTTPRequestHandler):
+    """One answer of the approver: a POST to the exact path of the wait's link, with one Content-Length of at most
+    LISTEN_BODY_MAX, at most one Authorization header, no Origin header and one Host header of `AnswerServer.hosts`
+    (otherwise 403 and 400, as the step runner answers, each with one `listener` line on stderr that names the Origin
+    header or the listener's own Host values). The header and the body go to the wait as they came, and only
+    approval-check-resume, in the graph, decides whether they end it. Nothing of a request is printed or logged: the
+    header and the body carry the token. Any other method is answered 501 by the base class, and nothing resumes.
+
+    The head and the body of a request are read under one deadline, set when the listener takes the connection:
+    LISTEN_REQUEST_SECONDS later, or the server's `until` (wait_until) when that comes first. Both are time.monotonic()
+    values, so a step of the wall clock does not move them. A sender that has not sent its whole request by then is
+    closed with no reply (the base class ends the request on the TimeoutError), and the listener takes the next one."""
+
+    def log_message(self, format, *args):
+        pass
+
+    def setup(self):
+        super().setup()
+        self.rfile.close()
+        self.reader = DeadlineReader(self.connection, self.deadline(LISTEN_REQUEST_SECONDS))
+        self.rfile = io.BufferedReader(self.reader)
+
+    def deadline(self, seconds):
+        """`seconds` from now, as a time.monotonic() value, and never past the server's `until`."""
+        end = time.monotonic() + seconds
+        return end if self.server.until is None else min(end, self.server.until)
+
+    def reply(self, code):
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+    def refuse(self, code):
+        """A refusal sent before the request's body is read. Windows answers a socket closed with unread data with a
+        reset, which can reach the sender before the reply. So the reply goes first, the write side is shut, and what
+        the sender still sends is read and dropped until it closes: at most LISTEN_DRAIN_MAX bytes within
+        LISTEN_DRAIN_SECONDS, and never past the server's `until` (wait_until). Past any of them the socket is closed as
+        it is. So a refused request holds the one listener for its head (up to LISTEN_REQUEST_SECONDS, see the class)
+        and then for up to LISTEN_DRAIN_SECONDS more, and neither goes past wait_until."""
+        self.reply(code)
+        self.close_connection = True
+        self.reader.deadline = self.deadline(LISTEN_DRAIN_SECONDS)
+        left = LISTEN_DRAIN_MAX
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            while left > 0:
+                chunk = self.rfile.read1(min(left, 65536))
+                if not chunk:
+                    return
+                left -= len(chunk)
+        except OSError:
+            return
+
+    def do_POST(self):
+        if self.path != self.server.answer_path:
+            return self.refuse(404)
+        lengths = self.headers.get_all("Content-Length") or []
+        if self.headers.get("Transfer-Encoding") is not None or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,9}", lengths[0]):
+            return self.refuse(411)
+        if int(lengths[0]) > LISTEN_BODY_MAX:
+            return self.refuse(413)
+        if len(self.headers.get_all("Authorization") or []) > 1:
+            return self.refuse(400)
+        # The step runner's two checks, before the body is read and before approval-check-resume runs or a checkpoint is
+        # written: a browser sends Origin on every cross-origin POST, and the signer and curl send none; the Host check
+        # stops a DNS rebinding page, which reaches 127.0.0.1 under its own name. A request with no Host or two is refused.
+        # Each refusal prints one line, which names only the listener's own Host values, so the operator sees why.
+        if self.headers.get("Origin") is not None:
+            print(json.dumps({"listener": "a request with an Origin header was refused (403): a web page cannot answer"}),
+                  file=sys.stderr)
+            return self.refuse(403)
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1 or hosts[0].lower() not in self.server.hosts():
+            print(json.dumps({"listener": "a request was refused (400): it needs one Host header of "
+                              + ", ".join(sorted(self.server.hosts()))}), file=sys.stderr)
+            return self.refuse(400)
+        body = self.rfile.read(int(lengths[0]))
+        if len(body) != int(lengths[0]):
+            return self.reply(400)
+        self.server.answered(self, {"authorization": self.headers.get("Authorization"),
+                                    "body": body.decode("utf-8", errors="replace")})
+
+
+class AnswerServer(http.server.HTTPServer):
+    """The listener of `resume --listen`: 127.0.0.1 only, one request at a time."""
+
+    def __init__(self, port, path, resume):
+        # until: wait_until as a time.monotonic() value, which `listen` sets before each request; None is no end.
+        self.answer_path, self.resume, self.result, self.until = path, resume, None, None
+        super().__init__(("127.0.0.1", port), AnswerHandler)
+
+    # link_host: the host of the wait's link, which `listen` sets. handler: the request whose status is not sent yet.
+    link_host, handler = "127.0.0.1", None
+
+    def hosts(self):
+        """The Host headers the listener takes: the step runner's names (ALLOWED_HOST_NAMES of
+        engines/step-runner/step_runner.py) and the link's own host, each with the port it listens on, and also without
+        it when the port is 80, since an HTTP client leaves the default port out of Host (the signer's urllib does)."""
+        port = self.server_address[1]
+        names = {"127.0.0.1", "localhost", "host.docker.internal", self.link_host.lower()}
+        return {f"{name}:{port}" for name in names} | (names if port == 80 else set())
+
+    @staticmethod
+    def status(ended, ok):
+        # 200: a verified answer ended the wait. 410: the wait ran out with no verified token (every request expired).
+        # 403: refused, and the wait goes on.
+        return 200 if ok else 410 if ended else 403
+
+    def verdict(self, code):
+        """Sends `code` to the approver of the request under way, once: a later call sends nothing. An approver that
+        closed its socket gets nothing, the night goes on, and the listener prints one line."""
+        handler, self.handler = self.handler, None
+        if handler is None:
+            return
+        try:
+            handler.reply(code)
+        except OSError as e:
+            print(json.dumps({"listener": f"the status was not sent: {type(e).__name__}"}), file=sys.stderr)
+
+    def answered(self, handler, answer):
+        # The status goes when approval-check-resume has its verdict: `resume` sends it through `verdict` before decide,
+        # the fix tests and the fixes write run, and a resume that sends none gets it here, at its end. 500: the run
+        # stopped before the verdict. A stop after the verdict ends the listener with the same `stopped` line and exit 1
+        # as before the verdict, and sends no second status.
+        self.handler = handler
+        try:
+            st, ended, ok = self.resume(answer)
+        except StepStopped as e:
+            self.result = ({"stopped": str(e)}, 1)
+            return self.verdict(500)
+        except Exception as e:  # a traceback could carry the answer
+            self.result = ({"stopped": f"the resume failed: {type(e).__name__}"}, 1)
+            return self.verdict(500)
+        if ended:
+            self.result = (st, 0)
+        self.verdict(self.status(ended, ok))
+
+    def handle_error(self, request, client_address):
+        print(json.dumps({"listener": f"a request failed: {sys.exc_info()[0].__name__}"}), file=sys.stderr)
+
+
+def listen(graph, config, base, thread_id, invoke):
+    """resume --listen: take the approver's POST at the wait's link on 127.0.0.1 until the wait's end, and make the call
+    with no token at the end, as the n8n Wait at its limit. A refused answer keeps the listener and the same end. The
+    call at the end is the listener's decision that the wait ran out (LISTENER_WAKE), so it always goes to decide."""
+    def state():
+        snap = graph.get_state(config)
+        return {"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}, snap
+
+    st, snap = state()
+    if st["next"] != ["wait_for_approval"]:
+        return {"stopped": "the thread does not wait for approval, so there is nothing to listen for"}, 1
+    end = parse_end(((snap.values.get("approvals") or {}).get("output") or {}).get("wait_until"))
+    if end is None:
+        return {"stopped": "the wait has no wait_until, so a listener would never end"}, 1
+    link = urllib.parse.urlsplit(resume_link(base, thread_id))
+    try:
+        port = 80 if link.port is None else link.port
+    except ValueError:
+        return {"stopped": "the port of --resume-url cannot be read"}, 1
+    if link.scheme != "http":
+        return {"stopped": "--listen serves plain HTTP, so --resume-url must be an http link"}, 1
+    stop = listen_refused(link, port, st["interrupts"], thread_id)
+    if stop:
+        return {"stopped": stop}, 1
+
+    def resume(answer):
+        # The run pauses after wait_for_approval, whose checkpoint holds the verdict of approval-check-resume, and the
+        # approver gets the status then. decide, the fix tests and the fixes write run after it, as does the next wait.
+        invoke(Command(resume=answer), interrupt_after=["wait_for_approval"])
+        st_, snap_ = state()
+        ended, ok = st_["next"] != ["wait_for_approval"], verified(snap_.values.get("resume_check") or {})
+        server.verdict(server.status(ended, ok))
+        invoke(None)
+        return state()[0], ended, ok
+
+    try:
+        server = AnswerServer(port, link.path or "/", resume)
+    except OSError as e:
+        return {"stopped": bind_refused(link, port, e)}, 1
+    print(json.dumps({"listening": f"http://127.0.0.1:{port}{link.path or '/'}",
+                      "wait_until": end.strftime("%Y-%m-%dT%H:%M:%SZ")}), flush=True)
+    try:
+        server.link_host = link.hostname or server.link_host
+        while server.result is None:
+            # The wall clock decides when the wait ends, since wait_until is a wall time: it is read here, before each
+            # request. Within a request the end is held as time.monotonic(), so a step of the wall clock does not move
+            # the deadlines of AnswerHandler; after a step back, the next pass of this loop listens on to wait_until.
+            left = (end - datetime.datetime.now(datetime.timezone.utc)).total_seconds()
+            if left <= 0:
+                break
+            server.timeout = left
+            server.until = time.monotonic() + left
+            server.handle_request()
+    finally:
+        server.server_close()
+    if server.result is not None:
+        return server.result
+    wake = LISTENER_WAKE.set(True)
+    try:
+        invoke(Command(resume={"authorization": None, "body": None}))
+    except StepStopped as e:
+        return {"stopped": str(e)}, 1
+    finally:
+        LISTENER_WAKE.reset(wake)
+    return state()[0], 0
+
+
+class WrittenLastSaver(SqliteSaver):
+    """SqliteSaver whose latest checkpoint of a thread is the one written last, not the one with the highest id.
+
+    LangGraph makes each checkpoint id from the clock, and SqliteSaver reads the highest id as the latest. One process
+    keeps its own ids rising, but the next process of a thread (a resume, a listener, a pick-up) starts from the clock
+    alone: after the clock steps back, its checkpoints get lower ids than the ones before them, and the highest id is an
+    older checkpoint, one whose wait has already ended. The row written last is the one with the highest rowid in the
+    file, so the read holds across processes and restarts and reads files written before this class; the ids keep
+    LangGraph's format, and a read of a named checkpoint is SqliteSaver's own. `list`, and so `get_state_history`, still
+    orders by id: after a step back its first entry is an older checkpoint, not the latest read here; the engine does not
+    read the history.
+    """
+
+    def get_tuple(self, config):
+        if get_checkpoint_id(config):
+            return super().get_tuple(config)
+        thread, ns = str(config["configurable"]["thread_id"]), config["configurable"].get("checkpoint_ns", "")
+        with self.cursor(transaction=False) as cur:
+            cur.execute("SELECT checkpoint_id FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ? "
+                        "ORDER BY rowid DESC LIMIT 1", (thread, ns))
+            row = cur.fetchone()
+        # The config of the answer is the one SqliteSaver gives a read of the latest: the row's keys only.
+        return None if row is None else super().get_tuple(
+            {"configurable": {"thread_id": thread, "checkpoint_ns": ns, "checkpoint_id": row[0]}})
+
+
+# The variables that turn LangSmith tracing on. tracing_is_enabled of langsmith/utils.py reads TRACING_V2, then TRACING,
+# each under the LANGSMITH_ and the LANGCHAIN_ prefix (get_env_var); the callback manager of langchain_core
+# (_configure in langchain_core/callbacks/manager.py) refuses a run that has LANGCHAIN_TRACING or LANGCHAIN_HANDLER set
+# while tracing is off, so those two are removed, not set to false.
+TRACING_VARIABLES = ("LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING", "LANGCHAIN_TRACING",
+                     "LANGCHAIN_HANDLER")
+
+
+def tracing_off():
+    """Turns LangSmith tracing off in this process, whatever the shell set, and answers True when the packages' own
+    functions say it is off. The state holds the night's reads, the findings and the approver's raw token, so no run of
+    the engine uploads it: the tracing variables are removed from the environment, the cache of langsmith's reads of the
+    environment is cleared, and langsmith's global switch, which it reads before the environment, is set off."""
+    for name in TRACING_VARIABLES:
+        os.environ.pop(name, None)
+    from langchain_core.tracers.context import _tracing_v2_is_enabled
+    from langsmith import run_trees, utils as langsmith_utils
+    if hasattr(langsmith_utils.get_env_var, "cache_clear"):
+        langsmith_utils.get_env_var.cache_clear()
+    run_trees.configure(enabled=False)
+    return langsmith_utils.tracing_is_enabled() is False and _tracing_v2_is_enabled() is False
+
+
+# At import, so a graph that a test builds in its own process is not traced either; main turns it off again.
+tracing_off()
+
+
+def main(argv=None):
+    if not tracing_off():
+        print(json.dumps({"stopped": "Not run: LangSmith tracing is still on after the engine turned it off"}))
+        return 1
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("command", choices=["run", "resume", "state"])
+    p.add_argument("--checkpoints", required=True, help="the SQLite file that holds the checkpoints")
+    p.add_argument("--thread", required=True, help="the id of the run; a rerun with the same id picks up where it stopped")
+    p.add_argument("--runner", default="http://127.0.0.1:5199")
+    p.add_argument("--key-file", default="~/.step-runner/key")
+    p.add_argument("--steps", default=str(ROOT / "engines" / "step-runner" / "steps.json"))
+    p.add_argument("--lite-replay", help="Lite's answers from a file, in place of --lite-url")
+    p.add_argument("--lite-url", help="Lite's MCP address (Streamable HTTP), such as the recorded Lite of engines/lite-replay; "
+                                      "the bearer token is the environment variable LITE_MCP_TOKEN")
+    p.add_argument("--request", help="a JSON file with window_hours, window_end, trigger and rerun (run only)")
+    p.add_argument("--approval", help="a JSON file with the authorization header of the approver's answer (resume only); "
+                                      "the claims are the ones check-resume verifies")
+    p.add_argument("--resume-url", default=RESUME_BASE,
+                   help="the http or https base of the link that names the wait; give run and resume the same one")
+    p.add_argument("--listen", action="store_true",
+                   help="resume only: take the approver's POST on 127.0.0.1 at the port and path of the wait's link until "
+                        "its wait_until, then end the wait as expired (an http --resume-url)")
+    a = p.parse_args(argv)
+    if a.listen and (a.command != "resume" or a.approval):
+        p.error("--listen goes with resume and without --approval")
+    try:
+        resume_link(a.resume_url, a.thread)
+    except ValueError as e:
+        p.error(str(e))
+    config = {"configurable": {"thread_id": a.thread}}
+    if a.lite_url and a.lite_replay:
+        p.error("give --lite-url or --lite-replay, not both")
+    # Every command (run, resume, resume --listen, state) checks the token here, before any request and before the
+    # checkpoint file is opened.
+    refused = lite_token_refused(os.environ.get("LITE_MCP_TOKEN", "")) if a.lite_url else None
+    if refused:
+        print(json.dumps({"stopped": refused}))
+        return 1
+    lite = (LiteMCP(a.lite_url, os.environ.get("LITE_MCP_TOKEN", "")) if a.lite_url
+            else LiteReplay(a.lite_replay) if a.lite_replay else None)
+    try:
+        conn = checkpoint_file(a.checkpoints, a.command)
+    except sqlite3.Error as e:
+        print(json.dumps({"stopped": f"Checkpoint file not opened: {type(e).__name__}: {e}"}))
+        return 1
+    with closing(conn):
+        saver = WrittenLastSaver(conn)
+        try:
+            runner = Runner(a.runner, a.key_file, a.steps) if a.command != "state" else None
+        except KeyFileUnread as e:
+            print(json.dumps({"stopped": str(e)}))
+            return 1
+        graph = build_graph(runner, lite, a.thread, a.resume_url).compile(checkpointer=saver)
+        if a.command == "state":
+            snap = graph.get_state(config)
+            print(json.dumps({"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}))
+            return 0
+        if a.listen:
+            result, code = listen(graph, config, a.resume_url, a.thread, lambda arg, **kw: graph.invoke(arg, config, durability="sync", **kw))
+            print(json.dumps(result))
+            return code
+        if a.command == "resume":
+            # Only a thread that waits for approval is resumed. A thread that never ran (a typo in --thread), one that
+            # finished and one that stopped at another node run no step: `run` picks up a run that stopped.
+            snap = graph.get_state(config)
+            waits_at = list(snap.next)
+            if waits_at != ["wait_for_approval"]:
+                print(json.dumps({"stopped": f"Not resumed: the thread does not wait for approval (next: "
+                                             f"{json.dumps(waits_at)}); `run` picks up a run that stopped"}))
+                return 1
+            # The fixes write refuses an approval file whose link is not the run's, after the fix tests: the link is
+            # checked before any step runs.
+            stop = link_refused(urllib.parse.urlsplit(resume_link(a.resume_url, a.thread)),
+                                [i.value for i in snap.interrupts], a.thread)
+            if stop:
+                print(json.dumps({"stopped": f"Not resumed: {stop}"}))
+                return 1
+            # No file sends an empty answer, which LangGraph 1.2.25 reads as an empty resume map: the run keeps waiting
+            # and no node runs. Command(resume=None) fails inside LangGraph 1.2.25 with UnboundLocalError.
+            answer = json.loads(Path(a.approval).read_text(encoding="utf-8")) if a.approval else {}
+            arg = Command(resume=answer)
+        elif graph.get_state(config).next:
+            # A pick-up from the checkpoint. A run past the wait ends with the fixes write, which refuses a link that is
+            # not the approval file's, the one the night's requests carry: the link is checked before any step runs.
+            snap = graph.get_state(config)
+            if set(snap.next) & {"decide", "fix_tests", "write_fix_results"}:
+                stop = link_refused(urllib.parse.urlsplit(resume_link(a.resume_url, a.thread)),
+                                    [((snap.values or {}).get("approvals") or {}).get("output")], a.thread, "run")
+                if stop:
+                    print(json.dumps({"stopped": f"Not picked up: {stop}"}))
+                    return 1
+            # A run that stopped at the report write has its ledger run finished as failed, so write_report is told to
+            # open it again before it writes.
+            if tuple(graph.get_state(config).next) == ("write_report",):
+                graph.update_state(config, {"reopen": True})
+            arg = None
+        elif graph.get_state(config).created_at is not None:
+            # A thread that finished keeps its night and its resume link: a new night needs a new --thread.
+            print(json.dumps({"stopped": "Not run: the thread finished; a new run needs a new --thread"}))
+            return 1
+        else:
+            arg = {"request": json.loads(Path(a.request).read_text(encoding="utf-8")) if a.request else {}}
+        try:
+            # Each checkpoint is on disk before the next node starts, so a file that cannot be written stops the run at
+            # the node whose checkpoint is the last one saved.
+            graph.invoke(arg, config, durability="sync")
+        except StepStopped as e:
+            print(json.dumps({"stopped": str(e)}))
+            return 1
+        snap = graph.get_state(config)
+        print(json.dumps({"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}))
+        return 0
+
+
+def main_or_stopped(argv=None):
+    """main, with an error of the SQLite file (locked, read-only, not a database) as a `stopped` line and exit 1."""
+    try:
+        return main(argv)
+    except sqlite3.Error as e:
+        print(json.dumps({"stopped": f"Checkpoint file error: {type(e).__name__}: {e}"}))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main_or_stopped())

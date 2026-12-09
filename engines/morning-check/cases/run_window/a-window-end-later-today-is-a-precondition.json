@@ -1,0 +1,14 @@
+{
+ "description": "At 05:00 the window of 06:00 today has not passed.",
+ "now": "2026-12-05T05:00:00Z",
+ "input": {
+  "window_end": "2026-12-05T06:00:00Z"
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "window_end 2026-12-05T06:00:00Z has not passed yet (now is 2026-12-05T05:00:00Z)"
+  ]
+ }
+}

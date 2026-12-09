@@ -1,0 +1,17 @@
+{
+  "description": "The data holds 2.5. A tie rounds up, so 3 is supported and 2 is not.",
+  "input": {
+    "data": {
+      "avg_sessions": 2.5
+    },
+    "report": "About 3 sessions, and not 2."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "2"
+    ]
+  }
+}

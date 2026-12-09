@@ -1,0 +1,54 @@
+{
+ "description": "A report written with no history input says that the history did not run, and never that nothing changed.",
+ "plants": [
+  "history_not_run_reads_as_nothing_to_report"
+ ],
+ "input": {
+  "run_key": "history",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Since the last run",
+  "lines": [
+   "",
+   "History not run.",
+   ""
+  ]
+ }
+}

@@ -1,0 +1,28 @@
+{
+  "note": "The input holds a control and no result.",
+  "control": {
+    "source": "system_health deadlocks",
+    "instance": "example-instance",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    },
+    "reachable": true,
+    "can_read": true,
+    "collecting": true,
+    "oldest_kept": "2026-01-10T03:12:00Z",
+    "newest_kept": "2026-01-14T06:58:00Z",
+    "activity_in_window": 84,
+    "longest_quiet_minutes": 12,
+    "error": null
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "can_report_clean": false,
+    "complete": false,
+    "reasons": [
+      "the input has no result"
+    ]
+  }
+}

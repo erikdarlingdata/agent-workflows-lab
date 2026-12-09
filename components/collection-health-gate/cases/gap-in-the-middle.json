@@ -1,0 +1,33 @@
+{
+  "description": "The blocking collector stopped from 00:20 to 01:20 and then came back. Its newest run is recent, so a gate that checks only freshness passes the gap.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {"source": "blocking", "max_gap_seconds": 1200},
+      {"source": "deadlocks", "max_gap_seconds": 1200}
+    ],
+    "runs": [
+      {"source": "blocking", "ran_at": "2026-01-15T00:05:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:20:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:20:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:35:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:50:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:05:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:20:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:35:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:50:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:05:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:20:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:35:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:50:00Z", "succeeded": true}
+    ]
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": false,
+    "sources": {"blocking": "not_collected", "deadlocks": "ok"},
+    "details": {"blocking": {"gaps": 1, "longest_gap_seconds": 3600}}
+  }
+}

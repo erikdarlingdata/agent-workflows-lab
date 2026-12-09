@@ -1,0 +1,83 @@
+{
+ "description": "The gate is healthy for 05:00Z to 06:00Z, and the build checked the window of 24 hours that ends 2026-12-05T06:00:00Z. build_findings refused the gate for every category, so the summary does not count the server as healthy. The server line still shows the words of the gate itself.",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-12-05T05:00:00Z",
+     "window_end": "2026-12-05T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    }
+   }
+  ],
+  "build": {
+   "status": "precondition",
+   "continue": false,
+   "window": {
+    "start": "2026-12-04T06:00:00Z",
+    "end": "2026-12-05T06:00:00Z"
+   },
+   "findings": [],
+   "nothing_found": [],
+   "could_not_check": [
+    {
+     "server": "test-server-1",
+     "category": "deadlock",
+     "status": "precondition",
+     "reason": "the gate judged the window 2026-12-05T05:00:00Z to 2026-12-05T06:00:00Z, not the window of the reads"
+    },
+    {
+     "server": "test-server-1",
+     "category": "blocking",
+     "status": "precondition",
+     "reason": "the gate judged the window 2026-12-05T05:00:00Z to 2026-12-05T06:00:00Z, not the window of the reads"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression",
+     "status": "precondition",
+     "reason": "the gate judged the window 2026-12-05T05:00:00Z to 2026-12-05T06:00:00Z, not the window of the reads"
+    }
+   ],
+   "not_investigated": []
+  },
+  "investigations": []
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_contains": [
+  "- Servers: 1, collection healthy on 0.",
+  "- `test-server-1`: `collection healthy` (`ok`)",
+  "- Could not check: deadlock on `test-server-1` (`precondition`): `the gate judged the window 2026-12-05T05:00:00Z to 2026-12-05T06:00:00Z, not the window of the reads`",
+  "- Could not check: blocking on `test-server-1` (`precondition`): `the gate judged the window 2026-12-05T05:00:00Z to 2026-12-05T06:00:00Z, not the window of the reads`",
+  "- Could not check: cpu_regression on `test-server-1` (`precondition`): `the gate judged the window 2026-12-05T05:00:00Z to 2026-12-05T06:00:00Z, not the window of the reads`",
+  "- Could not check: 3. Not investigated: 0."
+ ],
+ "md_not_contains": [
+  "collection healthy on 1"
+ ]
+}

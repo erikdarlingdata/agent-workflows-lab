@@ -1,0 +1,18 @@
+{
+  "description": "The data holds 1234.567. The report truncates it to 1,234.5 and to 1,234. Neither is what the data number rounds to.",
+  "input": {
+    "data": {
+      "avg_ms": 1234.567
+    },
+    "report": "The average was 1,234.5 ms, or 1,234 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "1,234.5",
+      "1,234"
+    ]
+  }
+}

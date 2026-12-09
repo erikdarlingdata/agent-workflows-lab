@@ -1,0 +1,459 @@
+"""Cases for tools/merge_check.py, the report of which open pull requests conflict with main and with each other (#554).
+
+    python tools/test_merge_check.py
+
+Each case takes the module and returns a list of problems, and an empty list passes. The cases run git in a temporary repository
+that the case makes: five branches stand in for pull requests, and main moves after they were cut. Then the planted defects: each
+one is the module with one exact edit, and the case that names it must fail on it, while the unchanged module passes every case.
+Needs git 2.38 or later (git merge-tree --write-tree). Python 3.10 or later, standard library only.
+"""
+
+import ast
+import base64
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+import urllib.parse
+
+HERE = pathlib.Path(__file__).resolve().parent
+SOURCE = HERE / "merge_check.py"
+WORKFLOW = HERE.parent / ".github" / "workflows" / "merge-check.yml"
+
+
+def load(source):
+    module = types.ModuleType("merge_check_under_test")
+    module.__file__ = str(SOURCE)
+    sys.modules.setdefault("merge_check_under_test", module)
+    exec(compile(source, str(SOURCE), "exec"), module.__dict__)
+    return module
+
+
+def is_exactly(what, got, want):
+    return [] if got == want else [f"{what}: got {got!r}, wanted {want!r}"]
+
+
+def git(repo, *args):
+    done = subprocess.run(["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false",
+                           "-c", "core.autocrlf=false", *args], capture_output=True, text=True, encoding="utf-8")
+    if done.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def ten_lines(name, edits=None):
+    """The text of a file of ten lines, `name1` to `name10`, with the lines of `edits` ({3: 'text'}) replaced."""
+    edits = edits or {}
+    return "".join(edits.get(i, name + str(i)) + "\n" for i in range(1, 11))
+
+
+def make_repo(folder):
+    """A repository with main and six branches cut from the same commit, then one more commit on main. Returns (path, {number:
+    head commit}). The branches:
+      1 and 2 change line 2 of a.txt in two ways, so they conflict with each other and with nothing else,
+      3 changes line 5 of b.txt and conflicts with nothing but 6,
+      4 replaces lines 3 to 8 of c.txt, and main then changes line 3 of c.txt, so 4 conflicts with main,
+      5 changes line 8 of c.txt: it is clean with main (line 3 is far from line 8), and it would conflict with 4 if 4 were in a pair,
+      6 changes line 5 of b.txt in another way than 3, so 3 and 6 are a pair, and 6 is the highest number and the last of the loop."""
+    repo = pathlib.Path(folder) / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    for name in "abc":
+        (repo / f"{name}.txt").write_text(ten_lines(name), encoding="utf-8", newline="\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "base")
+    start = git(repo, "rev-parse", "HEAD")
+    work = {1: ("a.txt", ten_lines("a", {2: "one"})), 2: ("a.txt", ten_lines("a", {2: "two"})),
+            3: ("b.txt", ten_lines("b", {5: "three"})),
+            4: ("c.txt", ten_lines("c", {i: "four" for i in range(3, 9)})), 5: ("c.txt", ten_lines("c", {8: "five"})),
+            6: ("b.txt", ten_lines("b", {5: "six"}))}
+    heads = {}
+    for number, (name, text) in work.items():
+        git(repo, "checkout", "-q", "-b", f"pr{number}", start)
+        (repo / name).write_text(text, encoding="utf-8", newline="\n")
+        git(repo, "commit", "-q", "-am", f"pr {number}")
+        heads[number] = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo / "c.txt").write_text(ten_lines("c", {3: "main"}), encoding="utf-8", newline="\n")
+    git(repo, "commit", "-q", "-am", "main moves")
+    return repo, heads
+
+
+EXPECTED = ({1: [], 2: [], 3: [], 4: ["c.txt"], 5: [], 6: []}, {(1, 2): ["a.txt"], (3, 6): ["b.txt"]}, [4])
+
+EXPECTED_REPORT = """### Open pull requests against main
+
+| PR | against main | conflicted files |
+|---|---|---|
+| #1 | clean |  |
+| #2 | clean |  |
+| #3 | clean |  |
+| #4 | conflicts | c.txt |
+| #5 | clean |  |
+| #6 | clean |  |
+
+### Pairs of pull requests that conflict with each other
+
+| PR | PR | conflicted files |
+|---|---|---|
+| #1 | #2 | a.txt |
+| #3 | #6 | b.txt |
+
+Not checked in a pair, because it conflicts with main: #4.
+"""
+
+
+def case_the_check_reports_the_pair_that_conflicts_and_the_pull_request_that_conflicts_with_main_only(m):
+    """Two branches that conflict (1 and 2) are one pair with their file, and so are 3 and 6, the last of the loop. Branches that do
+    not conflict (5 with 1, 2, 3 and 6) are no pair. Branch 4 conflicts with main only: it is listed against main with its file, it is left out of every
+    pair, and its raw conflict with branch 5 (they change the same lines of c.txt) is not reported as a pair."""
+    with tempfile.TemporaryDirectory() as folder:
+        repo, heads = make_repo(folder)
+        got = m.check(repo, "main", heads)
+    return is_exactly("check", got, EXPECTED)
+
+
+def case_the_table_names_each_pull_request_its_state_its_files_and_each_pair(m):
+    """The Markdown of the report for the result above, line for line, and the same report for no open pull request."""
+    problems = is_exactly("the report", m.render("main", *EXPECTED), EXPECTED_REPORT)
+    problems += is_exactly("the report of an empty list", m.render("main", {}, {}, []),
+                           "### Open pull requests against main\n\nNo pull request is open.\n\n"
+                           "### Pairs of pull requests that conflict with each other\n\nNo pair of pull requests conflicts.\n")
+    problems += is_exactly("the rows of a clean pull request and one with no merge base",
+                           [line for line in m.render("main", {8: [], 9: None}, {}, []).splitlines() if line.startswith("| #")],
+                           ["| #8 | clean |  |", "| #9 | no merge base |  |"])
+    return problems
+
+
+def case_a_file_name_with_a_pipe_does_not_end_the_cell(m):
+    """A name with a pipe in it stays in its own cell, in both tables."""
+    report = m.render("main", {7: ["a|b.txt"], 8: ["c.txt"]}, {(7, 8): ["a|b.txt", "x.txt"]}, [])
+    wanted = ["| #7 | conflicts | a\\|b.txt |", "| #7 | #8 | a\\|b.txt, x.txt |"]
+    return [f"the report has no line {line!r}" for line in wanted if line not in report.splitlines()]
+
+
+def case_a_merge_that_git_cannot_do_is_an_error_and_not_a_clean_merge(m):
+    """A commit that does not exist raises: a check that did not happen must fail the job and never show a clean row."""
+    with tempfile.TemporaryDirectory() as folder:
+        repo, heads = make_repo(folder)
+        try:
+            got = m.merge_tree(repo, "main", "0" * 40)
+        except RuntimeError:
+            return []
+    return [f"merge_tree of a missing commit returned {got!r} and did not raise"]
+
+
+def case_a_clean_merge_has_no_files_and_a_conflict_names_each_file_once(m):
+    """merge_tree of branch 3 and main is clean with a tree, and of branch 4 and main names c.txt once."""
+    with tempfile.TemporaryDirectory() as folder:
+        repo, heads = make_repo(folder)
+        clean_tree, clean_files = m.merge_tree(repo, "main", heads[3])
+        bad_tree, bad_files = m.merge_tree(repo, "main", heads[4])
+    problems = is_exactly("files of a clean merge", clean_files, [])
+    problems += is_exactly("files of a conflict", bad_files, ["c.txt"])
+    problems += [] if len(clean_tree) in (40, 64) else [f"the tree of a clean merge is {clean_tree!r}"]
+    return problems
+
+
+def case_a_file_name_outside_ascii_is_the_name_and_not_gits_quoted_form(m):
+    """Two commits add tools/caf<e acute> notes.txt in two ways. The conflicted file is named as it is, with its accent and its space,
+    and not as git writes an unusual path without -z (in quotes, with the bytes as octal escapes)."""
+    name = "tools/café notes.txt"
+    with tempfile.TemporaryDirectory() as folder:
+        repo = pathlib.Path(folder) / "repo"
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "config", "core.quotePath", "true")
+        (repo / "base.txt").write_text("base\n", encoding="utf-8", newline="\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "base")
+        git(repo, "checkout", "-q", "-b", "pr")
+        (repo / "tools").mkdir(exist_ok=True)
+        (repo / name).write_text("pr\n", encoding="utf-8", newline="\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "pr adds the file")
+        git(repo, "checkout", "-q", "main")
+        (repo / "tools").mkdir(exist_ok=True)
+        (repo / name).write_text("main\n", encoding="utf-8", newline="\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "main adds the file")
+        _, files = m.merge_tree(repo, "main", "pr")
+    return is_exactly("the conflicted files", files, [name])
+
+
+def case_the_list_asks_for_open_pull_requests_and_every_page_of_them(m):
+    """list_open_pull_requests reads the number and the head of each row `gh api` prints, asks for open pull requests only (a
+    closed one would join the table) and for every page (with more than 100 open, the rest would be missed), and raises when `gh`
+    fails. The run is a stub, so no call is made."""
+    seen = []
+
+    def stub(args, **kwargs):
+        seen.append(args)
+        return types.SimpleNamespace(returncode=0, stdout="5\tabc\n7\tdef\n", stderr="")
+
+    problems = is_exactly("the heads", m.list_open_pull_requests("owner/name", run=stub), {5: "abc", 7: "def"})
+    args = seen[0] if seen else []
+    endpoint = urllib.parse.urlsplit(next((a for a in args if a.startswith("repos/")), ""))
+    query = urllib.parse.parse_qs(endpoint.query)
+    problems += is_exactly("the path", endpoint.path, "repos/owner/name/pulls")
+    problems += is_exactly("the state asked for", query.get("state"), ["open"])
+    problems += [] if "--paginate" in args else ["the call does not read every page"]
+
+    def failing(args, **kwargs):
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="no")
+
+    try:
+        m.list_open_pull_requests("owner/name", run=failing)
+        problems.append("a failed gh call did not raise")
+    except RuntimeError:
+        pass
+    return problems
+
+
+def case_a_pull_request_with_no_shared_history_gets_its_own_row_and_the_rest_are_still_checked(m):
+    """Pull request 7 is a commit with no parent, so it shares nothing with main and `git merge-tree` exits 128 for it. It must get
+    no files (None, the row "no merge base"), be in no pair, and not stop the check: every other pull request has the same result as
+    without it."""
+    with tempfile.TemporaryDirectory() as folder:
+        repo, heads = make_repo(folder)
+        empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+        orphan = git(repo, "commit-tree", empty_tree, "-m", "no history")
+        got = m.check(repo, "main", {**heads, 7: orphan})
+    problems = is_exactly("check with an unrelated pull request", got, ({**EXPECTED[0], 7: None}, EXPECTED[1], EXPECTED[2]))
+    row = "| #7 | no merge base |  |"
+    report = m.render("main", *got)
+    problems += [] if row in report.splitlines() else [f"the report has no line {row!r}"]
+    return problems
+
+
+def case_the_check_moves_no_ref_no_head_and_no_file_of_the_repository(m):
+    """The merge results are made with `git commit-tree`, so after check() every ref, HEAD (and the branch it is on), the index and
+    the working tree are as they were. A merge made with a checkout and a merge in the repository moves HEAD."""
+    with tempfile.TemporaryDirectory() as folder:
+        repo, heads = make_repo(folder)
+
+        def state():
+            return {"refs": git(repo, "for-each-ref", "--format=%(refname) %(objectname)"), "head": git(repo, "rev-parse", "HEAD"),
+                    "status": git(repo, "status", "--porcelain=v1", "--branch")}
+
+        before = state()
+        m.check(repo, "main", heads)
+        after = state()
+    return is_exactly("the repository after check()", after, before)
+
+
+def case_the_fetch_keeps_the_token_off_its_command_line_and_in_its_environment(m):
+    """fetch_heads runs one git fetch of each pull request's head. The token is in no argument (a command line is readable by other
+    processes and logged by the runner), and it reaches git through the environment of that call. The git call is a stub, so
+    nothing is fetched."""
+    token = "not-a-real-token"
+    encoded = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    calls = []
+
+    def stub(repo, *args, env=None, ok=(0,)):
+        calls.append((args, env or {}))
+        return "", 0
+
+    kept = os.environ.get("GH_TOKEN")
+    os.environ["GH_TOKEN"] = token
+    original = m.git
+    m.git = stub
+    try:
+        m.fetch_heads(".", {5: "abc", 7: "def"})
+    finally:
+        m.git = original
+        if kept is None:
+            os.environ.pop("GH_TOKEN", None)
+        else:
+            os.environ["GH_TOKEN"] = kept
+    if len(calls) != 1:
+        return [f"fetch_heads made {len(calls)} git calls, wanted 1"]
+    args, env = calls[0]
+    problems = []
+    if args[0] != "fetch":
+        problems.append(f"the git call is {args[0]!r}, wanted a fetch")
+    for refspec in ("+refs/pull/5/head:refs/merge-check/5", "+refs/pull/7/head:refs/merge-check/7"):
+        if refspec not in args:
+            problems.append(f"the fetch does not ask for {refspec!r}")
+    problems += [f"the token is in the command line: argument {i}" for i, arg in enumerate(args) if token in arg or encoded in arg]
+    if not any(encoded in value for value in env.values()):
+        problems.append("the token is not in the environment of the fetch")
+    return problems
+
+
+def jobs_of(text):
+    """{job name: its text} of the jobs section of a workflow file."""
+    lines = text.split("\n")
+    jobs, name = {}, None
+    for line in lines[lines.index("jobs:") + 1:]:
+        found = re.fullmatch(r"  ([\w-]+):\s*", line)
+        if found:
+            name = found.group(1)
+            jobs[name] = ""
+        elif name:
+            jobs[name] += line + "\n"
+    return jobs
+
+
+def trigger_names(text):
+    """The names under the top-level `on:` of a workflow, or None when there is no `on:` block. `on: push` on one line has none."""
+    lines = text.split("\n")
+    if "on:" not in lines:
+        return None
+    names = []
+    for line in lines[lines.index("on:") + 1:]:
+        if line and not line.startswith((" ", "#")):
+            break
+        found = re.fullmatch(r"  ([\w-]+):.*", line)
+        if found:
+            names.append(found.group(1))
+    return names
+
+
+def workflow_problems(text):
+    """What is wrong with the text of merge-check.yml: it runs on the hour (the one cron line, minute 17 of every hour) and on no
+    other trigger, reads and writes nothing in the repository (read permissions only, no `: write` anywhere), has one job with a
+    timeout, pins every action to a full commit hash, keeps no credential in its checkout, reads no expression in a run line, and
+    cancels a run that the next one replaces."""
+    problems = []
+    problems += is_exactly("the triggers", trigger_names(text), ["schedule"])
+    problems += is_exactly("the cron lines", re.findall(r"^\s*- cron:\s*(.+?)\s*$", text, re.MULTILINE), ['"17 * * * *"'])
+    problems += [f"an action is not pinned to a 40 character commit hash: {used}"
+                 for used in re.findall(r"^\s*(?:- )?uses:\s*(\S+)", text, re.MULTILINE) if not re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", used)]
+    for need in ("  contents: read\n", "  pull-requests: read\n", "  cancel-in-progress: true\n", "          fetch-depth: 0\n"):
+        if need not in text:
+            problems.append(f"it has no line {need.strip()!r}")
+    if re.search(r": write\b", text):
+        problems.append("it asks for a write permission")
+    jobs = jobs_of(text)
+    problems += is_exactly("the jobs", sorted(jobs), ["merge-check"])
+    if not re.search(r"^    timeout-minutes: \d+$", jobs.get("merge-check", ""), re.MULTILINE):
+        problems.append("the job has no timeout")
+    if text.count("uses: actions/checkout@") != text.count("persist-credentials: false"):
+        problems.append("a checkout keeps its credential")
+    problems += [f"a run line reads an expression: {line.strip()}" for line in text.split("\n") if line.strip().startswith("run:") and "${{" in line]
+    return problems
+
+
+def case_the_workflow_runs_on_the_hour_only_with_read_permissions(m):
+    """The text of .github/workflows/merge-check.yml has no problem."""
+    return workflow_problems(WORKFLOW.read_text(encoding="utf-8"))
+
+
+CASES = [
+    case_the_check_reports_the_pair_that_conflicts_and_the_pull_request_that_conflicts_with_main_only,
+    case_the_table_names_each_pull_request_its_state_its_files_and_each_pair,
+    case_a_file_name_with_a_pipe_does_not_end_the_cell,
+    case_a_merge_that_git_cannot_do_is_an_error_and_not_a_clean_merge,
+    case_a_clean_merge_has_no_files_and_a_conflict_names_each_file_once,
+    case_a_file_name_outside_ascii_is_the_name_and_not_gits_quoted_form,
+    case_the_list_asks_for_open_pull_requests_and_every_page_of_them,
+    case_a_pull_request_with_no_shared_history_gets_its_own_row_and_the_rest_are_still_checked,
+    case_the_check_moves_no_ref_no_head_and_no_file_of_the_repository,
+    case_the_fetch_keeps_the_token_off_its_command_line_and_in_its_environment,
+    case_the_workflow_runs_on_the_hour_only_with_read_permissions,
+]
+CASES_BY_NAME = {case.__name__: case for case in CASES}
+CHECK, TABLE, PIPE, ERROR, FILES, UNICODE_NAME, LIST, NO_BASE, UNTOUCHED, FETCH, WORKFLOW_CASE = (case.__name__ for case in CASES)
+
+# (name, the exact text to replace once, its replacement, the case that must fail on it)
+PLANTS = [
+    ("the pair check skips main",
+     "    for a, b in itertools.combinations(sorted(merged), 2):\n        _, files = merge_tree(repo, merged[a], merged[b])\n",
+     "    for a, b in itertools.combinations(sorted(heads), 2):\n        _, files = merge_tree(repo, heads[a], heads[b])\n", CHECK),
+    ("a pull request that conflicts with main joins the pairs", "        if not files:\n            merged[number] =", "        if True:\n            merged[number] =", CHECK),
+    ("the check against main reports every pull request clean", "        against_main[number] = files\n", "        against_main[number] = []\n", CHECK),
+    ("every pair is reported, conflicting or not", "        if files:\n            pairs[(a, b)] = files\n", "        pairs[(a, b)] = files\n", CHECK),
+    ("the check leaves out no pull request", "sorted(n for n, files in against_main.items() if files)", "[]", CHECK),
+    ("the table drops the files of a pull request",
+     "| {state} | {cell(', '.join(files or []))} |", "| {state} | |", TABLE),
+    ("the table drops the files of a pair", "| #{a} | #{b} | {cell(', '.join(files))} |", "| #{a} | #{b} | |", TABLE),
+    ("the table calls a conflict clean", 'else "conflicts" if files else "clean"', 'else "clean"', TABLE),
+    ("the table calls a pull request with no merge base clean", '"no merge base" if files is None else ', "", TABLE),
+    ("a pull request with no merge base is not told apart from a clean one", "            against_main[number] = None\n",
+     "            against_main[number] = []\n", NO_BASE),
+    ("a pull request with no merge base is merged and stops the table", "        if not has_merge_base(repo, base, heads[number]):\n",
+     "        if False:\n", NO_BASE),
+    ("the fetch carries the token on its command line",
+     '    git(repo, "fetch", "--no-tags", "origin",',
+     '    git(repo, "-c", "http.extraheader=" + env.get("GIT_CONFIG_VALUE_0", ""), "fetch", "--no-tags", "origin",', FETCH),
+    ("the fetch carries no token at all", '    token = os.environ.get("GH_TOKEN", "")\n', '    token = ""\n', FETCH),
+    ("a merge result is made with a checkout and a merge in the working tree",
+     '    out, _ = git(repo, "commit-tree", tree, "-p", base, "-p", head, "-m", "merge-check", env=IDENTITY)\n    return out.strip()\n',
+     '    git(repo, "checkout", "-q", "--detach", base)\n    git(repo, "merge", "-q", "--no-ff", "-m", "merge-check", head, env=IDENTITY)\n'
+     '    return git(repo, "rev-parse", "HEAD")[0].strip()\n', UNTOUCHED),
+    ("the table does not name the pull request left out of pairs", "    if left_out:\n", "    if False:\n", TABLE),
+    ("the table of an empty list says nothing", '        lines.append("No pull request is open.")', "        pass", TABLE),
+    ("the table of no pair says nothing", '        lines.append("No pair of pull requests conflicts.")', "        pass", TABLE),
+    ("a pipe in a name ends the cell", '    return text.replace("\\\\", "\\\\\\\\").replace("|", "\\\\|")', "    return text", PIPE),
+    ("an answer with no tree is read as a merge", "    if not re.fullmatch(", "    if False and not re.fullmatch(", ERROR),
+    ("a conflict names no file", "            files.append(name)", "            pass", FILES),
+    ("a clean merge names its tree as a file", "    if code == 1:\n        for name in ([rest] if rest else []) + fields[1:]:", "    if True:\n        for name in [first] + fields[1:]:", FILES),
+    ("the merge runs without -z", '"--write-tree", "-z", ', '"--write-tree", ', UNICODE_NAME),
+    ("the pair loop drops the last clean pull request", "    for a, b in itertools.combinations(sorted(merged), 2):\n",
+     "    for a, b in itertools.combinations(sorted(merged)[:-1], 2):\n", CHECK),
+    ("the list asks for every state", "pulls?state=open&base=main", "pulls?state=all&base=main", LIST),
+    ("the list reads one page", '"api", "--paginate", ', '"api", ', LIST),
+]
+
+# (name, the exact text to replace once, its replacement): the workflow with one edit, and workflow_problems must report a problem.
+WORKFLOW_PLANTS = [
+    ("it runs on a push", "on:\n  # Hourly", "on:\n  push:\n    branches: [main]\n  # Hourly"),
+    ("it has no schedule", '    - cron: "17 * * * *"\n', ""),
+    ("it runs on a pull request event as well", "on:\n  # Hourly", "on:\n  pull_request_target:\n    types: [opened]\n  # Hourly"),
+    ("it runs after another workflow", "on:\n  # Hourly", "on:\n  workflow_run:\n    workflows: [ci]\n    types: [completed]\n  # Hourly"),
+    ("its trigger is on one line", "on:\n  # Hourly, at minute 17 and not on the hour, when the scheduler is busiest.\n  schedule:\n    - cron: \"17 * * * *\"\n",
+     "on: [push]\n"),
+    ("it runs daily", '    - cron: "17 * * * *"\n', '    - cron: "17 3 * * *"\n'),
+    ("it runs twice an hour", '    - cron: "17 * * * *"\n', '    - cron: "17 * * * *"\n    - cron: "47 * * * *"\n'),
+    ("it can write pull requests", "  pull-requests: read\n", "  pull-requests: write\n"),
+    ("it can write the contents", "  contents: read\n", "  contents: write\n"),
+    ("it can write everything", "permissions:\n  contents: read\n", "permissions: write-all\n  contents: read\n"),
+    ("its checkout is a tag and not a hash", "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0", "actions/checkout@v6"),
+    ("its checkout is a short hash", "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803", "actions/checkout@d23441a"),
+    ("it cannot read pull requests", "  pull-requests: read\n", ""),
+    ("it has no timeout", "    timeout-minutes: 15\n", ""),
+    ("its checkout keeps the credential", "          persist-credentials: false\n", ""),
+    ("its checkout is shallow", "          fetch-depth: 0\n", ""),
+    ("a run line reads an expression", 'run: python3 tools/merge_check.py --repository "$REPOSITORY"', 'run: python3 tools/merge_check.py --repository "${{ github.repository }}"'),
+    ("a run is not cancelled by the next", "  cancel-in-progress: true\n", "  cancel-in-progress: false\n"),
+]
+
+
+class Cases(unittest.TestCase):
+    def test_every_case_passes_on_the_unchanged_module(self):
+        module = load(SOURCE.read_text(encoding="utf-8"))
+        for case in CASES:
+            with self.subTest(case.__name__):
+                self.assertEqual(case(module), [], case.__name__)
+
+    def test_every_plant_is_caught_by_its_case(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        for name, old, new, case_name in PLANTS:
+            with self.subTest(name):
+                self.assertEqual(source.count(old), 1, f"plant {name!r}: the text to replace is not in the module exactly once")
+                planted = load(source.replace(old, new))
+                try:
+                    found = CASES_BY_NAME[case_name](planted)
+                except Exception as error:  # a plant that makes the case crash is caught too
+                    found = [repr(error)]
+                self.assertNotEqual(found, [], f"plant {name!r} passed {case_name}")
+
+    def test_every_workflow_plant_is_caught(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        for name, old, new in WORKFLOW_PLANTS:
+            with self.subTest(name):
+                self.assertEqual(text.count(old), 1, f"plant {name!r}: the text to replace is not in the workflow exactly once")
+                self.assertNotEqual(workflow_problems(text.replace(old, new)), [], f"plant {name!r} passed the workflow case")
+
+    def test_the_module_and_its_cases_parse_as_python_3_10(self):
+        ast.parse(SOURCE.read_text(encoding="utf-8"), feature_version=(3, 10))
+        ast.parse(pathlib.Path(__file__).read_text(encoding="utf-8"), feature_version=(3, 10))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,403 @@
+"""Test of the Windmill wiring of the morning check: the flow checks, their planted defects, wait_end and the fake Lite. One of the files of the flow test (#720), which share flow_support.py.
+
+    python engines/windmill/tests/test_morning_check_flow.py
+
+The checks, the fake servers and the data are in flow_support.py. Windmill is not started. Standard library only,
+and the cases that run Node.js are skipped without node.
+"""
+
+import ast
+import copy
+import hmac
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from flow_support import (
+    ADDRESS,
+    CONFIG,
+    FINISH_CASES,
+    FLOW,
+    FLOW_DIR,
+    FLOW_TEST_PREFIX,
+    HERE,
+    HTTP,
+    LoopbackServer,
+    MCP,
+    N8N,
+    N8N_NODES,
+    N8N_TO_WINDMILL,
+    NO_PROXY,
+    PLANT_PARTS,
+    PLANTS,
+    PUSH_PLANTS,
+    ROOT,
+    STEPS,
+    WINDMILL,
+    approval_problems,
+    arm_problems,
+    branch_problems,
+    call_problems,
+    credential_problems,
+    expression_problems,
+    finish_status_problems,
+    inline_file,
+    load,
+    loop_problems,
+    mapping_problems,
+    module,
+    modules_of,
+    n8n_step,
+    order_problems,
+    plant,
+    plant_part_files,
+    plant_part_problems,
+    plants_of_part,
+    resume_loop_problems,
+    retry_problems,
+    set_problems,
+    step_of,
+    stop_problems,
+    tool_of,
+    top_level_fields,
+    transforms,
+)
+
+
+SCHEDULE = json.loads((WINDMILL / "f" / "lab" / "morning_check_daily.schedule.json").read_text(encoding="utf-8"))
+
+
+def schedule_problems(flow=None, schedule=None):
+    schedule = SCHEDULE if schedule is None else schedule
+    problems = []
+    cron = N8N_NODES["Every day at 07:00 UTC"]["parameters"]["rule"]["interval"][0]["expression"]
+    hour, minute = CONFIG["schedule_at_utc"].split(":")
+    if cron != f"{int(minute)} {int(hour)} * * *":
+        problems.append(f"the n8n trigger runs at {cron}, not at {CONFIG['schedule_at_utc']} of the config")
+    want = {"schedule": "0 " + cron, "timezone": N8N["settings"]["timezone"], "script_path": "f/lab/morning_check", "is_flow": True,
+            "args": {"trigger": "schedule"}, "enabled": False}
+    if schedule != want:
+        problems.append(f"the schedule is {schedule} and not {want}")
+    trigger = (flow or FLOW)["schema"]["properties"].get("trigger", {})
+    if trigger.get("enum") != ["webhook", "schedule"] or trigger.get("default") != "webhook":
+        problems.append("the flow input trigger is not webhook by default, with schedule for the schedule")
+    return problems
+
+
+CHECKS = [mapping_problems, order_problems, loop_problems, arm_problems, branch_problems, call_problems, set_problems,
+          stop_problems, retry_problems, approval_problems, resume_loop_problems, expression_problems, credential_problems,
+          schedule_problems]
+
+
+# Windmill writes this one into the schema of each flow. It names a standard, not a system.
+ALLOWED_ADDRESSES = {"https://json-schema.org/draft/2020-12/schema", "https://github.com/windmill-labs/windmill/releases/download/v1.899.0/windmill-amd64"}
+
+
+# The SHA-256 of windmill-amd64 in the release v1.899.0, which the setup of the README checks the download against (#669).
+# It is a public hash of a public file, and no key. Any other run of 32 or more hex digits is still refused.
+ALLOWED_HASHES = {"7cdc719b3a03836fcb9034fd2e39003ad9b7e63ec1800599d9cc75d8d218f089"}
+
+
+# The fakes of these tests listen on this machine only, so their files may name the loopback address. The README names it
+# as the address of the server of a lab instance (#495).
+LOOPBACK_FILES = {"fake_lite.py", "flow_support.py", "README.md"}
+
+
+def is_flow_test_file(path):
+    return path.name.startswith(FLOW_TEST_PREFIX) or path.name == "flow_support.py"
+
+
+LONG_TOKEN = re.compile(r"[A-Za-z0-9+_=-]{32,}")
+
+
+HEX_RUN = re.compile(r"\b[0-9A-Fa-f]{32,}\b")
+
+
+def file_problems(paths):
+    """An address or a text that looks like a key in the files. A key-like text has 32 or more letters and digits with both
+    cases and a digit in it, or is a run of 32 or more hex digits."""
+    problems = []
+    for path in paths:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            seen = line
+            for allowed in ALLOWED_ADDRESSES | ALLOWED_HASHES:
+                seen = seen.replace(allowed, "")
+            if path.name in LOOPBACK_FILES or is_flow_test_file(path):
+                seen = seen.replace("http://127.0.0.1", "").replace("127.0.0.1", "")
+            if is_flow_test_file(path) and re.match(r"\s*(ADDRESS|ALLOWED_ADDRESSES|ALLOWED_HASHES|LOOPBACK_FILES|LONG_TOKEN|HEX_RUN) = ", line):
+                continue
+            where = f"{path.relative_to(ROOT)}:{number}"
+            if ADDRESS.search(seen):
+                problems.append(f"{where} names an address: {line.strip()[:100]}")
+            for token in LONG_TOKEN.findall(seen):
+                if re.search(r"[a-z]", token) and re.search(r"[A-Z]", token) and re.search(r"\d", token):
+                    problems.append(f"{where} holds a key-like text: {token[:6]}...")
+            if HEX_RUN.search(seen):
+                problems.append(f"{where} holds a run of hex digits like a key")
+    return problems
+
+
+def windmill_files():
+    return sorted(p for p in WINDMILL.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+
+
+# The values that the setup of the README gives the server (#495). Windmill's own default for SERVER_BIND_ADDR is in no file
+# of this repository, so the setup names the loopback address, a port, and a base URL at that address and port.
+README_BASE_URL = re.compile(r"`BASE_URL` and `BASE_INTERNAL_URL` are then `" + re.escape("http://127.0.0.1") + r":(\d+)`")
+
+
+def readme_setup_problems(text):
+    """What the step of the setup that starts the server leaves out: SERVER_BIND_ADDR=127.0.0.1, a PORT, and BASE_URL and
+    BASE_INTERNAL_URL at the loopback address and that port."""
+    setup = text.split("## Set up a lab instance", 1)[-1].split("\n## ", 1)[0]
+    start = next((line for line in setup.splitlines() if "MODE=server" in line), "")
+    problems = []
+    if "`SERVER_BIND_ADDR=127.0.0.1`" not in start:
+        problems.append("the server is not given SERVER_BIND_ADDR=127.0.0.1")
+    port = re.search(r"`PORT=(\d+)`", start)
+    base = README_BASE_URL.search(start)
+    if not port:
+        problems.append("the server is not given a PORT")
+    if not base or (port and base.group(1) != port.group(1)):
+        problems.append("BASE_URL and BASE_INTERNAL_URL are not given as the loopback address at the PORT of the server")
+    return problems
+
+
+# ---- the tests ----
+
+class TheFlow(unittest.TestCase):
+    def test_every_check_passes_on_the_flow(self):
+        for check in CHECKS:
+            with self.subTest(check=check.__name__):
+                self.assertEqual(check(FLOW), [])
+
+    def test_the_flow_runs_every_step_of_the_runner_that_the_n8n_wiring_runs_and_each_one_is_in_steps_json(self):
+        windmill = {step_of(p[0]["module"]) for p in modules_of(FLOW).values()} - {None}
+        n8n = {n8n_step(n) for n in N8N["nodes"] if n["type"] == HTTP}
+        self.assertEqual(windmill, n8n)
+        self.assertTrue(windmill <= set(STEPS), windmill - set(STEPS))
+
+    def test_the_flow_calls_every_tool_of_lite_that_the_n8n_wiring_calls(self):
+        windmill = sorted(tool_of(p[0]["module"]) for p in modules_of(FLOW).values() if tool_of(p[0]["module"]))
+        n8n = sorted(n["parameters"]["tool"]["value"] for n in N8N["nodes"] if n["type"] == MCP)
+        self.assertEqual(windmill, n8n)
+
+    def test_the_gate_result_pairs_each_server_with_the_gate_of_its_own_pass(self):
+        fields = dict(top_level_fields(transforms(module(FLOW, "gate_result"))["value"]["expr"]))
+        self.assertEqual(fields, {"server": "flow_input.iter.value.server", "gate": "results.gate.output ?? results.gate"})
+
+    def test_the_fix_test_gets_the_entry_of_its_own_pass_as_it_is(self):
+        self.assertEqual(transforms(module(FLOW, "fix_test"))["body"]["expr"], "flow_input.iter.value")
+        self.assertEqual(module(FLOW, "loop_approved")["value"]["iterator"]["expr"], "results.decide.output.approved")
+
+    def test_the_wait_lasts_the_limit_of_the_approval_plus_one_minute(self):
+        self.assertEqual(module(FLOW, "wait_for_approval")["suspend"]["timeout"], 7260)
+
+    def test_every_inline_script_is_beside_the_flow_and_uses_the_standard_library_only(self):
+        used = {inline_file(p[0]["module"]) for p in modules_of(FLOW).values()} - {None}
+        beside = {p.name for p in FLOW_DIR.glob("*.py")}
+        self.assertEqual(used, beside)
+        for name in sorted(beside):
+            tree = ast.parse((FLOW_DIR / name).read_text(encoding="utf-8"))
+            roots = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+            roots |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+            with self.subTest(script=name):
+                self.assertTrue(roots <= set(sys.stdlib_module_names), roots - set(sys.stdlib_module_names))
+                self.assertIn("main", {n.name for n in tree.body if isinstance(n, ast.FunctionDef)})
+
+    def test_every_module_runs_python_from_a_file_beside_the_flow(self):
+        for mid, places in modules_of(FLOW).items():
+            value = places[0]["module"]["value"]
+            if value["type"] not in ("branchone", "forloopflow", "whileloopflow"):
+                with self.subTest(module=mid):
+                    self.assertEqual((value["type"], value.get("language")), ("rawscript", "python3"))
+                    self.assertIsNotNone(inline_file(places[0]["module"]))
+
+    def test_the_files_of_the_wiring_name_no_address_and_hold_no_key(self):
+        self.assertEqual(file_problems(windmill_files()), [])
+
+    def test_the_setup_gives_the_server_the_loopback_address_a_port_and_a_base_url_at_both(self):
+        # #495: the setup named SERVER_BIND_ADDR and PORT with no value.
+        text = (WINDMILL / "README.md").read_text(encoding="utf-8")
+        self.assertEqual(readme_setup_problems(text), [])
+        line = next(line for line in text.splitlines() if "MODE=server" in line)
+        plants = [
+            ("the values left out, as before #495", lambda s: re.sub(r"`SERVER_BIND_ADDR=[^`]*`", "`SERVER_BIND_ADDR`", s)),
+            # The address of every interface, written so that the file check reads no address here.
+            ("every interface", lambda s: s.replace("SERVER_BIND_ADDR=127.0.0.1", "SERVER_BIND_ADDR=" + ".".join("0000"))),
+            ("a base URL at another port", lambda s: s.replace("are then `http://127.0.0.1:8011`", "are then `http://127.0.0.1:8000`")),
+        ]
+        for plant, change in plants:
+            with self.subTest(plant=plant):
+                self.assertNotEqual(readme_setup_problems(text.replace(line, change(line))), [])
+
+
+def n8n_param(name, key, value):
+    """A copy of the n8n node `name` with one parameter set to value."""
+    node = copy.deepcopy(N8N_NODES[name])
+    node["parameters"][key] = value
+    return node
+
+
+# Each n8n plant is one change of a node of the n8n loop of the wait, and the check named with it must find it on the flow as
+# it is: the two engines no longer do the same, or no longer differ for the reason the test names.
+N8N_PLANTS = [
+    ("n8n's Resume? on the status of check-resume", "Resume?", lambda: (lambda n: n["parameters"]["conditions"]["conditions"][0].update(
+        leftValue="={{ $json.output?.status === 'ok' }}") or n)(copy.deepcopy(N8N_NODES["Resume?"])), resume_loop_problems),
+    ("n8n's refused answer without the error text of a failed call", "Answer the approver, refused", lambda: n8n_param(
+        "Answer the approver, refused", "responseBody", N8N_NODES["Answer the approver, refused"]["parameters"]["responseBody"].replace(
+            "[$json.error ?? 'approval-check-resume gave no answer']", "[]")), resume_loop_problems),
+    ("n8n's Wait that ends at the expires_at of a request", "Wait for approval", lambda: n8n_param(
+        "Wait for approval", "maxDateAndTime", "={{ $('Build approvals').first().json.output.requests[0].request.expires_at }}"),
+     approval_problems),
+    ("n8n's Wait that ends after a time interval", "Wait for approval", lambda: n8n_param(
+        "Wait for approval", "limitType", "afterTimeInterval"), approval_problems),
+    ("n8n's Wait that answers at once", "Wait for approval", lambda: n8n_param("Wait for approval", "responseMode", "onReceived"),
+     approval_problems),
+    ("n8n's Wait that checks no token", "Wait for approval", lambda: n8n_param("Wait for approval", "incomingAuthentication", "none"),
+     approval_problems),
+    ("n8n's Check resume that sends no body (#521)", "Check resume", lambda: n8n_param("Check resume", "jsonBody", N8N_NODES[
+        "Check resume"]["parameters"]["jsonBody"].replace("body: $json.body ?? null, ", "")), call_problems),
+    ("n8n's Check resume that sends no authorization", "Check resume", lambda: n8n_param("Check resume", "jsonBody", N8N_NODES[
+        "Check resume"]["parameters"]["jsonBody"].replace("authorization: $json.headers.authorization ?? null, ", "")), call_problems),
+]
+
+
+class Plants(unittest.TestCase):
+    def test_each_planted_defect_fails_its_check(self):
+        saved = dict(N8N_TO_WINDMILL)
+        for name, change, check in PLANTS:
+            with self.subTest(plant=name):
+                try:
+                    flow = plant(change)
+                    self.assertNotEqual(check(flow), [], f"{check.__name__} did not find: {name}")
+                finally:
+                    N8N_TO_WINDMILL.clear()
+                    N8N_TO_WINDMILL.update(saved)
+
+    def test_each_planted_n8n_defect_of_the_wait_loop_fails_its_check(self):
+        for name, node, change, check in N8N_PLANTS:
+            with self.subTest(plant=name):
+                self.assertEqual(check(FLOW), [])
+                with mock.patch.dict(N8N_NODES, {node: change()}):
+                    self.assertNotEqual(check(FLOW), [], f"{check.__name__} did not find: {name}")
+                self.assertEqual(check(FLOW), [])
+
+    def test_a_schedule_that_is_switched_on_or_at_another_hour_fails(self):
+        self.assertNotEqual(schedule_problems(None, dict(SCHEDULE, enabled=True)), [])
+        self.assertNotEqual(schedule_problems(None, dict(SCHEDULE, schedule="0 0 6 * * *")), [])
+
+    def test_the_file_check_finds_an_address_and_a_key(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bad = Path(folder) / "bad.py"
+            bad.write_text("URL = 'htt" + "p://test-host." + "internal'\nKEY = '" + "Ab1" * 12 + "'\n", encoding="utf-8")
+            with mock.patch.object(sys.modules[__name__], "ROOT", Path(folder)):
+                found = file_problems([bad])
+        self.assertTrue(any("names an address" in p for p in found), found)
+        self.assertTrue(any("key-like" in p for p in found), found)
+
+
+# (what is wrong with the plants files, the numbers in their names, the count of parts): each must be named by plant_part_problems.
+PLANT_PART_PLANTS = [
+    ("a part has no file", [1, 3], 3),
+    ("the last part has no file after PLANT_PARTS grew", [1, 2, 3], 4),
+    ("a file stays after PLANT_PARTS shrank", [1, 2, 3], 2),
+    ("a copy of a part keeps its number", [1, 2, 2, 3], 3),
+    ("a file of part 0", [0, 1, 2, 3], 3),
+    ("there are no plants files", [], 3),
+]
+
+
+class PlantParts(unittest.TestCase):
+    """#720: the plants of push.py run in the files test_morning_check_flow_push_plants_<k>.py, each from the k in its name. A file
+    left out, or two with one number, drops plants or runs them twice and every other case stays green."""
+
+    def test_the_plants_files_beside_flow_support_are_the_parts_one_to_the_last_once_each(self):
+        self.assertEqual(plant_part_problems(plant_part_files(HERE), PLANT_PARTS), [])
+        self.assertEqual(plant_part_files(HERE), list(range(1, PLANT_PARTS + 1)))
+
+    def test_each_plant_of_the_parts_is_named(self):
+        self.assertEqual(plant_part_problems([1, 2, 3], 3), [])
+        for name, numbers, parts in PLANT_PART_PLANTS:
+            with self.subTest(plant=name):
+                self.assertNotEqual(plant_part_problems(numbers, parts), [], name)
+
+    def test_the_parts_run_every_push_plant_once_and_a_file_that_is_no_part_runs_none(self):
+        ran = [plant for k in range(1, PLANT_PARTS + 1)
+               for plant in plants_of_part(HERE / f"test_morning_check_flow_push_plants_{k}.py")]
+        self.assertEqual(len(ran), len(PUSH_PLANTS))
+        self.assertEqual(sorted(map(id, ran)), sorted(map(id, PUSH_PLANTS)))
+        self.assertEqual(plants_of_part(HERE / "test_morning_check_flow_push_plants_x.py"), [])
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
+class FinishStatus(unittest.TestCase):
+    """#418: the end status that the flow sends to the run ledger, read from the call that "Report written?" makes for each
+    answer of "Write report" in FINISH_CASES. Three plants of PLANTS change "Finish run" or "Finish run, failed", and each
+    must fail this check."""
+
+    def test_finish_run_sends_succeeded_only_for_findings_complete_true_and_a_failed_write_still_sends_failed(self):
+        self.assertEqual(finish_status_problems(FLOW), [])
+        self.assertEqual({status for _, _, status in FINISH_CASES}, {"succeeded", "incomplete", "failed"})
+
+
+class FakeLite(unittest.TestCase):
+    def setUp(self):
+        self.fake = load(HERE / "fake_lite.py", "fake_lite")
+        self.token = "test-lite-token"
+        night = self.fake.Night("2026-12-05T06:00:00Z")
+        self.server = LoopbackServer(("127.0.0.1", 0), self.fake.make_handler(night, self.token, None))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
+        patcher = mock.patch.dict(os.environ, NO_PROXY)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def call(self, tool, arguments, token=None):
+        import urllib.error
+        import urllib.request
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}).encode()
+        req = urllib.request.Request(self.url, body, {"Authorization": "Bearer " + (token or self.token), "Content-Type": "application/json"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, None
+
+    def test_a_call_without_the_token_gets_401(self):
+        self.assertEqual(self.call("list_servers", {}, token="wrong")[0], 401)
+        self.assertFalse(hmac.compare_digest("a", "b"))
+
+    def test_an_unrecorded_tool_gets_an_error_that_names_it(self):
+        code, doc = self.call("get_wait_stats", {"server_name": "fixture-a"})
+        self.assertEqual(code, 200)
+        self.assertIn("get_wait_stats", doc["error"]["message"])
+
+    def test_the_night_has_one_server_that_fails_the_gate_and_two_findings_on_another(self):
+        logs = json.loads(self.call("get_collection_log", {"server_name": "fixture-c", "collector_name": "blocked_process_report",
+                                                           "as_of": "2026-12-05T06:00:00Z", "hours_back": 1})[1]["result"]["content"][0]["text"])
+        self.assertEqual(logs["run_count"], 0)
+        blocking = json.loads(self.call("get_blocked_process_reports", {"server_name": "fixture-a"})[1]["result"]["content"][0]["text"])
+        self.assertEqual(blocking["reports_returned"], 2)
+        quiet = json.loads(self.call("get_deadlocks", {"server_name": "fixture-b"})[1]["result"]["content"][0]["text"])
+        self.assertEqual(quiet["status"], "empty")
+
+    def test_the_regression_of_the_night_is_one_cost_row(self):
+        # build_approvals takes only a row whose regression_reason holds cost (#340), and the full run's one request is this row.
+        page = json.loads(self.call("get_query_store_regressions", {"server_name": "fixture-a", "hours_back": 24, "full_text": True})
+                          [1]["result"]["content"][0]["text"])
+        self.assertEqual([r.get("regression_reason") for r in page["regressions"]], ["cost"])
+
+
+if __name__ == "__main__":
+    unittest.main()

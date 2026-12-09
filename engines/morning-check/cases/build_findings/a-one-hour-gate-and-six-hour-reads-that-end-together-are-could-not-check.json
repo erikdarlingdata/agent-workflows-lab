@@ -1,0 +1,80 @@
+{
+ "description": "The gate judged one hour (05:00 to 06:00) and the reads cover six hours (00:00 to 06:00) that end at the same time. Comparing only the end would pass it. All three categories are precondition and none is nothing found.",
+ "input": {
+  "window_end": "2026-01-15T06:00:00+00:00",
+  "window_hours": 6,
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T05:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here"
+    }
+   }
+  ]
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "findings": [],
+  "nothing_found": [],
+  "could_not_check": [
+   {
+    "server": "test-server-1",
+    "category": "deadlock",
+    "status": "precondition",
+    "reason": "the gate judged the window 2026-01-15T05:00:00Z to 2026-01-15T06:00:00Z, not the window of the reads"
+   },
+   {
+    "server": "test-server-1",
+    "category": "blocking",
+    "status": "precondition",
+    "reason": "the gate judged the window 2026-01-15T05:00:00Z to 2026-01-15T06:00:00Z, not the window of the reads"
+   },
+   {
+    "server": "test-server-1",
+    "category": "cpu_regression",
+    "status": "precondition",
+    "reason": "the gate judged the window 2026-01-15T05:00:00Z to 2026-01-15T06:00:00Z, not the window of the reads"
+   }
+  ],
+  "messages": [
+   "test-server-1 deadlock: could not check. the gate judged the window 2026-01-15T05:00:00Z to 2026-01-15T06:00:00Z, not the window of the reads",
+   "test-server-1 blocking: could not check. the gate judged the window 2026-01-15T05:00:00Z to 2026-01-15T06:00:00Z, not the window of the reads",
+   "test-server-1 cpu_regression: could not check. the gate judged the window 2026-01-15T05:00:00Z to 2026-01-15T06:00:00Z, not the window of the reads"
+  ]
+ }
+}

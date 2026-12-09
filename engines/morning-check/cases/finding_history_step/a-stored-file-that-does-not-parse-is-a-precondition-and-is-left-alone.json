@@ -1,0 +1,107 @@
+{
+ "description": "A stored file that is not JSON is never read as a first run, because that would write over the real history. The step says precondition, stores nothing, and the stored file and the .bak stay as they are.",
+ "plants": [
+  "a_file_that_does_not_parse_is_a_first_run",
+  "the_precondition_does_not_name_the_bak"
+ ],
+ "initial": {
+  "morning-check.json": "{this is not json",
+  "morning-check.json.bak": "the one before"
+ },
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-15T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-14T18:00:00Z",
+      "end": "2026-01-15T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "precondition",
+    "continue": true,
+    "complete": false,
+    "stored": false,
+    "run_key": "morning-check:2026-01-15T06Z",
+    "reasons": [
+     "the stored history morning-check.json is not one JSON object, so it was not read or changed. To go back a night, copy morning-check.json.bak over it. To start a new history, delete both files"
+    ],
+    "report": []
+   },
+   "listing": [
+    "morning-check.json",
+    "morning-check.json.bak"
+   ],
+   "disk": "unchanged"
+  }
+ ]
+}

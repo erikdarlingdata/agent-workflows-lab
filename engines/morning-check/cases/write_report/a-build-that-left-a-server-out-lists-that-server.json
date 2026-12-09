@@ -1,0 +1,64 @@
+{
+ "description": "The build lists test-server-1 in full and says nothing of test-server-2. The 3 categories of test-server-2 are under Could not check with the reason no result from build_findings, and test-server-1 has none. The banner names test-server-2, because the build answered empty and left it out of every list (#430 item 8).",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   },
+   {
+    "server": "test-server-2",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_contains": [
+  "**The list of findings is incomplete (status `empty`). A server that the build left out was not checked: `test-server-2`.**",
+  "- Could not check: 3 (3 with no result from build_findings).",
+  "- Could not check: deadlock on `test-server-2` (`error`): `no result from build_findings`",
+  "- Could not check: blocking on `test-server-2` (`error`): `no result from build_findings`",
+  "- Could not check: cpu_regression on `test-server-2` (`error`): `no result from build_findings`"
+ ],
+ "md_not_contains": [
+  "- test-server-1 deadlock: error",
+  "- test-server-1 blocking: error"
+ ]
+}

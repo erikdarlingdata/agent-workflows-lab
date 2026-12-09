@@ -1,0 +1,78 @@
+{
+ "description": "A precondition answer that has report lines shows only its reasons in the Markdown, and the JSON history has no report lines either.",
+ "plants": [
+  "the_report_of_a_history_that_was_not_updated_stays_in_the_json"
+ ],
+ "input": {
+  "run_key": "history",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "history": {
+   "status": "precondition",
+   "continue": true,
+   "complete": false,
+   "stored": false,
+   "reasons": [
+    "test-server-1/blocking: today's read was unavailable, so items from it that are missing today stay open as not checked"
+   ],
+   "report": [
+    "New: blocking on test-server-1 (test-server-1/blocking)."
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Since the last run",
+  "lines": [
+   "",
+   "History not updated: `precondition`",
+   "",
+   "- `test-server-1/blocking: today's read was unavailable, so items from it that are missing today stay open as not checked`",
+   ""
+  ]
+ },
+ "json_history": {
+  "ran": true,
+  "status": "precondition",
+  "complete": false,
+  "stored": false,
+  "report": [],
+  "reasons": [
+   "test-server-1/blocking: today's read was unavailable, so items from it that are missing today stay open as not checked"
+  ]
+ }
+}

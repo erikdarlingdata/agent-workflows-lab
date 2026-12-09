@@ -1,0 +1,83 @@
+{
+  "description": "Today's run, read from the run ledger as it is, started and has no finish time long after its deadline. A run that started is not a run that finished, and the message names the step it stopped in.",
+  "input": {
+    "check_from": "2026-01-12T00:00:00Z",
+    "as_of": "2026-01-14T15:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-12",
+        "scheduled_for": "2026-01-12T12:00:00.000+00:00",
+        "started_at": "2026-01-12T12:00:05.000+00:00",
+        "finished_at": "2026-01-12T12:10:00.000+00:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-13",
+        "scheduled_for": "2026-01-13T12:00:00.000+00:00",
+        "started_at": "2026-01-13T12:00:05.000+00:00",
+        "finished_at": "2026-01-13T12:10:00.000+00:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "scheduled_for": "2026-01-14T12:00:00.000+00:00",
+        "started_at": "2026-01-14T12:00:05.000+00:00",
+        "finished_at": null,
+        "status": "running",
+        "attempts": 1,
+        "open_step": "send-report"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "did_not_finish",
+        "morning-check",
+        "2026-01-14T12:00:00Z"
+      ]
+    ],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-12T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-01-13T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-01-14T12:00:00Z",
+        "did_not_finish"
+      ]
+    ],
+    "message_contains": [
+      "stopped in send-report"
+    ]
+  }
+}

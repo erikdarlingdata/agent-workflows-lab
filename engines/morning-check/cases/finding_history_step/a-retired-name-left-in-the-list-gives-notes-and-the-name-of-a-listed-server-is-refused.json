@@ -1,0 +1,352 @@
+{
+ "description": "After the retire night, a name that stays in retired_servers gives status empty, a complete history and one note for each kind, and the report shows no reason. When Lite lists the server again, the component refuses the name: the answer is precondition, nothing is written, and the files of the night before stay.",
+ "plants": [
+  "a_retired_server_still_listed_is_read_as_usual",
+  "a_note_makes_the_history_incomplete"
+ ],
+ "initial": {},
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-15T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     },
+     {
+      "server": "test-server-2"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-14T18:00:00Z",
+      "end": "2026-01-15T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      },
+      {
+       "id": "blocking-test-server-2",
+       "kind": "blocking",
+       "server": "test-server-2",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      },
+      {
+       "server": "test-server-2",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-2",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     },
+     {
+      "finding_id": "blocking-test-server-2",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 1,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "ok",
+    "complete": true,
+    "stored": true,
+    "reasons": [],
+    "report": [
+     "New: blocking on test-server-1 (test-server-1/blocking).",
+     "New: blocking on test-server-2 (test-server-2/blocking)."
+    ]
+   },
+   "listing": [
+    "morning-check.json"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15T06Z"
+   }
+  },
+  {
+   "input": {
+    "window_end": "2026-01-16T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-15T18:00:00Z",
+      "end": "2026-01-16T06:00:00Z"
+     },
+     "findings": [],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "blocking"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": []
+   },
+   "expect": {
+    "status": "ok",
+    "complete": true,
+    "stored": true,
+    "reasons": [],
+    "report": [
+     "Resolved: blocking on test-server-1 (test-server-1/blocking).",
+     "Retired: blocking on test-server-2 (test-server-2/blocking). The workflow no longer reads test-server-2/blocking, so the item leaves the history without a check."
+    ]
+   },
+   "listing": [
+    "morning-check.json",
+    "morning-check.json.bak"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "retired": [
+     "test-server-2/deadlock",
+     "test-server-2/blocking",
+     "test-server-2/cpu_regression"
+    ]
+   },
+   "config": {
+    "retired_servers": [
+     "test-server-2"
+    ]
+   }
+  },
+  {
+   "input": {
+    "window_end": "2026-01-17T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-16T18:00:00Z",
+      "end": "2026-01-17T06:00:00Z"
+     },
+     "findings": [],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "blocking"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": []
+   },
+   "config": {
+    "retired_servers": [
+     "test-server-2"
+    ]
+   },
+   "expect": {
+    "status": "empty",
+    "complete": true,
+    "stored": true,
+    "report": [],
+    "reasons": [
+     "retired names test-server-2/blocking, which matches no source of the last run and no item in the history, so it does nothing",
+     "retired names test-server-2/cpu_regression, which matches no source of the last run and no item in the history, so it does nothing",
+     "retired names test-server-2/deadlock, which matches no source of the last run and no item in the history, so it does nothing"
+    ]
+   },
+   "listing": [
+    "morning-check.json",
+    "morning-check.json.bak"
+   ],
+   "disk": "changed",
+   "bak_is_the_file_of_run": 2,
+   "component_input": {
+    "workflow": "morning-check"
+   }
+  },
+  {
+   "input": {
+    "window_end": "2026-01-18T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     },
+     {
+      "server": "test-server-2"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-17T18:00:00Z",
+      "end": "2026-01-18T06:00:00Z"
+     },
+     "findings": [],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "blocking"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      },
+      {
+       "server": "test-server-2",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-2",
+       "category": "blocking"
+      },
+      {
+       "server": "test-server-2",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": []
+   },
+   "config": {
+    "retired_servers": [
+     "test-server-2"
+    ]
+   },
+   "expect": {
+    "status": "precondition",
+    "stored": false,
+    "reasons": [
+     "retired names test-server-2/blocking, which is in today's sources; a retired source is not read",
+     "retired names test-server-2/cpu_regression, which is in today's sources; a retired source is not read",
+     "retired names test-server-2/deadlock, which is in today's sources; a retired source is not read"
+    ]
+   },
+   "listing": [
+    "morning-check.json",
+    "morning-check.json.bak"
+   ],
+   "disk": "unchanged",
+   "component_input": {
+    "workflow": "morning-check"
+   }
+  }
+ ]
+}

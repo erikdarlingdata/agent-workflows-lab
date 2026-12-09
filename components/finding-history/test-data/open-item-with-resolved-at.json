@@ -1,0 +1,57 @@
+{
+  "note": "An open item in the history has a resolved_at. An open item was never resolved, or it was seen again, so the history is not one this step wrote, and it is refused.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": "2026-01-12T07:05:00Z",
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "reasons": [
+      "history.items[\"blocking|blocked_by|dbo.posts\"].resolved_at is set on an open item"
+    ],
+    "report": [],
+    "history": null
+  }
+}

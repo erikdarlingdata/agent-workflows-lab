@@ -1,0 +1,391 @@
+"""The two steps that call the run ledger (components/run-ledger) for the morning check.
+
+    python engines/morning-check/ledger_step.py run-ledger < input.json
+    python engines/morning-check/ledger_step.py write-report-with-ledger < input.json
+
+The wiring holds no logic, so the decisions of the ledger are mapped here, in tested code. Each call runs one stored procedure
+through `sqlcmd` with `-b -h -1 -l 15 -t 30 -s ~`, so an error of the procedure is a non-zero exit code. Every
+value that goes into the T-SQL must match VALUE_RULE, or the step answers `precondition` and sends nothing, so no quote can
+reach the query. A time goes in as a time that this step formats itself.
+
+The settings come from the config of the runner (mc_common.load_runner_config): ledger_server, ledger_database, ledger_login,
+ledger_password_command and ledger_sqlcmd (the sqlcmd to run, null for the first one on the PATH). With no ledger_login the
+call uses Windows authentication (-E). With a login, the sqlcmd must take the password from SQLCMDPASSWORD: the ODBC sqlcmd does. The Go
+sqlcmd (v1.9.0) does when it has no saved configuration, but with a saved configuration whose current context holds a SQL user the
+login failed, so ledger_sqlcmd can name the ODBC one when the Go one comes first on the PATH. The password is read by running
+ledger_password_command (a list, the first line of its output). It goes only in SQLCMDPASSWORD of the sqlcmd child process,
+never on a command line, never in the environment of the runner (which reaches every step), and never in an answer.
+
+run-ledger
+    call          start_run or finish_run (required)
+    run_key       the key of this run, VALUE_RULE (required)
+    workflow_name optional, VALUE_RULE, default morning-check
+    scheduled_for start_run only, optional: the time the schedule meant, with an offset or Z. Null for a manual run
+    started_by    start_run only, optional: schedule, manual or retry. Default manual when scheduled_for is null, else schedule
+    run_status    finish_run only (required): succeeded, failed or incomplete (the report went out, but its list of findings
+                  was incomplete, #418)
+    Output: status, continue, call, decision (start_run), run_key, started_by (start_run), run_status (finish_run), messages.
+    ok            start_run gave started, restarted or resumed, or finish_run ended the run: continue is true.
+                  start_run gave already_succeeded: this run key already ended as succeeded, so the work is done. The step did
+                  its job, status is ok and continue is false, and nothing must run.
+    precondition  the input is not valid, or the settings are not (a login with no password command).
+    unavailable   sqlcmd is not on the PATH, the password command did not give a password, or the call timed out.
+    error         the ledger refused the call or answered something else than one row. continue is false.
+
+write-report-with-ledger
+    The input of write_report.py, and
+    ledger_run_key  the run key that start_run got (required)
+    rerun           optional, a whole number from 1 to 9. It adds :r<n> to the effect key, so that a person who moved the
+                    files of a night out can write the night again.
+    Claims the effect `write-report:<window key>[:r<n>]` with begin_step (stale after 600 s, take over a stale claim, which is
+    safe because write_report keys its files by the window and never replaces one), runs write_report only for `go`, and ends
+    the claim with finish_step: `finished` when write_report answered status ok and `differs` is false, otherwise `failed`.
+    Output: the output of write_report.py, and `ledger` {decision, attempts, holder_run_key}, and `history_failed` (true when the
+    history step ran and did not leave a history, by write_report.history_failed: a `precondition`, an `error`, or `unavailable`
+    or `not_collected` with `stored` false), and `findings_complete`: true when
+    the build went on (the step runner's whole answer with exit code 0, or a bare output, with a status of ok or empty and
+    `continue` a boolean, true for ok) and no server of `servers` is missing from every list of the build, false for any
+    other build, including a build with status ok that did not go on and one that is not an object (#418, #431, #430 item 8).
+    For an already_done answer it is read from the report on disk, which that call keeps: true when the json holds
+    `findings_complete` the boolean true, false when the json cannot be read or has no such field. The findings part of it is the
+    rule of the banner "The list of findings is incomplete". The field is on every answer of this step. The last
+    step of an engine passes run_status succeeded to finish_run only when it is true, and incomplete otherwise (a missing field
+    included), so the ledger and the missed-run alarm do not read a night with a gap as a clean one. The answer's field is also
+    false when `history_failed` is true, so a history that could not be stored ends the night as incomplete (#494 item 5). So the
+    answer's field is the word of the whole night (the findings or the history), and only the `findings_complete` of the report
+    json (the banner's rule) is the findings alone.
+    already_done  an earlier call finished this effect. Nothing is written. status ok, continue true, written false,
+                  already_written true, and md_path and json_path name the files of that night. When either file is not in the
+                  report folder, nothing is written and the answer is status error, continue false: the message names the run
+                  that holds the claim and says to send a rerun number that the night has not used.
+    in_progress   another call holds the claim. Nothing is written. status unavailable, continue false.
+    anything else (a ledger error, a timeout, no sqlcmd, `stale`) writes nothing and stops: continue is false. The step always
+                  sends take_over_stale 1, so a claim older than 600 s is taken over and written, and `stale` comes back only
+                  when two calls race for the same old claim.
+    If finish_step fails after a write, the report is on disk and the claim stays started: status error, continue false.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mc_common as mc  # noqa: E402
+import write_report  # noqa: E402
+from write_report import findings_complete  # noqa: E402
+
+VALUE_RULE = re.compile(r"[A-Za-z0-9:._+-]{1,200}")
+# The end statuses that finish_run takes. incomplete (#418): the report went out, but its list of findings or its finding history has a gap (#494).
+RUN_END_STATUSES = ("succeeded", "failed", "incomplete")
+# A character that no key, name or time holds, and that a command file (.cmd) does not read as a pipe.
+COLUMN_SEPARATOR = "~"
+SQLCMD_ARGS = ["-b", "-h", "-1", "-l", "15", "-t", "30", "-s", COLUMN_SEPARATOR]
+# A call that outlives sqlcmd's own limits (login 15 s, query 30 s) is stuck, and its outcome is unknown.
+CALL_TIMEOUT_SECONDS = 60
+# The password command reads a file or asks a vault, so a longer wait is a stuck command. The limit of the runner for a step
+# (steps.json) must stay above the sum of the waits inside it: one call is this limit plus CALL_TIMEOUT_SECONDS, and
+# write-report-with-ledger makes two calls and the write, so a stuck call ends here with its own message and not as a
+# stop of the runner (#39).
+PASSWORD_COMMAND_TIMEOUT_SECONDS = 10
+PASSWORD_ENV = "SQLCMDPASSWORD"
+STALE_AFTER_SECONDS = 600
+STARTED_BY = ("schedule", "manual", "retry")
+START_DECISIONS = ("started", "restarted", "resumed")
+# The number of columns of the result row of each procedure (install.sql of the run-ledger), after `status`.
+ROW_FIELDS = {"start_run": 8, "finish_run": 4, "begin_step": 7, "finish_step": 4}
+
+
+class LedgerFailure(Exception):
+    """A call that did not give a usable answer. `word` is the status word of the step."""
+
+    def __init__(self, word, message):
+        super().__init__(message)
+        self.word = word
+        self.message = message
+
+
+def stop(word, message, **more):
+    return {"status": word, "continue": False, **more, "messages": [message]}
+
+
+def check_value(name, value):
+    if not isinstance(value, str) or not VALUE_RULE.fullmatch(value):
+        raise ValueError(f"{name} must be 1 to 200 letters, digits, or the characters : . _ + -")
+    return value
+
+
+def tsql_time(value):
+    """A time for a datetimeoffset parameter, as text that this step formats: 2026-12-05T07:00:00+00:00."""
+    return "'" + mc.parse_time(value, require_offset=True).strftime("%Y-%m-%dT%H:%M:%S") + "+00:00'"
+
+
+def n(text):
+    return "N'" + text + "'"
+
+
+def read_password(settings):
+    """The password, from ledger_password_command, or None when there is no login. Raises LedgerFailure."""
+    login, command = settings.get("ledger_login"), settings.get("ledger_password_command")
+    if not login:
+        return None
+    if not (isinstance(command, list) and command and all(isinstance(c, str) for c in command)):
+        raise LedgerFailure("precondition", "ledger_login is set, so ledger_password_command must be a command as a list")
+    try:
+        r = subprocess.run(command, capture_output=True, text=True, timeout=PASSWORD_COMMAND_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise LedgerFailure("unavailable", f"the ledger password command did not run: {e.__class__.__name__}") from None
+    lines = r.stdout.strip().splitlines()
+    if r.returncode != 0 or not lines or not lines[0].strip():
+        raise LedgerFailure("unavailable", f"the ledger password command gave no password (exit code {r.returncode})")
+    return lines[0].strip()
+
+
+def command_line(exe, settings, password, tsql):
+    """The sqlcmd command. The password is never in it: with a login, sqlcmd reads it from SQLCMDPASSWORD."""
+    command = [exe, "-S", settings["ledger_server"], "-d", settings["ledger_database"]]
+    command += ["-U", settings["ledger_login"]] if password is not None else ["-E"]
+    return command + SQLCMD_ARGS + ["-Q", "SET NOCOUNT ON; " + tsql]
+
+
+def child_env(password):
+    """The environment of the sqlcmd child, and of nothing else: a copy, with the password only when there is a login."""
+    env = dict(os.environ)
+    env.pop(PASSWORD_ENV, None)
+    if password is not None:
+        env[PASSWORD_ENV] = password
+    return env
+
+
+def call_failed(returncode):
+    return returncode != 0
+
+
+def error_lines(text):
+    """The first two non-empty lines of an error. For an error of a procedure the first line is only the header
+    (Msg 50032, Level 16, ...) and the reason is on the next."""
+    return " ".join([line.strip()[:200] for line in text.splitlines() if line.strip()][:2]) or "no output"
+
+
+def parse_row(text, procedure):
+    """The fields after `status` of the one result row of the answer. sqlcmd pads each column, so the fields are stripped
+    one by one. Raises LedgerFailure when there is not exactly one row, or it has not the columns of the procedure."""
+    fields = [[f.strip() for f in line.split(COLUMN_SEPARATOR)] for line in text.splitlines() if COLUMN_SEPARATOR in line]
+    rows = [f for f in fields if f[0] == "ok"]
+    if len(rows) != 1 or len(rows[0]) != 1 + ROW_FIELDS[procedure]:
+        raise LedgerFailure("error", f"{procedure} did not answer with one result row")
+    return rows[0][1:]
+
+
+def sqlcmd_call(procedure, tsql, settings):
+    """Runs one T-SQL batch and returns the fields of its result row, after `status`. Raises LedgerFailure."""
+    for key in ("ledger_server", "ledger_database"):
+        if not isinstance(settings.get(key), str) or not settings[key].strip():
+            raise LedgerFailure("precondition", f"{key} of the runner config must be a non-empty string")
+    exe = settings.get("ledger_sqlcmd") or shutil.which("sqlcmd")
+    if not exe:
+        raise LedgerFailure("unavailable", "sqlcmd was not found on the PATH")
+    password = read_password(settings)
+    try:
+        r = subprocess.run(command_line(exe, settings, password, tsql), capture_output=True, timeout=CALL_TIMEOUT_SECONDS,
+                           env=child_env(password))
+    except subprocess.TimeoutExpired:
+        raise LedgerFailure("unavailable", f"{procedure} timed out after {CALL_TIMEOUT_SECONDS} s, so its outcome is unknown") from None
+    except OSError as e:
+        raise LedgerFailure("unavailable", f"sqlcmd did not run: {e.__class__.__name__}") from None
+    text = (r.stdout + r.stderr).decode("utf-8", errors="replace")
+    if call_failed(r.returncode):
+        raise LedgerFailure("error", f"{procedure} failed with exit code {r.returncode}: {error_lines(text)}")
+    return parse_row(text, procedure)
+
+
+def run_ledger(doc, config, settings=None):
+    settings = settings if settings is not None else mc.load_runner_config()
+    call = doc.get("call")
+    try:
+        if call not in ("start_run", "finish_run"):
+            raise ValueError("call must be start_run or finish_run")
+        run_key = check_value("run_key", doc.get("run_key"))
+        workflow = check_value("workflow_name", doc.get("workflow_name", "morning-check"))
+        if call == "start_run":
+            scheduled_for = doc.get("scheduled_for")
+            started_by = doc.get("started_by") or ("manual" if scheduled_for is None else "schedule")
+            if started_by not in STARTED_BY:
+                raise ValueError("started_by must be schedule, manual or retry")
+            tsql = (f"EXECUTE dbo.run_ledger_start_run @workflow_name = {n(workflow)}, @run_key = {n(run_key)}, "
+                    f"@scheduled_for = {'NULL' if scheduled_for is None else tsql_time(scheduled_for)}, "
+                    f"@started_by = '{started_by}';")
+        else:
+            run_status = doc.get("run_status")
+            if run_status not in RUN_END_STATUSES:
+                raise ValueError("run_status must be succeeded, failed or incomplete")
+            tsql = f"EXECUTE dbo.run_ledger_finish_run @run_key = {n(run_key)}, @run_status = '{run_status}';"
+    except ValueError as e:
+        return stop("precondition", str(e))
+    try:
+        fields = sqlcmd_call(call, tsql, settings)
+    except LedgerFailure as e:
+        return stop(e.word, e.message, call=call)
+    if call == "finish_run":
+        return {"status": "ok", "continue": True, "call": call, "run_key": run_key, "run_status": fields[2], "messages": []}
+    decision = fields[0]
+    if decision in START_DECISIONS:
+        return {"status": "ok", "continue": True, "call": call, "decision": decision, "run_key": run_key,
+                "started_by": fields[7], "messages": []}
+    if decision == "already_succeeded":
+        return {"status": "ok", "continue": False, "call": call, "decision": decision, "run_key": run_key,
+                "started_by": fields[7],
+                "messages": [f"run key {run_key} already ended as succeeded, so this run is stopped before any step"]}
+    return stop("error", f"start_run answered the decision {decision[:40]!r}", call=call)
+
+
+def effect_key_of(doc, config):
+    """write-report:<window key>[:r<n>] and the window key. Raises ValueError."""
+    if "window_end" in doc:
+        window_key = write_report.key_of_window(doc["window_end"], config)
+    else:
+        window_key = doc.get("run_key")
+    check_value("the window key (run_key)", window_key)
+    rerun = doc.get("rerun")
+    if rerun is None:
+        return f"write-report:{window_key}", window_key
+    if isinstance(rerun, bool) or not isinstance(rerun, int) or not 1 <= rerun <= 9:
+        raise ValueError("rerun must be a whole number from 1 to 9")
+    return f"write-report:{window_key}:r{rerun}", window_key
+
+
+def action_of(decision, attempts):
+    """What to do with the decision of begin_step: write (only `go`, and only with the attempt number that finish_step needs),
+    skip (already_done: an earlier call wrote it), wait (in_progress: another call holds the claim), or stop (anything else,
+    stale included)."""
+    if decision == "go" and attempts is not None:
+        return "write"
+    return {"already_done": "skip", "in_progress": "wait"}.get(decision, "stop")
+
+
+def step_status_of(out):
+    """`finished` for a write that answered status ok, `failed` for anything else. `differs` is status ok and continue false,
+    and that call wrote nothing, so its claim must not end as finished: a later call with the files moved out would meet
+    already_done and write nothing either. A failed claim is free for the next call, which is safe because write_report
+    never replaces a file."""
+    return "finished" if out.get("status") == "ok" and out.get("differs") is not True else "failed"
+
+
+def report_files_are_there(md_path, json_path):
+    return md_path.exists() and json_path.exists()
+
+
+def finish_tsql(ledger_run_key, effect_key, attempts, finished):
+    """The finish_step call. `attempts` is the number that begin_step gave, so a call that lost its claim to a later one is refused."""
+    return (f"EXECUTE dbo.run_ledger_finish_step @run_key = {n(ledger_run_key)}, @effect_key = {n(effect_key)}, "
+            f"@attempt = {attempts}, @step_status = '{finished}';")
+
+
+def report_on_disk(json_path):
+    """The json of the report that went out, or None when it cannot be read or is not an object."""
+    try:
+        report = json.loads(Path(json_path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        # ValueError holds JSONDecodeError and UnicodeDecodeError. RecursionError: a json nested too deep for json.loads.
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def report_on_disk_is_complete(json_path):
+    """Whether the report that went out has a complete list of findings: the `findings_complete` that write_report.py kept in its
+    json, from the one rule of the banner (findings_gap, #431). Only the boolean true counts. False when the json cannot be read,
+    is not an object or has no such field, which includes a report written before the field existed (#418)."""
+    report = report_on_disk(json_path)
+    return report is not None and report.get("findings_complete") is True
+
+
+def history_failed_on_disk(json_path):
+    """Whether the history of the report that went out failed, from the `history` that write_report.py kept in its json. A
+    report that cannot be read, or has no history, says nothing of it, and the findings word already covers an unreadable json."""
+    report = report_on_disk(json_path)
+    return report is not None and write_report.history_failed(report.get("history"))
+
+
+def write_report_with_ledger(doc, config, settings=None, report_dir=None, token_reader=None):
+    """The claim, the write and the end of the claim, with `findings_complete` (#418) added to whatever they answer.
+    The answer of a call that wrote, or found it could not, takes it from the build of this call. The answer of an
+    already_done call takes it from the json on disk, because that call keeps the report of the first attempt, and the
+    build of this call is not in that report. The same two sources give `history_failed` (write_report.history_failed), and the
+    answer's `findings_complete` is true only when the findings are complete and the history did not fail (#494 item 5)."""
+    out = claim_and_write(doc, config, settings, report_dir, token_reader)
+    complete = out["findings_complete"] if "findings_complete" in out else findings_complete(doc)
+    failed = out["history_failed"] if "history_failed" in out else write_report.history_failed(write_report.history_of(doc.get("history")))
+    # The engines end the night from `findings_complete` alone, and they cannot be told another field, so a failed history makes
+    # it false here and the night ends as incomplete, not succeeded, and the missed-run alarm hears of it. `history_failed` says
+    # which of the two it was (#494 item 5).
+    return {**out, "findings_complete": complete and not failed, "history_failed": failed}
+
+
+def claim_and_write(doc, config, settings=None, report_dir=None, token_reader=None):
+    settings = settings if settings is not None else mc.load_runner_config()
+    try:
+        ledger_run_key = check_value("ledger_run_key", doc.get("ledger_run_key"))
+        effect_key, window_key = effect_key_of(doc, config)
+    except ValueError as e:
+        return stop("precondition", str(e))
+    begin = (f"EXECUTE dbo.run_ledger_begin_step @run_key = {n(ledger_run_key)}, @step_name = N'write-report', "
+             f"@effect_key = {n(effect_key)}, @stale_after_seconds = {STALE_AFTER_SECONDS}, @take_over_stale = 1;")
+    try:
+        fields = sqlcmd_call("begin_step", begin, settings)
+    except LedgerFailure as e:
+        return stop(e.word, e.message)
+    decision, holder, attempts = fields[0], fields[2], fields[6]
+    ledger = {"decision": decision, "attempts": int(attempts) if attempts.isdigit() else None, "holder_run_key": holder}
+    action = action_of(decision, ledger["attempts"])
+    if action == "skip":
+        _, md_path, json_path, _ = write_report.report_paths(window_key, config, report_dir)
+        if not report_files_are_there(md_path, json_path):
+            # The claim says the night was written and its files are gone (a person moved them out). continue true here would
+            # end the run as succeeded with a report path that names nothing, so the step could not do its job (rule 3).
+            return {**stop("error", f"{effect_key} was already done by run {holder}, but its files are not in the report folder, "
+                                    "so nothing was written. Send rerun with a number that this night has not used yet, from 1 to 9"),
+                    "ledger": ledger}
+        return {"status": "ok", "continue": True, "run_key": window_key, "written": False, "already_written": True,
+                "differs": False, "md_path": str(md_path), "json_path": str(json_path), "ledger": ledger,
+                "findings_complete": report_on_disk_is_complete(json_path),
+                "history_failed": history_failed_on_disk(json_path),
+                "messages": [f"{effect_key} was already done by run {holder}, so nothing was written. "
+                             "To write the night again, move its files out and send rerun with a number that this night has not used yet, from 1 to 9"]}
+    if action == "wait":
+        return {**stop("unavailable", f"{effect_key} is held by run {holder} and has not ended, so nothing was written"),
+                "ledger": ledger}
+    if action != "write":
+        return {**stop("error", f"begin_step answered the decision {decision[:40]!r}, so nothing was written"), "ledger": ledger}
+    own = {k: v for k, v in doc.items() if k not in ("ledger_run_key", "rerun")}
+    # The report hides Lite's token in the text of the gates, so the write gets the token reader (#648).
+    out = write_report.run(own, config, report_dir, **({"token_reader": token_reader} if token_reader else {}))
+    finished = step_status_of(out)
+    end = finish_tsql(ledger_run_key, effect_key, ledger["attempts"], finished)
+    try:
+        sqlcmd_call("finish_step", end, settings)
+    except LedgerFailure as e:
+        return {**out, "status": "error", "continue": False, "ledger": ledger,
+                "messages": [*out.get("messages", []), f"the claim {effect_key} was not ended: {e.message}"]}
+    return {**out, "ledger": ledger}
+
+
+STEPS = {"run-ledger": run_ledger, "write-report-with-ledger": write_report_with_ledger}
+
+
+def main(argv=None):
+    argv = sys.argv if argv is None else argv
+    step = STEPS.get(argv[1]) if len(argv) > 1 else None
+    if step is None:
+        sys.stdout.write(json.dumps(stop("precondition", "the first argument must be one of: " + ", ".join(STEPS))) + "\n")
+        return 1
+    # mc.main reads the input from the file named in argv[1], or from standard input: only standard input is used here.
+    if step is write_report_with_ledger:
+        # Only the write reads the token (#648), as write_report.py does on its command line.
+        return mc.main(lambda doc, config: write_report_with_ledger(doc, config, token_reader=write_report.runner_token), [argv[0]])
+    return mc.main(step, [argv[0]])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,92 @@
+{
+  "note": "A was resolved on the 13th and shows up again on the 14th: it is back, not new.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-14",
+    "checked_at": "2026-01-14T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts",
+        "detail": {
+          "blocked_sessions": 4,
+          "longest_wait_seconds": 31,
+          "head_blocker_session": 57
+        }
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        },
+        {
+          "run_key": "morning-check:2026-01-13",
+          "checked_at": "2026-01-13T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "resolved",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": "2026-01-13T07:05:00Z",
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [],
+    "back": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "reasons": [],
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "first_seen": "2026-01-12T07:05:00Z",
+        "open_since": "2026-01-14T07:05:00Z",
+        "runs_seen": 2,
+        "was_resolved_at": "2026-01-13T07:05:00Z",
+        "days_open": 0
+      }
+    },
+    "report": [
+      "Back: Sessions blocked on dbo.Posts (blocking). It was resolved on 2026-01-13."
+    ],
+    "history_items": {
+      "blocking|blocked_by|dbo.posts": {
+        "state": "open",
+        "resolved_at": null,
+        "open_since": "2026-01-14T07:05:00Z",
+        "first_seen": "2026-01-12T07:05:00Z"
+      }
+    }
+  }
+}

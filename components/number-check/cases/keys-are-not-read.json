@@ -1,0 +1,17 @@
+{
+  "description": "An object key is a name and is not a number. The only 17 is a key.",
+  "input": {
+    "data": {
+      "17": "deadlocks"
+    },
+    "report": "17 deadlocks."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "17"
+    ]
+  }
+}

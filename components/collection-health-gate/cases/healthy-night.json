@@ -1,0 +1,38 @@
+{
+  "description": "Both sources ran every 15 minutes. The runs arrive out of order, and an extra source is in the run log. The gate continues.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {"source": "blocking", "max_gap_seconds": 1200},
+      {"source": "deadlocks", "max_gap_seconds": 1200}
+    ],
+    "runs": [
+      {"source": "blocking", "ran_at": "2026-01-15T01:50:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:05:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:35:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:20:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:50:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:20:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:05:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:35:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-14T19:05:00-05:00", "succeeded": true, "sample_time": "2026-01-15T00:05:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:20:00Z", "succeeded": true, "sample_time": "2026-01-15T00:20:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:35:00Z", "succeeded": true, "sample_time": "2026-01-15T00:35:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:50:00Z", "succeeded": true, "sample_time": "2026-01-15T00:50:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:05:00Z", "succeeded": true, "sample_time": "2026-01-15T01:05:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:20:00.1234567Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:35:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:50:00Z", "succeeded": true},
+      {"source": "cpu", "ran_at": "2026-01-15T01:00:00Z", "succeeded": true}
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "sources": {"blocking": "ok", "deadlocks": "ok"},
+    "unexpected_sources": ["cpu"],
+    "message_count": 0
+  }
+}

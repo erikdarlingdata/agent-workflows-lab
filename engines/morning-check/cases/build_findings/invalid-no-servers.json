@@ -1,0 +1,10 @@
+{
+ "description": "Input that is not valid is a precondition with continue false.",
+ "input": {
+  "servers": []
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false
+ }
+}

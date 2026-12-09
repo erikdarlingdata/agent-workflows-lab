@@ -1,0 +1,20 @@
+{
+  "description": "#301: U+FFF9 is a format character (Cf) that is not Default_Ignorable, so 9, U+FFF9, 9 is refused by its category and not by the list.",
+  "input": {
+    "data": {
+      "count": 9
+    },
+    "report": "There were 9\ufff99 sessions."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "9 U+FFF9 9"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

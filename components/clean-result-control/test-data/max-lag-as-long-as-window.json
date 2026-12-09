@@ -1,0 +1,38 @@
+{
+  "note": "A limit as long as the window could never fail the quiet-stretch test, so a source that went quiet after 00:30 would pass.",
+  "result": {
+    "status": "empty",
+    "items": [],
+    "source": "system_health deadlocks",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    }
+  },
+  "control": {
+    "source": "system_health deadlocks",
+    "instance": "example-instance",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    },
+    "reachable": true,
+    "can_read": true,
+    "collecting": true,
+    "oldest_kept": "2026-01-10T03:12:00Z",
+    "newest_kept": "2026-01-14T00:30:00Z",
+    "activity_in_window": 3,
+    "longest_quiet_minutes": 390,
+    "error": null
+  },
+  "max_lag_minutes": 420,
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "can_report_clean": false,
+    "complete": false,
+    "reasons": [
+      "max_lag_minutes is not shorter than the window, so the tests for a gap in the records could not fail"
+    ]
+  }
+}

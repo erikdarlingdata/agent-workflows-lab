@@ -1,0 +1,16 @@
+{
+  "description": "#322: an unassigned code point or a lone surrogate away from digits, such as one between two words, is text and changes nothing, so the numbers beside the words are still read.",
+  "input": {
+    "data": {
+      "cpu": 12,
+      "wait": 34
+    },
+    "report": "CPU \u0378 icon 12% and wait \ud800 mark \ufffe 34 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

@@ -1,0 +1,267 @@
+{
+ "description": "The report has the gate result for each server, each write-up with its verdict, the could-not-check entries, the findings that were not investigated, and the run cost. The deadlock finding was stopped by the number check, so it says STOPPED with the number 17. The CPU finding had cut tool data, so its numbers are not verified. Only the first finding is supported.",
+ "input": {
+  "run_key": "2026-01-15",
+  "run_at": "2026-01-15T07:00:00Z",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   },
+   {
+    "server": "test-server-3",
+    "gate": {
+     "status": "not_collected",
+     "continue": false,
+     "result": "could not check",
+     "messages": [
+      "deadlocks: no successful run for 2400 s"
+     ]
+    }
+   },
+   {
+    "server": "test-server-2",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy"
+    }
+   }
+  ],
+  "build": {
+   "status": "precondition",
+   "continue": true,
+   "max_findings": 5,
+   "findings": [
+    {
+     "id": "blocking-test-server-1",
+     "kind": "blocking",
+     "server": "test-server-1"
+    },
+    {
+     "id": "deadlock-test-server-1",
+     "kind": "deadlock",
+     "server": "test-server-1"
+    },
+    {
+     "id": "cpu_regression-test-server-1",
+     "kind": "cpu_regression",
+     "server": "test-server-1"
+    }
+   ],
+   "nothing_found": [
+    {
+     "server": "test-server-2",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-2",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-2",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [
+    {
+     "server": "test-server-3",
+     "category": "deadlock",
+     "status": "not_collected",
+     "reason": "collection health gate: could not check"
+    },
+    {
+     "server": "test-server-3",
+     "category": "blocking",
+     "status": "not_collected",
+     "reason": "collection health gate: could not check"
+    },
+    {
+     "server": "test-server-3",
+     "category": "cpu_regression",
+     "status": "not_collected",
+     "reason": "collection health gate: could not check"
+    }
+   ],
+   "not_investigated": [
+    {
+     "id": "blocking-test-server-4",
+     "kind": "blocking",
+     "server": "test-server-4",
+     "count": 3,
+     "reason": "over the limit of 5 findings"
+    }
+   ],
+   "messages": []
+  },
+  "investigations": [
+   {
+    "finding_id": "blocking-test-server-1",
+    "investigation": {
+     "status": "ok",
+     "continue": true,
+     "result": {
+      "finding_id": "blocking-test-server-1",
+      "status": "ok",
+      "summary": "There were 2 blocked process reports.",
+      "evidence": [],
+      "proposed_fix": {
+       "what": "Shorten the transaction.",
+       "why": "Waits reached 1,001 ms.",
+       "how_to_test": "Compare waits on a copy."
+      }
+     },
+     "cost_usd": 0.05,
+     "tool_data_truncated": false,
+     "tool_data": [
+      {
+       "tool": "get_blocked_process_reports",
+       "input": {
+        "hours_back": 24,
+        "limit": 5
+       },
+       "result": {
+        "reports_returned": 2
+       },
+       "is_error": false
+      },
+      {
+       "tool": "get_deadlocks",
+       "input": {},
+       "result": "Error: boom 777",
+       "is_error": true
+      }
+     ]
+    },
+    "number_check": {
+     "status": "ok",
+     "continue": true,
+     "checked": 4,
+     "unsupported": [],
+     "messages": []
+    }
+   },
+   {
+    "finding_id": "deadlock-test-server-1",
+    "investigation": {
+     "status": "ok",
+     "continue": true,
+     "result": {
+      "finding_id": "deadlock-test-server-1",
+      "status": "ok",
+      "summary": "There were 2 blocked process reports.",
+      "evidence": [],
+      "proposed_fix": {
+       "what": "Shorten the transaction.",
+       "why": "Waits reached 1,001 ms.",
+       "how_to_test": "Compare waits on a copy."
+      }
+     },
+     "cost_usd": 0.05,
+     "tool_data_truncated": false,
+     "tool_data": [
+      {
+       "tool": "get_blocked_process_reports",
+       "input": {
+        "hours_back": 24,
+        "limit": 5
+       },
+       "result": {
+        "reports_returned": 2
+       },
+       "is_error": false
+      },
+      {
+       "tool": "get_deadlocks",
+       "input": {},
+       "result": "Error: boom 777",
+       "is_error": true
+      }
+     ]
+    },
+    "number_check": {
+     "status": "unavailable",
+     "continue": false,
+     "checked": 3,
+     "messages": [
+      "1 number(s)"
+     ],
+     "unsupported": [
+      {
+       "number": "17",
+       "context": "and 17 deadlocks followed"
+      }
+     ]
+    }
+   },
+   {
+    "finding_id": "cpu_regression-test-server-1",
+    "investigation": {
+     "status": "unavailable",
+     "continue": true,
+     "result": {
+      "finding_id": "cpu_regression-test-server-1",
+      "status": "ok",
+      "summary": "There were 2 blocked process reports.",
+      "evidence": [],
+      "proposed_fix": {
+       "what": "Shorten the transaction.",
+       "why": "Waits reached 1,001 ms.",
+       "how_to_test": "Compare waits on a copy."
+      }
+     },
+     "cost_usd": 0.05,
+     "tool_data_truncated": true,
+     "tool_data": []
+    },
+    "check_input": {
+     "status": "unavailable",
+     "continue": false,
+     "messages": [
+      "cut"
+     ]
+    },
+    "number_check": null
+   }
+  ]
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "written": true,
+  "already_written": false,
+  "cost_usd": 0.15,
+  "verdicts": {
+   "blocking-test-server-1": "numbers supported",
+   "deadlock-test-server-1": "stopped by the number check",
+   "cpu_regression-test-server-1": "numbers not verified"
+  }
+ },
+ "md_contains": [
+  "# Morning check 2026-01-15",
+  "`test-server-1`: `collection healthy` (`ok`)",
+  "`test-server-3`: `could not check` (`not_collected`)",
+  "### deadlock-test-server-1: STOPPED: stopped by the number check",
+  "numbers not in Lite's data: 17",
+  "17: and 17 deadlocks followed",
+  "### cpu_regression-test-server-1: STOPPED: numbers not verified",
+  "the number check cannot be trusted",
+  "### blocking-test-server-1: numbers supported",
+  "Could not check: deadlock on `test-server-3` (`not_collected`): ",
+  "`test-server-2` blocking",
+  "blocking-test-server-4 (`test-server-4`, blocking, 3 row(s))",
+  "0.1500 USD for 3 of 3 investigation(s)",
+  "The list of findings is incomplete (status `precondition`)"
+ ],
+ "md_not_contains": [
+  "### deadlock-test-server-1: numbers supported",
+  "### cpu_regression-test-server-1: numbers supported",
+  "no result from build_findings"
+ ]
+}

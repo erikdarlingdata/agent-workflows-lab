@@ -1,0 +1,40 @@
+{
+  "note": "The only source said empty and still sent a finding. The read contradicts itself, so no source was read cleanly, and the status is unavailable. The finding still counts as seen.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "empty"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      }
+    ],
+    "history": null
+  },
+  "expect": {
+    "status": "unavailable",
+    "complete": false,
+    "new": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "reasons": [
+      "blocking: today's read said empty but sent findings, so it does not count as a clean read",
+      "finding blocking|blocked_by|dbo.posts came from blocking, whose read today was empty; it is recorded as seen"
+    ],
+    "report": [
+      "New: Sessions blocked on dbo.Posts (blocking)."
+    ],
+    "history_runs": 1
+  }
+}

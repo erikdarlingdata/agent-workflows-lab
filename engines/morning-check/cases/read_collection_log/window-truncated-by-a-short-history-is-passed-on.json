@@ -1,0 +1,54 @@
+{
+ "description": "The store holds less history than the window. The last page says window_truncated and its effective_start is after the window start, so the merged log says window_truncated and lite_to_gate reports a read error.",
+ "input": {
+  "server": "test-server-1",
+  "collector": "deadlocks",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "lite": [
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T06:00:00Z"
+   },
+   "answer": {
+    "server": "test-server-1",
+    "window_truncated": true,
+    "effective_start": "2026-01-15T03:00:00.0000000Z",
+    "run_count": 2,
+    "truncated": false,
+    "order": "collection_time_desc",
+    "collector_name": "deadlocks",
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T06:00:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:58:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     }
+    ],
+    "newest_returned_collection_time": "2026-01-15T06:00:00.0000000Z",
+    "oldest_returned_collection_time": "2026-01-15T05:58:00.0000000Z"
+   }
+  }
+ ],
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "collection_log": {
+   "window_truncated": true,
+   "truncated": false
+  }
+ }
+}

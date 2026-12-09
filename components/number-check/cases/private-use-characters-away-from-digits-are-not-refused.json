@@ -1,0 +1,16 @@
+{
+  "description": "#317: a private-use character away from digits, such as an icon between two words, is text and changes nothing, so the numbers beside the words are still read.",
+  "input": {
+    "data": {
+      "cpu": 12,
+      "wait": 34
+    },
+    "report": "CPU \ue000 icon 12% and wait \udb80\udc00 mark 34 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

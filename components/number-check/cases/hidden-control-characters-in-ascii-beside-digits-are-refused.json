@@ -1,0 +1,36 @@
+{
+  "description": "#301, from field-1's review of PR 307: a control character in ASCII shows the reader nothing, so 12, U+0001, 34 reads as 1234. Inside a number, before it and after it, U+0001, U+001F, U+007F and a real U+0000 are refused with the digits they touch, though the whole text is ASCII.",
+  "input": {
+    "data": {
+      "sessions": 12,
+      "other": 34,
+      "waits": 1234,
+      "rows": 5,
+      "more": 6
+    },
+    "report": "Sessions: 12\u000134, waits: \u001f1234 ms, reads: 1234\u007f pages, rows: 5\u00006."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 4,
+    "unsupported": [
+      "12 U+0001 34",
+      "U+001F 1234",
+      "1234 U+007F",
+      "5 U+0000 6"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ],
+    "contexts": [
+      "Sessions: 12 U+0001 34, waits: U+001F 1234 ms, r",
+      "ions: 12 U+0001 34, waits: U+001F 1234 ms, reads: 1234 U+007F pa",
+      "s: U+001F 1234 ms, reads: 1234 U+007F pages, rows: 5 U+0000 6.",
+      "1234 U+007F pages, rows: 5 U+0000 6."
+    ]
+  }
+}

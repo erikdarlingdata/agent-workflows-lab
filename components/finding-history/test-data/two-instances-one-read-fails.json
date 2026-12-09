@@ -1,0 +1,73 @@
+{
+  "note": "The workflow reads blocking on two instances, so each read has its own source name, node1/blocking and node2/blocking, and each fingerprint holds the instance. The read of node2 failed today, so its item is not checked. Under one shared name, the clean read of node1 would resolve the item of node2. The two keys differ only in a digit, but they come from different sources, so there is no number warning.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "node1/blocking": {
+        "status": "ok"
+      },
+      "node2/blocking": {
+        "status": "unavailable"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "node1/blocking|blocked_by|dbo.posts",
+        "source": "node1/blocking",
+        "title": "Sessions blocked on dbo.Posts on node1"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "node1/blocking": "empty",
+            "node2/blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "node2/blocking|blocked_by|dbo.posts": {
+          "source": "node2/blocking",
+          "title": "Sessions blocked on dbo.Posts on node2",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": false,
+    "new": [
+      "node1/blocking|blocked_by|dbo.posts"
+    ],
+    "back": [],
+    "not_checked": [
+      "node2/blocking|blocked_by|dbo.posts"
+    ],
+    "chronic": [],
+    "resolved": [],
+    "retired": [],
+    "reasons": [
+      "node2/blocking: today's read was unavailable, so items from it that are missing today stay open as not checked"
+    ],
+    "report": [
+      "New: Sessions blocked on dbo.Posts on node1 (node1/blocking).",
+      "Not checked: Sessions blocked on dbo.Posts on node2 (node2/blocking). Today's read of node2/blocking was unavailable, so it stays open. Last seen 2026-01-12."
+    ]
+  }
+}

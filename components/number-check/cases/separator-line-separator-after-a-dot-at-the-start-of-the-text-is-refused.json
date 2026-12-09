@@ -1,0 +1,26 @@
+{
+  "description": "#355: a dot at the start of the text, then U+2028, then 5 reads as .5. It is refused, with no letter, digit, underscore or dot before the dot to stop it, and the 5 in the data does not support it.",
+  "input": {
+    "data": {
+      "a": 5
+    },
+    "report": ".\u20285 rows were read."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "U+2028 5"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break"
+    ],
+    "contexts": [
+      ".U+2028 5 rows were read."
+    ],
+    "messages": [
+      "1 number(s) in the report are not in the data: U+2028 5. The check ran and the report failed it. Read the report."
+    ]
+  }
+}

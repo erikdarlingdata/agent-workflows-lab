@@ -1,0 +1,19 @@
+{
+  "description": "Without about, around, roughly, nearly or ~ just before it, a rounded whole number is not supported. The data holds 1204 and 48210.",
+  "input": {
+    "data": {
+      "wait_ms": 1204,
+      "rows": 48210
+    },
+    "report": "1,200 ms and 48,000 rows. Later, about 1,200 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 3,
+    "unsupported": [
+      "1,200",
+      "48,000"
+    ]
+  }
+}

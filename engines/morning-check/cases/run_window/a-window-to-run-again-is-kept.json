@@ -1,0 +1,14 @@
+{
+ "description": "A window_end at the fixed hour that has passed is the window of the run, for a rerun of an older night.",
+ "now": "2026-12-05T07:00:00Z",
+ "input": {
+  "window_end": "2026-12-01T06:00:00Z"
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "window_end": "2026-12-01T06:00:00Z",
+  "window_hours": 12,
+  "run_key": "2026-12-01T06Z"
+ }
+}

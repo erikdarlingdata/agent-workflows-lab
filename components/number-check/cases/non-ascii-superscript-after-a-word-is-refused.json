@@ -1,0 +1,20 @@
+{
+  "description": "#270: a superscript two (U+00B2) straight after a letter is refused. A number character outside ASCII counts even inside a word, unlike an ASCII digit in an identifier.",
+  "input": {
+    "data": {
+      "rows": 40
+    },
+    "report": "The cost grew as n\u00b2 for 40 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "U+00B2"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

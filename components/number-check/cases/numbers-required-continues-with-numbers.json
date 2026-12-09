@@ -1,0 +1,16 @@
+{
+  "description": "numbers_required only changes an empty result. A report with a supported number continues.",
+  "input": {
+    "data": {
+      "count": 4
+    },
+    "report": "4 sessions waited.",
+    "numbers_required": true
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 1,
+    "unsupported": []
+  }
+}

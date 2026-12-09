@@ -1,0 +1,73 @@
+{
+  "description": "An attempt ended incomplete and a retry for the same time succeeded in time. The success wins, so the time is ok.",
+  "input": {
+    "check_from": "2026-01-12T00:00:00Z",
+    "as_of": "2026-01-14T15:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-12",
+        "started_at": "2026-01-12T07:00:05-05:00",
+        "finished_at": "2026-01-12T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-13",
+        "started_at": "2026-01-13T07:00:05-05:00",
+        "finished_at": "2026-01-13T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14a",
+        "started_at": "2026-01-14T07:00:05-05:00",
+        "finished_at": "2026-01-14T07:10:00-05:00",
+        "status": "incomplete"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14b",
+        "started_at": "2026-01-14T07:12:00-05:00",
+        "finished_at": "2026-01-14T07:20:00-05:00",
+        "status": "succeeded"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "alarm": false,
+    "alarms": [],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-12T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-01-13T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-01-14T12:00:00Z",
+        "ok"
+      ]
+    ],
+    "messages": []
+  }
+}

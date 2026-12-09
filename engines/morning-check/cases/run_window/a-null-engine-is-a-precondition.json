@@ -1,0 +1,16 @@
+{
+ "description": "A null engine is refused like any other name that is not on the list. It is not read as an absent engine, which is n8n.",
+ "now": "2026-12-05T07:00:03Z",
+ "input": {
+  "engine": null,
+  "trigger": "schedule",
+  "execution_id": "100"
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "engine must be one of n8n, windmill or langgraph"
+  ]
+ }
+}

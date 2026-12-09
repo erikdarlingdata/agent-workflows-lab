@@ -1,0 +1,49 @@
+{
+  "note": "A name and a unit of the wrong type are named as the wrong type, not as missing.",
+  "input": {
+    "metric": {
+      "name": 5,
+      "unit": [
+        "ms"
+      ]
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ]
+  },
+  "expect": {
+    "status": "precondition",
+    "decision": "undecided",
+    "continue": false,
+    "metric": null,
+    "reasons": [
+      "metric.name is not a string: 5",
+      "metric.unit is not a string: [\"ms\"]. Use one of: us, ms, s, reads"
+    ]
+  }
+}

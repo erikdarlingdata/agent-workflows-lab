@@ -1,0 +1,25 @@
+{
+ "description": "An input that raises an error that is not a ValueError before the claim (a string, with no `get`) is an error that continues. Only the class of the error is named, and no claim or file is made.",
+ "plants": [
+  "an_unexpected_error_of_the_input_is_not_caught"
+ ],
+ "initial": {},
+ "runs": [
+  {
+   "input": "not an object",
+   "expect": {
+    "status": "error",
+    "continue": true,
+    "complete": false,
+    "stored": false,
+    "run_key": null,
+    "reasons": [
+     "the history failed with AttributeError"
+    ],
+    "report": []
+   },
+   "listing": [],
+   "disk": "unchanged"
+  }
+ ]
+}

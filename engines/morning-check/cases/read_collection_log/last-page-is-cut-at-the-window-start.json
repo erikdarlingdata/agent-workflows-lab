@@ -1,0 +1,104 @@
+{
+ "description": "The last page asks for whole hours, so it can reach before the window start. Runs before the start are dropped, and the run exactly at the start is kept. The window is 2 hours and the second page asks for 1 hour.",
+ "input": {
+  "server": "test-server-1",
+  "collector": "deadlocks",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 2
+ },
+ "lite": [
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 2,
+    "as_of": "2026-01-15T06:00:00Z"
+   },
+   "answer": {
+    "server": "test-server-1",
+    "window_truncated": false,
+    "effective_start": "2026-01-14T18:00:00.0000000Z",
+    "run_count": 3,
+    "truncated": true,
+    "order": "collection_time_desc",
+    "collector_name": "deadlocks",
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T06:00:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:00:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T04:30:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     }
+    ],
+    "newest_returned_collection_time": "2026-01-15T06:00:00.0000000Z",
+    "oldest_returned_collection_time": "2026-01-15T04:30:00.0000000Z"
+   }
+  },
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 1,
+    "as_of": "2026-01-15T04:30:00.0000000Z"
+   },
+   "answer": {
+    "server": "test-server-1",
+    "window_truncated": false,
+    "effective_start": "2026-01-14T18:00:00.0000000Z",
+    "run_count": 3,
+    "truncated": false,
+    "order": "collection_time_desc",
+    "collector_name": "deadlocks",
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T04:30:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T04:00:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T03:45:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     }
+    ],
+    "newest_returned_collection_time": "2026-01-15T04:30:00.0000000Z",
+    "oldest_returned_collection_time": "2026-01-15T03:45:00.0000000Z"
+   }
+  }
+ ],
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "pages": 2,
+  "collection_log": {
+   "run_count": 4,
+   "oldest_returned_collection_time": "2026-01-15T04:00:00.0000000"
+  }
+ }
+}

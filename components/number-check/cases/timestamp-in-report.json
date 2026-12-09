@@ -1,0 +1,16 @@
+{
+  "description": "A time stamp in the report, with a T between the date and the time, is a date and a time looked for as text, and the digits are not read twice. The data holds the date and the time in two strings.",
+  "input": {
+    "data": {
+      "day": "2026-01-15",
+      "at": "03:12:44"
+    },
+    "report": "Last run at 2026-01-15T03:12:44."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

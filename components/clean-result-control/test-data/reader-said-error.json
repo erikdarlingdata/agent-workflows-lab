@@ -1,0 +1,25 @@
+{
+  "note": "The reader itself failed and said so: keep its word and its reason.",
+  "result": {
+    "status": "error",
+    "items": [],
+    "source": "system_health deadlocks",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    },
+    "reasons": [
+      "the reader's query failed"
+    ]
+  },
+  "control": null,
+  "expect": {
+    "status": "error",
+    "continue": false,
+    "can_report_clean": false,
+    "complete": false,
+    "reasons": [
+      "the reader's query failed"
+    ]
+  }
+}

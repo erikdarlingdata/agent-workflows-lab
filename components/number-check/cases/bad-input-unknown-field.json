@@ -1,0 +1,17 @@
+{
+  "description": "tolerance is not a field of this check. A field that would change nothing is refused, so that nobody thinks a tolerance applies.",
+  "input": {
+    "data": {
+      "a": 1
+    },
+    "report": "1",
+    "tolerance": 0.1
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "message_count": 1
+  }
+}

@@ -1,0 +1,1085 @@
+"""The runner and Lite calls on answers that are not HTTP, cut answers and redirects:
+`python engines/langgraph/tests/test_http_answers.py`.
+
+A raw socket server on 127.0.0.1 gives each answer, and a second listener on 127.0.0.1 counts every request it gets:
+- runner-<answer>: the runner call (Runner) on an answer that is not HTTP (BadStatusLine), a header line over 65536
+  bytes (LineTooLong), a body shorter than its Content-Length and a chunked body cut mid-chunk (IncompleteRead), and a
+  refusal (500) with a body cut in either way. Each is an error answer whose text names only the error's class, and
+  run_window stops the run with it (StepStopped "Run window failed").
+- lite-<answer>: the Lite call (LiteMCP) on the same answers. Each is an error answer whose text names only the error's
+  class, and read_servers hands build_findings one server record with a gate error that carries that text.
+- runner-redirect-<code>, lite-redirect-<code>: a 301, 302, 303, 307 or 308 to the second listener, with a body that
+  reads as a step that went on. Each is an error answer, and the second listener gets no request.
+- runner-<body>, lite-<body>: JSON nested 100000 deep (at 200, in a refusal, in an event-stream data line and in the
+  tool's text), JSON that is not an object (array, string, number, null, and an array in a refusal), a refusal of
+  text, and JSON-RPC error objects. Each is an error answer whose text names the kind and repeats none of the answer;
+  of an error object only an integer code that fits in 32 bits (not a float) and at most 200 characters of a string
+  message (never its data) are kept, on one line: Lite's token in any letter case becomes [hidden] before the cut
+  (an empty token hides nothing), then the characters of the categories Cc, Cf, Cs, Co, Cn, Zl and Zp are written as
+  escapes (U+3164, U+FE0F and U+2800 stay as they are), counted in the 200; an escape that does not fit is left out
+  whole, with no text after it, a ten-character escape that ends at the cut is kept, and a backslash-u that Lite wrote
+  is text and is cut like text. The text of an isError result, a string or an object, is kept to 300 characters in the same way.
+- lite-content-<kind>: a result whose content is not a list is an error answer with a fixed text, and the graph goes on.
+- lite-status-<kind>: a list_servers answer with no servers whose status is a list, an object, a number or a boolean
+  gives the stand-in record the fixed text "list_servers has a status that is not text" and nothing of its repr, and
+  one whose status is text gives Lite's text with the token hidden, the escapes written, the word cut at 40 and the
+  message at 200 (a message that is not text gives "the message is not text", a missing one gives "") (#619). A null
+  status and an empty one give "Lite listed no servers". The cut at 40 and at 200 leaves out an escape it would split,
+  also one that LiteMCP wrote in its own error text or that Lite wrote as a backslash-u in the word.
+- lite-status-same-as-mc-common: at run time, with no source text read, the engine's STATUS_NOT_TEXT equals
+  mc_common's, the pattern of its ESCAPE equals mc_common's, and its cut_whole_escapes gives the answer of mc_common's on
+  eleven texts at the limits 40 and 200: an escape before, across and after the cut, one that ends at the cut and one
+  that starts at it, an eight-digit escape across it, a text with no escape and a text shorter than the limit (#619).
+- lite-server-rows-not-objects, lite-server-rows-one-bad: each server row that is not an object gets a record with no
+  server and a gate error, beside the records of the good rows, so build_findings refuses the list.
+- lite-rpc-error-odd-token: a token of its own that holds a +, a . and U+00AD is hidden in two letter cases.
+- runner-log-read-text, runner-log-read-token: the log read's error text in the collection log is one line of at most
+  200 characters, with Lite's token hidden.
+- log-read-config-missing, log-read-stderr-line, log-read-no-line: a log read that stops with no collection_log gives
+  the collection log the step's own stop line (#702): the real read_collection_log, run by the runner's run_step on a
+  config file that is not there, names the quoted path; a stop with no JSON object gives the last line of its stderr
+  before the runner's error; a stop with no line at all gives a fixed text, never None.
+- log-line-plants-caught: each of PLANTS on its own copy of morning_check.py (the runner's error only, as before #702;
+  the stderr line skipped; None for no line) fails at least one of the three.
+- runner-413-cut: the runner's 413 with a body cut is an error answer that names max_body_bytes from the status.
+- listen-drain, listen-drain-bound, listen-drain-time: the listener of `resume --listen` refuses a body over
+  LISTEN_BODY_MAX before reading it, and its 413 still reaches a sender of a body past the socket buffers; a body
+  past LISTEN_DRAIN_MAX is not read whole (with the time bound raised, so only the byte bound can stop it), and a
+  sender that trickles is closed within LISTEN_DRAIN_SECONDS. The end of each reply comes at once after the sender's
+  last byte, not at the end of the drain (with the drain raised to 20 seconds). After each, the listener answers the
+  next request.
+- listen-head-deadline, listen-body-deadline: a sender that sends its head (or its body) one byte every 0.5 seconds
+  is closed at the one deadline of its request (LISTEN_REQUEST_SECONDS, set to 3 seconds), and a valid POST behind it
+  gets its status. The listener's `until` is 60 seconds out, so a deadline of `until` alone would hold the sender.
+- listen-wait-slow-head: under `listen`, on a wait that ends 30 seconds from now, a slow head at the wait's link is
+  closed at its 3 seconds, and a valid POST behind it gets its status (200: the stand-in graph ends the wait on it).
+- listen-clock-back: the same under a stand-in time module whose time() steps back one second every quarter second
+  while the slow head is under way: the sender is still closed at its 3 seconds, as the deadlines are monotonic.
+- listen-end-head, listen-end-refused: `listen` makes its end call on time when an unfinished head, or a refused
+  sender that keeps its socket open (with the drain raised to 20 seconds), comes 0.5 seconds before wait_until.
+- runner-proxy, lite-proxy: with http_proxy set at import, each call goes to the target and none to the proxy (#485).
+No answer and no stop holds the runner key, the Lite token in any letter case or a byte of the answer. It prints one FLAG line for each
+point and exits 1 if one fails.
+"""
+
+import contextlib
+import datetime
+import importlib
+import importlib.util
+import io
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import morning_check as mc  # noqa: E402
+
+sys.path.insert(0, str(HERE.parents[2] / "engines" / "morning-check"))
+import mc_common  # noqa: E402
+
+# Test values, built at run time: the key the runner call sends, the token the Lite call sends, and a word in every
+# answer that no result may hold.
+KEY = "-".join(["lab", "runner", "key", str(os.getpid())])
+TOKEN = "-".join(["lab", "lite", "token", str(os.getpid())])
+MARK = "answer" + "bytes" + "7"
+WINDOW = "morning-check-run-window"
+WENT_ON = json.dumps({"status": "ok", "continue": True, "output": {}}).encode("ascii")
+
+
+class Raw:
+    """A raw socket server on 127.0.0.1. Each connection is counted at accept, its request is read whole (head and
+    Content-Length body), `answer` is sent back as it is, and the connection is closed."""
+
+    def __init__(self, answer=b""):
+        self.answer, self.got, self.heads = answer, 0, []
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            self.got += 1
+            threading.Thread(target=self.one, args=(conn,), daemon=True).start()
+
+    def one(self, conn):
+        with conn:
+            try:
+                conn.settimeout(10)
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        return
+                    data += chunk
+                head, _, rest = data.partition(b"\r\n\r\n")
+                self.heads.append(head)
+                length = 0
+                for line in head.split(b"\r\n")[1:]:
+                    k, _, v = line.partition(b":")
+                    if k.strip().lower() == b"content-length":
+                        length = int(v.strip())
+                while len(rest) < length:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    rest += chunk
+                conn.sendall(self.answer)
+                conn.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+
+def http_answer(status, headers, body):
+    head = f"HTTP/1.1 {status}\r\n" + "".join(f"{k}: {v}\r\n" for k, v in headers) + "\r\n"
+    return head.encode("ascii") + body
+
+
+def big_post(port, size, send=None, path="/drain", trickle=False):
+    """A POST that declares `size` body bytes and sends `send` of them (all by default) from a socket with a small send
+    buffer, so a big body is past what the two sockets hold unread. Gives the reply's status (or the class of the error
+    when no status came), the bytes sent, and, with `trickle`, the seconds from the end of sending until a send fails
+    after the reply, one byte every 0.2 seconds: the listener closed and no longer takes the body (None when every send
+    went through for 15 seconds); with no `trickle`, the seconds from the last send to the end of the reply, when the
+    listener shut its side (None when it did not within 15 seconds)."""
+    send = size if send is None else send
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
+    s.settimeout(15)
+    sent, got, err, took = 0, b"", None, None
+    try:
+        s.connect(("127.0.0.1", port))
+        s.sendall(f"POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {size}\r\n\r\n".encode("ascii"))
+        block = b"x" * 65536
+        while sent < send:
+            sent += s.send(block[:min(65536, send - sent)])
+        start = time.monotonic()
+        while b"\r\n\r\n" not in got:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            got += chunk
+        while not trickle and s.recv(65536):
+            pass
+        if not trickle:
+            took = time.monotonic() - start
+        while trickle and time.monotonic() - start < 15:
+            time.sleep(0.2)
+            try:
+                s.send(b"x")
+            except OSError:
+                took = time.monotonic() - start
+                break
+    except OSError as e:
+        err = type(e).__name__
+    finally:
+        s.close()
+    parts = got.split(b" ", 2)
+    status = int(parts[1]) if got.startswith(b"HTTP/1.") and len(parts) > 2 and parts[1].isdigit() else None
+    return (status if status is not None else err), sent, took
+
+
+def slow_sender(port, path, body_too, started, out):
+    """A POST that sends one byte every 0.5 seconds for at most 20 seconds: of its head, or, with `body_too`, of a body
+    of 100 bytes after a whole head. Sets `started` after its first bytes, and puts in `out` the seconds from its first
+    bytes until a send fails or the listener closes (None when neither came) and whether any reply came."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(0.5)
+    took, got = None, b""
+    try:
+        s.connect(("127.0.0.1", port))
+        s.sendall(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n".encode("ascii")
+                  + (b"Content-Length: 100\r\n\r\n" if body_too else b"X-Pad: "))
+        start = time.monotonic()
+        started.set()
+        while time.monotonic() - start < 20:
+            try:
+                chunk = s.recv(65536)
+                got += chunk
+                if not chunk:
+                    took = time.monotonic() - start
+                    break
+            except TimeoutError:
+                pass
+            s.send(b"a")
+    except OSError:
+        took = time.monotonic() - start if started.is_set() else None
+    finally:
+        started.set()
+        s.close()
+    out.update(took=took, replied=bool(got))
+
+
+def timed_post(port, path, body=b"{}"):
+    """A whole POST: the status of its reply (or the class of the error) and the seconds until it came."""
+    start = time.monotonic()
+    got = b""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=15) as s:
+            s.sendall(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {len(body)}\r\n\r\n".encode("ascii")
+                      + body)
+            while b"\r\n" not in got:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                got += chunk
+    except OSError as e:
+        return type(e).__name__, time.monotonic() - start
+    parts = got.split(b" ", 2)
+    return (int(parts[1]) if len(parts) > 2 and parts[1].isdigit() else None), time.monotonic() - start
+
+
+class WaitGraph:
+    """The graph as `listen` reads it: a thread that waits for approval until `wait_until`, until the call with no
+    token, whose wall time it keeps."""
+
+    def __init__(self, end):
+        self.end, self.ended = end, None
+        self.values = {"approvals": {"output": {"wait_until": end.isoformat()}}}
+
+    def get_state(self, config):
+        class Snap:
+            pass
+        snap = Snap()
+        snap.next, snap.interrupts, snap.values = (() if self.ended else ("wait_for_approval",)), [], self.values
+        return snap
+
+    def invoke(self, command):
+        if command.resume == {"authorization": None, "body": None}:
+            self.ended = datetime.datetime.now(datetime.timezone.utc)
+
+
+class ApproveGraph(WaitGraph):
+    """A WaitGraph whose wait the first answer with a body ends as verified, so `listen` answers it 200 and returns."""
+
+    def invoke(self, command, **kwargs):
+        if command is not None and command.resume.get("body") is not None:
+            self.values["resume_check"] = {"continue": True, "output": {"resume": True}}
+            self.ended = datetime.datetime.now(datetime.timezone.utc)
+
+
+class SteppedTime:
+    """A stand-in for the time module of morning_check: from `start()` on, time() steps back one second every quarter
+    second, as a wall clock set back again and again. Every other name is the time module's."""
+
+    def __init__(self):
+        self.t0 = None
+
+    def start(self):
+        self.t0 = time.monotonic()
+
+    def time(self):
+        return time.time() - (0 if self.t0 is None else int((time.monotonic() - self.t0) / 0.25))
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def listen_behind_slow(clock=None):
+    """Runs `listen` on a wait that ends 30 seconds from now (an ApproveGraph), with a slow head (slow_sender) at the
+    wait's link and a whole POST behind it; with `clock`, a SteppedTime, as morning_check's time module, started after
+    the slow head's first bytes. Gives the slow sender's `out`, the POST's status and seconds, and whether `listen`
+    returned within 40 seconds."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    graph = ApproveGraph(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=30))
+    done, sink = threading.Event(), io.StringIO()
+
+    def run():
+        try:
+            with contextlib.redirect_stdout(sink):
+                mc.listen(graph, {}, f"http://127.0.0.1:{port}/w", "t", graph.invoke)
+        finally:
+            done.set()
+    if clock is not None:
+        mc.time = clock
+    try:
+        threading.Thread(target=run, daemon=True).start()
+        start = time.monotonic()
+        while "listening" not in sink.getvalue() and not done.is_set() and time.monotonic() - start < 10:
+            time.sleep(0.05)
+        started, out = threading.Event(), {}
+        slow = threading.Thread(target=slow_sender, args=(port, "/w/t", False, started, out), daemon=True)
+        slow.start()
+        started.wait(10)
+        if clock is not None:
+            clock.start()
+        status, waited = timed_post(port, "/w/t")
+        slow.join(30)
+        returned = done.wait(40)
+    finally:
+        mc.time = time
+    return out, status, waited, returned
+
+
+def end_late(sender):
+    """Runs `listen` on a wait that ends 3 seconds from now, with `sender(port)` started 0.5 seconds before the end,
+    and gives the seconds of wall time from wait_until to the end call (None when there was none within 40 seconds)."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    end = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=3)
+    graph = WaitGraph(end)
+    done = threading.Event()
+    sink = io.StringIO()
+
+    def run():
+        try:
+            with contextlib.redirect_stdout(sink):
+                mc.listen(graph, {}, f"http://127.0.0.1:{port}/w", "t", graph.invoke)
+        finally:
+            done.set()
+    threading.Thread(target=run, daemon=True).start()
+    time.sleep(max(0.0, (end - datetime.datetime.now(datetime.timezone.utc)).total_seconds() - 0.5))
+    s = sender(port)
+    done.wait(40)
+    if s is not None:
+        s.close()
+    return None if graph.ended is None else (graph.ended - end).total_seconds()
+
+
+def open_sender(data):
+    """A sender that sends `data` and keeps its socket open (None when it cannot connect)."""
+    def send(port):
+        try:
+            s = socket.create_connection(("127.0.0.1", port), timeout=5)
+            s.sendall(data)
+            return s
+        except OSError:
+            return None
+    return send
+
+
+CUT = b'{"' + MARK.encode("ascii")
+JSON_TYPE = ("Content-Type", "application/json")
+# name: (the answer's bytes, the class the error text names, whether it is a refusal)
+ANSWERS = {
+    "not-http": ((MARK + " is no status line\r\n\r\n").encode("ascii"), "BadStatusLine", False),
+    "long-header": (http_answer("200 OK", [JSON_TYPE, ("X-Pad", MARK * 6000), ("Content-Length", "2")], b"{}"),
+                    "LineTooLong", False),
+    "short-body": (http_answer("200 OK", [JSON_TYPE, ("Content-Length", "100")], CUT), "IncompleteRead", False),
+    "cut-chunk": (http_answer("200 OK", [JSON_TYPE, ("Transfer-Encoding", "chunked")], b"40\r\n" + CUT),
+                  "IncompleteRead", False),
+    "refusal-short-body": (http_answer("500 Internal Server Error", [JSON_TYPE, ("Content-Length", "100")], CUT),
+                           "IncompleteRead", True),
+    "refusal-cut-chunk": (http_answer("500 Internal Server Error", [JSON_TYPE, ("Transfer-Encoding", "chunked")],
+                                      b"40\r\n" + CUT), "IncompleteRead", True),
+}
+REDIRECTS = [301, 302, 303, 307, 308]
+
+
+class Stop(Exception):
+    """Raised by the test's step at build_findings, with the body it was given."""
+
+
+def lite_step(seen):
+    """The steps before read_servers answer as a run that goes on, in the runner's own shape (exit code 0, an output with a
+    status word and continue true); build_findings keeps its body and ends the test run."""
+
+    def step(name, body, tries=1):
+        if name == WINDOW:
+            return {"status": "ok", "continue": True, "exit_code": 0,
+                    "output": {"status": "ok", "continue": True, "window_hours": 24, "window_end": "2026-12-01T06:00:00Z",
+                               "run_key": "r1", "expected_collectors": [], "ledger_run_key": "r1"}}
+        if name == "morning-check-run-ledger":
+            return {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
+        seen.append({"name": name, "body": body})
+        raise Stop(name)
+    return step
+
+
+def clean(*texts):
+    blob = " ".join(texts)
+    return MARK not in blob and KEY not in blob and TOKEN.lower() not in blob.lower()
+
+
+LOG_READ = "morning-check-read-collection-log"
+NO_ANSWER = "the log read gave no answer: "
+
+# Plants of morning_check.py for the log read's stop line (#702), each on its own copy: (what it changes, [(text, its
+# replacement)]). Each must fail at least one case of log_line_cases.
+PLANTS = [
+    ("the runner's error only, the read before #702",
+     [("one_line(step_stop_line(log), 200,", 'one_line(log.get("error"), 200,')]),
+    ("the stderr line skipped", [("    if lines:\n        return lines[-1]\n", "")]),
+    ("None when no line is there", [("        return error\n    return NO_STOP_LINE\n", "        return error\n    return None\n")]),
+]
+
+
+def log_line_cases(m, d):
+    """The collection log that the graph of module `m` gives lite_to_gate for three stops of the log read, as
+    {case: (ok, detail)}:
+    - log-read-config-missing: the real read_collection_log, run by the real runner's run_step with a config file that is
+      not there. Its line names the quoted path in its output's messages, with no runner error, and the collection log
+      holds that line.
+    - log-read-stderr-line: a stop that wrote no JSON object: the last line of its stderr_tail, before the runner's error.
+    - log-read-no-line: a stop with no messages, no stderr_tail and no error: the fixed text, never None."""
+    sys.path.insert(0, str(HERE.parents[1] / "step-runner"))
+    import step_runner  # noqa: E402
+    missing = d / "no-such-folder" / "config.json"
+    steps = step_runner.load_steps(HERE.parents[1] / "step-runner" / "steps.json")
+    runs = []
+
+    def real_stop(body):
+        status, doc = step_runner.run_step(steps[LOG_READ], LOG_READ, json.dumps(body).encode("utf-8"), HERE.parents[2],
+                                           config_path=missing)
+        runs.append({"http": status, "error": doc.get("error"), "exit_code": doc.get("exit_code")})
+        return doc
+
+    stderr_stop = {"status": "error", "continue": False, "exit_code": 1, "output": None,
+                   "stderr_tail": "Traceback (most recent call last):\n  File \"x\"\nValueError: the stop line 702\n\n",
+                   "error": "the step wrote no JSON object (exit code 1)"}
+    cases = {
+        "log-read-config-missing": (real_stop, lambda msg: msg.startswith(NO_ANSWER + "the step failed: ")
+                                    and f'"{missing}"' in msg and runs == [{"http": 200, "error": None, "exit_code": 1}]),
+        "log-read-stderr-line": (lambda body: stderr_stop, lambda msg: msg == NO_ANSWER + "ValueError: the stop line 702"),
+        "log-read-no-line": (lambda body: {"status": "error", "continue": False},
+                             lambda msg: msg == NO_ANSWER + "the step stopped and gave no line that says why"),
+    }
+    results = {}
+    for name, (answer, want) in cases.items():
+        seen = []
+
+        def step(step_name, body, tries=1, answer=answer):
+            if step_name == WINDOW:
+                return {"status": "ok", "continue": True, "exit_code": 0,
+                        "output": {"status": "ok", "continue": True, "window_hours": 24,
+                                   "window_end": "2026-12-01T06:00:00Z", "run_key": "r1",
+                                   "expected_collectors": ["c1"], "ledger_run_key": "r1"}}
+            if step_name == "morning-check-run-ledger":
+                return {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
+            if step_name == LOG_READ:
+                return answer(body)
+            seen.append({"name": step_name, "body": body})
+            raise Stop(step_name)
+
+        try:
+            try:
+                m.build_graph(step, lambda tool, args: (
+                    {"servers": [{"server_name": "s1"}]} if tool == "list_servers" else {}), "t702").compile().invoke(
+                    {"request": {}})
+            except Stop:
+                pass
+            logs = seen[0]["body"].get("collection_logs") if seen and seen[0]["name"] == "morning-check-lite-to-gate" else None
+            log = logs.get("c1") if isinstance(logs, dict) else None
+            msg = log.get("message") if isinstance(log, dict) else None
+            ok = (isinstance(msg, str) and log.get("status") == "error" and set(logs) == {"c1"} and want(msg)
+                  and "None" not in msg)
+            results[name] = (ok, f"message={ascii(msg)[:200]} runs={runs if name == 'log-read-config-missing' else '-'}")
+        except Exception as e:  # noqa: BLE001
+            results[name] = (False, f"the graph raised {type(e).__name__}")
+    return results
+
+
+def plants_caught(d):
+    """Each of PLANTS on its own copy of morning_check.py fails at least one case of log_line_cases (#702)."""
+    source = (HERE.parent / "morning_check.py").read_text(encoding="utf-8")
+    missed = []
+    for i, (description, changes) in enumerate(PLANTS):
+        text = source
+        for old, new in changes:
+            text = text.replace(old, new) if text.count(old) == 1 else None
+            if text is None:
+                break
+        if text is None:
+            missed.append(f"{description} (text not found once)")
+            continue
+        path = d / f"plant-{i}" / "langgraph" / "morning_check.py"
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+        spec = importlib.util.spec_from_file_location(f"morning_check_plant_{i}", path)
+        planted = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(planted)
+        failed = [k for k, (ok, _) in log_line_cases(planted, d / f"plant-{i}").items() if not ok]
+        print(f"  plant {description}: fails {', '.join(failed) or 'no case'}", flush=True)
+        if not failed:
+            missed.append(description)
+    return ("log-line-plants-caught", bool(PLANTS) and not missed,
+            f"{len(PLANTS) - len(missed)} of {len(PLANTS)} plants fail a log-line case; missed={missed}")
+
+
+def main():
+    results = {}
+
+    def flag(name, ok, detail):
+        results[name] = ok
+        print(f"FLAG {name} {'PASS' if ok else 'FAIL'}: {detail}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "key").write_text(KEY, encoding="utf-8")
+        (d / "steps.json").write_text(json.dumps({"steps": [{"name": WINDOW, "timeout_seconds": 5}]}), encoding="utf-8")
+        raw, second = Raw(), Raw(http_answer("200 OK", [JSON_TYPE, ("Content-Length", str(len(WENT_ON)))], WENT_ON))
+        runner = mc.Runner(f"http://127.0.0.1:{raw.port}", d / "key", d / "steps.json")
+        lite = mc.LiteMCP(f"http://127.0.0.1:{raw.port}/mcp", TOKEN)
+
+        for name, (answer, cls, refusal) in ANSWERS.items():
+            raw.answer = answer
+            want = (f"runner answered 500, its body could not be read: {cls}" if refusal
+                    else f"{WINDOW}: no answer from the runner after 1 tries: {cls}")
+            try:
+                a = runner(WINDOW, {"execution_id": "t129"})
+                text = str(a.get("error"))
+                stop = ""
+                try:
+                    mc.build_graph(runner, lambda tool, args: {}, "t129").compile().invoke({"request": {}})
+                except mc.StepStopped as e:
+                    stop = str(e)
+                ok = (a.get("status") == "error" and a.get("continue") is False and text == want
+                      and stop == "Run window failed: " + json.dumps(a)[:500] and clean(json.dumps(a), stop))
+                detail = f"status={a.get('status')} continue={a.get('continue')} text={text[:160]!r} stopped={bool(stop)}"
+            except Exception as e:  # noqa: BLE001 - an error that gets out of the call is the failure shown
+                ok, detail = False, f"the call raised {type(e).__name__}"
+            flag(f"runner-{name}", ok, detail)
+
+            want = "Lite answered 500 to list_servers" if refusal else f"Lite did not answer list_servers: {cls}"
+            try:
+                a = lite("list_servers", {})
+                text = str(a.get("message"))
+                seen = []
+                try:
+                    mc.build_graph(lite_step(seen), lite, "t129").compile().invoke({"request": {}})
+                except Stop:
+                    pass
+                servers = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
+                gate_ok = servers == [{"server": "(server list)", "gate": {"status": "error", "continue": False,
+                                                               "messages": [f"list_servers answered error: {want}"]}}]
+                ok = a.get("status") == "error" and text == want and gate_ok and clean(json.dumps(a), json.dumps(seen))
+                detail = f"status={a.get('status')} text={text[:160]!r} gate_record={gate_ok}"
+            except Exception as e:  # noqa: BLE001
+                ok, detail = False, f"the call raised {type(e).__name__}"
+            flag(f"lite-{name}", ok, detail)
+
+        for code in REDIRECTS:
+            raw.answer = http_answer(f"{code} Moved", [("Location", f"http://127.0.0.1:{second.port}/steps/{WINDOW}"),
+                                                       JSON_TYPE, ("Content-Length", str(len(WENT_ON)))], WENT_ON)
+            for who, call, field, want in [
+                    ("runner", lambda: runner(WINDOW, {"execution_id": "t129"}), "error",
+                     f"runner answered {code}, a redirect, which is not followed"),
+                    ("lite", lambda: lite("list_servers", {}), "message", f"Lite answered {code} to list_servers")]:
+                before, heads = second.got, len(second.heads)
+                secret = KEY if who == "runner" else TOKEN
+                try:
+                    a = call()
+                    got = second.got - before
+                    carried = any(secret.encode() in h for h in second.heads[heads:])
+                    text = str(a.get(field))
+                    ok = a.get("status") == "error" and text == want and got == 0 and clean(json.dumps(a))
+                    detail = (f"status={a.get('status')} text={text[:160]!r} second_listener_requests={got} "
+                              f"carried_{'key' if who == 'runner' else 'token'}={carried}")
+                except Exception as e:  # noqa: BLE001
+                    ok, detail = False, f"the call raised {type(e).__name__}"
+                flag(f"{who}-redirect-{code}", ok, detail)
+
+        # JSON nested past the parser's depth (RecursionError, not a ValueError) and JSON that is not an object: an error
+        # answer whose text names the kind of answer and repeats none of it.
+        deep = b"[" * 100000 + b"]" * 100000
+        rpc_deep = json.dumps({"jsonrpc": "2.0", "id": 1,
+                               "result": {"content": [{"type": "text", "text": deep.decode("ascii")}]}}).encode("ascii")
+        refused = "500 Internal Server Error"
+        lite_500 = "Lite answered 500 to list_servers"
+        # Built at run time: control and format characters, separators, a lone surrogate and a character past U+FFFF,
+        # with the escapes that one_line writes for them; U+00E9 is a letter and stays as it is.
+        hidden = "".join(map(chr, (0x0A, 0x0D, 0x1B, 0x00, 0x09, 0x202E, 0x2028, 0x2029, 0xD800, 0xE0001, 0xAD)))
+        hidden_shown = "".join(chr(92) + e for e in ("u000a", "u000d", "u001b", "u0000", "u0009", "u202e", "u2028",
+                                                     "u2029", "ud800", "U000e0001", "u00ad"))
+        said = "a" + hidden + chr(0xE9) + "z" + "m" * 400
+        said_shown = "a" + hidden_shown + chr(0xE9) + "z" + "m" * 400
+        # name: (status, body, the runner's error text or None for no runner case, Lite's message)
+        bodies = {
+            "deep-json": ("200 OK", deep, "the runner's answer is not JSON: RecursionError",
+                          "Lite's answer to list_servers is not JSON"),
+            "refusal-deep-json": (refused, deep, "runner answered 500", lite_500),
+            "deep-json-text": ("200 OK", rpc_deep, None, "the text of list_servers is not JSON"),
+            "array": ("200 OK", b"[1, 2]", "the runner's answer is a JSON array, not an object",
+                      "Lite's answer to list_servers is a JSON array, not an object"),
+            "string": ("200 OK", json.dumps(MARK * 700).encode("ascii"), "the runner's answer is a JSON string, not an object",
+                       "Lite's answer to list_servers is a JSON string, not an object"),
+            "number": ("200 OK", b"3", "the runner's answer is a JSON number, not an object",
+                       "Lite's answer to list_servers is a JSON number, not an object"),
+            "null": ("200 OK", b"null", "the runner's answer is a JSON null, not an object",
+                     "Lite's answer to list_servers is a JSON null, not an object"),
+            "refusal-array": (refused, b"[1, 2]", "runner answered 500, and its body is a JSON array, not an object",
+                              lite_500),
+            "refusal-text": (refused, (MARK * 700).encode("ascii"), "runner answered 500", lite_500),
+            "deep-json-event": ("200 OK", b"event: message\ndata: " + deep + b"\n\n", None,
+                                "Lite's answer to list_servers is not JSON"),
+            "rpc-error": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -32602, "message": "unknown tool", "data": MARK * 50}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -32602, unknown tool"),
+            "rpc-error-long": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": "m" * 300}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -1, " + "m" * 200),
+            "rpc-error-odd": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": True, "message": 5, "data": MARK}}).encode("ascii"), None, "Lite refused the call of list_servers"),
+            "rpc-error-big-code": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": int("9" * 4300), "message": "unknown tool"}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: unknown tool"),
+            "rpc-error-code-past-32-bits": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": 2**31, "message": "unknown tool"}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: unknown tool"),
+            "rpc-error-code-least-32-bits": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -2**31, "message": "unknown tool"}}).encode("ascii"), None,
+                f"Lite refused the call of list_servers: code {-2**31}, unknown tool"),
+            "rpc-error-hidden": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": said}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -1, " + said_shown[:200]),
+            "rpc-is-error-hidden": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+                "isError": True, "content": [{"type": "text", "text": said}]}}).encode("ascii"), None, said_shown[:300]),
+            "rpc-error-float-code": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": 1.5, "message": "unknown tool"}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: unknown tool"),
+            "rpc-error-data-no-message": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "data": MARK}}).encode("ascii"), None, "Lite refused the call of list_servers: code -1"),
+            "rpc-error-token-cases": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": f"a {TOKEN} b {TOKEN.upper()} c {TOKEN.title()}"}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -1, a [hidden] b [hidden] c [hidden]"),
+            "rpc-error-token-at-cut": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": "m" * 195 + TOKEN + "z"}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -1, " + "m" * 195 + "[hidd"),
+            "rpc-is-error-token": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+                "isError": True, "content": [{"type": "text", "text": f"refused {TOKEN.upper()} here"}]}}).encode("ascii"),
+                None, "refused [hidden] here"),
+            "rpc-is-error-token-object": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+                "isError": True, "content": [{"type": "text", "text": {"header": "Bearer " + TOKEN}}]}}).encode("ascii"),
+                None, "{'header': 'Bearer [hidden]'}"),
+            "rpc-error-escape-at-cut-198": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": "x" * 198 + chr(0x202E) + "y"}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -1, " + "x" * 198),
+            "rpc-error-escape-at-cut-199": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": "x" * 199 + chr(0x202E)}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -1, " + "x" * 199),
+            "rpc-error-astral-at-cut-195": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": "x" * 195 + chr(0xE0001)}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -1, " + "x" * 195),
+            # A backslash and u that Lite wrote are text: they are cut like letters and kept, not dropped as an escape.
+            "rpc-error-literal-backslash-u-at-cut": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": "x" * 198 + chr(92) + "u202e"}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -1, " + "x" * 198 + chr(92) + "u"),
+            # Private use (Co) and unassigned (Cn) characters are escapes; U+FDD0, U+FFFF (the last code point with a
+            # four-digit escape) and U+10FFFF are noncharacters (Cn).
+            "rpc-error-private-use": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": "a" + chr(0xE000) + "b"}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -1, a" + chr(92) + "ue000b"),
+            "rpc-error-unassigned": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": "a" + chr(0xFDD0) + "b" + chr(0xFFFF) + "c" + chr(0x10FFFF) + "d"}}).encode("ascii"),
+                None, "Lite refused the call of list_servers: code -1, a" + chr(92) + "ufdd0b" + chr(92) + "uffffc"
+                + chr(92) + "U0010ffffd"),
+            # A ten-character escape (U+F0000, private use) that ends at the cut is kept, and the letter after it is not.
+            "rpc-error-astral-at-limit-190": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": "x" * 190 + chr(0xF0000) + "y"}}).encode("ascii"), None,
+                "Lite refused the call of list_servers: code -1, " + "x" * 190 + chr(92) + "U000f0000"),
+            # U+3164 (Lo), U+FE0F (Mn) and U+2800 (So) show as nothing, but no escaped category holds them.
+            "rpc-error-blank-kept": ("200 OK", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                "code": -1, "message": "a" + chr(0x3164) + "b" + chr(0xFE0F) + "c" + chr(0x2800) + "d"}}).encode("ascii"),
+                None, "Lite refused the call of list_servers: code -1, a" + chr(0x3164) + "b" + chr(0xFE0F) + "c"
+                + chr(0x2800) + "d"),
+        }
+        for name, (status, body, runner_want, lite_want) in bodies.items():
+            raw.answer = http_answer(status, [JSON_TYPE, ("Content-Length", str(len(body)))], body)
+            calls = [("lite", lambda: lite("list_servers", {}), "message", lite_want)]
+            if runner_want is not None:
+                calls.insert(0, ("runner", lambda: runner(WINDOW, {"execution_id": "t137"}), "error", runner_want))
+            for who, call, field, want in calls:
+                try:
+                    a = call()
+                    text = str(a.get(field))
+                    ok = (a.get("status") == "error" and text == want and clean(json.dumps(a))
+                          and (who == "lite" or a.get("continue") is False))
+                    detail = f"status={a.get('status')} text={text[:160]!r}"
+                except Exception as e:  # noqa: BLE001
+                    ok, detail = False, f"the call raised {type(e).__name__}"
+                flag(f"{who}-{name}", ok, detail)
+
+        # An empty token hides nothing: the message is kept as it is.
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -1, "message": "a b"}}).encode("ascii")
+        raw.answer = http_answer("200 OK", [JSON_TYPE, ("Content-Length", str(len(body)))], body)
+        try:
+            text = str(mc.LiteMCP(f"http://127.0.0.1:{raw.port}/mcp", "")("list_servers", {}).get("message"))
+            ok, detail = text == "Lite refused the call of list_servers: code -1, a b", f"text={text[:160]!r}"
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, f"the call raised {type(e).__name__}"
+        flag("lite-rpc-error-empty-token", ok, detail)
+
+        # A token of its own with a +, a . and U+00AD, in two letter cases: each is found as it is and hidden.
+        odd = "lab+lite.tok" + chr(0xAD) + "en-" + str(os.getpid())
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -1, "message": f"a {odd} b {odd.upper()}"}}
+                          ).encode("ascii")
+        raw.answer = http_answer("200 OK", [JSON_TYPE, ("Content-Length", str(len(body)))], body)
+        try:
+            text = str(mc.LiteMCP(f"http://127.0.0.1:{raw.port}/mcp", odd)("list_servers", {}).get("message"))
+            ok = text == "Lite refused the call of list_servers: code -1, a [hidden] b [hidden]"
+            detail = f"text={text[:160]!r}"
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, f"the call raised {type(e).__name__}"
+        flag("lite-rpc-error-odd-token", ok, detail)
+
+        # Server rows that are not objects name no server: each gets a record with no server and a gate error.
+        not_object = {"server": None, "gate": {"status": "error", "continue": False,
+                                               "messages": ["list_servers gave a row that is not an object"]}}
+        seen = []
+        try:
+            try:
+                mc.build_graph(lite_step(seen), lambda tool, args: {"servers": ["x", 3, None, [MARK]]},
+                               "t137").compile().invoke({"request": {}})
+            except Stop:
+                pass
+            got = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
+            ok, detail = got == [not_object] * 4, f"build_findings servers={json.dumps(got)[:120]}"
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, f"the graph raised {type(e).__name__}"
+        flag("lite-server-rows-not-objects", ok, detail)
+
+        # A result whose content is not a list: an error answer with a fixed text, and the graph goes on to the stand-in
+        # server record with no exception.
+        for name, content in [("number", 5), ("true", True), ("string", MARK * 3), ("null", None)]:
+            body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": content}}).encode("ascii")
+            raw.answer = http_answer("200 OK", [JSON_TYPE, ("Content-Length", str(len(body)))], body)
+            want = "the content in the result of list_servers is not a list"
+            try:
+                a = lite("list_servers", {})
+                text = str(a.get("message"))
+                seen = []
+                try:
+                    mc.build_graph(lite_step(seen), lite, "t142").compile().invoke({"request": {}})
+                except Stop:
+                    pass
+                servers = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
+                gate_ok = servers == [{"server": "(server list)", "gate": {"status": "error", "continue": False,
+                                                               "messages": [f"list_servers answered error: {want}"]}}]
+                ok = a.get("status") == "error" and text == want and gate_ok and clean(json.dumps(a), json.dumps(seen))
+                detail = f"status={a.get('status')} text={text[:160]!r} gate_record={gate_ok}"
+            except Exception as e:  # noqa: BLE001
+                ok, detail = False, f"the call or the graph raised {type(e).__name__}"
+            flag(f"lite-content-{name}", ok, detail)
+
+        # A list_servers answer with no servers whose status is not text gets the fixed text of the morning-check steps,
+        # and one whose status is text gets Lite's text the way the steps give it: the token hidden, the escapes written,
+        # the word cut at 40 and the message at 200 (#619). Nothing of a repr, of the token or of a raw escape is left.
+        class StatusLite:
+            token = TOKEN
+
+            def __init__(self, answer):
+                self.answer = answer
+
+            def __call__(self, tool, args):
+                return self.answer if tool == "list_servers" else {}
+
+        for name, status, message, want in [
+                ("list", ["a\x1bb\n", 7], "m", "list_servers has a status that is not text"),
+                ("object", {"k": "a\x1bb", TOKEN: 1}, "m", "list_servers has a status that is not text"),
+                ("number", 7, "m", "list_servers has a status that is not text"),
+                ("number-zero", 0, "m", "list_servers has a status that is not text"),
+                ("boolean", False, "m", "list_servers has a status that is not text"),
+                ("message-list", "unavailable", ["x\x1b", TOKEN], "list_servers answered unavailable: the message is not text"),
+                ("message-object", "unavailable", {TOKEN: 1}, "list_servers answered unavailable: the message is not text"),
+                ("message-missing", "unavailable", None, "list_servers answered unavailable: "),
+                ("word-token-cut", TOKEN.upper() + "x" * 60 + "\x1b", "m",
+                 "list_servers answered [hidden]" + "x" * 32 + ": m"),
+                ("message-token-escape-cut", "error", "a\x1bb " + TOKEN + " " + "y" * 300,
+                 "list_servers answered error: a\\u001bb [hidden] " + "y" * 182),
+                # A null status and an empty one are no status of Lite: the old text (#619).
+                ("null", None, "m", "Lite listed no servers"),
+                ("empty", "", "m", "Lite listed no servers"),
+                # A backslash-u that Lite wrote across character 40 is left out whole, as mc_common.status_text does.
+                ("word-escape-cut", "a" * 37 + chr(92) + "u2028zz", "m", "list_servers answered " + "a" * 37 + ": m")]:
+            answer = {"status": status}
+            if message is not None:
+                answer["message"] = message
+            seen = []
+            try:
+                try:
+                    mc.build_graph(lite_step(seen), StatusLite(answer), "t619").compile().invoke({"request": {}})
+                except Stop:
+                    pass
+                servers = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
+                ok = servers == [{"server": "(server list)", "gate": {"status": "error", "continue": False,
+                                                                      "messages": [want]}}] and clean(json.dumps(seen))
+                detail = f"messages={json.dumps(servers)[:200]}"
+            except Exception as e:  # noqa: BLE001
+                ok, detail = False, f"the graph raised {type(e).__name__}"
+            flag(f"lite-status-{name}", ok, detail)
+
+        # The error answers of LiteMCP are already escaped and cut (200 for a JSON-RPC error, 300 for an isError text), and
+        # the gate message cuts them again at 200: an escape that second cut would split is left out whole (#619).
+        rpc_prefix = "Lite refused the call of list_servers: code -1, "
+        for name, body, want in [
+                ("message-escape-cut-rpc", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                    "code": -1, "message": "x" * 150 + "\x1b" + "y" * 50}}).encode("ascii"),
+                 "list_servers answered error: " + rpc_prefix + "x" * 150),
+                ("message-escape-cut-iserror", json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"isError": True, "content": [
+                    {"type": "text", "text": "a" * 198 + "\x1b" + "b" * 94}]}}).encode("ascii"),
+                 "list_servers answered error: " + "a" * 198)]:
+            raw.answer = http_answer("200 OK", [JSON_TYPE, ("Content-Length", str(len(body)))], body)
+            seen = []
+            try:
+                try:
+                    mc.build_graph(lite_step(seen), lite, "t619").compile().invoke({"request": {}})
+                except Stop:
+                    pass
+                servers = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
+                ok = servers == [{"server": "(server list)", "gate": {"status": "error", "continue": False,
+                                                                      "messages": [want]}}]
+                detail = f"messages={json.dumps(servers)[:300]}"
+            except Exception as e:  # noqa: BLE001
+                ok, detail = False, f"the graph raised {type(e).__name__}"
+            flag(f"lite-status-{name}", ok, detail)
+
+        # The engine does not import mc_common (the steps are the only code the n8n flow runs), so the two copies of the
+        # status text, the escape pattern and the second cut are compared here at run time, with no source text read (#619).
+        escaped = "\\u202e"
+        texts = [escaped + "x" * 250, "x" * 37 + escaped + "y" * 250, "x" * 45 + escaped, "x" * 34 + escaped + "y" * 20,
+                 "x" * 40 + escaped + "y" * 20, "x" * 35 + "\\U000e0001" + "z" * 250, "x" * 196 + escaped + "y" * 20,
+                 "x" * 250, "short", "abc" + escaped, ""]
+        differ = [(i, limit) for i, t in enumerate(texts) for limit in (40, 200)
+                  if mc.cut_whole_escapes(t, limit) != mc_common.cut_whole_escapes(t, limit)]
+        same = (mc.STATUS_NOT_TEXT == mc_common.STATUS_NOT_TEXT and mc.ESCAPE.pattern == mc_common.ESCAPE.pattern
+                and not differ and len(texts) == 11)
+        flag("lite-status-same-as-mc-common", same,
+             f"status text same={mc.STATUS_NOT_TEXT == mc_common.STATUS_NOT_TEXT} "
+             f"pattern same={mc.ESCAPE.pattern == mc_common.ESCAPE.pattern} "
+             f"{len(texts) * 2 - len(differ)} of {len(texts) * 2} cuts same")
+
+        # One good row and one bad row: the good server's record and the bad row's, so build_findings refuses the list.
+        gate = {"status": "error", "continue": False, "messages": ["a gate of the test"]}
+
+        def one_bad_step(seen):
+            inner = lite_step(seen)
+
+            def step(name, body, tries=1):
+                if name == "morning-check-lite-to-gate":
+                    return {"status": "ok", "continue": True, "output": {"gate_input": {}}}
+                if name == "collection-health-gate":
+                    return dict(gate)
+                return inner(name, body, tries)
+            return step
+
+        seen = []
+        try:
+            try:
+                mc.build_graph(one_bad_step(seen), lambda tool, args: {"servers": [{"server_name": "s1"}, 7]},
+                               "t142").compile().invoke({"request": {}})
+            except Stop:
+                pass
+            got = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
+            ok = got == [{"server": "s1", "display_name": None, "gate": gate}, not_object]
+            detail = f"build_findings servers={json.dumps(got)[:160]}"
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, f"the graph raised {type(e).__name__}"
+        flag("lite-server-rows-one-bad", ok, detail)
+
+        # The log read's error text: one line of at most 200 characters in the server's collection log.
+        def log_step(seen, error=said):
+            def step(name, body, tries=1):
+                if name == WINDOW:
+                    return {"status": "ok", "continue": True, "exit_code": 0,
+                            "output": {"status": "ok", "continue": True, "window_hours": 24,
+                                       "window_end": "2026-12-01T06:00:00Z", "run_key": "r1",
+                                       "expected_collectors": ["c1"], "ledger_run_key": "r1"}}
+                if name == "morning-check-run-ledger":
+                    return {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
+                if name == "morning-check-read-collection-log":
+                    return {"status": "error", "continue": False, "error": error}
+                seen.append({"name": name, "body": body})
+                raise Stop(name)
+            return step
+
+        seen = []
+        try:
+            try:
+                mc.build_graph(log_step(seen), lambda tool, args: (
+                    {"servers": [{"server_name": "s1"}]} if tool == "list_servers" else {}), "t142").compile().invoke(
+                    {"request": {}})
+            except Stop:
+                pass
+            logs = seen[0]["body"].get("collection_logs") if seen and seen[0]["name"] == "morning-check-lite-to-gate" else None
+            ok = logs == {"c1": {"status": "error", "message": "the log read gave no answer: " + said_shown[:200]}}
+            detail = f"collection_logs={ascii(json.dumps(logs))[:160]}"
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, f"the graph raised {type(e).__name__}"
+        flag("runner-log-read-text", ok, detail)
+
+        # The log read's error text holds Lite's token: the graph hides the token of its Lite call there too.
+        class TokenLite:
+            token = TOKEN
+
+            def __call__(self, tool, args):
+                return {"servers": [{"server_name": "s1"}]} if tool == "list_servers" else {}
+
+        seen = []
+        try:
+            try:
+                mc.build_graph(log_step(seen, f"log {TOKEN.upper()} end"), TokenLite(), "t142").compile().invoke(
+                    {"request": {}})
+            except Stop:
+                pass
+            logs = seen[0]["body"].get("collection_logs") if seen and seen[0]["name"] == "morning-check-lite-to-gate" else None
+            ok = logs == {"c1": {"status": "error", "message": "the log read gave no answer: log [hidden] end"}}
+            detail = f"collection_logs={json.dumps(logs)[:160]}"
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, f"the graph raised {type(e).__name__}"
+        flag("runner-log-read-token", ok, detail)
+
+        # The log read's own stop line (#702): the real step through the real runner on a config file that is not
+        # there, a stop with its line on stderr only, and a stop with no line at all. Then each of PLANTS on its own copy.
+        for name, (ok, detail) in log_line_cases(mc, d).items():
+            flag(name, ok, detail)
+        flag(*plants_caught(d))
+
+        # The runner's 413 with a body cut, as the reset of an unread request body cuts it on Windows: the status alone
+        # names max_body_bytes.
+        raw.answer = http_answer("413 Payload Too Large", [JSON_TYPE, ("Content-Length", "100")], CUT)
+        sent = len(json.dumps({"execution_id": "t217"}).encode("utf-8"))
+        want = f"runner answered 413 (a body of {sent} bytes is over its max_body_bytes), its body could not be read: IncompleteRead"
+        a = runner(WINDOW, {"execution_id": "t217"})
+        flag("runner-413-cut", a.get("status") == "error" and a.get("continue") is False and a.get("error") == want,
+             f"text={str(a.get('error'))[:160]!r}")
+
+        # The listener of `resume --listen` refuses before the body: it still reads the body, within its bounds.
+        listener = mc.AnswerServer(0, "/drain", lambda answer: (_ for _ in ()).throw(AssertionError("resumed")))
+        lport = listener.server_address[1]
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        drain = mc.LISTEN_DRAIN_SECONDS
+        try:
+            # With the drain raised to 20 seconds, the end of a reply at the end of the drain is past any load.
+            mc.LISTEN_DRAIN_SECONDS = 20.0
+            try:
+                got, sent, took = big_post(lport, 900000)
+                after, _, after_took = big_post(lport, 10, path="/other")
+            finally:
+                mc.LISTEN_DRAIN_SECONDS = drain
+            flag("listen-drain", got == 413 and sent == 900000 and took is not None and took < 5 and after == 404
+                 and after_took is not None and after_took < 5,
+                 f"status={got} sent={sent} end_after={None if took is None else round(took, 1)}s next={after} "
+                 f"next_end_after={None if after_took is None else round(after_took, 1)}s")
+            # 32 times LISTEN_DRAIN_MAX, a fixed size, so a larger bound shows as a body read whole. The time bound is
+            # raised for this case, so only the byte bound can stop the body.
+            size = 32 << 20
+            mc.LISTEN_DRAIN_SECONDS = 60.0
+            try:
+                got, sent, took = big_post(lport, size)
+            finally:
+                mc.LISTEN_DRAIN_SECONDS = drain
+            after = big_post(lport, 10, path="/other")[0]
+            flag("listen-drain-bound", sent < size and after == 404, f"status={got} sent={sent} of {size} next={after}")
+            got, sent, took = big_post(lport, 200000, send=1000, trickle=True)
+            after = big_post(lport, 10, path="/other")[0]
+            flag("listen-drain-time", got == 413 and took is not None and took < mc.LISTEN_DRAIN_SECONDS + 3 and after == 404,
+                 f"status={got} closed_after={None if took is None else round(took, 1)}s next={after}")
+        finally:
+            listener.shutdown()
+            listener.server_close()
+
+        # One deadline for the whole request: a sender of one byte every 0.5 seconds is closed at 3 seconds, as a
+        # timeout of each read would never close it, and the valid POST behind it gets its status. `until` is 60 seconds
+        # out, as `listen` sets it: the deadline is the nearer of the two, not `until` alone.
+        listener = mc.AnswerServer(0, "/ok", lambda answer: ({}, True, True))
+        lport = listener.server_address[1]
+        listener.until = time.monotonic() + 60
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        request = mc.LISTEN_REQUEST_SECONDS
+        mc.LISTEN_REQUEST_SECONDS = 3.0
+        try:
+            for name, body_too in [("listen-head-deadline", False), ("listen-body-deadline", True)]:
+                started, out = threading.Event(), {}
+                slow = threading.Thread(target=slow_sender, args=(lport, "/ok", body_too, started, out), daemon=True)
+                slow.start()
+                started.wait(10)
+                status, waited = timed_post(lport, "/ok")
+                slow.join(30)
+                took = out.get("took")
+                flag(name, took is not None and took < 12 and not out.get("replied") and status == 200 and waited < 12,
+                     f"closed_after={None if took is None else round(took, 1)}s replied={out.get('replied')} "
+                     f"next={status} after {round(waited, 1)}s")
+        finally:
+            mc.LISTEN_REQUEST_SECONDS = request
+            listener.shutdown()
+            listener.server_close()
+
+        # The case of #468 under `listen` itself, whose `until` is wait_until (30 seconds out): the slow head is closed
+        # at its 3 seconds and the valid POST behind it gets its status. Then the same while time() steps back: the
+        # deadlines are on the monotonic clock, so the sender is still closed at its 3 seconds.
+        mc.LISTEN_REQUEST_SECONDS = 3.0
+        try:
+            for name, clock in [("listen-wait-slow-head", None), ("listen-clock-back", SteppedTime())]:
+                out, status, waited, returned = listen_behind_slow(clock)
+                took = out.get("took")
+                ok = took is not None and took < 12 and not out.get("replied") and status == 200 and waited < 12
+                flag(name, ok and returned,
+                     f"closed_after={None if took is None else round(took, 1)}s replied={out.get('replied')} "
+                     f"next={status} after {round(waited, 1)}s listen_returned={returned}")
+        finally:
+            mc.LISTEN_REQUEST_SECONDS = request
+
+        # The end call of `listen` comes at wait_until when a request is under way then: the request's deadline and the
+        # drain both end at wait_until. The drain is raised to 20 seconds, so a drain that did not would be far late.
+        late = end_late(open_sender(b"POST /w/t HTTP/1.1\r\nHost"))
+        flag("listen-end-head", late is not None and late < 4, f"end_call_late={None if late is None else round(late, 1)}s")
+        mc.LISTEN_DRAIN_SECONDS = 20.0
+        try:
+            late = end_late(open_sender(b"POST /other HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n"))
+        finally:
+            mc.LISTEN_DRAIN_SECONDS = drain
+        flag("listen-end-refused", late is not None and late < 4,
+             f"end_call_late={None if late is None else round(late, 1)}s")
+
+        # The environment's proxy, which the calls never use (#485): OPENER is built at import, so the module is loaded again with
+        # http_proxy set.
+        proxy = Raw(http_answer("200 OK", [JSON_TYPE, ("Content-Length", str(len(WENT_ON)))], WENT_ON))
+        target = Raw(http_answer("200 OK", [JSON_TYPE, ("Content-Length", str(len(WENT_ON)))], WENT_ON))
+        # The https proxies are set too, and each caller makes one https call to a port nobody listens on: a CONNECT at
+        # the proxy counts as a request. urllib's cached opener is cleared after the proxies are set, so a call that
+        # skips OPENER for urlopen builds its opener from them and reaches the proxy.
+        names = ("no_proxy", "NO_PROXY", "http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY")
+        saved = {k: os.environ.pop(k) for k in names if k in os.environ}
+        for k in ("http_proxy", "https_proxy"):
+            os.environ[k] = f"http://127.0.0.1:{proxy.port}"
+        with contextlib.closing(socket.socket()) as unused:
+            unused.bind(("127.0.0.1", 0))
+            dead_port = unused.getsockname()[1]
+        try:
+            importlib.reload(mc)
+            urllib.request._opener = None
+            for who, call in [
+                    ("runner", lambda base: mc.Runner(base, d / "key", d / "steps.json")(WINDOW, {"execution_id": "t137"})),
+                    ("lite", lambda base: mc.LiteMCP(base + "/mcp", TOKEN)("list_servers", {}))]:
+                at_proxy, at_target = proxy.got, target.got
+                try:
+                    call(f"http://127.0.0.1:{target.port}")
+                    try:
+                        call(f"https://127.0.0.1:{dead_port}")
+                    except Exception:  # noqa: BLE001  nobody answers there, so the call may fail
+                        pass
+                    ok = proxy.got == at_proxy and target.got - at_target == 1
+                    detail = f"proxy_requests={proxy.got - at_proxy} target_requests={target.got - at_target}"
+                except Exception as e:  # noqa: BLE001
+                    ok, detail = False, f"the call raised {type(e).__name__}"
+                flag(f"{who}-proxy", ok, detail)
+        finally:
+            for k in ("http_proxy", "https_proxy"):
+                os.environ.pop(k, None)
+            os.environ.update(saved)
+            urllib.request._opener = None
+            importlib.reload(mc)
+
+    failed = [k for k, v in results.items() if not v]
+    print(f"FLAG http-answers {'PASS' if not failed else 'FAIL'}: {len(results) - len(failed)} of {len(results)} "
+          f"points pass{'; failed: ' + ', '.join(failed) if failed else ''}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,43 @@
+{
+  "note": "Items were found, but history starts late. The items may be real, but the read did not cover the window, so the run stops.",
+  "result": {
+    "status": "ok",
+    "items": [
+      {
+        "event": "deadlock",
+        "time": "2026-01-14T05:41:00Z"
+      }
+    ],
+    "source": "system_health deadlocks",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    }
+  },
+  "control": {
+    "source": "system_health deadlocks",
+    "instance": "example-instance",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    },
+    "reachable": true,
+    "can_read": true,
+    "collecting": true,
+    "oldest_kept": "2026-01-14T04:30:00Z",
+    "newest_kept": "2026-01-14T06:58:00Z",
+    "activity_in_window": 30,
+    "longest_quiet_minutes": 270,
+    "error": null
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": false,
+    "can_report_clean": false,
+    "complete": false,
+    "reasons": [
+      "the source's history does not reach back to the start of the window",
+      "the source recorded nothing for longer than max_lag_minutes inside the window"
+    ]
+  }
+}

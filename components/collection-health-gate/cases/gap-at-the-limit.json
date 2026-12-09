@@ -1,0 +1,84 @@
+{
+  "description": "Every gap of blocking is exactly the limit, the window edges included, so it passes. One gap of deadlocks is one second over the limit, so it stops.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {
+        "source": "blocking",
+        "max_gap_seconds": 1200
+      },
+      {
+        "source": "deadlocks",
+        "max_gap_seconds": 1200
+      }
+    ],
+    "runs": [
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T00:20:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T00:40:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T01:00:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T01:20:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T01:40:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T00:20:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T00:40:01Z",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T01:00:01Z",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T01:20:01Z",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T01:40:01Z",
+        "succeeded": true
+      }
+    ]
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": false,
+    "sources": {
+      "blocking": "ok",
+      "deadlocks": "not_collected"
+    },
+    "details": {
+      "deadlocks": {
+        "gaps": 1,
+        "longest_gap_seconds": 1201
+      }
+    }
+  }
+}

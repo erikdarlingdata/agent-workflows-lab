@@ -1,0 +1,16 @@
+{
+  "port": 5199,
+  "max_concurrent_runs": 1,
+  "max_body_bytes": 6000000,
+  "model": "sonnet",
+  "lite_mcp_url": "http://127.0.0.1:5151/",
+  "mcp_server_name": "lite",
+  "lite_token_command": null,
+  "claude_command": null,
+  "max_tool_data_bytes": 400000,
+  "ledger_server": "127.0.0.1",
+  "ledger_database": "AgentWorkflowsLab",
+  "ledger_sqlcmd": null,
+  "ledger_login": null,
+  "ledger_password_command": null
+}

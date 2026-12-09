@@ -1,0 +1,24 @@
+{
+  "tool_calls": [],
+  "original_sql": "SELECT p.Id, p.Title, p.Score FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC;",
+  "answer": {
+    "variants": [
+      {
+        "variant_name": "recompile",
+        "variant_sql": "SELECT p.Id, p.Title, p.Score FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC OPTION (RECOMPILE);",
+        "why": "The same query, compiled again for each run, so no plan from an earlier run is reused. It returns the same rows."
+      },
+      {
+        "variant_name": "filter_first",
+        "variant_sql": "WITH x AS (SELECT p.Id, p.Title, p.Score FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656) SELECT x.Id, x.Title, x.Score FROM x ORDER BY x.Score DESC;",
+        "why": "The filter runs in a CTE first and the sort runs on the filtered rows. The columns and the order are the same."
+      },
+      {
+        "variant_name": "one_thread",
+        "variant_sql": "SELECT p.Id, p.Title, p.Score FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC OPTION (MAXDOP 1);",
+        "why": "The same query on one thread, so a parallel plan cannot be the reason for the CPU. It returns the same rows."
+      }
+    ]
+  },
+  "note": "Written by hand for lab-night-1. It is test data, not the output of a model."
+}

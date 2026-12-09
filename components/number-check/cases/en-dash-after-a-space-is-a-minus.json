@@ -1,0 +1,18 @@
+{
+  "description": "An en dash straight before a digit, with a space before it, is a minus, so \u20135 is not supported by the data 5. An en dash between two numbers (3\u20135) is a range, and both numbers are positive.",
+  "input": {
+    "data": {
+      "delta": 5,
+      "low": 3
+    },
+    "report": "The change was \u20135, and the range was 3\u20135."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 3,
+    "unsupported": [
+      "\u20135"
+    ]
+  }
+}

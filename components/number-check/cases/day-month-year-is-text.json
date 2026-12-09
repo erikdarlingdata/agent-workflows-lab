@@ -1,0 +1,19 @@
+{
+  "description": "A day, a month name and a year (4 Dec 2026) is one text token. The data holds 3 Dec 2026 and the numbers 4 and 2026.",
+  "input": {
+    "data": {
+      "seen": "3 Dec 2026",
+      "d": 4,
+      "y": 2026
+    },
+    "report": "3 Dec 2026 and 4 Dec 2026."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "4 Dec 2026"
+    ]
+  }
+}

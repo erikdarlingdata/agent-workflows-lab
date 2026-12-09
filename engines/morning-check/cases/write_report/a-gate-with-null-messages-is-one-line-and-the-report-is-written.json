@@ -1,0 +1,39 @@
+{
+ "description": "A gate whose messages is null gives one line, and the report is still written (#550).",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "messages": null
+    }
+   }
+  ],
+  "build": {
+   "status": "error",
+   "continue": false,
+   "messages": [
+    "the build did not run"
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Collection health",
+  "lines": [
+   "",
+   "- `test-server-1`: `collection healthy` (`ok`)",
+   "  - `the gate's messages could not be read`",
+   ""
+  ]
+ }
+}

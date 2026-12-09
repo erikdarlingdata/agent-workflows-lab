@@ -1,0 +1,98 @@
+{
+  "note": "B was resolved more than 30 days ago, so it is forgotten and shows up as new. A was resolved 11 days ago and is kept.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-12",
+    "checked_at": "2026-01-12T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      },
+      "deadlocks": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "deadlocks|deadlock|dbo.votes",
+        "source": "deadlocks",
+        "title": "Deadlocks on dbo.Votes",
+        "detail": {
+          "deadlocks": 2,
+          "victim_object": "dbo.Votes"
+        }
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-11",
+          "checked_at": "2026-01-11T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "deadlocks": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "resolved",
+          "first_seen": "2025-12-20T07:05:00Z",
+          "open_since": "2025-12-20T07:05:00Z",
+          "last_seen": "2025-12-31T07:05:00Z",
+          "resolved_at": "2026-01-01T07:05:00Z",
+          "seen_in": [
+            "morning-check:2025-12-31"
+          ]
+        },
+        "deadlocks|deadlock|dbo.votes": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Votes",
+          "state": "resolved",
+          "first_seen": "2025-11-20T07:05:00Z",
+          "open_since": "2025-11-20T07:05:00Z",
+          "last_seen": "2025-11-30T07:05:00Z",
+          "resolved_at": "2025-12-01T07:05:00Z",
+          "seen_in": [
+            "morning-check:2025-11-30"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "reasons": [],
+    "report": [
+      "New: Deadlocks on dbo.Votes (deadlocks)."
+    ],
+    "new": [
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "entries": {
+      "deadlocks|deadlock|dbo.votes": {
+        "first_seen": "2026-01-12T07:05:00Z",
+        "runs_seen": 1
+      }
+    },
+    "history_items": {
+      "blocking|blocked_by|dbo.posts": {
+        "state": "resolved"
+      },
+      "deadlocks|deadlock|dbo.votes": {
+        "state": "open",
+        "first_seen": "2026-01-12T07:05:00Z"
+      }
+    }
+  }
+}

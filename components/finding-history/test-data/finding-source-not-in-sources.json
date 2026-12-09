@@ -1,0 +1,62 @@
+{
+  "note": "A finding came from waits, which is not in today's sources. It is still recorded as seen, the reasons say so, and the run is not complete.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-12",
+    "checked_at": "2026-01-12T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      },
+      "deadlocks": {
+        "status": "empty"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts",
+        "detail": {
+          "blocked_sessions": 4,
+          "longest_wait_seconds": 31,
+          "head_blocker_session": 57
+        }
+      },
+      {
+        "fingerprint": "waits|top_wait|writelog",
+        "source": "waits",
+        "title": "WRITELOG is the top wait",
+        "detail": {
+          "wait_type": "WRITELOG",
+          "wait_seconds": 1840
+        }
+      }
+    ],
+    "history": null
+  },
+  "expect": {
+    "status": "ok",
+    "complete": false,
+    "new": [
+      "blocking|blocked_by|dbo.posts",
+      "waits|top_wait|writelog"
+    ],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "reasons": [
+      "finding waits|top_wait|writelog came from waits, which is not in today's sources; it is recorded as seen"
+    ],
+    "report": [
+      "New: Sessions blocked on dbo.Posts (blocking).",
+      "New: WRITELOG is the top wait (waits)."
+    ],
+    "history_items": {
+      "waits|top_wait|writelog": {
+        "state": "open"
+      }
+    }
+  }
+}

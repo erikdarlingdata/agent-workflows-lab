@@ -1,0 +1,4 @@
+{
+  "description": "The allow list of the query-variants step. It is empty on purpose: the agent gets the query as text and has no tool of any kind. A runner gives the CLI no built-in tool and no MCP server.",
+  "tools": []
+}

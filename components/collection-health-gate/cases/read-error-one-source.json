@@ -1,0 +1,38 @@
+{
+  "description": "The runs that were read look healthy, but the reader reported that it could not read the run log of one source. What it did read may be incomplete, so that source cannot be checked.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {"source": "blocking", "max_gap_seconds": 1200},
+      {"source": "deadlocks", "max_gap_seconds": 1200}
+    ],
+    "runs": [
+      {"source": "blocking", "ran_at": "2026-01-15T00:05:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:20:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:35:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:50:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:05:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:20:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:35:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:50:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:05:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:20:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:35:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:50:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:05:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:20:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:35:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:50:00Z", "succeeded": true}
+    ],
+    "read_errors": [
+      {"source": "deadlocks", "message": "the read stopped at its row limit"}
+    ]
+  },
+  "expect": {
+    "status": "unavailable",
+    "continue": false,
+    "sources": {"blocking": "ok", "deadlocks": "unavailable"}
+  }
+}

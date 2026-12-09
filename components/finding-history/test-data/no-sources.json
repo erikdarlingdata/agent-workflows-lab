@@ -1,0 +1,20 @@
+{
+  "note": "sources is empty, so nothing was read. Without this check, an empty list would make every read clean and the morning a confirmed empty.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-12",
+    "checked_at": "2026-01-12T07:05:00Z",
+    "sources": {},
+    "findings": [],
+    "history": null
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "history": null,
+    "reasons": [
+      "sources must name at least one source and the status of today's read of it"
+    ],
+    "report": []
+  }
+}

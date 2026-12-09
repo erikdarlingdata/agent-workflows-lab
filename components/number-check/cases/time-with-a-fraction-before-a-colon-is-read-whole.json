@@ -1,0 +1,16 @@
+{
+  "description": "A time with a fraction of a second followed by a colon is read whole, with its fraction. The data holds a time with another fraction, so the time in the report is not in the data.",
+  "input": {
+    "data": {
+      "at": "10:15:30.7",
+      "waits": 2
+    },
+    "report": "at 10:15:30.5: 2 waits"
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": ["10:15:30.5"]
+  }
+}

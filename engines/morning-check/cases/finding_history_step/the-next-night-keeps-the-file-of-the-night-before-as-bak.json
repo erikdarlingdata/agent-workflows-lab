@@ -1,0 +1,255 @@
+{
+ "description": "A new night replaces the stored file through a temporary file, copies the old one to morning-check.json.bak first, and the item that was seen again is chronic with its first_seen kept.",
+ "plants": [
+  "the_old_file_is_not_kept_as_bak"
+ ],
+ "initial": {},
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-15T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-14T18:00:00Z",
+      "end": "2026-01-15T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": true,
+    "stored": true,
+    "run_key": "morning-check:2026-01-15T06Z",
+    "reasons": [],
+    "report": [
+     "New: blocking on test-server-1 (test-server-1/blocking)."
+    ]
+   },
+   "listing": [
+    "morning-check.json"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15T06Z",
+    "checked_at": "2026-01-15T06:00:00Z",
+    "sources": {
+     "test-server-1/deadlock": {
+      "status": "empty"
+     },
+     "test-server-1/blocking": {
+      "status": "ok"
+     },
+     "test-server-1/cpu_regression": {
+      "status": "empty"
+     }
+    },
+    "findings": [
+     {
+      "fingerprint": "test-server-1/blocking|blocking|test-server-1",
+      "source": "test-server-1/blocking",
+      "title": "blocking on test-server-1",
+      "detail": {
+       "id": "blocking-test-server-1",
+       "count": 3,
+       "slice_truncated": false,
+       "verdict": "numbers supported"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "input": {
+    "window_end": "2026-01-16T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-15T18:00:00Z",
+      "end": "2026-01-16T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": true,
+    "stored": true,
+    "run_key": "morning-check:2026-01-16T06Z",
+    "reasons": [],
+    "report": [
+     "Chronic: blocking on test-server-1 (test-server-1/blocking). Open 1 day, seen in 2 runs."
+    ]
+   },
+   "listing": [
+    "morning-check.json",
+    "morning-check.json.bak"
+   ],
+   "disk": "changed",
+   "bak_is_the_file_before": true,
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-16T06Z",
+    "checked_at": "2026-01-16T06:00:00Z",
+    "sources": {
+     "test-server-1/deadlock": {
+      "status": "empty"
+     },
+     "test-server-1/blocking": {
+      "status": "ok"
+     },
+     "test-server-1/cpu_regression": {
+      "status": "empty"
+     }
+    },
+    "findings": [
+     {
+      "fingerprint": "test-server-1/blocking|blocking|test-server-1",
+      "source": "test-server-1/blocking",
+      "title": "blocking on test-server-1",
+      "detail": {
+       "id": "blocking-test-server-1",
+       "count": 3,
+       "slice_truncated": false,
+       "verdict": "numbers supported"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

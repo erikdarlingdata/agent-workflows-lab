@@ -1,0 +1,17 @@
+{
+  "description": "The data holds 17:00:12. The report says 17:00, which is its first part, and 7:00, which is not a part of it. A time never matches the tail of a longer one.",
+  "input": {
+    "data": {
+      "at": "17:00:12"
+    },
+    "report": "At 7:00 and at 17:00."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "7:00"
+    ]
+  }
+}

@@ -1,0 +1,48 @@
+{
+ "description": "The data slice is what the check reads, so a finding without it is not valid.",
+ "input": {
+  "finding": {
+   "id": "x"
+  },
+  "investigation": {
+   "status": "ok",
+   "continue": true,
+   "result": {
+    "finding_id": "blocking-test-server-1",
+    "status": "ok",
+    "summary": "There were 2 blocked process reports.",
+    "evidence": [],
+    "proposed_fix": {
+     "what": "Shorten the transaction.",
+     "why": "Waits reached 1,001 ms.",
+     "how_to_test": "Compare waits on a copy."
+    }
+   },
+   "cost_usd": 0.05,
+   "tool_data_truncated": false,
+   "tool_data": [
+    {
+     "tool": "get_blocked_process_reports",
+     "input": {
+      "hours_back": 24,
+      "limit": 5
+     },
+     "result": {
+      "reports_returned": 2
+     },
+     "is_error": false
+    },
+    {
+     "tool": "get_deadlocks",
+     "input": {},
+     "result": "Error: boom 777",
+     "is_error": true
+    }
+   ]
+  }
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false
+ }
+}

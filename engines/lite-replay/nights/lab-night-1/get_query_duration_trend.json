@@ -1,0 +1,58 @@
+{
+ "lab-a": {
+  "server": "lab-a",
+  "hours_back": 12,
+  "query_id": 4021,
+  "buckets": [
+   {"hour": "2026-01-14T18:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},
+   {"hour": "2026-01-14T19:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},
+   {"hour": "2026-01-14T20:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},
+   {"hour": "2026-01-14T21:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},
+   {"hour": "2026-01-14T22:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},
+   {"hour": "2026-01-14T23:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},
+   {"hour": "2026-01-15T00:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},
+   {"hour": "2026-01-15T01:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},
+   {"hour": "2026-01-15T02:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},
+   {"hour": "2026-01-15T02:00:00Z", "avg_cpu_ms": 1310.4, "plan_id": 312, "executions": 175},
+   {"hour": "2026-01-15T03:00:00Z", "avg_cpu_ms": 1310.4, "plan_id": 312, "executions": 525},
+   {"hour": "2026-01-15T04:00:00Z", "avg_cpu_ms": 1310.4, "plan_id": 312, "executions": 525},
+   {"hour": "2026-01-15T05:00:00Z", "avg_cpu_ms": 1310.4, "plan_id": 312, "executions": 525}
+  ]
+ },
+ "lab-b": {
+  "status": "empty",
+  "message": "No query rows in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-c": {
+  "status": "empty",
+  "message": "No query rows in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-d": {
+  "status": "empty",
+  "message": "No query rows in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-e": {
+  "status": "empty",
+  "message": "No query rows in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ }
+}

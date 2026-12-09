@@ -1,0 +1,50 @@
+# A mutation report on the changed lines of a pull request that is ready (#673, item 3 of #554). tools/mutate_changed.py changes each
+# changed line of each changed .py file that is not a test file (a comparison flipped, and swapped with or, a not dropped, an integer
+# plus or minus one, a return turned into return None, True turned into False), runs the test files that cover the file against each
+# change and lists the changes that no test file caught in the run summary. It is a report and never a gate: a survivor fails nothing,
+# only an error of the script fails the job. It runs the unmutated test files side by side first, then the changes side by side (one
+# worker for each core, at most 4, each in its own copy of the tree), in turn across the files, stops starting changes after 10
+# minutes and says how many it did not run, for each file. A run that the cap cut short is never counted as a kill.
+# A draft pull request runs none: the job is skipped, and it runs again on ready_for_review and on each push to a ready pull request.
+# Same hardening as ci.yml: no stored token, every value through env, actions pinned to the SHAs ci.yml uses, one run for each
+# pull request.
+name: mutation
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# A new push to a pull request cancels the report it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    # A draft is skipped. ubuntu-24.04 and not ubuntu-latest, the same as ci.yml.
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The whole history, so the merge base of the pull request and its base branch is in the clone.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: engines/langgraph/requirements.txt
+      # The LangGraph packages, as the shards of ci.yml install them on Python 3.13: without them every LangGraph test file fails to
+      # import and judges no mutant (#673).
+      - name: Install the LangGraph packages
+        run: pip install --disable-pip-version-check -r engines/langgraph/requirements.txt
+      - name: Mutate the changed lines
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: python tools/mutate_changed.py --base "origin/$BASE_REF" --head HEAD --cap-seconds 600

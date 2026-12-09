@@ -1,0 +1,61 @@
+{
+  "note": "Better in current, and the later window is twice the baseline: watch, not a clear morning.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40
+    ],
+    "current": [
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20
+    ],
+    "confirm": [
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "watch",
+    "continue": false,
+    "reasons": [
+      "The median of current is 20 ms (12 samples) against 40 ms in baseline (12 samples): -20 ms, -50.0%.",
+      "The median of confirm, the later window, is 80 ms (12 samples) against 40 ms in baseline (12 samples): +40 ms, +100.0%.",
+      "Only the later window is worse, so this is watch. Pass it as current next time, with a newer window as confirm."
+    ]
+  }
+}

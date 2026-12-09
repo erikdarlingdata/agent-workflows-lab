@@ -1,0 +1,77 @@
+{
+ "description": "The history step answers unavailable with stored false, as it does for a young claim: it read and stored nothing. The section says it could not compare and that the history was not stored, keeps the reason, and the JSON says stored false. It never says the new history was stored or that it was not updated (#494, #523).",
+ "plants": [
+  "a_history_that_could_not_compare_always_says_stored",
+  "a_history_that_could_not_compare_says_not_updated"
+ ],
+ "input": {
+  "run_key": "history",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "history": {
+   "status": "unavailable",
+   "continue": true,
+   "complete": false,
+   "stored": false,
+   "reasons": [
+    "the history of this night is held by another call, so it was not read"
+   ],
+   "report": []
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Since the last run",
+  "lines": [
+   "",
+   "Could not compare with the history: `unavailable`. The history was not stored.",
+   "",
+   "- `the history of this night is held by another call, so it was not read`",
+   ""
+  ]
+ },
+ "json_history": {
+  "ran": true,
+  "status": "unavailable",
+  "complete": false,
+  "stored": false,
+  "report": [],
+  "reasons": [
+   "the history of this night is held by another call, so it was not read"
+  ]
+ }
+}

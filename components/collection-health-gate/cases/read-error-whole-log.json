@@ -1,0 +1,27 @@
+{
+  "description": "The reader could not read the run log at all, so it sent no runs and one error with no source. Every source is unavailable, which is not the same as a collector that did not run.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {"source": "blocking", "max_gap_seconds": 1200},
+      {"source": "deadlocks", "max_gap_seconds": 1200}
+    ],
+    "runs": [],
+    "read_errors": [
+      {"message": "the run log query timed out"}
+    ]
+  },
+  "expect": {
+    "status": "unavailable",
+    "continue": false,
+    "sources": {"blocking": "unavailable", "deadlocks": "unavailable"},
+    "messages": [
+      "blocking: the run log could not be read: the run log query timed out",
+      "blocking: no successful run was read for the window (7200 s), because the run log could not be read",
+      "deadlocks: the run log could not be read: the run log query timed out",
+      "deadlocks: no successful run was read for the window (7200 s), because the run log could not be read"
+    ]
+  }
+}

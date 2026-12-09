@@ -1,0 +1,49 @@
+{
+  "description": "run-15 is scheduled for 12:30Z, which is not a scheduled time, and first started at 12:30:02Z, after judge_until (12:30:00Z) and before as_of (12:30:03Z). This check leaves it for the next one, whose period starts at 12:30:00Z, so it is raised once.",
+  "input": {
+    "check_from": "2026-01-14T12:00:00Z",
+    "as_of": "2026-01-14T12:30:03Z",
+    "judge_until": "2026-01-14T12:30:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "Z",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-15",
+        "scheduled_for": "2026-01-14T12:30:00.000+00:00",
+        "started_at": "2026-01-14T12:30:02.000+00:00",
+        "finished_at": null,
+        "status": "running",
+        "attempts": 1,
+        "open_step": "send-report"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "alarm": false,
+    "alarms": [],
+    "states": [],
+    "unmatched_runs": [
+      [
+        "morning-check",
+        "run-15"
+      ]
+    ],
+    "message_count": 2,
+    "message_contains": [
+      "Its first start 2026-01-14T12:30:02Z is after 2026-01-14T12:30:00Z, the end of the times this check judges, so a later check raises unmatched_run"
+    ]
+  }
+}

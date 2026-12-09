@@ -1,0 +1,17 @@
+{
+  "description": "The data holds the four-part version 15.0.4153.1. The report version 15.0.4 is one part short, and is the start of it, so it is not found.",
+  "input": {
+    "data": {
+      "build": "15.0.4153.1"
+    },
+    "report": "Build 15.0.4."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "15.0.4"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "description": "The data holds a timestamp. The date and the time match as text inside it. 7:00 and 2026-01-16 are not in it.",
+  "input": {
+    "data": {
+      "first": "2026-01-15T03:12:44Z"
+    },
+    "report": "At 03:12 on 2026-01-15, and again at 7:00 on 2026-01-16."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 4,
+    "unsupported": [
+      "7:00",
+      "2026-01-16"
+    ]
+  }
+}

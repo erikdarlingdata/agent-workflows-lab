@@ -1,0 +1,143 @@
+{
+ "description": "A claim that is 700 s old is a write that did not finish. The step takes it over, runs, and names the take-over and the age first in `reasons`. The new claim holds the pid and the UTC time of this call while the history is worked on, and no claim is left afterwards.",
+ "plants": [
+  "an_old_claim_is_never_taken_over",
+  "the_claim_says_nothing"
+ ],
+ "initial": {
+  "morning-check.claim": "pid 1 at 2027-01-15T07:00:00Z\n"
+ },
+ "ages": {
+  "morning-check.claim": 700
+ },
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-15T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-14T18:00:00Z",
+      "end": "2026-01-15T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": true,
+    "stored": true,
+    "run_key": "morning-check:2026-01-15T06Z",
+    "reasons": [
+     "took over morning-check.claim, a claim 700 s old: a write did not finish, and it no longer blocks the history"
+    ],
+    "report": [
+     "New: blocking on test-server-1 (test-server-1/blocking)."
+    ],
+    "messages": [
+     "took over morning-check.claim, a claim 700 s old: a write did not finish, and it no longer blocks the history"
+    ]
+   },
+   "listing": [
+    "morning-check.json"
+   ],
+   "disk": "changed",
+   "claim_text": "pid <pid> at 2027-01-15T08:00:00Z\n",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15T06Z",
+    "checked_at": "2026-01-15T06:00:00Z",
+    "sources": {
+     "test-server-1/deadlock": {
+      "status": "empty"
+     },
+     "test-server-1/blocking": {
+      "status": "ok"
+     },
+     "test-server-1/cpu_regression": {
+      "status": "empty"
+     }
+    },
+    "findings": [
+     {
+      "fingerprint": "test-server-1/blocking|blocking|test-server-1",
+      "source": "test-server-1/blocking",
+      "title": "blocking on test-server-1",
+      "detail": {
+       "id": "blocking-test-server-1",
+       "count": 3,
+       "slice_truncated": false,
+       "verdict": "numbers supported"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

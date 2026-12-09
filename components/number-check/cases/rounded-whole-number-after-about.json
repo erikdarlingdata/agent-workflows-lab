@@ -1,0 +1,19 @@
+{
+  "description": "After about, around, roughly, nearly or ~, a whole number may be the data rounded to tens, hundreds or thousands. The data holds 1204 and 48210. 50,000 is 48210 rounded to ten thousands and 1,210 is not a rounding of 1204.",
+  "input": {
+    "data": {
+      "wait_ms": 1204,
+      "rows": 48210
+    },
+    "report": "About 1,200 ms, ~1,000, around 48,000 rows, roughly 50,000 and nearly 1,210."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 5,
+    "unsupported": [
+      "50,000",
+      "1,210"
+    ]
+  }
+}

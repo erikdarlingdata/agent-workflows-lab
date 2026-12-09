@@ -1,0 +1,17 @@
+{
+  "description": "A time in the data that is followed by a colon is a time, and the data does not hold the numbers 04, 05 and 00 for it. The report writes 5, so the 5 is not in the data.",
+  "input": {
+    "data": {
+      "note": "Blocked at 04:05:00: no waits"
+    },
+    "report": "There were 5 waits."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "5"
+    ]
+  }
+}

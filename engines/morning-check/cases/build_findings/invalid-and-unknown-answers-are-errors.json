@@ -1,0 +1,65 @@
+{
+ "description": "Lite's invalid and refused words, text that is not JSON, and an answer with no list are all error entries. None is nothing found.",
+ "input": {
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "status": "invalid",
+     "message": "hours_back out of range"
+    },
+    "deadlocks": "not json",
+    "query_store": {
+     "server": "x",
+     "hours_back": 6
+    }
+   }
+  ],
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "nothing_found": [],
+  "could_not_check": [
+   {
+    "category": "deadlock",
+    "status": "error"
+   },
+   {
+    "category": "blocking",
+    "status": "error"
+   },
+   {
+    "category": "cpu_regression",
+    "status": "error"
+   }
+  ]
+ }
+}

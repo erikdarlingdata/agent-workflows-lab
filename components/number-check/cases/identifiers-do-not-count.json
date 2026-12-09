@@ -1,0 +1,15 @@
+{
+  "description": "SQL2019, sp_who2, Lab12_Lock and 2019R2 hold digits, and none is a number. Only the 4 is checked.",
+  "input": {
+    "data": {
+      "count": 4
+    },
+    "report": "SQL2019 ran sp_who2 against Lab12_Lock on build 2019R2 with 4 sessions."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 1,
+    "unsupported": []
+  }
+}

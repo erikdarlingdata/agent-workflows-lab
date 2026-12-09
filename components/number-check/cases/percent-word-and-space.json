@@ -1,0 +1,18 @@
+{
+  "description": "A percent sign after a space and the word percent work like %. The data holds the fraction 0.125 and 41.7.",
+  "input": {
+    "data": {
+      "cpu_share": 0.125,
+      "io": 41.7
+    },
+    "report": "12.5 percent, 12.5 %, 12.5%, 41.7 Percent, 13 percent and 9 percent."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 6,
+    "unsupported": [
+      "9 percent"
+    ]
+  }
+}

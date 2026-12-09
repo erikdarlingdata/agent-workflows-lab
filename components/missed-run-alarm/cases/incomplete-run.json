@@ -1,0 +1,74 @@
+{
+  "description": "Today's run finished on time with its report out, but it ended incomplete. No run succeeded, so the time is incomplete, not failed and not ok.",
+  "input": {
+    "check_from": "2026-01-12T00:00:00Z",
+    "as_of": "2026-01-14T15:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-12",
+        "started_at": "2026-01-12T07:00:05-05:00",
+        "finished_at": "2026-01-12T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-13",
+        "started_at": "2026-01-13T07:00:05-05:00",
+        "finished_at": "2026-01-13T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "started_at": "2026-01-14T07:00:05-05:00",
+        "finished_at": "2026-01-14T07:10:00-05:00",
+        "status": "incomplete"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "incomplete",
+        "morning-check",
+        "2026-01-14T12:00:00Z"
+      ]
+    ],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-12T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-01-13T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-01-14T12:00:00Z",
+        "incomplete"
+      ]
+    ],
+    "messages": [
+      "morning-check: the run for 2026-01-14T12:00:00Z finished at 2026-01-14T12:10:00Z (run-14), but it ended incomplete: its list of findings or its finding history has a gap, and the report says which"
+    ]
+  }
+}

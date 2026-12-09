@@ -1,0 +1,50 @@
+{
+ "lab-a": {
+  "server": "lab-a",
+  "captured_at": "2026-01-15T05:30:00Z",
+  "databases": [
+   {
+    "database_name": "StackOverflow2013",
+    "actual_state": "READ_WRITE",
+    "desired_state": "READ_WRITE",
+    "state_matches_desired": true
+   }
+  ]
+ },
+ "lab-b": {
+  "server": "lab-b",
+  "captured_at": "2026-01-15T05:30:00Z",
+  "databases": [
+   {
+    "database_name": "StackOverflow2013",
+    "actual_state": "READ_WRITE",
+    "desired_state": "READ_WRITE",
+    "state_matches_desired": true
+   }
+  ]
+ },
+ "lab-c": {
+  "server": "lab-c",
+  "captured_at": "2026-01-15T05:30:00Z",
+  "databases": [
+   {
+    "database_name": "StackOverflow2013",
+    "actual_state": "READ_WRITE",
+    "desired_state": "READ_WRITE",
+    "state_matches_desired": true
+   }
+  ]
+ },
+ "lab-e": {
+  "server": "lab-e",
+  "captured_at": "2026-01-15T05:30:00Z",
+  "databases": [
+   {
+    "database_name": "StackOverflow2013",
+    "actual_state": "READ_WRITE",
+    "desired_state": "READ_WRITE",
+    "state_matches_desired": true
+   }
+  ]
+ }
+}

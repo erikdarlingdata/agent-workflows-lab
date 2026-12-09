@@ -1,0 +1,217 @@
+{
+ "description": "Night 1 reads two servers and finds blocking on both. Night 2 reads one, and config.json lists the other as retired. Its open item is listed once as retired and not as not checked, the history is complete, and the component gets one retired name for each kind of category_sources.",
+ "plants": [
+  "a_retired_server_is_not_sent_to_the_component"
+ ],
+ "initial": {},
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-15T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     },
+     {
+      "server": "test-server-2"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-14T18:00:00Z",
+      "end": "2026-01-15T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      },
+      {
+       "id": "blocking-test-server-2",
+       "kind": "blocking",
+       "server": "test-server-2",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      },
+      {
+       "server": "test-server-2",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-2",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     },
+     {
+      "finding_id": "blocking-test-server-2",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 1,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "ok",
+    "complete": true,
+    "stored": true,
+    "reasons": [],
+    "report": [
+     "New: blocking on test-server-1 (test-server-1/blocking).",
+     "New: blocking on test-server-2 (test-server-2/blocking)."
+    ]
+   },
+   "listing": [
+    "morning-check.json"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15T06Z"
+   }
+  },
+  {
+   "input": {
+    "window_end": "2026-01-16T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-15T18:00:00Z",
+      "end": "2026-01-16T06:00:00Z"
+     },
+     "findings": [],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "blocking"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": []
+   },
+   "expect": {
+    "status": "ok",
+    "complete": true,
+    "stored": true,
+    "reasons": [],
+    "report": [
+     "Resolved: blocking on test-server-1 (test-server-1/blocking).",
+     "Retired: blocking on test-server-2 (test-server-2/blocking). The workflow no longer reads test-server-2/blocking, so the item leaves the history without a check."
+    ]
+   },
+   "listing": [
+    "morning-check.json",
+    "morning-check.json.bak"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "retired": [
+     "test-server-2/deadlock",
+     "test-server-2/blocking",
+     "test-server-2/cpu_regression"
+    ]
+   },
+   "config": {
+    "retired_servers": [
+     "test-server-2"
+    ]
+   }
+  }
+ ]
+}

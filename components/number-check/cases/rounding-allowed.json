@@ -1,0 +1,15 @@
+{
+  "description": "The data holds 1234.567. The report rounds it to one decimal, to a whole number and to two decimals. Each is what the data number rounds to at that precision.",
+  "input": {
+    "data": {
+      "avg_ms": 1234.567
+    },
+    "report": "The average was 1,234.6 ms, about 1,235 ms, or 1,234.57 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 3,
+    "unsupported": []
+  }
+}

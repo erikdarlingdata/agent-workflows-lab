@@ -1,0 +1,87 @@
+{
+  "description": "new-export was added today, with active_from at the start of the day. The check expects no run for it before then, so the two earlier mornings raise nothing.",
+  "input": {
+    "check_from": "2026-01-12T00:00:00Z",
+    "as_of": "2026-01-14T15:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      },
+      {
+        "workflow": "new-export",
+        "daily_at": [
+          "06:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true,
+        "active_from": "2026-01-14T00:00:00-05:00"
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-12",
+        "started_at": "2026-01-12T07:00:05-05:00",
+        "finished_at": "2026-01-12T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-13",
+        "started_at": "2026-01-13T07:00:05-05:00",
+        "finished_at": "2026-01-13T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "started_at": "2026-01-14T07:00:05-05:00",
+        "finished_at": "2026-01-14T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "new-export",
+        "run_key": "new-14",
+        "started_at": "2026-01-14T06:00:05-05:00",
+        "finished_at": "2026-01-14T06:10:00-05:00",
+        "status": "succeeded"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "alarm": false,
+    "alarms": [],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-12T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-01-13T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-01-14T12:00:00Z",
+        "ok"
+      ],
+      [
+        "new-export",
+        "2026-01-14T11:00:00Z",
+        "ok"
+      ]
+    ]
+  }
+}

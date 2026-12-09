@@ -1,0 +1,44 @@
+{
+  "description": "The run for midnight starts one second early by the store's clock. Its scheduled_for is midnight, so it counts for midnight, not for the day before.",
+  "input": {
+    "check_from": "2026-01-14T00:00:00Z",
+    "as_of": "2026-01-14T01:00:00Z",
+    "schedules": [
+      {
+        "workflow": "midnight",
+        "daily_at": [
+          "00:00"
+        ],
+        "utc_offset": "Z",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "midnight",
+        "run_key": "mid-14",
+        "scheduled_for": "2026-01-14T00:00:00.000+00:00",
+        "started_at": "2026-01-13T23:59:59.000+00:00",
+        "finished_at": "2026-01-14T00:05:00.000+00:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "alarm": false,
+    "alarms": [],
+    "states": [
+      [
+        "midnight",
+        "2026-01-14T00:00:00Z",
+        "ok"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,1747 @@
+{
+  "summary": "lab: morning check",
+  "description": "The morning check of engines/morning-check as one Windmill flow. It holds no logic of the check: each step calls the step runner or Lite, and the flow branches only on continue and on whether Lite listed servers that each have a name.",
+  "value": {
+    "modules": [
+      {
+        "id": "engine_run",
+        "summary": "Run ids",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline engine_run.py",
+          "input_transforms": {}
+        }
+      },
+      {
+        "id": "run_window",
+        "summary": "Run window",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline runner_step.py",
+          "input_transforms": {
+            "step": {
+              "type": "static",
+              "value": "morning-check-run-window"
+            },
+            "body": {
+              "type": "javascript",
+              "expr": "({ window_hours: flow_input.window_hours, window_end: flow_input.window_end, trigger: flow_input.trigger, execution_id: results.engine_run.execution_id, rerun: flow_input.rerun ?? null, engine: 'windmill' })"
+            },
+            "timeout_seconds": {
+              "type": "static",
+              "value": 60
+            },
+            "runner_url": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_url"
+            },
+            "runner_key": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_key"
+            }
+          }
+        }
+      },
+      {
+        "id": "window_set",
+        "summary": "Window set?",
+        "value": {
+          "type": "branchone",
+          "branches": [
+            {
+              "summary": "true",
+              "expr": "results.run_window.output?.continue === true",
+              "modules": []
+            }
+          ],
+          "default": [
+            {
+              "id": "run_window_failed",
+              "summary": "Run window failed",
+              "value": {
+                "type": "rawscript",
+                "language": "python3",
+                "content": "!inline stop_run.py",
+                "input_transforms": {
+                  "message": {
+                    "type": "javascript",
+                    "expr": "'The run window was not set: ' + (results.run_window?.output?.messages?.join('; ') ?? results.run_window?.error?.message ?? results.run_window?.error ?? JSON.stringify(results.run_window).slice(0, 300))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "settings",
+        "summary": "Settings",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline set_fields.py",
+          "input_transforms": {
+            "value": {
+              "type": "javascript",
+              "expr": "({ window_hours: results.run_window.output.window_hours, window_end: results.run_window.output.window_end, run_key: results.run_window.output.run_key, run_at: new Date().toISOString().replace(/\\.\\d+Z$/, 'Z'), collectors: results.run_window.output.expected_collectors, ledger_run_key: results.run_window.output.ledger_run_key })"
+            }
+          }
+        }
+      },
+      {
+        "id": "start_run",
+        "summary": "Start run",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline runner_step.py",
+          "input_transforms": {
+            "step": {
+              "type": "static",
+              "value": "morning-check-run-ledger"
+            },
+            "body": {
+              "type": "javascript",
+              "expr": "({ call: 'start_run', run_key: results.settings.ledger_run_key, scheduled_for: results.run_window.output.scheduled_for, started_by: results.run_window.output.started_by })"
+            },
+            "timeout_seconds": {
+              "type": "static",
+              "value": 100
+            },
+            "runner_url": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_url"
+            },
+            "runner_key": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_key"
+            }
+          }
+        }
+      },
+      {
+        "id": "run_started",
+        "summary": "Run started?",
+        "value": {
+          "type": "branchone",
+          "branches": [
+            {
+              "summary": "true",
+              "expr": "results.start_run.output?.continue === true",
+              "modules": []
+            }
+          ],
+          "default": [
+            {
+              "id": "ledger_start_failed",
+              "summary": "Ledger start failed",
+              "value": {
+                "type": "rawscript",
+                "language": "python3",
+                "content": "!inline stop_run.py",
+                "input_transforms": {
+                  "message": {
+                    "type": "javascript",
+                    "expr": "'The ledger did not start the run: ' + (results.start_run?.output?.messages?.join('; ') ?? results.start_run?.error?.message ?? results.start_run?.error ?? JSON.stringify(results.start_run).slice(0, 300))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "list_servers",
+        "summary": "List servers",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline lite_call.py",
+          "input_transforms": {
+            "tool": {
+              "type": "static",
+              "value": "list_servers"
+            },
+            "arguments": {
+              "type": "javascript",
+              "expr": "({})"
+            },
+            "timeout_seconds": {
+              "type": "static",
+              "value": 60
+            },
+            "is_error_fails": {
+              "type": "static",
+              "value": true
+            },
+            "lite_url": {
+              "type": "static",
+              "value": "$var:f/lab/lite_mcp_url"
+            },
+            "lite_token": {
+              "type": "static",
+              "value": "$var:f/lab/lite_mcp_token"
+            }
+          }
+        }
+      },
+      {
+        "id": "servers_listed",
+        "summary": "Servers listed?",
+        "value": {
+          "type": "branchone",
+          "branches": [
+            {
+              "summary": "true",
+              "expr": "Array.isArray(results.list_servers.content?.[0]?.text?.servers) && results.list_servers.content[0].text.servers.length > 0 && results.list_servers.content[0].text.servers.every((s) => typeof s?.server_name === 'string' && /[^\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]/.test(s.server_name))",
+              "modules": [
+                {
+                  "id": "server_rows",
+                  "summary": "Server rows",
+                  "value": {
+                    "type": "rawscript",
+                    "language": "python3",
+                    "content": "!inline set_fields.py",
+                    "input_transforms": {
+                      "value": {
+                        "type": "javascript",
+                        "expr": "results.list_servers.content[0].text.servers.map((s) => ({ server: s.server_name, display_name: s.display_name, collectors: results.settings.collectors }))"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "collector_rows",
+                  "summary": "One row per collector",
+                  "value": {
+                    "type": "rawscript",
+                    "language": "python3",
+                    "content": "!inline set_fields.py",
+                    "input_transforms": {
+                      "value": {
+                        "type": "javascript",
+                        "expr": "results.server_rows.flatMap((r) => r.collectors.map((c) => ({ server: r.server, display_name: r.display_name, collector: c })))"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "loop_collectors",
+                  "summary": "Loop over collectors",
+                  "value": {
+                    "type": "forloopflow",
+                    "iterator": {
+                      "type": "javascript",
+                      "expr": "results.collector_rows"
+                    },
+                    "skip_failures": false,
+                    "parallel": false,
+                    "modules": [
+                      {
+                        "id": "read_schedules",
+                        "summary": "Read schedules",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline lite_call.py",
+                          "input_transforms": {
+                            "tool": {
+                              "type": "static",
+                              "value": "get_collector_schedules"
+                            },
+                            "arguments": {
+                              "type": "javascript",
+                              "expr": "({ server_name: flow_input.iter.value.server, collector_name: flow_input.iter.value.collector })"
+                            },
+                            "timeout_seconds": {
+                              "type": "static",
+                              "value": 60
+                            },
+                            "lite_url": {
+                              "type": "static",
+                              "value": "$var:f/lab/lite_mcp_url"
+                            },
+                            "lite_token": {
+                              "type": "static",
+                              "value": "$var:f/lab/lite_mcp_token"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "read_collection_log",
+                        "summary": "Read collection log",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline runner_step.py",
+                          "input_transforms": {
+                            "step": {
+                              "type": "static",
+                              "value": "morning-check-read-collection-log"
+                            },
+                            "body": {
+                              "type": "javascript",
+                              "expr": "({ server: flow_input.iter.value.server, collector: flow_input.iter.value.collector, window_end: results.settings.window_end, window_hours: results.settings.window_hours })"
+                            },
+                            "timeout_seconds": {
+                              "type": "static",
+                              "value": 330
+                            },
+                            "runner_url": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_url"
+                            },
+                            "runner_key": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_key"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "log_record",
+                        "summary": "Log record",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline set_fields.py",
+                          "input_transforms": {
+                            "value": {
+                              "type": "javascript",
+                              "expr": "({ server: flow_input.iter.value.server, display_name: flow_input.iter.value.display_name, collector: flow_input.iter.value.collector, schedule: results.read_schedules, log: results.read_collection_log.output?.collection_log ?? { status: 'error', message: 'the log read gave no answer: ' + ((text, size = 0) => Array.from(text).slice(0, 200).map((c) => /[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Cn}\\p{Zl}\\p{Zp}]/u.test(c) ? (c.codePointAt(0) > 0xffff ? '\\\\U' + c.codePointAt(0).toString(16).padStart(8, '0') : '\\\\u' + c.codePointAt(0).toString(16).padStart(4, '0')) : c).filter((piece) => (size += Array.from(piece).length) <= 200).join(''))(String(results.read_collection_log.error?.message ?? results.read_collection_log.error ?? JSON.stringify(results.read_collection_log))) } })"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "group_reads",
+                  "summary": "Group reads by server",
+                  "value": {
+                    "type": "rawscript",
+                    "language": "python3",
+                    "content": "!inline set_fields.py",
+                    "input_transforms": {
+                      "value": {
+                        "type": "javascript",
+                        "expr": "((asOf) => [...results.loop_collectors.reduce((byServer, r) => (byServer.has(r.server) || byServer.set(r.server, { server: r.server, display_name: r.display_name, window_end: results.settings.window_end, window_hours: results.settings.window_hours, as_of: asOf, collectors: [], collection_logs: {}, schedules: {} }), byServer.get(r.server).collectors.push(r.collector), byServer.get(r.server).collection_logs[r.collector] = r.log, byServer.get(r.server).schedules[r.collector] = r.schedule, byServer), new Map()).values()])(new Date().toISOString().replace(/\\.\\d+Z$/, 'Z'))"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "loop_servers",
+                  "summary": "Loop over servers",
+                  "value": {
+                    "type": "forloopflow",
+                    "iterator": {
+                      "type": "javascript",
+                      "expr": "results.group_reads"
+                    },
+                    "skip_failures": false,
+                    "parallel": false,
+                    "modules": [
+                      {
+                        "id": "map_to_gate_input",
+                        "summary": "Map to gate input",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline runner_step.py",
+                          "input_transforms": {
+                            "step": {
+                              "type": "static",
+                              "value": "morning-check-lite-to-gate"
+                            },
+                            "body": {
+                              "type": "javascript",
+                              "expr": "flow_input.iter.value"
+                            },
+                            "timeout_seconds": {
+                              "type": "static",
+                              "value": 60
+                            },
+                            "runner_url": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_url"
+                            },
+                            "runner_key": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_key"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "gate",
+                        "summary": "Gate",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline runner_step.py",
+                          "input_transforms": {
+                            "step": {
+                              "type": "static",
+                              "value": "collection-health-gate"
+                            },
+                            "body": {
+                              "type": "javascript",
+                              "expr": "results.map_to_gate_input.output?.gate_input ?? {}"
+                            },
+                            "timeout_seconds": {
+                              "type": "static",
+                              "value": 60
+                            },
+                            "runner_url": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_url"
+                            },
+                            "runner_key": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_key"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "gate_result",
+                        "summary": "Gate result",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline set_fields.py",
+                          "input_transforms": {
+                            "value": {
+                              "type": "javascript",
+                              "expr": "({ server: flow_input.iter.value.server, gate: results.gate.output ?? results.gate })"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "gate_passed",
+                        "summary": "Gate passed?",
+                        "value": {
+                          "type": "branchone",
+                          "branches": [
+                            {
+                              "summary": "true",
+                              "expr": "results.gate_result.gate.continue === true",
+                              "modules": [
+                                {
+                                  "id": "read_blocking",
+                                  "summary": "Read blocking",
+                                  "value": {
+                                    "type": "rawscript",
+                                    "language": "python3",
+                                    "content": "!inline lite_call.py",
+                                    "input_transforms": {
+                                      "tool": {
+                                        "type": "static",
+                                        "value": "get_blocked_process_reports"
+                                      },
+                                      "arguments": {
+                                        "type": "javascript",
+                                        "expr": "({ server_name: flow_input.iter.value.server, hours_back: results.settings.window_hours, as_of: results.settings.window_end })"
+                                      },
+                                      "timeout_seconds": {
+                                        "type": "static",
+                                        "value": 60
+                                      },
+                                      "lite_url": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/lite_mcp_url"
+                                      },
+                                      "lite_token": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/lite_mcp_token"
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "id": "read_deadlocks",
+                                  "summary": "Read deadlocks",
+                                  "value": {
+                                    "type": "rawscript",
+                                    "language": "python3",
+                                    "content": "!inline lite_call.py",
+                                    "input_transforms": {
+                                      "tool": {
+                                        "type": "static",
+                                        "value": "get_deadlocks"
+                                      },
+                                      "arguments": {
+                                        "type": "javascript",
+                                        "expr": "({ server_name: flow_input.iter.value.server, hours_back: results.settings.window_hours, as_of: results.settings.window_end })"
+                                      },
+                                      "timeout_seconds": {
+                                        "type": "static",
+                                        "value": 60
+                                      },
+                                      "lite_url": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/lite_mcp_url"
+                                      },
+                                      "lite_token": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/lite_mcp_token"
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "id": "read_query_store",
+                                  "summary": "Read Query Store",
+                                  "value": {
+                                    "type": "rawscript",
+                                    "language": "python3",
+                                    "content": "!inline lite_call.py",
+                                    "input_transforms": {
+                                      "tool": {
+                                        "type": "static",
+                                        "value": "get_query_store_regressions"
+                                      },
+                                      "arguments": {
+                                        "type": "javascript",
+                                        "expr": "({ server_name: flow_input.iter.value.server, hours_back: results.settings.window_hours, as_of: results.settings.window_end, full_text: true })"
+                                      },
+                                      "timeout_seconds": {
+                                        "type": "static",
+                                        "value": 60
+                                      },
+                                      "lite_url": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/lite_mcp_url"
+                                      },
+                                      "lite_token": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/lite_mcp_token"
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "id": "read_server_config",
+                                  "summary": "Read server config",
+                                  "value": {
+                                    "type": "rawscript",
+                                    "language": "python3",
+                                    "content": "!inline lite_call.py",
+                                    "input_transforms": {
+                                      "tool": {
+                                        "type": "static",
+                                        "value": "get_server_config"
+                                      },
+                                      "arguments": {
+                                        "type": "javascript",
+                                        "expr": "({ server_name: flow_input.iter.value.server })"
+                                      },
+                                      "timeout_seconds": {
+                                        "type": "static",
+                                        "value": 60
+                                      },
+                                      "lite_url": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/lite_mcp_url"
+                                      },
+                                      "lite_token": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/lite_mcp_token"
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "id": "read_query_store_health",
+                                  "summary": "Read Query Store health",
+                                  "value": {
+                                    "type": "rawscript",
+                                    "language": "python3",
+                                    "content": "!inline lite_call.py",
+                                    "input_transforms": {
+                                      "tool": {
+                                        "type": "static",
+                                        "value": "get_query_store_health"
+                                      },
+                                      "arguments": {
+                                        "type": "javascript",
+                                        "expr": "({ server_name: flow_input.iter.value.server })"
+                                      },
+                                      "timeout_seconds": {
+                                        "type": "static",
+                                        "value": 60
+                                      },
+                                      "lite_url": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/lite_mcp_url"
+                                      },
+                                      "lite_token": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/lite_mcp_token"
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "id": "server_record",
+                                  "summary": "Server record",
+                                  "value": {
+                                    "type": "rawscript",
+                                    "language": "python3",
+                                    "content": "!inline set_fields.py",
+                                    "input_transforms": {
+                                      "value": {
+                                        "type": "javascript",
+                                        "expr": "({ server: flow_input.iter.value.server, display_name: flow_input.iter.value.display_name, gate: results.gate_result.gate, blocking: results.read_blocking, deadlocks: results.read_deadlocks, query_store: results.read_query_store, collection_logs: flow_input.iter.value.collection_logs, server_config: results.read_server_config, query_store_health: results.read_query_store_health })"
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "default": [
+                            {
+                              "id": "server_record_gate_stopped",
+                              "summary": "Server record, gate stopped",
+                              "value": {
+                                "type": "rawscript",
+                                "language": "python3",
+                                "content": "!inline set_fields.py",
+                                "input_transforms": {
+                                  "value": {
+                                    "type": "javascript",
+                                    "expr": "({ server: flow_input.iter.value.server, display_name: flow_input.iter.value.display_name, gate: results.gate_result.gate })"
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "default": [
+            {
+              "id": "list_servers_failed",
+              "summary": "List servers failed",
+              "value": {
+                "type": "rawscript",
+                "language": "python3",
+                "content": "!inline set_fields.py",
+                "input_transforms": {
+                  "value": {
+                    "type": "javascript",
+                    "expr": "Array.isArray(results.list_servers.content?.[0]?.text?.servers) && results.list_servers.content[0].text.servers.length > 0 ? results.list_servers.content[0].text.servers.map((s) => ({ server: s?.server_name ?? null, gate: { status: 'error', continue: false, messages: ['list_servers gave a row that names no server, so no server was read'] } })) : [{ server: '(server list)', gate: { status: 'error', continue: false, messages: [((listed, text) => listed?.status == null || listed.status === '' ? (results.list_servers.content ? 'Lite listed no servers' : (results.list_servers.result_failed === true ? 'list_servers answered error: ' : 'list_servers failed: ') + (results.list_servers.error?.message ?? 'no answer')) : typeof listed.status !== 'string' ? 'list_servers has a status that is not text' : 'list_servers answered ' + text(listed.status, 40) + ': ' + text(typeof listed.message === 'string' ? listed.message : listed.message == null ? '' : 'the message is not text', 200))(results.list_servers.content?.[0]?.text, (t, limit) => ((a) => a.slice(0, a.length > limit && /[!-~]/.test(a[limit - 1]) && /[!-~]/.test(a[limit]) ? limit - a.slice(0, limit).join('').match(/[!-~]*$/)[0].length : limit).join(''))(Array.from(Array.from(t).slice(0, limit + 1).map((c) => /[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Cn}\\p{Zl}\\p{Zp}]/u.test(c) ? (c.codePointAt(0) > 0xffff ? '\\\\U' + c.codePointAt(0).toString(16).padStart(8, '0') : '\\\\u' + c.codePointAt(0).toString(16).padStart(4, '0')) : c).join(''))))] } }]"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "build_findings",
+        "summary": "Build findings",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline runner_step.py",
+          "input_transforms": {
+            "step": {
+              "type": "static",
+              "value": "morning-check-build-findings"
+            },
+            "body": {
+              "type": "javascript",
+              "expr": "({ servers: results.servers_listed, window_end: results.settings.window_end, window_hours: results.settings.window_hours })"
+            },
+            "timeout_seconds": {
+              "type": "static",
+              "value": 60
+            },
+            "runner_url": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_url"
+            },
+            "runner_key": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_key"
+            }
+          }
+        }
+      },
+      {
+        "id": "any_finding",
+        "summary": "Any finding?",
+        "value": {
+          "type": "branchone",
+          "branches": [
+            {
+              "summary": "true",
+              "expr": "results.build_findings.output?.continue === true",
+              "modules": [
+                {
+                  "id": "loop_findings",
+                  "summary": "Loop over findings",
+                  "value": {
+                    "type": "forloopflow",
+                    "iterator": {
+                      "type": "javascript",
+                      "expr": "results.build_findings.output.findings"
+                    },
+                    "skip_failures": false,
+                    "parallel": false,
+                    "modules": [
+                      {
+                        "id": "investigate",
+                        "summary": "Investigate",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline runner_step.py",
+                          "input_transforms": {
+                            "step": {
+                              "type": "static",
+                              "value": "investigation-step"
+                            },
+                            "body": {
+                              "type": "javascript",
+                              "expr": "flow_input.iter.value.investigate"
+                            },
+                            "timeout_seconds": {
+                              "type": "static",
+                              "value": 420
+                            },
+                            "runner_url": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_url"
+                            },
+                            "runner_key": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_key"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "check_input",
+                        "summary": "Check input",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline runner_step.py",
+                          "input_transforms": {
+                            "step": {
+                              "type": "static",
+                              "value": "morning-check-check-input"
+                            },
+                            "body": {
+                              "type": "javascript",
+                              "expr": "({ finding: flow_input.iter.value, investigation: results.investigate })"
+                            },
+                            "timeout_seconds": {
+                              "type": "static",
+                              "value": 60
+                            },
+                            "runner_url": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_url"
+                            },
+                            "runner_key": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_key"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "number_check_possible",
+                        "summary": "Number check possible?",
+                        "value": {
+                          "type": "branchone",
+                          "branches": [
+                            {
+                              "summary": "true",
+                              "expr": "results.check_input.output?.continue === true",
+                              "modules": [
+                                {
+                                  "id": "number_check",
+                                  "summary": "Number check",
+                                  "value": {
+                                    "type": "rawscript",
+                                    "language": "python3",
+                                    "content": "!inline runner_step.py",
+                                    "input_transforms": {
+                                      "step": {
+                                        "type": "static",
+                                        "value": "number-check"
+                                      },
+                                      "body": {
+                                        "type": "javascript",
+                                        "expr": "results.check_input.output.number_check_input"
+                                      },
+                                      "timeout_seconds": {
+                                        "type": "static",
+                                        "value": 60
+                                      },
+                                      "runner_url": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/step_runner_url"
+                                      },
+                                      "runner_key": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/step_runner_key"
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "id": "record_checked",
+                                  "summary": "Record, checked",
+                                  "value": {
+                                    "type": "rawscript",
+                                    "language": "python3",
+                                    "content": "!inline set_fields.py",
+                                    "input_transforms": {
+                                      "value": {
+                                        "type": "javascript",
+                                        "expr": "({ finding_id: flow_input.iter.value.id, investigation: ((r) => r && r.output ? { ...r, output: Object.fromEntries(Object.entries(r.output).filter(([k]) => k !== 'tool_data')) } : r)(results.investigate), check_input: ((r) => r && r.output ? { ...r, output: Object.fromEntries(Object.entries(r.output).filter(([k]) => k !== 'number_check_input')) } : r)(results.check_input), number_check: results.number_check })"
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ],
+                          "default": [
+                            {
+                              "id": "record_not_checked",
+                              "summary": "Record, not checked",
+                              "value": {
+                                "type": "rawscript",
+                                "language": "python3",
+                                "content": "!inline set_fields.py",
+                                "input_transforms": {
+                                  "value": {
+                                    "type": "javascript",
+                                    "expr": "({ finding_id: flow_input.iter.value.id, investigation: ((r) => r && r.output ? { ...r, output: Object.fromEntries(Object.entries(r.output).filter(([k]) => k !== 'tool_data')) } : r)(results.investigate), check_input: ((r) => r && r.output ? { ...r, output: Object.fromEntries(Object.entries(r.output).filter(([k]) => k !== 'number_check_input')) } : r)(results.check_input), number_check: null })"
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "default": [
+            {
+              "id": "no_investigations",
+              "summary": "No investigations",
+              "value": {
+                "type": "rawscript",
+                "language": "python3",
+                "content": "!inline set_fields.py",
+                "input_transforms": {
+                  "value": {
+                    "type": "javascript",
+                    "expr": "[]"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "investigations_list",
+        "summary": "Investigations list",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline set_fields.py",
+          "input_transforms": {
+            "value": {
+              "type": "javascript",
+              "expr": "({ investigations: results.any_finding })"
+            }
+          }
+        }
+      },
+      {
+        "id": "variants_input",
+        "summary": "Variants input",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline runner_step.py",
+          "input_transforms": {
+            "step": {
+              "type": "static",
+              "value": "morning-check-variants-input"
+            },
+            "body": {
+              "type": "javascript",
+              "expr": "({ build: results.build_findings, investigations: results.investigations_list.investigations, run_key: results.settings.run_key })"
+            },
+            "timeout_seconds": {
+              "type": "static",
+              "value": 60
+            },
+            "runner_url": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_url"
+            },
+            "runner_key": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_key"
+            }
+          }
+        }
+      },
+      {
+        "id": "any_variants_input",
+        "summary": "Any variants input?",
+        "value": {
+          "type": "branchone",
+          "branches": [
+            {
+              "summary": "true",
+              "expr": "results.variants_input.output?.continue === true",
+              "modules": [
+                {
+                  "id": "loop_variants",
+                  "summary": "Loop over variants inputs",
+                  "value": {
+                    "type": "forloopflow",
+                    "iterator": {
+                      "type": "javascript",
+                      "expr": "results.variants_input.output.variants_inputs"
+                    },
+                    "skip_failures": false,
+                    "parallel": false,
+                    "modules": [
+                      {
+                        "id": "query_variants",
+                        "summary": "Query variants",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline runner_step.py",
+                          "input_transforms": {
+                            "step": {
+                              "type": "static",
+                              "value": "query-variants"
+                            },
+                            "body": {
+                              "type": "javascript",
+                              "expr": "flow_input.iter.value"
+                            },
+                            "timeout_seconds": {
+                              "type": "static",
+                              "value": 270
+                            },
+                            "runner_url": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_url"
+                            },
+                            "runner_key": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_key"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "query_variants_check",
+                        "summary": "Query variants check",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline runner_step.py",
+                          "input_transforms": {
+                            "step": {
+                              "type": "static",
+                              "value": "query-variants-check"
+                            },
+                            "body": {
+                              "type": "javascript",
+                              "expr": "({ input: flow_input.iter.value, output: results.query_variants.output ?? results.query_variants })"
+                            },
+                            "timeout_seconds": {
+                              "type": "static",
+                              "value": 60
+                            },
+                            "runner_url": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_url"
+                            },
+                            "runner_key": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_key"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "variants_check_record",
+                        "summary": "Variants check record",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline set_fields.py",
+                          "input_transforms": {
+                            "value": {
+                              "type": "javascript",
+                              "expr": "({ finding_id: flow_input.iter.value.finding_id, check: results.query_variants_check.output ?? results.query_variants_check })"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "default": [
+            {
+              "id": "no_variants_records",
+              "summary": "No variants records",
+              "value": {
+                "type": "rawscript",
+                "language": "python3",
+                "content": "!inline set_fields.py",
+                "input_transforms": {
+                  "value": {
+                    "type": "javascript",
+                    "expr": "[]"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "variants_checks",
+        "summary": "Variants checks",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline set_fields.py",
+          "input_transforms": {
+            "value": {
+              "type": "javascript",
+              "expr": "({ variants_checks: Object.fromEntries((results.any_variants_input ?? []).map((r) => [r.finding_id, r.check])) })"
+            }
+          }
+        }
+      },
+      {
+        "id": "build_approvals",
+        "summary": "Build approvals",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline runner_step.py",
+          "input_transforms": {
+            "step": {
+              "type": "static",
+              "value": "morning-check-build-approvals"
+            },
+            "body": {
+              "type": "javascript",
+              "expr": "({ build: results.build_findings, investigations: results.investigations_list.investigations, run_key: results.settings.run_key, variants_checks: results.variants_checks.variants_checks, resume_url: results.engine_run.resume_url, now: new Date().toISOString().replace(/\\.\\d+Z$/, 'Z') })"
+            },
+            "timeout_seconds": {
+              "type": "static",
+              "value": 60
+            },
+            "runner_url": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_url"
+            },
+            "runner_key": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_key"
+            }
+          }
+        }
+      },
+      {
+        "id": "finding_history",
+        "summary": "Finding history",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline runner_step.py",
+          "input_transforms": {
+            "step": {
+              "type": "static",
+              "value": "morning-check-finding-history"
+            },
+            "body": {
+              "type": "javascript",
+              "expr": "({ window_end: results.settings.window_end, servers: results.servers_listed.map((s) => ({ server: s.server, gate: s.gate })), build: results.build_findings, investigations: results.investigations_list.investigations })"
+            },
+            "timeout_seconds": {
+              "type": "static",
+              "value": 60
+            },
+            "runner_url": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_url"
+            },
+            "runner_key": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_key"
+            }
+          }
+        }
+      },
+      {
+        "id": "write_report",
+        "summary": "Write report",
+        "value": {
+          "type": "rawscript",
+          "language": "python3",
+          "content": "!inline runner_step.py",
+          "input_transforms": {
+            "step": {
+              "type": "static",
+              "value": "morning-check-write-report-with-ledger"
+            },
+            "body": {
+              "type": "javascript",
+              "expr": "({ window_end: results.settings.window_end, window_hours: results.settings.window_hours, run_key: results.settings.run_key, run_at: results.settings.run_at, servers: results.servers_listed.map((s) => ({ server: s.server, gate: s.gate })), build: results.build_findings, investigations: results.investigations_list.investigations, history: results.finding_history, approvals: results.build_approvals, ledger_run_key: results.settings.ledger_run_key, rerun: results.run_window.output.rerun ?? null })"
+            },
+            "timeout_seconds": {
+              "type": "static",
+              "value": 190
+            },
+            "runner_url": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_url"
+            },
+            "runner_key": {
+              "type": "static",
+              "value": "$var:f/lab/step_runner_key"
+            },
+            "raise_when_unreachable": {
+              "type": "static",
+              "value": true
+            }
+          }
+        },
+        "retry": {
+          "constant": {
+            "attempts": 2,
+            "seconds": 2
+          }
+        },
+        "continue_on_error": true
+      },
+      {
+        "id": "report_written",
+        "summary": "Report written?",
+        "value": {
+          "type": "branchone",
+          "branches": [
+            {
+              "summary": "true",
+              "expr": "results.write_report.output?.continue === true",
+              "modules": [
+                {
+                  "id": "report_path",
+                  "summary": "Report path",
+                  "value": {
+                    "type": "rawscript",
+                    "language": "python3",
+                    "content": "!inline set_fields.py",
+                    "input_transforms": {
+                      "value": {
+                        "type": "javascript",
+                        "expr": "({ report: results.write_report.output.md_path, run_key: results.write_report.output.run_key })"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "finish_run",
+                  "summary": "Finish run",
+                  "value": {
+                    "type": "rawscript",
+                    "language": "python3",
+                    "content": "!inline runner_step.py",
+                    "input_transforms": {
+                      "step": {
+                        "type": "static",
+                        "value": "morning-check-run-ledger"
+                      },
+                      "body": {
+                        "type": "javascript",
+                        "expr": "({ call: 'finish_run', run_key: results.settings.ledger_run_key, run_status: results.write_report.output?.findings_complete === true ? 'succeeded' : 'incomplete' })"
+                      },
+                      "timeout_seconds": {
+                        "type": "static",
+                        "value": 100
+                      },
+                      "runner_url": {
+                        "type": "static",
+                        "value": "$var:f/lab/step_runner_url"
+                      },
+                      "runner_key": {
+                        "type": "static",
+                        "value": "$var:f/lab/step_runner_key"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "run_finished_check",
+                  "summary": "Run finished?",
+                  "value": {
+                    "type": "branchone",
+                    "branches": [
+                      {
+                        "summary": "true",
+                        "expr": "results.finish_run.output?.continue === true",
+                        "modules": [
+                          {
+                            "id": "run_finished",
+                            "summary": "Run finished",
+                            "value": {
+                              "type": "rawscript",
+                              "language": "python3",
+                              "content": "!inline set_fields.py",
+                              "input_transforms": {
+                                "value": {
+                                  "type": "javascript",
+                                  "expr": "({ report: results.report_path.report, ledger_run_key: results.settings.ledger_run_key })"
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "default": [
+                      {
+                        "id": "run_not_finished",
+                        "summary": "Run not finished",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline stop_run.py",
+                          "input_transforms": {
+                            "message": {
+                              "type": "javascript",
+                              "expr": "'The ledger did not end the run: ' + (results.finish_run?.output?.messages?.join('; ') ?? results.finish_run?.error?.message ?? results.finish_run?.error ?? JSON.stringify(results.finish_run).slice(0, 300))"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "default": [
+            {
+              "id": "finish_run_failed",
+              "summary": "Finish run, failed",
+              "value": {
+                "type": "rawscript",
+                "language": "python3",
+                "content": "!inline runner_step.py",
+                "input_transforms": {
+                  "step": {
+                    "type": "static",
+                    "value": "morning-check-run-ledger"
+                  },
+                  "body": {
+                    "type": "javascript",
+                    "expr": "({ call: 'finish_run', run_key: results.settings.ledger_run_key, run_status: 'failed' })"
+                  },
+                  "timeout_seconds": {
+                    "type": "static",
+                    "value": 100
+                  },
+                  "runner_url": {
+                    "type": "static",
+                    "value": "$var:f/lab/step_runner_url"
+                  },
+                  "runner_key": {
+                    "type": "static",
+                    "value": "$var:f/lab/step_runner_key"
+                  }
+                }
+              }
+            },
+            {
+              "id": "report_not_written",
+              "summary": "Report not written",
+              "value": {
+                "type": "rawscript",
+                "language": "python3",
+                "content": "!inline stop_run.py",
+                "input_transforms": {
+                  "message": {
+                    "type": "javascript",
+                    "expr": "'The report was not written: ' + (results.write_report?.output?.messages?.join('; ') ?? results.write_report?.error?.message ?? results.write_report?.error ?? JSON.stringify(results.write_report).slice(0, 300))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "any_approval",
+        "summary": "Any approval?",
+        "value": {
+          "type": "branchone",
+          "branches": [
+            {
+              "summary": "true",
+              "expr": "results.build_approvals.output?.continue === true",
+              "modules": [
+                {
+                  "id": "wait_loop",
+                  "summary": "Wait until an answer counts or wait_until passes",
+                  "value": {
+                    "type": "whileloopflow",
+                    "skip_failures": false,
+                    "modules": [
+                      {
+                        "id": "wait_for_approval",
+                        "summary": "Wait for approval",
+                        "value": {
+                          "type": "rawscript",
+                          "content": "!inline wait_step.py",
+                          "language": "python3",
+                          "input_transforms": {
+                            "rebuild": {
+                              "type": "javascript",
+                              "expr": "({ build: results.build_findings, investigations: results.investigations_list.investigations, run_key: results.settings.run_key, variants_checks: results.variants_checks.variants_checks, now: results.build_approvals.output.requests[0].request.created_at })"
+                            },
+                            "first": {
+                              "type": "javascript",
+                              "expr": "({ requests: results.build_approvals.output.requests, wait_until: results.build_approvals.output.wait_until })"
+                            },
+                            "timeout_seconds": {
+                              "type": "static",
+                              "value": 60
+                            },
+                            "runner_url": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_url"
+                            },
+                            "runner_key": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_key"
+                            }
+                          }
+                        },
+                        "suspend": {
+                          "required_events": 1,
+                          "timeout": 7260,
+                          "continue_on_disapprove_timeout": true
+                        },
+                        "retry": {
+                          "constant": {
+                            "attempts": 2,
+                            "seconds": 2
+                          },
+                          "retry_if": {
+                            "expr": "error?.name === 'RunnerDidNotAnswer'"
+                          }
+                        }
+                      },
+                      {
+                        "id": "answer",
+                        "summary": "Answer",
+                        "value": {
+                          "type": "rawscript",
+                          "content": "!inline set_fields.py",
+                          "language": "python3",
+                          "input_transforms": {
+                            "value": {
+                              "type": "javascript",
+                              "expr": "({ body: resume ?? null })"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "check_resume",
+                        "summary": "Check resume",
+                        "value": {
+                          "type": "rawscript",
+                          "content": "!inline runner_step.py",
+                          "language": "python3",
+                          "input_transforms": {
+                            "step": {
+                              "type": "static",
+                              "value": "approval-check-resume"
+                            },
+                            "body": {
+                              "type": "javascript",
+                              "expr": "({ authorization: null, body: results.answer.body, requests: results.wait_for_approval.requests })"
+                            },
+                            "timeout_seconds": {
+                              "type": "static",
+                              "value": 60
+                            },
+                            "runner_url": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_url"
+                            },
+                            "runner_key": {
+                              "type": "static",
+                              "value": "$var:f/lab/step_runner_key"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "id": "wait_end",
+                        "summary": "Answer counts or wait_until passed?",
+                        "value": {
+                          "type": "rawscript",
+                          "content": "!inline set_fields.py",
+                          "language": "python3",
+                          "input_transforms": {
+                            "value": {
+                              "type": "javascript",
+                              "expr": "({ resumed: results.check_resume.output?.resume === true, answered: ((b) => typeof b?.token === 'string' && /^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(b.token))(typeof results.answer.body === 'string' ? [...(function* (text) { try { yield JSON.parse(text) } catch (e) { yield null } })(results.answer.body)][0] : results.answer.body), came_in: !(typeof results.answer.body?.error === 'object' && results.answer.body.error !== null), resume_check: results.check_resume.output ?? null, jwt_payload: results.check_resume.output?.resume === true ? results.check_resume.output.jwt_payload : null, authorization: results.check_resume.output?.resume === true ? 'Bearer ' + (typeof results.answer.body === 'string' ? JSON.parse(results.answer.body) : results.answer.body).token : null, requests: results.wait_for_approval.requests, resume_url: results.wait_for_approval.resume_url, status: results.check_resume.output?.status ?? results.check_resume.status ?? 'error', reasons: results.check_resume.output?.reasons ?? [results.check_resume.error ?? 'approval-check-resume gave no answer'], deadline_passed: Date.now() >= Date.parse(results.build_approvals.output.wait_until) })"
+                            }
+                          }
+                        },
+                        "stop_after_if": {
+                          "expr": "result.resumed === true || result.deadline_passed === true",
+                          "skip_if_stopped": false
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "decide_input",
+                  "summary": "Decide input",
+                  "value": {
+                    "type": "rawscript",
+                    "language": "python3",
+                    "content": "!inline set_fields.py",
+                    "input_transforms": {
+                      "value": {
+                        "type": "javascript",
+                        "expr": "({ requests: results.wait_loop.at(-1).requests, jwt_payload: results.wait_loop.at(-1).jwt_payload, authorization: results.wait_loop.at(-1).authorization, resume_check: results.wait_loop.filter((r) => r.came_in === true).at(-1)?.resume_check ?? null, wait_ran_out: results.wait_loop.at(-1).resumed !== true && results.wait_loop.at(-1).deadline_passed === true })"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "decide",
+                  "summary": "Decide",
+                  "value": {
+                    "type": "rawscript",
+                    "language": "python3",
+                    "content": "!inline runner_step.py",
+                    "input_transforms": {
+                      "step": {
+                        "type": "static",
+                        "value": "morning-check-approval-decide"
+                      },
+                      "body": {
+                        "type": "javascript",
+                        "expr": "results.decide_input"
+                      },
+                      "timeout_seconds": {
+                        "type": "static",
+                        "value": 60
+                      },
+                      "runner_url": {
+                        "type": "static",
+                        "value": "$var:f/lab/step_runner_url"
+                      },
+                      "runner_key": {
+                        "type": "static",
+                        "value": "$var:f/lab/step_runner_key"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "any_approved",
+                  "summary": "Any approved?",
+                  "value": {
+                    "type": "branchone",
+                    "branches": [
+                      {
+                        "summary": "true",
+                        "expr": "results.decide.output?.continue === true",
+                        "modules": [
+                          {
+                            "id": "loop_approved",
+                            "summary": "Loop over approved",
+                            "value": {
+                              "type": "forloopflow",
+                              "iterator": {
+                                "type": "javascript",
+                                "expr": "results.decide.output.approved"
+                              },
+                              "skip_failures": false,
+                              "parallel": false,
+                              "modules": [
+                                {
+                                  "id": "fix_test",
+                                  "summary": "Fix test",
+                                  "value": {
+                                    "type": "rawscript",
+                                    "language": "python3",
+                                    "content": "!inline runner_step.py",
+                                    "input_transforms": {
+                                      "step": {
+                                        "type": "static",
+                                        "value": "fix-test"
+                                      },
+                                      "body": {
+                                        "type": "javascript",
+                                        "expr": "flow_input.iter.value"
+                                      },
+                                      "timeout_seconds": {
+                                        "type": "static",
+                                        "value": 375
+                                      },
+                                      "runner_url": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/step_runner_url"
+                                      },
+                                      "runner_key": {
+                                        "type": "static",
+                                        "value": "$var:f/lab/step_runner_key"
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "id": "fix_test_record",
+                                  "summary": "Fix test record",
+                                  "value": {
+                                    "type": "rawscript",
+                                    "language": "python3",
+                                    "content": "!inline set_fields.py",
+                                    "input_transforms": {
+                                      "value": {
+                                        "type": "javascript",
+                                        "expr": "({ request_id: flow_input.iter.value.request_id, fix_test: results.fix_test })"
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "default": [
+                      {
+                        "id": "no_fix_tests",
+                        "summary": "No fix tests",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline set_fields.py",
+                          "input_transforms": {
+                            "value": {
+                              "type": "javascript",
+                              "expr": "[]"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "fix_tests",
+                  "summary": "Fix tests",
+                  "value": {
+                    "type": "rawscript",
+                    "language": "python3",
+                    "content": "!inline set_fields.py",
+                    "input_transforms": {
+                      "value": {
+                        "type": "javascript",
+                        "expr": "({ fix_tests: results.any_approved ?? [] })"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "write_fix_results",
+                  "summary": "Write fix results",
+                  "value": {
+                    "type": "rawscript",
+                    "language": "python3",
+                    "content": "!inline runner_step.py",
+                    "input_transforms": {
+                      "step": {
+                        "type": "static",
+                        "value": "morning-check-write-report"
+                      },
+                      "body": {
+                        "type": "javascript",
+                        "expr": "({ mode: 'fixes', window_end: results.settings.window_end, window_hours: results.settings.window_hours, run_key: results.settings.run_key, run_at: results.settings.run_at, resume_url: results.wait_loop.at(-1).resume_url, decide: results.decide, fix_tests: results.fix_tests.fix_tests })"
+                      },
+                      "timeout_seconds": {
+                        "type": "static",
+                        "value": 60
+                      },
+                      "runner_url": {
+                        "type": "static",
+                        "value": "$var:f/lab/step_runner_url"
+                      },
+                      "runner_key": {
+                        "type": "static",
+                        "value": "$var:f/lab/step_runner_key"
+                      },
+                      "raise_when_unreachable": {
+                        "type": "static",
+                        "value": true
+                      }
+                    }
+                  },
+                  "retry": {
+                    "constant": {
+                      "attempts": 2,
+                      "seconds": 2
+                    }
+                  },
+                  "continue_on_error": true
+                },
+                {
+                  "id": "fixes_written_check",
+                  "summary": "Fixes written?",
+                  "value": {
+                    "type": "branchone",
+                    "branches": [
+                      {
+                        "summary": "true",
+                        "expr": "results.write_fix_results.output?.continue === true",
+                        "modules": [
+                          {
+                            "id": "fixes_written",
+                            "summary": "Fixes written",
+                            "value": {
+                              "type": "rawscript",
+                              "language": "python3",
+                              "content": "!inline set_fields.py",
+                              "input_transforms": {
+                                "value": {
+                                  "type": "javascript",
+                                  "expr": "({ fixes_written: true })"
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "default": [
+                      {
+                        "id": "fixes_not_written",
+                        "summary": "Fixes not written",
+                        "value": {
+                          "type": "rawscript",
+                          "language": "python3",
+                          "content": "!inline stop_run.py",
+                          "input_transforms": {
+                            "message": {
+                              "type": "javascript",
+                              "expr": "'The fixes report was not written: ' + (results.write_fix_results?.output?.messages?.join('; ') ?? results.write_fix_results?.error?.message ?? results.write_fix_results?.error ?? JSON.stringify(results.write_fix_results).slice(0, 300))"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "default": [
+            {
+              "id": "no_approval_to_wait_for",
+              "summary": "No approval to wait for",
+              "value": {
+                "type": "rawscript",
+                "language": "python3",
+                "content": "!inline set_fields.py",
+                "input_transforms": {
+                  "value": {
+                    "type": "javascript",
+                    "expr": "({ waited_for_approval: false })"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "order": [
+      "window_end",
+      "window_hours",
+      "rerun",
+      "trigger"
+    ],
+    "properties": {
+      "window_end": {
+        "type": "string",
+        "description": "A window to run again, such as 2026-12-04T06:00:00Z. Leave it out for the latest window that has passed."
+      },
+      "window_hours": {
+        "type": "integer",
+        "description": "Leave it out, or give the window_hours of engines/morning-check/config.json."
+      },
+      "rerun": {
+        "type": "integer",
+        "description": "1 to 9, to write a night again whose two report files were moved out."
+      },
+      "trigger": {
+        "type": "string",
+        "enum": [
+          "webhook",
+          "schedule"
+        ],
+        "default": "webhook",
+        "description": "schedule only from the schedule morning_check_daily."
+      }
+    },
+    "required": []
+  }
+}

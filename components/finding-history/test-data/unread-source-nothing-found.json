@@ -1,0 +1,32 @@
+{
+  "note": "deadlocks read ok, blocking was unavailable, nothing was found and there is no history. The step compared what it could, so the status is ok, but complete is false and the report is empty. It is never empty, because blocking was not read: empty is only for a confirmed clean nothing.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "deadlocks": {
+        "status": "ok"
+      },
+      "blocking": {
+        "status": "unavailable"
+      }
+    },
+    "findings": [],
+    "history": null
+  },
+  "expect": {
+    "status": "ok",
+    "complete": false,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "reasons": [
+      "blocking: today's read was unavailable, so items from it that are missing today stay open as not checked"
+    ],
+    "report": [],
+    "history_runs": 1
+  }
+}

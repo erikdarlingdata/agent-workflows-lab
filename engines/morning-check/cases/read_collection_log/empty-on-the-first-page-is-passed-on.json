@@ -1,0 +1,31 @@
+{
+ "description": "Lite's empty for the window is passed on as it is, so lite_to_gate reads it as no runs and the gate says not_collected.",
+ "input": {
+  "server": "test-server-1",
+  "collector": "deadlocks",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "lite": [
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T06:00:00Z"
+   },
+   "answer": {
+    "status": "empty",
+    "message": "No collection log rows."
+   }
+  }
+ ],
+ "expect": {
+  "status": "empty",
+  "continue": false,
+  "pages": 1,
+  "collection_log": {
+   "status": "empty"
+  }
+ }
+}

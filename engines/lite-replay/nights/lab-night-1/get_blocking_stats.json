@@ -1,0 +1,49 @@
+{
+ "lab-b": {
+  "server": "lab-b",
+  "hours_back": 12,
+  "report_count": 2,
+  "max_wait_ms": 63500,
+  "distinct_blockers": 1,
+  "top_blocker": {
+   "spid": 55,
+   "query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 22656;"
+  }
+ },
+ "lab-a": {
+  "status": "empty",
+  "message": "No blocking in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-c": {
+  "status": "empty",
+  "message": "No blocking in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-d": {
+  "status": "empty",
+  "message": "No blocking in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-e": {
+  "status": "empty",
+  "message": "No blocking in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ }
+}

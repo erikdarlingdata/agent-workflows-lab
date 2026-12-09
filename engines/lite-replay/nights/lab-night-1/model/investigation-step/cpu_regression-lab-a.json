@@ -1,0 +1,101 @@
+{
+  "tool_calls": [
+    {
+      "tool": "get_query_store_regressions",
+      "arguments": {
+        "server_name": "lab-a",
+        "hours_back": 12,
+        "as_of": "2026-01-15T06:00:00Z",
+        "full_text": true
+      }
+    },
+    {
+      "tool": "get_query_store_duration_trend",
+      "arguments": {
+        "server_name": "lab-a",
+        "hours_back": 12,
+        "as_of": "2026-01-15T06:00:00Z",
+        "query_id": 4021
+      }
+    },
+    {
+      "tool": "get_top_queries_by_cpu",
+      "arguments": {
+        "server_name": "lab-a",
+        "hours_back": 12,
+        "as_of": "2026-01-15T06:00:00Z"
+      }
+    }
+  ],
+  "answer": {
+    "finding_id": "cpu_regression-lab-a",
+    "server": "lab-a",
+    "window_start": "2026-01-14T18:00:00Z",
+    "window_end": "2026-01-15T06:00:00Z",
+    "status": "ok",
+    "summary": "Query 4021 in StackOverflow2013 changed its plan from 311 to 312 at 2026-01-15T02:40:00Z. Its average CPU went from 42.5 ms to 1310.4 ms for each run, a ratio of 30.83. It ran 1750 times in the recent period, against 1800 times before, so it ran 3550 times in the window and used 2369700 ms of CPU. The Query Store trend shows plan 311 up to the hour of 2026-01-15T02:00:00Z, plan 312 for 175 runs in that same hour, and plan 312 in every hour from 2026-01-15T03:00:00Z.",
+    "evidence": [
+      {
+        "tool": "get_query_store_regressions",
+        "field": "query_id",
+        "value": 4021
+      },
+      {
+        "tool": "get_query_store_regressions",
+        "field": "baseline_plan_id",
+        "value": 311
+      },
+      {
+        "tool": "get_query_store_regressions",
+        "field": "regressed_plan_id",
+        "value": 312
+      },
+      {
+        "tool": "get_query_store_regressions",
+        "field": "regression_started",
+        "value": "2026-01-15T02:40:00Z"
+      },
+      {
+        "tool": "get_query_store_regressions",
+        "field": "baseline_avg_cpu_ms",
+        "value": 42.5
+      },
+      {
+        "tool": "get_query_store_regressions",
+        "field": "recent_avg_cpu_ms",
+        "value": 1310.4
+      },
+      {
+        "tool": "get_query_store_regressions",
+        "field": "cpu_ratio",
+        "value": 30.83
+      },
+      {
+        "tool": "get_query_store_regressions",
+        "field": "recent_executions",
+        "value": 1750
+      },
+      {
+        "tool": "get_query_store_regressions",
+        "field": "baseline_executions",
+        "value": 1800
+      },
+      {
+        "tool": "get_top_queries_by_cpu",
+        "field": "total_cpu_ms",
+        "value": 2369700
+      },
+      {
+        "tool": "get_top_queries_by_cpu",
+        "field": "executions",
+        "value": 3550
+      }
+    ],
+    "proposed_fix": {
+      "what": "Force the earlier plan of the query in Query Store, or add an index on dbo.Posts that holds OwnerUserId and Score so that the plan does not need the sort.",
+      "why": "The plan of the query changed from 311 to 312, and its average CPU went from 42.5 ms to 1310.4 ms (get_query_store_regressions, baseline_avg_cpu_ms and recent_avg_cpu_ms).",
+      "how_to_test": "On a copy of the database, run the query with the change and without it, and compare the CPU time and the rows. If the CPU time does not drop, the change does not help."
+    }
+  },
+  "note": "Written by hand for lab-night-1. It is test data, not the output of a model."
+}

@@ -1,0 +1,70 @@
+{
+ "description": "Lite answers empty on the second page, after a cut first page. The runs of the first page are not the log, and the step does not end the read with them.",
+ "input": {
+  "server": "test-server-1",
+  "collector": "deadlocks",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "lite": [
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T06:00:00Z"
+   },
+   "answer": {
+    "server": "test-server-1",
+    "window_truncated": false,
+    "run_count": 2,
+    "truncated": true,
+    "order": "collection_time_desc",
+    "collector_name": "deadlocks",
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T06:00:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:58:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     }
+    ],
+    "effective_start": "2026-01-14T18:00:00.0000000Z",
+    "newest_returned_collection_time": "2026-01-15T06:00:00.0000000Z",
+    "oldest_returned_collection_time": "2026-01-15T05:58:00.0000000Z"
+   }
+  },
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T05:58:00.0000000Z"
+   },
+   "answer": {
+    "status": "empty"
+   }
+  }
+ ],
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "pages": 2,
+  "collection_log": {
+   "status": "error"
+  }
+ },
+ "expect_absent": {
+  "collection_log": [
+   "runs"
+  ]
+ }
+}

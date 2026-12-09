@@ -1,0 +1,36 @@
+{
+  "description": "Checked from 11:00Z to 12:10Z. The only scheduled time, 12:00Z, has its deadline at 12:30Z, after as_of, so no time is judged in this period. That is an empty result: the check from 12:10Z judges the time.",
+  "input": {
+    "check_from": "2026-01-14T11:00:00Z",
+    "as_of": "2026-01-14T12:10:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "started_at": "2026-01-14T07:00:05-05:00",
+        "finished_at": null,
+        "status": "running"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "alarm": false,
+    "alarms": [],
+    "states": [],
+    "message_count": 1
+  }
+}

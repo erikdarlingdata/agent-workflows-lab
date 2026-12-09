@@ -1,0 +1,38 @@
+{
+  "description": "#322: an unassigned code point (Cn) that is not default ignorable can show nothing, so 12, U+0378, 34 reads as 1234. U+0378, U+FFFE, U+FFFFE (plane 15) and U+10FFFF (plane 16) inside a number, U+FDD0 before one and U+FFFE after one are refused with the digits they touch. U+0378 is Cn only while no Unicode version assigns it, so it appears once, and the noncharacters U+FDD0, U+FFFE, U+FFFFE and U+10FFFF stay Cn in every version.",
+  "input": {
+    "data": {
+      "sessions": 12,
+      "other": 34,
+      "waits": 1234,
+      "rows": 5,
+      "more": 6,
+      "pages": 7,
+      "extra": 8,
+      "blocks": 9,
+      "spare": 1
+    },
+    "report": "Sessions: 12\u037834, rows: 5\ufffe6, pages: 7\udbbf\udffe8, waits: \ufdd01234 ms, reads: 1234\ufffe pages, blocks: 9\udbff\udfff1."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 6,
+    "unsupported": [
+      "12 U+0378 34",
+      "5 U+FFFE 6",
+      "7 U+FFFFE 8",
+      "U+FDD0 1234",
+      "1234 U+FFFE",
+      "9 U+10FFFF 1"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

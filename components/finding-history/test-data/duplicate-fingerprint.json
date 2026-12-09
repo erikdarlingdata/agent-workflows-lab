@@ -1,0 +1,64 @@
+{
+  "note": "The blocking reader reported the same chain on dbo.Posts twice in one night. It counts once.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-12",
+    "checked_at": "2026-01-12T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts",
+        "detail": {
+          "blocked_sessions": 4,
+          "longest_wait_seconds": 31,
+          "head_blocker_session": 57
+        }
+      },
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts",
+        "detail": {
+          "blocked_sessions": 9,
+          "longest_wait_seconds": 64
+        }
+      }
+    ],
+    "history": null
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "reasons": [
+      "finding blocking|blocked_by|dbo.posts came 2 times today; it counts once"
+    ],
+    "report": [
+      "New: Sessions blocked on dbo.Posts (blocking)."
+    ],
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "runs_seen": 1
+      }
+    },
+    "history_items": {
+      "blocking|blocked_by|dbo.posts": {
+        "seen_in": [
+          "morning-check:2026-01-12"
+        ]
+      }
+    }
+  }
+}

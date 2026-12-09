@@ -1,0 +1,69 @@
+{
+  "note": "The caller asks for at least +100%. The confirmed +76% is not enough.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "confirm": [
+      70,
+      72,
+      69,
+      71,
+      73,
+      70,
+      68,
+      72,
+      71,
+      70,
+      69,
+      74
+    ],
+    "thresholds": {
+      "min_relative": 1.0
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "no_change",
+    "continue": true,
+    "thresholds": {
+      "min_relative": 1.0,
+      "min_absolute": 5
+    },
+    "reasons": [
+      "The median of current is 70.5 ms (12 samples) against 40 ms in baseline (12 samples): +30.5 ms, +76.2%.",
+      "That is not a change worth a look: it is under the relative threshold of 100%.",
+      "The median of confirm, the later window, is 70.5 ms (12 samples) against 40 ms in baseline (12 samples): +30.5 ms, +76.2%.",
+      "There is no change worth a look."
+    ]
+  }
+}

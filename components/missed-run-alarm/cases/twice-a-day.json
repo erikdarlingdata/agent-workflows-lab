@@ -1,0 +1,77 @@
+{
+  "description": "Runs at 07:00 and 19:00 local time. The evening run of the 13th is missing, and the morning run after it must not cover it.",
+  "input": {
+    "check_from": "2026-01-13T00:00:00Z",
+    "as_of": "2026-01-14T15:00:00Z",
+    "schedules": [
+      {
+        "workflow": "stats-refresh",
+        "daily_at": [
+          "19:00",
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "stats-refresh",
+        "run_key": "run-12pm",
+        "started_at": "2026-01-12T19:00:05-05:00",
+        "finished_at": "2026-01-12T19:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "stats-refresh",
+        "run_key": "run-13am",
+        "started_at": "2026-01-13T07:00:05-05:00",
+        "finished_at": "2026-01-13T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "stats-refresh",
+        "run_key": "run-14am",
+        "started_at": "2026-01-14T07:00:05-05:00",
+        "finished_at": "2026-01-14T07:10:00-05:00",
+        "status": "succeeded"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "missed",
+        "stats-refresh",
+        "2026-01-14T00:00:00Z"
+      ]
+    ],
+    "states": [
+      [
+        "stats-refresh",
+        "2026-01-13T00:00:00Z",
+        "ok"
+      ],
+      [
+        "stats-refresh",
+        "2026-01-13T12:00:00Z",
+        "ok"
+      ],
+      [
+        "stats-refresh",
+        "2026-01-14T00:00:00Z",
+        "missed"
+      ],
+      [
+        "stats-refresh",
+        "2026-01-14T12:00:00Z",
+        "ok"
+      ]
+    ]
+  }
+}

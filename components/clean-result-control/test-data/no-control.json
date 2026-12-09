@@ -1,0 +1,21 @@
+{
+  "note": "The reader returned an empty result and no control.",
+  "result": {
+    "status": "empty",
+    "items": [],
+    "source": "system_health deadlocks",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "can_report_clean": false,
+    "complete": false,
+    "reasons": [
+      "the result came with no control"
+    ]
+  }
+}

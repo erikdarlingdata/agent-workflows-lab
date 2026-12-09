@@ -1,0 +1,50 @@
+{
+  "note": "The same 40 ms to 70 ms, with no later window yet: watch, not regression.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "watch",
+    "continue": false,
+    "stats": {
+      "confirm": null,
+      "change_absolute": 30.5
+    },
+    "reasons": [
+      "The median of current is 70.5 ms (12 samples) against 40 ms in baseline (12 samples): +30.5 ms, +76.2%.",
+      "Only one window shows it, so this is watch, not regression. Pass the next window as confirm."
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+ "description": "run_window gives the expected collectors of config.json, which the Settings step of the workflow copies.",
+ "now": "2026-12-05T07:00:00Z",
+ "input": {},
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "window_end": "2026-12-05T06:00:00Z",
+  "window_hours": 12,
+  "run_key": "2026-12-05T06Z",
+  "expected_collectors": [
+   "blocked_process_report",
+   "dmv_blocking_snapshot",
+   "deadlocks",
+   "query_store"
+  ]
+ }
+}

@@ -1,0 +1,41 @@
+{
+ "lab-a": {
+  "status": "empty",
+  "message": "No blocked process reports in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-b": {
+  "server": "lab-b",
+  "hours_back": 12,
+  "reports_returned": 2,
+  "truncated": false,
+  "reports": [
+   {"event_time": "2026-01-15T02:14:09Z", "database_name": "StackOverflow2013", "lock_mode": "X", "wait_resource": "KEY: 5:72057594043432960 (a1b2c3d4e5f6)", "wait_time_ms": 41200, "blocked_spid": 61, "blocking_spid": 55, "blocking_chain_depth": 1, "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 22656;", "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 22656;", "blocking_status": "sleeping", "blocking_open_transactions": 1},
+   {"event_time": "2026-01-15T02:31:52Z", "database_name": "StackOverflow2013", "lock_mode": "X", "wait_resource": "KEY: 5:72057594043432960 (a1b2c3d4e5f6)", "wait_time_ms": 63500, "blocked_spid": 64, "blocking_spid": 55, "blocking_chain_depth": 1, "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 22656;", "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 22656;", "blocking_status": "sleeping", "blocking_open_transactions": 1}
+  ],
+  "effective_start": "2026-01-01T00:00:00Z",
+  "window_truncated": false
+ },
+ "lab-c": {
+  "status": "empty",
+  "message": "No blocked process reports in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-e": {
+  "status": "empty",
+  "message": "No blocked process reports in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ }
+}

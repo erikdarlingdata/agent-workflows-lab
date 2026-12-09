@@ -1,0 +1,23 @@
+{
+  "description": "#355: a minus sign, U+000C, then .5 can read as -.5, so it is refused with the note for a line break.",
+  "input": {
+    "data": {
+      "a": 0.5
+    },
+    "report": "The delta was -\f.5 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "U+000C"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break"
+    ],
+    "contexts": [
+      "The delta was -U+000C.5 ms."
+    ]
+  }
+}

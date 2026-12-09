@@ -1,0 +1,194 @@
+{
+ "description": "The get_query_store_health answer names another server than the entry. An engine that paired the control reads wrongly would use the proof of one server for another, so the control refuses it with error.",
+ "plants": [
+  "a control answer for another server is used"
+ ],
+ "config": {
+  "max_lag_minutes": {
+   "deadlock": 180,
+   "blocking": 180,
+   "cpu_regression": 180
+  }
+ },
+ "input": {
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here",
+     "hints": {
+      "effective_start": "2026-01-15T00:00:00Z",
+      "window_truncated": false,
+      "truncation_note": null
+     }
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here",
+     "hints": {
+      "effective_start": "2026-01-15T00:00:00Z",
+      "window_truncated": false,
+      "truncation_note": null
+     }
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here",
+     "hints": {
+      "effective_start": "2026-01-15T00:00:00Z",
+      "window_truncated": false,
+      "truncation_note": null
+     }
+    },
+    "collection_logs": {
+     "deadlocks": {
+      "server": "test-server-1",
+      "collector_name": "deadlocks",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     },
+     "blocked_process_report": {
+      "server": "test-server-1",
+      "collector_name": "blocked_process_report",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     },
+     "query_store": {
+      "server": "test-server-1",
+      "collector_name": "query_store",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     }
+    },
+    "server_config": {
+     "server": "test-server-1",
+     "settings": [
+      {
+       "name": "blocked process threshold (s)",
+       "value_configured": 5,
+       "value_in_use": 5,
+       "values_match": true
+      }
+     ]
+    },
+    "query_store_health": {
+     "server": "test-server-OTHER",
+     "captured_at": "2026-01-15T05:30:00Z",
+     "databases": [
+      {
+       "database_name": "test_db",
+       "actual_state": "READ_WRITE",
+       "desired_state": "READ_WRITE",
+       "state_matches_desired": true
+      }
+     ]
+    }
+   }
+  ],
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "findings": [],
+  "could_not_check": [
+   {
+    "server": "test-server-1",
+    "category": "cpu_regression",
+    "status": "error",
+    "reasons": [
+     "the control failed: the answer of get_query_store_health is for another server"
+    ],
+    "reason": "the control failed: the answer of get_query_store_health is for another server"
+   }
+  ],
+  "nothing_found": [
+   {
+    "server": "test-server-1",
+    "category": "deadlock"
+   },
+   {
+    "server": "test-server-1",
+    "category": "blocking"
+   }
+  ]
+ }
+}

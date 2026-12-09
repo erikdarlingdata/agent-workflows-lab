@@ -1,0 +1,182 @@
+{
+  "id": "liteMcpCheck0001",
+  "name": "lab: Lite MCP check",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "nodes": [
+    {
+      "id": "6c1e2a40-0d4b-4a7e-9b11-000000000001",
+      "name": "Start",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "6c1e2a40-0d4b-4a7e-9b11-0000000000a1",
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "lite-mcp-check",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "morningCheckHook001",
+          "name": "Morning check webhook key"
+        }
+      }
+    },
+    {
+      "id": "6c1e2a40-0d4b-4a7e-9b11-000000000002",
+      "name": "List servers from Lite",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [240, 0],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://127.0.0.1:5151/",
+        "authentication": "bearerAuth",
+        "tool": {
+          "__rl": true,
+          "mode": "id",
+          "value": "list_servers"
+        },
+        "inputMode": "json",
+        "jsonInput": "{}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "liteMcpToken0001",
+          "name": "Lite MCP token"
+        }
+      }
+    },
+    {
+      "id": "6c1e2a40-0d4b-4a7e-9b11-000000000004",
+      "name": "Servers listed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [480, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6c1e2a40-0d4b-4a7e-9b11-0000000000c1",
+              "leftValue": "={{ Array.isArray($json.content?.[0]?.text?.servers) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6c1e2a40-0d4b-4a7e-9b11-000000000003",
+      "name": "Count servers",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [720, -120],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6c1e2a40-0d4b-4a7e-9b11-0000000000b1",
+              "name": "servers_listed",
+              "value": "={{ $json.content[0].text.servers.length }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "6c1e2a40-0d4b-4a7e-9b11-000000000005",
+      "name": "List not answered",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [720, 120],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6c1e2a40-0d4b-4a7e-9b11-0000000000b2",
+              "name": "status",
+              "value": "error",
+              "type": "string"
+            },
+            {
+              "id": "6c1e2a40-0d4b-4a7e-9b11-0000000000b3",
+              "name": "message",
+              "value": "={{ $json.content?.[0]?.text?.status ? 'list_servers answered ' + (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.content[0].text.status) ? $json.content[0].text.status : 'another status') : 'Lite answered no list of servers' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "List servers from Lite",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List servers from Lite": {
+      "main": [
+        [
+          {
+            "node": "Servers listed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Servers listed?": {
+      "main": [
+        [
+          {
+            "node": "Count servers",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "List not answered",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

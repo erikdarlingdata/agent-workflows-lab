@@ -1,0 +1,23 @@
+{
+  "description": "#355: a dot, U+2028, then 5 with no digit before the dot reads as .5, as it does with U+2060. It is one refused run, and the 5 in the data does not support it.",
+  "input": {
+    "data": {
+      "a": 5
+    },
+    "report": "The delta was .\u20285 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "U+2028 5"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break"
+    ],
+    "contexts": [
+      "The delta was .U+2028 5 rows."
+    ]
+  }
+}

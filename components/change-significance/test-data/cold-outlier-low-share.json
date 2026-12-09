@@ -1,0 +1,55 @@
+{
+  "note": "One cold run in twelve, with min_shape_share 0.05. A shape needs at least 2 samples, so one cold run is still not a shape.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      40,
+      41,
+      39,
+      42,
+      40,
+      38,
+      41,
+      40,
+      43,
+      39,
+      40,
+      900
+    ],
+    "thresholds": {
+      "min_shape_share": 0.05
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "no_change",
+    "continue": true,
+    "stats": {
+      "current": {
+        "median": 40,
+        "shapes": null
+      }
+    },
+    "reasons": [
+      "The median of current is 40 ms (12 samples) against 40 ms in baseline (12 samples): 0 ms, +0.0%.",
+      "There is no change worth a look."
+    ]
+  }
+}

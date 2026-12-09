@@ -1,0 +1,39 @@
+{
+ "description": "A build that has a messages list shows those messages, and its error text is not used (#319).",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "error",
+   "continue": false,
+   "messages": [
+    "the gate of test-server-1 could not be read"
+   ],
+   "error": "the text of an error"
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_contains": [
+  "- Build message: `the gate of test-server-1 could not be read`"
+ ],
+ "md_not_contains": [
+  "the text of an error"
+ ],
+ "json_build_messages": [
+  "the gate of test-server-1 could not be read"
+ ]
+}

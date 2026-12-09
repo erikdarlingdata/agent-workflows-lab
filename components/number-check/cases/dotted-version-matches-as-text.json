@@ -1,0 +1,17 @@
+{
+  "description": "A dotted version is not read as the numbers 15, 0 and 4153. It matches as text, so a version that differs by one digit is not in the data.",
+  "input": {
+    "data": {
+      "build": "15.0.4153"
+    },
+    "report": "Build 15.0.4153, not 15.0.4154."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "15.0.4154"
+    ]
+  }
+}

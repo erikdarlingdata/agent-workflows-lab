@@ -1,0 +1,39 @@
+# The merge check (#554): which open pull requests would conflict with main, and with each other. It runs every hour.
+# tools/merge_check.py runs `git merge-tree --write-tree` of each open pull request's head against main, and of each pair of heads
+# that are each already merged with main, and writes a table to the run summary: each pull request against main (clean, or the
+# conflicted files) and each conflicting pair with its files. A table is at most an hour old. It does not run on a push to main:
+# each run bills one minute whatever its length, and main gets dozens of pushes a day, so a run for each would cost several times
+# the 24 minutes a day of the hourly run.
+# It is a report. A conflict never fails the job, and a script error does (a list, a fetch or a merge that did not answer).
+name: merge-check
+
+on:
+  # Hourly, at minute 17 and not on the hour, when the scheduler is busiest.
+  schedule:
+    - cron: "17 * * * *"
+
+# A run that is still going when the next starts is cancelled: only the table of the latest run is read.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+# The pull request list is read through the API (pull-requests), and the heads are fetched from the repository (contents).
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  merge-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The whole history, so that each head and main have a merge base. The token is kept out of .git/config: the script puts it into
+      # the environment of its one fetch.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: python3 tools/merge_check.py --repository "$REPOSITORY" --base origin/main

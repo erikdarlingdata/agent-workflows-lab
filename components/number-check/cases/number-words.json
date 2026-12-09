@@ -1,0 +1,27 @@
+{
+  "description": "A number word from two to ninety-nine, and hundred, thousand, million, billion and dozen, is listed as unsupported with the note: write it in digits. The word one is not. The word thousand in 1.2 thousand is part of that number and is not listed again.",
+  "input": {
+    "data": {
+      "deadlocks": 3,
+      "ms": 1200
+    },
+    "report": "Seventeen deadlocks overnight, forty-two sessions, a hundred waits, 3 dozen tables and 1.2 thousand ms, one more."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 6,
+    "unsupported": [
+      "Seventeen",
+      "forty-two",
+      "hundred",
+      "dozen"
+    ],
+    "notes": [
+      "write it in digits",
+      "write it in digits",
+      "write it in digits",
+      "write it in digits"
+    ]
+  }
+}

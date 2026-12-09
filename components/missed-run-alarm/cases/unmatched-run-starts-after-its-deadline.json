@@ -1,0 +1,53 @@
+{
+  "description": "One 07:00Z time with a 30 minute deadline. run-15 is scheduled for 12:30Z, which is not a time of the schedule. It started late, at 13:10Z, after the deadline that its scheduled_for gives, 13:00Z, and succeeded at 13:20Z. The check from 12:00Z to 13:00Z has no record of it, and every later check has a check_from at or after 13:00Z, so a check that judged an unmatched time by its deadline would never raise it. An unmatched time is judged by the first start of its runs, so this check, whose period holds 13:10Z, raises unmatched_run. The read starts at 12:30Z, so run-14 for 07:00Z is not in the input, and no scheduled time is judged.",
+  "input": {
+    "check_from": "2026-01-14T13:00:00Z",
+    "as_of": "2026-01-14T14:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "Z",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-15",
+        "scheduled_for": "2026-01-14T12:30:00.000+00:00",
+        "started_at": "2026-01-14T13:10:00.000+00:00",
+        "finished_at": "2026-01-14T13:20:00.000+00:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "unmatched_run",
+        "morning-check",
+        "2026-01-14T12:30:00Z"
+      ]
+    ],
+    "states": [],
+    "unmatched_runs": [
+      [
+        "morning-check",
+        "run-15"
+      ]
+    ],
+    "messages": [
+      "morning-check: run-15 is scheduled for 2026-01-14T12:30:00Z, which is not one of its scheduled times (daily_at 07:00 at utc_offset Z), so it counts for none. The engine and the schedule list disagree. Check daily_at, utc_offset and weekdays against the engine"
+    ]
+  }
+}

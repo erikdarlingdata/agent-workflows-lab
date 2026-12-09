@@ -1,0 +1,28 @@
+{
+  "description": "#335: the line separator U+2028 (Zl) and the paragraph separator U+2029 (Zp) between digit groups can be drawn with no break, so 1, U+2028, 234 can show as 1234. Each number is one refused run, and not the parts that the data holds.",
+  "input": {
+    "data": {
+      "a": 1,
+      "b": 234,
+      "c": 567
+    },
+    "report": "The scan read 1\u2028234 rows and 1\u2029234\u2028567 pages."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "1 U+2028 234",
+      "1 U+2029 234 U+2028 567"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break"
+    ],
+    "contexts": [
+      "The scan read 1 U+2028 234 rows and 1 U+2029 234 U+2028 567",
+      "read 1 U+2028 234 rows and 1 U+2029 234 U+2028 567 pages."
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "description": "A date in allow is supplied by the workflow and supports the same date in the report.",
+  "input": {
+    "data": {},
+    "report": "Run on 2026-01-15.",
+    "allow": [
+      "2026-01-15"
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 1,
+    "unsupported": []
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "note": "A drop is never more than 100%, so with min_relative 2 no improvement can pass. Both no_change and improvement continue.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+    ],
+    "current": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "thresholds": {
+      "min_relative": 2
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "no_change",
+    "continue": true,
+    "reasons": [
+      "The median of current is 1 ms (12 samples) against 100 ms in baseline (12 samples): -99 ms, -99.0%.",
+      "That is not a change worth a look: it is under the relative threshold of 200%.",
+      "There is no change worth a look."
+    ]
+  }
+}

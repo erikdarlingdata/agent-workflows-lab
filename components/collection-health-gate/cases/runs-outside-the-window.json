@@ -1,0 +1,152 @@
+{
+  "description": "The reader rounded the window out to whole hours, so the run log holds runs from before window_start and after window_end. Only the eight blocking runs inside the window count. deadlocks has a long limit, and its only successful runs are just before and just after the window. A gate that counts runs outside the window passes it.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T03:00:30Z",
+    "expected": [
+      {
+        "source": "blocking",
+        "max_gap_seconds": 1200
+      },
+      {
+        "source": "deadlocks",
+        "max_gap_seconds": 10800
+      }
+    ],
+    "runs": [
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-14T22:05:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-14T22:20:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-14T22:35:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-14T22:50:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-14T23:05:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-14T23:20:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-14T23:35:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-14T23:50:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T00:05:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T00:20:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T00:35:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T00:50:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T01:05:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T01:20:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T01:35:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T01:50:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T02:05:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T02:20:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T02:35:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T02:50:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-14T23:40:00Z",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T01:00:00Z",
+        "succeeded": false
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T02:30:00Z",
+        "succeeded": true
+      }
+    ]
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": false,
+    "sources": {
+      "blocking": "ok",
+      "deadlocks": "not_collected"
+    },
+    "details": {
+      "blocking": {
+        "runs_in_window": 8
+      },
+      "deadlocks": {
+        "runs_in_window": 1,
+        "failed_runs": 1
+      }
+    }
+  }
+}

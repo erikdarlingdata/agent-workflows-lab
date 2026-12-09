@@ -1,0 +1,12 @@
+{
+ "description": "One hour, the case that would write 2026-12-05T06Z.md for a check of one hour and block the 12-hour run, is refused.",
+ "now": "2026-12-05T06:30:00Z",
+ "input": {
+  "window_hours": 1,
+  "window_end": "2026-12-05T06:00:00Z"
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false
+ }
+}

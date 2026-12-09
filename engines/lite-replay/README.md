@@ -1,0 +1,163 @@
+# lite-replay
+
+A recorded Lite. A small MCP server that answers the Lite tool calls of the morning check from one authored night, so an engine that cannot reach Lite or the lab's test servers can still run the same night. Every engine that points at it reads the same data, so the reports of different engines can be compared finding for finding.
+
+Everything it holds is test data. Python 3.10 or later, standard library only, nothing to install. It listens on 127.0.0.1 only.
+
+## Start it
+
+The commands say `python3`, which is what Linux and macOS call Python. On Windows write `python` where they say `python3`.
+
+```
+python3 engines/lite-replay/lite_replay.py
+```
+
+The first line says the night, the number of tools and the address:
+
+```
+lite-replay: night lab-night-1, 26 tools, listening on http://127.0.0.1:5161/ (test data only)
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--port` | `5161` | The port on 127.0.0.1. Lite uses 5151, the step runner 5199 and n8n 5678, so leave those alone, except that 5151 is right when Lite is not running, as "First run" in `engines/n8n/README.md` does. |
+| `--night` | `lab-night-1` | The folder under `engines/lite-replay/nights/` that answers the calls. It is a plain name (letters, digits, `_`, `.` and `-`, and not `.` or `..`), not a path. A name that is not plain, or a folder with no recording in it, stops the start with a message. |
+
+## Point an engine at it
+
+**The step runner.** In the `config.json` that the runner reads (`engines/step-runner/config.json`, or the file you give with `--config`), set the address and a token command. The replay accepts any token, but it needs a `Bearer` header, so the runner's token command must print something:
+
+```json
+{
+  "lite_mcp_url": "http://127.0.0.1:5161/",
+  "lite_token_command": ["python3", "-c", "print('lab-token-7')"]
+}
+```
+
+The token command runs as it is written, and the runner changes `python` only in the commands of `steps.json`. On a box that has no `python3`, write `python` or the full path of Python in the command, or the step says `the Lite token command did not run: FileNotFoundError` and every log read is `unavailable`. On Windows, write `python` or the full path even when `python3` seems to exist, because `python3` is often the Microsoft Store alias, which runs, prints no token and exits non-zero. The step then says `the Lite token command gave no token (exit code N)`, with the exit code of the alias in place of N, instead, and every log read is `unavailable` as well.
+
+`read_collection_log` and the agent step both read these two keys, so one change points both.
+
+**n8n.** The MCP Client steps of `morning-check.json` call `http://127.0.0.1:5151/` through the relay of `engines/n8n/lite-relay.js`. The relay listens on the port that it forwards to. With no Lite running on this machine, start the replay with `--port 5151` and the workflow needs no change (see "First run" in `engines/n8n/README.md`). Only when Lite itself runs on 5151, start the replay on another port such as `5161`, start the relay with `LITE_MCP_PORT` set to that port, and change the endpoint of the MCP Client steps in your copy of the workflow to the same port, as in `http://127.0.0.1:5161/`. The credential of those steps can hold any value as the token.
+
+**Another engine.** Use the transport "Streamable HTTP" with the address above and a bearer token of any value.
+
+## The night
+
+The window is fixed: it ends at `2026-01-15T06:00:00Z` and is 12 hours long, as `window_hours` of `engines/morning-check/config.json` says. The replay does not move the times to today, so run the morning check for that window. The step `morning-check-run-window` takes `window_end` as an input for a window to run again, and the n8n webhook takes the same field:
+
+```
+{"window_end": "2026-01-15T06:00:00Z"}
+```
+
+The replay holds the window in `nights/lab-night-1/night.json` (`as_of`, `hours_back` and the `query_id` that the two duration trends answer for), and it answers a read only for that window. A call to a tool whose input schema has `as_of` or `hours_back` must send the recorded values. Another `as_of`, another `hours_back`, or one that is missing or does not parse, gets an error result (`isError` true) whose text names the window of the night, so a model that asked for 24 hours reads the text and asks again. `as_of` is compared as an instant, so `2026-01-15T06:00:00Z`, `2026-01-15T06:00:00+00:00` and `2026-01-15T01:00:00-05:00` are one value, and a time with no offset is not an instant. A call with no `as_of` gets the error, and the reason is that Lite reads a missing `as_of` as now, which is not the night. Without this check, a wiring that reads the wrong window would get the answer of this night, and the report would say "nothing found" for a night that it did not read. The two duration trends do the same for `query_id`: a call for another query, or with none, gets an error that names the query of the night.
+
+The steps of the morning check send exactly this window: the first page of `get_collection_log` (`as_of` is the end of the window, `hours_back` its length), and the n8n reads of blocked process reports, deadlocks and Query Store regressions. `get_collector_schedules`, `get_server_config`, `get_query_store_health` and `list_servers` have no window argument and are not checked. A read that a model makes in the investigation step must send the same window, or it gets the error and asks again.
+
+`night.json` also holds `captured_at`, the time inside the window when the night's state was read (`2026-01-15T05:30:00Z`, the time of the Query Store snapshot), and the answer of `get_server_config` gives it back as its `captured_at`, the name that `get_query_store_health` gives the time of its state. The blocking control of the morning check takes the read time of the blocked process threshold from there. A live Lite gives no read time, so the control takes the clock of the step, and a rerun the next morning reads the threshold after the window and puts blocking in "could not check" (#471). A recorded `get_server_config` answer that holds its own `captured_at` keeps it: that is when its state was read, and the control judges it, so a recorded read after the window reads as late. The replay refuses at start a night whose `captured_at` is missing, is not a time with an offset in the form that the morning check reads (`mc_common.parse_time`: `2026-01-15T05:30:00Z`, with a fraction or an offset such as `-05:00` allowed, the same answer on every Python), or is outside the window.
+
+The replay does not page, because every log of the night fits in one page.
+
+Five servers, `lab-a` to `lab-e`. The collectors run every 10 minutes, and `query_store` every 60 minutes, as `get_collector_schedules` says.
+
+| Server | What the night holds | What the morning check does with it |
+|---|---|---|
+| `lab-a` | A CPU regression in `StackOverflow2013`: the query with id 4021 changed its plan (311 to 312) at 02:40 and went from 42.5 ms to 1310.4 ms of CPU for each run. The query text is whole, and has no parameters. | The gate passes. The Query Store read gives one finding, `cpu_regression-lab-a`, with a query that the approval branch can take to the fix test. |
+| `lab-b` | Blocking: two blocked process reports at 02:14 and 02:31, one session holding an update on `dbo.Users` with its transaction open. The blocked process threshold is 5 seconds, read at 05:30 (`captured_at`). | The gate passes. The blocked process read gives one finding, `blocking-lab-b`, on any day the replay runs, because the threshold is placed by its read time and not by the clock. |
+| `lab-c` | Clean. Every collector ran all night, and the three reads are empty. | The gate passes. All three categories are in `nothing_found`. |
+| `lab-d` | Collection is stale. Every collector stopped at 01:20. | The gate says `not_collected` and stops the server. The reads are skipped, and all three categories are in `could_not_check`. The night holds no recording of the blocked process, deadlock, Query Store regression, server config or Query Store health reads for it, so a wiring that reads them anyway gets the no-recording error and not "nothing found". |
+| `lab-e` | Clean, as `lab-c`. | As `lab-c`. |
+
+The finding ids come from `build_findings`, so with the five servers, through the steps on any day, the night gives two findings (`cpu_regression-lab-a` and `blocking-lab-b`), ten empty reads that count as "nothing found" (all three categories on `lab-c` and `lab-e`, the deadlocks of `lab-a` and `lab-b`, the blocking of `lab-a` and the Query Store of `lab-b`), and three "could not check" entries for `lab-d`.
+
+## What the tools of a night count
+
+The night tells one story, and each tool tells it with its own count:
+
+- `lab-a`: query 4021 runs on plan 311 from 18:00 to 02:40 (1800 runs at 42.5 ms) and on plan 312 from 02:40 to 06:00 (1750 runs at 1310.4 ms). `get_query_store_regressions` reports the two periods (42.5 ms and 1310.4 ms an execution, ratio 30.83). `get_top_queries_by_cpu` for the 12 hours sums both periods, so it gives 3550 runs, 2369700 ms of CPU and a 667.52 ms average, not the 1310.4 ms of the regression. The two duration trends bucket by hour, so the hour that starts at 02:00 has two rows, 200 runs on plan 311 and 175 on plan 312 (the last 20 minutes). `get_cpu_utilization` gives that hour as 35.7 percent, the mean of 40 minutes at 18 percent and 20 at 71.
+- `lab-b`: the two blocked process reports wait 41200 ms and 63500 ms, 104700 ms in all, and both fall in the 02:00 hour. `get_object_locking` and `get_lock_wait_trend` (summed over its hours) give that 104700 ms, `get_wait_stats` gives it as `LCK_M_S`, and `get_blocking_trend` gives 2 blocked sessions in the hour. `get_blocking_stats` counts 2 reports, and its `max_wait_ms` is the longest single wait, 63500 ms, not the total.
+- `get_wait_stats` totals the 12 hours, and `get_wait_trend` (for `lab-a` and `lab-b`) gives the same waits by hour, so the rows of a wait type sum to its total. `lab-c`, `lab-d` and `lab-e` have `get_wait_stats` rows and an empty `get_wait_trend`, because nothing in the morning check or the story reads them.
+
+## What is in a night folder
+
+`nights/<night>/<tool>.json`, one file for each tool of `tools.json`. A file maps a key to the text result of the tool. The key is `<server_name>/<collector_name>` for a call that names a collector (`get_collection_log`, `get_collector_schedules`), else `<server_name>`, else `_` for a tool with no server argument (`list_servers`). A value that is text is the answer as it is, and any other value is written out as JSON.
+
+A call with no recording answers a tool result with `isError` true, whose text names the tool and the server, for example `no recording of get_query_store_health for server lab-d in night lab-night-1`. It is never an empty result. A tool that `tools/list` does not hold answers the JSON-RPC error -32602.
+
+`night.json` in the same folder is not a recording. It holds the window of the night (see above), and a night with no `night.json`, or with one that holds no `as_of` with an offset and whole `hours_back` and `query_id`, is refused at start. A `server_name` or `collector_name` that holds a `/` gets the no-recording error, because the keys of a night are built from them and a `/` would let one key form answer for the other (a `server_name` of `lab-a/deadlocks` is not the deadlocks log of `lab-a`). A collector that a night does not hold, such as `bogus` for `lab-a`, gets the same error for `get_collection_log` and `get_collector_schedules`, which have no key for a server alone.
+
+**Host.** The replay answers 400 to a request whose `Host` header is not `127.0.0.1` or `localhost`, with or without a port, for every method. Lite does the same (the relay `engines/n8n/lite-relay.js` says so), so an engine that works here works against Lite. The files of the lab describe only a `Host` check for Lite and none of `Origin`, so the replay checks `Host` and not `Origin`. The step runner is the one that also refuses an `Origin`.
+
+`tools.json` holds the 26 tools that the morning check calls: the MCP Client steps of the n8n workflow, the Lite read of `read_collection_log.py` and the allow list of `components/investigation-step/tools.json`. A tool of the allow list that the night has nothing for on a server (such as the trend of a server with no blocking) answers an `empty` envelope.
+
+## What it does not do
+
+- The Lite replay runs no model. The investigation step and the query-variants step need the Claude CLI login of the seat, unless the seat turns on the recorded answers of "Recorded model answers", which are written by hand and are not a model's judgment.
+- It runs no SQL Server. The run ledger of the morning check needs one too, so a computer with no SQL Server stops at "Ledger start failed" with the replay as the Lite. For a first run with none, start the step runner with `engines/step-runner/steps-no-server.json` (see "First run" in `engines/n8n/README.md`), which stubs the ledger and the fix test. The fix test leg needs the SQL Server container of the seat, with the copy that `components/fix-test/settings.example.json` describes. The `copy_of` setting must be `StackOverflow2013`, the database of the regression.
+- It does not hide a full-width copy of the token in a tool result or in the reason of an error: the hide of the token matches the letters of the token in any letter case, and a full-width letter is a different character. The same holds for the forms that read as letters of the token under NFKC or a full case fold and that are not letter case: the ligatures U+FB06 for st and U+FB01 for fi (NFKC folds them), and U+00DF for ss (NFKC leaves it as it is, and a full case fold reads it as ss).
+- It shows no error of Lite that nests more than 50 levels of lists and objects. The reason reads "Lite refused the call: the error nests more than 50 levels, so it is not shown", with no part of the error in it.
+- It has no record mode. The night is written by hand, and it is not a copy of any real run.
+- It does not change with the clock. It checks the window of a call against the night, and nothing else about whether a request makes sense.
+
+## Test
+
+```
+python3 -B -m unittest discover -s engines/lite-replay/tests
+```
+
+The tests start the replay on port 0, check the protocol, run the Lite read of `read_collection_log.py`, `lite_to_gate`, the gate and `build_findings` against it, and plant a defect for each rule. `tests/test_replay_claude.py` runs `claude_cli.py` with `replay_claude.py` as its CLI for both findings and for the variants, then the check-input step, the number check, the variants check and the approval request on those answers. It also plants a wrong number in a recorded answer, and a defect for each rule of the recorded CLI. No test calls a model or a SQL Server.
+
+## Recorded model answers
+
+The two model steps, `investigation-step` and `query-variants`, call the Claude CLI. `replay_claude.py` is a stand-in for that command, so a seat with no model sign-in runs the whole morning check on the recorded night. It is off by default. Turn it on with two keys of the runner's config, keys that `claude_cli.py` already reads. Put them in a copy of the runner config outside the repository (not in the committed `engines/step-runner/config.json`) and start the runner with `--config <copy>`:
+
+```json
+{
+  "claude_command": ["C:/path/to/python.exe", "C:/path/to/agent-workflows-lab/engines/lite-replay/replay_claude.py"],
+  "model": "replay"
+}
+```
+
+Give the full path of the script and the full path of Python too (`/usr/bin/python3` on Linux and macOS). `claude_cli.py` starts `claude_command` as it is and does not map `python` to the runner's Python, so a box with only `python3` would answer the error `the CLI did not start: FileNotFoundError`. The `model` key is the name that the runner records for the step, so the output of a replayed step says `replay` and does not read as a run of a model. The token of `lite_token_command` must not be `replay` or any other word of the output, because the runner replaces the token wherever it appears in a step's output, and a token of `replay` would turn the step's `"model": "replay"` and the reason `replay_claude: ...` into `<token>`. The runner starts the CLI in an empty temporary folder, so a path from the repository root would not be found there. Set it with the two keys of "Point an engine at it" (`lite_mcp_url` and `lite_token_command`), because the recorded CLI makes the Lite calls of its answer through the address in the MCP config that the runner gives it, with the token of `LITE_MCP_TOKEN`. Nothing else changes: the runner builds the same command, reads the same stream, and runs the same checks on the answer. To turn the replay off, start the runner without that copy: the committed config has `claude_command` null, so the runner starts the Claude CLI again. If the key is on in a run against Lite itself, the step gives `error`, because Lite has no recorded answer for its findings and no lab server.
+
+The night comes from the environment variable `LITE_REPLAY_NIGHT` of the runner, default `lab-night-1`, because the runner does not pass `--night`. Start the Lite replay with the same night.
+
+**What it does.** It takes the arguments of `claude_cli.py` (an argument that the runner does not give today is refused), reads the prompt on stdin, and finds the answer by the component (the folder of `--system-prompt-file`) and the finding id of the input. For each Lite call that the answer lists, it makes the call for real against the replay and puts the call and its result into the stream as the CLI does. Then it gives the answer through the `StructuredOutput` call and the result event. So `check_tools.py`, the schema check, the echo of the finding, the count of tool calls and `tool_data` run on the recorded answer against real tool data, and so do the steps after it: the number check, the query-variants check and the approval request.
+
+| Component | Finding | Lite calls | Answer |
+|---|---|---|---|
+| `investigation-step` | `cpu_regression-lab-a` | `get_query_store_regressions`, `get_query_store_duration_trend`, `get_top_queries_by_cpu` | The plan change of query 4021 with its numbers, and a proposed fix. |
+| `investigation-step` | `blocking-lab-b` | `get_blocked_process_reports`, `get_blocking_stats`, `get_object_locking` | Session 55 as the head blocker, with the waits. |
+| `query-variants` | `cpu_regression-lab-a` | none, the step has no tools | Three variants of the query text of the night: `recompile`, `filter_first` and `one_thread`. |
+
+The approval step makes one request for `lab-a`. The blocking finding is not a CPU regression, so it gets none.
+
+**What the answers are.** They are written by hand for this night. They are test values that agree with the numbers of the night, and they are not a model's output. A run with them proves the wiring and the checks. It does not prove the model's judgment: a model may call other tools, write other words, or fail a check that these answers pass. A replayed run does not test the cost, time or turn limits either: the stand-in ignores `--max-budget-usd` and `--max-turns` and reports a cost of 0.0. The notes of each engine that uses them must say that the model steps were replayed.
+
+**Where they are.** `nights/<night>/model/<component>/<finding id>.json`:
+
+```json
+{
+  "tool_calls": [{"tool": "get_blocking_stats", "arguments": {"server_name": "lab-b", "hours_back": 12, "as_of": "2026-01-15T06:00:00Z"}}],
+  "answer": {"finding_id": "blocking-lab-b", "...": "what the schema.json of the component asks for"},
+  "original_sql": "query-variants only: the text of the query that the variants were written for"
+}
+```
+
+`tool_calls` lists the calls that the answer rests on, in order, and each must be a tool of the allow list of the component. The runner does not count the answer's own `StructuredOutput` call against `max_tool_calls` of a step with tools, so an investigation lists at most 6. A tool that the answer cites as evidence must be one of these calls, and not a tool called only for another server, or the runner makes an `ok` answer `unavailable`. A call that gave an error result ends the replay in `error`, see "When it cannot answer". A cited call counts as one that worked only when its result comes before the answer call, which the replay always writes. The night folder loader reads only the `.json` files at the top of a night, so this folder does not disturb the tool files.
+
+**When it cannot answer.** It ends in an error result, with exit code 1, that names the component and the finding. The step then says `error`, never `ok` and never an empty answer. These cases do it:
+
+- The finding has no recorded answer, or the file cannot be used.
+- A recorded call is not on the allow list of the step.
+- Lite gives an error result for a recorded call, for example `no recording of get_blocking_stats for server lab-b in night lab-night-1`. The `tool_result` of that call has `is_error` true in the stream, and no later call is made.
+- Lite does not answer a recorded call, answers it with an HTTP error or a redirect, or sends a reply that is not JSON. The `tool_result` says `the call did not get an answer: <class name>`, for example `HTTPError` for a redirect, with no token and no target address in it. The replay follows no redirect and uses no proxy of the environment, so the token goes only to the address of `--mcp-config` (#635). A JSON-RPC error of Lite keeps its text, with the token written as `[hidden]` if the text quotes it.
+- The `original_sql` of a query-variants input is not the text that the answer was written for. A change of the query in the night needs a new answer.
+
+Since PR 232 the message of the step holds the reason: `the agent run failed: error_during_execution: <the reason>`, cut so that the whole message is at most 300 characters. A reason longer than that is cut in the message, and the recorded CLI run by hand with the input of the step on stdin shows it whole (this form shows a missing answer, and a call needs the MCP config of the runner). A Windows box writes `python` where the command says `python3`:
+
+```
+python3 engines/lite-replay/replay_claude.py -p --output-format stream-json --mcp-config "{}" --system-prompt-file components/investigation-step/prompt.md < input.json
+```
+
+The last line is the result event, and its `errors` list holds the reason, as the real CLI writes an `error_*` result (there is no `result` key).

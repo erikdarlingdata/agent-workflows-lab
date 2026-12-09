@@ -1,0 +1,21 @@
+{
+  "description": "#301: 1, the no-break space U+00A0, 234 can read as 1234, so it is one refused run, and not the numbers 1 and 234 that the data holds.",
+  "input": {
+    "data": {
+      "rows": 1,
+      "more": 234
+    },
+    "report": "The scan read 1\u00a0234 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "1 U+00A0 234"
+    ],
+    "notes": [
+      "write the number with no separator"
+    ]
+  }
+}

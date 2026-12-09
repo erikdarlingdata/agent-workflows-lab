@@ -1,0 +1,17 @@
+{
+  "description": "numbers_required is true and the report holds no number. The status stays empty, continue is false and the exit code is 1.",
+  "input": {
+    "data": {
+      "count": 4
+    },
+    "report": "No blocking was found last night.",
+    "numbers_required": true
+  },
+  "expect": {
+    "status": "empty",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "message_count": 1
+  }
+}

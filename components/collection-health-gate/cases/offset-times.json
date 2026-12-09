@@ -1,0 +1,113 @@
+{
+  "description": "Both collectors write local times with a UTC offset. The blocking runs, read with their offset, cover the window. The deadlock runs show the same clock hours as the window, but at +05:00 every one of them is five hours before window_start. A gate that drops the offset, flips its sign or ignores its minutes gives the wrong result for one source or both.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {
+        "source": "blocking",
+        "max_gap_seconds": 1200
+      },
+      {
+        "source": "deadlocks",
+        "max_gap_seconds": 1200
+      }
+    ],
+    "runs": [
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T05:35:00+05:30",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T05:50:00+05:30",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T06:05:00+05:30",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T06:20:00+05:30",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T06:35:00+05:30",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T06:50:00+05:30",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T07:05:00+05:30",
+        "succeeded": true
+      },
+      {
+        "source": "blocking",
+        "ran_at": "2026-01-15T07:20:00+05:30",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T00:05:00+05:00",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T00:20:00+05:00",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T00:35:00+05:00",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T00:50:00+05:00",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T01:05:00+05:00",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T01:20:00+05:00",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T01:35:00+05:00",
+        "succeeded": true
+      },
+      {
+        "source": "deadlocks",
+        "ran_at": "2026-01-15T01:50:00+05:00",
+        "succeeded": true
+      }
+    ]
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": false,
+    "sources": {
+      "blocking": "ok",
+      "deadlocks": "not_collected"
+    },
+    "details": {
+      "deadlocks": {
+        "runs_in_window": 0
+      }
+    }
+  }
+}

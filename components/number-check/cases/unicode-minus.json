@@ -1,0 +1,17 @@
+{
+  "description": "The minus sign U+2212 is a minus. The data holds 5 and the report says \u22125.",
+  "input": {
+    "data": {
+      "delta": 5
+    },
+    "report": "The change was \u22125."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "\u22125"
+    ]
+  }
+}

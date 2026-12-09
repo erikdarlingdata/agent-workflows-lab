@@ -1,0 +1,21 @@
+{
+  "description": "#270: the data holds the same full-width text as the report. The run is refused all the same: the check reads only the digits 0 to 9, and a data string is no number.",
+  "input": {
+    "data": {
+      "note": "Waits \uff19\uff19 ms.",
+      "reports": 2
+    },
+    "report": "There were 2 reports. Waits \uff19\uff19 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "U+FF19 U+FF19"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

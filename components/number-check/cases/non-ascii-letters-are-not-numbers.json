@@ -1,0 +1,16 @@
+{
+  "description": "#270: letters outside ASCII (U+00E9, the Kelvin sign U+212A, full-width A U+FF21, long s U+017F) are not numbers, so a report that holds them and no number passes.",
+  "input": {
+    "data": {
+      "waits": 0
+    },
+    "numbers_required": false,
+    "report": "The caf\u00e9 database had no waits; the letters \u212a, \uff21 and \u017f are not numbers."
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "checked": 0,
+    "unsupported": []
+  }
+}

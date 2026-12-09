@@ -1,0 +1,37 @@
+{
+  "description": "The workflow expects 'deadlocks', but the run log names the collector 'deadlock'. A filter on the wrong name returns no rows, which is a valid and empty answer. A gate that checks only the sources the run log names passes it.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {"source": "blocking", "max_gap_seconds": 1200},
+      {"source": "deadlocks", "max_gap_seconds": 1200}
+    ],
+    "runs": [
+      {"source": "blocking", "ran_at": "2026-01-15T00:05:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:20:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:35:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T00:50:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:05:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:20:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:35:00Z", "succeeded": true},
+      {"source": "blocking", "ran_at": "2026-01-15T01:50:00Z", "succeeded": true},
+      {"source": "deadlock", "ran_at": "2026-01-15T00:05:00Z", "succeeded": true},
+      {"source": "deadlock", "ran_at": "2026-01-15T00:20:00Z", "succeeded": true},
+      {"source": "deadlock", "ran_at": "2026-01-15T00:35:00Z", "succeeded": true},
+      {"source": "deadlock", "ran_at": "2026-01-15T00:50:00Z", "succeeded": true},
+      {"source": "deadlock", "ran_at": "2026-01-15T01:05:00Z", "succeeded": true},
+      {"source": "deadlock", "ran_at": "2026-01-15T01:20:00Z", "succeeded": true},
+      {"source": "deadlock", "ran_at": "2026-01-15T01:35:00Z", "succeeded": true},
+      {"source": "deadlock", "ran_at": "2026-01-15T01:50:00Z", "succeeded": true}
+    ]
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": false,
+    "sources": {"blocking": "ok", "deadlocks": "not_collected"},
+    "unexpected_sources": ["deadlock"],
+    "details": {"deadlocks": {"runs_in_window": 0}}
+  }
+}

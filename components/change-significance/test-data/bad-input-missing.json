@@ -1,0 +1,28 @@
+{
+  "note": "No metric, no current.",
+  "input": {
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ]
+  },
+  "expect": {
+    "status": "precondition",
+    "decision": "undecided",
+    "continue": false,
+    "reasons": [
+      "metric is missing: it needs a name and a unit",
+      "current is missing"
+    ]
+  }
+}

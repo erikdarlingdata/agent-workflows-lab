@@ -1,0 +1,71 @@
+{
+  "note": "A week of 28,000 ms against one day of 7,000 ms. Per hour the total rose 75%, so the confirmed regression stays.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "confirm": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "totals": {
+      "baseline": 28000,
+      "current": 7000,
+      "baseline_hours": 168,
+      "current_hours": 24
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "regression",
+    "continue": false,
+    "stats": {
+      "total_change_relative": 0.75
+    },
+    "reasons": [
+      "The median of current is 70.5 ms (12 samples) against 40 ms in baseline (12 samples): +30.5 ms, +76.2%.",
+      "The median of confirm, the later window, is 70.5 ms (12 samples) against 40 ms in baseline (12 samples): +30.5 ms, +76.2%.",
+      "The later window shows it too, so it is a regression.",
+      "The total per hour rose by 75.0% too, so it costs more in total as well."
+    ]
+  }
+}

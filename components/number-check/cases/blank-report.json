@@ -1,0 +1,16 @@
+{
+  "description": "A report with no characters, or only white space, is a failed step upstream and not a report with no numbers. The check stops with precondition and never says empty.",
+  "input": {
+    "data": {
+      "count": 4
+    },
+    "report": "  \n "
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "message_count": 1
+  }
+}

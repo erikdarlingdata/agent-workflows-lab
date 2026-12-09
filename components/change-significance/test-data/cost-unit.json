@@ -1,0 +1,59 @@
+{
+  "note": "Optimizer cost estimates are not measurements.",
+  "input": {
+    "metric": {
+      "name": "estimated_subtree_cost",
+      "unit": "query cost"
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "confirm": [
+      70,
+      72,
+      69,
+      71,
+      73,
+      70,
+      68,
+      72,
+      71,
+      70,
+      69,
+      74
+    ]
+  },
+  "expect": {
+    "status": "precondition",
+    "decision": "undecided",
+    "continue": false,
+    "reasons": [
+      "metric.unit is \"query cost\": an optimizer cost is an estimate, not a measurement. Compare measured times or reads"
+    ]
+  }
+}

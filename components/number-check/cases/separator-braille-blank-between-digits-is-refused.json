@@ -1,0 +1,21 @@
+{
+  "description": "#301: the Braille blank U+2800 (So) shows as a space, so 1, U+2800, 234 is one refused run, and not the numbers 1 and 234 that the data holds.",
+  "input": {
+    "data": {
+      "rows": 1,
+      "more": 234
+    },
+    "report": "The scan read 1\u2800234 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "1 U+2800 234"
+    ],
+    "notes": [
+      "write the number with no separator"
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "description": "#270: a Roman numeral eight (U+2167) is a letter number, and the check refuses it.",
+  "input": {
+    "data": {
+      "waits": 4
+    },
+    "report": "The server has \u2167 cores and 4 waits."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "U+2167"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

@@ -1,0 +1,126 @@
+{
+ "description": "test-server-2 has a gate with status ok, continue true and a result of collection healthy but no sources list. Nothing shows that a collector ran, so it is not counted as healthy.",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    }
+   },
+   {
+    "server": "test-server-2",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy"
+    }
+   }
+  ],
+  "build": {
+   "status": "ok",
+   "continue": true,
+   "findings": [
+    {
+     "id": "blocking-test-server-1",
+     "kind": "blocking",
+     "server": "test-server-1",
+     "category": "blocking"
+    }
+   ],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [
+    {
+     "server": "test-server-2",
+     "category": "deadlock",
+     "status": "precondition",
+     "reason": "no gate result"
+    },
+    {
+     "server": "test-server-2",
+     "category": "blocking",
+     "status": "precondition",
+     "reason": "no gate result"
+    },
+    {
+     "server": "test-server-2",
+     "category": "cpu_regression",
+     "status": "precondition",
+     "reason": "no gate result"
+    }
+   ],
+   "not_investigated": []
+  },
+  "investigations": [
+   {
+    "finding_id": "blocking-test-server-1",
+    "investigation": {
+     "status": "ok",
+     "continue": true,
+     "result": {
+      "finding_id": "blocking-test-server-1",
+      "status": "ok",
+      "summary": "There were 2 blocked process reports.",
+      "evidence": []
+     },
+     "cost_usd": 0.05,
+     "tool_data_truncated": false,
+     "tool_data": []
+    },
+    "check_input": {
+     "status": "ok",
+     "continue": true
+    },
+    "number_check": {
+     "status": "ok",
+     "continue": true,
+     "checked": 2,
+     "unsupported": []
+    }
+   }
+  ]
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_contains": [
+  "- Servers: 2, collection healthy on 1.",
+  "- `test-server-2`: `collection healthy` (`ok`)"
+ ],
+ "md_not_contains": [
+  "collection healthy on 2"
+ ]
+}

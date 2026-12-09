@@ -1,0 +1,54 @@
+{
+ "description": "When the schedule cannot be read the gap limit is unknown. The source gets a read error, so the gate says unavailable, and the default frequency of the config sets the limit.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": [
+   "deadlocks"
+  ],
+  "collection_logs": {
+   "deadlocks": {
+    "server": "test-server-1",
+    "hours_back": 6,
+    "effective_start": null,
+    "window_truncated": false,
+    "truncated": false,
+    "run_count": 1,
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:55:00Z",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "SUCCESS",
+      "error_message": null
+     }
+    ]
+   }
+  },
+  "schedules": {
+   "deadlocks": {
+    "status": "error",
+    "message": "Error during get_collector_schedules: boom"
+   }
+  }
+ },
+ "expect": {
+  "status": "error",
+  "gate_input": {
+   "expected": [
+    {
+     "source": "deadlocks",
+     "max_gap_seconds": 900
+    }
+   ],
+   "read_errors": [
+    {
+     "source": "deadlocks"
+    }
+   ]
+  }
+ }
+}

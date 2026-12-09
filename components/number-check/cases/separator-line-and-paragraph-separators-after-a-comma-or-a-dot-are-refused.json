@@ -1,0 +1,33 @@
+{
+  "description": "#355: U+2028 and U+2029 after a comma or a dot, and before a dot that has a digit after it, hide as U+2060 does. 1, then U+2028, then 234 can show as 1,234, 12. then U+2029 then 5 as 12.5, and a minus sign, U+2028, then .5 as -.5. Each is one refused run with the note for a line break, and the numbers beside it that the data holds do not support it.",
+  "input": {
+    "data": {
+      "a": 1,
+      "b": 234,
+      "c": 12,
+      "d": 5,
+      "e": 0.5
+    },
+    "report": "The scan read 1,\u2028234 rows, 12.\u20295 ms and -\u2028.5 deltas."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 6,
+    "unsupported": [
+      "U+2028 234",
+      "U+2029 5",
+      "U+2028"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break"
+    ],
+    "contexts": [
+      "The scan read 1,U+2028 234 rows, 12.U+2029 5 ms and",
+      "ead 1,U+2028 234 rows, 12.U+2029 5 ms and -U+2028.5 deltas.",
+      "rows, 12.U+2029 5 ms and -U+2028.5 deltas."
+    ]
+  }
+}

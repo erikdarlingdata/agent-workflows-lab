@@ -1,0 +1,32 @@
+{
+  "description": "#355: U+2028 or U+2029 on both sides of a comma hides as U+2060 does. 1, then U+2028, a comma, U+2028 and 234 can show as 1,234 when each separator draws as nothing. The join after the comma looks back past the gap before it, so each side is one refused run, and the data does not hold 1,234 or 5,678.",
+  "input": {
+    "data": {
+      "a": 1,
+      "b": 234,
+      "c": 5,
+      "d": 678
+    },
+    "report": "The scan read 1\u2028,\u2028234 rows and 5\u2029,\u2029678 pages."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 4,
+    "unsupported": [
+      "U+2028 234",
+      "U+2029 678"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break"
+    ],
+    "contexts": [
+      "The scan read 1 U+2028,U+2028 234 rows and 5 U+2029,U+2029 678 pa",
+      "1 U+2028,U+2028 234 rows and 5 U+2029,U+2029 678 pages."
+    ],
+    "messages": [
+      "2 number(s) in the report are not in the data: U+2028 234, U+2029 678. The check ran and the report failed it. Read the report."
+    ]
+  }
+}

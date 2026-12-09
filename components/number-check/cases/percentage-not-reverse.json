@@ -1,0 +1,18 @@
+{
+  "description": "The data holds 12.5 as a percentage. The report says 0.125% and 125%. The data is never divided to match the report. (1250% would match, because a percentage accepts the data times 100.)",
+  "input": {
+    "data": {
+      "cpu_pct": 12.5
+    },
+    "report": "The share was 0.125%, not 125%."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "0.125%",
+      "125%"
+    ]
+  }
+}

@@ -1,0 +1,270 @@
+{
+ "description": "Night 1, then night 2 with blocking unavailable, then night 2 again with blocking read. The rerun changes the history, and it still leaves the .bak as the file of night 1, because the newest run in the stored file is the run key of the rerun.",
+ "plants": [
+  "a_rerun_of_the_newest_night_is_copied_to_bak"
+ ],
+ "initial": {},
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-15T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-14T18:00:00Z",
+      "end": "2026-01-15T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": true,
+    "stored": true,
+    "run_key": "morning-check:2026-01-15T06Z",
+    "reasons": [],
+    "report": [
+     "New: blocking on test-server-1 (test-server-1/blocking)."
+    ]
+   },
+   "listing": [
+    "morning-check.json"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15T06Z"
+   }
+  },
+  {
+   "input": {
+    "window_end": "2026-01-16T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-15T18:00:00Z",
+      "end": "2026-01-16T06:00:00Z"
+     },
+     "findings": [],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      }
+     ],
+     "could_not_check": [
+      {
+       "server": "test-server-1",
+       "category": "blocking",
+       "status": "unavailable",
+       "reason": "test"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression",
+       "status": "not_collected",
+       "reason": "test"
+      }
+     ]
+    },
+    "investigations": []
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": false,
+    "stored": true,
+    "run_key": "morning-check:2026-01-16T06Z",
+    "reasons": [
+     "test-server-1/blocking: today's read was unavailable, so items from it that are missing today stay open as not checked",
+     "test-server-1/cpu_regression: today's read was not_collected, so items from it that are missing today stay open as not checked"
+    ],
+    "report": [
+     "Not checked: blocking on test-server-1 (test-server-1/blocking). Today's read of test-server-1/blocking was unavailable, so it stays open. Last seen 2026-01-15."
+    ]
+   },
+   "listing": [
+    "morning-check.json",
+    "morning-check.json.bak"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-16T06Z"
+   },
+   "bak_is_the_file_before": true
+  },
+  {
+   "input": {
+    "window_end": "2026-01-16T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-15T18:00:00Z",
+      "end": "2026-01-16T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": true,
+    "stored": true,
+    "run_key": "morning-check:2026-01-16T06Z",
+    "reasons": [],
+    "report": [
+     "Chronic: blocking on test-server-1 (test-server-1/blocking). Open 1 day, seen in 2 runs."
+    ]
+   },
+   "listing": [
+    "morning-check.json",
+    "morning-check.json.bak"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-16T06Z"
+   },
+   "bak_is_the_file_of_run": 1
+  }
+ ]
+}

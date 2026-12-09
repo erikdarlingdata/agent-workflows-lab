@@ -1,0 +1,25 @@
+{
+  "note": "The reader could not connect and said so, with its reason: keep its word and its reason.",
+  "result": {
+    "status": "unavailable",
+    "items": [],
+    "source": "system_health deadlocks",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    },
+    "reasons": [
+      "the reader could not connect to the source"
+    ]
+  },
+  "control": null,
+  "expect": {
+    "status": "unavailable",
+    "continue": false,
+    "can_report_clean": false,
+    "complete": false,
+    "reasons": [
+      "the reader could not connect to the source"
+    ]
+  }
+}

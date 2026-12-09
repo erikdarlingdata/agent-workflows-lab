@@ -1,0 +1,58 @@
+{
+  "note": "Today found nothing, every read was clean, and the open item on dbo.Posts is gone. The report says Resolved, so the status is ok, not empty.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "retired": [],
+    "reasons": [],
+    "report": [
+      "Resolved: Sessions blocked on dbo.Posts (blocking)."
+    ]
+  }
+}

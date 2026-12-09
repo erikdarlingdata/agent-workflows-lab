@@ -1,0 +1,91 @@
+{
+  "note": "The run of the 13th had the wrong year in checked_at, 2027. The run of the 14th is earlier than that, so it is refused. The reason names the run with the wrong time and the way back.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-14",
+    "checked_at": "2026-01-14T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        },
+        {
+          "run_key": "morning-check:2026-01-13",
+          "checked_at": "2027-01-13T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2027-01-13T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12",
+            "morning-check:2026-01-13"
+          ]
+        }
+      },
+      "before_last_run": {
+        "workflow": "morning-check",
+        "version": 1,
+        "runs": [
+          {
+            "run_key": "morning-check:2026-01-12",
+            "checked_at": "2026-01-12T07:05:00Z",
+            "sources": {
+              "blocking": "ok"
+            }
+          }
+        ],
+        "items": {
+          "blocking|blocked_by|dbo.posts": {
+            "source": "blocking",
+            "title": "Sessions blocked on dbo.Posts",
+            "state": "open",
+            "first_seen": "2026-01-12T07:05:00Z",
+            "open_since": "2026-01-12T07:05:00Z",
+            "last_seen": "2026-01-12T07:05:00Z",
+            "resolved_at": null,
+            "seen_in": [
+              "morning-check:2026-01-12"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "history": null,
+    "reasons": [
+      "checked_at 2026-01-14T07:05:00Z is earlier than 2027-01-13T07:05:00Z, the time of run morning-check:2026-01-13; if that time is wrong, run morning-check:2026-01-13 again with the right time"
+    ],
+    "report": []
+  }
+}

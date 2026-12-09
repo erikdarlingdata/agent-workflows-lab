@@ -1,0 +1,14 @@
+{
+ "description": "window_hours \"12\" is text, not a whole number.",
+ "now": "2026-12-05T07:00:00Z",
+ "input": {
+  "window_hours": "12"
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "window_hours must be a whole number of hours, 1 or more"
+  ]
+ }
+}

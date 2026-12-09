@@ -1,0 +1,82 @@
+{
+ "description": "The history step answers unavailable with stored true: nothing could be compared, and the new history is on disk. The section says it could not compare and that the history was stored, keeps its reasons and report lines, and the JSON says stored true. It never says the history was not updated (#494).",
+ "plants": [
+  "a_history_that_could_not_compare_reads_as_not_updated",
+  "a_history_that_could_not_compare_says_not_updated"
+ ],
+ "input": {
+  "run_key": "history",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "history": {
+   "status": "unavailable",
+   "continue": true,
+   "complete": false,
+   "stored": true,
+   "reasons": [
+    "no source was read cleanly, so nothing could be compared"
+   ],
+   "report": [
+    "Not checked: Blocking on test-server-1 (test-server-1/blocking). Today's read of blocking was unavailable, so it stays open. Last seen 2026-01-13."
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Since the last run",
+  "lines": [
+   "",
+   "Could not compare with the history: `unavailable`. The new history was stored, with its items kept open.",
+   "",
+   "- `no source was read cleanly, so nothing could be compared`",
+   "- `Not checked: Blocking on test-server-1 (test-server-1/blocking). Today's read of blocking was unavailable, so it stays open. Last seen 2026-01-13.`",
+   ""
+  ]
+ },
+ "json_history": {
+  "ran": true,
+  "status": "unavailable",
+  "complete": false,
+  "stored": true,
+  "report": [
+   "Not checked: Blocking on test-server-1 (test-server-1/blocking). Today's read of blocking was unavailable, so it stays open. Last seen 2026-01-13."
+  ],
+  "reasons": [
+   "no source was read cleanly, so nothing could be compared"
+  ]
+ }
+}

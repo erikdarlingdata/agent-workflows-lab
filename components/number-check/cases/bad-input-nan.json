@@ -1,0 +1,11 @@
+{
+  "description": "NaN is not valid JSON, and a data number that is not a number cannot support anything.",
+  "input_text": "{\"data\": {\"a\": NaN}, \"report\": \"1\"}",
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "message_count": 1
+  }
+}

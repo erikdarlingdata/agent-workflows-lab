@@ -1,0 +1,15 @@
+{
+  "description": "The only digits in the report are inside identifiers. That is a report with no numbers.",
+  "input": {
+    "data": {
+      "count": 4
+    },
+    "report": "SQL2019 and sp_who2 were reachable."
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "checked": 0,
+    "unsupported": []
+  }
+}

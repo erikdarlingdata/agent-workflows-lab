@@ -1,0 +1,15 @@
+{
+  "description": "The input is a JSON list and not an object.",
+  "input": [
+    1,
+    2,
+    3
+  ],
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "message_count": 1
+  }
+}

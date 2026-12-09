@@ -1,0 +1,37 @@
+{
+  "note": "The reader could not connect.",
+  "result": {
+    "status": "empty",
+    "items": [],
+    "source": "system_health deadlocks",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    }
+  },
+  "control": {
+    "source": "system_health deadlocks",
+    "instance": "example-instance",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    },
+    "reachable": false,
+    "can_read": true,
+    "collecting": true,
+    "oldest_kept": null,
+    "newest_kept": null,
+    "activity_in_window": null,
+    "longest_quiet_minutes": null,
+    "error": null
+  },
+  "expect": {
+    "status": "unavailable",
+    "continue": false,
+    "can_report_clean": false,
+    "complete": false,
+    "reasons": [
+      "the reader could not reach the source"
+    ]
+  }
+}

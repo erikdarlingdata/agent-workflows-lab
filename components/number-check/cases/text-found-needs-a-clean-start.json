@@ -1,0 +1,17 @@
+{
+  "description": "The time 12:44 is the tail of 03:12:44 in the data, and a time never matches the tail of a longer one, so it is not found.",
+  "input": {
+    "data": {
+      "deadlock_time": "2026-12-04T03:12:44Z"
+    },
+    "report": "The deadlock was at 12:44."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "12:44"
+    ]
+  }
+}

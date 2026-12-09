@@ -1,0 +1,14 @@
+{
+ "description": "A webhook that asks for 24 hours when config.json says 12 is refused. The key is the key of the window end only, so a window of another length would be filed under the key of the full night and keep the full run from writing its report.",
+ "now": "2026-12-05T07:00:00Z",
+ "input": {
+  "window_hours": 24
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "window_hours 24 is not the window_hours of config.json (12). The run key is the key of the full window, so a shorter or longer read would be filed as that night"
+  ]
+ }
+}

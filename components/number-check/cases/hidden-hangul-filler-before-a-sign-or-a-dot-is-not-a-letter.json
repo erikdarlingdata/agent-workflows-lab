@@ -1,0 +1,18 @@
+{
+  "description": "#301: a Hangul filler (U+3164) before a minus sign or a dot touches no digit, and it is not a letter of a word, so -5% keeps its sign and is not the 5% that the data holds, and .5 is read and checked.",
+  "input": {
+    "data": {
+      "delta": 5
+    },
+    "report": "CPU changed by \u3164-5%, and the ratio was \u3164.5."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "-5%",
+      ".5"
+    ]
+  }
+}

@@ -1,0 +1,1426 @@
+"""Test of ledger_step.py: the two steps that call the run ledger, run against a fake sqlcmd on the PATH.
+
+    python engines/morning-check/tests/test_ledger_step.py
+
+The fake (fake_sqlcmd.py) keeps runs and claims in a file and answers like the ledger, so a retry in these cases meets the
+claim of the first call. Each CHECK is one scenario that returns a list of problems, empty when the step did right. The
+planted defects replace one rule of ledger_step.py each, and each names the check that must catch it.
+"""
+import contextlib
+import copy
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import casebase as cb
+
+sys.path.insert(0, str(cb.MC))
+import build_findings  # noqa: E402
+import ledger_step  # noqa: E402
+import mc_common  # noqa: E402
+import write_report  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+CONFIG = mc_common.load_config()
+PASSWORD = "Test-Password-0123456789"
+FULL = cb.load(cb.MC / "cases" / "write_report" / "report-shows-every-part-and-never-calls-a-stop-clean.json")["input"]
+WINDOW_KEY = FULL["run_key"]
+RUN = "n8n-100-20261205T070000Z"
+OTHER_RUN = "n8n-101-20261205T071500Z"
+SETTINGS = {"ledger_server": "test-server", "ledger_database": "AgentWorkflowsLab", "ledger_sqlcmd": None,
+            "ledger_login": "test_login", "ledger_password_command": [sys.executable, "-c", f"print({PASSWORD!r})"]}
+
+
+@contextlib.contextmanager
+def fake_ledger(fail=None, with_sqlcmd=True):
+    """The fake sqlcmd first on the PATH. Yields the folder with state.json and calls.jsonl."""
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        fake = HERE / "fake_sqlcmd.py"
+        if os.name == "nt":
+            (folder / "sqlcmd.cmd").write_text(f'@"{sys.executable}" "{fake}" %*\r\n')
+        else:
+            (folder / "sqlcmd").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n')
+            (folder / "sqlcmd").chmod(folder.joinpath("sqlcmd").stat().st_mode | stat.S_IXUSR)
+        path = str(folder) + os.pathsep + os.environ["PATH"] if with_sqlcmd else str(folder / "nothing-here")
+        env = {"PATH": path, "FAKE_SQLCMD_DIR": str(folder), "FAKE_SQLCMD_FAIL": json.dumps(fail or {})}
+        with mock.patch.dict(os.environ, env):
+            os.environ.pop("SQLCMDPASSWORD", None)
+            yield folder
+
+
+def calls(folder):
+    path = folder / "calls.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def procedures(folder):
+    return [c["procedure"] for c in calls(folder)]
+
+
+def ledger(doc, settings=SETTINGS):
+    return ledger_step.run_ledger(doc, CONFIG, settings)
+
+
+def write(doc, folder, settings=SETTINGS, **extra):
+    """write-report-with-ledger on a copy of FULL, with the reports in a folder of this check."""
+    full = dict(copy.deepcopy(FULL), ledger_run_key=RUN, **extra)
+    return ledger_step.write_report_with_ledger(full, CONFIG, settings, report_dir=str(folder / "reports"))
+
+
+def reports(folder):
+    return sorted(p.name for p in (folder / "reports").glob("*")) if (folder / "reports").exists() else []
+
+
+def is_exactly(label, actual, expect):
+    return [] if actual == expect else [f"{label}: expected {expect!r}, got {actual!r}"]
+
+
+# ---------------------------------------------------------------------------------------------------- the checks
+
+
+def check_start_run_decisions():
+    problems = []
+    with fake_ledger() as folder:
+        out = ledger({"call": "start_run", "run_key": RUN, "scheduled_for": "2026-12-05T07:00:00Z", "started_by": "schedule"})
+        problems += is_exactly("started", (out["status"], out["continue"], out["decision"], out["started_by"], out["messages"]),
+                               ("ok", True, "started", "schedule", []))
+        problems += is_exactly("the time sent", calls(folder)[0]["scheduled_for"], "2026-12-05T07:00:00+00:00")
+        out = ledger({"call": "start_run", "run_key": RUN})
+        problems += is_exactly("resumed", (out["status"], out["continue"], out["decision"]), ("ok", True, "resumed"))
+        ledger({"call": "finish_run", "run_key": RUN, "run_status": "failed"})
+        out = ledger({"call": "start_run", "run_key": RUN})
+        problems += is_exactly("restarted", (out["status"], out["continue"], out["decision"]), ("ok", True, "restarted"))
+    return problems
+
+
+def check_manual_start_has_no_time():
+    with fake_ledger() as folder:
+        out = ledger({"call": "start_run", "run_key": RUN})
+        sent = calls(folder)[0]["tsql"]
+        return is_exactly("a start with no time", (out["started_by"], "@scheduled_for = NULL" in sent, "'manual'" in sent), ("manual", True, True))
+
+
+def check_already_succeeded_stops_the_run():
+    with fake_ledger():
+        ledger({"call": "start_run", "run_key": RUN})
+        ledger({"call": "finish_run", "run_key": RUN, "run_status": "succeeded"})
+        out = ledger({"call": "start_run", "run_key": RUN})
+        return is_exactly("already_succeeded", (out["status"], out["continue"], out["decision"], out["messages"]),
+                          ("ok", False, "already_succeeded",
+                           [f"run key {RUN} already ended as succeeded, so this run is stopped before any step"]))
+
+
+def check_an_unknown_decision_stops():
+    with fake_ledger(fail={"start_run": "decision:perhaps"}):
+        out = ledger({"call": "start_run", "run_key": RUN})
+        return is_exactly("unknown decision", (out["status"], out["continue"], out["messages"]),
+                          ("error", False, ["start_run answered the decision 'perhaps'"]))
+
+
+def check_finish_run():
+    with fake_ledger() as folder:
+        ledger({"call": "start_run", "run_key": RUN})
+        out = ledger({"call": "finish_run", "run_key": RUN, "run_status": "succeeded"})
+        problems = is_exactly("finish_run", (out["status"], out["continue"], out["run_status"], out["messages"]), ("ok", True, "succeeded", []))
+        return problems + is_exactly("status sent", calls(folder)[-1]["run_status"], "succeeded")
+
+
+def check_finish_run_takes_incomplete_and_a_restart_reopens_it():
+    """#418: the run ended and its report went out, but its list of findings was incomplete. A retry may build the whole list."""
+    problems = []
+    with fake_ledger() as folder:
+        ledger({"call": "start_run", "run_key": RUN})
+        out = ledger({"call": "finish_run", "run_key": RUN, "run_status": "incomplete"})
+        problems += is_exactly("finish_run incomplete", (out["status"], out["continue"], out.get("run_status"), out["messages"]),
+                               ("ok", True, "incomplete", []))
+        problems += is_exactly("status sent", calls(folder)[-1]["run_status"], "incomplete")
+        out = ledger({"call": "start_run", "run_key": RUN})
+        problems += is_exactly("restarted", (out["status"], out["continue"], out["decision"]), ("ok", True, "restarted"))
+    with fake_ledger() as folder:
+        out = ledger({"call": "finish_run", "run_key": RUN, "run_status": "partial"})
+        problems += is_exactly("another word", (out["status"], out["continue"], out["messages"], procedures(folder)),
+                               ("precondition", False, ["run_status must be succeeded, failed or incomplete"], []))
+    return problems
+
+
+def check_an_error_of_the_ledger_stops():
+    problems = []
+    for call, doc in (("start_run", {"call": "start_run", "run_key": RUN}),
+                      ("finish_run", {"call": "finish_run", "run_key": RUN, "run_status": "failed"})):
+        with fake_ledger(fail={call: "error"}):
+            out = ledger(doc)
+            problems += is_exactly(call, (out["status"], out["continue"], out["messages"]),
+                                   ("error", False, [f"{call} failed with exit code 1: Msg 50033, Level 16, State 1, Server test, Line 1 The ledger refused this call."]))
+    return problems
+
+
+def check_a_timeout_stops_and_is_not_an_error_of_the_ledger():
+    with fake_ledger(fail={"start_run": "timeout"}):
+        with mock.patch.object(ledger_step, "CALL_TIMEOUT_SECONDS", 2):
+            out = ledger({"call": "start_run", "run_key": RUN})
+    return is_exactly("timeout", (out["status"], out["continue"], out["messages"]),
+                      ("unavailable", False, ["start_run timed out after 2 s, so its outcome is unknown"]))
+
+
+def check_no_sqlcmd_stops():
+    with fake_ledger(with_sqlcmd=False):
+        out = ledger({"call": "start_run", "run_key": RUN})
+    return is_exactly("no sqlcmd", (out["status"], out["continue"], out["messages"]),
+                      ("unavailable", False, ["sqlcmd was not found on the PATH"]))
+
+
+def check_an_answer_with_no_row_stops():
+    with fake_ledger(fail={"start_run": "garbage"}):
+        out = ledger({"call": "start_run", "run_key": RUN})
+    return is_exactly("no row", (out["status"], out["continue"], out["messages"]),
+                      ("error", False, ["start_run did not answer with one result row"]))
+
+
+BAD_VALUES = ["x'; DROP TABLE dbo.run_ledger_run; --", 'x" y', "x y", "x;y", "", "a" * 201, "x\ny", "xé", "x~y"]
+
+
+def check_a_value_that_fails_the_character_rule_never_reaches_the_tsql():
+    problems = []
+    for bad in BAD_VALUES:
+        for doc in ({"call": "start_run", "run_key": bad},
+                    {"call": "start_run", "run_key": RUN, "workflow_name": bad},
+                    {"call": "finish_run", "run_key": bad, "run_status": "failed"}):
+            with fake_ledger() as folder:
+                out = ledger(doc)
+                problems += is_exactly(f"bad value {bad[:12]!r}", (out["status"], out["continue"], procedures(folder)), ("precondition", False, []))
+        with fake_ledger() as folder:
+            out = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), ledger_run_key=bad), CONFIG, SETTINGS,
+                                                       report_dir=str(folder / "reports"))
+            problems += is_exactly(f"bad ledger_run_key {bad[:12]!r}", (out["status"], procedures(folder), reports(folder)), ("precondition", [], []))
+        with fake_ledger() as folder:
+            out = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), ledger_run_key=RUN, run_key=bad), CONFIG, SETTINGS,
+                                                       report_dir=str(folder / "reports"))
+            problems += is_exactly(f"bad window key {bad[:12]!r}", (out["status"], procedures(folder), reports(folder)), ("precondition", [], []))
+    return problems
+
+
+def check_a_bad_time_or_started_by_never_reaches_the_tsql():
+    problems = []
+    for doc in ({"call": "start_run", "run_key": RUN, "scheduled_for": "2026-12-05'; DROP TABLE x; --"},
+                {"call": "start_run", "run_key": RUN, "scheduled_for": "2026-12-05T07:00:00"},
+                {"call": "start_run", "run_key": RUN, "started_by": "me'; --"},
+                {"call": "finish_run", "run_key": RUN, "run_status": "done"},
+                {"call": "drop_run", "run_key": RUN}):
+        with fake_ledger() as folder:
+            out = ledger(doc)
+            problems += is_exactly(str(doc), (out["status"], out["continue"], procedures(folder)), ("precondition", False, []))
+    return problems
+
+
+def check_the_password_reaches_only_the_sqlcmd_child_environment():
+    problems = []
+    with fake_ledger() as folder:
+        before = dict(os.environ)
+        out = ledger({"call": "start_run", "run_key": RUN})
+        problems += is_exactly("the call went through", out["continue"], True)
+        call = calls(folder)[0]
+        problems += is_exactly("the child saw the password", call["password_seen"], PASSWORD)
+        problems += [f"the password is on the command line: {call['args']}" for arg in call["args"] if PASSWORD in arg]
+        problems += [] if "-P" not in call["args"] else ["-P is on the command line"]
+        problems += is_exactly("the login", call["args"][call["args"].index("-U") + 1], "test_login")
+        problems += [] if os.environ.get("SQLCMDPASSWORD") is None else ["the password is in the environment of the runner"]
+        problems += is_exactly("the environment of the runner", dict(os.environ), before)
+        problems += [] if PASSWORD not in json.dumps(out) else ["the password is in the answer"]
+    return problems
+
+
+def check_the_password_is_not_in_an_answer_that_stops():
+    with fake_ledger(fail={"start_run": "error"}):
+        out = ledger({"call": "start_run", "run_key": RUN})
+    return [] if PASSWORD not in json.dumps(out) else ["the password is in the answer"]
+
+
+def check_no_login_uses_windows_authentication_and_no_password():
+    with fake_ledger() as folder:
+        out = ledger({"call": "start_run", "run_key": RUN}, dict(SETTINGS, ledger_login=None, ledger_password_command=None))
+        call = calls(folder)[0]
+        return is_exactly("no login", (out["continue"], "-E" in call["args"], "-U" in call["args"], call["password_seen"]),
+                          (True, True, False, None))
+
+
+def check_a_login_with_no_password_command_is_a_precondition():
+    with fake_ledger() as folder:
+        out = ledger({"call": "start_run", "run_key": RUN}, dict(SETTINGS, ledger_password_command=None))
+        return is_exactly("login without password", (out["status"], out["continue"], out["messages"], procedures(folder)),
+                          ("precondition", False, ["ledger_login is set, so ledger_password_command must be a command as a list"], []))
+
+
+def check_a_go_writes_the_report_and_ends_the_claim_as_finished():
+    with fake_ledger() as folder:
+        out = write(folder, folder)
+        problems = is_exactly("go", (out["status"], out["continue"], out["written"], out["ledger"]),
+                              ("ok", True, True, {"decision": "go", "attempts": 1, "holder_run_key": RUN}))
+        problems += is_exactly("the calls", procedures(folder), ["begin_step", "finish_step"])
+        problems += is_exactly("the report", reports(folder), [f"{WINDOW_KEY}.json", f"{WINDOW_KEY}.md"])
+        sent = calls(folder)
+        problems += is_exactly("the claim", (sent[0]["effect_key"], sent[1]["effect_key"], sent[1]["attempt"], sent[1]["step_status"]),
+                               (f"write-report:{WINDOW_KEY}", f"write-report:{WINDOW_KEY}", 1, "finished"))
+        problems += is_exactly("the claim is stale after 600 s and may be taken over",
+                               ("@stale_after_seconds = 600" in sent[0]["tsql"], "@take_over_stale = 1" in sent[0]["tsql"]), (True, True))
+        return problems
+
+
+def clean_night_build():
+    """A build of a quiet night, as build_findings writes it: every server and category in nothing_found, no finding, status
+    empty and continue false. The write of it gives no investigations, because the build has no finding to name."""
+    build = dict(copy.deepcopy(FULL["build"]), status="empty", findings=[], **{"continue": False})
+    build["could_not_check"], build["not_investigated"] = [], []
+    build["nothing_found"] = [{"server": s["server"], "category": c} for s in FULL["servers"]
+                              for c in ("deadlock", "blocking", "cpu_regression")]
+    return build
+
+
+def check_findings_complete_follows_the_status_of_the_build():
+    """#418, #431, #430 item 8: true only for a build that went on with the status ok or empty (the whole answer of the runner at
+    the exit code that mc.main gives for its output, 0 for continue true and 1 for false, or a bare output, with continue a
+    boolean, true for ok, and no findings for empty) and that leaves no server out of every list. Every
+    other status, no status, a build that is no object, an ok that did not go on (continue the text true, continue 1, exit
+    code 1) and a server left out are false, so the last step of an engine ends the run as incomplete and not as succeeded."""
+    problems = []
+    wrapped = {"exit_code": 0, "stderr_tail": "", "output": dict(copy.deepcopy(FULL["build"]), status="ok")}
+    server_left_out = dict(copy.deepcopy(FULL["build"]), status="ok")
+    server_left_out["could_not_check"] = [x for x in server_left_out["could_not_check"] if x["server"] != "test-server-3"]
+    builds = [("ok", dict(FULL["build"], status="ok"), True),
+              ("empty with the findings of the full night", dict(FULL["build"], status="empty"), False),
+              ("empty, a clean night", clean_night_build(), True),
+              ("the runner's wrapper of a clean night, exit code 1", {"exit_code": 1, "stderr_tail": "", "output": clean_night_build()}, True),
+              ("the runner's wrapper of a clean night, exit code 0", {"exit_code": 0, "stderr_tail": "", "output": clean_night_build()}, False),
+              ("unavailable", dict(FULL["build"], status="unavailable"), False),
+              ("not_collected", dict(FULL["build"], status="not_collected"), False),
+              ("precondition", dict(FULL["build"], status="precondition"), False),
+              ("error", dict(FULL["build"], status="error"), False),
+              ("no status", {k: v for k, v in FULL["build"].items() if k != "status"}, False),
+              ("a runner refusal", {"error": "the step timed out"}, False),
+              ("the runner's wrapper of ok", wrapped, True),
+              ("ok, continue the text true", dict(FULL["build"], status="ok", **{"continue": "true"}), False),
+              ("ok, continue 1", dict(FULL["build"], status="ok", **{"continue": 1}), False),
+              ("ok, continue false", dict(FULL["build"], status="ok", **{"continue": False}), False),
+              ("the runner's wrapper of ok at exit code 1", {**wrapped, "exit_code": 1}, False),
+              ("empty with findings, continue false", dict(FULL["build"], status="empty", **{"continue": False}), False),
+              ("ok with a server left out of every list", server_left_out, False)]
+    for label, build, expect in builds:
+        with fake_ledger() as folder:
+            quiet = "clean night" in label
+            out = write(folder, folder, build=build, **({"investigations": []} if quiet else {}))
+            problems += is_exactly(f"findings_complete for {label}", out.get("findings_complete"), expect)
+            if label == "ok":
+                problems += is_exactly("a go carries it", (out["status"], out["written"], out.get("findings_complete")), ("ok", True, True))
+                again = write(folder, folder, build=build)
+                problems += is_exactly("already_done carries it", (again["status"], again["already_written"], again.get("findings_complete")),
+                                       ("ok", True, True))
+    with fake_ledger() as folder:
+        full = dict(copy.deepcopy(FULL), build=dict(FULL["build"], status="ok"))
+        out = ledger_step.write_report_with_ledger(full, CONFIG, SETTINGS, report_dir=str(folder / "reports"))
+        problems += is_exactly("a stop has the field too", (out["status"], out["continue"], out.get("findings_complete")), ("precondition", False, True))
+    return problems
+
+
+def check_already_done_takes_findings_complete_from_the_report_on_disk():
+    """#418, round 1 of PR 424: an already_done call writes nothing and keeps the report of the first attempt, so the field
+    follows that report and not the build of the retry. Both orders, for the run key of the first attempt and for a new one."""
+    problems = []
+    ok, error = dict(FULL["build"], status="ok"), dict(FULL["build"], status="error")
+    stopped = dict(FULL["build"], status="ok", **{"continue": "true"})
+    left_out = dict(copy.deepcopy(FULL["build"]), status="ok")
+    left_out["could_not_check"] = [x for x in left_out["could_not_check"] if x["server"] != "test-server-3"]
+    for label, first, retry, expect in (("an error build first and an ok retry", error, ok, False),
+                                        ("an ok build first and an error retry", ok, error, True),
+                                        ("an ok build that did not go on first and an ok retry", stopped, ok, False),
+                                        ("an ok build that left a server out first and an ok retry", left_out, ok, False)):
+        for run in (RUN, OTHER_RUN):
+            with fake_ledger() as folder:
+                write(folder, folder, build=first)
+                out = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), build=retry, ledger_run_key=run), CONFIG, SETTINGS,
+                                                           report_dir=str(folder / "reports"))
+                problems += is_exactly(f"{label}, run {run}", (out["ledger"]["decision"], out["already_written"], out["findings_complete"]),
+                                       ("already_done", True, expect))
+    for label, content in (("a json that is not json", b"{not json"), ("a json that is not utf-8", b"\xff\xfe\x00\x80"),
+                           ("an empty json", b""), ("a json that is a list", b"[]"),
+                           ("a json with no build_status", b"{}"), ("a json with build_status null", b'{"build_status": null}')):
+        with fake_ledger() as folder:
+            write(folder, folder, build=dict(FULL["build"], status="ok"))
+            (folder / "reports" / f"{WINDOW_KEY}.json").write_bytes(content)
+            out = write(folder, folder, build=dict(FULL["build"], status="ok"))
+            problems += is_exactly(f"findings_complete for {label}", (out["ledger"]["decision"], out["findings_complete"]), ("already_done", False))
+    with fake_ledger() as folder:
+        write(folder, folder, build=clean_night_build(), investigations=[])
+        out = write(folder, folder, build=dict(clean_night_build(), status="error"), investigations=[])
+        problems += is_exactly("a build that answered empty", out["findings_complete"], True)
+    return problems
+
+
+def cannot_read(path):
+    try:
+        Path(path).read_bytes()
+    except OSError:
+        return True
+    return False
+
+
+@contextlib.contextmanager
+def unreadable(path):
+    """Takes the read right of the file at `path` away as far as the platform lets a test do it, and yields whether the file
+    is now unreadable. Windows: a byte range lock held by this process, which another handle cannot read through. Elsewhere: mode 0,
+    which does not stop root. The caller says so when it yields False (#430)."""
+    if os.name == "nt":
+        import msvcrt
+        with open(path, "r+b") as held:
+            try:
+                msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                yield False
+                return
+            try:
+                yield cannot_read(path)
+            finally:
+                held.seek(0)
+                msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        mode = Path(path).stat().st_mode
+        Path(path).chmod(0)
+        try:
+            yield cannot_read(path)
+        finally:
+            Path(path).chmod(mode)
+
+
+@contextlib.contextmanager
+def read_raises_permission_error(path):
+    """The read of `path`, and of no other file, raises PermissionError through a patch of Path.read_text. It runs on every
+    platform and for every user, root included, which the mode 0 file does not (#430, review of PR 440)."""
+    real_read_text = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        if self == Path(path):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_read_text(self, *args, **kwargs)
+
+    with mock.patch.object(Path, "read_text", read_text):
+        yield
+
+
+def check_a_json_that_is_there_and_cannot_be_read_is_not_complete():
+    """#430, from the review of PR 424: report_on_disk_is_complete meets an OSError when the json is there and cannot be read
+    (a folder in its place, a lock, no read right). The report that went out cannot be shown to be complete, so the field is false.
+    The folder case and the patched read (PermissionError) run everywhere. The unreadable file runs when the platform lets the
+    test take the read right away (the lock on Windows, mode 0 for a user who is not root) and says so on stderr when it did not."""
+    problems = []
+    ok = dict(FULL["build"], status="ok")
+    with fake_ledger() as folder:
+        write(folder, folder, build=ok)
+        json_path = folder / "reports" / f"{WINDOW_KEY}.json"
+        json_path.unlink()
+        json_path.mkdir()
+        out = write(folder, folder, build=ok)
+        problems += is_exactly("a folder in the place of the json", (out["ledger"]["decision"], out["already_written"], out["findings_complete"]),
+                               ("already_done", True, False))
+    with fake_ledger() as folder:
+        write(folder, folder, build=ok)
+        json_path = folder / "reports" / f"{WINDOW_KEY}.json"
+        with read_raises_permission_error(json_path):
+            out = write(folder, folder, build=ok)
+        problems += is_exactly("a json whose read raises PermissionError", (out["ledger"]["decision"], out["already_written"], out["findings_complete"]),
+                               ("already_done", True, False))
+    with fake_ledger() as folder:
+        write(folder, folder, build=ok)
+        json_path = folder / "reports" / f"{WINDOW_KEY}.json"
+        with unreadable(json_path) as made:
+            if made:
+                out = write(folder, folder, build=ok)
+                problems += is_exactly("a json that cannot be read", (out["ledger"]["decision"], out["already_written"], out["findings_complete"]),
+                                       ("already_done", True, False))
+            else:
+                print(f"note: this platform ({os.name}) could not make the json unreadable, so that part of {__name__} did not run", file=sys.stderr)
+    return problems
+
+
+def check_only_the_boolean_true_in_the_json_on_disk_counts_as_complete():
+    """#431: the json on disk is complete only when it holds `findings_complete` the boolean true, the field that write_report.py
+    writes from the one rule of the banner. A build_status of ok or empty beside it does not count (a report with that word and
+    no field, as an older write left it), and neither does a value that is not the boolean true (the text true, 1, a list)."""
+    problems = []
+    for label, content in (("true", {"findings_complete": True}), ("false", {"findings_complete": False}),
+                           ("the text true", {"findings_complete": "true"}), ("1", {"findings_complete": 1}),
+                           ("null", {"findings_complete": None}), ("a list that holds true", {"findings_complete": [True]}),
+                           ("no field, build_status ok", {"build_status": "ok"}), ("no field, build_status empty", {"build_status": "empty"}),
+                           ("false, build_status ok", {"findings_complete": False, "build_status": "ok"})):
+        with fake_ledger() as folder:
+            write(folder, folder, build=dict(FULL["build"], status="ok"))
+            (folder / "reports" / f"{WINDOW_KEY}.json").write_text(json.dumps(content), encoding="utf-8")
+            out = write(folder, folder, build=dict(FULL["build"], status="ok"))
+            problems += is_exactly(f"findings_complete for a json with {label}", (out["ledger"]["decision"], out["findings_complete"]),
+                                   ("already_done", label == "true"))
+    return problems
+
+
+def check_the_history_of_the_night_reaches_the_report():
+    """write-report-with-ledger forwards every field but its own two, so the answer of "Finding history" is in both files."""
+    line = "New: blocking on test-server-1 (test-server-1/blocking)."
+    history = {"status": "ok", "continue": True, "exit_code": 0, "stderr_tail": "",
+               "output": {"status": "ok", "continue": True, "complete": True, "stored": True, "run_key": f"morning-check:{WINDOW_KEY}",
+                          "reasons": [], "report": [line], "messages": []}}
+    with fake_ledger() as folder:
+        out = write(None, folder, history=history)
+        problems = is_exactly("go", (out["status"], out["continue"], out["written"]), ("ok", True, True))
+        if out.get("written"):
+            on_disk = json.loads(Path(out["json_path"]).read_text(encoding="utf-8"))
+            problems += is_exactly("the history in the JSON report", on_disk.get("history"),
+                                   {"ran": True, "status": "ok", "complete": True, "stored": True, "report": [line], "reasons": []})
+            problems += is_exactly("the line in the Markdown report",
+                                   f"- `{line}`" in Path(out["md_path"]).read_text(encoding="utf-8"), True)
+        return problems
+
+
+def history_of_status(status, stored):
+    """The answer of the history step, as the runner gives it, with one status word and its `stored`."""
+    return {"status": status, "continue": True, "exit_code": 0, "stderr_tail": "",
+            "output": {"status": status, "continue": True, "complete": status == "ok", "stored": stored,
+                       "run_key": f"morning-check:{WINDOW_KEY}", "reasons": ["a reason of the step"], "report": [],
+                       "messages": ["a reason of the step"]}}
+
+
+def check_a_failed_history_ends_the_night_as_incomplete_and_a_history_that_was_stored_does_not():
+    """#494 item 5: the engines end the night from `findings_complete` of the report write, so a history that could not be stored
+    makes it false, with `history_failed` true beside it, and the build is ok in every row so only the history differs. A history that
+    did not run, one that was updated, and one that could not compare but stored the new history leave it true. A partial page
+    (no `stored`, a `stored` that is not the boolean true) and a word the step never gives end it as incomplete too."""
+    problems = []
+    ok = dict(FULL["build"], status="ok")
+    for label, history, expect_failed in (("no history input", None, False),
+                                          ("ok and stored", history_of_status("ok", True), False),
+                                          ("empty and stored", history_of_status("empty", True), False),
+                                          ("unavailable and stored", history_of_status("unavailable", True), False),
+                                          ("not_collected and stored", history_of_status("not_collected", True), False),
+                                          ("unavailable and not stored", history_of_status("unavailable", False), True),
+                                          ("not_collected and not stored", history_of_status("not_collected", False), True),
+                                          ("precondition", history_of_status("precondition", False), True),
+                                          ("error", history_of_status("error", False), True),
+                                          ("a refusal of the runner", {"error": "the step timed out"}, True),
+                                          # field-2 Low 1 of round 1: a page that is partial, and a word the step never gives. Only a
+                                          # status of the four words with `stored` the boolean true is a history that the report can
+                                          # stand on.
+                                          ("ok with no stored", {"status": "ok"}, True),
+                                          ("ok and not stored", {"status": "ok", "stored": False}, True),
+                                          ("empty and stored as text", {"status": "empty", "stored": "true"}, True),
+                                          ("a word the step never gives, stored", history_of_status("bogus", True), True)):
+        with fake_ledger() as folder:
+            out = write(folder, folder, build=ok, history=history)
+            problems += is_exactly(f"{label}", (out["status"], out["findings_complete"], out["history_failed"]),
+                                   ("ok", not expect_failed, expect_failed))
+    return problems
+
+
+def check_an_already_done_answer_reads_the_history_of_the_report_that_went_out():
+    """#494 item 5: the retry of a night meets already_done and keeps the first report, and the history step of the retry answers
+    precondition (the report is on disk, #482), so its own answer must not end the night as incomplete, and a first attempt whose
+    history failed still does, whatever history the retry brings."""
+    problems = []
+    ok = dict(FULL["build"], status="ok")
+    for label, first, retry, expect_failed in (("a stored history first, a precondition retry", history_of_status("ok", True),
+                                                history_of_status("precondition", False), False),
+                                               ("a failed history first, an ok retry", history_of_status("error", False),
+                                                history_of_status("ok", True), True),
+                                               ("a failed history first, no history on the retry", history_of_status("precondition", False),
+                                                None, True)):
+        with fake_ledger() as folder:
+            write(folder, folder, build=ok, history=first)
+            out = write(folder, folder, build=ok, history=retry)
+            problems += is_exactly(label, (out["ledger"]["decision"], out["findings_complete"], out["history_failed"]),
+                                   ("already_done", not expect_failed, expect_failed))
+    with fake_ledger() as folder:
+        write(folder, folder, build=ok, history=history_of_status("ok", True))
+        (folder / "reports" / f"{WINDOW_KEY}.json").write_bytes(b"{not json")
+        out = write(folder, folder, build=ok, history=history_of_status("error", False))
+        problems += is_exactly("a json that cannot be read", (out["findings_complete"], out["history_failed"]), (False, False))
+    return problems
+
+
+def check_the_investigations_of_the_night_reach_the_report():
+    """write-report-with-ledger forwards every field but its own two, so the investigations, which carry the verdict of each finding,
+    are in the report. Without them every finding reads as not investigated (#72, plant L2 of the review of PR 51)."""
+    with fake_ledger() as folder:
+        out = write(None, folder)
+        problems = is_exactly("go", (out["status"], out["continue"], out["written"]), ("ok", True, True))
+        if out.get("written"):
+            on_disk = json.loads(Path(out["json_path"]).read_text(encoding="utf-8"))
+            problems += is_exactly("the verdict of each finding in the JSON report",
+                                   [(f["id"], f["verdict"], f["investigation_status"]) for f in on_disk.get("findings", [])],
+                                   [("blocking-test-server-1", "numbers supported", "ok"),
+                                    ("deadlock-test-server-1", "stopped by the number check", "ok"),
+                                    ("cpu_regression-test-server-1", "numbers not verified", "unavailable")])
+    return problems
+
+
+def check_the_key_of_the_window_comes_from_window_end():
+    with fake_ledger() as folder:
+        doc = {k: v for k, v in copy.deepcopy(FULL).items() if k != "run_key"}
+        out = ledger_step.write_report_with_ledger(dict(doc, window_end="2026-01-15T06:00:00Z", ledger_run_key=RUN), CONFIG, SETTINGS,
+                                                   report_dir=str(folder / "reports"))
+        return is_exactly("window key", (calls(folder)[0]["effect_key"], out.get("run_key")), ("write-report:2026-01-15T06Z", "2026-01-15T06Z"))
+
+
+def check_a_second_run_of_the_window_gets_already_done_and_writes_nothing():
+    with fake_ledger() as folder:
+        write(folder, folder)
+        files = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (folder / "reports").iterdir()}
+        sent = len(calls(folder))
+        out = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), ledger_run_key=OTHER_RUN), CONFIG, SETTINGS,
+                                                   report_dir=str(folder / "reports"))
+        problems = is_exactly("already_done", (out["status"], out["continue"], out["written"], out["already_written"], out["ledger"]),
+                              ("ok", True, False, True, {"decision": "already_done", "attempts": 1, "holder_run_key": RUN}))
+        problems += is_exactly("the message", out["messages"], [
+            f"write-report:{WINDOW_KEY} was already done by run {RUN}, so nothing was written. "
+            "To write the night again, move its files out and send rerun with a number that this night has not used yet, from 1 to 9"])
+        problems += is_exactly("the paths of the night", (Path(out["md_path"]).name, Path(out["json_path"]).name),
+                               (f"{WINDOW_KEY}.md", f"{WINDOW_KEY}.json"))
+        problems += is_exactly("only begin_step ran", procedures(folder)[sent:], ["begin_step"])
+        problems += is_exactly("the files", {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (folder / "reports").iterdir()}, files)
+        return problems
+
+
+def check_a_rerun_claims_its_own_key_and_writes_again():
+    problems = []
+    with fake_ledger() as folder:
+        write(folder, folder)
+        for p in (folder / "reports").iterdir():  # the READMEs rerun a night by moving its files out
+            p.unlink()
+        out = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), ledger_run_key=OTHER_RUN, rerun=1), CONFIG, SETTINGS,
+                                                   report_dir=str(folder / "reports"))
+        problems += is_exactly("rerun 1", (out["status"], out["continue"], out.get("written"), out["ledger"]["decision"]), ("ok", True, True, "go"))
+        problems += is_exactly("the key", calls(folder)[-2]["effect_key"], f"write-report:{WINDOW_KEY}:r1")
+        problems += is_exactly("the report", reports(folder), [f"{WINDOW_KEY}.json", f"{WINDOW_KEY}.md"])
+        again = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), ledger_run_key=RUN, rerun=1), CONFIG, SETTINGS,
+                                                     report_dir=str(folder / "reports"))
+        problems += is_exactly("rerun 1 twice", again["ledger"]["decision"], "already_done")
+    return problems
+
+
+def check_a_rerun_outside_1_to_9_is_a_precondition():
+    problems = []
+    for bad in (0, 10, -1, "1", 1.5, True):
+        with fake_ledger() as folder:
+            out = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), ledger_run_key=RUN, rerun=bad), CONFIG, SETTINGS,
+                                                       report_dir=str(folder / "reports"))
+            problems += is_exactly(f"rerun {bad!r}", (out["status"], out["continue"], out["messages"], procedures(folder), reports(folder)),
+                                   ("precondition", False, ["rerun must be a whole number from 1 to 9"], [], []))
+    return problems
+
+
+def check_a_claim_that_is_in_progress_writes_nothing():
+    with fake_ledger() as folder:
+        ledger_step.sqlcmd_call("begin_step", f"EXECUTE dbo.run_ledger_begin_step @run_key = N'{OTHER_RUN}', @step_name = N'write-report', "
+                                f"@effect_key = N'write-report:{WINDOW_KEY}';", SETTINGS)
+        out = write(folder, folder)
+        problems = is_exactly("in_progress", (out["status"], out["continue"], out["messages"], out["ledger"]["decision"]),
+                              ("unavailable", False,
+                               [f"write-report:{WINDOW_KEY} is held by run {OTHER_RUN} and has not ended, so nothing was written"],
+                               "in_progress"))
+        return problems + is_exactly("nothing written or ended", (reports(folder), procedures(folder)), ([], ["begin_step", "begin_step"]))
+
+
+def check_a_stale_answer_writes_nothing():
+    with fake_ledger(fail={"begin_step": "decision:stale"}) as folder:
+        out = write(folder, folder)
+        return is_exactly("stale", (out["status"], out["continue"], out["messages"], reports(folder), procedures(folder)),
+                          ("error", False, ["begin_step answered the decision 'stale', so nothing was written"], [], ["begin_step"]))
+
+
+def check_an_error_or_a_timeout_of_begin_step_writes_nothing():
+    problems = []
+    with fake_ledger(fail={"begin_step": "error"}) as folder:
+        out = write(folder, folder)
+        problems += is_exactly("error", (out["status"], out["continue"], out["messages"], reports(folder)),
+                               ("error", False, ["begin_step failed with exit code 1: Msg 50033, Level 16, State 1, Server test, Line 1 The ledger refused this call."], []))
+    with fake_ledger(fail={"begin_step": "timeout"}) as folder:
+        with mock.patch.object(ledger_step, "CALL_TIMEOUT_SECONDS", 2):
+            out = write(folder, folder)
+        problems += is_exactly("timeout", (out["status"], out["continue"], out["messages"], reports(folder)),
+                               ("unavailable", False, ["begin_step timed out after 2 s, so its outcome is unknown"], []))
+    with fake_ledger(fail={"begin_step": "garbage"}) as folder:
+        out = write(folder, folder)
+        problems += is_exactly("no row", (out["status"], out["continue"], reports(folder)), ("error", False, []))
+    return problems
+
+
+def check_a_failed_write_ends_the_claim_as_failed_so_the_next_call_may_write():
+    problems = []
+    with fake_ledger() as folder:
+        bad = dict(copy.deepcopy(FULL), ledger_run_key=RUN)
+        bad["servers"] = []
+        out = ledger_step.write_report_with_ledger(bad, CONFIG, SETTINGS, report_dir=str(folder / "reports"))
+        problems += is_exactly("a refused write", (out["status"], out["continue"], out["ledger"]["decision"]), ("precondition", False, "go"))
+        problems += is_exactly("the claim ended as failed", [c["step_status"] for c in calls(folder) if c["procedure"] == "finish_step"], ["failed"])
+        good = write(folder, folder)
+        problems += is_exactly("the next call", (good["status"], good["continue"], good.get("written"), good["ledger"]["decision"],
+                                                 good["ledger"]["attempts"]), ("ok", True, True, "go", 2))
+        # the second claim is attempt 2, and finish_step must say so or the ledger refuses it
+        problems += is_exactly("the attempts sent", [c["attempt"] for c in calls(folder) if c["procedure"] == "finish_step"], [1, 2])
+    return problems
+
+
+def check_a_claim_that_could_not_be_ended_after_the_write_is_an_error_and_keeps_the_report():
+    with fake_ledger(fail={"finish_step": "error"}) as folder:
+        out = write(folder, folder)
+        return is_exactly("finish_step error", (out["status"], out["continue"], out["written"], out["messages"], reports(folder)),
+                          ("error", False, True,
+                           [f"the claim write-report:{WINDOW_KEY} was not ended: finish_step failed with exit code 1: "
+                            "Msg 50033, Level 16, State 1, Server test, Line 1 The ledger refused this call."],
+                           [f"{WINDOW_KEY}.json", f"{WINDOW_KEY}.md"]))
+
+
+def check_a_retry_after_a_write_meets_the_claim_of_the_first():
+    with fake_ledger() as folder:
+        write(folder, folder)
+        second = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), ledger_run_key=OTHER_RUN), CONFIG, SETTINGS,
+                                                      report_dir=str(folder / "reports"))
+        return is_exactly("retry", (second["ledger"]["decision"], second["written"]), ("already_done", False))
+
+
+def check_the_command_line_gives_the_exit_code_of_continue():
+    problems = []
+    with fake_ledger() as folder:
+        config = folder / "config.json"
+        config.write_text(json.dumps(SETTINGS))
+        env = dict(os.environ, STEP_RUNNER_CONFIG=str(config))
+        for stdin, code, word in ((json.dumps({"call": "start_run", "run_key": RUN}), 0, "ok"),
+                                  (json.dumps({"call": "start_run", "run_key": "a b"}), 1, "precondition")):
+            r = subprocess.run([sys.executable, str(cb.MC / "ledger_step.py"), "run-ledger"], input=stdin.encode(), env=env,
+                               capture_output=True, cwd=str(cb.MC.parents[1]))
+            problems += is_exactly("exit code and word", (r.returncode, json.loads(r.stdout)["status"]), (code, word))
+        r = subprocess.run([sys.executable, str(cb.MC / "ledger_step.py"), "no-such-step"], input=b"{}", env=env, capture_output=True)
+        problems += is_exactly("an unknown step", (r.returncode, json.loads(r.stdout)["status"]), (1, "precondition"))
+        problems += [] if PASSWORD not in r.stdout.decode() + r.stderr.decode() else ["the password is in the output"]
+    return problems
+
+
+def check_a_claim_that_is_done_with_no_files_in_the_report_folder_is_an_error_and_never_a_go_on():
+    problems = []
+    for gone in (("md", "json"), ("md",), ("json",)):
+        with fake_ledger() as folder:
+            write(folder, folder)
+            for ext in gone:
+                (folder / "reports" / f"{WINDOW_KEY}.{ext}").unlink()
+            out = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), ledger_run_key=OTHER_RUN), CONFIG, SETTINGS,
+                                                       report_dir=str(folder / "reports"))
+            problems += is_exactly(f"files gone {gone}", (out["status"], out["continue"], out["messages"], out["ledger"]["decision"]),
+                                   ("error", False,
+                                    [f"write-report:{WINDOW_KEY} was already done by run {RUN}, but its files are not in the report folder, "
+                                     "so nothing was written. Send rerun with a number that this night has not used yet, from 1 to 9"],
+                                    "already_done"))
+            problems += is_exactly(f"nothing written {gone}", len(reports(folder)), 2 - len(gone))
+    return problems
+
+
+def check_a_rerun_that_found_a_different_report_ends_its_claim_as_failed_so_the_next_rerun_of_that_number_writes():
+    problems = []
+    with fake_ledger() as folder:
+        write(folder, folder)
+        other = copy.deepcopy(FULL)
+        other["build"]["not_investigated"] = []
+        out = ledger_step.write_report_with_ledger(dict(other, ledger_run_key=OTHER_RUN, rerun=1), CONFIG, SETTINGS,
+                                                   report_dir=str(folder / "reports"))
+        problems += is_exactly("differs", (out["status"], out["continue"], out["written"], out["differs"], out["ledger"]["decision"]),
+                               ("ok", False, False, True, "go"))
+        problems += is_exactly("the claim of the rerun", [c["step_status"] for c in calls(folder) if c["procedure"] == "finish_step"],
+                               ["finished", "failed"])
+        for p in (folder / "reports").iterdir():  # the person moves the files out, as the message says, and sends the same number
+            p.unlink()
+        again = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), ledger_run_key=OTHER_RUN, rerun=1), CONFIG, SETTINGS,
+                                                     report_dir=str(folder / "reports"))
+        problems += is_exactly("the same number again", (again["status"], again["continue"], again.get("written"), again["ledger"]["decision"],
+                                                         again["ledger"]["attempts"]), ("ok", True, True, "go", 2))
+    return problems
+
+
+def check_a_rerun_that_found_the_same_report_ends_its_claim_as_finished():
+    with fake_ledger() as folder:
+        write(folder, folder)
+        out = ledger_step.write_report_with_ledger(dict(copy.deepcopy(FULL), ledger_run_key=OTHER_RUN, rerun=1), CONFIG, SETTINGS,
+                                                   report_dir=str(folder / "reports"))
+        return is_exactly("same report", (out["status"], out["continue"], out["written"], out["already_written"], out["differs"],
+                                          [c["step_status"] for c in calls(folder) if c["procedure"] == "finish_step"]),
+                          ("ok", True, False, True, False, ["finished", "finished"]))
+
+
+LOGIN_SCRIPT = cb.MC / "ledger_login.sql"
+PASSWORD_VARIABLE = "$(LedgerPassword)"
+PASSWORD_LINE = "PASSWORD = N'$(LedgerPassword)',"
+# sqlcmd scripting variables are not case sensitive, and neither are the names of Windows environment variables, so every search
+# for the variable ignores case (from the review of PR 52).
+VARIABLE_ANY_CASE = re.compile(re.escape(PASSWORD_VARIABLE), re.IGNORECASE)
+# The code of the guard batch with its comments removed, as it must stand in ledger_login.sql: one text, so that the login it names,
+# the order of the disable and the throw, and the conditions of the three arms are all pinned (from the review of PR 52).
+GUARD_CODE = r"""DECLARE
+    @message nvarchar(400) = NULL,
+    @password nvarchar(128) = N'',
+    @sql nvarchar(max) = N'';
+
+SELECT
+    @message =
+        CASE
+            WHEN sl.password_hash IS NULL
+            THEN N'The runner cannot read the password hash of lab_ledger_writer, so the password was not checked and the login is now disabled. Run this script as a login with CONTROL SERVER (or, from SQL Server 2022, VIEW ANY CRYPTOGRAPHICALLY SECURED DEFINITION), then run ALTER LOGIN lab_ledger_writer ENABLE.'
+            WHEN PWDCOMPARE(N'', sl.password_hash) = 1
+            THEN N'The password of lab_ledger_writer was empty, so the login is now disabled. Set LedgerPassword, run this script again, then run ALTER LOGIN lab_ledger_writer ENABLE.'
+            WHEN PWDCOMPARE(N'$' + N'(LedgerPassword)', sl.password_hash) = 1
+            THEN N'The password of lab_ledger_writer was the name of the variable, so the login is now disabled. Set LedgerPassword, run this script again, then run ALTER LOGIN lab_ledger_writer ENABLE.'
+        END
+FROM sys.sql_logins AS sl
+WHERE sl.name = N'lab_ledger_writer';
+
+IF @message IS NOT NULL
+BEGIN
+    ALTER LOGIN
+        lab_ledger_writer
+    DISABLE;
+
+    SELECT
+        @password = CONVERT(nvarchar(64), CRYPT_GEN_RANDOM(32), 2) + N'-a!';
+
+    SELECT
+        @sql = N'ALTER LOGIN lab_ledger_writer WITH PASSWORD = N''' + @password + N''';';
+
+    EXECUTE sys.sp_executesql
+        @sql;
+
+    THROW 50002, @message, 1;
+END;"""
+
+
+def login_script_text():
+    return LOGIN_SCRIPT.read_text(encoding="utf-8")
+
+
+def check_the_login_script_holds_the_password_only_as_the_value_of_password():
+    """#47: on the lab SQL Server 2022 an Extended Events session held the password from an IF in the batch that sets it, as the
+    statement and as the batch. The script has no sqlcmd to run here, so this reads the text: the variable may stand only as the
+    value of PASSWORD, in the two statements that make or change the login. The empty check is a step before sqlcmd."""
+    lines = [line.strip() for line in login_script_text().splitlines() if VARIABLE_ANY_CASE.search(line)]
+    # The whole line, not its start: from the review of PR 52, an IF after the value on the same line was passed by a start check.
+    return (is_exactly("the lines that hold the variable", [line for line in lines if line != PASSWORD_LINE], [])
+            + is_exactly("the statements that set the password", len(lines), 2))
+
+
+def check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable():
+    """#47, from the review of PR 52: the step before sqlcmd is the first guard, and a reader who runs sqlcmd some other way has
+    none. Then the Go sqlcmd leaves the text of the variable in the script, and that text, which is in this repository, becomes
+    the password of a login with the rights of the writer role. The batch after the password batch compares that text with the
+    password hash of the login, and it holds no variable itself, so sqlcmd cannot replace it. It was run on the lab SQL Server
+    2022 with a throwaway login: the variable unset disables the login and stops with 50002, a real password passes."""
+    batches = re.split(r"^GO\s*$", login_script_text(), flags=re.M)
+    password_batches = [i for i, batch in enumerate(batches) if PASSWORD_LINE in batch]
+    guards = [i for i, batch in enumerate(batches) if "PWDCOMPARE" in batch]
+    if len(password_batches) != 1 or guards != [password_batches[0] + 1]:
+        return [f"the batches: the password batch is {password_batches}, the batches with PWDCOMPARE are {guards}, expected one each and the second right after"]
+    guard = batches[guards[0]]
+    code = re.sub(r"/\*.*?\*/", "", guard, flags=re.S).strip()
+    return (is_exactly("the guard holds no variable", VARIABLE_ANY_CASE.search(guard) is not None, False)
+            + is_exactly("the code of the guard", code, GUARD_CODE)
+            # SQL Server nests block comments, so the strip above, which ends a comment at the first closing mark, does not read the
+            # guard as the server does. A guard with one comment, and so one opening and one closing mark, is read the same by both
+            # (from the review of PR 52, plants C1 and C2).
+            + is_exactly("the comment marks of the guard", (guard.count("/*"), guard.count("*/")), (1, 1)))
+
+
+def check_a_time_with_another_offset_is_sent_as_the_same_moment_in_utc():
+    with fake_ledger() as folder:
+        out = ledger({"call": "start_run", "run_key": RUN, "scheduled_for": "2026-12-05T09:00:00+02:00", "started_by": "schedule"})
+        return (is_exactly("the call went through", out["continue"], True)
+                + is_exactly("the time sent", calls(folder)[0]["scheduled_for"], "2026-12-05T07:00:00+00:00"))
+
+
+def check_a_password_of_the_host_never_reaches_a_call_that_uses_windows_authentication():
+    with fake_ledger() as folder:
+        with mock.patch.dict(os.environ, {ledger_step.PASSWORD_ENV: "a-password-of-the-host"}):
+            out = ledger({"call": "start_run", "run_key": RUN}, dict(SETTINGS, ledger_login=None, ledger_password_command=None))
+            call = calls(folder)[0]
+            return is_exactly("no login", (out["continue"], "-E" in call["args"], call["password_seen"]), (True, True, None))
+
+
+def check_the_step_reads_the_settings_of_the_file_the_runner_was_started_with():
+    with tempfile.TemporaryDirectory() as tmp:
+        config = Path(tmp) / "runner.json"
+        config.write_text(json.dumps({"ledger_server": "server-of-the-runner-file"}))
+        with mock.patch.dict(os.environ, {"STEP_RUNNER_CONFIG": str(config)}):
+            return is_exactly("settings", ledger_step.mc.load_runner_config(), {"ledger_server": "server-of-the-runner-file"})
+
+
+def check_the_waits_inside_a_step_stay_under_the_limit_of_the_runner_for_it():
+    """One call is the password command plus sqlcmd. run-ledger makes one call. write-report-with-ledger makes two, and the write
+    reads the token for at most mc_common.TOKEN_SECONDS (#648) and is otherwise quick, so it must still end under its limit: a stuck call then says so itself and the runner does not stop the step first."""
+    steps = json.loads((cb.MC.parent / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
+    limits = {s["name"]: s["timeout_seconds"] for s in steps}
+    one_call = ledger_step.PASSWORD_COMMAND_TIMEOUT_SECONDS + ledger_step.CALL_TIMEOUT_SECONDS
+    return (is_exactly("run-ledger", one_call < limits["morning-check-run-ledger"], True)
+            + is_exactly("write-report-with-ledger", 2 * one_call + mc_common.TOKEN_SECONDS < limits["morning-check-write-report-with-ledger"], True))
+
+
+def check_the_report_written_through_the_ledger_hides_the_token_in_the_gates():
+    """#648: the write of this step is a report too, so it gets the token reader, and the text of a gate is hidden in it."""
+    problems = []
+    with fake_ledger() as folder:
+        full = dict(copy.deepcopy(FULL), ledger_run_key=RUN)
+        full["servers"][0]["gate"] = {"status": "error", "continue": False,
+                                      "messages": [f"list_servers answered error: {cb.TOKEN.upper()} tail"]}
+        out = ledger_step.write_report_with_ledger(full, CONFIG, SETTINGS, report_dir=str(folder / "reports"),
+                                                   token_reader=lambda: cb.TOKEN)
+        problems += is_exactly("the write", (out["status"], out.get("written")), ("ok", True))
+        text = Path(out["md_path"]).read_text(encoding="utf-8") if out.get("md_path") else ""
+        problems += is_exactly("the message in the report", "  - `list_servers answered error: [hidden] tail`" in text.splitlines(), True)
+        problems += is_exactly("a leak of the token", cb.leaks(text), [])
+    return problems
+
+
+def check_the_command_line_of_the_report_step_hides_the_token_of_the_runner():
+    """#648: write-report-with-ledger, run as the runner runs it, reads the token with the token command of the runner (claude_cli.read_token,
+    replaced here) and hides it in the gates. mc_common.main is replaced, so the input is a document and the answer is read here."""
+    problems = []
+    with fake_ledger() as folder:
+        settings_file = folder / "runner.json"
+        settings_file.write_text(json.dumps(SETTINGS))
+        doc = dict(copy.deepcopy(FULL), ledger_run_key=RUN)
+        doc["servers"][0]["gate"] = {"status": "error", "continue": False,
+                                     "messages": [f"list_servers answered error: {cb.TOKEN.upper()} tail"]}
+        answers = []
+
+        def main(run, argv=None, strict=False):
+            answers.append(run(doc, dict(CONFIG, report_dir=str(folder / "reports"))))
+            return 0
+        with mock.patch.dict(os.environ, {"STEP_RUNNER_CONFIG": str(settings_file)}), mock.patch.object(mc_common, "main", main), \
+                mock.patch.object(build_findings.claude_cli, "load_config", lambda: {}), \
+                mock.patch.object(build_findings.claude_cli, "read_token", lambda config, timeout=60: cb.TOKEN):
+            code = ledger_step.main(["ledger_step.py", "write-report-with-ledger"])
+        problems += is_exactly("the exit code", code, 0)
+        if len(answers) != 1 or answers[0].get("status") != "ok" or not answers[0].get("md_path"):
+            return problems + [f"the report was not written: {answers}"]
+        text = Path(answers[0]["md_path"]).read_text(encoding="utf-8")
+        problems += is_exactly("the message in the report", "  - `list_servers answered error: [hidden] tail`" in text.splitlines(), True)
+        problems += is_exactly("a leak of the token", cb.leaks(text), [])
+    return problems
+
+
+CHECKS = {name: fn for name, fn in globals().items() if name.startswith("check_")}
+
+
+# ----------------------------------------------------------------------------------------- the planted defects
+
+REAL_SQLCMD_CALL = ledger_step.sqlcmd_call
+
+
+def stop_that_continues(word, message, **more):
+    return {"status": word, "continue": True, **more, "messages": [message]}
+
+
+def accepts_anything(name, value):
+    return value
+
+
+def key_with_the_run(doc, config):
+    window_key = doc.get("run_key")
+    return f"write-report:{window_key}:{doc['ledger_run_key']}", window_key
+
+
+def key_ignoring_the_rerun(doc, config):
+    window_key = doc.get("run_key")
+    return f"write-report:{window_key}", window_key
+
+
+def password_on_the_command_line(exe, settings, password, tsql):
+    command = [exe, "-S", settings["ledger_server"], "-d", settings["ledger_database"], "-U", settings["ledger_login"]]
+    if password is not None:
+        command += ["-P", password]
+    return command + ledger_step.SQLCMD_ARGS + ["-Q", "SET NOCOUNT ON; " + tsql]
+
+
+def password_in_the_runner_environment(password):
+    os.environ[ledger_step.PASSWORD_ENV] = password or ""
+    return dict(os.environ)
+
+
+def no_password_in_the_child(password):
+    return dict(os.environ)
+
+
+REAL_PARSE_ROW = ledger_step.parse_row
+REAL_ACTION_OF = ledger_step.action_of
+
+
+def no_row_is_a_go(text, procedure):
+    try:
+        return REAL_PARSE_ROW(text, procedure)
+    except ledger_step.LedgerFailure:
+        return ["go", "x", "x", "write-report", "x", "NULL", "1"] if procedure == "begin_step" else ["started", "x", "x", "x", "x", "x", "1", "schedule"]
+
+
+def always_finished(out):
+    return "finished"
+
+
+def always_failed(out):
+    return "failed"
+
+
+def time_sent_as_given(value):
+    return "'" + value + "'"
+
+
+def always_write(decision, attempts):
+    return "write"
+
+
+def in_progress_is_skipped(decision, attempts):
+    return "skip" if decision == "in_progress" else REAL_ACTION_OF(decision, attempts)
+
+
+def already_done_is_written(decision, attempts):
+    return "write" if decision == "already_done" else REAL_ACTION_OF(decision, attempts)
+
+
+def stale_is_waited(decision, attempts):
+    return "wait" if decision == "stale" else REAL_ACTION_OF(decision, attempts)
+
+
+def failed_first_line_only(text):
+    return next((line.strip() for line in text.splitlines() if line.strip()), "no output")[:200]
+
+
+def files_always_there(md_path, json_path):
+    return True
+
+
+def failed_when_nothing_was_written(out):
+    return "finished" if out.get("written") else "failed"
+
+
+REAL_LOGIN_SCRIPT_TEXT = login_script_text
+
+
+EMPTY_CHECK = ("IF N'$(LedgerPassword)' IN (N'', N'$' + N'(LedgerPassword)')",
+               "    THROW 50002, N'Set the environment variable LedgerPassword before you run this script.', 1;")
+
+
+def login_script_with_the_empty_check():
+    return os.linesep.join(EMPTY_CHECK) + os.linesep + REAL_LOGIN_SCRIPT_TEXT()
+
+
+def login_script_with_the_empty_check_on_the_password_line():
+    return REAL_LOGIN_SCRIPT_TEXT().replace(
+        PASSWORD_LINE, PASSWORD_LINE + " IF N'$(LedgerPassword)' = N'' THROW 50002, N'Set it.', 1;", 1)
+
+
+def login_script_without_the_guard_batch():
+    batches = re.split(r"^(GO\s*)$", REAL_LOGIN_SCRIPT_TEXT(), flags=re.M)
+    return "".join(b for b in batches if "PWDCOMPARE" not in b)
+
+
+def login_script_with_the_variable_in_the_guard():
+    return REAL_LOGIN_SCRIPT_TEXT().replace("N'$' + N'(LedgerPassword)'", "N'$(LedgerPassword)'")
+
+
+def login_script_with_a_guard_that_only_stops():
+    return re.sub(r"ALTER LOGIN\s+lab_ledger_writer\s+DISABLE;", "", REAL_LOGIN_SCRIPT_TEXT())
+
+
+def login_script_with_the_guard_before_the_password_batch():
+    batches = re.split(r"^(GO\s*)$", REAL_LOGIN_SCRIPT_TEXT(), flags=re.M)
+    pairs = ["".join(batches[i:i + 2]) for i in range(0, len(batches), 2)]
+    guard = next(i for i, p in enumerate(pairs) if "PWDCOMPARE" in p)
+    pairs[guard - 1], pairs[guard] = pairs[guard], pairs[guard - 1]
+    return "".join(pairs)
+
+
+GUARD_THROW = "THROW 50002, @message, 1;"
+
+
+def login_script_with_a_guard_that_throws_before_the_disable():
+    # From the review of PR 52: the throw ends the batch, so the disable never runs and the login keeps the text as its password.
+    text = REAL_LOGIN_SCRIPT_TEXT()
+    disable = re.search(r"    ALTER LOGIN\s+lab_ledger_writer\s+DISABLE;\n", text).group(0)
+    return text.replace(disable, "", 1).replace(GUARD_THROW, GUARD_THROW + "\n" + disable, 1)
+
+
+def login_script_with_a_guard_comment_that_names_a_glob():
+    # C1: SQL Server opens a second comment at the /* of the glob, so the comment never ends and the guard never runs. The strip
+    # of the test ends the comment at the first closing mark and still finds the code.
+    return REAL_LOGIN_SCRIPT_TEXT().replace("/*This batch holds no password.", "/*This batch holds no password, see tests/*.py.", 1)
+
+
+def login_script_with_arms_hidden_by_strings_that_hold_comment_marks():
+    # C2: the first message ends with an opening mark and an added arm holds the closing mark. The strip removes both added arms,
+    # and SQL Server runs them, because a mark inside a string is not a comment.
+    first = "then run ALTER LOGIN lab_ledger_writer ENABLE.'"
+    return REAL_LOGIN_SCRIPT_TEXT().replace(
+        first, first[:-1] + "/*'\n            WHEN 1 = 1 THEN NULL\n            WHEN 2 = 2 THEN N'*/'", 1)
+
+
+def login_script_with_a_guard_that_resets_the_password_before_the_disable():
+    # From the review of PR 52, finding 1 (issue 65): with XACT_ABORT ON a refusal of the reset ends the batch, so the disable
+    # after it never runs.
+    text = REAL_LOGIN_SCRIPT_TEXT()
+    disable = re.search(r"    ALTER LOGIN\s+lab_ledger_writer\s+DISABLE;\n\n", text).group(0)
+    return text.replace(disable, "", 1).replace("    THROW 50002", disable + "    THROW 50002", 1)
+
+
+def login_script_with_a_guard_for_another_login():
+    return REAL_LOGIN_SCRIPT_TEXT().replace("WHERE sl.name = N'lab_ledger_writer'", "WHERE sl.name = N'lab_ledger_reader'", 1)
+
+
+def login_script_with_the_empty_check_in_lower_case_on_the_password_line():
+    return REAL_LOGIN_SCRIPT_TEXT().replace(
+        PASSWORD_LINE, PASSWORD_LINE + " IF N'$(ledgerpassword)' = N'' THROW 50002, N'Set it.', 1;", 1)
+
+
+def login_script_with_the_empty_arm_comparing_the_variable_in_lower_case():
+    return REAL_LOGIN_SCRIPT_TEXT().replace("WHEN PWDCOMPARE(N'', sl.password_hash) = 1", "WHEN N'$(ledgerpassword)' = N''", 1)
+
+
+def login_script_with_a_guard_that_runs_when_nothing_is_wrong():
+    return REAL_LOGIN_SCRIPT_TEXT().replace("IF @message IS NOT NULL", "IF @message IS NULL", 1)
+
+
+def login_script_with_the_guard_in_a_block_comment():
+    return REAL_LOGIN_SCRIPT_TEXT().replace("IF @message IS NOT NULL", "/*IF @message IS NOT NULL", 1).replace(
+        GUARD_THROW + "\nEND;", GUARD_THROW + "\nEND;*/", 1)
+
+
+def login_script_without_the_arm_for_a_hash_the_runner_cannot_read():
+    return re.sub(r"WHEN sl\.password_hash IS NULL\s+THEN N'[^\n]*\n\s*", "", REAL_LOGIN_SCRIPT_TEXT(), count=1)
+
+
+def login_script_without_the_arm_for_an_empty_password():
+    return re.sub(r"WHEN PWDCOMPARE\(N'', sl\.password_hash\) = 1\s+THEN N'[^\n]*\n\s*", "", REAL_LOGIN_SCRIPT_TEXT(), count=1)
+
+
+def login_script_that_leaves_the_known_password_on_the_disabled_login():
+    return re.sub(r"    EXECUTE sys\.sp_executesql\s+@sql;\n\n", "", REAL_LOGIN_SCRIPT_TEXT(), count=1)
+
+
+def finished_whatever_the_write_said(out):
+    return "finished" if out.get("status") == "ok" else "failed"
+
+
+def finish_always_attempt_1(ledger_run_key, effect_key, attempts, finished):
+    return REAL_FINISH_TSQL(ledger_run_key, effect_key, 1, finished)
+
+
+def time_keeping_its_clock(value):
+    return "'" + value[:19] + "+00:00'"
+
+
+class RunnerConfigIgnored:
+    """Stands in for mc_common: the loader reads the config.json of the repository and never the file the runner was started with."""
+
+    @staticmethod
+    def load_runner_config(path=None):
+        return json.loads((cb.MC.parent / "step-runner" / "config.json").read_text(encoding="utf-8"))
+
+
+def report_on_disk_that_counts_as_complete_when_unreadable(json_path):
+    """The planted form of report_on_disk_is_complete: a json that cannot be read, is not an object or has no findings_complete is
+    taken as a complete report. Only a findings_complete that is there and is not true counts as a gap."""
+    try:
+        report = json.loads(Path(json_path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return True
+    return not (isinstance(report, dict) and report.get("findings_complete") is not None
+                and report["findings_complete"] is not True)
+
+
+def report_on_disk_that_counts_as_complete_when_it_cannot_be_read(json_path):
+    """The planted form of report_on_disk_is_complete that counts an OSError (the json is there and cannot be read) as complete.
+    Everything else is the rule: a json that is not json or has no findings_complete is not complete."""
+    try:
+        report = json.loads(Path(json_path).read_text(encoding="utf-8-sig"))
+    except OSError:
+        return True
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(report, dict) and report.get("findings_complete") is True
+
+
+def report_on_disk_that_counts_a_permission_error_as_complete(json_path):
+    """The planted form of report_on_disk_is_complete that counts only a PermissionError as complete. Every other OSError, a
+    bad json and a missing findings_complete are the rule, so only the patched read of the check can catch it as root (#430)."""
+    try:
+        report = json.loads(Path(json_path).read_text(encoding="utf-8-sig"))
+    except PermissionError:
+        return True
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(report, dict) and report.get("findings_complete") is True
+
+
+def report_on_disk_that_reads_the_status_word(json_path):
+    """The planted form of report_on_disk_is_complete from before #431: the build_status in the json, ok or empty, is the answer."""
+    try:
+        report = json.loads(Path(json_path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(report, dict) and report.get("build_status") in ("ok", "empty")
+
+
+def report_on_disk_that_reads_the_field_as_truthy(json_path):
+    """The planted form of report_on_disk_is_complete that takes any truthy findings_complete (the text true, 1, a list)."""
+    try:
+        report = json.loads(Path(json_path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(report, dict) and bool(report.get("findings_complete"))
+
+
+_WENT_ON = write_report.build_went_on
+
+
+def went_on_for_ok_only(build):
+    """The planted form of the rule that calls a build that answered empty incomplete."""
+    return bool(_WENT_ON(build) and write_report.step_output(build).get("status") == "ok")
+
+
+def went_on_for_any_status(build):
+    """The planted form of the rule that counts any build that has a status word as complete."""
+    out = write_report.step_output(build)
+    return isinstance(out, dict) and out.get("status") is not None
+
+
+def went_on_by_the_status_word(build):
+    """The planted form of the rule before #431: ok or empty is complete, whatever continue and the exit code say."""
+    out = write_report.step_output(build)
+    return isinstance(out, dict) and out.get("status") in ("ok", "empty")
+
+
+class HistoryLeftOut:
+    """Stands in for write_report in ledger_step: the history is lost on the way."""
+    key_of_window = staticmethod(write_report.key_of_window)
+    report_paths = staticmethod(write_report.report_paths)
+    history_of = staticmethod(write_report.history_of)
+    history_failed = staticmethod(write_report.history_failed)
+
+    @staticmethod
+    def run(doc, config, report_dir=None):
+        return write_report.run({k: v for k, v in doc.items() if k != "history"}, config, report_dir)
+
+
+class InvestigationsLeftOut:
+    """Stands in for write_report in ledger_step: the investigations are lost on the way, as in plant L2 on the line of ledger_step that
+    drops the two fields of its own (#72)."""
+    key_of_window = staticmethod(write_report.key_of_window)
+    report_paths = staticmethod(write_report.report_paths)
+    history_of = staticmethod(write_report.history_of)
+    history_failed = staticmethod(write_report.history_failed)
+
+    @staticmethod
+    def run(doc, config, report_dir=None):
+        return write_report.run({k: v for k, v in doc.items() if k != "investigations"}, config, report_dir)
+
+
+def history_failed_that_trusts_ok_and_empty_without_stored(h):
+    """The planted form of the rule before round 1 of PR 604: ok and empty are an updated history whatever `stored` says."""
+    if not isinstance(h, dict) or h.get("ran") is not True:
+        return False
+    status = h.get("status")
+    return not (status in write_report.OK_WORDS or (status in write_report.COULD_NOT_COMPARE and h.get("stored") is True))
+
+
+def history_failed_that_names_only_the_words_the_step_gives(h):
+    """The planted form of a rule that fails a history for precondition and error only, so a word the step never gives passes."""
+    if not isinstance(h, dict) or h.get("ran") is not True:
+        return False
+    status = h.get("status")
+    return status in ("precondition", "error") or (status in write_report.COULD_NOT_COMPARE and h.get("stored") is not True)
+
+
+REAL_FINISH_TSQL = ledger_step.finish_tsql
+
+# (what went wrong, the name in ledger_step, the replacement, the check that catches it)
+ORIGINAL_CLAIM_AND_WRITE = ledger_step.claim_and_write
+DEFECTS = [
+    ("a stop answers continue true", "stop", stop_that_continues, "check_an_error_of_the_ledger_stops"),
+    ("a stop answers continue true, for a timeout", "stop", stop_that_continues, "check_a_timeout_stops_and_is_not_an_error_of_the_ledger"),
+    ("a value is not checked against the character rule", "check_value", accepts_anything,
+     "check_a_value_that_fails_the_character_rule_never_reaches_the_tsql"),
+    ("the time is sent as given, so the offset is not required and a quote can reach the T-SQL", "tsql_time", time_sent_as_given,
+     "check_a_bad_time_or_started_by_never_reaches_the_tsql"),
+    ("the effect key holds the run key", "effect_key_of", key_with_the_run, "check_a_second_run_of_the_window_gets_already_done_and_writes_nothing"),
+    ("the effect key leaves out the rerun", "effect_key_of", key_ignoring_the_rerun, "check_a_rerun_claims_its_own_key_and_writes_again"),
+    ("the password is on the command line", "command_line", password_on_the_command_line,
+     "check_the_password_reaches_only_the_sqlcmd_child_environment"),
+    ("the password is set in the environment of the runner", "child_env", password_in_the_runner_environment,
+     "check_the_password_reaches_only_the_sqlcmd_child_environment"),
+    ("the child does not get the password", "child_env", no_password_in_the_child,
+     "check_the_password_reaches_only_the_sqlcmd_child_environment"),
+    ("an answer with no result row counts as a go", "parse_row", no_row_is_a_go, "check_an_answer_with_no_row_stops"),
+    ("an exit code is not an error", "call_failed", lambda returncode: False, "check_an_error_of_the_ledger_stops"),
+    ("every decision lets the report be written", "action_of", always_write, "check_a_claim_that_is_in_progress_writes_nothing"),
+    ("every decision lets the report be written, stale too", "action_of", always_write, "check_a_stale_answer_writes_nothing"),
+    ("in_progress skips the write and says the night is done", "action_of", in_progress_is_skipped,
+     "check_a_claim_that_is_in_progress_writes_nothing"),
+    ("already_done writes again", "action_of", already_done_is_written, "check_a_second_run_of_the_window_gets_already_done_and_writes_nothing"),
+    ("stale waits as in_progress does, so a person is not told to look", "action_of", stale_is_waited, "check_a_stale_answer_writes_nothing"),
+    ("the claim always ends as finished", "step_status_of", always_finished,
+     "check_a_failed_write_ends_the_claim_as_failed_so_the_next_call_may_write"),
+    ("the claim always ends as failed", "step_status_of", always_failed, "check_a_second_run_of_the_window_gets_already_done_and_writes_nothing"),
+    ("the first line of an error is all that is kept, and it is only the header", "error_lines", failed_first_line_only,
+     "check_an_error_of_the_ledger_stops"),
+    ("a claim that is done counts as written when the files are gone", "report_files_are_there", files_always_there,
+     "check_a_claim_that_is_done_with_no_files_in_the_report_folder_is_an_error_and_never_a_go_on"),
+    ("a different report ends the claim as finished", "step_status_of", finished_whatever_the_write_said,
+     "check_a_rerun_that_found_a_different_report_ends_its_claim_as_failed_so_the_next_rerun_of_that_number_writes"),
+    ("finish_step always sends attempt 1", "finish_tsql", finish_always_attempt_1,
+     "check_a_failed_write_ends_the_claim_as_failed_so_the_next_call_may_write"),
+    ("a time with another offset keeps its clock and is sent as UTC", "tsql_time", time_keeping_its_clock,
+     "check_a_time_with_another_offset_is_sent_as_the_same_moment_in_utc"),
+    ("the child keeps the password of the host", "child_env", no_password_in_the_child,
+     "check_a_password_of_the_host_never_reaches_a_call_that_uses_windows_authentication"),
+    ("the loader of the settings ignores the file the runner was started with", "mc", RunnerConfigIgnored,
+     "check_the_step_reads_the_settings_of_the_file_the_runner_was_started_with"),
+    ("a claim ends as failed for every call that wrote nothing, a rerun that found the same report included", "step_status_of",
+     failed_when_nothing_was_written, "check_a_rerun_that_found_the_same_report_ends_its_claim_as_finished"),
+    ("the login script checks the password in an IF of the batch that sets it", (sys.modules[__name__], "login_script_text"),
+     login_script_with_the_empty_check, "check_the_login_script_holds_the_password_only_as_the_value_of_password"),
+    # From the review of PR 52.
+    ("the empty check comes back on the line that holds the password", (sys.modules[__name__], "login_script_text"),
+     login_script_with_the_empty_check_on_the_password_line, "check_the_login_script_holds_the_password_only_as_the_value_of_password"),
+    ("the login script has no batch that fails closed for the text of the variable", (sys.modules[__name__], "login_script_text"),
+     login_script_without_the_guard_batch, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the guard batch holds the variable, so sqlcmd replaces it", (sys.modules[__name__], "login_script_text"),
+     login_script_with_the_variable_in_the_guard, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the guard batch stops and leaves the login enabled", (sys.modules[__name__], "login_script_text"),
+     login_script_with_a_guard_that_only_stops, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the guard batch runs before the password batch", (sys.modules[__name__], "login_script_text"),
+     login_script_with_the_guard_before_the_password_batch, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    # From the second review of PR 52. The names in brackets are the plants of the two reviews.
+    ("the guard throws before it disables the login, so the login keeps the text as its password [N5, G4]", (sys.modules[__name__], "login_script_text"),
+     login_script_with_a_guard_that_throws_before_the_disable, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    # From the third review of PR 52 (issue 65). The reset before the disable is the one finding 1 names.
+    ("the guard resets the password before it disables the login, so a refused reset leaves it enabled [C-order]", (sys.modules[__name__], "login_script_text"),
+     login_script_with_a_guard_that_resets_the_password_before_the_disable, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the comment of the guard names a glob, which opens a second comment [C1]", (sys.modules[__name__], "login_script_text"),
+     login_script_with_a_guard_comment_that_names_a_glob, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("two strings that hold comment marks hide an arm that the server runs [C2]", (sys.modules[__name__], "login_script_text"),
+     login_script_with_arms_hidden_by_strings_that_hold_comment_marks, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the guard looks at another login [N6, G1]", (sys.modules[__name__], "login_script_text"),
+     login_script_with_a_guard_for_another_login, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the empty check comes back on the password line, with the variable in lower case [S5]", (sys.modules[__name__], "login_script_text"),
+     login_script_with_the_empty_check_in_lower_case_on_the_password_line, "check_the_login_script_holds_the_password_only_as_the_value_of_password"),
+    ("the empty arm of the guard compares the variable in lower case [S9]", (sys.modules[__name__], "login_script_text"),
+     login_script_with_the_empty_arm_comparing_the_variable_in_lower_case, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the guard runs when nothing is wrong [G2]", (sys.modules[__name__], "login_script_text"),
+     login_script_with_a_guard_that_runs_when_nothing_is_wrong, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the code of the guard is inside a block comment [G5]", (sys.modules[__name__], "login_script_text"),
+     login_script_with_the_guard_in_a_block_comment, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the guard has no arm for a hash that the runner cannot read", (sys.modules[__name__], "login_script_text"),
+     login_script_without_the_arm_for_a_hash_the_runner_cannot_read, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the guard has no arm for an empty password", (sys.modules[__name__], "login_script_text"),
+     login_script_without_the_arm_for_an_empty_password, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the guard leaves the known password on the login it disables", (sys.modules[__name__], "login_script_text"),
+     login_script_that_leaves_the_known_password_on_the_disabled_login, "check_the_batch_after_the_password_batch_disables_a_login_whose_password_is_the_text_of_the_variable"),
+    ("the password command may wait as long as a call", "PASSWORD_COMMAND_TIMEOUT_SECONDS", 60,
+     "check_the_waits_inside_a_step_stay_under_the_limit_of_the_runner_for_it"),
+    ("already_succeeded lets the run go on", "START_DECISIONS", ("started", "restarted", "resumed", "already_succeeded"),
+     "check_already_succeeded_stops_the_run"),
+    ("an unknown decision of start_run lets the run go on", "START_DECISIONS", ("started", "restarted", "resumed", "perhaps"),
+     "check_an_unknown_decision_stops"),
+    ("the history is left out of the fields sent to write_report", "write_report", HistoryLeftOut,
+     "check_the_history_of_the_night_reaches_the_report"),
+    # From the last review of PR 51 (#72): nothing pinned that the investigations, which carry each verdict, reach the report.
+    ("L2 the investigations are left out of the fields sent to write_report", "write_report", InvestigationsLeftOut,
+     "check_the_investigations_of_the_night_reach_the_report"),
+    ("finish_run refuses the end status incomplete", "RUN_END_STATUSES", ("succeeded", "failed"),
+     "check_finish_run_takes_incomplete_and_a_restart_reopens_it"),
+    ("findings_complete is always true", "findings_complete", lambda doc: True,
+     "check_findings_complete_follows_the_status_of_the_build"),
+    ("findings_complete is false for a build that answered empty", (write_report, "build_went_on"), went_on_for_ok_only,
+     "check_findings_complete_follows_the_status_of_the_build"),
+    ("findings_complete is true for any build that has a status", (write_report, "build_went_on"), went_on_for_any_status,
+     "check_findings_complete_follows_the_status_of_the_build"),
+    # From #431 and #430 item 8.
+    ("findings_complete reads the status word alone, as before #431", (write_report, "build_went_on"), went_on_by_the_status_word,
+     "check_findings_complete_follows_the_status_of_the_build"),
+    ("findings_complete leaves a server out of every list unseen", (write_report, "servers_left_out"), lambda build, servers: [],
+     "check_findings_complete_follows_the_status_of_the_build"),
+    ("a json on disk is complete by its build_status word, as before #431", "report_on_disk_is_complete",
+     report_on_disk_that_reads_the_status_word, "check_already_done_takes_findings_complete_from_the_report_on_disk"),
+    ("a json on disk is complete by any truthy findings_complete", "report_on_disk_is_complete",
+     report_on_disk_that_reads_the_field_as_truthy, "check_only_the_boolean_true_in_the_json_on_disk_counts_as_complete"),
+    ("findings_complete is left off every answer", "write_report_with_ledger",
+     lambda doc, config, settings=None, report_dir=None: ledger_step.claim_and_write(doc, config, settings, report_dir),
+     "check_findings_complete_follows_the_status_of_the_build"),
+    # From round 1 of PR 424 (#418).
+    ("findings_complete is taken from the build of this call, also for already_done", "write_report_with_ledger",
+     lambda doc, config, settings=None, report_dir=None: {**ledger_step.claim_and_write(doc, config, settings, report_dir),
+                                                          "findings_complete": ledger_step.findings_complete(doc)},
+     "check_already_done_takes_findings_complete_from_the_report_on_disk"),
+    ("a json on disk that cannot be read counts as a complete report", "report_on_disk_is_complete",
+     report_on_disk_that_counts_as_complete_when_unreadable,
+     "check_already_done_takes_findings_complete_from_the_report_on_disk"),
+    ("a json on disk that is there and cannot be read counts as a complete report (only the OSError, not a bad json)",
+     "report_on_disk_is_complete", report_on_disk_that_counts_as_complete_when_it_cannot_be_read,
+     "check_a_json_that_is_there_and_cannot_be_read_is_not_complete"),
+    # From round 1 of PR 440 (#430, field-2 Low 3): the part that runs as root too.
+    ("a json on disk whose read raises PermissionError counts as a complete report", "report_on_disk_is_complete",
+     report_on_disk_that_counts_a_permission_error_as_complete, "check_a_json_that_is_there_and_cannot_be_read_is_not_complete"),
+    ("the json on disk is complete by its build_status word, with no field", "report_on_disk_is_complete",
+     report_on_disk_that_reads_the_status_word, "check_only_the_boolean_true_in_the_json_on_disk_counts_as_complete"),
+    # From round 1 of PR 604 (#494, field-2 Low 1).
+    ("an ok or empty history counts as stored, whatever its stored word", (write_report, "history_failed"),
+     history_failed_that_trusts_ok_and_empty_without_stored,
+     "check_a_failed_history_ends_the_night_as_incomplete_and_a_history_that_was_stored_does_not"),
+    ("a word the step never gives is a history that the report can stand on", (write_report, "history_failed"),
+     history_failed_that_names_only_the_words_the_step_gives,
+     "check_a_failed_history_ends_the_night_as_incomplete_and_a_history_that_was_stored_does_not"),
+    # From #648: the write of the ledger step is a report too.
+    ("the write of the ledger step gives the report no token reader", "claim_and_write",
+     lambda doc, config, settings=None, report_dir=None, token_reader=None: ORIGINAL_CLAIM_AND_WRITE(doc, config, settings, report_dir),
+     "check_the_report_written_through_the_ledger_hides_the_token_in_the_gates"),
+    # From round 1 of PR 688: the command line of the step passes no token reader (field-2 and field-1).
+    ("the command line of the report step gives the write no token reader", (write_report, "runner_token"), None,
+     "check_the_command_line_of_the_report_step_hides_the_token_of_the_runner"),
+]
+
+
+class Checks(unittest.TestCase):
+    def test_every_check_finds_nothing_wrong_with_the_step(self):
+        for name, fn in CHECKS.items():
+            with self.subTest(check=name):
+                self.assertEqual(fn(), [])
+
+    def test_the_checks_cover_each_outcome_of_the_ledger_design(self):
+        for name in ("check_start_run_decisions", "check_already_succeeded_stops_the_run", "check_an_error_of_the_ledger_stops",
+                     "check_a_timeout_stops_and_is_not_an_error_of_the_ledger",
+                     "check_a_value_that_fails_the_character_rule_never_reaches_the_tsql",
+                     "check_the_password_reaches_only_the_sqlcmd_child_environment"):
+            self.assertIn(name, CHECKS)
+
+
+class PlantedDefects(unittest.TestCase):
+    def test_the_planted_defect_count_is_pinned(self):
+        self.assertEqual(len(DEFECTS), 67)
+
+    def test_each_planted_defect_fails_the_check_it_names(self):
+        for description, target, replacement, check in DEFECTS:
+            with self.subTest(defect=description):
+                self.assertIn(check, CHECKS)
+                owner, name = target if isinstance(target, tuple) else (ledger_step, target)
+                with mock.patch.object(owner, name, replacement):
+                    try:
+                        found = CHECKS[check]()
+                    finally:
+                        os.environ.pop(ledger_step.PASSWORD_ENV, None)
+                self.assertTrue(found, f"the planted defect '{description}' passed {check}")
+
+
+if __name__ == "__main__":
+    unittest.main()

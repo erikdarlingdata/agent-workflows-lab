@@ -1,0 +1,64 @@
+{
+  "note": "Current runs with two plans: 7 executions near 41 ms and 5 near 190 ms.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      41,
+      40,
+      42,
+      39,
+      41,
+      40,
+      43,
+      188,
+      192,
+      185,
+      196,
+      190
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "two_shapes",
+    "continue": false,
+    "stats": {
+      "current": {
+        "median": null,
+        "shapes": {
+          "low": {
+            "samples": 7,
+            "median": 41,
+            "top": 43
+          },
+          "high": {
+            "samples": 5,
+            "median": 190,
+            "bottom": 185
+          }
+        }
+      },
+      "change_absolute": null
+    },
+    "reasons": [
+      "current has two shapes: 7 samples near 41 ms and 5 near 190 ms, with no sample between 43 and 185 ms.",
+      "A median or a mean of a mix moves when the mix moves, so the check does not compare them. Look for two plans or two kinds of call."
+    ]
+  }
+}

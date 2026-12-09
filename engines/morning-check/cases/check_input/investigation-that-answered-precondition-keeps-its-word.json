@@ -1,0 +1,45 @@
+{
+ "description": "An investigation that answered precondition with no write-up gives that word, never a made-up precondition.",
+ "input": {
+  "finding": {
+   "id": "blocking-test-server-1",
+   "kind": "blocking",
+   "server": "test-server-1",
+   "data": {
+    "server": "x",
+    "hours_back": 6,
+    "reports_returned": 2,
+    "truncated": false,
+    "reports": [
+     {
+      "event_time": "2026-01-15T02:00:00Z",
+      "wait_time_ms": 1000
+     },
+     {
+      "event_time": "2026-01-15T02:01:00Z",
+      "wait_time_ms": 1001
+     }
+    ]
+   },
+   "investigate": {
+    "finding": {
+     "id": "blocking-test-server-1",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  },
+  "investigation": {
+   "status": "precondition",
+   "continue": false,
+   "result": null,
+   "messages": [
+    "no write-up"
+   ]
+  }
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false
+ }
+}

@@ -1,0 +1,20 @@
+{
+  "description": "#290: 9, the zero width space U+200B (Cf) and 9 read as 99, so they are one refused run, not two 9s that the data holds.",
+  "input": {
+    "data": {
+      "count": 9
+    },
+    "report": "There were 9\u200b9 sessions."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "9 U+200B 9"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

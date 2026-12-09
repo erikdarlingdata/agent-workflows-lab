@@ -1,0 +1,131 @@
+{
+ "description": "window_end 08:00 at +02:00 is the instant 06:00Z, the end of the build's window. The two are compared as instants, not as text, so the step runs and keys the night by the UTC hour.",
+ "plants": [
+  "the_window_end_is_compared_as_text"
+ ],
+ "initial": {},
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-15T08:00:00+02:00",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-14T18:00:00Z",
+      "end": "2026-01-15T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": true,
+    "stored": true,
+    "run_key": "morning-check:2026-01-15T06Z",
+    "reasons": [],
+    "report": [
+     "New: blocking on test-server-1 (test-server-1/blocking)."
+    ]
+   },
+   "listing": [
+    "morning-check.json"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15T06Z",
+    "checked_at": "2026-01-15T06:00:00Z",
+    "sources": {
+     "test-server-1/deadlock": {
+      "status": "empty"
+     },
+     "test-server-1/blocking": {
+      "status": "ok"
+     },
+     "test-server-1/cpu_regression": {
+      "status": "empty"
+     }
+    },
+    "findings": [
+     {
+      "fingerprint": "test-server-1/blocking|blocking|test-server-1",
+      "source": "test-server-1/blocking",
+      "title": "blocking on test-server-1",
+      "detail": {
+       "id": "blocking-test-server-1",
+       "count": 3,
+       "slice_truncated": false,
+       "verdict": "numbers supported"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,24 @@
+{
+  "description": "#270: the report writes 99 in full-width digits (U+FF19 twice) and the data holds no 99. The check cannot read the digits, so it refuses them, names them as U+FF19 in the number and the context, and stops the run.",
+  "input": {
+    "data": {
+      "reports": 2,
+      "wait_ms": 12
+    },
+    "report": "There were 2 blocked process reports. Waits \uff19\uff19 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "U+FF19 U+FF19"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9"
+    ],
+    "contexts": [
+      "cess reports. Waits U+FF19 U+FF19 ms."
+    ]
+  }
+}

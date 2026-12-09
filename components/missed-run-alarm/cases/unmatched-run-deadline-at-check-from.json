@@ -1,0 +1,58 @@
+{
+  "description": "A later check of the records in unmatched-run-running.json, whose check_from is run-15's deadline, 13:00Z, exactly. The deadline does not decide. run-15 first started at 12:30:04Z, before this period, so the check whose period held that start raised unmatched_run, this check raises nothing, and back-to-back checks raise the alarm once. run-15 is still listed in unmatched_runs, with a note that names its first start.",
+  "input": {
+    "check_from": "2026-01-14T13:00:00Z",
+    "as_of": "2026-01-14T14:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "Z",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "scheduled_for": "2026-01-14T07:00:00.000+00:00",
+        "started_at": "2026-01-14T07:00:05.000+00:00",
+        "finished_at": "2026-01-14T07:10:00.000+00:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-15",
+        "scheduled_for": "2026-01-14T12:30:00.000+00:00",
+        "started_at": "2026-01-14T12:30:04.000+00:00",
+        "finished_at": null,
+        "status": "running",
+        "attempts": 1,
+        "open_step": "send-report"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "alarm": false,
+    "alarms": [],
+    "states": [],
+    "unmatched_runs": [
+      [
+        "morning-check",
+        "run-15"
+      ]
+    ],
+    "messages": [
+      "morning-check: run-15 is scheduled for 2026-01-14T12:30:00Z, which is not one of its scheduled times (daily_at 07:00 at utc_offset Z), so it counts for none. Its first start 2026-01-14T12:30:04Z is before this period, so an earlier check raises unmatched_run",
+      "no scheduled time has its deadline after 2026-01-14T13:00:00Z and by 2026-01-14T14:00:00Z, so no time was judged in this period"
+    ]
+  }
+}

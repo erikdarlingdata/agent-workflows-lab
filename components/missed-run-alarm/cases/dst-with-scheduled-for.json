@@ -1,0 +1,100 @@
+{
+  "description": "The same daylight saving change, with run-ledger records. Each run after the change is scheduled for 11:00Z, which is not a time of the schedule, so it counts for no time, is listed in unmatched_runs and raises unmatched_run, because both runs started in the period. The 8th reads missed.",
+  "input": {
+    "check_from": "2026-03-07T11:35:00Z",
+    "as_of": "2026-03-09T11:35:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-7",
+        "scheduled_for": "2026-03-07T12:00:00.000+00:00",
+        "started_at": "2026-03-07T07:00:05-05:00",
+        "finished_at": "2026-03-07T07:10:00-05:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-8",
+        "scheduled_for": "2026-03-08T11:00:00.000+00:00",
+        "started_at": "2026-03-08T07:00:05-04:00",
+        "finished_at": "2026-03-08T07:10:00-04:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-9",
+        "scheduled_for": "2026-03-09T11:00:00.000+00:00",
+        "started_at": "2026-03-09T07:00:05-04:00",
+        "finished_at": "2026-03-09T07:10:00-04:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "unmatched_run",
+        "morning-check",
+        "2026-03-08T11:00:00Z"
+      ],
+      [
+        "unmatched_run",
+        "morning-check",
+        "2026-03-09T11:00:00Z"
+      ],
+      [
+        "missed",
+        "morning-check",
+        "2026-03-08T12:00:00Z"
+      ]
+    ],
+    "states": [
+      [
+        "morning-check",
+        "2026-03-07T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-03-08T12:00:00Z",
+        "missed"
+      ]
+    ],
+    "unmatched_runs": [
+      [
+        "morning-check",
+        "run-8"
+      ],
+      [
+        "morning-check",
+        "run-9"
+      ]
+    ],
+    "messages": [
+      "morning-check: run-8 is scheduled for 2026-03-08T11:00:00Z, which is not one of its scheduled times (daily_at 07:00 at utc_offset -05:00), so it counts for none. The engine and the schedule list disagree. Check daily_at, utc_offset and weekdays against the engine",
+      "morning-check: run-9 is scheduled for 2026-03-09T11:00:00Z, which is not one of its scheduled times (daily_at 07:00 at utc_offset -05:00), so it counts for none. The engine and the schedule list disagree. Check daily_at, utc_offset and weekdays against the engine",
+      "morning-check: the run for 2026-03-08T12:00:00Z did not start. It was due to finish by 2026-03-08T12:30:00Z"
+    ]
+  }
+}

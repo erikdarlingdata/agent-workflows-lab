@@ -1,0 +1,117 @@
+{
+ "description": "The why of the proposed fix names 9,999 seconds and 77 sessions, and neither is in Lite's data. The why is in report so the number check reads it, and the what and how_to_test (a fill factor of 90, MAXDOP 4) are not.",
+ "input": {
+  "finding": {
+   "id": "blocking-test-server-1",
+   "kind": "blocking",
+   "server": "test-server-1",
+   "data": {
+    "server": "x",
+    "hours_back": 6,
+    "reports_returned": 2,
+    "truncated": false,
+    "reports": [
+     {
+      "event_time": "2026-01-15T02:00:00Z",
+      "wait_time_ms": 1000
+     },
+     {
+      "event_time": "2026-01-15T02:01:00Z",
+      "wait_time_ms": 1001
+     }
+    ]
+   },
+   "investigate": {
+    "finding": {
+     "id": "blocking-test-server-1",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  },
+  "investigation": {
+   "status": "ok",
+   "continue": true,
+   "result": {
+    "finding_id": "blocking-test-server-1",
+    "status": "ok",
+    "summary": "There were 2 blocked process reports.",
+    "evidence": [
+     {
+      "tool": "get_blocked_process_reports",
+      "field": "reports_returned",
+      "value": 2
+     }
+    ],
+    "proposed_fix": {
+     "what": "Set the fill factor to 90 and MAXDOP to 4.",
+     "why": "The blocking lasted 9,999 seconds and blocked 77 sessions.",
+     "how_to_test": "Compare waits on a copy."
+    }
+   },
+   "cost_usd": 0.05,
+   "tool_data_truncated": false,
+   "tool_data": [
+    {
+     "tool": "get_blocked_process_reports",
+     "input": {
+      "hours_back": 24,
+      "limit": 5,
+      "server_name": "test-server-1"
+     },
+     "result": {
+      "reports_returned": 2
+     },
+     "is_error": false
+    },
+    {
+     "tool": "get_deadlocks",
+     "input": {
+      "server_name": "test-server-1"
+     },
+     "result": "Error: boom 777",
+     "is_error": true
+    },
+    {
+     "tool": "get_deadlocks",
+     "input": {
+      "server_name": "test-server-2",
+      "hours_back": 6
+     },
+     "result": {
+      "deadlocks_returned": 17
+     },
+     "is_error": false
+    },
+    {
+     "tool": "get_deadlocks",
+     "input": {
+      "hours_back": 6
+     },
+     "result": {
+      "deadlocks_returned": 18
+     },
+     "is_error": false
+    }
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "number_check_input": {
+   "data": {
+    "tool_results": [
+     {
+      "reports_returned": 2
+     }
+    ]
+   },
+   "report": "There were 2 blocked process reports.\n\nget_blocked_process_reports reports_returned: 2\n\nThe blocking lasted 9,999 seconds and blocked 77 sessions.",
+   "allow": [
+    "2026-01-15T00:00:00Z",
+    "2026-01-15T06:00:00Z"
+   ]
+  }
+ }
+}

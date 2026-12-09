@@ -1,0 +1,100 @@
+{
+ "description": "Empty reads count as nothing found only when the server passed the gate. A failed gate makes every category could not check, with the gate's word, and nothing found stays empty. Reads that hold rows are ignored too: the work stops at the gate.",
+ "input": {
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "not_collected",
+     "continue": false,
+     "result": "could not check",
+     "messages": [
+      "deadlocks: no successful run for 2400 s"
+     ]
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here"
+    }
+   },
+   {
+    "server": "test-server-2",
+    "gate": {
+     "status": "not_collected",
+     "continue": false,
+     "result": "could not check",
+     "messages": [
+      "deadlocks: no successful run for 2400 s"
+     ]
+    },
+    "blocking": {
+     "server": "x",
+     "hours_back": 6,
+     "reports_returned": 2,
+     "truncated": false,
+     "reports": [
+      {
+       "event_time": "2026-01-15T02:00:00Z",
+       "wait_time_ms": 1000
+      },
+      {
+       "event_time": "2026-01-15T02:01:00Z",
+       "wait_time_ms": 1001
+      }
+     ]
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here"
+    }
+   }
+  ],
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "expect": {
+  "status": "not_collected",
+  "continue": false,
+  "findings": [],
+  "nothing_found": [],
+  "could_not_check": [
+   {
+    "server": "test-server-1",
+    "category": "deadlock",
+    "status": "not_collected"
+   },
+   {
+    "server": "test-server-1",
+    "category": "blocking"
+   },
+   {
+    "server": "test-server-1",
+    "category": "cpu_regression"
+   },
+   {
+    "server": "test-server-2",
+    "category": "deadlock"
+   },
+   {
+    "server": "test-server-2",
+    "category": "blocking"
+   },
+   {
+    "server": "test-server-2",
+    "category": "cpu_regression"
+   }
+  ]
+ }
+}

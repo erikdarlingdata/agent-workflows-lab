@@ -1,0 +1,20 @@
+{
+  "description": "#270: the report writes 99 in Arabic-Indic digits (U+0669 twice). They are decimal digits outside ASCII, so the check refuses them.",
+  "input": {
+    "data": {
+      "wait_ms": 12
+    },
+    "report": "Waits \u0669\u0669 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "U+0669 U+0669"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{"type":"system","subtype":"init","session_id":"test-session","cwd":"C:\\temp\\step-runner-test","mcp_servers":[{"name":"lite","status":"connected"}]}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"mcp__lite__list_servers","input":{},"caller":{"type":"direct"}}]},"session_id":"test-session"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"},"session_id":"test-session"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"{\"servers\":[{\"server\":\"test-server-1\",\"status\":\"online\"}]}"}]}]},"session_id":"test-session"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading the blocked process reports."}]},"session_id":"test-session"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"mcp__lite__get_blocked_process_reports","input":{"server_name":"test-server-1","hours_back":24,"limit":5},"caller":{"type":"direct"}}]},"session_id":"test-session"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"{\"status\":\"empty\",\"message\":\"No blocked process reports found in this window.\"}"}]},"session_id":"test-session"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_3","name":"mcp__lite__add_servers","input":{"name":"x"},"caller":{"type":"direct"}}]},"session_id":"test-session"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_3","is_error":true,"content":"permission denied"}]},"session_id":"test-session"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_4","name":"mcp__lite__get_deadlocks","input":{"server_name":"test-server-1"},"caller":{"type":"direct"}}]},"session_id":"test-session"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_4","is_error":true,"content":"Error: Lite did not answer"}]},"session_id":"test-session"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_5","name":"StructuredOutput","input":{"finding_id":"f-1"},"caller":{"type":"direct"}}]},"session_id":"test-session"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_5","content":"Structured output provided successfully"}]},"session_id":"test-session"}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":1000,"num_turns":2,"total_cost_usd":0.01,"result":"","structured_output":{"finding_id":"f-1","status":"ok","summary":"Test server 1 had no blocked process reports in the window.","evidence":[{"tool":"get_blocked_process_reports","field":"status","value":"empty"}]},"session_id":"test-session"}

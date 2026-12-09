@@ -1,0 +1,19 @@
+{
+  "description": "The sign rule applies to a percent change too. The data holds 5 and 0.07, so +5% and +7% are supported and -5% and -7% are not. A report that says fell 5% with no sign is read as +5%, and the check cannot see the direction word.",
+  "input": {
+    "data": {
+      "cpu_change": 5,
+      "mem_change": 0.07
+    },
+    "report": "CPU changed +5% and -5%, memory +7% and -7%."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 4,
+    "unsupported": [
+      "-5%",
+      "-7%"
+    ]
+  }
+}

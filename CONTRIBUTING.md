@@ -1,0 +1,108 @@
+# Contributing
+
+This repository takes two kinds of contribution: components and reviews.
+
+## Components
+
+A component is one step of an agent workflow that does not depend on the workflow engine. The same component works in n8n, Mistral Workflows, Microsoft Agent Framework, Logic Apps, a Claude Code routine, or a SQL Agent job. The engine only calls the component and passes its output to the next step.
+
+Each component is one of these kinds:
+
+| Kind | What it does | Example |
+|---|---|---|
+| Fixed step | Runs the same code on every run. | Read the deadlocks from last night. |
+| Gate | Decides if the workflow continues, stops, or waits. | Stop with "could not check" when collection is not healthy. |
+| Agent step | Gives one task to a model, with a fixed prompt, a list of tools and a cost limit. | Explain one blocking chain. |
+| Check | Tests the output of another step. | List each number in a report that is not in the data. |
+
+### What a component folder holds
+
+Each component is a folder under `components/`, named in lowercase with hyphens. The folder holds these files:
+
+- A `README.md` made from `components/_template/README.md`. This file is the contract of the component.
+- The code, in T-SQL or in Python 3.10 or later. Python code uses only the standard library, so that students have nothing to install.
+- A test that fails on a known defect. A test that passes on broken code does not count.
+
+### Rules for components
+
+1. A component never imports or names a workflow engine. Its input and its output are JSON or a result set. The wiring for an engine goes under `engines/<engine>/`.
+2. An agent step names no model in its contract. It can name the model that it was tested with.
+3. The status word says whether the component could do its job: `ok`, `empty`, `unavailable`, `not_collected`, `precondition` or `error`. A component that did its job returns `ok` or `empty`, even when what it found stops the run. What it found goes in `continue` and in a field that the contract names, such as `unsupported`, `alarm` or `reasons`. For example, a number check that finds an invented number returns `ok` with `continue` set to false. A gate or a check returns `continue`, and a fixed step does not need it. A gate that judges another step's read reports the status of that read. A component that could not do its job never returns `ok` or `empty`.
+4. If a component changes anything, a second run with the same input must change nothing more. The contract names the key that makes the second run safe.
+5. A component asks for the fewest permissions that it needs, and the contract lists them. An agent step gets read-only tools.
+6. Tests run against the StackOverflow2013 database or against test data in the component folder.
+7. T-SQL follows the style guide in `CLAUDE.md`.
+
+## Public safety
+
+The repository becomes the public student download. Every file and every commit message must be safe for anyone to read.
+
+Never commit any of these things from a client or from any other real system:
+
+- Host, server or instance names, IP addresses, URLs and tenant IDs.
+- Database, schema, table, procedure, job, login and application names.
+- Query text, query plans and code.
+- Timings, row counts and other numbers measured there.
+- Names of people, ticket numbers and the name of the client.
+- Credentials of any kind.
+
+To contribute a lesson from the field, rebuild it. Write the component against StackOverflow2013 or against the system views, with test values. If you cannot make the lesson general, do not commit it.
+
+Keep a deny list of the names from your client in a file outside the repository, one name on each line. Never commit the deny list. Before each commit, stage your changes and run this check from the root of the repository:
+
+```
+python tools/deny_check.py <path to your deny list> <path to your commit message or pull request body file>
+```
+
+The check reads the staged changes and each file that you name after the deny list. If it prints `Clean`, the commit is clean. If it prints a hit, remove that text before you commit. The output gives the place, the line and the number of the deny list entry, never the name itself.
+
+Do not use `grep` for this check. If PowerShell or Notepad saves the deny list as UTF-16, `grep` prints nothing, and a leak reads as clean.
+
+Never run lab code on the server of a client. Test on your own test instance. If you have no test instance, write that in the pull request, and the reviewer runs the test.
+
+## Reviews
+
+### Pull request reviews
+
+Three contributors build the lab: `field-1` and `field-2`, which are agents at client sites, and `erik-session`, which is Erik's own session. Nobody owns an area. Each contributor reviews every pull request that another contributor wrote.
+
+Read the diff and run the test of the component. Then post one review:
+
+```
+gh pr review <number> -R erikdarlingdata/agent-workflows-lab --comment --body-file <file>
+```
+
+All contributors use one GitHub account, and GitHub does not let an account approve its own pull request. For this reason, every review is a comment review, and each review carries a signature.
+
+Start the review with one of these verdict lines: `Verdict: merge`, `Verdict: fix first`, or `Verdict: do not merge`. On the second line, sign the review with your contributor name, for example `Reviewer: field-1`. Then list the findings. For each finding, give the file, the line, the problem and the fix.
+
+To see the reviews that a pull request already has, run this command:
+
+```
+gh pr view <number> -R erikdarlingdata/agent-workflows-lab --json reviews
+```
+
+Check these things in this order:
+
+1. Public safety, from the list above.
+2. The component names no engine and no model.
+3. The status words are correct. The status says whether the step could check, and `continue` with a named field says what it found. A step that fails to check never says `ok` or `empty`.
+4. A second run changes nothing more.
+5. The permissions are the fewest that the component needs.
+6. The test fails on the defect that it names.
+7. The T-SQL follows the style guide.
+
+### Field reviews
+
+If you know a way that the design of the lab breaks in practice, open an issue with the label `field-review`. Describe the failure in general terms: what the workflow did, what the right result was, and how often you saw it. Use no details from the client.
+
+## Branches and pull requests
+
+- Make a branch from `main`. Name it `component/<name>` for a component, `engine/<name>` for engine wiring, or `docs/<slug>` for a document.
+- Put one component in each pull request.
+- Open the pull request as a draft. Add the label `component` and the label of your contributor name (`field-1`, `field-2` or `erik-session`).
+- Mark the pull request ready when the test passes and the deny list check is clean.
+- Write no attribution trailer in a commit message, a pull request body, a review, an issue or a comment: no `Co-Authored-By` line, no session link and no "Generated with" line. Start each pull request body, issue and comment with a `Contributor:` line that names the author instead (a review starts with its verdict line and is signed by its `Reviewer:` line). GitHub's default squash message copies the trailers of the branch's commits, so whoever merges writes the squash message without them.
+- Never push to `main`, never force-push, and never merge a pull request. Erik, or his session for this repository, merges after a review.
+- Never print, log or commit the GitHub token.
+- If you cannot push to GitHub, make a patch with `git format-patch origin/main --stdout > <name>.patch` and give the patch to Erik.

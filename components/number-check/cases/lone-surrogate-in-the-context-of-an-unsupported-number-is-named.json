@@ -1,0 +1,20 @@
+{
+  "description": "#322: a lone surrogate in the context of an unsupported number is written as U+D800 in the context, so the check gives its document with the number refused.",
+  "input": {
+    "data": {
+      "sessions": 12
+    },
+    "report": "Sessions: 12 and 77 queued \ud800 behind them."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "77"
+    ],
+    "contexts": [
+      "Sessions: 12 and 77 queued U+D800 behind the"
+    ]
+  }
+}

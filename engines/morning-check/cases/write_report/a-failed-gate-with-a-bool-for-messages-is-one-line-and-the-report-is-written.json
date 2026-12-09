@@ -1,0 +1,38 @@
+{
+ "description": "A gate that did not pass, with a bool for messages, gives one line under its server and the report is still written. gate_problem reads the messages through the same reader, so this gate does not stop the step (#550, field-2 on PR 579).",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "error",
+     "continue": false,
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "messages": true
+    }
+   }
+  ],
+  "build": {
+   "status": "error",
+   "continue": false,
+   "messages": [
+    "the build did not run"
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Collection health",
+  "lines": [
+   "",
+   "- `test-server-1`: `could not check` (`error`)",
+   "  - `the gate's messages could not be read`",
+   ""
+  ]
+ }
+}

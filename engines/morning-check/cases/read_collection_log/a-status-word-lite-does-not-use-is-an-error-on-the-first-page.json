@@ -1,0 +1,60 @@
+{
+ "description": "A page with runs and the status partial. Lite has no such word, so the page is not data.",
+ "input": {
+  "server": "test-server-1",
+  "collector": "deadlocks",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "lite": [
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T06:00:00Z"
+   },
+   "answer": {
+    "server": "test-server-1",
+    "window_truncated": false,
+    "run_count": 2,
+    "truncated": false,
+    "order": "collection_time_desc",
+    "collector_name": "deadlocks",
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T06:00:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:58:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     }
+    ],
+    "effective_start": "2026-01-14T18:00:00.0000000Z",
+    "newest_returned_collection_time": "2026-01-15T06:00:00.0000000Z",
+    "oldest_returned_collection_time": "2026-01-15T05:58:00.0000000Z",
+    "status": "partial"
+   }
+  }
+ ],
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "pages": 1,
+  "collection_log": {
+   "status": "error"
+  }
+ },
+ "expect_absent": {
+  "collection_log": [
+   "runs"
+  ]
+ }
+}

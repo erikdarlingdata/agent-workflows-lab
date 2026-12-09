@@ -1,0 +1,69 @@
+{
+  "note": "dbo.Posts was found at 23:50 UTC on the 14th and again at 00:10 UTC on the 15th. Only 20 minutes passed, but days_open counts calendar days in UTC, so it is open 1 day.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15",
+    "checked_at": "2026-01-15T00:10:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-14",
+          "checked_at": "2026-01-14T23:50:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-14T23:50:00Z",
+          "open_since": "2026-01-14T23:50:00Z",
+          "last_seen": "2026-01-14T23:50:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-14"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "resolved": [],
+    "retired": [],
+    "reasons": [],
+    "report": [
+      "Chronic: Sessions blocked on dbo.Posts (blocking). Open 1 day, seen in 2 runs."
+    ],
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "days_open": 1
+      }
+    }
+  }
+}

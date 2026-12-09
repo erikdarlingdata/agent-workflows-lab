@@ -1,0 +1,593 @@
+"""Cases for tools/timed_files.py, the finder and the repeat of the test cases that a clock bounds (#554).
+
+    python tools/test_timed_files.py
+
+Each case takes the module and returns a list of problems, and an empty list passes. Then the planted defects: each one is the
+module (or the workflow file) with one exact edit, and the case that names it must fail on it, while the unchanged one passes every
+case. The tree cases read every test file of the tree (HERE.parent), so a new test file with a timed bound that the finder does not
+follow, and that is not in NOT_ALONE, fails. Python 3.10 or later, standard library only.
+"""
+
+import ast
+import contextlib
+import io
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+TREE = HERE.parent
+SOURCE = HERE / "timed_files.py"
+WORKFLOW = TREE / ".github" / "workflows" / "repeat-timed.yml"
+
+
+def load(source):
+    module = types.ModuleType("timed_files_under_test")
+    module.__file__ = str(SOURCE)
+    sys.modules.setdefault("timed_files_under_test", module)
+    exec(compile(source, str(SOURCE), "exec"), module.__dict__)
+    return module
+
+
+def is_exactly(what, got, want):
+    return [] if got == want else [f"{what}: got {got!r}, wanted {want!r}"]
+
+
+def case_every_file_that_cannot_run_alone_is_a_test_file_with_a_clock_and_no_case(m):
+    """A file in NOT_ALONE that was renamed, no longer reads a clock, or now has cases of its own would sit in the list for nothing
+    and hide that the repeat could run it."""
+    problems = [] if m.NOT_ALONE else ["NOT_ALONE is empty"]
+    for rel, why in m.NOT_ALONE.items():
+        path = TREE / rel
+        if not path.is_file():
+            problems.append(f"{rel} is in NOT_ALONE and is not a file of the tree")
+            continue
+        source = path.read_text(encoding="utf-8")
+        if not m.uses_a_clock(source):
+            problems.append(f"{rel} is in NOT_ALONE and uses no clock")
+        if m.timed_cases(source):
+            problems.append(f"{rel} is in NOT_ALONE and has timed cases: {m.timed_cases(source)}")
+        if not why:
+            problems.append(f"{rel} is in NOT_ALONE with no reason")
+    return problems
+
+
+def case_every_test_file_of_the_tree_that_uses_a_clock_gives_a_case_or_is_named(m):
+    """Over the tree: each test file that reads a clock has a timed case or is in NOT_ALONE with its reason, so a bound written in a
+    place that the finder does not follow is a failure here and not a case that never repeats. The tree has timed cases, and each
+    id names a class and a method that the file has."""
+    found = m.find_timed_cases(TREE)
+    problems = [] if found else ["the tree has no timed case, so the case checks nothing"]
+    for rel in m.find_timed_files(TREE):
+        if rel not in found and rel not in m.NOT_ALONE:
+            problems.append(f"{rel} uses a clock, has no timed case and is not in NOT_ALONE")
+    for rel, ids in found.items():
+        tree = ast.parse((TREE / rel).read_text(encoding="utf-8"))
+        have = {f"{c.name}.{f.name}" for c in tree.body if isinstance(c, ast.ClassDef) for f in c.body if isinstance(f, ast.FunctionDef)}
+        problems += [f"{rel}: {case} is not a method of the file" for case in ids if case not in have]
+        problems += is_exactly(f"the ids of {rel} are sorted and not repeated", ids, sorted(set(ids)))
+    return problems
+
+
+# (the file, whether it uses a clock) in a small tree made by the case.
+FIXTURE = [
+    ("a/test_a.py", "import time\nstart = time.monotonic()\n", True),
+    ("a/test_b.py", "import time\nstart = time.perf_counter()\n", True),
+    ("a/test_c.py", "import time\nstart = time.process_time()\n", True),
+    ("a/test_d.py", "import time as t\nstart = t.monotonic()\n", True),
+    ("a/test_e.py", "from time import perf_counter as pc\nstart = pc()\n", True),
+    ("a/test_f.py", "import time\ndef wait(clock=time.monotonic):\n    return clock()\n", True),
+    ("a/test_k.py", "from time import monotonic\nstart = monotonic()\n", True),
+    ("a/test_m.py", "import time\nstart = time.monotonic_ns()\n", True),
+    ("a/test_n.py", "import time\nstart = time.perf_counter_ns()\n", True),
+    ("a/test_o.py", "from time import monotonic_ns as ns\nstart = ns()\n", True),
+    ("a/test_p.py", "from time import perf_counter_ns\nstart = perf_counter_ns()\n", True),
+    ("a/test_l.py", "import subprocess\nCHILD = 'import time\\nprint(time.perf_counter())'\nsubprocess.run(['python', '-c', CHILD])\n", True),
+    ("b/test_g.py", "import time\nstart = time.time()\nprint('time.monotonic()')\n# time.perf_counter()\n", False),
+    ("b/test_h.py", "import time\nstart = time.sleep(1)\n", False),
+    ("b/test_i.py", "def monotonic():\n    return 1\nmonotonic()\n", False),
+    ("b/other.py", "import time\nstart = time.monotonic()\n", False),
+    (".git/test_j.py", "import time\nstart = time.monotonic()\n", False),
+]
+
+
+def case_the_finder_reads_code_and_not_comments_strings_or_other_names(m):
+    """Over a small tree: each of the five clocks (the _ns forms too), an aliased module, an aliased name, a plain `from time import monotonic`, a
+    reference without a call and a clock in a child script kept in a string are found. A clock named only in a string that is no
+    script, or in a comment, time.time, a function of the same name, a file not named test_*.py and a file under .git are not."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        for rel, source, _ in FIXTURE:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(source, encoding="utf-8")
+        return is_exactly("the files found", m.find_timed_files(root), sorted(rel for rel, _, uses in FIXTURE if uses))
+
+
+HEAD = "import time\nimport unittest\n"
+# (what the source is, the source, the cases it gives)
+CASE_FIXTURE = [
+    ("a clock in the body of a test", HEAD + "class T(unittest.TestCase):\n    def test_a(self):\n        time.monotonic()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a helper of the module", HEAD + "def wait():\n    return time.perf_counter()\nclass T(unittest.TestCase):\n    def test_a(self):\n        wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a helper of a helper", HEAD + "def inner():\n    return time.process_time()\ndef outer():\n    return inner()\nclass T(unittest.TestCase):\n    def test_a(self):\n        outer()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a method of self", HEAD + "class T(unittest.TestCase):\n    def helper(self):\n        return time.monotonic()\n    def test_a(self):\n        self.helper()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock in setUp", HEAD + "class T(unittest.TestCase):\n    def setUp(self):\n        self.start = time.monotonic()\n    def test_a(self):\n        pass\n    def test_b(self):\n        pass\n",
+     ["T.test_a", "T.test_b"]),
+    ("a child script that a test runs", "import subprocess\nimport unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        subprocess.run(['python', '-c', 'import time\\nprint(time.perf_counter())'])\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a child script in an f-string", "import subprocess\nimport unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        n = 3\n        subprocess.run(['python', '-c', f'import time\\nx = {n}\\nprint(time.monotonic())'])\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a child script in a constant of the module", "import subprocess\nimport unittest\nCHILD = 'import time\\nprint(time.monotonic())'\nclass T(unittest.TestCase):\n    def test_a(self):\n        subprocess.run(['python', '-c', CHILD])\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a string that names a clock and is no script", "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        print('time.monotonic()')\n",
+     []),
+    ("a clock that no test names", HEAD + "def unused():\n    return time.monotonic()\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n",
+     []),
+    ("a class that is no TestCase", HEAD + "class T:\n    def test_a(self):\n        time.monotonic()\n",
+     []),
+    ("a timed method that is no test", HEAD + "class T(unittest.TestCase):\n    def helper(self):\n        return time.monotonic()\n    def test_a(self):\n        pass\n",
+     []),
+    ("a test that loops over planted defects", HEAD + "PLANTS = [1, 2]\nclass T(unittest.TestCase):\n    def test_a(self):\n        time.monotonic()\n    def test_each_plant(self):\n        for plant in PLANTS:\n            time.monotonic()\n",
+     ["T.test_a"]),
+    ("a clock in setUpClass", HEAD + "class T(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.start = time.monotonic()\n    def test_a(self):\n        pass\n    def test_b(self):\n        pass\n",
+     ["T.test_a", "T.test_b"]),
+    ("a clock in tearDownClass", HEAD + "class T(unittest.TestCase):\n    @classmethod\n    def tearDownClass(cls):\n        cls.end = time.perf_counter()\n    def test_a(self):\n        pass\n    def test_b(self):\n        pass\n",
+     ["T.test_a", "T.test_b"]),
+    ("a clock in setUpModule", HEAD + "def setUpModule():\n    time.monotonic()\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\nclass U(unittest.TestCase):\n    def test_b(self):\n        pass\n",
+     ["T.test_a", "U.test_b"]),
+    ("a clock in tearDownModule", HEAD + "def tearDownModule():\n    time.process_time()\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\nclass U(unittest.TestCase):\n    def test_b(self):\n        pass\n",
+     ["T.test_a", "U.test_b"]),
+    ("a module hook that reads no clock", HEAD + "def setUpModule():\n    pass\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n",
+     []),
+    ("a setUpModule that is a method of a class", HEAD + "class T(unittest.TestCase):\n    def setUpModule(self):\n        time.monotonic()\n    def test_a(self):\n        pass\n",
+     []),
+    ("a clock in nanoseconds in a test", HEAD + "class T(unittest.TestCase):\n    def test_a(self):\n        time.monotonic_ns()\n    def test_b(self):\n        time.perf_counter_ns()\n    def test_c(self):\n        pass\n",
+     ["T.test_a", "T.test_b"]),
+    ("a timed test that loops over shapes", HEAD + "SHAPES = [1, 2]\nclass T(unittest.TestCase):\n    def test_a(self):\n        for shape in SHAPES:\n            time.monotonic()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock through a reference", HEAD + "def wait(clock):\n    return clock()\nclass T(unittest.TestCase):\n    def test_a(self):\n        wait(clock=time.monotonic)\n",
+     ["T.test_a"]),
+    # #723: the shape of the problem helpers of test_write_report.py, run through getattr over a tuple of their names.
+    ("a method that a test runs by its name in a tuple of the class", HEAD + "class T(unittest.TestCase):\n    def slow_problems(self):\n        return time.monotonic()\n    def fast_problems(self):\n        return []\n    NAMES = (\"fast_problems\", \"slow_problems\")\n    def test_a(self):\n        for name in self.NAMES:\n            getattr(self, name)()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a method that a test runs by its name in a list of the class", HEAD + "class T(unittest.TestCase):\n    def slow_problems(self):\n        return time.monotonic()\n    NAMES = [\"slow_problems\"]\n    def test_a(self):\n        for name in self.NAMES:\n            getattr(self, name)()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a tuple of names that no test reads", HEAD + "class T(unittest.TestCase):\n    def slow_problems(self):\n        return time.monotonic()\n    NAMES = (\"slow_problems\",)\n    def test_a(self):\n        pass\n",
+     []),
+    ("a test that reads another attribute than the tuple of names", HEAD + "class T(unittest.TestCase):\n    def slow_problems(self):\n        return time.monotonic()\n    NAMES = (\"slow_problems\",)\n    def test_a(self):\n        self.other\n",
+     []),
+    ("a tuple of names that another class of the file holds", HEAD + "class A(unittest.TestCase):\n    def slow_problems(self):\n        return time.monotonic()\n    NAMES = (\"slow_problems\",)\n    def test_a(self):\n        for name in self.NAMES:\n            getattr(self, name)()\nclass B(unittest.TestCase):\n    NAMES = (\"case-one\",)\n    def test_b(self):\n        for name in self.NAMES:\n            pass\n",
+     ["A.test_a"]),
+    ("a tuple of names of methods that read no clock", HEAD + "class T(unittest.TestCase):\n    def fast_problems(self):\n        return []\n    NAMES = (\"fast_problems\", \"no_such_method\")\n    def test_a(self):\n        for name in self.NAMES:\n            getattr(self, name)()\n",
+     []),
+]
+
+
+def case_the_cases_are_the_test_methods_whose_bound_a_clock_reads_through_helpers_and_children(m):
+    """Each source of CASE_FIXTURE gives exactly its cases: a clock in a body, in a helper, in a helper of a helper, in a method of
+    self, in setUp, setUpClass or tearDownClass (every test of the class), in setUpModule or tearDownModule (every test of the module), in a child script (inline, in an f-string, in a constant of the module) and as a
+    reference are timed. A string that names a clock and is no script, a clock that no test names, a class with no TestCase base,
+    a method not named test, a setUpModule that is a method of a class and a test that loops over planted defects are not. A
+    timed test that loops over anything but plants (shapes) is."""
+    problems = []
+    for what, source, want in CASE_FIXTURE:
+        problems += is_exactly(what, m.timed_cases(source), want)
+    return problems
+
+
+def case_pass_problem_names_why_a_pass_did_not_pass(m):
+    """The reason for each way a pass can fail, and an empty reason for a pass, including one where some cases skipped."""
+    table = [((0, (3, 3), 3), ""), ((0, (3, 1), 3), ""), ((1, (3, 3), 3), "exited 1"), (("TIMEOUT", None, 3), "exited TIMEOUT"),
+             ((0, None, 3), "left before the runner counted its cases, so nothing it printed proves anything"),
+             ((0, (2, 2), 3), "ran 2 cases and 3 were asked for"), ((0, (4, 4), 3), "ran 4 cases and 3 were asked for"),
+             ((0, (3, 0), 3), "no case passed, every case was skipped")]
+    problems = []
+    for args, want in table:
+        problems += is_exactly(f"pass_problem{args}", m.pass_problem(*args), want)
+    return problems
+
+
+def case_a_python_that_is_not_the_one_in_the_name_is_a_problem(m):
+    """3.12 where 3.13 is expected is a problem that names both. No expected Python, or the same one, is none."""
+    problems = is_exactly("a Python that is another one", m.python_problem("3.13", (3, 12, 1)).startswith("this job is named for Python 3.13 and runs Python"), True)
+    problems += is_exactly("the same Python", m.python_problem("3.13", (3, 13, 0)), "")
+    problems += is_exactly("no Python expected", m.python_problem("", (3, 12, 1)), "")
+    return problems
+
+
+def case_a_pass_that_hangs_is_stopped_and_keeps_the_output_it_had(m):
+    """One pass is run with a time limit that ends before the 15 minutes of the job, and a pass that hits it comes back as TIMEOUT with
+    the lines it had printed and no count. The child process is a fake that records how it was run and raises the timeout."""
+    seen = {}
+
+    def hangs(argv, **kwargs):
+        seen.update(kwargs)
+        raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"), output=b"first line\n\nsecond line\n")
+
+    real = m.subprocess
+    m.subprocess = types.SimpleNamespace(run=hangs, TimeoutExpired=subprocess.TimeoutExpired)
+    try:
+        got = m.run_one("x/test_a.py", ["T.test_a"], ".")
+    finally:
+        m.subprocess = real  # the module is shared by the cases that follow
+    problems = is_exactly("a pass that hangs", got, ("TIMEOUT", ["first line", "second line"], None))
+    timeout = seen.get("timeout")
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout < 15 * 60:
+        problems.append(f"a pass is run with timeout={timeout!r}: a case that hangs would hold the job until its own limit")
+    return problems
+
+
+def fake_runner(failing):
+    """A runner that records its calls and fails the passes in `failing` as {(file, pass number)}, counting each file's calls."""
+    calls, seen = [], {}
+
+    def runner(rel, ids):
+        calls.append(rel)
+        seen[rel] = seen.get(rel, 0) + 1
+        if (rel, seen[rel]) in failing:
+            return 1, ["Ran 1 test", "FAILED (failures=1)"], (len(ids), len(ids) - 1)
+        return 0, ["Ran test", "OK"], (len(ids), len(ids))
+    return calls, runner
+
+
+def case_every_pass_runs_even_after_one_failed_and_each_failed_pass_is_named(m):
+    """Two files, three passes each, the second pass of the first file fails: all six passes run in order (a file's passes in a
+    row), the failure names the file, the pass and why, and the rows count the passes that passed."""
+    calls, runner = fake_runner({("a.py", 2)})
+    lines = []
+    failures, rows = m.run_all({"a.py": ["T.t1", "T.t2"], "b.py": ["T.t3"]}, runner, out=lines.append)
+    problems = is_exactly("the calls", calls, ["a.py", "a.py", "a.py", "b.py", "b.py", "b.py"])
+    problems += is_exactly("the failures", failures, [("a.py", 2, "exited 1")])
+    problems += is_exactly("the rows", [row[:3] for row in rows], [("a.py", 2, 2), ("b.py", 1, 3)])
+    problems += [] if any("FAIL a.py pass 2 of 3" in line for line in lines) else ["the output has no FAIL line for the second pass of a.py"]
+    return problems
+
+
+def make_tree(folder):
+    """A tree with two test files that have timed cases (one case in x/test_a.py, two in x/test_c.py) and one that has none."""
+    root = pathlib.Path(folder)
+    (root / "x").mkdir()
+    (root / "x" / "test_a.py").write_text(CASE_FIXTURE[0][1], encoding="utf-8")
+    (root / "x" / "test_c.py").write_text(
+        HEAD + "class T(unittest.TestCase):\n    def setUp(self):\n        self.start = time.monotonic()\n    def test_a(self):\n        pass\n    def test_b(self):\n        pass\n",
+        encoding="utf-8")
+    (root / "x" / "test_b.py").write_text("import unittest\nclass U(unittest.TestCase):\n    def test_a(self):\n        pass\n", encoding="utf-8")
+    return root
+
+
+def case_the_repeat_fails_on_a_failed_pass_on_no_timed_case_and_on_another_python(m):
+    """run_command over a small tree returns 0 when every pass passes (and runs only the two files with a timed case, three passes
+    of each), 1 when a pass fails, 1 with no runner call for a tree with no timed case, and 1 with no runner call on another Python. It writes the table
+    to the summary file."""
+    problems = []
+    with tempfile.TemporaryDirectory() as folder:
+        root = make_tree(folder)
+        summary = root / "summary.md"
+        calls, runner = fake_runner(set())
+        lines = []
+        rc = m.run_command(root, runner, {"GITHUB_STEP_SUMMARY": str(summary)}, lines.append)
+        problems += is_exactly("the exit code of a green repeat", rc, 0)
+        problems += is_exactly("the files run", calls, ["x/test_a.py"] * 3 + ["x/test_c.py"] * 3)
+        written = summary.read_text(encoding="utf-8")
+        problems += [] if "| x/test_a.py | 1 | 3 of 3 |" in written else ["the summary has no row for x/test_a.py"]
+        problems += [] if "| x/test_c.py | 2 | 3 of 3 |" in written else ["the summary has no row for x/test_c.py"]
+        calls, runner = fake_runner({("x/test_a.py", 3)})
+        problems += is_exactly("the exit code of a repeat with a failed pass", m.run_command(root, runner, {}, lines.append), 1)
+        calls, runner = fake_runner(set())
+        problems += is_exactly("the exit code on another Python", m.run_command(root, runner, {"EXPECTED_PYTHON": "2.7"}, lines.append), 1)
+        problems += is_exactly("the calls on another Python", calls, [])
+        (root / "x" / "test_a.py").write_text("import unittest\n", encoding="utf-8")
+        (root / "x" / "test_c.py").write_text("import unittest\n", encoding="utf-8")
+        problems += is_exactly("the exit code of a tree with no timed case", m.run_command(root, runner, {}, lines.append), 1)
+        problems += is_exactly("the calls for a tree with no timed case", calls, [])
+    return problems
+
+
+def case_the_gate_passes_only_on_success_and_the_list_names_each_case(m):
+    """The last job of the workflow passes for `success` and fails for failure, cancelled, skipped and nothing, through main as the
+    workflow runs it. The `list` command prints one `path::Class.method` for each timed case of a small tree (make_tree), all of them
+    and in order. It reads the small tree and not the real one: the one case that reads the real tree is the tree case."""
+    problems = []
+    quiet = io.StringIO()
+    with contextlib.redirect_stdout(quiet):
+        problems += is_exactly("gate success", m.main(["gate", "success"]), 0)
+        for word in ("failure", "cancelled", "skipped", ""):
+            problems += is_exactly(f"gate {word!r}", m.main(["gate", word]), 1)
+    printed = io.StringIO()
+    with tempfile.TemporaryDirectory() as folder:
+        with contextlib.redirect_stdout(printed):
+            rc = m.main(["list"], make_tree(folder))
+    problems += is_exactly("the exit code of list", rc, 0)
+    problems += is_exactly("the lines of list", printed.getvalue().splitlines(),
+                           ["x/test_a.py::T.test_a", "x/test_c.py::T.test_a", "x/test_c.py::T.test_b"])
+    return problems
+
+
+def jobs_of(text):
+    """{job name: its text} of the jobs section of a workflow file."""
+    jobs, name = {}, None
+    for line in text.split("\n")[text.split("\n").index("jobs:") + 1:]:
+        found = re.fullmatch(r"  ([\w-]+):\s*", line)
+        if found:
+            name = found.group(1)
+            jobs[name] = ""
+        elif name:
+            jobs[name] += line + "\n"
+    return jobs
+
+
+def top_block(text, key):
+    """The lines under the top-level `key:` of a workflow file, up to the next line that starts in column 0 (a key or a comment), with
+    the blank lines at the end dropped, or None when the file has no such key."""
+    lines = text.split("\n")
+    if key + ":" not in lines:
+        return None
+    block = []
+    for line in lines[lines.index(key + ":") + 1:]:
+        if line and not line.startswith(" "):
+            break
+        block.append(line)
+    return "\n".join(block).rstrip("\n")
+
+
+def workflow_problems(text):
+    """What is wrong with the text of repeat-timed.yml: the jobs it must have, the draft test and the timeout of each, the gate that
+    fails unless the repeat succeeded (and runs after a failed one), the Python, and a checkout that keeps no credential."""
+    problems = []
+    jobs = jobs_of(text)
+    problems += is_exactly("the jobs", sorted(jobs), ["repeat", "repeat-ok"])
+    repeat, gate = jobs.get("repeat", ""), jobs.get("repeat-ok", "")
+    draft = "github.event.pull_request.draft == false"
+    for name, job in (("repeat", repeat), ("repeat-ok", gate)):
+        if not re.search(r"^    timeout-minutes: \d+$", job, re.MULTILINE):
+            problems.append(f"{name} has no timeout")
+        if not re.search(r"^    if: .*" + re.escape(draft) + r"$", job, re.MULTILINE):
+            problems.append(f"{name} does not skip a draft")
+    for needle in ('python-version: "3.13"', 'EXPECTED_PYTHON: "3.13"', "run: python tools/timed_files.py run"):
+        if needle not in repeat:
+            problems.append(f"repeat has no line {needle!r}")
+    if "    needs: repeat\n" not in gate:
+        problems.append("repeat-ok does not need repeat")
+    if not re.search(r"^    if: always\(\) && ", gate, re.MULTILINE):
+        problems.append("repeat-ok does not run after a repeat that failed")
+    for needle in ("RESULT: ${{ needs.repeat.result }}", 'run: python3 tools/timed_files.py gate "$RESULT"'):
+        if needle not in gate:
+            problems.append(f"repeat-ok has no line {needle!r}")
+    if text.count("uses: actions/checkout@") != text.count("persist-credentials: false"):
+        problems.append("a checkout keeps its credential")
+    # The triggers are exactly the pull_request event with the four types: a pull_request_target would run with a write token and
+    # the secrets of the base, a missing synchronize or ready_for_review is a push or a ready event that runs no repeat, and any other
+    # trigger is a run nobody asked for.
+    problems += is_exactly("the triggers", top_block(text, "on"), "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]")
+    problems += is_exactly("the permissions", top_block(text, "permissions"), "  contents: read")
+    problems += is_exactly("the concurrency", top_block(text, "concurrency"),
+                           "  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}\n  cancel-in-progress: true")
+    # A permission of write anywhere, also on one job, lets a pull request change the repository or the pull request itself.
+    problems += [f"a permission of write: {line.strip()}" for line in text.split("\n")
+                 if not line.strip().startswith("#") and re.search(r":\s*write\b", line)]
+    # An action named by a tag or a branch can be moved to other code: each one is pinned to the 40 hex digits of a commit.
+    uses = re.findall(r"^\s*(?:- )?uses: (\S+)", text, re.MULTILINE)
+    problems += is_exactly("the actions", [u.split("@")[0] for u in uses], ["actions/checkout", "actions/setup-python", "actions/checkout"])
+    problems += [f"an action is not pinned to a commit: {u}" for u in uses if not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u)]
+    problems += [f"a run line reads an expression: {line.strip()}" for line in text.split("\n") if line.strip().startswith("run:") and "${{" in line]
+    return problems
+
+
+def case_the_workflow_has_a_gate_that_fails_unless_the_repeat_succeeded(m):
+    """The text of .github/workflows/repeat-timed.yml has no problem."""
+    return workflow_problems(WORKFLOW.read_text(encoding="utf-8"))
+
+
+# A tree of folders with test files and the modules beside them (#720): (the file, its source).
+SIBLING_TREE = [
+    ("a/tests/test_x.py", "import unittest\nimport helper\nclass T(unittest.TestCase):\n    def test_a(self):\n        helper.wait()\n"
+                    "    def test_b(self):\n        pass\n"),
+    ("a/tests/test_y.py", "import unittest\nfrom helper import wait\nclass T(unittest.TestCase):\n    def test_a(self):\n        wait()\n"
+                    "    def test_b(self):\n        pass\n"),
+    ("a/tests/test_deep.py", "import unittest\nfrom outer import go\nclass T(unittest.TestCase):\n    def test_a(self):\n        go()\n"),
+    ("a/tests/test_quiet.py", "import unittest\nimport json\nfrom quiet import calm\nclass T(unittest.TestCase):\n    def test_a(self):\n        calm()\n"),
+    ("a/tests/test_far.py", "import unittest\nfrom elsewhere import wait\nclass T(unittest.TestCase):\n    def test_a(self):\n        wait()\n"),
+    ("a/tests/helper.py", "import time\nimport unittest\ndef wait():\n    return time.monotonic()\nclass NotACase(unittest.TestCase):\n    def test_z(self):\n        time.monotonic()\n"),
+    ("a/tests/outer.py", "from inner import clocked\ndef go():\n    return clocked()\n"),
+    ("a/tests/inner.py", "import time\ndef clocked():\n    return time.perf_counter()\n"),
+    ("a/tests/quiet.py", "def calm():\n    return 1\n"),
+    ("b/tests/elsewhere.py", "import time\ndef wait():\n    return time.monotonic()\n"),
+    # Beside a test file but in a folder that is not a tests folder: the module is the code under test, and its clock is no bound of the test.
+    ("c/test_p.py", "import unittest\nfrom product import run\nclass T(unittest.TestCase):\n    def test_a(self):\n        run()\n"),
+    ("c/product.py", "import time\ndef run():\n    return time.monotonic()\n"),
+]
+
+
+def case_a_clock_in_a_module_beside_a_test_file_that_imports_it_makes_the_cases_timed(m):
+    """A test file of a tests folder that keeps its clock in a module of that folder (flow_support.py of #720) has timed cases, through
+    an import of the module (`import x` or `from x import y`) and through the module that one imports. A module of another folder, a
+    module that is not imported, the standard library and a module beside a test file outside a tests folder (the code under test)
+    add nothing, and a class of the module is no case of the file that imports it."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        for rel, source in SIBLING_TREE:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(source, encoding="utf-8")
+        want = {"a/tests/test_x.py": ["T.test_a"], "a/tests/test_y.py": ["T.test_a"], "a/tests/test_deep.py": ["T.test_a"]}
+        return is_exactly("the timed cases of the tree", m.find_timed_cases(root), want)
+
+
+CASES = [
+    case_every_file_that_cannot_run_alone_is_a_test_file_with_a_clock_and_no_case,
+    case_every_test_file_of_the_tree_that_uses_a_clock_gives_a_case_or_is_named,
+    case_the_finder_reads_code_and_not_comments_strings_or_other_names,
+    case_the_cases_are_the_test_methods_whose_bound_a_clock_reads_through_helpers_and_children,
+    case_pass_problem_names_why_a_pass_did_not_pass,
+    case_a_pass_that_hangs_is_stopped_and_keeps_the_output_it_had,
+    case_a_python_that_is_not_the_one_in_the_name_is_a_problem,
+    case_every_pass_runs_even_after_one_failed_and_each_failed_pass_is_named,
+    case_the_repeat_fails_on_a_failed_pass_on_no_timed_case_and_on_another_python,
+    case_the_gate_passes_only_on_success_and_the_list_names_each_case,
+    case_the_workflow_has_a_gate_that_fails_unless_the_repeat_succeeded,
+    case_a_clock_in_a_module_beside_a_test_file_that_imports_it_makes_the_cases_timed,
+]
+CASES_BY_NAME = {case.__name__: case for case in CASES}
+(NOT_ALONE_CASE, TREE_CASE, FINDER, CASE_LIST, PROBLEM, HANGS, PYTHON, EVERY_PASS, REPEAT, GATE, WORKFLOW_CASE, SIBLING_CASE) = (case.__name__ for case in CASES)
+
+# (name, the exact text to replace once, its replacement, the case that must fail on it)
+PLANTS = [
+    ("NOT_ALONE names a file that has timed cases", '    "engines/langgraph/tests/test_wait.py": "a script with one main() and no case ids",\n',
+     '    "engines/langgraph/tests/test_wait.py": "a script with one main() and no case ids",\n    "engines/step-runner/tests/test_step_runner.py": "no",\n',
+     NOT_ALONE_CASE),
+    ("NOT_ALONE keeps a file that was renamed", '"engines/langgraph/tests/test_token_shape.py"', '"engines/langgraph/tests/test_token_shape_old.py"', NOT_ALONE_CASE),
+    ("NOT_ALONE gives no reason", '"engines/langgraph/tests/test_wait.py": "a script with one main() and no case ids"', '"engines/langgraph/tests/test_wait.py": ""',
+     NOT_ALONE_CASE),
+    ("NOT_ALONE drops a script that reads a clock", '    "engines/langgraph/tests/test_wait.py": "a script with one main() and no case ids",\n', "", TREE_CASE),
+    ("NOT_ALONE drops the events script that needs a SQL Server", '    "components/overnight-events-reader/test_events.py": "a script with one main() that needs a SQL Server",\n', "", TREE_CASE),
+    ("a method named in a tuple of the class is not followed, in the tree", "                found.update(text for text in listed.get(node, {}).get(sub.attr, ()) if text in defs)\n", "", TREE_CASE),
+    ("the tree gives no case","        if ids:\n            found[rel] = ids\n", "        if False:\n            found[rel] = ids\n", TREE_CASE),
+    ("the finder misses process_time", 'CLOCKS = ("monotonic", "monotonic_ns", "perf_counter", "perf_counter_ns", "process_time")', 'CLOCKS = ("monotonic", "monotonic_ns", "perf_counter", "perf_counter_ns")', FINDER),
+    ("the finder misses perf_counter", 'CLOCKS = ("monotonic", "monotonic_ns", "perf_counter", "perf_counter_ns", "process_time")', 'CLOCKS = ("monotonic", "monotonic_ns", "perf_counter_ns", "process_time")', FINDER),
+    ("the finder misses monotonic_ns", '"monotonic_ns", ', "", FINDER),
+    ("the finder misses perf_counter_ns", '"perf_counter_ns", ', "", FINDER),
+    ("the finder misses an aliased module", "modules.update(a.asname or a.name for a in node.names if a.name == \"time\")",
+     "modules.update(a.name for a in node.names if a.name == \"time\")", FINDER),
+    ("the finder misses an aliased name", "names.update(a.asname or a.name for a in node.names if a.name in CLOCKS)",
+     "names.update(a.name for a in node.names if a.name in CLOCKS)", FINDER),
+    ("the finder misses a plain from-import", "names.update(a.asname or a.name for a in node.names if a.name in CLOCKS)",
+     "names.update(a.asname for a in node.names if a.asname and a.name in CLOCKS)", FINDER),
+    ("the finder misses a clock in a child script", " or any(runs_a_timed_child(n) for n in kept)", "", FINDER),
+    ("the finder reads the text of a file", 'uses_a_clock((pathlib.Path(root) / rel).read_text(encoding="utf-8"))',
+     'any(c in (pathlib.Path(root) / rel).read_text(encoding="utf-8") for c in CLOCKS)', FINDER),
+    ("the finder reads every Python file", 'name.startswith("test_") and name.endswith(".py")', 'name.endswith(".py")', FINDER),
+    ("the finder walks into .git", 'dirs[:] = [d for d in dirs if d != ".git"]', "pass", FINDER),
+    ("no helper is followed", "    reaching = {name for name, nodes in defs.items() if any(direct(n) for n in nodes)}\n", "    reaching = set()\n", CASE_LIST),
+    ("a helper of a helper is not followed", "            if name not in reaching and named & reaching:", "            if False:", CASE_LIST),
+    ("a method of self is not followed",
+     'isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name) and sub.value.id in ("self", "cls", *imported)', "False", CASE_LIST),
+    ("a function named through an imported module is not followed", 'sub.value.id in ("self", "cls", *imported)', 'sub.value.id in ("self", "cls")', SIBLING_CASE),
+    ("a method named in a tuple of the class is not followed", "                found.update(text for text in listed.get(node, {}).get(sub.attr, ()) if text in defs)\n", "", CASE_LIST),
+    ("a tuple of names is read for any attribute and any string", "                found.update(text for text in listed.get(node, {}).get(sub.attr, ()) if text in defs)\n",
+     "                found.update(text for items in listed.get(node, {}).values() for text in items)\n", CASE_LIST),
+    ("the tuples of names of every class are one", "        kept = {}\n", "        kept = listed.setdefault(None, {})\n", CASE_LIST),
+    ("setUp is not counted for the class", "        hooked = module_hooked or any(timed(n) for n in body if n.name in HOOKS)\n", "        hooked = module_hooked\n", CASE_LIST),
+    ("setUpClass is not counted for the class", '"setUpClass", ', "", CASE_LIST),
+    ("tearDownClass is not counted for the class", '"tearDownClass")', ")", CASE_LIST),
+    ("a method named setUpModule is a hook of its class", '"tearDownClass")\nMODULE_HOOKS', '"tearDownClass", "setUpModule")\nMODULE_HOOKS', CASE_LIST),
+    ("a module hook is not counted for the module", "        hooked = module_hooked or any(", "        hooked = any(", CASE_LIST),
+    ("setUpModule is not counted for the module", 'MODULE_HOOKS = ("setUpModule", "tearDownModule")', 'MODULE_HOOKS = ("tearDownModule",)', CASE_LIST),
+    ("tearDownModule is not counted for the module", 'MODULE_HOOKS = ("setUpModule", "tearDownModule")', 'MODULE_HOOKS = ("setUpModule",)', CASE_LIST),
+    ("any function of the module is a module hook", " and n.name in MODULE_HOOKS)", ")", CASE_LIST),
+    ("every test with a loop is left out", '"plant" in ast.unparse(sub.iter).lower()', "True", CASE_LIST),
+    ("a loop over any name with a p is left out", '"plant" in ast.unparse(sub.iter).lower()', '"p" in ast.unparse(sub.iter).lower()', CASE_LIST),
+    ("a pass has no time limit", "timeout=PASS_TIMEOUT_SECONDS)", "timeout=None)", HANGS),
+    ("a child script of a test is not read", "        return reads_a_clock(node, modules, names) or runs_a_timed_child(node)\n",
+     "        return reads_a_clock(node, modules, names)\n", CASE_LIST),
+    ("a child script in an f-string is not read", '"".join(p.value if isinstance(p, ast.Constant) else "0" for p in node.values)', '""', CASE_LIST),
+    ("a string that names a clock and is no script counts", "            if reads_a_clock(child, *clock_names(child)):", "            if any(c in text for c in CLOCKS):", CASE_LIST),
+    ("a class with no TestCase base counts", 'or not any("TestCase" in ast.unparse(base) for base in cls.bases)', "or False", CASE_LIST),
+    ("a test that loops over planted defects counts", " and not loops_over_plants(n)", "", CASE_LIST),
+    ("a method that is no test counts", 'if n.name.startswith("test") and (hooked or timed(n))', "if (hooked or timed(n))", CASE_LIST),
+    ("a pass that exits 1 passes", "    if rc != 0:\n        return f\"exited {rc}\"", "    if False:\n        return f\"exited {rc}\"", PROBLEM),
+    ("a pass with no count passes", "    if counts is None:\n        return \"left before", "    if False:\n        return \"left before", PROBLEM),
+    ("a pass that ran fewer cases passes", "    if started != wanted:", "    if started == 0:", PROBLEM),
+    ("a pass that skipped every case passes", "    if passed == 0:", "    if False:", PROBLEM),
+    ("another Python passes", "    if expected and f\"{version[0]}.{version[1]}\" != expected:", "    if False:", PYTHON),
+    ("the passes of a file stop at the first failure", "                failures.append((rel, number, problem))\n",
+     "                failures.append((rel, number, problem))\n                break\n", EVERY_PASS),
+    ("a failed pass is not named", "                failures.append((rel, number, problem))\n", "                pass\n", EVERY_PASS),
+    ("each file runs once", "        for number in range(1, passes + 1):", "        for number in range(1, 2):", EVERY_PASS),
+    ("a passed pass counts twice", "                passed += 1\n", "                passed += 2\n", EVERY_PASS),
+    ("a repeat on another Python runs", '    if problem:\n        out(f"repeat error: {problem}")\n        return 1\n',
+     '    if False:\n        return 1\n', REPEAT),
+    ("a tree with no timed case is green", "    if not cases:\n", "    if False:\n", REPEAT),
+    ("a failed pass leaves the exit code 0", "    return 1 if failures else 0\n", "    return 0\n", REPEAT),
+    ("the summary is not written", "    if path:\n", "    if False:\n", REPEAT),
+    ("the gate passes any result", '    if result == "success":', '    if result != "nothing":', GATE),
+    ("main does not run the gate", "        return gate_command(argv[1])\n", "        return 0\n", GATE),
+    ("the list drops the last case", "for case in ids))", "for case in ids[:-1]))", GATE),
+    ("the list drops the last file", "sorted(find_timed_cases(root).items()) for case in ids))", "sorted(find_timed_cases(root).items())[:-1] for case in ids))", GATE),
+    ("the list keeps only the first file", "sorted(find_timed_cases(root).items()) for case in ids))", "sorted(find_timed_cases(root).items())[:1] for case in ids))", GATE),
+    ("the repeat keeps only the first file", "    cases = find_timed_cases(root)\n", "    cases = dict(list(find_timed_cases(root).items())[:1])\n", REPEAT),
+    ("the repeat drops its last file", "    cases = find_timed_cases(root)\n", "    cases = dict(list(find_timed_cases(root).items())[:-1])\n", REPEAT),
+    ("the cases of a file ignore the modules beside it", "ids = timed_cases(source, siblings)", "ids = timed_cases(source)", SIBLING_CASE),
+    ("a plain import of a module beside the file is not read", "        if isinstance(node, ast.Import):\n            wanted = [a.name for a in node.names]\n        elif isinstance(node, ast.ImportFrom)",
+     "        if False:\n            wanted = []\n        elif isinstance(node, ast.ImportFrom)", SIBLING_CASE),
+    ("a from-import of a module beside the file is not read", "elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:", "elif False:", SIBLING_CASE),
+    ("the module that a module beside the file imports is not read", "                found += imported_siblings(text, folder, seen)\n", "", SIBLING_CASE),
+    ("a module of another folder is read", 'path = folder / f"{name}.py"', 'path = folder / f"{name}.py" if (folder / f"{name}.py").is_file() else folder.parent.parent / "b" / "tests" / f"{name}.py"', SIBLING_CASE),
+    ("a class of a module beside the file is a case of the file", "    for cls in tree.body:\n        if not isinstance(cls, ast.ClassDef)",
+     "    for cls in (n for each in trees for n in each.body):\n        if not isinstance(cls, ast.ClassDef)", SIBLING_CASE),
+    ("the modules beside a test file of any folder are read", 'if path.parent.name == "tests" else []', "if True else []", SIBLING_CASE),
+    ("a clock of a module beside the file is not read", "        modules |= found_modules\n        names |= found_names\n", "        if each is tree:\n            modules |= found_modules\n            names |= found_names\n", SIBLING_CASE),
+]
+
+# (name, the exact text to replace once, its replacement): the workflow with one edit, and workflow_problems must report a problem.
+WORKFLOW_PLANTS = [
+    ("the gate does not run after a failed repeat", "if: always() && github.event.pull_request.draft == false", "if: github.event.pull_request.draft == false"),
+    ("the gate bills a draft", "if: always() && github.event.pull_request.draft == false", "if: always()"),
+    ("the gate does not need the repeat", "    needs: repeat\n", ""),
+    ("the gate runs nothing", 'run: python3 tools/timed_files.py gate "$RESULT"', 'run: echo "$RESULT"'),
+    ("the gate reads no result", "RESULT: ${{ needs.repeat.result }}", "RESULT: success"),
+    ("the repeat runs on a draft", "    if: github.event.pull_request.draft == false\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n",
+     "    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n"),
+    ("the repeat has no timeout", "    timeout-minutes: 15\n", ""),
+    ("the repeat runs another Python", 'python-version: "3.13"', 'python-version: "3.12"'),
+    ("the repeat does not name its Python", 'EXPECTED_PYTHON: "3.13"', 'EXPECTED_PYTHON: "3.12"'),
+    ("the repeat runs one pass", "run: python tools/timed_files.py run", "run: python tools/ci_select.py run"),
+    ("a checkout keeps its credential", "        with:\n          persist-credentials: false\n      - env:\n          RESULT",
+     "      - env:\n          RESULT"),
+    ("a run line reads an expression", 'run: python tools/timed_files.py run', 'run: python tools/timed_files.py run ${{ github.ref }}'),
+    ("a job is added", "  repeat-ok:\n", "  extra:\n    runs-on: ubuntu-24.04\n  repeat-ok:\n"),
+    ("the trigger is pull_request_target", "  pull_request:\n", "  pull_request_target:\n"),
+    ("a workflow_run trigger is added", "  pull_request:\n", "  workflow_run:\n    workflows: [ci]\n    types: [completed]\n  pull_request:\n"),
+    ("a push does not run the repeat", "[opened, synchronize, reopened, ready_for_review]", "[opened, reopened, ready_for_review]"),
+    ("the ready event does not run the repeat", "[opened, synchronize, reopened, ready_for_review]", "[opened, synchronize, reopened]"),
+    ("another type runs the repeat", "[opened, synchronize, reopened, ready_for_review]", "[opened, synchronize, reopened, ready_for_review, labeled]"),
+    ("the permissions can write", "  contents: read\n", "  contents: write\n"),
+    ("the permissions have no block", "permissions:\n  contents: read\n\n", ""),
+    ("a permission of write is added", "  contents: read\n", "  contents: read\n  pull-requests: write\n"),
+    ("one job can write", "    timeout-minutes: 15\n    steps:\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n    steps:\n"),
+    ("a new push does not cancel the run", "cancel-in-progress: true", "cancel-in-progress: false"),
+    ("a checkout is a tag", "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0\n        with:\n          persist-credentials: false\n      # No pip install",
+     "actions/checkout@v6 # v6.1.0\n        with:\n          persist-credentials: false\n      # No pip install"),
+    ("the setup is a tag", "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0", "actions/setup-python@v6 # v6.3.0"),
+    ("the setup is a short hash", "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1", "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a"),
+]
+
+
+class Cases(unittest.TestCase):
+    def test_every_case_passes_on_the_unchanged_module(self):
+        module = load(SOURCE.read_text(encoding="utf-8"))
+        for case in CASES:
+            with self.subTest(case.__name__):
+                self.assertEqual(case(module), [], case.__name__)
+
+    def test_every_plant_is_caught_by_its_case(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        for name, old, new, case_name in PLANTS:
+            with self.subTest(name):
+                self.assertEqual(source.count(old), 1, f"plant {name!r}: the text to replace is not in the module exactly once")
+                planted = load(source.replace(old, new))
+                try:
+                    found = CASES_BY_NAME[case_name](planted)
+                except Exception as error:  # a plant that makes the case crash is caught too
+                    found = [repr(error)]
+                self.assertNotEqual(found, [], f"plant {name!r} passed {case_name}")
+
+    def test_every_workflow_plant_is_caught(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        for name, old, new in WORKFLOW_PLANTS:
+            with self.subTest(name):
+                self.assertEqual(text.count(old), 1, f"plant {name!r}: the text to replace is not in the workflow exactly once")
+                self.assertNotEqual(workflow_problems(text.replace(old, new)), [], f"plant {name!r} passed the workflow case")
+
+    def test_the_module_and_its_cases_parse_as_python_3_10(self):
+        ast.parse(SOURCE.read_text(encoding="utf-8"), feature_version=(3, 10))
+        ast.parse(pathlib.Path(__file__).read_text(encoding="utf-8"), feature_version=(3, 10))
+
+
+if __name__ == "__main__":
+    unittest.main()

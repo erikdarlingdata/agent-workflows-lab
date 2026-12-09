@@ -1,0 +1,95 @@
+{
+  "note": "dbo.Posts was resolved exactly 30 days before today's run, and dbo.Comments 30 days and one second before. Both are seen again. A resolved item is kept for 30 days, so dbo.Posts is back and dbo.Comments is new.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-02-12",
+    "checked_at": "2026-02-12T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      },
+      {
+        "fingerprint": "blocking|blocked_by|dbo.comments",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Comments"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-02-11",
+          "checked_at": "2026-02-11T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "resolved",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": "2026-01-13T07:05:00Z",
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        },
+        "blocking|blocked_by|dbo.comments": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Comments",
+          "state": "resolved",
+          "first_seen": "2026-01-12T07:04:59Z",
+          "open_since": "2026-01-12T07:04:59Z",
+          "last_seen": "2026-01-12T07:04:59Z",
+          "resolved_at": "2026-01-13T07:04:59Z",
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [
+      "blocking|blocked_by|dbo.comments"
+    ],
+    "back": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "retired": [],
+    "reasons": [],
+    "report": [
+      "New: Sessions blocked on dbo.Comments (blocking).",
+      "Back: Sessions blocked on dbo.Posts (blocking). It was resolved on 2026-01-13."
+    ],
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "first_seen": "2026-01-12T07:05:00Z",
+        "was_resolved_at": "2026-01-13T07:05:00Z",
+        "runs_seen": 2
+      },
+      "blocking|blocked_by|dbo.comments": {
+        "first_seen": "2026-02-12T07:05:00Z",
+        "runs_seen": 1
+      }
+    }
+  }
+}

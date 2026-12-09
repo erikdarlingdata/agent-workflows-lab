@@ -1,0 +1,55 @@
+{
+ "description": "Both logs are unavailable. The step cannot say ok: its status is the worst word of the read errors (unavailable), and continue stays true so that the workflow calls the gate.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": [
+   "deadlocks",
+   "query_store"
+  ],
+  "collection_logs": {
+   "deadlocks": {
+    "status": "unavailable",
+    "message": "Lite did not answer"
+   },
+   "query_store": {
+    "status": "unavailable",
+    "message": "Lite did not answer"
+   }
+  },
+  "schedules": {
+   "deadlocks": {
+    "server": "test-server-1",
+    "overrides": [],
+    "code_default": {
+     "frequency_minutes": 5,
+     "enabled": true
+    }
+   },
+   "query_store": {
+    "server": "test-server-1",
+    "overrides": [],
+    "code_default": {
+     "frequency_minutes": 5,
+     "enabled": true
+    }
+   }
+  }
+ },
+ "expect": {
+  "status": "unavailable",
+  "continue": true,
+  "gate_input": {
+   "read_errors": [
+    {
+     "source": "deadlocks"
+    },
+    {
+     "source": "query_store"
+    }
+   ]
+  }
+ }
+}

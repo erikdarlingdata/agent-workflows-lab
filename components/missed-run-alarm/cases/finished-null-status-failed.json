@@ -1,0 +1,40 @@
+{
+  "description": "The record says failed, as an engine that marks a crash does, but it has no finish time. A run is judged by finished_at alone, so it has not finished, and after the deadline it is did_not_finish, not bad input and not a failure.",
+  "input": {
+    "check_from": "2026-01-14T06:31:00-05:00",
+    "as_of": "2026-01-14T07:31:00-05:00",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "started_at": "2026-01-14T07:00:05-05:00",
+        "finished_at": null,
+        "status": "failed"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "did_not_finish",
+        "morning-check",
+        "2026-01-14T12:00:00Z"
+      ]
+    ]
+  }
+}

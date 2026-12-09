@@ -1,0 +1,35 @@
+{
+  "note": "checked_at has no time zone.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-12",
+    "checked_at": "2026-01-12T07:05:00",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts",
+        "detail": {
+          "blocked_sessions": 4,
+          "longest_wait_seconds": 31,
+          "head_blocker_session": 57
+        }
+      }
+    ],
+    "history": null
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "history": null,
+    "reasons": [
+      "checked_at has no time zone"
+    ],
+    "report": []
+  }
+}

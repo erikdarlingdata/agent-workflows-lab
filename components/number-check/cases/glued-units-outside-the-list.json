@@ -1,0 +1,19 @@
+{
+  "description": "A unit written straight after a number, here GiB and \u00b5s, does not hide the number. The report holds 64 and 12 and the data holds neither. The check ran, so the status is ok, and continue is false.",
+  "input": {
+    "data": {
+      "mem_gb": 48,
+      "wait_us": 5
+    },
+    "report": "Memory is 64GiB and waits are 12\u00b5s."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "64",
+      "12"
+    ]
+  }
+}

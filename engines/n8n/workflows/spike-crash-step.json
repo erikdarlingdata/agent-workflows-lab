@@ -1,0 +1,42 @@
+{
+  "id": "spkCrashStep0001",
+  "name": "spike: crash mid-step",
+  "active": false,
+  "settings": { "executionOrder": "v1", "saveDataSuccessExecution": "all", "saveDataErrorExecution": "all", "saveManualExecutions": true, "saveExecutionProgress": true },
+  "nodes": [
+    {
+      "id": "2d8b4f40-3c03-4e33-9c03-000000000001",
+      "name": "Start",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "2d8b4f40-3c03-4e33-9c03-0000000000c1",
+      "parameters": { "httpMethod": "GET", "path": "spike-crash-step", "authentication": "headerAuth", "responseMode": "onReceived", "options": {} },
+      "credentials": { "httpHeaderAuth": { "id": "morningCheckHook001", "name": "Morning check webhook key" } }
+    },
+    {
+      "id": "2d8b4f40-3c03-4e33-9c03-000000000002",
+      "name": "Slow step",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "parameters": { "jsCode": "await new Promise(resolve => setTimeout(resolve, 60000));\nreturn $input.all();" }
+    },
+    {
+      "id": "2d8b4f40-3c03-4e33-9c03-000000000003",
+      "name": "Done",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [440, 0],
+      "parameters": {
+        "mode": "manual",
+        "assignments": { "assignments": [ { "id": "c1", "name": "done", "value": true, "type": "boolean" } ] },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Start": { "main": [ [ { "node": "Slow step", "type": "main", "index": 0 } ] ] },
+    "Slow step": { "main": [ [ { "node": "Done", "type": "main", "index": 0 } ] ] }
+  }
+}

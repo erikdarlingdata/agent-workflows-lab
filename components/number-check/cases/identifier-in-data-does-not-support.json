@@ -1,0 +1,17 @@
+{
+  "description": "The data holds Lab12_Lock. The 12 inside that name is not a number, so it does not support a report that says 12 sessions.",
+  "input": {
+    "data": {
+      "name": "Lab12_Lock"
+    },
+    "report": "12 sessions were blocked."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "12"
+    ]
+  }
+}

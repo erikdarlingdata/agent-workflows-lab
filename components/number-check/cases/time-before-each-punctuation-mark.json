@@ -1,0 +1,16 @@
+{
+  "description": "A time in the report is read as a time, and not as its digits, when the next character is a colon, a dot, a comma, a semicolon, a closing parenthesis or the end of the text. A colon followed by a digit still stops the time, because the digits then belong to a longer string of digits. The data holds the two times as text.",
+  "input": {
+    "data": {
+      "first": "04:05:00",
+      "second": "4:05"
+    },
+    "report": "Blocked at 04:05:00: again 04:05:00. Then 04:05:00, 04:05:00; (04:05:00) and 4:05: last 04:05:00"
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 7,
+    "unsupported": []
+  }
+}

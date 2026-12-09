@@ -1,0 +1,104 @@
+{
+  "note": "A is missing, but today's read of blocking was not_collected (the source was not collecting): A is not checked, stays open, and its last_seen does not move.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "not_collected"
+      },
+      "deadlocks": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "deadlocks|deadlock|dbo.votes",
+        "source": "deadlocks",
+        "title": "Deadlocks on dbo.Votes",
+        "detail": {
+          "deadlocks": 2,
+          "victim_object": "dbo.Votes"
+        }
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "deadlocks": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        },
+        "deadlocks|deadlock|dbo.votes": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Votes",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": false,
+    "new": [],
+    "back": [],
+    "not_checked": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "chronic": [
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "resolved": [],
+    "reasons": [
+      "blocking: today's read was not_collected, so items from it that are missing today stay open as not checked"
+    ],
+    "report": [
+      "Not checked: Sessions blocked on dbo.Posts (blocking). Today's read of blocking was not_collected, so it stays open. Last seen 2026-01-12.",
+      "Chronic: Deadlocks on dbo.Votes (deadlocks). Open 1 day, seen in 2 runs."
+    ],
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "source_status": "not_collected",
+        "last_seen": "2026-01-12T07:05:00Z",
+        "runs_seen": 1
+      }
+    },
+    "history_items": {
+      "blocking|blocked_by|dbo.posts": {
+        "state": "open",
+        "last_seen": "2026-01-12T07:05:00Z",
+        "seen_in": [
+          "morning-check:2026-01-12"
+        ]
+      }
+    }
+  }
+}

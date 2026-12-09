@@ -1,0 +1,25 @@
+{
+  "description": "Every number in the report is in the data: an integer, a number with a thousands separator, a percentage, a date and a time. Nothing is found missing.",
+  "input": {
+    "data": {
+      "blocking": [
+        {
+          "sessions": 3,
+          "wait_ms": 1204,
+          "database": "TestDb"
+        }
+      ],
+      "cpu": {
+        "avg_pct": 41.7
+      },
+      "last_run": "2026-01-15T03:12:44Z"
+    },
+    "report": "Blocking: 3 sessions waited 1,204 ms in TestDb. Average CPU was 41.7%. Last collected 2026-01-15 at 03:12."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 5,
+    "unsupported": []
+  }
+}

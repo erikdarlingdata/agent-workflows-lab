@@ -1,0 +1,5 @@
+{
+  "max_cost_usd": 0.5,
+  "max_minutes": 5,
+  "max_tool_calls": 6
+}

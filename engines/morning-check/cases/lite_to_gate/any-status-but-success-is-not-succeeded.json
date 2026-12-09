@@ -1,0 +1,116 @@
+{
+ "description": "ERROR, PERMISSIONS, SKIPPED, ABANDONED and YIELDED all map to succeeded false. YIELDED is not a success: that sweep stored nothing.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": [
+   "deadlocks"
+  ],
+  "collection_logs": {
+   "deadlocks": {
+    "server": "test-server-1",
+    "hours_back": 6,
+    "effective_start": null,
+    "window_truncated": false,
+    "truncated": false,
+    "run_count": 6,
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:50:00Z",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "ERROR",
+      "error_message": null
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:45:00Z",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "PERMISSIONS",
+      "error_message": null
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:40:00Z",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "SKIPPED",
+      "error_message": null
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:35:00Z",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "ABANDONED",
+      "error_message": null
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:30:00Z",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "YIELDED",
+      "error_message": null
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:25:00Z",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "success",
+      "error_message": null
+     }
+    ]
+   }
+  },
+  "schedules": {
+   "deadlocks": {
+    "status": "empty",
+    "collector": "x",
+    "server": "test-server-1",
+    "overrides": [],
+    "server_schedules": [
+     {
+      "server": "test-server-1",
+      "schedule": "default"
+     }
+    ],
+    "code_default": {
+     "enabled": true,
+     "frequency_minutes": 5,
+     "retention_days": 30
+    }
+   }
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "gate_input": {
+   "runs": [
+    {
+     "succeeded": false
+    },
+    {
+     "succeeded": false
+    },
+    {
+     "succeeded": false
+    },
+    {
+     "succeeded": false
+    },
+    {
+     "succeeded": false
+    },
+    {
+     "succeeded": true
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,48 @@
+{
+ "description": "A gate that did not pass, with a number for messages, is could not check for every category with one reason that says the messages could not be read. It does not stop the step, and a text is not cut into one letter for each message (#550, field-2 on PR 579).",
+ "input": {
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "error",
+     "continue": false,
+     "messages": 7
+    }
+   }
+  ]
+ },
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "findings": [],
+  "nothing_found": [],
+  "could_not_check": [
+   {
+    "server": "test-server-1",
+    "category": "deadlock",
+    "status": "error",
+    "reason": "collection health gate: could not check (the gate's messages could not be read)"
+   },
+   {
+    "server": "test-server-1",
+    "category": "blocking",
+    "status": "error",
+    "reason": "collection health gate: could not check (the gate's messages could not be read)"
+   },
+   {
+    "server": "test-server-1",
+    "category": "cpu_regression",
+    "status": "error",
+    "reason": "collection health gate: could not check (the gate's messages could not be read)"
+   }
+  ],
+  "messages": [
+   "test-server-1 deadlock: could not check. collection health gate: could not check (the gate's messages could not be read)",
+   "test-server-1 blocking: could not check. collection health gate: could not check (the gate's messages could not be read)",
+   "test-server-1 cpu_regression: could not check. collection health gate: could not check (the gate's messages could not be read)"
+  ]
+ }
+}

@@ -1,0 +1,46 @@
+{
+  "note": "25 ms to 30 ms is exactly 5 ms and exactly 20%. A change equal to a threshold passes it.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      25,
+      25,
+      25,
+      25,
+      25,
+      25,
+      25,
+      25,
+      25,
+      25,
+      25,
+      25
+    ],
+    "current": [
+      30,
+      30,
+      30,
+      30,
+      30,
+      30,
+      30,
+      30,
+      30,
+      30,
+      30,
+      30
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "watch",
+    "continue": false,
+    "reasons": [
+      "The median of current is 30 ms (12 samples) against 25 ms in baseline (12 samples): +5 ms, +20.0%.",
+      "Only one window shows it, so this is watch, not regression. Pass the next window as confirm."
+    ]
+  }
+}

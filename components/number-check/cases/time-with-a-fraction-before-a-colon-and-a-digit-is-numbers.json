@@ -1,0 +1,17 @@
+{
+  "description": "A time with a fraction of a second followed by a colon and a digit is not a time, so it is read as numbers and the fraction is checked. The time is not cut back to a shorter time whose fraction is never looked at. The data holds the time with another fraction, so 10, 15 and 30.5 are not in the data.",
+  "input": {
+    "data": {
+      "at": "10:15:30.7",
+      "a": 5,
+      "b": 7
+    },
+    "report": "at 10:15:30.5:7 waits"
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 4,
+    "unsupported": ["10", "15", "30.5"]
+  }
+}

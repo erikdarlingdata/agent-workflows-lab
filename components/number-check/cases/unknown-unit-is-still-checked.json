@@ -1,0 +1,20 @@
+{
+  "description": "Letters only after a number are a unit and the number is still checked: 900\u00b5s, 7days and 17deadlocks are not in the data, and 64GiB is. 4am is a time looked for as text. Letters mixed with digits or an underscore stay identifiers and are skipped: 2019R2, 0x1A2B.",
+  "input": {
+    "data": {
+      "memory": 64
+    },
+    "report": "A 64GiB grant at 4am, 900\u00b5s, 7days of history, 17deadlocks, on 2019R2 and 0x1A2B."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 5,
+    "unsupported": [
+      "4am",
+      "900",
+      "7",
+      "17"
+    ]
+  }
+}

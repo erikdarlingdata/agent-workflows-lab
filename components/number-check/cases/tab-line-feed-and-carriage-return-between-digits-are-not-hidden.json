@@ -1,0 +1,18 @@
+{
+  "description": "#301: tab, LF and CR are control characters that the reader sees as a gap or a line break, so a tab between 12 and 34, and CR LF between 5 and 6, still give the numbers 12, 34, 5 and 6.",
+  "input": {
+    "data": {
+      "sessions": 12,
+      "other": 34,
+      "rows": 5,
+      "more": 6
+    },
+    "report": "Sessions: 12\t34 waits.\r\nRows: 5\r\n6 more."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 4,
+    "unsupported": []
+  }
+}

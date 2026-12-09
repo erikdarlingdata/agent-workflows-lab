@@ -1,0 +1,14 @@
+{
+ "description": "A window_end that is not at the fixed hour would give a key that no rerun meets again.",
+ "now": "2026-12-05T07:00:00Z",
+ "input": {
+  "window_end": "2026-12-04T06:30:00Z"
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "window_end must be 06:00:00 UTC (window_end_hour_utc of config.json), so that a rerun of the same night reads the same window"
+  ]
+ }
+}

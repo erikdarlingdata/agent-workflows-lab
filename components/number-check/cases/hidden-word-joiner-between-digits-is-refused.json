@@ -1,0 +1,23 @@
+{
+  "description": "#290: 9, the word joiner U+2060 (Cf) and 9 read as 99, so they are one refused run, and a word joiner between the minus sign and 5% is refused, not a 5% that the data holds.",
+  "input": {
+    "data": {
+      "count": 9,
+      "delta": 5
+    },
+    "report": "There were 9\u20609 sessions, and CPU changed by -\u20605%."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "9 U+2060 9",
+      "U+2060 5"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

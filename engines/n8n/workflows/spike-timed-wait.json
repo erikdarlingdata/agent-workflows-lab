@@ -1,0 +1,43 @@
+{
+  "id": "spkTimedWait0001",
+  "name": "spike: timed wait",
+  "active": false,
+  "settings": { "executionOrder": "v1", "saveDataSuccessExecution": "all", "saveDataErrorExecution": "all", "saveManualExecutions": true },
+  "nodes": [
+    {
+      "id": "1c7a3e3f-2b02-4d22-8b02-000000000001",
+      "name": "Start",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "1c7a3e3f-2b02-4d22-8b02-0000000000b1",
+      "parameters": { "httpMethod": "GET", "path": "spike-timed-wait", "authentication": "headerAuth", "responseMode": "onReceived", "options": {} },
+      "credentials": { "httpHeaderAuth": { "id": "morningCheckHook001", "name": "Morning check webhook key" } }
+    },
+    {
+      "id": "1c7a3e3f-2b02-4d22-8b02-000000000002",
+      "name": "Wait 120 seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [220, 0],
+      "webhookId": "1c7a3e3f-2b02-4d22-8b02-0000000000b2",
+      "parameters": { "resume": "timeInterval", "amount": 120, "unit": "seconds" }
+    },
+    {
+      "id": "1c7a3e3f-2b02-4d22-8b02-000000000003",
+      "name": "Done",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [440, 0],
+      "parameters": {
+        "mode": "manual",
+        "assignments": { "assignments": [ { "id": "b1", "name": "done", "value": true, "type": "boolean" } ] },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Start": { "main": [ [ { "node": "Wait 120 seconds", "type": "main", "index": 0 } ] ] },
+    "Wait 120 seconds": { "main": [ [ { "node": "Done", "type": "main", "index": 0 } ] ] }
+  }
+}

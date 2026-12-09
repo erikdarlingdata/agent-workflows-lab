@@ -1,0 +1,36 @@
+{
+ "description": "Lite turned the request down with the word invalid. It is not one of the words of this step, so the step answers error, as lite_to_gate does. The envelope in collection_log keeps Lite's word.",
+ "input": {
+  "server": "test-server-1",
+  "collector": "deadlocks",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "lite": [
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T06:00:00Z"
+   },
+   "answer": {
+    "status": "invalid",
+    "message": "hours_back is out of range"
+   }
+  }
+ ],
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "pages": 1,
+  "collection_log": {
+   "status": "invalid"
+  }
+ },
+ "expect_absent": {
+  "collection_log": [
+   "runs"
+  ]
+ }
+}

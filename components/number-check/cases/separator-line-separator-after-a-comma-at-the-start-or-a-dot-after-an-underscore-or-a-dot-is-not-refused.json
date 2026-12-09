@@ -1,0 +1,20 @@
+{
+  "description": "#355: a comma at the start of the text, a dot after an underscore and a dot after another dot are not number separators. A line separator after each is not refused, so the 5, 6 and 7 stay checked as plain numbers.",
+  "input": {
+    "data": {
+      "a": 5,
+      "b": 6,
+      "c": 7
+    },
+    "report": ",\u20285 rows in my_file_.\u20286 and wait...\u20287"
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 3,
+    "unsupported": [],
+    "notes": [],
+    "contexts": [],
+    "messages": []
+  }
+}

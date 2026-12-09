@@ -1,0 +1,68 @@
+{
+  "note": "retired names deadlock, but the source is deadlocks. The name matches no source of the last run and no item, so it does nothing, and a reason says so. The deadlocks item stays not checked.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [],
+    "retired": [
+      "deadlock"
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "deadlocks": "ok"
+          }
+        }
+      ],
+      "items": {
+        "deadlocks|deadlock|dbo.votes": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Votes",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": false,
+    "new": [],
+    "back": [],
+    "not_checked": [
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "chronic": [],
+    "resolved": [],
+    "retired": [],
+    "reasons": [
+      "deadlocks: not in today's sources, so its items that are missing today stay open as not checked",
+      "retired names deadlock, which matches no source of the last run and no item in the history, so it does nothing"
+    ],
+    "report": [
+      "Not checked: Deadlocks on dbo.Votes (deadlocks). Today's read of deadlocks did not happen, so it stays open. Last seen 2026-01-12."
+    ],
+    "history_fingerprints": [
+      "deadlocks|deadlock|dbo.votes"
+    ]
+  }
+}

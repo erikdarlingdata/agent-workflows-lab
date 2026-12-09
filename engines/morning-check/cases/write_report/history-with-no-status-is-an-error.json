@@ -1,0 +1,75 @@
+{
+ "description": "An answer with no status is an error with the reason that the history step gave no status, and its lines are not shown. The JSON says complete false and stored false, whatever the answer claimed.",
+ "plants": [
+  "a_missing_status_reads_as_ok",
+  "the_flags_of_a_history_that_was_not_updated_stay_in_the_json"
+ ],
+ "input": {
+  "run_key": "history",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "history": {
+   "complete": true,
+   "stored": true,
+   "reasons": [],
+   "report": [
+    "New: blocking on test-server-1 (test-server-1/blocking)."
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Since the last run",
+  "lines": [
+   "",
+   "History not updated: `error`",
+   "",
+   "- `the history step gave no status`",
+   ""
+  ]
+ },
+ "json_history": {
+  "ran": true,
+  "status": "error",
+  "complete": false,
+  "stored": false,
+  "report": [],
+  "reasons": [
+   "the history step gave no status"
+  ]
+ }
+}

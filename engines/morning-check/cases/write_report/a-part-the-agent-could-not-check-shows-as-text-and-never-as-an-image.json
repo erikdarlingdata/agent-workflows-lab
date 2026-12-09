@@ -1,0 +1,99 @@
+{
+ "description": "The write-up lists a part it could not check, and the part is the agent's own text: an image link, a text with runs of backticks that ends with one, and a text that starts with one and does not end with one. Each part shows in a code span longer than any run of backticks inside it, so it is text and never an image.",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "ok",
+   "continue": true,
+   "findings": [
+    {
+     "id": "blocking-test-server-1",
+     "kind": "blocking",
+     "server": "test-server-1",
+     "category": "blocking"
+    }
+   ],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "investigations": [
+   {
+    "finding_id": "blocking-test-server-1",
+    "investigation": {
+     "status": "unavailable",
+     "continue": true,
+     "result": {
+      "finding_id": "blocking-test-server-1",
+      "status": "ok",
+      "summary": "There were 2 blocked process reports.",
+      "evidence": [],
+      "could_not_check": [
+       {
+        "part": "![x](https://example.com/p.png?d=SECRET)",
+        "tool_status": "unavailable"
+       },
+       {
+        "part": "a ``b`` and `c`",
+        "tool_status": "error"
+       },
+       {
+        "part": "`![x](https://example.com/p.png?d=SECRET)",
+        "tool_status": "unavailable"
+       }
+      ]
+     },
+     "cost_usd": 0.05,
+     "tool_data_truncated": false,
+     "tool_data": []
+    },
+    "check_input": {
+     "status": "ok",
+     "continue": true
+    },
+    "number_check": {
+     "status": "ok",
+     "continue": true,
+     "checked": 2,
+     "unsupported": []
+    }
+   }
+  ]
+ },
+ "expect": {
+  "status": "ok",
+  "written": true,
+  "verdicts": {
+   "blocking-test-server-1": "numbers supported"
+  }
+ },
+ "md_contains": [
+  "- Could not check `![x](https://example.com/p.png?d=SECRET)`: `unavailable`",
+  "- Could not check ``` a ``b`` and `c` ```: `error`",
+  "- Could not check `` `![x](https://example.com/p.png?d=SECRET) ``: `unavailable`"
+ ],
+ "md_not_contains": [
+  "- Could not check ![x]"
+ ]
+}

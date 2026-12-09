@@ -1,0 +1,26 @@
+{
+  "description": "#301: the Hangul filler U+3164 (Lo) is Default_Ignorable and can show nothing. Inside a number, before it and after it, it is refused with the digits it touches, so 12, U+3164, 34 is not an identifier and not the numbers 12 and 34 that the data holds.",
+  "input": {
+    "data": {
+      "sessions": 12,
+      "other": 34,
+      "waits": 1234
+    },
+    "report": "Sessions: 12\u316434, waits: \u31641234 ms, reads: 1234\u3164 pages."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 3,
+    "unsupported": [
+      "12 U+3164 34",
+      "U+3164 1234",
+      "1234 U+3164"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "description": "#355: a run that holds U+2028 and a full-width nine U+FF19 gets the digits note, not the line break note, because the character that is not a space is the one to fix first.",
+  "input": {
+    "data": {
+      "a": 1,
+      "b": 2
+    },
+    "report": "The scan read 1\u20282\uff19 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "1 U+2028 2 U+FF19"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9"
+    ],
+    "contexts": [
+      "The scan read 1 U+2028 2 U+FF19 rows."
+    ]
+  }
+}

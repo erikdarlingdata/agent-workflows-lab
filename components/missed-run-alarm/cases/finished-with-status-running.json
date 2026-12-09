@@ -1,0 +1,35 @@
+{
+  "description": "A record with a finish time and status running. A finished run ended as succeeded, failed or incomplete, so the record is not valid.",
+  "input": {
+    "check_from": "2026-01-14T12:00:00Z",
+    "as_of": "2026-01-14T13:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "started_at": "2026-01-14T07:00:05-05:00",
+        "finished_at": "2026-01-14T07:10:00-05:00",
+        "status": "running"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "alarm": true,
+    "alarms": [],
+    "message_count": 1
+  }
+}

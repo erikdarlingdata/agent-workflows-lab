@@ -1,0 +1,91 @@
+{
+  "note": "A is missing and blocking was a clean empty read: A is resolved.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "empty"
+      },
+      "deadlocks": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "deadlocks|deadlock|dbo.votes",
+        "source": "deadlocks",
+        "title": "Deadlocks on dbo.Votes",
+        "detail": {
+          "deadlocks": 2,
+          "victim_object": "dbo.Votes"
+        }
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "deadlocks": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        },
+        "deadlocks|deadlock|dbo.votes": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Votes",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "resolved": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "reasons": [],
+    "report": [
+      "Chronic: Deadlocks on dbo.Votes (deadlocks). Open 1 day, seen in 2 runs.",
+      "Resolved: Sessions blocked on dbo.Posts (blocking)."
+    ],
+    "history_items": {
+      "blocking|blocked_by|dbo.posts": {
+        "state": "resolved"
+      }
+    }
+  }
+}

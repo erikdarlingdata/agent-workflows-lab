@@ -1,0 +1,17 @@
+{
+  "description": "A time followed by a colon at the end of a line, and at the end of the text, is read as a time. The data holds both times as text and the 2.",
+  "input": {
+    "data": {
+      "first": "04:05:00",
+      "second": "4:05",
+      "waits": 2
+    },
+    "report": "Blocked at 04:05:00:\n2 waits, last at 4:05:"
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 3,
+    "unsupported": []
+  }
+}

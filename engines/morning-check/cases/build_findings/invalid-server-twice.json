@@ -1,0 +1,55 @@
+{
+ "description": "Input that is not valid is a precondition with continue false.",
+ "input": {
+  "servers": [
+   {
+    "server": "a",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here"
+    }
+   },
+   {
+    "server": "A",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here"
+    }
+   }
+  ]
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false
+ }
+}

@@ -1,0 +1,75 @@
+{
+ "description": "The gate judged 2025-12-01 and the reads are for 2026-01-15. The gate says nothing about the night of the reads, so nothing is found and every category is could_not_check with precondition.",
+ "input": {
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2025-12-01T00:00:00Z",
+     "window_end": "2025-12-01T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here"
+    }
+   }
+  ]
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "window": {
+   "start": "2026-01-15T00:00:00Z",
+   "end": "2026-01-15T06:00:00Z"
+  },
+  "nothing_found": [],
+  "could_not_check": [
+   {
+    "server": "test-server-1",
+    "category": "deadlock",
+    "status": "precondition"
+   },
+   {
+    "server": "test-server-1",
+    "category": "blocking",
+    "status": "precondition"
+   },
+   {
+    "server": "test-server-1",
+    "category": "cpu_regression",
+    "status": "precondition"
+   }
+  ]
+ }
+}

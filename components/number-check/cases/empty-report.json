@@ -1,0 +1,15 @@
+{
+  "description": "The report has text and no number. There is nothing to look for, so the status is empty and the run may continue.",
+  "input": {
+    "data": {
+      "count": 4
+    },
+    "report": "No blocking was found last night."
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "checked": 0,
+    "unsupported": []
+  }
+}

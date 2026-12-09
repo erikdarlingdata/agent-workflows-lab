@@ -1,0 +1,18 @@
+{
+  "description": "A comma is a separator only when exactly three digits follow it and no digit follows those. 1,2,3 is three numbers and 1,2345 is two. The data holds 1, 2, 3 and 2345.",
+  "input": {
+    "data": {
+      "a": 1,
+      "b": 2,
+      "c": 3,
+      "d": 2345
+    },
+    "report": "Counts 1,2,3 and 1,2345."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 5,
+    "unsupported": []
+  }
+}

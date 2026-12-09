@@ -1,0 +1,12 @@
+{
+ "description": "One second after 06:00 UTC the window that ends at 06:00 today has passed, so it is the window.",
+ "now": "2026-12-05T06:00:01Z",
+ "input": {},
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "window_end": "2026-12-05T06:00:00Z",
+  "window_hours": 12,
+  "run_key": "2026-12-05T06Z"
+ }
+}

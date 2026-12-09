@@ -1,0 +1,5195 @@
+"""Tests for fix_test.py. Run: python components/fix-test/test_fix_test.py
+
+Three kinds of test:
+
+1. Offline, with a fake sqlcmd first on PATH (test-data/fake_sqlcmd.py): the hex batch, the
+   parsing, a short row, the claim file and its second use, the hash, and every check. Each
+   case pins the exact list of reasons.
+2. Planted defects, one at a time. Each one removes or breaks one rule of fix_test.py. The
+   test fails if a planted defect passes every offline check, because checks that pass a
+   broken step prove nothing.
+3. Live, on a copy that holds dbo.CompareQueryVariants and the login fix_test (see README.md,
+   "Live cases"). They are skipped, with a message, when they are not switched on. The live
+   settings file is `~/.step-runner/fix-test-live.json` or the file that FIX_TEST_SETTINGS
+   names, and it has the keys of the settings file of the step, with the harness hash that
+   install.sql printed. FIX_TEST_APPROVER_KEY names the private key of a throwaway RSA pair
+   whose public half is `approver_public_key` of that file, and the tests sign the tokens
+   with it. FIX_TEST_ADMIN_SQLCMD names a program that takes the arguments of sqlcmd and
+   connects as a login that can create logins and change the copy, after it has checked
+   which server it is on. The live cases are skipped unless the settings file and both variables are there.
+"""
+import atexit
+import base64
+import contextlib
+import copy
+import hashlib
+import importlib.util
+import inspect
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
+
+import fix_test  # noqa: E402
+import approval_gate  # noqa: E402  (fix_test put approval-gate on the path)
+
+FAKE = os.path.join(HERE, "test-data", "fake_sqlcmd.py")
+FAKE_OPENSSL = os.path.join(HERE, "test-data", "fake_openssl.py")
+_spec = importlib.util.spec_from_file_location("fake_openssl", FAKE_OPENSSL)
+FAKE_OPENSSL_MODULE = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(FAKE_OPENSSL_MODULE)
+_spec = importlib.util.spec_from_file_location("sqlcmd_width", os.path.join(HERE, "test-data", "sqlcmd_width.py"))
+SQLCMD_WIDTH = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(SQLCMD_WIDTH)
+RUN_KEY = "2026-01-15T03Z"
+OWNER = "dba.on.call"
+FAKE_SIGNATURE = FAKE_OPENSSL_MODULE.FAKE_PREFIX  # with the SHA-256 of the signing input, 256 bytes: the size of the fake 2048-bit key
+shutil_which = __import__("shutil").which
+REAL_OPENSSL = shutil_which("openssl")
+S = "\x1f"
+PASSWORD = "Pw-for-tests-1"
+HARNESS_HASH = "ab" * 32
+STATUSES = set()  # every status any offline case saw: never empty
+# The end of every error whose claim stays (#63, N2).
+LOGIN_TIMEOUT_LINE = "Sqlcmd: Error: Microsoft ODBC Driver 17 for SQL Server : Login timeout expired."
+# The line of the Go sqlcmd v1.9.0 for a login it cannot sign in as (#167), with test values, and the step's reason for a refused login.
+GO_REFUSAL = "mssql: login error: Login failed for user 'fix_test'."
+GO_CANNOT = "mssql: login error: Cannot open database \"x\" requested by the login. The login failed."
+REFUSED_REASON = ("the login could not sign in to the copy. The sqlcmd must read the password from SQLCMDPASSWORD, "
+                  "which the sqlcmd of the ODBC tools does and the Go sqlcmd does not")
+RETRY = "The claim stays, so a retry needs a new run_key and a new approval."
+
+
+def original_hex_texts():
+    return [
+        "SELECT p.Id FROM dbo.Posts AS p;",
+        "SELECT N'it''s', 'x'\nGO\nSELECT '$(x)', N'café 中文 \U0001f600';",
+        "SELECT TOP (1) p.Id FROM dbo.Posts AS p;",
+    ]
+
+
+def make_action(config_server="test-server", config_database="CopyDb"):
+    texts = original_hex_texts()
+    return {
+        "kind": "compare_query_variants",
+        "target": f"{config_server}/{config_database}",
+        "payload": {
+            "finding_id": "finding-1",
+            "source": {"server": "prod", "database": "Source", "query_id": 7},
+            "copy": {"server": config_server, "database": config_database},
+            "runs": 3,
+            "result_columns": None,
+            "variants": [
+                {"variant_id": 1, "variant_name": "original", "variant_sql": texts[0]},
+                {"variant_id": 2, "variant_name": "rewrite café 'quoted'", "variant_sql": texts[1]},
+                {"variant_id": 3, "variant_name": "rewrite 3", "variant_sql": texts[2]},
+            ],
+        },
+    }
+
+
+GOOD_CHECKS = {
+    "database_name": "CopyDb", "server_name": "TEST-INSTANCE", "database_is_copy": "1", "marker_present": "1", "marker_matches": "1",
+    "is_source_instance": "0", "is_sysadmin": "0", "is_db_owner": "0", "is_db_datawriter": "0", "is_db_ddladmin": "0",
+    "server_permissions_extra": "0", "server_permissions_extra_names": "NULL", "database_permissions_extra": "0",
+    "database_permissions_extra_names": "NULL", "objects_with_changing_rights": "0", "objects_with_changing_rights_names": "NULL",
+    "schemas_with_changing_rights": "0", "impersonable_principals": "0", "other_databases": "0", "linked_servers": "0",
+    "instance_settings_on": "0", "instance_settings_on_names": "NULL", "is_trustworthy": "0", "is_db_chaining": "0",
+    "harness_exists": "1", "harness_executable": "1", "harness_definition_visible": "1", "harness_sha256": HARNESS_HASH.upper(),
+    "harness_unchanged": "1", "harness_executes_as": "0", "harness_signatures": "0"}
+
+
+def check_row(**changes):
+    """The first row of the output of the run batch: the checks, named as fix_test.CHECK_COLUMNS names them."""
+    values = dict(GOOD_CHECKS, **changes)
+    assert list(values) == list(fix_test.CHECK_COLUMNS), "the test's check row is not the step's check row"
+    return S.join(values.values()) + "\r\n"
+
+
+def harness_row(vid, name, match, rows="5", missing="0", extra="0", error="NULL"):
+    cells = [str(vid), name, match, rows, missing, extra, "2", "2", "1", "1", ".50", error]
+    if match == "original":
+        cells[4:6] = ["NULL", "NULL"]
+    if match == "error":
+        cells[3:11] = ["NULL"] * 8
+    return S.join(cells) + "\r\n"
+
+
+GOOD_RUN = (harness_row(1, "original", "original") + harness_row(2, "rewrite caf?? 'quoted'", "yes")
+            + harness_row(3, "rewrite 3", "NO", missing="2", extra="1"))
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def make_token(action, run_key=RUN_KEY, claims=None, header=None, signature=None, sign_claims=None, signer=None):
+    """The compact token that the approver's signer makes, with the fake signature of fake_openssl.py (the signing input's SHA-256).
+    A value of KeyError in `claims` removes the claim. `sign_claims` are the claims that the signature covers, when they are not the claims shown."""
+    digest = approval_gate.payload_hash(action)
+    base = {"iss": "agent-workflows-lab", "sub": OWNER, "aud": "http://127.0.0.1:8080/resume/1", "iat": int(time.time()) - 60,
+            "exp": int(time.time()) + 3600, "jti": "t1",
+            "decisions": [{"request_id": approval_gate.request_id_for(run_key, digest), "payload_hash": digest, "decision": "approve"}]}
+    base.update(claims or {})
+    base = {k: v for k, v in base.items() if v is not KeyError}
+    head = b64(json.dumps(header or {"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode("ascii"))
+    body = b64(json.dumps(base, separators=(",", ":")).encode("utf-8"))
+    signed = b64(json.dumps(sign_claims, separators=(",", ":")).encode("utf-8")) if sign_claims else body
+    signing_input = f"{head}.{signed}".encode("ascii")
+    sig = signer(signing_input) if signer else FAKE_SIGNATURE + hashlib.sha256(signing_input).digest() if signature is None else signature
+    return f"{head}.{body}.{b64(sig)}"
+
+
+B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+DOES_NOT_DECODE = "approval_token does not decode as a header, claims and a signature"
+
+
+def der(tag, content):
+    size = len(content)
+    count = (size.bit_length() + 7) // 8
+    return bytes([tag]) + (bytes([size]) if size < 0x80 else bytes([0x80 | count]) + size.to_bytes(count, "big")) + content
+
+
+def rsa_public_pem(size, algorithm=bytes.fromhex("06092a864886f70d0101010500")):
+    """A PEM SubjectPublicKeyInfo with an RSA modulus of `size` bytes (all ones, so not a real key) and the exponent 65537.
+    fix_test.py reads the key's size from it; the fake openssl never reads the key. The fake signature is 256 bytes, the size of the fake key (RSA_MIN_BITS is 2048)."""
+    rsa = der(0x30, der(0x02, b"\x00" + b"\xff" * size) + der(0x02, b"\x01\x00\x01"))
+    spki = der(0x30, der(0x30, algorithm) + der(0x03, b"\x00" + rsa))
+    return "-----BEGIN PUBLIC KEY-----\n" + base64.encodebytes(spki).decode("ascii") + "-----END PUBLIC KEY-----\n"
+
+
+def make_shims(shim, fake_openssl):
+    """The `sqlcmd` (and with fake_openssl the `openssl`) that PATH finds in the folder `shim`, each running its fake as a process."""
+    os.makedirs(shim, exist_ok=True)
+    for name, script in [("sqlcmd", FAKE)] + ([("openssl", FAKE_OPENSSL)] if fake_openssl else []):
+        if os.name == "nt":
+            with open(os.path.join(shim, name + ".cmd"), "w", encoding="ascii") as f:
+                f.write(f'@"{sys.executable}" "{script}" %*\r\n')
+        else:
+            path = os.path.join(shim, name)
+            with open(path, "w", encoding="ascii") as f:
+                f.write(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+            os.chmod(path, 0o755)
+
+
+SHARED_SHIMS = {}
+
+
+def shared_shims(fake_openssl):
+    """One folder of shims for every in-process fake, made on first use and removed when the tests end. The in-process fake only
+    needs `shutil.which` to find the programs, and the shims do not differ from one fake to the next."""
+    if fake_openssl not in SHARED_SHIMS:
+        folder = tempfile.TemporaryDirectory()
+        atexit.register(folder.cleanup)
+        make_shims(folder.name, fake_openssl)
+        SHARED_SHIMS[fake_openssl] = folder.name
+    return SHARED_SHIMS[fake_openssl]
+
+
+class FakeSqlcmd:
+    """A fake sqlcmd on PATH, a password file, a result folder, and the calls it received.
+
+    With real=False (the default, so that the planted defects run in seconds) the call to the process is
+    answered in this process, from the same scenario and with the same record of what sqlcmd was given. With
+    real=True the shim runs test-data/fake_sqlcmd.py as a real process, as the one end-to-end test needs."""
+
+    cut_at_the_limit = True  # the planted defect of problems_long_check_value_at_the_limit sets it to False
+
+    def __init__(self, scenario, real=False, fake_openssl=True):
+        self.real = real
+        self.fake_openssl = fake_openssl
+        self.scenario = scenario
+        self.recorded = []
+        self.dir = tempfile.TemporaryDirectory()
+        root = self.dir.name
+        self.result_dir = os.path.join(root, "results")
+        self.log = os.path.join(root, "calls.jsonl")
+        self.password_file = os.path.join(root, "password")
+        with open(self.password_file, "w", encoding="utf-8", newline="") as f:
+            f.write(PASSWORD + "\n")
+        scenario_path = os.path.join(root, "scenario.json")
+        if real:  # only the real process reads the scenario file: the answers of the in-process fake come from self.scenario
+            with open(scenario_path, "w", encoding="utf-8") as f:
+                json.dump(scenario, f)
+        self.key_file = os.path.join(root, "approver.pub.pem")
+        with open(self.key_file, "w", encoding="ascii") as f:
+            f.write(rsa_public_pem(len(FAKE_SIGNATURE) + 32))
+        self.openssl_log = os.path.join(root, "openssl.jsonl")
+        shim = os.path.join(root, "bin") if real else shared_shims(fake_openssl)
+        if real:
+            make_shims(shim, fake_openssl)
+        self.env = mock.patch.dict(os.environ, {
+            "PATH": shim + os.pathsep + os.environ.get("PATH", ""), "FAKE_SCENARIO": scenario_path, "FAKE_LOG": self.log, "FAKE_OPENSSL_LOG": self.openssl_log,
+            "SQLCMDUSER": "someone-else", "SQLCMDINI": "startup.sql", "SQLCMDPASSWORD": "an-old-password"})
+        self.env.start()
+        self.patch = None if real else mock.patch.object(fix_test, "subprocess", types.SimpleNamespace(
+            run=self.answer, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL))
+        if self.patch:
+            self.patch.start()
+        # The capped read of run_sqlcmd (#476) needs a real process, so the in-process fake answers in its place. A planted defect that replaces
+        # run_sqlcmd keeps its own function, which calls the subprocess.run of the patch above.
+        self.run_patch = None
+        if not real and fix_test.run_sqlcmd is getattr(sys.modules[__name__], "REAL_RUN_SQLCMD", None):
+            self.run_patch = mock.patch.object(fix_test, "run_sqlcmd", lambda command, env, timeout: self.answer(command, env=env, timeout=timeout))
+            self.run_patch.start()
+
+    def answer(self, command, env=None, capture_output=True, timeout=None, stdin=None):
+        if "-i" not in command:
+            if self.fake_openssl:  # the fake openssl runs in this process: a process for each token made the suite take minutes
+                text, code = FAKE_OPENSSL_MODULE.verify(command[1:], self.openssl_log)
+                return types.SimpleNamespace(returncode=code, stdout=text.encode("ascii"), stderr=b"")
+            return subprocess.run(command, capture_output=capture_output, timeout=timeout, stdin=stdin)  # the real openssl
+        path = command[command.index("-i") + 1]
+        with open(path, encoding="ascii") as f:
+            batch = f.read()
+        self.recorded.append({"args": command[1:], "batch": batch, "password": (env or {}).get("SQLCMDPASSWORD"), "timeout": timeout,
+                              "sqlcmd_variables": sorted(k for k in (env or {}) if k.upper().startswith("SQLCMD"))})
+        step = self.scenario[min(len(self.recorded) - 1, len(self.scenario) - 1)]
+        if step.get("sleep") and timeout is not None and step["sleep"] > timeout:
+            # The output of a killed call is cut like the output of one that returns (the process fake cuts on both paths).
+            shown = SQLCMD_WIDTH.cut_check_row(batch, step.get("stdout", "")) if self.cut_at_the_limit else step.get("stdout", "")
+            raise subprocess.TimeoutExpired(command, timeout, output=shown.encode("utf-8") if step.get("output_first") else None,
+                                            stderr=step.get("stderr", "").encode("utf-8"))
+        err = step.get("stderr", "") + (" password was " + (env or {}).get("SQLCMDPASSWORD", "") if step.get("echo_password") else "")
+        return types.SimpleNamespace(returncode=step.get("exit", 0), stdout=SQLCMD_WIDTH.cut_check_row(batch, step.get("stdout", "")).encode("utf-8"),
+                                     stderr=err.encode("utf-8"))
+
+    def close(self):
+        if self.run_patch:
+            self.run_patch.stop()
+        if self.patch:
+            self.patch.stop()
+        self.env.stop()
+        self.dir.cleanup()
+
+    def settings(self, **changes):
+        """The settings file as a dict. A value of KeyError removes the key."""
+        base = {"server": "test-server", "database": "CopyDb", "copy_of": "Source", "login": "fix_test",
+                "password_file": self.password_file, "timeout_seconds": 20, "harness_sha256": HARNESS_HASH,
+                "approver_public_key": self.key_file, "approver_key_owner": OWNER, "result_dir": self.result_dir}
+        base.update(changes)
+        return {k: v for k, v in base.items() if v is not KeyError}
+
+    def document(self, action=None, **changes):
+        action = action or make_action()
+        digest = approval_gate.payload_hash(action)
+        doc = {"run_key": RUN_KEY, "request_id": approval_gate.request_id_for(RUN_KEY, digest), "payload_hash": digest,
+               "action": action, "approval_token": make_token(action)}
+        doc.update(changes)
+        return doc
+
+    def run(self, doc, **settings):
+        return fix_test.run(doc, self.settings(**settings))
+
+    def claim_name(self, action=None):
+        return f"{RUN_KEY}.fix-{approval_gate.request_id_for(RUN_KEY, approval_gate.payload_hash(action or make_action()))}.json"
+
+    def openssl_calls(self):
+        if not os.path.exists(self.openssl_log):
+            return []
+        with open(self.openssl_log, encoding="utf-8") as f:
+            return [json.loads(line) for line in f]
+
+    def calls(self):
+        if not self.real:
+            return self.recorded
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log, encoding="utf-8") as f:
+            return [json.loads(line) for line in f]
+
+    def claim_files(self):
+        return sorted(os.listdir(self.result_dir)) if os.path.isdir(self.result_dir) else []
+
+
+def ok_scenario(run_stdout=GOOD_RUN):
+    """One call: the check row comes first and the harness rows after it, as the batch prints them."""
+    return [{"stdout": check_row() + run_stdout}]
+
+
+def run_with(scenario, document_changes=None, action=None, config=None):
+    fake = FakeSqlcmd(scenario)
+    try:
+        doc = fake.document(action)
+        doc.update(document_changes or {})
+        out = fake.run(doc, **(config or {}))
+        STATUSES.add(out["status"])
+        return fake, out, doc
+    except BaseException:
+        fake.close()
+        raise
+
+
+def decoded_batch_texts(batch):
+    return [bytes.fromhex(h).decode("utf-16-le") for h in re.findall(r"0x([0-9a-f]+)", batch)]
+
+
+# ---- the offline checks. Each returns a list of problems, [] when it holds. ----
+
+class FoundProblem(BaseException):
+    """Raised by the first problem of a case in a planted run. A BaseException, so that no `except Exception` of a case swallows it."""
+
+
+class Problems(list):
+    """The problems of one case. A planted defect counts as caught when its case finds one problem, so with `stop_at_first` the
+    case stops at the first one and the rest of its runs are not made. The case that checks the unchanged step runs to the end."""
+    stop_at_first = False
+
+    def append(self, problem):
+        super().append(problem)
+        if Problems.stop_at_first:
+            raise FoundProblem(problem)
+
+
+def problems_ok_run_and_batch():
+    problems = Problems()
+    fake, out, doc = run_with(ok_scenario())
+    try:
+        calls = fake.calls()
+        if out["status"] != "ok" or out["continue"] is not True or out["matching"] != [2] or out["reasons"] != []:
+            problems.append(f"a run with a matching variant gave {out.get('status')} {out.get('continue')} {out.get('matching')} {out.get('reasons')}")
+        variants = out.get("variants") or []
+        if [v["variant_name"] for v in variants] != ["original", "rewrite café 'quoted'", "rewrite 3"]:
+            problems.append("the variant names are not the names in the action")
+        if variants[1:2] and variants[1].get("duration_vs_original") != 0.5:
+            problems.append("duration_vs_original .50 was not read as 0.5")
+        if len(calls) != 1:
+            problems.append(f"a run is one call, with the checks at the top of its batch, not {len(calls)} calls")
+            return problems
+        run_call = calls[0]
+        batch = run_call["batch"]
+        names = [v["variant_name"] for v in doc["action"]["payload"]["variants"]]
+        texts = [v["variant_sql"] for v in doc["action"]["payload"]["variants"]]
+        want = [x for pair in zip(names, texts) for x in pair]
+        if decoded_batch_texts(batch.partition("INSERT #variants")[2]) != want:
+            problems.append("the hex in the batch does not decode to the names and texts of the variants")
+        if not batch.isascii() or "$(" in batch or re.search(r"(?im)^\s*GO\s*$", batch):
+            problems.append("the batch has text from a variant in it, not only hex")
+        head, _, tail = batch.partition("INSERT #variants")
+        if "SELECT" not in head or "INTO #fix_test_checks" not in head or not tail:
+            problems.append("the checks are not in the batch before the INSERT of the variants")
+        gate = head[head.find("IF NOT EXISTS"):]
+        flush = head.find("RAISERROR(N'', 0, 1) WITH NOWAIT;")
+        if not 0 < head.find("FROM #fix_test_checks AS c;") < flush < head.find("IF NOT EXISTS"):
+            problems.append("the check row is not sent to the client (RAISERROR WITH NOWAIT) between the check SELECT and the gate")
+        for column in fix_test.CHECK_COLUMNS:
+            wanted = [w for n, _, w in fix_test.CHECKS if n == column][0]
+            if wanted is not None and f"c.{column} = {wanted}" not in gate:
+                problems.append(f"the gate before the INSERT does not stop on {column}")
+        if "RETURN;" not in gate:
+            problems.append("the gate does not return before the INSERT")
+        before_run, _, after_run = tail.partition("EXECUTE dbo.CompareQueryVariants")
+        if "FROM #variants AS v" not in before_run or "FROM #variants AS v" not in after_run or "FIXTEST_TAMPER" not in after_run:
+            problems.append("the batch does not hash #variants before the harness and compare it after")
+        for text in ("0x" + fix_test.hex_of("CopyDb"), "0x" + fix_test.hex_of("prod"), "0x" + HARNESS_HASH.upper()):
+            if text not in head:
+                problems.append("the expected database, source instance or harness hash is not in the checks")
+        for number, call in enumerate(calls, 1):
+            if call["args"][:-1] != ["-S", "test-server", "-d", "CopyDb", "-U", "fix_test", "-x", "-b", "-h", "-1", "-W", "-k2", "-r1",
+                                     "-l", "5", "-t", "10", "-s", S, "-i"]:
+                problems.append(f"call {number}: sqlcmd was given {call['args'][:-1]}, not the exact arguments of the contract")
+            if "-P" in call["args"] or any(PASSWORD in a for a in call["args"]) or PASSWORD in (call["batch"] or ""):
+                problems.append(f"call {number}: the password is on the command line or in the batch")
+            if call["password"] != PASSWORD:
+                problems.append(f"call {number}: SQLCMDPASSWORD is not the password from the file")
+            if call["sqlcmd_variables"] != ["SQLCMDPASSWORD"]:
+                problems.append(f"call {number}: sqlcmd saw {call['sqlcmd_variables']}, not only SQLCMDPASSWORD")
+            if call["args"][call["args"].index("-U") + 1] != "fix_test" or call["args"][call["args"].index("-d") + 1] != "CopyDb":
+                problems.append(f"call {number}: sqlcmd was not given the login and the copy")
+        if os.path.exists(run_call["args"][run_call["args"].index("-i") + 1]):
+            problems.append("the batch file was left behind")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_no_match():
+    problems = Problems()
+    run = harness_row(1, "original", "original") + harness_row(2, "rewrite caf?? 'quoted'", "NO", missing="1", extra="1") \
+        + harness_row(3, "rewrite 3", "error", error="Msg text")
+    fake, out, doc = run_with(ok_scenario(run))
+    try:
+        if (out["status"], out["continue"], out["matching"]) != ("ok", False, []):
+            problems.append(f"no matching variant gave {out['status']} continue {out['continue']} matching {out['matching']}")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_row_counts():
+    problems = Problems()
+    cases = [
+        ("a variant with fewer rows", harness_row(1, "original", "original", rows="5") + harness_row(2, "a", "yes", rows="3") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but returned 3 rows, and the original returned 5, so it is not counted as matching"]),
+        ("an original with no rows", harness_row(1, "original", "original", rows="0") + harness_row(2, "a", "yes", rows="0") + harness_row(3, "b", "NO", rows="0"),
+         False, [], ["the original returned no rows, so no variant can be shown to match it"]),
+        ("one variant counted and one not", harness_row(1, "original", "original", rows="5") + harness_row(2, "a", "yes", rows="5")
+         + harness_row(3, "b", "yes", rows="7"),
+         True, [2], ["variant 3 has results_match yes but returned 7 rows, and the original returned 5, so it is not counted as matching"]),
+        # c5 (P18): the harness need not give the original first, and the original's count is the one that the others are compared with
+        ("the original in the middle", harness_row(3, "b", "yes", rows="7") + harness_row(1, "original", "original", rows="5")
+         + harness_row(2, "a", "yes", rows="5"),
+         True, [2], ["variant 3 has results_match yes but returned 7 rows, and the original returned 5, so it is not counted as matching"]),
+        # N5: a yes row is counted only with no missing and no extra row, whatever its row count
+        ("a yes row with missing and extra rows", harness_row(1, "original", "original") + harness_row(2, "a", "yes", missing="2", extra="2")
+         + harness_row(3, "b", "yes"),
+         True, [3], ["variant 2 has results_match yes but missing_rows 2 and extra_rows 2, so it is not counted as matching"]),
+        ("a yes row with an extra row only", harness_row(1, "original", "original") + harness_row(2, "a", "yes", extra="1") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but missing_rows 0 and extra_rows 1, so it is not counted as matching"]),
+        ("a yes row with a missing row only", harness_row(1, "original", "original") + harness_row(2, "a", "yes", missing="1") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but missing_rows 1 and extra_rows 0, so it is not counted as matching"]),
+        # #104 finding 5: when the count differs, only the count reason is given, though the row has missing rows too
+        ("a yes row with another count and missing rows", harness_row(1, "original", "original") + harness_row(2, "a", "yes", rows="3", missing="2")
+         + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but returned 3 rows, and the original returned 5, so it is not counted as matching"]),
+        # #97 item 1: a count that is NULL is not known to be 0, so the row is not counted
+        ("a yes row with a NULL missing_rows", harness_row(1, "original", "original") + harness_row(2, "a", "yes", missing="NULL") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but missing_rows None and extra_rows 0, so it is not counted as matching"]),
+        ("a yes row with a NULL extra_rows", harness_row(1, "original", "original") + harness_row(2, "a", "yes", extra="NULL") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but missing_rows 0 and extra_rows None, so it is not counted as matching"]),
+    ]
+    for name, stdout, cont, matching, reasons in cases:
+        fake, out, doc = run_with(ok_scenario(stdout))
+        try:
+            if (out["status"], out["continue"], out["matching"], out["reasons"]) != ("ok", cont, matching, reasons):
+                problems.append(f"{name}: gave {out['status']} {out['continue']} {out['matching']} {out['reasons']}")
+            if fake.claim_files() != [fake.claim_name()]:
+                problems.append(f"{name}: the claim was not kept")
+        finally:
+            fake.close()
+    return problems
+
+
+def problems_error_message_cap():
+    problems = Problems()
+    # c4 (P15): the first 300 characters are kept, not the last 300 and not a cut that lands anywhere else
+    run = harness_row(1, "original", "original") + harness_row(2, "a", "yes") + harness_row(3, "b", "error", error="a" * 300 + "b" * 100)
+    fake, out, doc = run_with(ok_scenario(run))
+    try:
+        if out["status"] != "ok" or out["variants"][2]["error_message"] != "a" * 300:
+            problems.append(f"an error_message of 300 a and 100 b came back as {out['variants'][2]['error_message']!r}, not the 300 a")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_result_columns():
+    problems = Problems()
+    columns = "a.Id, N'it''s' AS q\nGO\n$(x), 'caf\u00e9' AS c"
+    action = make_action()
+    action["payload"]["result_columns"] = columns
+    fake, out, doc = run_with(ok_scenario(), action=action)
+    try:
+        batch = fake.calls()[0]["batch"]
+        if columns not in decoded_batch_texts(batch):
+            problems.append("result_columns does not decode from the hex in the batch")
+        if not batch.isascii() or "$(" in batch or re.search(r"(?im)^\s*GO\s*$", batch) or "it''s" in batch:
+            problems.append("the batch has text of result_columns in it, not only hex")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_nulls():
+    """A NULL at any one of the checks that has a wanted value is a failed check: one reason, one call, no claim."""
+    problems = Problems()
+    for name, _, wanted in fix_test.CHECKS:
+        if wanted is None:
+            continue
+        fake, out, doc = run_with([{"stdout": check_row(**{name: "NULL"})}])
+        try:
+            if (out["status"], out["continue"], len(out["reasons"]), len(fake.calls())) != ("precondition", False, 1, 1) or fake.claim_files():
+                problems.append(f"a NULL at {name} gave {out['status']} {out['reasons']} after {len(fake.calls())} calls and left {fake.claim_files()}")
+        finally:
+            fake.close()
+    return problems
+
+
+def problems_target():
+    problems = Problems()
+    cases = [
+        ("target", lambda a: a.update(target="other/CopyDb"),
+         ["the action's target 'other/CopyDb' is not the configured copy 'test-server/CopyDb'"]),
+        ("copy database", lambda a: a["payload"]["copy"].update(database="Prod"),
+         ["the action's copy test-server/Prod is not the configured copy test-server/CopyDb"]),
+        ("copy server", lambda a: a["payload"]["copy"].update(server="prod-server"),
+         ["the action's copy prod-server/CopyDb is not the configured copy test-server/CopyDb"]),
+        ("source", lambda a: a["payload"]["source"].update(database="Elsewhere"),
+         ["the finding's database 'Elsewhere' is not the configured copy_of 'Source'"]),
+    ]
+    for name, edit, want in cases:
+        action = make_action()
+        edit(action)
+        fake, out, doc = run_with(ok_scenario(), action=action)
+        try:
+            if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls():
+                problems.append(f"{name}: gave {out['status']} {out['reasons']} after {len(fake.calls())} calls")
+        finally:
+            fake.close()
+    return problems
+
+
+def problems_hash():
+    problems = Problems()
+    fake, out, doc = run_with(ok_scenario(), document_changes={"payload_hash": "0" * 64})
+    try:
+        want = ["payload_hash is not the hash of the action, so this is not the action that was approved"]
+        if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls():
+            problems.append(f"another hash gave {out['status']} {out['reasons']} after {len(fake.calls())} calls")
+    finally:
+        fake.close()
+    # A changed variant under the old hash.
+    action = make_action()
+    digest = approval_gate.payload_hash(action)
+    action["payload"]["variants"][1]["variant_sql"] += " "
+    fake, out, doc = run_with(ok_scenario(), document_changes={"payload_hash": digest, "action": action})
+    try:
+        if out["status"] != "precondition" or fake.calls():
+            problems.append("an edited variant ran under the hash of the original")
+    finally:
+        fake.close()
+    # Both folders give one hash, also for text that is not ASCII.
+    for sample in (make_action(), {"kind": "k", "target": "t", "payload": {"x": "café", "y": [1, 2.5, None]}}):
+        if fix_test.payload_hash(sample) != approval_gate.payload_hash(sample):
+            problems.append("fix_test and approval_gate give different hashes")
+    return problems
+
+
+def extra(name, count, names=None):
+    return {name: str(count), name + "_names": names or "NULL"}
+
+
+RIGHTS_CASES = [
+    ("database", {"database_name": "Prod", "database_is_copy": "0"}, ["the connection is in database 'Prod', not the configured copy 'CopyDb'"]),
+    ("marker", {"marker_present": "0", "marker_matches": "0"}, ["the database has no extended property agent_workflows_copy"]),
+    ("marker of another instance", {"marker_matches": "0"},
+     ["the extended property agent_workflows_copy does not hold this instance and database as <instance>/<database>, so this is not the copy that was marked"]),
+    ("source instance", {"is_source_instance": "1", "server_name": "PROD-1"},
+     ["the instance 'PROD-1' is the instance of the source database, and a copy must not run on it"]),
+    ("sysadmin", {"is_sysadmin": "1"}, ["the login is a member of sysadmin (IS_SRVROLEMEMBER gave 1)"]),
+    ("db_owner", {"is_db_owner": "1"}, ["the login is a member of db_owner (IS_MEMBER gave 1)"]),
+    ("db_datawriter", {"is_db_datawriter": "1"}, ["the login is a member of db_datawriter (IS_MEMBER gave 1)"]),
+    ("db_ddladmin", {"is_db_ddladmin": "1"}, ["the login is a member of db_ddladmin (IS_MEMBER gave 1)"]),
+    ("server permission", extra("server_permissions_extra", 2, "ALTER ANY LOGIN, VIEW SERVER STATE"),
+     ["the login has server permissions that are not on the allow list: ALTER ANY LOGIN, VIEW SERVER STATE"]),
+    ("database permission", extra("database_permissions_extra", 1, "UPDATE"),
+     ["the login has database permissions that are not on the allow list: UPDATE"]),
+    ("object rights", extra("objects_with_changing_rights", 2, "[dbo].[WritePosts], [dbo].[Posts]"),
+     ["the login has a right that can change data on 2 objects, for example [dbo].[WritePosts], [dbo].[Posts]"]),
+    ("schema rights", {"schemas_with_changing_rights": "1"}, ["the login has a right that can change data on 1 schemas"]),
+    ("impersonation", {"impersonable_principals": "3"}, ["the login can impersonate 3 users or logins"]),
+    ("other databases", {"other_databases": "2"}, ["the login can open 2 other databases besides the copy, master, tempdb and msdb"]),
+    ("linked servers", {"linked_servers": "1"}, ["the instance has 1 linked servers"]),
+    ("instance settings", extra("instance_settings_on", 2, "clr enabled, xp_cmdshell"),
+     ["the instance has these settings on: clr enabled, xp_cmdshell"]),
+    ("trustworthy", {"is_trustworthy": "1"}, ["the copy has TRUSTWORTHY on (the value is 1)"]),
+    ("db chaining", {"is_db_chaining": "1"}, ["the copy has DB_CHAINING on (the value is 1)"]),
+    ("harness missing", {"harness_exists": "0", "harness_executable": "NULL", "harness_definition_visible": "NULL", "harness_sha256": "NULL",
+                         "harness_unchanged": "0"}, ["dbo.CompareQueryVariants is not in the database"]),
+    ("harness not executable", {"harness_executable": "0"}, ["the login cannot execute dbo.CompareQueryVariants"]),
+    ("harness not visible", {"harness_definition_visible": "0", "harness_sha256": "NULL", "harness_unchanged": "0"},
+     ["the login cannot view the definition of dbo.CompareQueryVariants, so the step cannot check it",
+      "dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is NULL, and settings.harness_sha256 is " + HARNESS_HASH.upper()]),
+    ("harness changed", {"harness_unchanged": "0", "harness_sha256": "CD" * 32},
+     ["dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is " + "CD" * 32 + ", and settings.harness_sha256 is " + HARNESS_HASH.upper()]),
+    ("harness EXECUTE AS", {"harness_executes_as": "1"}, ["dbo.CompareQueryVariants runs with EXECUTE AS, so its variants would not run as this login"]),
+    ("harness signed", {"harness_signatures": "1"}, ["dbo.CompareQueryVariants is signed, so its variants could run with the rights of the signature"]),
+    ("no answer", {"is_db_owner": "NULL"}, ["the login is a member of db_owner (IS_MEMBER gave NULL)"]),
+    ("no answer to a count", {"linked_servers": "NULL"}, ["the instance has NULL linked servers"]),
+    ("several", {"database_name": "Prod", "database_is_copy": "0", "marker_present": "0", "marker_matches": "0", "is_db_datawriter": "1",
+                 "database_permissions_extra": "3", "database_permissions_extra_names": "DELETE, INSERT, UPDATE"},
+     ["the connection is in database 'Prod', not the configured copy 'CopyDb'",
+      "the database has no extended property agent_workflows_copy",
+      "the login is a member of db_datawriter (IS_MEMBER gave 1)",
+      "the login has database permissions that are not on the allow list: DELETE, INSERT, UPDATE"]),
+]
+
+
+def rights_case(problems, case):
+    name, changes, want = case
+    fake, out, doc = run_with([{"stdout": check_row(**changes)}])
+    try:
+        if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want):
+            problems.append(f"{name}: gave {out['status']} {out['reasons']}")
+        if len(fake.calls()) != 1 or "variants" in out:
+            problems.append(f"{name}: the variants ran after a failed check ({len(fake.calls())} calls)")
+        if fake.claim_files():
+            problems.append(f"{name}: a failed check left a claim")
+    finally:
+        fake.close()
+
+
+def problems_rights():
+    problems = Problems()
+    for case in RIGHTS_CASES:
+        rights_case(problems, case)
+    return problems
+
+
+def problems_claim():
+    problems = Problems()
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        doc = fake.document()
+        first = fake.run(doc)
+        second = fake.run(doc)
+        STATUSES.update([first["status"], second["status"]])
+        if first["already_done"] is not False or second["already_done"] is not True or second["status"] != "ok":
+            problems.append(f"a second call gave already_done {second['already_done']} and status {second['status']}")
+        if len(fake.calls()) != 1:
+            problems.append(f"a second call with the same key ran sqlcmd again ({len(fake.calls())} calls)")
+        if fake.claim_files() != [fake.claim_name()]:
+            problems.append(f"the claim file is {fake.claim_files()}")
+        if {k: v for k, v in second.items() if k != "already_done"} != {k: v for k, v in first.items() if k != "already_done"}:
+            problems.append("the stored result is not the result of the first call")
+        # Another request of the same run is another key.
+        other = fake.run(fake.document(make_action("other-server", "CopyDb")), server="other-server")
+        if other["already_done"] is not False:
+            problems.append("another request ID was treated as done")
+    finally:
+        fake.close()
+    # A claim with no result: an earlier call did not finish.
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        os.makedirs(fake.result_dir)
+        open(os.path.join(fake.result_dir, fake.claim_name()), "w").close()
+        out = fake.run(fake.document())
+        STATUSES.add(out["status"])
+        want = ["a claim for this request exists and holds no result, so an earlier call did not finish. "
+                "If no call is running, delete " + fake.claim_name() + " in the result folder and run again"]
+        if (out["status"], out["continue"], out["already_done"], out["reasons"]) != ("error", False, False, want) or fake.calls():
+            problems.append(f"an empty claim gave {out['status']} {out['reasons']}")
+    finally:
+        fake.close()
+    # Unreachable releases the claim: nothing ran, so a retry may run.
+    fake = FakeSqlcmd([{"stderr": "Sqlcmd: Error: Named Pipes Provider: Could not open a connection to SQL Server [53]\n" + LOGIN_TIMEOUT_LINE, "exit": 1},
+               {"stdout": check_row() + GOOD_RUN}])
+    try:
+        doc = fake.document()
+        first = fake.run(doc)
+        retry = fake.run(doc)
+        STATUSES.update([first["status"], retry["status"]])
+        if first["status"] != "unavailable" or fake.claim_files() != [fake.claim_name()] or retry["status"] != "ok" \
+                or retry["already_done"] is not False:
+            problems.append(f"a retry after unavailable gave {retry['status']} already_done {retry['already_done']}")
+    finally:
+        fake.close()
+    # #104 finding 5, plant 08: a step that crashes after the claim gives no result, and the claim is removed
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        def crashing_batch(payload, settings):
+            raise RuntimeError("a crash after the claim")
+        with mock.patch.object(fix_test, "build_run_batch", crashing_batch):
+            out = fake.run(fake.document())
+        STATUSES.add(out["status"])
+        if (out["status"], out["continue"], out["reasons"]) != ("error", False, ["the step failed: RuntimeError"]) or fake.claim_files() or fake.calls():
+            problems.append(f"a crash after the claim gave {out['status']} {out['reasons']}, claim files {fake.claim_files()}, calls {len(fake.calls())}")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_parse():
+    problems = Problems()
+    cases = [
+        ("a short row", harness_row(1, "original", "original") + S.join(["2", "x", "yes", "5"]) + "\r\n" + harness_row(3, "r", "NO"),
+         ["the harness output could not be read: row 2 has 4 values, not 12"]),
+        ("no rows", "", ["the harness output could not be read: the harness returned no rows"]),
+        ("a result the harness does not give", harness_row(1, "original", "original") + harness_row(2, "a", "maybe") + harness_row(3, "b", "NO"),
+         ["the harness output could not be read: row 2 has a results_match that the harness does not give"]),
+        ("a missing variant", harness_row(1, "original", "original") + harness_row(2, "a", "yes"),
+         ["the harness output could not be read: the harness returned rows for other variants than the ones it was given"]),
+        ("a text count", harness_row(1, "original", "original") + harness_row(2, "a", "yes", rows="five") + harness_row(3, "b", "NO"),
+         ["the harness output could not be read: row 2 has a result_rows that is not a whole number"]),
+        ("no original", harness_row(1, "x", "yes") + harness_row(2, "a", "yes") + harness_row(3, "b", "NO"),
+         ["the harness output could not be read: the harness did not mark the lowest variant_id as the original"]),
+        # #104 finding 5, plant 10: a variant_id that comes twice, for example from a second result set, is not the set of variants given
+        ("a repeated variant_id", GOOD_RUN + harness_row(3, "rewrite 3", "yes"),
+         ["the harness output could not be read: the harness returned rows for other variants than the ones it was given"]),
+    ]
+    for name, stdout, want in cases:
+        fake, out, doc = run_with(ok_scenario(stdout))
+        try:
+            if (out["status"], out["continue"], out["reasons"]) != ("error", False, [f"{want[0]}. {RETRY}"]):
+                problems.append(f"{name}: gave {out['status']} {out['continue']} {out['reasons']}")
+            if fake.claim_files() != [fake.claim_name()]:
+                problems.append(f"{name}: the claim was not kept")
+        finally:
+            fake.close()
+    return problems
+
+
+def problems_harness_errors():
+    problems = Problems()
+    refusal = f"FIXTEST_ERROR{S}50000{S}11{S}@runs has to be between 1 and 20.\r\n"
+    original_fails = f"FIXTEST_ERROR{S}208{S}16{S}Invalid object name 'dbo.Nope'.\r\n"
+    fake, out, doc = run_with(ok_scenario(GOOD_RUN + "FIXTEST_TAMPER" + chr(13) + chr(10)))
+    try:
+        want = [f"a variant changed the rows of #variants while it ran, so the results are not those of the approved variants. {RETRY}"]
+        if (out["status"], out["continue"], out["reasons"]) != ("error", False, want) or len(fake.claim_files()) != 1:
+            problems.append(f"a changed #variants gave {out['status']} {out['continue']} {out['reasons']}")
+    finally:
+        fake.close()
+    fake, out, doc = run_with(ok_scenario(refusal))
+    try:
+        want = ["dbo.CompareQueryVariants refused its input: @runs has to be between 1 and 20."]
+        if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.claim_files():
+            problems.append(f"a harness refusal gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
+    finally:
+        fake.close()
+    fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}4321{S}11{S}Some other error.\r\n"))
+    try:
+        want = [f"the original variant failed (error 4321, severity 11): Some other error. {RETRY}"]
+        if (out["status"], out["continue"], out["reasons"]) != ("error", False, want) or len(fake.claim_files()) != 1:
+            problems.append(f"an error 4321 at severity 11 gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
+    finally:
+        fake.close()
+    fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}50000{S}16{S}Some THROW of the original.\r\n"))
+    try:
+        want = [f"the original variant failed (error 50000, severity 16): Some THROW of the original. {RETRY}"]
+        if (out["status"], out["continue"], out["reasons"]) != ("error", False, want) or len(fake.claim_files()) != 1:
+            problems.append(f"c6 an error 50000 at severity 16 gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
+    finally:
+        fake.close()
+    fake, out, doc = run_with(ok_scenario(original_fails))
+    try:
+        want = [f"the original variant failed (error 208, severity 16): Invalid object name 'dbo.Nope'. {RETRY}"]
+        if (out["status"], out["continue"], out["reasons"]) != ("error", False, want) or len(fake.claim_files()) != 1:
+            problems.append(f"a failing original gave {out['status']} {out['reasons']}")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_statuses():
+    problems = Problems()
+    cases = [
+        ("unreachable", [{"stderr": "Sqlcmd: Error: Microsoft ODBC Driver 17 for SQL Server : A network-related or instance-specific error has occurred.\n"
+                                    + LOGIN_TIMEOUT_LINE, "exit": 1}],
+         "unavailable", ["the server could not be reached"], None, False),
+        # #104 finding 1 part b: a network error alone, with no login timeout line, does not show that the run never logged in
+        ("a network error with no login timeout line keeps the claim", [{"stderr": "mssql: unable to open tcp connection with host x:1433: dial tcp: i/o timeout", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: mssql: unable to open tcp connection with host x:1433: dial tcp: i/o timeout"],
+         None, True),
+        ("a login timeout line with an exit code under 0 keeps the claim", [{"stderr": LOGIN_TIMEOUT_LINE, "exit": -9}],
+         "error", [f"the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code -9: {LOGIN_TIMEOUT_LINE}"],
+         None, True),
+        # #111 item 4: LOGIN_TIMEOUT is a whole line. Words before it on its line, or after it, are another text, so the claim stays.
+        ("a line that has words before Login timeout expired keeps the claim", [{"stderr": "Warning: Login timeout expired.", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: Warning: Login timeout expired."], None, True),
+        ("a line that has words after Login timeout expired keeps the claim", [{"stderr": "Login timeout expired. Retry", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: Login timeout expired. Retry"], None, True),
+        # #126 finding 1: a death by a signal never releases the claim, so a refused-login text in stderr counts only with an exit code over 0
+        ("a refused-login text with an exit code under 0 keeps the claim",
+         [{"stderr": "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'etl'.", "exit": -9}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code -9: "
+                   "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'etl'."],
+         None, True),
+        # #137 (field-2, finding 1): on Windows a kill from outside exits with 1, so the exit code does not help there: a refused-login text counts only when it
+        # starts a line, as sqlcmd prints it, and not inside another text such as a PRINT line of a variant
+        ("a Login failed text inside another line keeps the claim", [{"stderr": "the job said: Login failed for user 'etl'", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: the job said: Login failed for user 'etl'"],
+         None, True),
+        ("a cannot open database text inside another line keeps the claim", [{"stderr": "note: cannot open database Archive on Sundays", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: note: cannot open database Archive on Sundays"],
+         None, True),
+        # #126 finding 2: a server error line counts only when it starts a line, so words in a PRINT line do not release the claim
+        ("a Msg and Level inside another line keeps the claim", [{"stderr": "step 2 of 3: retry after Msg 1205, Level 13, State 51 last night", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: step 2 of 3: retry after Msg 1205, Level 13, State 51 last night"],
+         None, True),
+        # #126 finding 3 (plant 10): a batch that fails in the checks after a warning is released, because the server error line is found after the first line
+        ("a warning, then a server error line, exit 1 and no rows fails before the checks", [{"stderr": "Warning: Null value is eliminated by an aggregate.\nMsg 8115, Level 16, State 2, Server x, Line 1\noverflow", "exit": 1}],
+         "error", ["the batch failed before the checks, so no variant ran: sqlcmd failed with exit code 1: Warning: Null value is eliminated by an aggregate. Msg 8115, Level 16, State 2, Server x, Line 1 overflow"],
+         None, False),
+        # #126 finding 3 (plant 09): rows and a login timeout line with an exit code over 0 is a call that ran, so the claim stays
+        ("rows, a login timeout line and exit 1 keep the claim", [{"stdout": check_row(), "stderr": LOGIN_TIMEOUT_LINE, "exit": 1}],
+         "error", ["the checks passed and then the call failed, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows"], None, True),
+        # #188 item 4 (field-2, plant X5 of its review of PR 185): the splitlines() reading must drop a line of white space too, and the CR LF case does not reach it
+        ("a refusal line and then a line of spaces and a tab on stdout", [{"stdout": GO_REFUSAL + "\r\n \t\r\n", "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        # #126 finding 3 (plant 06): a full run that ends with a signal death is not ok, because the tamper check comes after the rows
+        ("a full run that ends with exit -9 keeps the claim", [{"stdout": check_row() + GOOD_RUN, "exit": -9}],
+         "error", ["the checks passed and then the call failed, so the variants may have run: sqlcmd failed with exit code -9 after it returned rows"], None, True),
+        ("login refused", [{"stderr": "Sqlcmd: Error: Microsoft ODBC Driver 17 for SQL Server : Login failed for user 'fix_test'.", "exit": 1}],
+         "precondition", ["the login could not sign in to the copy. The sqlcmd must read the password from SQLCMDPASSWORD, "
+                          "which the sqlcmd of the ODBC tools does and the Go sqlcmd does not"], None, False),
+        # #154 item 1 (field-1, plants 03, 05b and 06 of PR 147): a refusal line counts after another line, for the cannot open database form, and after spaces
+        ("a login refusal after a Msg 18456 line", [{"stderr": "Msg 18456, Level 14, State 1, Server X, Line 1\nLogin failed for user 'etl'.", "exit": 1}],
+         "precondition", ["the login could not sign in to the copy. The sqlcmd must read the password from SQLCMDPASSWORD, "
+                          "which the sqlcmd of the ODBC tools does and the Go sqlcmd does not"], None, False),
+        ("a cannot open database refusal with the driver lead", [{"stderr": "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Cannot open database \"Archive\" requested by the login. The login failed.", "exit": 1}],
+         "precondition", ["the login could not sign in to the copy. The sqlcmd must read the password from SQLCMDPASSWORD, "
+                          "which the sqlcmd of the ODBC tools does and the Go sqlcmd does not"], None, False),
+        ("a login refusal after a warning line that ends with CRLF", [{"stderr": "warning: slow\r\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'etl'.", "exit": 1}],
+         "precondition", ["the login could not sign in to the copy. The sqlcmd must read the password from SQLCMDPASSWORD, "
+                          "which the sqlcmd of the ODBC tools does and the Go sqlcmd does not"], None, False),
+        ("a login refusal that follows spaces", [{"stderr": "  Login failed for user 'etl'.", "exit": 1}],
+         "precondition", ["the login could not sign in to the copy. The sqlcmd must read the password from SQLCMDPASSWORD, "
+                          "which the sqlcmd of the ODBC tools does and the Go sqlcmd does not"], None, False),
+        # #167: the Go sqlcmd (v1.9.0) with a login it cannot sign in as. Recorded from the step's own call: exit 1, NOTHING on stderr, and the
+        # refusal twice on stdout (the second with CRLF). The names are test values.
+        ("the Go sqlcmd's own refusal, on stdout and twice", [{"stdout": GO_REFUSAL + "\n" + GO_REFUSAL + "\r\n", "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        # field-2's probes of #167, with exit 1 and no rows: the lead `mssql: login error: ` on stderr
+        ("the Go sqlcmd's refusal on stderr", [{"stderr": GO_REFUSAL, "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        ("the Go sqlcmd's cannot open database refusal", [{"stderr": "mssql: login error: Cannot open database \"x\" requested by the login. The login failed.", "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        ("a Msg 18456 line and then the Go sqlcmd's refusal", [{"stderr": "Msg 18456, Level 14, State 1, Server X, Line 1\nlogin error: Login failed for user 'fix_test'.", "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        ("the Go sqlcmd's refusal after the driver lead", [{"stderr": "Sqlcmd: Error: " + GO_REFUSAL, "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        # The words with the lead inside another line, or with text before them, are not the refusal: the claim stays
+        ("the Go sqlcmd's refusal inside another line on stderr keeps the claim", [{"stderr": "the job said: " + GO_REFUSAL, "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: the job said: " + GO_REFUSAL],
+         None, True),
+        ("the Go sqlcmd's refusal after other words on its line on stdout keeps the claim", [{"stdout": "the job said: " + GO_REFUSAL + "\r\n", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows"], None, True),
+        # Stdout is read as a refusal only when every line on it is one: a check row with the refusal after it is a call that ran
+        ("a check row and then a refusal line on stdout keeps the claim", [{"stdout": check_row() + GO_REFUSAL + "\r\n", "exit": 1}],
+         "error", ["the checks passed and then the call failed, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows"], None, True),
+        # field-2's cases on #178: the stdout rule reads every line, needs no second line, and takes both refusal texts
+        ("the Go sqlcmd's refusal once on stdout", [{"stdout": GO_REFUSAL + "\r\n", "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        ("the Go sqlcmd's cannot open database refusal on stdout", [{"stdout": GO_CANNOT + "\n" + GO_CANNOT + "\r\n", "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        ("a refusal line and then the check row and rows on stdout keeps the claim", [{"stdout": GO_REFUSAL + "\r\n" + check_row() + GOOD_RUN, "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows"], None, True),
+        # A last line of stderr with no line break must not take the refusal on stdout into its own line (#178)
+        ("a refusal line on stdout after a last line of stderr with no line break", [{"stdout": GO_REFUSAL + "\r\n", "stderr": "Warning: slow", "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        ("a refusal line on stdout after a server error line of stderr with no line break", [{"stdout": GO_REFUSAL + "\r\n", "stderr": "Msg 18456, Level 14, State 1, Server x, Line 1", "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        # A cell with U+2028 in it is not a line break for the step, as it is not one for LOGIN_REFUSED, so the refusal words after it are not a line of their own (#178)
+        ("refusal words after U+2028 in a cell on stdout keep the claim", [{"stdout": "\u2028Login failed for user 'x'.|b\r\n", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows"], None, True),
+        # field-2's cases on #184: both readings of a line must hold, the line feed split and splitlines(), and a blank line is blank in any dress
+        ("a refusal line and then the check row after U+2028 on stdout keeps the claim", [{"stdout": GO_REFUSAL + "\u2028" + check_row(), "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows"], None, True),
+        ("a refusal line and then a blank CR LF line on stdout", [{"stdout": GO_REFUSAL + "\r\n\r\n", "exit": 1}],
+         "precondition", [REFUSED_REASON], None, False),
+        ("a refusal line on LF output and then only the check row keeps the claim", [{"stdout": GO_REFUSAL + "\n" + check_row().replace("\r\n", "\n"), "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows"], None, True),
+        # A death by a signal never releases the claim, whatever stdout holds
+        ("the Go sqlcmd's refusal on stdout with an exit code under 0 keeps the claim", [{"stdout": GO_REFUSAL + "\r\n", "exit": -9}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code -9 after it returned rows"], None, True),
+        # The client is killed at timeout_seconds with no check row in view. With -l 5 a client that still runs at the limit got
+        # past the login, so the variants may have run: the claim stays, whatever stderr says (#104 finding 1, part c).
+        ("timeout with no output", [{"stdout": check_row() + GOOD_RUN, "sleep": 12}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd did not finish in 11 seconds"],
+         {"timeout_seconds": 11}, True),
+        ("a kill at the limit with a login timeout line keeps the claim", [{"stderr": LOGIN_TIMEOUT_LINE, "sleep": 12}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd did not finish in 11 seconds"],
+         {"timeout_seconds": 11}, True),
+        ("a kill at the limit with a network error and no check row keeps the claim",
+         [{"stderr": "TCP Provider: An existing connection was forcibly closed by the remote host.", "sleep": 12}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd did not finish in 11 seconds"],
+         {"timeout_seconds": 11}, True),
+        ("timeout after the checks passed", [{"stdout": check_row(), "sleep": 12, "output_first": True}],
+         "error", ["the checks passed and then the call failed, so the variants may have run: sqlcmd did not finish in 11 seconds"],
+         {"timeout_seconds": 11}, True),
+        ("timeout after a failed check", [{"stdout": check_row(is_db_owner="1"), "sleep": 12, "output_first": True}],
+         "precondition", ["the login is a member of db_owner (IS_MEMBER gave 1)"], {"timeout_seconds": 11}, False),
+        # The -t limit of the sqlcmd of the ODBC tools: exit 0 and "Timeout expired" on stderr, with the check row (it was
+        # flushed) or without it (a build that holds the row back). Both are real shapes, found with the real sqlcmd.
+        ("the -t limit after the checks passed", [{"stdout": check_row(), "stderr": "Timeout expired", "exit": 0}],
+         "error", ["the checks passed and then the call failed, so the variants may have run: sqlcmd stopped the batch at its own time limit of 10 seconds"],
+         None, True),
+        ("the -t limit with no check row", [{"stdout": "", "stderr": "Timeout expired", "exit": 0}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd stopped the batch at its own time limit of 10 seconds"],
+         None, True),
+        ("the -t limit with an exit code and no rows", [{"stderr": "Sqlcmd: Error: Timeout expired", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: Sqlcmd: Error: Timeout expired"],
+         None, True),
+        ("the -t limit with rows and an exit code", [{"stdout": check_row(), "stderr": "Sqlcmd: Error: Timeout expired", "exit": 1}],
+         "error", ["the checks passed and then the call failed, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows"], None, True),
+        ("a network error after the checks passed", [{"stdout": check_row(), "stderr": "Communication link failure: i/o timeout", "exit": 1}],
+         "error", ["the checks passed and then the call failed, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows"], None, True),
+        ("a failure after a failed check", [{"stdout": check_row(linked_servers="1"), "stderr": "Sqlcmd: Error: Timeout expired", "exit": 1}],
+         "precondition", ["the instance has 1 linked servers"], None, False),
+        ("another failure with rows", [{"stdout": check_row(), "stderr": "Msg 102: Incorrect syntax", "exit": 1}],
+         "error", ["the checks passed and then the call failed, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows"], None, True),
+        # N2: a sqlcmd that ends by itself with an exit code, no rows and no -t line failed before the checks. Nothing ran.
+        ("a failure before the checks", [{"stderr": "Msg 102, Level 15, State 1: Incorrect syntax", "exit": 1}],
+         "error", ["the batch failed before the checks, so no variant ran: sqlcmd failed with exit code 1: Msg 102, Level 15, State 1: Incorrect syntax"],
+         None, False),
+        # #104 finding 1 part b: the line has to be a server error of level 11 to 25. Level 10 is a message, and 26 is not a level
+        ("a message of level 10 keeps the claim", [{"stderr": "Msg 50000, Level 10, State 1: only a message", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: Msg 50000, Level 10, State 1: only a message"],
+         None, True),
+        ("an error of level 11 is a failure before the checks", [{"stderr": "Msg 50000, Level 11, State 1: low", "exit": 1}],
+         "error", ["the batch failed before the checks, so no variant ran: sqlcmd failed with exit code 1: Msg 50000, Level 11, State 1: low"], None, False),
+        ("an error of level 25 is a failure before the checks", [{"stderr": "Msg 50000, Level 25, State 1: high", "exit": 1}],
+         "error", ["the batch failed before the checks, so no variant ran: sqlcmd failed with exit code 1: Msg 50000, Level 25, State 1: high"], None, False),
+        ("a line of level 26 keeps the claim", [{"stderr": "Msg 50000, Level 26, State 1: not a level", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: Msg 50000, Level 26, State 1: not a level"],
+         None, True),
+        # only a warning on stderr, with the exit code 1 that Windows gives a killed process
+        ("only a warning on stderr keeps the claim", [{"stderr": "Warning: Null value is eliminated by an aggregate or other SET operation.", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: Warning: Null value is eliminated by an aggregate or other SET operation."],
+         None, True),
+        # field-2's probe A: a process killed by a signal (exit code -9), with a warning on stderr
+        ("a death by a signal with a warning on stderr keeps the claim", [{"stderr": "Warning: Null value is eliminated by an aggregate or other SET operation.", "exit": -9}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code -9: Warning: Null value is eliminated by an aggregate or other SET operation."],
+         None, True),
+        ("a death by a signal with a server error line keeps the claim", [{"stderr": "Msg 9002, Level 17, State 2: the log is full", "exit": -9}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code -9: Msg 9002, Level 17, State 2: the log is full"],
+         None, True),
+        ("a server error line and the -t line keep the claim", [{"stderr": "Msg 50000, Level 16, State 1: x\nSqlcmd: Error: Timeout expired", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1: Msg 50000, Level 16, State 1: x Sqlcmd: Error: Timeout expired"],
+         None, True),
+        ("an exit code with nothing on stderr: a sqlcmd that was killed", [{"stderr": "", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1"],
+         None, True),
+        # #97 items 7 and 8: a stderr of only a line break is no text, and the reason ends at the exit code, with no colon
+        ("an exit code with only a line break on stderr", [{"stderr": "\n", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1"],
+         None, True),
+        ("an exit code with only a CRLF on stderr", [{"stderr": "\r\n", "exit": 1}],
+         "error", ["the call ended before a check row came back, so the variants may have run: sqlcmd failed with exit code 1"],
+         None, True),
+        ("exit 0 and no output", [{"stdout": ""}],
+         "error", ["the batch returned no check row, so the variants may have run"], None, True),
+        ("exit 0 and a short check row", [{"stdout": "a" + S + "b\n"}],
+         "error", ["the check row has 2 values, not 31, so the variants may have run"], None, True),
+        ("sqlcmd missing", [{}], "precondition", ["sqlcmd was not found"], {"sqlcmd": "no-such-sqlcmd-here"}, False),
+        ("password file missing", [{}], "precondition", ["the password file could not be read"], {"password_file": os.path.join(tempfile.gettempdir(), "no-such-fix-test-password")}, False),
+    ]
+    for name, scenario, status, want, config, kept in cases:
+        if status == "error" and kept:
+            want = [f"{reason.rstrip('. ')}. {RETRY}" for reason in want]
+        fake, out, doc = run_with(scenario, config=config)
+        try:
+            if (out["status"], out["continue"], out["reasons"]) != (status, False, want):
+                problems.append(f"{name}: gave {out['status']} {out['continue']} {out['reasons']}")
+            if bool(fake.claim_files()) is not kept:
+                problems.append(f"{name}: the claim files are {fake.claim_files()}, and the claim should {'stay' if kept else 'go'}")
+            if config and config.get("timeout_seconds") == 11 and fake.calls() and fake.calls()[0]["args"][-6:-4] != ["-t", "1"]:
+                problems.append(f"{name}: sqlcmd -t is {fake.calls()[0]['args'][-6:-4]}, not 1 second for a limit of 11 seconds")
+        finally:
+            fake.close()
+    # An empty password file.
+    fake = FakeSqlcmd([{}])
+    try:
+        open(fake.password_file, "w").close()
+        out = fake.run(fake.document())
+        STATUSES.add(out["status"])
+        if (out["status"], out["reasons"]) != ("precondition", ["the password file is empty"]):
+            problems.append(f"an empty password file gave {out['status']} {out['reasons']}")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_time_limits():
+    """#63 N4 and N11, and cases c1, c2, c9 and c10 of N10: the limits that sqlcmd gets, and what the step makes of a call that ends
+    after the check row came back."""
+    problems = Problems()
+    # c2: timeout_seconds 12 is -l 5 and -t 2 for sqlcmd, and the step stops the client at 12, not at the -t value.
+    fake, out, doc = run_with(ok_scenario(), config={"timeout_seconds": 12})
+    try:
+        call = fake.calls()[0] if fake.calls() else {"args": [], "timeout": None}
+        if call["args"][-8:-4] != ["-l", "5", "-t", "2"] or call["timeout"] != 12:
+            problems.append(f"timeout_seconds 12 gave sqlcmd {call['args'][-8:-4]} and a stop at {call['timeout']}, not -l 5 -t 2 and a stop at 12")
+    finally:
+        fake.close()
+    # #104 finding 5, plant 05: with no timeout_seconds in the settings file, the default of 300 is the limit: -t 290, and a stop at 300
+    fake, out, doc = run_with(ok_scenario(), config={"timeout_seconds": KeyError})
+    try:
+        call = fake.calls()[0] if fake.calls() else {"args": [], "timeout": None}
+        if out["status"] != "ok" or call["args"][-8:-4] != ["-l", "5", "-t", "290"] or call["timeout"] != 300:
+            problems.append(f"no timeout_seconds gave {out['status']} {out['reasons']}, sqlcmd {call['args'][-8:-4]} and a stop at {call['timeout']}, "
+                            "not ok, -l 5 -t 290 and a stop at 300")
+    finally:
+        fake.close()
+    fake = FakeSqlcmd([{}])
+    try:
+        for seconds in (11, 65544):
+            if fix_test.check_settings(fake.settings(timeout_seconds=seconds)):
+                problems.append(f"a timeout_seconds of {seconds} is refused, and it is the end of the range")
+    finally:
+        fake.close()
+    # c1: a call that failed after the check row and one harness row. The check passed, so the variants may have run.
+    one_row = check_row() + harness_row(1, "original", "original")
+    cases = [
+        ("c1 a failure after the check row and a harness row", [{"stdout": one_row, "stderr": "Msg 9002: the log is full", "exit": 1}],
+         "error", [f"the checks passed and then the call failed, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows. {RETRY}"], True),
+        # c10: a failed check, then a network error. The gate stopped the batch, so nothing ran.
+        ("c10 a failed check and then a network error", [{"stdout": check_row(is_db_owner="1"), "exit": 1,
+                                                          "stderr": "TCP Provider: An existing connection was forcibly closed by the remote host."}],
+         "precondition", ["the login is a member of db_owner (IS_MEMBER gave 1)"], False),
+        # N11: a killed client that printed the check row, with every check passed, and then a network error on stderr.
+        ("N11 a killed client with the checks passed and a network error", [{"stdout": check_row(), "sleep": 99, "output_first": True,
+                                                                          "stderr": "TCP Provider: An existing connection was forcibly closed by the remote host."}],
+         "error", [f"the checks passed and then the call failed, so the variants may have run: sqlcmd did not finish in 20 seconds. {RETRY}"], True),
+        # N11: a full run that exits 0 with a message on stderr that has the words of the -t limit in it is a run that finished.
+        ("N11 a full run with the words of the -t limit inside a message", [{"stdout": check_row() + GOOD_RUN, "stderr": "the cache timeout expired at noon"}],
+         "ok", [], True),
+        # #104 finding 2: the whole -t line, with the driver lead, Query and the full stop, from a full run that exits 0. Each part is read
+        ("a full run that ends with the whole -t line", [{"stdout": check_row() + GOOD_RUN,
+                                                          "stderr": "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Query timeout expired."}],
+         "error", [f"the checks passed and then the call failed, so the variants may have run: sqlcmd stopped the batch at its own time limit of 10 seconds. {RETRY}"], True),
+        # #97 field-2 plant 09: the -t line is the second line of stderr, so the pattern must read every line
+        ("a full run with the -t line as the second line of stderr", [{"stdout": check_row() + GOOD_RUN, "stderr": "a PRINT line\nTimeout expired"}],
+         "error", [f"the checks passed and then the call failed, so the variants may have run: sqlcmd stopped the batch at its own time limit of 10 seconds. {RETRY}"], True),
+        # #97 item 6: a line with text before the words, or after them, is not the -t line, so the run finished
+        ("a message that ends in the words of the -t limit", [{"stdout": check_row() + GOOD_RUN, "stderr": "the cache timeout expired"}], "ok", [], True),
+        ("a message that starts with the words of the -t limit", [{"stdout": check_row() + GOOD_RUN, "stderr": "timeout expired at noon"}], "ok", [], True),
+        # c9: the harness row of a variant that hit its own timeout says so in error_message, and the run is still ok.
+        ("c9 an error_message with the words of the -t limit", [{"stdout": check_row() + harness_row(1, "original", "original") + harness_row(2, "rewrite caf?? 'quoted'", "yes")
+                                                                + harness_row(3, "rewrite 3", "error", error="Query timeout expired")}],
+         "ok", [], True),
+    ]
+    for name, scenario, status, want, kept in cases:
+        fake, out, doc = run_with(scenario)
+        try:
+            if (out["status"], out["reasons"]) != (status, want):
+                problems.append(f"{name}: gave {out['status']} {out['reasons']}")
+            if status == "ok" and (out["continue"], out["matching"]) != (True, [2]):
+                problems.append(f"{name}: continue {out['continue']} and matching {out['matching']}, not True and [2]")
+            if bool(fake.claim_files()) is not kept:
+                problems.append(f"{name}: the claim files are {fake.claim_files()}, and the claim should {'stay' if kept else 'go'}")
+        finally:
+            fake.close()
+    return problems
+
+
+def problems_openssl_that_cannot_run():
+    """c7: an openssl that cannot start, or that runs out of time, is no verified signature: precondition, no call and no claim."""
+    problems = Problems()
+    for label, error, kind in [("cannot start", PermissionError(), "PermissionError"), ("runs out of time", subprocess.TimeoutExpired("openssl", 30), "TimeoutExpired")]:
+        def broken(command, error=error):
+            raise error
+        fake = FakeSqlcmd(ok_scenario())
+        try:
+            with mock.patch.object(fix_test, "run_openssl", broken):
+                out = fake.run(fake.document())
+            STATUSES.add(out["status"])
+            want = ("precondition", False, [f"the openssl command could not check the signature: {kind}"])
+            if (out["status"], out["continue"], out["reasons"]) != want or fake.calls() or fake.claim_files():
+                problems.append(f"an openssl that {label} gave {out['status']} {out['reasons']} after {len(fake.calls())} calls and the claims {fake.claim_files()}")
+        finally:
+            fake.close()
+    return problems
+
+
+def problems_password_is_not_printed():
+    problems = Problems()
+    fake, out, doc = run_with([{"stderr": "Msg 102, Level 15, State 1: syntax", "exit": 1, "echo_password": True}])
+    try:
+        text = json.dumps(out)
+        if PASSWORD in text:
+            problems.append("the password is in the output")
+        if out["reasons"] != ["the batch failed before the checks, so no variant ran: sqlcmd failed with exit code 1: Msg 102, Level 15, State 1: syntax password was <password>"]:
+            problems.append(f"the reason is {out['reasons']}")
+    finally:
+        fake.close()
+    return problems
+
+
+@contextlib.contextmanager
+def in_empty_folder():
+    """A relative result_dir would make a folder in the working directory when a defect lets it through: let that be a folder that goes away."""
+    old = os.getcwd()
+    with tempfile.TemporaryDirectory() as folder:
+        os.chdir(folder)
+        try:
+            yield
+        finally:
+            os.chdir(old)
+
+
+def problems_input():
+    problems = Problems()
+    base = make_action()
+    cases = []
+
+    def edit(label, change, want):
+        cases.append((label, change, want))
+
+    def doc_edit(path, value):
+        def change(doc):
+            target = doc
+            for key in path[:-1]:
+                target = target[key]
+            if value is KeyError:
+                del target[path[-1]]
+            else:
+                target[path[-1]] = value
+        return change
+
+    edit("run_key with a colon", doc_edit(["run_key"], "morning-check:2026"),
+         ["run_key must be 1 to 80 letters, digits, dots, underscores or hyphens, and not a Windows device name"])
+    edit("run_key device name", doc_edit(["run_key"], "NUL"),
+         ["run_key must be 1 to 80 letters, digits, dots, underscores or hyphens, and not a Windows device name"])
+    edit("run_key with a slash", doc_edit(["run_key"], "../x"),
+         ["run_key must be 1 to 80 letters, digits, dots, underscores or hyphens, and not a Windows device name"])
+    edit("run_key with a backslash", doc_edit(["run_key"], "a\\b"),
+         ["run_key must be 1 to 80 letters, digits, dots, underscores or hyphens, and not a Windows device name"])
+    edit("runs 21", doc_edit(["action", "payload", "runs"], 21), ["action.payload.runs must be a whole number from 1 to 20"])
+    edit("21 variants", doc_edit(["action", "payload", "variants"], [{"variant_id": i, "variant_name": f"v{i}", "variant_sql": "SELECT 1;"} for i in range(1, 22)]),
+         ["action.payload.variants holds 21 variants, and the most that one run takes is 20"])
+    edit("a variant of 100001 characters", doc_edit(["action", "payload", "variants", 1, "variant_sql"], "x" * 100001),
+         ["action.payload.variants[2] variant_sql is 100001 characters, and the most that a variant takes is 100000"])
+    edit("request_id with a slash", doc_edit(["request_id"], "../x"), ["request_id must be 1 to 64 letters, digits, underscores or hyphens"])
+    edit("no hash", doc_edit(["payload_hash"], KeyError), ["payload_hash is missing"])
+    edit("no source server", doc_edit(["action", "payload", "source", "server"], KeyError), ["action.payload.source needs a server and a database"])
+    edit("runs 0", doc_edit(["action", "payload", "runs"], 0), ["action.payload.runs must be a whole number from 1 to 20"])
+    edit("runs true", doc_edit(["action", "payload", "runs"], True), ["action.payload.runs must be a whole number from 1 to 20"])
+    edit("one variant", doc_edit(["action", "payload", "variants"], base["payload"]["variants"][:1]),
+         ["action.payload.variants needs the original and at least one other variant"])
+    edit("duplicate id", doc_edit(["action", "payload", "variants", 1, "variant_id"], 1), ["action.payload.variants[2] repeats variant_id 1"])
+    edit("long name", doc_edit(["action", "payload", "variants", 1, "variant_name"], "x" * 101),
+         ["action.payload.variants[2] needs a variant_name of 1 to 100 characters"])
+    edit("blank sql", doc_edit(["action", "payload", "variants", 1, "variant_sql"], "  "), ["action.payload.variants[2] needs variant_sql"])
+    edit("lone surrogate", doc_edit(["action", "payload", "variants", 1, "variant_sql"], "SELECT '\ud800'"),
+         ["action.payload.variants[2] variant_sql is not text that SQL Server can hold"])
+    edit("wrong kind", doc_edit(["action", "kind"], "run_sql_on_copy"), ["action.kind must be compare_query_variants"])
+    edit("result_columns blank", doc_edit(["action", "payload", "result_columns"], " "),
+         ["action.payload.result_columns must be null or the column list as text"])
+    harness = "the settings file's harness_sha256 must be the 64 hexadecimal digits that install.sql printed"
+    for label, changes, want in [
+            ("no harness hash", {"harness_sha256": KeyError}, [harness]), ("short harness hash", {"harness_sha256": "abc"}, [harness]),
+            ("no login", {"login": ""}, ["the settings file has no login"]),
+            ("no approver_public_key", {"approver_public_key": KeyError}, ["the settings file has no approver_public_key"]),
+            ("no approver_key_owner", {"approver_key_owner": " "}, ["the settings file has no approver_key_owner"]),
+            ("no server and no database", {"server": KeyError, "database": 7}, ["the settings file has no server", "the settings file has no database"]),
+            ("blank sqlcmd", {"sqlcmd": " "}, ["the settings file's sqlcmd must be the name or path of sqlcmd"]),
+            ("timeout zero", {"timeout_seconds": 0}, [TIMEOUT_RANGE]),
+            ("timeout 10", {"timeout_seconds": 10}, [TIMEOUT_RANGE]),
+            ("timeout 65545", {"timeout_seconds": 65545}, [TIMEOUT_RANGE]),
+            ("timeout a float", {"timeout_seconds": 20.5}, [TIMEOUT_RANGE]),
+            ("timeout true", {"timeout_seconds": True}, [TIMEOUT_RANGE]),
+            ("no result_dir", {"result_dir": KeyError}, ["the settings file has no result_dir"]),
+            ("a blank result_dir", {"result_dir": " "}, ["the settings file has no result_dir"]),
+            ("a relative result_dir", {"result_dir": "reports"}, ["the settings file's result_dir must be an absolute path"]),
+            ("a result_dir that is a relative path with a folder", {"result_dir": os.path.join("..", "reports")},
+             ["the settings file's result_dir must be an absolute path"])]:
+        fake = FakeSqlcmd([{}])
+        try:
+            try:
+                with in_empty_folder():
+                    out = fake.run(fake.document(copy.deepcopy(base)), **changes)
+            except Exception as problem:  # a settings file with no result_dir that is let through ends in a crash, which is a problem here
+                problems.append(f"settings {label}: the step crashed with {problem.__class__.__name__}")
+                continue
+            STATUSES.add(out["status"])
+            if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls():
+                problems.append(f"settings {label}: gave {out['status']} {out['reasons']}")
+        finally:
+            fake.close()
+    for label, change, want in cases:
+        fake = FakeSqlcmd([{}])
+        try:
+            doc = fake.document(copy.deepcopy(base))
+            change(doc)
+            out = fake.run(doc)
+            STATUSES.add(out["status"])
+            if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls():
+                problems.append(f"{label}: gave {out['status']} {out['reasons']}")
+        finally:
+            fake.close()
+    return problems
+
+
+KEPT_NOTHING = "no sqlcmd call and no claim"
+TIMEOUT_RANGE = "the settings file's timeout_seconds must be a whole number from 11 to 65544"
+
+
+def clock_at(seconds):
+    """A replacement for fix_test.datetime whose now() is the given time, in place of the host clock."""
+    moment = fix_test.datetime.fromtimestamp(seconds, fix_test.timezone.utc)
+
+    class ClockAtTheGivenTime(fix_test.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment.astimezone(tz)
+
+    return ClockAtTheGivenTime
+
+
+def refused(problems, label, want, doc_changes=None, settings=None, action=None, token_action=None, token_args=None, patch=None):
+    """One run that must be a precondition with exactly the reasons `want`, with no sqlcmd call and no claim."""
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        act = action or make_action()
+        doc = fake.document(act)
+        if token_args is not None or token_action is not None:
+            doc["approval_token"] = make_token(token_action or act, **(token_args or {}))
+        for key, value in (doc_changes or {}).items():
+            if value is KeyError:
+                del doc[key]
+            else:
+                doc[key] = value
+        with (patch or mock.patch.dict(os.environ, {})):
+            out = fake.run(doc, **(settings or {}))
+        STATUSES.add(out["status"])
+        if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls() or fake.claim_files():
+            problems.append(f"{label}: gave {out['status']} {out['reasons']} after {len(fake.calls())} calls and the claims {fake.claim_files()}")
+    finally:
+        fake.close()
+
+
+def problems_approval():
+    problems = Problems()
+    action = make_action()
+    digest = approval_gate.payload_hash(action)
+    rid = approval_gate.request_id_for(RUN_KEY, digest)
+
+    def entry(**changes):
+        return dict({"request_id": rid, "payload_hash": digest, "decision": "approve"}, **changes)
+
+    def claims(**changes):
+        return {"token_args": {"claims": changes}}
+
+    bad_signature = ["the signature of the token does not verify against the approver's public key"]
+    not_compact = ["approval_token is not a compact token of three base64url parts"]
+    other = make_action()
+    other["payload"]["variants"][1]["variant_sql"] = "UPDATE dbo.Posts SET Score = 0; SELECT 1;"
+    for label, want, extra in [
+            ("no token", ["approval_token is missing"], {"doc_changes": {"approval_token": KeyError}}),
+            ("a blank token", ["approval_token is missing"], {"doc_changes": {"approval_token": "  "}}),
+            ("two parts", not_compact, {"doc_changes": {"approval_token": "a.b"}}),
+            ("a Bearer prefix", not_compact, {"doc_changes": {"approval_token": "Bearer " + make_token(action)}}),
+            ("characters outside base64url", not_compact, {"doc_changes": {"approval_token": "!!!.@@@.###"}}),
+            ("parts that do not decode", ["approval_token does not decode as a header, claims and a signature"], {"doc_changes": {"approval_token": "aaaa.bbbb.cccc"}}),
+            # #493 item 1: a part of JSON nested far deeper than Python reads raises RecursionError, which is no ValueError, so the step crashed
+            ("a header nested too deep", ["approval_token does not decode as a header, claims and a signature"],
+             {"doc_changes": {"approval_token": base64.urlsafe_b64encode(b"[" * 100000).rstrip(b"=").decode("ascii") + ".bbbb.cccc"}}),
+            ("claims nested too deep", ["approval_token does not decode as a header, claims and a signature"],
+             {"doc_changes": {"approval_token": base64.urlsafe_b64encode(b'{"alg":"RS256"}').rstrip(b"=").decode("ascii") + "."
+                              + base64.urlsafe_b64encode(b"[" * 100000).rstrip(b"=").decode("ascii") + ".cccc"}}),
+            ("alg none", ["the token's header does not say RS256"], {"token_args": {"header": {"alg": "none"}}}),
+            ("alg HS256", ["the token's header does not say RS256"], {"token_args": {"header": {"alg": "HS256"}}}),
+            ("a wrong signature", bad_signature, {"token_args": {"signature": b"x" * 32}}),
+            ("claims changed after signing", bad_signature, {"token_args": {"sign_claims": {"iss": "agent-workflows-lab"}}}),
+            ("a bad signature and expired claims: the signature is judged first", bad_signature,
+             {"token_args": {"signature": b"x", "claims": {"exp": int(time.time()) - 10}}}),
+            ("reject", ["the token's decision for this request is reject, not approve"], claims(decisions=[entry(decision="reject")])),
+            ("neither approve nor reject", ["the decision is neither approve nor reject"], claims(decisions=[entry(decision="maybe")])),
+            ("a decision for another request", ["the token has no decision for this request"], claims(decisions=[entry(request_id="0" * 16)])),
+            ("no decisions", ["the token has no decision for this request"], claims(decisions=[])),
+            ("this request with the hash of another action", ["the decision's payload_hash is not the hash of the action"], claims(decisions=[entry(payload_hash="1" * 64)])),
+            ("a hash that is not hex", ["the decision's payload_hash is not 64 lowercase hex characters"], claims(decisions=[entry(payload_hash="xyz")])),
+            ("two decisions for the request", ["the token has two decisions for this request"], claims(decisions=[entry(), entry()])),
+            ("decisions that is not a list", ["the token's decisions is not a list"], claims(decisions="x")),
+            ("another issuer", ["the token's iss is not agent-workflows-lab"], claims(iss="someone")),
+            ("expired", ["the token has expired"], claims(exp=int(time.time()) - 10)),
+            ("no exp", ["the token's exp is missing or is not a whole number"], claims(exp=KeyError)),
+            # Issue 297: the step's clock is read at the call. A clock read once at import is the host clock, and under it the same
+            # token is still good, so the step would go on to run the variants.
+            ("a clock 2 hours ahead of the host, so the token has expired by it", ["the token has expired"],
+             {"patch": mock.patch.object(fix_test, "datetime", clock_at(time.time() + 7200))}),
+            ("a sub that is not the key owner", ["the token's sub is not the owner of the key"], claims(sub="someone.else")),
+            ("no sub", ["the token has no sub"], claims(sub=KeyError)),
+            ("a request_id that approval-gate did not make", ["request_id is not the ID that approval-gate makes for this run_key and this action"],
+             {"doc_changes": {"request_id": "req-1"}}),
+            ("a valid token for another action, under that action's own hash and request ID", ["the token has no decision for this request"],
+             {"action": other, "token_action": action}),
+            ("a public key file that is not there", ["the approver's public key file could not be read: FileNotFoundError"],
+             {"settings": {"approver_public_key": os.path.join(tempfile.gettempdir(), "no-such-key-for-fix-test.pem")}}),
+            ("no openssl", ["the openssl command was not found on PATH, so the signature of the token cannot be checked"],
+             {"patch": mock.patch.object(fix_test.shutil, "which", lambda name, *a, **k: None if name == "openssl" else shutil_which(name))}),
+    ]:
+        refused(problems, label, want, **extra)
+    # A good token: one openssl call on files in a folder that is gone afterwards, with the signing input and the signature in them.
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        doc = fake.document()
+        out = fake.run(doc)
+        STATUSES.add(out["status"])
+        if (out["status"], out["continue"], out["reasons"]) != ("ok", True, []):
+            problems.append(f"a good token gave {out['status']} {out['reasons']}")
+        calls = fake.openssl_calls()
+        head, body, signature = doc["approval_token"].split(".")
+        if len(calls) != 1 or len(calls[0]["args"]) != 7 or calls[0]["args"][:3] != ["dgst", "-sha256", "-verify"] or calls[0]["args"][4] != "-signature":
+            problems.append(f"the check ran {[c['args'][:5] for c in calls]}, not one openssl dgst -sha256 -verify with the public key of the settings")
+        else:
+            # openssl is given the PEM block that fix_test.py read, in the same new folder, never the key file of the settings.
+            with open(fake.key_file, "rb") as f:
+                block = f.read()
+            if calls[0]["args"][3] == fake.key_file or os.path.dirname(calls[0]["args"][3]) != os.path.dirname(calls[0]["args"][5]) or base64.b64decode(calls[0].get("key", "")).rstrip(b"\r\n") != block.rstrip(b"\r\n"):
+                problems.append("openssl was not given the PEM block that the check read, in the new temporary folder")
+            if base64.b64decode(calls[0]["data"]) != (head + "." + body).encode("ascii"):
+                problems.append("openssl was not given the signing input of the token")
+            if base64.b64decode(calls[0]["signature"]) != base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4)):
+                problems.append("openssl was not given the signature of the token")
+            paths = calls[0]["args"][5:]
+            if os.path.dirname(paths[0]) != os.path.dirname(paths[1]) or os.path.dirname(paths[0]) in (fake.result_dir, tempfile.gettempdir()) or any(os.path.exists(x) for x in paths):
+                problems.append("the files for openssl are not in a new temporary folder that is removed afterwards")
+    finally:
+        fake.close()
+    # c8 (T4): an approver_public_key of ~/<file> is read from the home folder, as settings.example.json writes it
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        with mock.patch.dict(os.environ, {"HOME": fake.dir.name, "USERPROFILE": fake.dir.name}):
+            out = fake.run(fake.document(), approver_public_key="~/" + os.path.basename(fake.key_file))
+        STATUSES.add(out["status"])
+        if (out["status"], out["reasons"]) != ("ok", []):
+            problems.append(f"an approver_public_key of ~/<file> gave {out['status']} {out['reasons']}")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_input_keys():
+    problems = Problems()
+    got_config = "the input has a config, and the step takes its program, server, login and password file from the settings file only"
+    got_result_dir = "the input has a result_dir, and the step takes the result folder from the settings file only"
+    for label, changes, want in [
+            ("config.sqlcmd", {"config": {"sqlcmd": sys.executable}}, [got_config]),
+            ("config.password_file", {"config": {"password_file": os.path.join(tempfile.gettempdir(), "any-file")}}, [got_config]),
+            ("config.server", {"config": {"server": "elsewhere"}}, [got_config]),
+            ("a settings key in the input", {"server": "elsewhere"}, ["the input has a key that the step does not take: 'server'"]),
+            ("result_dir in the input", {"result_dir": os.path.join(tempfile.gettempdir(), "elsewhere")}, [got_result_dir]),
+            ("result_dir and config, in order", {"result_dir": "x", "config": {}}, [got_config, got_result_dir]),
+            ("two keys, in order", {"zeta": 1, "alpha": 2}, ["the input has a key that the step does not take: 'alpha'",
+                                                              "the input has a key that the step does not take: 'zeta'"])]:
+        refused(problems, label, want, doc_changes=changes)
+    return problems
+
+
+def problems_result_dir():
+    """K: the claim of one approval is in the folder of the settings file. The same signed document with a folder of its own is refused,
+    and a replay of the same document runs nothing."""
+    problems = Problems()
+    refusal = ["the input has a result_dir, and the step takes the result folder from the settings file only"]
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        doc = fake.document()
+        first = fake.run(doc)
+        other = os.path.join(fake.dir.name, "other-results")
+        again = fake.run(dict(doc, result_dir=other))
+        replay = fake.run(doc)
+        STATUSES.update([first["status"], again["status"], replay["status"]])
+        if (first["status"], first["already_done"], os.path.dirname(first.get("result_path", ""))) != ("ok", False, fake.result_dir):
+            problems.append(f"the first call gave {first['status']} with the result in {first.get('result_path')}, and not in the folder of the settings file")
+        if (again["status"], again["continue"], again["already_done"], again["reasons"]) != ("precondition", False, False, refusal):
+            problems.append(f"the same document with another result_dir gave {again['status']} {again['reasons']}")
+        if os.path.exists(other) or fake.claim_files() != [fake.claim_name()]:
+            problems.append(f"the same document with another result_dir left a folder or a claim: {os.path.exists(other)} {fake.claim_files()}")
+        if (replay["status"], replay["already_done"]) != ("ok", True):
+            problems.append(f"a replay of the same document gave {replay['status']} already_done {replay['already_done']}")
+        if len(fake.calls()) != 1:
+            problems.append(f"one approval ran sqlcmd {len(fake.calls())} times")
+    finally:
+        fake.close()
+    # K3: a result_dir of ~/results is the folder in the home, for the test of an absolute path and for the step alike
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        with in_empty_folder(), mock.patch.dict(os.environ, {"HOME": fake.dir.name, "USERPROFILE": fake.dir.name}):
+            out = fake.run(fake.document(), result_dir="~/results")
+            STATUSES.add(out["status"])
+            if (out["status"], out["reasons"]) != ("ok", []) or fake.claim_files() != [fake.claim_name()]:
+                problems.append(f"a result_dir of ~/results gave {out['status']} {out['reasons']} and left {fake.claim_files()} in the home folder")
+            if os.listdir("."):
+                problems.append(f"a result_dir of ~/results made {os.listdir('.')} in the working directory")
+    finally:
+        fake.close()
+    # #97 item 2: with a relative home, ~/results is a folder that depends on the working directory, so it is refused
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        with in_empty_folder(), mock.patch.dict(os.environ, {"HOME": "rel", "USERPROFILE": "rel"}):
+            out = fake.run(fake.document(), result_dir="~/results")
+            STATUSES.add(out["status"])
+            want = ["the settings file's result_dir must be an absolute path"]
+            if (out["status"], out["reasons"]) != ("precondition", want) or fake.calls() or os.listdir("."):
+                problems.append(f"a result_dir of ~/results with a relative home gave {out['status']} {out['reasons']} after {len(fake.calls())} calls and made {os.listdir('.')}")
+    finally:
+        fake.close()
+    return problems
+
+
+class MatchAtStart:
+    """A stand-in for a compiled pattern that finds its match only at the start of the text, as re.match does (a plant)."""
+
+    def __init__(self, pattern):
+        self.pattern = pattern
+
+    def search(self, text):
+        return self.pattern.match(text)
+
+
+def root_is_absolute(path):
+    """os.path.isabs as POSIX and Python before 3.13 give it: a path that starts with a separator is absolute, with or without a drive.
+    On Windows with Python 3.13 the root of the current drive is not absolute, which hides the empty home from the case."""
+    return path.startswith(("/", "\\")) or bool(os.path.splitdrive(path)[0])
+
+
+def home_text_unchanged(path):
+    """os.path.expanduser as ntpath gives it for a leading ~ alone or before a separator: the home text from HOME or USERPROFILE with the rest of the
+    path after it, and no change to the slashes of the home. posixpath strips the trailing slashes of the home and gives the root for the rest, so a
+    home of // reads as / there, and the row of the case that holds a home of // could not tell the rule of the step from the rule of the plant (#157 finding 1)."""
+    if path != "~" and not path.startswith(("~/", "~\\")):
+        return path
+    return os.environ.get("USERPROFILE", os.environ.get("HOME", "")) + path[1:]
+
+
+def problems_home_in_settings():
+    """#97 items 4 and 5: a leading ~ alone or before a slash is the home folder in result_dir, approver_public_key and password_file. A ~ followed by a
+    name is another account's home, and the settings file is refused with a reason that names the setting."""
+    problems = Problems()
+    for field in ("result_dir", "approver_public_key", "password_file"):
+        for text in ("~awl-no-such-account/x", "~awl-no-such-account", "~_x/y"):
+            fake = FakeSqlcmd(ok_scenario())
+            try:
+                with in_empty_folder():
+                    out = fake.run(fake.document(), **{field: text})
+                    STATUSES.add(out["status"])
+                    want = [f"the settings file's {field} must not start with ~ and a name: only a ~ alone or before a slash is the home folder"]
+                    if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls() or fake.claim_files() or os.listdir("."):
+                        problems.append(f"a {field} of {text} gave {out['status']} {out['reasons']} after {len(fake.calls())} calls and the claims {fake.claim_files()}")
+            finally:
+                fake.close()
+    # #97 field-2 finding 1: ~\results is the home folder on Windows, and a relative path where the backslash is no separator
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        with mock.patch.dict(os.environ, {"HOME": fake.dir.name, "USERPROFILE": fake.dir.name}):
+            out = fake.run(fake.document(), result_dir="~\\results")
+        STATUSES.add(out["status"])
+        if os.name == "nt":
+            if (out["status"], out["reasons"]) != ("ok", []):
+                problems.append(f"a result_dir of ~\\results on Windows gave {out['status']} {out['reasons']}")
+        elif (out["status"], out["reasons"], fake.calls()) != ("precondition", ["the settings file's result_dir must be an absolute path"], []):
+            problems.append(f"a result_dir of ~\\results off Windows gave {out['status']} {out['reasons']}")
+    finally:
+        fake.close()
+    # #97 field-2 finding 4: a key or a password file that is a relative path is read from the working directory, so it is refused
+    for field, text in (("approver_public_key", "k.pem"), ("password_file", "pw"), ("approver_public_key", "~\\k.pem"), ("password_file", "~\\pw")):
+        if os.name == "nt" and text.startswith("~"):
+            continue  # on Windows ~\x is a file in the home folder
+        fake = FakeSqlcmd(ok_scenario())
+        try:
+            with in_empty_folder():
+                out = fake.run(fake.document(), **{field: text})
+                STATUSES.add(out["status"])
+                if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, [f"the settings file's {field} must be an absolute path"]) \
+                        or fake.calls() or fake.claim_files():
+                    problems.append(f"a {field} of {text} gave {out['status']} {out['reasons']} after {len(fake.calls())} calls and the claims {fake.claim_files()}")
+        finally:
+            fake.close()
+    # #111 item 6 (field-1, 6c70577 finding 4): a relative home is refused for the key and the password file too, not for result_dir alone
+    for field, text in (("approver_public_key", "~/k.pem"), ("password_file", "~/pw")):
+        fake = FakeSqlcmd(ok_scenario())
+        try:
+            with in_empty_folder(), mock.patch.dict(os.environ, {"HOME": "rel", "USERPROFILE": "rel"}):
+                out = fake.run(fake.document(), **{field: text})
+                STATUSES.add(out["status"])
+                if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, [f"the settings file's {field} must be an absolute path"]) \
+                        or fake.calls() or fake.claim_files():
+                    problems.append(f"a {field} of {text} with a relative home gave {out['status']} {out['reasons']} after {len(fake.calls())} calls")
+        finally:
+            fake.close()
+    # #111 item 5 (field-1, 6c70577 finding 3): an empty home makes ~ the root of the drive, so a leading ~ is refused for each of the three fields
+    # #137 item 3 (field-1, finding 3 of PR 130) and #154 item 4 (plant 08): a home of / or of only slashes is the root too, so it is refused for the same three fields with the same reason, and the README says so
+    for home, field, text in [(home, field, text) for home in ("", "/", "//")
+                              for field, text in (("result_dir", "~/results"), ("approver_public_key", "~/k.pem"), ("password_file", "~/pw"), ("result_dir", "~"))]:
+        fake = FakeSqlcmd(ok_scenario())
+        try:
+            with in_empty_folder(), mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}), mock.patch.object(os.path, "isabs", root_is_absolute), \
+                    mock.patch.object(os.path, "expanduser", home_text_unchanged):
+                out = fake.run(fake.document(), **{field: text})
+                STATUSES.add(out["status"])
+                if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, [f"the settings file's {field} must be an absolute path"]) \
+                        or fake.calls() or fake.claim_files() or os.listdir("."):
+                    problems.append(f"a {field} of {text} with a home of {home!r} gave {out['status']} {out['reasons']} after {len(fake.calls())} calls")
+        finally:
+            fake.close()
+    # #126 (field-1, plant 20 of 8f4434b): a ~ that does not start the path is part of a name, as in a short Windows folder name
+    for field in ("result_dir",):
+        fake = FakeSqlcmd(ok_scenario())
+        try:
+            odd = os.path.join(fake.dir.name, "a~b", "x")
+            out = fake.run(fake.document(), **{field: odd})
+            STATUSES.add(out["status"])
+            if (out["status"], out["reasons"]) != ("ok", []):
+                problems.append(f"a {field} with a ~ in the middle of the path gave {out['status']} {out['reasons']}")
+        finally:
+            fake.close()
+    for text in ("/tmp/a~b/x", "a~b", "C:\\USERS\\TESTUS~1\\x"):
+        if fix_test.names_another_home(text):
+            problems.append(f"a path of {text} is read as another account's home")
+    # item 5: a password_file of ~/<file> is read from the home folder, as the README writes it
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        with open(os.path.join(fake.dir.name, "home-password"), "w", encoding="utf-8", newline="") as f:
+            f.write(PASSWORD + "\n")
+        with mock.patch.dict(os.environ, {"HOME": fake.dir.name, "USERPROFILE": fake.dir.name}):
+            out = fake.run(fake.document(), password_file="~/home-password")
+        STATUSES.add(out["status"])
+        if (out["status"], out["reasons"]) != ("ok", []):
+            problems.append(f"a password_file of ~/<file> gave {out['status']} {out['reasons']}")
+    finally:
+        fake.close()
+    # a ~ alone is the home folder: the claim goes in it
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        with mock.patch.dict(os.environ, {"HOME": fake.dir.name, "USERPROFILE": fake.dir.name}):
+            out = fake.run(fake.document(), result_dir="~")
+        STATUSES.add(out["status"])
+        if (out["status"], out["reasons"]) != ("ok", []) or fake.claim_name() not in os.listdir(fake.dir.name):
+            problems.append(f"a result_dir of ~ gave {out['status']} {out['reasons']} and left {os.listdir(fake.dir.name)} in the home folder")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_stored_result():
+    problems = Problems()
+    for label, stored, want in [
+            ("a file written by hand", {"status": "ok", "continue": True, "matching": [2]},
+             [f"the stored result's {f} is not this run's {f}, so it is not returned" for f in ("run_key", "request_id", "payload_hash")]),
+            ("another hash", {"status": "ok", "continue": True, "run_key": RUN_KEY, "request_id": "RID", "payload_hash": "1" * 64},
+             ["the stored result's payload_hash is not this run's payload_hash, so it is not returned"]),
+            ("another run_key", {"status": "ok", "continue": True, "run_key": "other", "request_id": "RID", "payload_hash": "HASH"},
+             ["the stored result's run_key is not this run's run_key, so it is not returned"])]:
+        fake = FakeSqlcmd(ok_scenario())
+        try:
+            doc = fake.document()
+            stored = {k: (doc["request_id"] if v == "RID" else doc["payload_hash"] if v == "HASH" else v) for k, v in stored.items()}
+            os.makedirs(fake.result_dir)
+            with open(os.path.join(fake.result_dir, fake.claim_name()), "w", encoding="utf-8") as f:
+                json.dump(stored, f)
+            out = fake.run(doc)
+            STATUSES.add(out["status"])
+            if (out.get("status"), out.get("continue"), out.get("already_done"), out.get("reasons")) != ("error", False, False, want) or fake.calls():
+                problems.append(f"{label}: gave {out.get('status')} {out.get('reasons')} after {len(fake.calls())} calls")
+        finally:
+            fake.close()
+    return problems
+
+
+def main_in_process(fake, argv, home):
+    """fix_test.main with this fake's sqlcmd, the home folder `home`, and the output as JSON."""
+    out = io.StringIO()
+    with mock.patch.object(fix_test.Path, "home", return_value=__import__("pathlib").Path(home)):
+        code = fix_test.main(argv, io.StringIO(), out)
+    return code, json.loads(out.getvalue())
+
+
+def problems_settings_file():
+    problems = Problems()
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, ".step-runner"))
+            default = os.path.join(home, ".step-runner", "fix-test.json")
+            input_path = os.path.join(home, "in.json")
+            with open(input_path, "w", encoding="utf-8") as f:
+                json.dump(fake.document(), f)
+            explicit = os.path.join(home, "explicit.json")
+            with open(default, "w", encoding="utf-8") as f:
+                json.dump(fake.settings(), f)
+            code, out = main_in_process(fake, ["fix_test.py", input_path], home)
+            STATUSES.add(out["status"])
+            if (code, out["status"], out["continue"]) != (0, "ok", True) or len(fake.calls()) != 1:
+                problems.append(f"the default settings file gave {code} {out['status']} {out.get('reasons')}")
+            with open(explicit, "w", encoding="utf-8") as f:
+                json.dump(fake.settings(login=KeyError), f)
+            code, out = main_in_process(fake, ["fix_test.py", "--settings", explicit, input_path], home)
+            if (code, out["status"], out["reasons"]) != (1, "precondition", ["the settings file has no login"]) or len(fake.calls()) != 1:
+                problems.append(f"--settings did not name the file that is read: {out['status']} {out.get('reasons')}")
+            code, out = main_in_process(fake, ["fix_test.py", "--settings", os.path.join(home, "missing.json"), input_path], home)
+            if (code, out["status"], out["reasons"]) != (1, "precondition", ["the settings file could not be read as a JSON object: FileNotFoundError"]) \
+                    or len(fake.calls()) != 1:
+                problems.append(f"a missing settings file gave {out['status']} {out.get('reasons')}")
+            with open(explicit, "w", encoding="utf-8") as f:
+                f.write("[1]")
+            code, out = main_in_process(fake, ["fix_test.py", "--settings", explicit, input_path], home)
+            if (code, out["status"], out["reasons"]) != (1, "precondition", ["the settings file could not be read as a JSON object: ValueError"]):
+                problems.append(f"a settings file that is not an object gave {out['status']} {out.get('reasons')}")
+            STATUSES.add(out["status"])
+        with open(os.path.join(HERE, "settings.example.json"), encoding="utf-8") as f:
+            example = json.load(f)
+        if fix_test.check_settings(dict(example, result_dir=os.path.abspath(example["result_dir"]))) != [] or sorted(example) != sorted(list(fake.settings()) + ["sqlcmd"]):
+            problems.append("settings.example.json is not a settings file with every key that the step reads")
+    finally:
+        fake.close()
+    return problems
+
+
+# The check text and the gate (#42, field-2 round 2 item 7 and round 3 N6). The T-SQL of the gate runs only in the live cases, and a gate
+# that is broken still gives the right status offline, because the Python side reads the check row. These two pin what the batch is
+# made of: the checks that the login's rights depend on, in order, and the gate and the tamper test built from them. The gate pin is
+# built from CHECKS, so a correct change to CHECKS changes the pin with it.
+CHECK_FRAGMENTS = {
+    "marker_present": ["ep.class = 0", "ep.name = N'agent_workflows_copy'"],
+    "marker_matches": ["ep.class = 0", "ep.name = N'agent_workflows_copy'", "COLLATE Latin1_General_100_BIN2", "N'/' + DB_NAME()"],
+    "is_sysadmin": ["IS_SRVROLEMEMBER(N'sysadmin')"],
+    "is_db_owner": ["IS_MEMBER(N'db_owner')"],
+    "is_db_datawriter": ["IS_MEMBER(N'db_datawriter')"],
+    "is_db_ddladmin": ["IS_MEMBER(N'db_ddladmin')"],
+    "server_permissions_extra": ["sys.fn_my_permissions(NULL, N'SERVER')", "NOT IN (N'CONNECT SQL', N'VIEW ANY DATABASE')"],
+    "database_permissions_extra": ["sys.fn_my_permissions(NULL, N'DATABASE')",
+                                   "NOT IN (N'CONNECT', N'SELECT', N'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION', N'VIEW ANY COLUMN MASTER KEY DEFINITION')"],
+    "objects_with_changing_rights": ["FROM #fix_test_objects AS m"],
+    "objects_with_changing_rights_names": ["FROM #fix_test_objects AS m"],
+    "schemas_with_changing_rights": [f"HAS_PERMS_BY_NAME(QUOTENAME(s.name), N'SCHEMA', N'{right}') = 1"
+                                     for right in ("EXECUTE", "INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL", "TAKE OWNERSHIP")],
+    "harness_unchanged": ["HASHBYTES('SHA2_256', OBJECT_DEFINITION(OBJECT_ID(N'dbo.CompareQueryVariants'))) = 0x"],
+    "harness_executes_as": ["sm.execute_as_principal_id IS NOT NULL"],
+    "harness_signatures": ["cp.class = 1"],
+}
+OBJECT_FRAGMENTS = ([f"HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'{right}') = 1" for right in ("EXECUTE", "INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL", "TAKE OWNERSHIP")]
+                    + ["HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'UPDATE', c.name, N'COLUMN') = 1", "FROM sys.columns AS c", "o.parent_object_id = 0"])
+
+
+def run_batch_of_ok_run():
+    fake, out, doc = run_with(ok_scenario())
+    try:
+        return fake.calls()[0]["batch"]
+    finally:
+        fake.close()
+
+
+def problems_check_text():
+    problems = Problems()
+    batch = run_batch_of_ok_run()
+    if not batch.startswith("SET NOCOUNT ON;\n"):
+        problems.append("the batch does not start with SET NOCOUNT ON")
+    head = batch.partition("INTO #fix_test_checks")[0]
+    positions = []
+    for name in fix_test.CHECK_COLUMNS:
+        at = head.find(f"\n    {name} = ", positions[-1] + 1 if positions else 0)
+        if at < 0:
+            problems.append(f"the check {name} is not in the batch, or it is out of order")
+            return problems
+        positions.append(at)
+    segments = {name: head[at:(positions[i + 1] if i + 1 < len(positions) else len(head))] for i, (name, at) in enumerate(zip(fix_test.CHECK_COLUMNS, positions))}
+    for name, fragments in CHECK_FRAGMENTS.items():
+        for fragment in fragments:
+            if fragment not in segments[name]:
+                problems.append(f"the check {name} does not hold {fragment!r}")
+    objects = head[:positions[0]]
+    for fragment in OBJECT_FRAGMENTS:
+        if fragment not in objects:
+            problems.append(f"the objects with a changing right are not found with {fragment!r}")
+    if batch.count("INTO #fix_test_objects") != 1 or batch.count("HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'EXECUTE')") != 1:
+        problems.append("the objects with a changing right are not found once into a temp table, and read from it")
+    if not 0 <= batch.find("INTO #fix_test_objects") < batch.find("INTO #fix_test_checks"):
+        problems.append("the objects are not found before the check row that counts them")
+    return problems
+
+
+def problems_gate_text():
+    problems = Problems()
+    batch = run_batch_of_ok_run()
+    wanted = [f"c.{name} = {want}" for name, _, want in fix_test.CHECKS if want is not None]
+    gate = ("IF NOT EXISTS\n(\n    SELECT\n        1/0\n    FROM #fix_test_checks AS c\n    WHERE " + "\n    AND   ".join(wanted)
+            + "\n)\nBEGIN\n    RETURN;\nEND;\n\n")
+    if gate not in batch:
+        problems.append("the gate is not IF NOT EXISTS with every wanted check joined by AND, then RETURN")
+    elif not batch.index("FROM #fix_test_checks AS c;") < batch.index(gate) < batch.index("CREATE TABLE #variants"):
+        problems.append("the gate is not between the check row and the variants table")
+    declare = f"DECLARE\n    @variants_hash varbinary(32) = {fix_test.VARIANTS_HASH};"
+    compare = f"IF ISNULL({fix_test.VARIANTS_HASH}, 0x) <> ISNULL(@variants_hash, 0x)"
+    harness = batch.find("EXECUTE dbo.CompareQueryVariants")
+    if not 0 <= batch.find(declare) < harness < batch.find(compare):
+        problems.append("the hash of #variants is not kept before the harness and compared with the hash after it")
+    if batch.count("FIXTEST_TAMPER") != 2:
+        problems.append("a difference in the hash of #variants, or an error in the compare, is not a FIXTEST_TAMPER row")
+    return problems
+
+
+def squeezed(text):
+    return " ".join(text.split())
+
+
+def problems_object_text():
+    """e1 and e2 of field-2's second review of #42 (#63 L4, plants C3 to C8). The T-SQL runs only in the live cases, so these read what the
+    batch holds about the objects with a changing right: which test leaves the harness out, how the column test is tied to its object, and
+    that the count and the names read every row of the temp table."""
+    problems = Problems()
+    batch = run_batch_of_ok_run()
+    objects = batch.partition("INTO #fix_test_checks")[0]
+    leaves_out_harness = "o.object_id <> ISNULL(OBJECT_ID(N'dbo.CompareQueryVariants'), 0)"
+    execute_test = f"(\n        {leaves_out_harness}\n        AND HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'EXECUTE') = 1\n    )"
+    column_test = ("FROM sys.columns AS c\n           WHERE c.object_id = o.object_id\n"
+                   "           AND   HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'UPDATE', c.name, N'COLUMN') = 1")
+    if execute_test not in objects:
+        problems.append("e1: the EXECUTE test is not the one that leaves the harness out")
+    if objects.count(leaves_out_harness) != 1:
+        problems.append(f"e1: the harness is left out {objects.count(leaves_out_harness)} times, and the EXECUTE test is the only one that does it")
+    if column_test not in objects:
+        problems.append("e1: the column test is not every column of its own object and nothing else")
+    for name, following, want in [
+            ("objects_with_changing_rights", "objects_with_changing_rights_names", "( SELECT COUNT_BIG(*) FROM #fix_test_objects AS m )"),
+            ("objects_with_changing_rights_names", "schemas_with_changing_rights",
+             "STUFF ( ( SELECT TOP (5) N', ' + m.full_name FROM #fix_test_objects AS m ORDER BY m.full_name FOR XML PATH(N''), TYPE )"
+             ".value(N'.[1]', N'nvarchar(max)'), 1, 2, N'' )")]:
+        text = batch.partition(f"\n    {name} = ")[2].partition(f",\n    {following} = ")[0]
+        if squeezed(text) != want:
+            problems.append(f"e2: the check {name} reads {squeezed(text)!r}, not every row of the temp table as {want!r}")
+    return problems
+
+
+def problems_input_limits():
+    """c3 (P10 to P13) and N3: a value at its limit gives no reason, and result_columns has a cap with an exact reason."""
+    problems = Problems()
+    action = make_action()
+    payload = action["payload"]
+    payload["runs"] = 20
+    payload["variants"] = [{"variant_id": i, "variant_name": f"v{i}", "variant_sql": "SELECT 1;"} for i in range(1, 21)]
+    payload["variants"][1]["variant_sql"] = "x" * 100000
+    document = {"run_key": RUN_KEY, "request_id": "r", "payload_hash": "h", "approval_token": "t", "action": action}
+    reasons = fix_test.check_input(document)[0]
+    if reasons:
+        problems.append(f"20 runs, 20 variants and a variant of exactly 100000 characters gave {reasons}")
+    payload["result_columns"] = "c" * 4000
+    reasons = fix_test.check_input(document)[0]
+    if reasons:
+        problems.append(f"a result_columns of exactly 4000 characters gave {reasons}")
+    cut = make_action()
+    cut["payload"]["result_columns"] = "c" * 4001
+    fake = FakeSqlcmd([{}])
+    try:
+        out = fake.run(fake.document(cut))
+        STATUSES.add(out["status"])
+        want = ["action.payload.result_columns is 4001 characters, and the most that it takes is 4000"]
+        if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls() or fake.claim_files():
+            problems.append(f"a result_columns of 4001 characters gave {out['status']} {out['reasons']} after {len(fake.calls())} calls and left {fake.claim_files()}")
+    finally:
+        fake.close()
+    # #97 item 3: the cap is read on the text as it comes, padding included, because the batch carries all of it as hex
+    padded = make_action()
+    padded["payload"]["result_columns"] = "c" * 3000 + " " * 2000
+    fake = FakeSqlcmd([{}])
+    try:
+        out = fake.run(fake.document(padded))
+        STATUSES.add(out["status"])
+        want = ["action.payload.result_columns is 5000 characters, and the most that it takes is 4000"]
+        if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls() or fake.claim_files():
+            problems.append(f"a result_columns of 3000 characters and 2000 spaces gave {out['status']} {out['reasons']} after {len(fake.calls())} calls and left {fake.claim_files()}")
+    finally:
+        fake.close()
+    return problems
+
+
+# ---- the text of install.sql and of the restore of the harness (#93 N3, N4) ----
+# The T-SQL of install.sql runs only in the live cases. These five read what it is made of, so that a rule that the live cases hold is also
+# held when no live copy is at hand. Each has its plants in OFFLINE_INSTALL_PLANTS, which change the text that the case reads.
+
+def problems_install_plants_match_the_text():
+    """t1: the text of each INSTALL_PLANTS entry is in install.sql once. A plant that stopped matching would fail in the live run only."""
+    problems = Problems()
+    for description, old, new, case in INSTALL_PLANTS:
+        if old is None:
+            continue
+        for part_old, _ in plant_parts(old, new):
+            found = INSTALL_TEXT.count(part_old)
+            if found != 1:
+                problems.append(f"the text of the plant '{description}' is in install.sql {found} times, not once")
+    return problems
+
+
+# T-SQL reads a string, a name in brackets and a name in double quotes as one piece, so a -- or a /* inside one starts no comment (#184, field-2 finding 1)
+SQL_TOKEN = re.compile(r"N?'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*")
+
+
+def without_comments(text):
+    """The text with its block comments and its line comments taken out, so that a right or a SET line in a comment does not count. T-SQL reads from
+    left to right: a `/*` inside a `--` comment starts no comment, and a `--` or a `/*` inside a string or a name in brackets or double quotes starts
+    none either, so one pass keeps those pieces whole and takes out whichever comment starts first (#175, field-2 finding 1, and #184, field-2 finding
+    1). T-SQL nests block comments: a `/*` inside one needs its own `*/`. A block comment with no end mark is a refused batch in T-SQL, so the text
+    is left as it is and the checks see it."""
+    out, i = [], 0
+    while (found := SQL_TOKEN.search(text, i)) is not None:
+        out.append(text[i:found.start()])
+        i = found.end()
+        if found.group() == "/*":
+            depth = 1
+            while depth and i < len(text):
+                pair = text[i:i + 2]
+                depth += (pair == "/*") - (pair == "*/")
+                i += 2 if pair in ("/*", "*/") else 1
+            if depth:
+                return "".join(out) + text[found.start():]
+        elif not found.group().startswith("--"):
+            out.append(found.group())
+    return "".join(out) + text[i:]
+
+
+def hidden_check_where():
+    """The whole WHERE text of the check of the hidden objects, as install.sql has it, built from the step's own list of rights."""
+    rights = "".join(f"    OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'{right}') = 1\n" for right in fix_test.CHANGING_RIGHTS)
+    return ("WHERE NOT EXISTS\n(\n    SELECT\n        1/0\n    FROM sys.objects AS v\n    WHERE v.object_id = a.object_id\n)\nAND\n(\n    (\n"
+            "        a.object_id <> OBJECT_ID(N'dbo.CompareQueryVariants')\n        AND HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n    )\n"
+            + rights
+            + "    OR EXISTS\n       (\n           SELECT\n               1/0\n           FROM #columns AS c\n           WHERE c.object_id = a.object_id\n"
+              "           AND   HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE', c.column_name, N'COLUMN') = 1\n       )\n);\n")
+
+
+def problems_install_hidden_check_rights():
+    """t2: with the comments taken out, the whole WHERE text of the check of the hidden objects is there once between
+    EXECUTE AS USER and REVERT: EXECUTE (not on the harness), each right of fix_test.CHANGING_RIGHTS on the whole object, and the column
+    test for UPDATE, and nothing else in it. Both INSERTs that fill #objects and #columns come before EXECUTE AS USER, so that the
+    list is made as the login that runs the script. Built from the step's own list of rights."""
+    problems = Problems()
+    text = without_comments(INSTALL_TEXT)
+    start = text.find("EXECUTE AS USER = N'fix_test';")
+    end = text.find("REVERT;", start)
+    if start < 0 or end < 0:
+        problems.append("install.sql has no EXECUTE AS USER = N'fix_test'; followed by REVERT; outside its comments")
+        return problems
+    block = text[start:end]
+    if block.count(hidden_check_where()) != 1:
+        problems.append("between EXECUTE AS USER and REVERT, install.sql does not have the whole WHERE text of the check of the hidden objects once")
+    for table in ("#objects", "#columns"):
+        position = text.find(f"INSERT\n    {table}\n")
+        if not 0 <= position < start:
+            problems.append(f"install.sql does not fill {table} before EXECUTE AS USER")
+        elif not text.startswith("WITH\n    (TABLOCK)\n", position + len(f"INSERT\n    {table}\n")):
+            problems.append(f"the INSERT into {table} has no WITH (TABLOCK)")
+    return problems
+
+
+def problems_install_stops_at_an_error():
+    """t4 (#137 item 5, field-1 finding 5 of PR 130): install.sql holds the line :on error exit outside its comments, before its first GO. That
+    line is what stops the script at a THROW when it runs without -b, and the GRANT of the last batch is last only if the script stops. The
+    live cases run with -b, so they would not see it missing."""
+    problems = Problems()
+    text = without_comments(INSTALL_TEXT)
+    stop = re.search(r"(?im)^:on error exit[ \t\r]*$", text)
+    first_go = re.search(r"(?im)^GO[ \t\r]*$", text)
+    if stop is None:
+        problems.append("install.sql has no line :on error exit outside its comments, so without -b a THROW does not stop it and the GRANT of the last batch is not last")
+    elif first_go is None or first_go.start() < stop.start():
+        problems.append("the line :on error exit of install.sql is not before its first GO, so a THROW in the first batch does not stop it")
+    # #137 item 4 (field-2, finding 4: plants L03 and L04): with its comments taken out, install.sql has one GRANT EXECUTE, with no grant option (an approved
+    # variant runs as fix_test and could grant the harness on), and it is the last batch: the plain GRANT to fix_test, then GO
+    # #154 item 3 (field-1, plants 11 and 20 of PR 147): the short form GRANT EXEC is found in either spelling, by the list of grants at the end of this case
+    if re.search(r"(?i)\bGRANT\s+OPTION\b", text):
+        problems.append("install.sql has a GRANT OPTION outside its comments, so fix_test could grant EXECUTE on the harness to another user")
+    batches = [batch.strip() for batch in re.split(r"(?im)^GO[ \t\r]*$", text) if batch.strip()]
+    if not batches or batches[-1] != "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];":
+        problems.append("the last batch of install.sql is not GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];")
+    if not re.search(r"(?im)^GO[ \t\r]*\s*\Z", text):
+        problems.append("install.sql does not end with a GO after its last GRANT")
+    # #154 item 2 (field-1, plant 19 of PR 147): sqlcmd takes the last :on error setting, so a later :on error ignore undoes the one :on error exit
+    for line in re.findall(r"(?im)^[ \t]*:on[ \t]+error\b[^\r\n]*", text):
+        if re.sub(r"\s+", " ", line.strip().lower()) != ":on error exit":
+            problems.append(f"install.sql has the sqlcmd line '{line.strip()}' outside its comments, besides the one :on error exit, and sqlcmd takes the last setting")
+    # #157 finding 2 of field-2 (plants M4, M5 and M6 of PR 147): whole statements, not lines and counts. The batch that makes the user is compared whole,
+    # so the DENY runs for a new user and an old one alike and is the last statement of that batch, before the batch that adds the role. A stop at the
+    # 50007 refusal then leaves the new user denied. The grants are exactly VIEW DEFINITION and then EXECUTE (a GRANT ALL on a procedure gives EXECUTE, and
+    # a GRANT in dynamic SQL is found too), and a REVOKE could lift the DENY, so it is refused.
+    user_batch = ("IF USER_ID(N'fix_test') IS NULL BEGIN CREATE USER [fix_test] FOR LOGIN [fix_test]; END; "
+                  "ELSE BEGIN ALTER USER [fix_test] WITH LOGIN = [fix_test]; END; DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;")
+    if [" ".join(batch.split()) for batch in batches if "CREATE USER" in batch] != [user_batch]:
+        problems.append("the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER and then DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;")
+    grants = [" ".join(m.group(0).split()) for m in re.finditer(r"(?i)\bGRANT\b[^;']*", text)]
+    if grants != ["GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test]", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test]"]:
+        problems.append(f"install.sql grants something other than VIEW DEFINITION and then EXECUTE on dbo.CompareQueryVariants to [fix_test]: {grants}")
+    if re.search(r"(?i)\bREVOKE\b", text):
+        problems.append("install.sql has a REVOKE outside its comments, which can lift the DENY before the last batch")
+    return problems
+
+
+UNSET_TEXT = "$(fix_test_password)"
+SQL_LITERAL = r"N'(?:[^']|'')*'"
+
+
+def sql_literal_value(literal):
+    """The text of N'...' or of several of them joined with +, with each doubled quote read as one quote."""
+    return "".join(part[2:-1].replace("''", "'") for part in re.findall(SQL_LITERAL, literal))
+
+
+def login_and_guard_batches(script):
+    """(the batch with the first CREATE LOGIN or ALTER LOGIN, the next batch that holds any text), or (None, None) when the script has no login
+    statement. `script` is the text without its comments."""
+    batches = re.split(r"(?im)^[ \t]*GO\b[^\r\n]*$", script)
+    for i, batch in enumerate(batches):
+        if re.search(r"(?i)\b(?:CREATE|ALTER)\s+LOGIN\b", batch):
+            return batch, next((b for b in batches[i + 1:] if b.strip()), "")
+    return None, None
+
+
+def unset_password_guard_throws(text, value):
+    """(found, thrown number or None, problem). What the guard batch does with the password `value` once sqlcmd has put it into `text` (#472): the
+    batch after the login batch compares the password hash of the login with a text (PWDCOMPARE), so it never holds the password. A value of None is
+    an unset variable with the Go sqlcmd: the reference stays in the script as written, and the login gets that text as its password. The ODBC sqlcmd
+    stops the batch itself, so it never gets here."""
+    if value is not None:
+        text = text.replace(UNSET_TEXT, value)
+    login, guard = login_and_guard_batches(without_comments(text))
+    if login is None:
+        return False, None, "install.sql has no CREATE LOGIN or ALTER LOGIN"
+    compared = re.findall(r"(?i)\bPWDCOMPARE\s*\(\s*(" + SQL_LITERAL + r"(?:\s*\+\s*" + SQL_LITERAL + r")*)\s*,\s*sl\.password_hash\s*\)\s*=\s*1", guard)
+    if not compared:
+        return False, None, "the batch after the login batch of install.sql has no PWDCOMPARE of the password hash of the login with a text"
+    block = re.search(r"(?is)\bIF\s+@message\s+IS\s+NOT\s+NULL\s+BEGIN\b(.*?)\bTHROW\s+(\d+)\s*,\s*@message\s*,\s*1\s*;", guard)
+    if block is None:
+        return False, None, "the batch after the login batch of install.sql has no IF @message IS NOT NULL that ends in a THROW of @message"
+    if not re.search(r"(?i)\bALTER\s+LOGIN\s+\[fix_test\]\s+DISABLE\s*;", block.group(1)):
+        return False, None, "the refusal of the guard batch of install.sql does not disable the login before its THROW"
+    if not re.search(r"(?i)\bWHEN\s+sl\.password_hash\s+IS\s+NULL\b", guard):
+        return False, None, "the guard batch of install.sql does not refuse a password hash that it cannot read"
+    password = UNSET_TEXT if value is None else value
+    refused = any(sql_literal_value(c) == password for c in compared)
+    return True, int(block.group(2)) if refused else None, ""
+
+
+def problems_install_refuses_an_unset_password():
+    """t5 (#148, #472): the password reaches SQL Server only as the value of PASSWORD in a plain CREATE LOGIN or ALTER LOGIN, which SQL Server keeps
+    out of the text it records. A batch that compared it, held it in a variable or built the login statement in a string was recorded whole, with the
+    password in it, in the plan cache and in an Extended Events session. So the refusal of an empty password and of the text of an unset variable is in
+    the next batch, which compares the password hash with PWDCOMPARE, disables the login and stops with error 50008. The case does what sqlcmd does to
+    the script (it puts the value in for each reference, or leaves the reference when the variable is not set) and then works out what the guard does:
+    an unset variable and an empty password must be refused, and a real password must not be, which a guard that holds the reference as one literal
+    would do, because sqlcmd puts the password into both places."""
+    problems = Problems()
+    scenarios = (
+        ("a variable that is not set, with the Go sqlcmd", None, 50008),
+        ("an empty password", "", 50008),
+        ("a real password", "Zq7-test-pass", None),
+    )
+    for label, value, want in scenarios:
+        found, got, problem = unset_password_guard_throws(INSTALL_TEXT, value)
+        if not found:
+            problems.append(problem)
+            break
+        if got != want:
+            problems.append(f"{label}: the guard of install.sql throws {got}, not {want}")
+    script = without_comments(INSTALL_TEXT)
+    login, guard = login_and_guard_batches(script)
+    if login is not None:
+        in_login = len(re.findall(r"\$\(fix_test_password\)", login))
+        whole_value = len(re.findall(r"(?i)\bPASSWORD\s*=\s*N'\$\(fix_test_password\)'\s*[,;]", login))
+        if in_login != 2 or whole_value != 2:
+            problems.append(f"the login batch of install.sql holds {in_login} references to the variable fix_test_password and {whole_value} of them are the whole value of PASSWORD, and 2 and 2 are expected (the ALTER LOGIN and the CREATE LOGIN), so the password is in a statement that SQL Server keeps whole (#472)")
+    references = INSTALL_TEXT.count(UNSET_TEXT)
+    if references != 2:
+        problems.append(f"install.sql has {references} references to the variable fix_test_password, not 2, and sqlcmd puts the password into each of them")
+    if guard:
+        assigns = re.findall(r"(?i)@password\s*=\s*([^;]*);", guard)
+        if len(assigns) != 1 or "CRYPT_GEN_RANDOM(" not in assigns[0]:
+            problems.append(f"the guard batch of install.sql assigns @password {len(assigns)} times, and one assignment from CRYPT_GEN_RANDOM is expected, so the login could get a fixed password that the file holds")
+    policies = re.findall(r"(?i)\bCHECK_POLICY\s*=\s*(\w+)", login or "")
+    if login is not None and [p.upper() for p in policies] != ["ON"]:
+        problems.append(f"the login batch of install.sql sets CHECK_POLICY {policies}, and one setting, ON in the CREATE LOGIN, is expected (the ALTER LOGIN keeps the setting of a login that was there)")
+    settings = len(re.findall(r"(?i)(?<!@)\bPASSWORD\s*=", script))
+    if settings != 3:
+        problems.append(f"install.sql has {settings} PASSWORD settings, and 3 are expected (the ALTER LOGIN, the CREATE LOGIN and the random one of the guard), so the login could get a fixed password that the file holds")
+    # #175 (field-2 P3, field-1 plant 15): a :setvar line wins over the environment and over -v, so the login would get a text from the script
+    # The raw text is read, not the text without comments (#184, field-2 finding 1): whether the ODBC sqlcmd reads a :setvar line inside a block comment is not known, so the answer must not depend on it.
+    if re.search(r"(?im)^[ \t]*:setvar\b", INSTALL_TEXT):
+        problems.append("install.sql has a :setvar line, which wins over the environment, so the login would get a text from the script")
+    # #514 (field-2 finding 1): the guard is read whole. The pieces above are what the offline cases can say of a refusal, but a plant of any other
+    # statement leaves them standing, and a server is the only place where the refusal runs, so the batch with its comments taken out is one pinned text.
+    if guard is not None and " ".join(guard.split()) != " ".join(GUARD_PINNED.split()):
+        problems.append("the guard batch of install.sql is not the pinned text of GUARD_PINNED")
+    names = re.findall(r"\$\((\w*)\)", INSTALL_TEXT)
+    if INSTALL_TEXT.count("$(") != len(names) or set(names) - {"copy_db", "agents_principal", "fix_test_password"}:
+        problems.append("install.sql has a $( that is not a reference to copy_db, agents_principal or fix_test_password")
+    return problems
+
+
+def problems_restore_sets_both_options():
+    """t3: HARNESS_RESTORE sets QUOTED_IDENTIFIER and ANSI_NULLS before it runs the saved text, and HARNESS_COMPARE compares both."""
+    problems = Problems()
+    restore = without_comments(HARNESS_RESTORE)
+    runs = restore.find("EXECUTE sys.sp_executesql")
+    for option in ("SET QUOTED_IDENTIFIER ON;", "SET ANSI_NULLS ON;"):
+        if not 0 <= restore.find(option) < runs:
+            problems.append(f"the restore of the harness does not run {option} before it runs the saved text")
+    for column in ("uses_quoted_identifier", "uses_ansi_nulls"):
+        if f"m.{column} = b.{column}" not in without_comments(HARNESS_COMPARE):
+            problems.append(f"the compare of the restored harness does not compare {column} with the saved value")
+    return problems
+
+
+def problems_harness_options_reasons():
+    """#221: the reason of the check of the installed harness's settings. Both on is no problem, and each other output gives one exact reason."""
+    problems = Problems()
+    head = "dbo.CompareQueryVariants was made with "
+    cases = [
+        (0, "harness_options 1 1\nharness_leftovers no no\n", None),
+        # #256 item 1: the fix sentence of each tail is written out once as a text, not through its constant, so a tail that loses its fix fails this row
+        (0, "harness_options 0 1\nharness_leftovers no no\n", f"{head}QUOTED_IDENTIFIER off (sys.sql_modules: uses_quoted_identifier 0, uses_ansi_nulls 1), "
+            "so every harness case would fail in a chain through dbo.awl_harness_backup. Make the harness again with both options on, for example "
+            "with the ODBC sqlcmd -I or in SSMS, run install.sql again, and run the live cases again."),
+        (0, "harness_options 1 0\nharness_leftovers no no\n", f"{head}ANSI_NULLS off (sys.sql_modules: uses_quoted_identifier 1, uses_ansi_nulls 0), {HARNESS_OPTIONS_TAIL}"),
+        (0, "harness_options 0 0\nharness_leftovers no no\n", f"{head}QUOTED_IDENTIFIER and ANSI_NULLS off (sys.sql_modules: uses_quoted_identifier 0, uses_ansi_nulls 0), {HARNESS_OPTIONS_TAIL}"),
+        (0, "harness_options none none\nharness_leftovers no no\n", "dbo.CompareQueryVariants is not in the copy, so the harness cases cannot run: install the harness (course 1 module 06a) and run install.sql"),
+        (1, "Msg 911, Level 16, State 1\n", "the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.CompareQueryVariants did not run (exit code 1): Msg 911, Level 16, State 1"),
+        # #233 item 2 (field-2): the row is there and both are on, but the exit code is not 0, so the check did not run to its end
+        (1, "harness_options 1 1\nharness_leftovers no no\n", "the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.CompareQueryVariants did not run (exit code 1): harness_options 1 1\nharness_leftovers no no"),
+        (0, "", "the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.CompareQueryVariants did not run (exit code 0): "),
+        # #237 finding 2 (field-2): a saved table of an earlier run is in the copy. The settings reasons come first, then the one reason that names the table or tables.
+        (0, "harness_options 1 1\nharness_leftovers yes no\n", "dbo.awl_harness_backup is already in the copy (a run of these cases that stopped halfway leaves such a table), "
+            "so the first restore would drop the harness and stop before it gives any grant back, and every harness case would fail in a chain. Put the harness back, "
+            "drop both dbo.awl_harness_backup and dbo.awl_harness_permissions, run install.sql for each agents' user, and run the live cases again."),
+        (0, "harness_options 1 1\nharness_leftovers no yes\n", f"dbo.awl_harness_permissions is{HARNESS_LEFTOVERS_TAIL}"),
+        (0, "harness_options 1 1\nharness_leftovers yes yes\n", f"dbo.awl_harness_backup and dbo.awl_harness_permissions are{HARNESS_LEFTOVERS_TAIL}"),
+        (0, "harness_options 0 1\nharness_leftovers yes yes\n", f"{head}QUOTED_IDENTIFIER off (sys.sql_modules: uses_quoted_identifier 0, uses_ansi_nulls 1), {HARNESS_OPTIONS_TAIL}"),
+        (0, "harness_options 1 1\n", "the check for the saved tables of an earlier run did not run (exit code 0): harness_options 1 1"),
+    ]
+    for code, text, expected in cases:
+        found = harness_options_problem(code, text)
+        if found != expected:
+            problems.append(f"the output {text!r} with exit code {code} gave {found!r}, not {expected!r}")
+    # The settings only, as the case that makes the saved tables itself reads them: a leftover table is no problem there.
+    found = harness_options_problem(0, "harness_options 1 1\nharness_leftovers yes yes\n", leftovers=False)
+    if found is not None:
+        problems.append(f"the settings alone with both saved tables in the copy gave {found!r}, not None")
+    return problems
+
+
+def problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing():
+    """#221 and #256 item 2: with the one reason on record, each harness case fails with that reason and runs no admin script. A SkipTest is a problem
+    of its own: unittest records a skip inside a subTest as a pass, so a check that skips where it must fail would end a run with every harness case
+    skipped and no failure. This is a case of the offline list so that a plant of require_harness_options can fail it without a live run."""
+    problems = Problems()
+    reason = "the one reason of the check"
+    calls = []
+
+    def admin(sql):
+        calls.append(sql)
+        return 0, ""
+
+    for owner, name in HarnessOptionsOffTests.HARNESS_CASES:
+        with mock.patch.object(_THIS, "_HARNESS_OPTIONS_SEEN", [reason]), mock.patch.object(_THIS, "live_admin", admin):
+            try:
+                inspect.unwrap(getattr(owner, name))(owner(name))  # unwrap: skipIf on the case would raise SkipTest and hide the reason
+            except unittest.SkipTest as skipped:
+                problems.append(f"{name} skipped ({skipped}) where it must fail with the one reason")
+            except AssertionError as raised:
+                if str(raised) != reason:
+                    problems.append(f"{name} failed with {str(raised)!r}, not the one reason {reason!r}")
+            else:
+                problems.append(f"{name} did not fail with the one reason")
+    if calls:
+        problems.append(f"a harness case ran an admin script after the check had failed ({len(calls)} calls)")
+    return problems
+
+
+def problems_long_check_values():
+    """#93 N4: sqlcmd cuts a (max) value at 256 characters and the step passes no -y, so the reason of a long list holds its first 256
+    characters. The fake cuts like sqlcmd, and the reason is the one that the live db_ddladmin case pins."""
+    problems = Problems()
+    prefix = "the login has database permissions that are not on the allow list: "
+    cut = DDLADMIN_REASONS[1][len(prefix):]
+    names = cut + "XTERNAL LIBRARY, ALTER ANY FULLTEXT CATALOG, ALTER ANY SCHEMA, ALTER ANY SYMMETRIC KEY, CREATE TABLE"
+    fake, out, doc = run_with([{"stdout": check_row(**extra("database_permissions_extra", 40, names))}])
+    try:
+        if len(cut) != 256 or len(names) <= 256:
+            problems.append(f"the test's list is not a cut of 256 characters of a longer list ({len(cut)}, {len(names)})")
+        if (out["status"], out["reasons"]) != ("precondition", [DDLADMIN_REASONS[1]]):
+            problems.append(f"a list of {len(names)} characters gave {out['reasons']}, not its first 256 characters")
+    finally:
+        fake.close()
+    return problems
+
+
+def long_names():
+    """A list of names for a check that is longer than 256 characters, and its first 256 characters, which is what sqlcmd prints."""
+    prefix = "the login has database permissions that are not on the allow list: "
+    cut = DDLADMIN_REASONS[1][len(prefix):]
+    return cut + "XTERNAL LIBRARY, ALTER ANY FULLTEXT CATALOG, ALTER ANY SCHEMA, ALTER ANY SYMMETRIC KEY, CREATE TABLE", cut
+
+
+def problems_long_check_value_at_the_limit():
+    """The fake cuts a long check row also when the call is killed at the limit with the row printed, as the process fake does. A list that
+    came back whole there (313 characters) would make a reason that no sqlcmd gives."""
+    problems = Problems()
+    names, cut = long_names()
+    fake, out, doc = run_with([{"stdout": check_row(**extra("database_permissions_extra", 40, names)), "sleep": 12, "output_first": True}],
+                              config={"timeout_seconds": 11})
+    try:
+        if (out["status"], out["reasons"]) != ("precondition", [DDLADMIN_REASONS[1]]):
+            problems.append(f"a list of {len(names)} characters at the time limit gave {out['reasons']}, not its first {len(cut)} characters")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_result_dir_characters():
+    """#158 (field-2, finding 4 and the note after it): a result_dir that holds a NUL or a lone surrogate (U+D800 to U+DFFF, which includes
+    U+DC80 to U+DCFF, the range that Linux reads as raw bytes) is refused as a precondition with one reason that does not carry the
+    character, before any claim, any folder and any sqlcmd call. A valid pair of surrogates is one character above U+FFFF, so a folder
+    named with an emoji is used as any other. Each value is a name inside the result folder, so a defect that lets it through would
+    make the folder, claim and call sqlcmd, which is what the case looks for."""
+    problems = Problems()
+    nul = ["the settings file's result_dir holds a NUL character"]
+    surrogate = ["the settings file's result_dir holds a lone surrogate character"]
+    for label, name, want in (("a NUL", "a\x00b", nul), ("U+D800", "a\ud800b", surrogate), ("U+DFFF", "a\udfffb", surrogate),
+                              ("U+DC80", "a\udc80b", surrogate), ("a NUL and a lone surrogate", "a\ud800\x00b", nul)):
+        fake = FakeSqlcmd(ok_scenario())
+        try:
+            folder = os.path.join(fake.result_dir, name)
+            try:
+                out = fake.run(fake.document(), result_dir=folder)
+            except Exception as problem:  # a value that is let through ends in the OS refusing the name, which is a problem here
+                problems.append(f"{label} in result_dir: the step crashed with {problem.__class__.__name__}")
+                continue
+            STATUSES.add(out["status"])
+            if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want):
+                problems.append(f"{label} in result_dir: gave {out['status']} {out['reasons']}")
+            if fake.calls() or os.path.exists(fake.result_dir):
+                problems.append(f"{label} in result_dir: {len(fake.calls())} sqlcmd calls, and the result folder exists: {os.path.exists(fake.result_dir)}")
+        finally:
+            fake.close()
+    # a relative value with a surrogate gets this reason alone, not also the one for a path that is not absolute
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        for label, value, want in (("a relative value with U+D800", "\ud800", surrogate), ("a ~name value with a NUL", "~root\x00", nul)):
+            try:
+                with in_empty_folder():
+                    out = fake.run(fake.document(), result_dir=value)
+            except Exception as problem:
+                problems.append(f"{label} in result_dir: the step crashed with {problem.__class__.__name__}")
+                continue
+            if (out["status"], out["reasons"]) != ("precondition", want) or fake.calls():
+                problems.append(f"{label} in result_dir: gave {out['status']} {out['reasons']} after {len(fake.calls())} calls")
+    finally:
+        fake.close()
+    # through main: the settings file holds the JSON escape, and the output is JSON that prints as it is
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        with tempfile.TemporaryDirectory() as home:
+            input_path, settings_path = os.path.join(home, "in.json"), os.path.join(home, "settings.json")
+            with open(input_path, "w", encoding="utf-8") as f:
+                json.dump(fake.document(), f)
+            with open(settings_path, "w", encoding="utf-8") as f:
+                json.dump(fake.settings(result_dir=os.path.join(fake.result_dir, "a\ud800b")), f)
+            code, out = main_in_process(fake, ["fix_test.py", "--settings", settings_path, input_path], home)
+            if (code, out["status"], out["reasons"]) != (1, "precondition", surrogate) or fake.calls() or os.path.exists(fake.result_dir):
+                problems.append(f"main with U+D800 in result_dir gave {code} {out['status']} {out.get('reasons')} after {len(fake.calls())} calls")
+    finally:
+        fake.close()
+    # a valid pair is one character: the folder is made and the claim is in it
+    fake = FakeSqlcmd(ok_scenario())
+    try:
+        folder = os.path.join(fake.result_dir, "a\U0001F600b")
+        out = fake.run(fake.document(), result_dir=folder)
+        STATUSES.add(out["status"])
+        if out["status"] != "ok":
+            problems.append(f"a surrogate pair in result_dir gave {out['status']} {out.get('reasons')}")
+        elif not os.path.isdir(folder) or os.listdir(folder) != [fake.claim_name()] or len(fake.calls()) != 1:
+            problems.append(f"a surrogate pair in result_dir left {os.listdir(folder) if os.path.isdir(folder) else None} and {len(fake.calls())} calls")
+    finally:
+        fake.close()
+    return problems
+
+
+def problems_key_reader_minimum_size():
+    """#305 item 1: a modulus under RSA_MIN_BITS (1024 and 2047 bits) is refused with the size found and the minimum, and one of
+    2048 bits is read. The planted RSA_MIN_BITS of 0 and of 2047 fail here."""
+    problems = Problems()
+    for bits in (1024, 2047, 2048):
+        number = (1 << (bits - 1)) | 1
+        rsa = der(0x30, der(0x02, number.to_bytes(bits // 8 + 1, "big")) + der(0x02, b"\x01\x00\x01"))
+        spki = der(0x30, der(0x30, bytes.fromhex("06092a864886f70d0101010500")) + der(0x03, b"\x00" + rsa))
+        text = ("-----BEGIN PUBLIC KEY-----\n" + base64.encodebytes(spki).decode("ascii") + "-----END PUBLIC KEY-----\n").encode("ascii")
+        want = (None, [fix_test.KEY_TOO_SMALL.format(bits=bits, minimum=2048)]) if bits < 2048 else (256, [])
+        size, block, reasons = fix_test.rsa_key_size(text)
+        if (size, reasons) != want:
+            problems.append(f"a modulus of {bits} bits gave {size} {reasons}, not {want}")
+    return problems
+
+
+def problems_key_reader_one_block():
+    """#304: a key file of two or more PEM blocks of any kind is refused with KEY_MANY_BLOCKS, and a file of one block is read
+    with a note line or a UTF-8 BOM before it. The planted pem_block_count that always gives 1, the one that counts the -----END
+    texts (P4), the one that counts a -----BEGIN only at the start of a line (P6) and the refusal with KEY_NOT_READ fail here."""
+    problems = Problems()
+    public = rsa_public_pem(256).encode("ascii")
+    private = public.replace(b"PUBLIC KEY", b"PRIVATE KEY")
+    blocks = (None, [fix_test.KEY_MANY_BLOCKS])
+    for label, text, want in (("two public keys", public + public, blocks), ("a public key, then a private key", public + private, blocks),
+                              ("a private key, then a public key", private + public, blocks),
+                              ("a public key, then a private key block with no END line", public + private.split(b"-----END")[0], blocks),
+                              ("a note line before one public key", b"the approver's key\n" + public, (256, [])),
+                              ("a UTF-8 BOM before one public key", b"\xef\xbb\xbf" + public, (256, []))):
+        size, block, reasons = fix_test.rsa_key_size(text)
+        if (size, reasons) != want:
+            problems.append(f"{label} gave {size} {reasons}, not {want}")
+    return problems
+
+
+def problems_key_reader_number_sizes():
+    """PR 308 review (field-2): the size in bytes of a modulus whose bits are not a multiple of 8 is rounded up, the minimum is on
+    the modulus's bits and not on its DER bytes, and an exponent of more than RSA_MAX_EXPONENT_BITS bits or a modulus of more
+    than RSA_MAX_BITS bits is KEY_NOT_READ. The plants B2 and S10 and the two raised maximums fail here."""
+    problems = Problems()
+
+    def key(modulus, exponent=b"\x01\x00\x01"):
+        rsa = der(0x30, der(0x02, modulus) + der(0x02, exponent))
+        spki = der(0x30, der(0x30, bytes.fromhex("06092a864886f70d0101010500")) + der(0x03, b"\x00" + rsa))
+        return ("-----BEGIN PUBLIC KEY-----\n" + base64.encodebytes(spki).decode("ascii") + "-----END PUBLIC KEY-----\n").encode("ascii")
+
+    full, not_read = b"\x00" + b"\xff" * 256, (None, [fix_test.KEY_NOT_READ])
+    for label, text, want in (
+            ("a modulus of 2049 bits is 257 bytes", key(b"\x01" + b"\xff" * 256), (257, [])),
+            ("a modulus of 2047 bits with a needless zero byte in front", key(b"\x00\x7f" + b"\xff" * 255),
+             (None, [fix_test.KEY_TOO_SMALL.format(bits=2047, minimum=2048)])),
+            ("an exponent of 65 bits", key(full, b"\x01" + b"\x00" * 7 + b"\x01"), not_read),
+            ("an exponent of 64 bits", key(full, b"\x00" + b"\xff" * 8), (256, [])),
+            ("the modulus as its own exponent", key(full, full), not_read),
+            ("a modulus of 16385 bits", key(b"\x01" + b"\xff" * 2048), not_read),
+            ("a modulus of 16384 bits", key(b"\x00" + b"\xff" * 2048), (2048, []))):
+        size, block, reasons = fix_test.rsa_key_size(text)
+        if (size, reasons) != want:
+            problems.append(f"{label} gave {size} {reasons}, not {want}")
+    return problems
+
+
+def planted_reader(old, new):
+    """A plant of a line inside rsa_key_size: the reader compiled again from fix_test.py, with `old` (which must occur once in
+    the file) made `new`, among a copy of the module's names."""
+    with open(fix_test.__file__, encoding="utf-8") as f:
+        source = f.read()
+    if source.count(old) != 1:
+        raise AssertionError(f"the plant text occurs {source.count(old)} times in fix_test.py: {old!r}")
+    names = dict(vars(fix_test))
+    exec(compile(source.replace(old, new), fix_test.__file__, "exec"), names)
+    return names["rsa_key_size"]
+
+def problems_output_over_the_cap():
+    """#476: a call that writes more than MAX_OUTPUT_BYTES in all is stopped, and the step answers error with the claim kept, the same answer as
+    for a client killed at the time limit after the check row. The case runs the fake as a real process (the capped read is in run_sqlcmd, which the
+    default fake replaces) with a cap of the check row and 1000 bytes more, and the fake writes about 3000 bytes of PRINT text to stderr after it. The
+    text is under the 8192 bytes of the buffer of the fake's stderr, so the fake writes the check row first, as sqlcmd does. A call with output
+    under the cap must still be read whole, so the same run with a cap over the output gives the stored result of a run that finished."""
+    problems = Problems()
+    row = check_row()
+    cap = len(row.encode("utf-8")) + 1000
+    text = "PRINT line of a loop\n" * 140
+    fake = FakeSqlcmd([{"stdout": row, "stderr": text, "output_first": True, "sleep": 0.5}], real=True)  # the row is read before the flood, as with sqlcmd
+    try:
+        with mock.patch.object(fix_test, "MAX_OUTPUT_BYTES", cap):
+            out = fake.run(fake.document())
+        want = f"the checks passed and then the call failed, so the variants may have run: sqlcmd wrote more than {cap} bytes, so the step stopped it. {RETRY}"
+        if (out["status"], out["reasons"], fake.claim_files()) != ("error", [want], [fake.claim_name()]):
+            problems.append(f"output over the cap gave {out['status']} {out['reasons']} and the claim files {fake.claim_files()}, not an error with the claim kept")
+    finally:
+        fake.close()
+    fake = FakeSqlcmd([{"stdout": check_row() + GOOD_RUN, "stderr": text}], real=True)
+    try:
+        with mock.patch.object(fix_test, "MAX_OUTPUT_BYTES", len((check_row() + GOOD_RUN + text).encode("utf-8")) + 1000):
+            out = fake.run(fake.document())
+        if (out["status"], out["reasons"]) != ("ok", []):
+            problems.append(f"output under the cap gave {out['status']} {out['reasons']}, not ok")
+    finally:
+        fake.close()
+    return problems
+
+
+# A child that writes an exact number of bytes to each stream, and with `forever` goes on writing to that stream until it is killed.
+FLOOD = ("import sys\n"
+         "o, e, forever = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]\n"
+         "sys.stdout.buffer.write(b'o' * o); sys.stdout.buffer.flush()\n"
+         "sys.stderr.buffer.write(b'e' * e); sys.stderr.buffer.flush()\n"
+         "stream = {'out': sys.stdout, 'err': sys.stderr}.get(forever)\n"
+         "while stream:\n"
+         "    stream.buffer.write(b'x' * 65536); stream.buffer.flush()\n")
+
+
+def sqlcmd_outcome(command, timeout):
+    """(what happened, bytes of stdout, bytes of stderr, seconds) of fix_test.run_sqlcmd. The planted copies of run_sqlcmd compile their own
+    OutputTooLarge, so it is known by its name."""
+    started = time.monotonic()
+    try:
+        done = fix_test.run_sqlcmd(command, dict(os.environ), timeout)
+        return "ended", len(done.stdout), len(done.stderr), time.monotonic() - started
+    except subprocess.TimeoutExpired as expired:
+        return "time limit", len(expired.stdout or b""), len(expired.stderr or b""), time.monotonic() - started
+    except Exception as problem:
+        if type(problem).__name__ == "OutputTooLarge":
+            return "cap", len(problem.out), len(problem.err), time.monotonic() - started
+        raise
+
+
+def problems_output_cap_is_exact():
+    """#514 finding 3: MAX_OUTPUT_BYTES is the most that is kept of stdout and stderr together, to the byte. Exactly the cap ends and is read whole, and one
+    byte more stops the call with the cap and keeps exactly the cap, on stdout, on stderr and split across both. A child that never stops writing to
+    one stream is stopped at the cap and not at the time limit, for each stream."""
+    problems = Problems()
+    cap = fix_test.MAX_OUTPUT_BYTES
+    for label, out_bytes, err_bytes in (("stdout", cap, 0), ("stderr", 0, cap), ("both streams", cap - 777, 777)):
+        got = sqlcmd_outcome([sys.executable, "-c", FLOOD, str(out_bytes), str(err_bytes), ""], 60)
+        if got[:3] != ("ended", out_bytes, err_bytes):
+            problems.append(f"exactly the cap on {label} gave {got[0]} with {got[1]} bytes of stdout and {got[2]} of stderr, not an end with {out_bytes} and {err_bytes}")
+        extra_out, extra_err = (out_bytes + 1, err_bytes) if label == "stdout" else (out_bytes, err_bytes + 1)
+        got = sqlcmd_outcome([sys.executable, "-c", FLOOD, str(extra_out), str(extra_err), ""], 60)
+        if got[0] != "cap" or got[1] + got[2] != cap:
+            problems.append(f"the cap and one byte on {label} gave {got[0]} with {got[1]} + {got[2]} bytes kept, not the cap with exactly {cap} kept")
+    for stream in ("out", "err"):
+        got = sqlcmd_outcome([sys.executable, "-c", FLOOD, "0", "0", stream], 15)
+        if got[0] != "cap" or got[1] + got[2] != cap or got[3] >= 15:
+            problems.append(f"a child that never stops writing to std{stream} gave {got[0]} after {got[3]:.1f} seconds with {got[1]} + {got[2]} bytes kept, not the cap with exactly {cap} kept within the 15 seconds of the limit (sqlcmd is killed at the cap, not at the limit)")
+    return problems
+
+
+# A child that writes a row, starts a process that holds its pipes for 12 seconds, and ends.
+HOLDS_THE_PIPE = ("import subprocess, sys\n"
+                  "sys.stdout.buffer.write(b'a row'); sys.stdout.buffer.flush()\n"
+                  "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(12)'], stdout=sys.stdout, stderr=sys.stderr)\n")
+
+
+def problems_reader_wait_is_limited():
+    """#514 finding 4: a child of sqlcmd that outlives it and holds its pipes cannot hold the call past the time limit. The call ends within the limit
+    plus 2 seconds, with the time limit and with the row that was read."""
+    problems = Problems()
+    got = sqlcmd_outcome([sys.executable, "-c", HOLDS_THE_PIPE], 4)
+    if got[0] != "time limit" or got[1] != len(b"a row") or got[3] > 4 + 2:
+        problems.append(f"a child that holds the pipe gave {got[0]} with {got[1]} bytes of stdout after {got[3]:.1f} seconds, not the time limit with 5 bytes within 6 seconds")
+    return problems
+
+
+def problems_time_limit_keeps_the_partial_output():
+    """#514 (field-2 finding 2): the real reader at the time limit keeps what sqlcmd printed before the kill, so a call that printed the check row and
+    then ran past the limit is an error after the checks passed, with the claim kept, and not a call that never showed a check row. The fake writes a
+    marker file once it has flushed the row, and the wait of the process starts only then, so the case does not depend on how long the fake takes to start."""
+    problems = Problems()
+    marker_dir = tempfile.TemporaryDirectory()
+    marker = os.path.join(marker_dir.name, "flushed")
+    real_popen = subprocess.Popen
+
+    class AfterMarker(real_popen):
+        def wait(self, timeout=None):
+            if "-i" not in list(self.args):  # the fake openssl is a process here too, and it runs before sqlcmd
+                return super().wait(timeout=timeout)
+            waited = time.monotonic()
+            while not os.path.exists(marker):
+                if time.monotonic() - waited > 120:
+                    raise AssertionError("the fake did not write its marker in 120 seconds")
+                time.sleep(0.05)
+            return super().wait(timeout=1)
+
+    fake = FakeSqlcmd([{"stdout": check_row(), "sleep": 60, "output_first": True, "marker": marker}], real=True)
+    try:
+        with mock.patch.object(subprocess, "Popen", AfterMarker):
+            out = fake.run(fake.document(), timeout_seconds=11)
+        want = f"the checks passed and then the call failed, so the variants may have run: sqlcmd did not finish in 11 seconds. {RETRY}"
+        if (out["status"], out["reasons"], fake.claim_files()) != ("error", [want], [fake.claim_name()]):
+            problems.append(f"a call that printed the check row and ran past the limit gave {out['status']} {out['reasons']} and the claim files {fake.claim_files()}, not an error with the claim kept")
+    finally:
+        fake.close()
+        marker_dir.cleanup()
+    return problems
+
+
+def planted_function(name, old, new, missing_ok=False):
+    """A plant of a line inside the function `name` of fix_test.py: the module compiled again from its file with `old` (which must occur once in the
+    file) made `new`, and that function of it. With missing_ok, a file that no longer has `old` gives the function as it is: the revert of the fix
+    that the plant stands for has been made, so the plant is already in effect, and the case that names it must be red on its own (#514)."""
+    with open(fix_test.__file__, encoding="utf-8") as f:
+        source = f.read()
+    if missing_ok and source.count(old) == 0:
+        return getattr(fix_test, name)
+    if source.count(old) != 1:
+        raise AssertionError(f"the plant text occurs {source.count(old)} times in fix_test.py: {old!r}")
+    names = dict(vars(fix_test))
+    exec(compile(source.replace(old, new), fix_test.__file__, "exec"), names)
+    return names[name]
+
+
+def run_sqlcmd_without_cap(command, env, timeout):
+    """The defect (#476): the output of sqlcmd is read whole, with no cap."""
+    return fix_test.subprocess.run(command, env=env, capture_output=True, timeout=timeout)
+
+
+CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, problems_error_message_cap, problems_result_columns,
+          problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
+          problems_parse, problems_harness_errors, problems_statuses, problems_password_is_not_printed, problems_input,
+          problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
+          problems_check_text, problems_gate_text, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
+          problems_openssl_that_cannot_run, problems_object_text,
+          problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
+          problems_install_stops_at_an_error, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
+          problems_long_check_values, problems_long_check_value_at_the_limit,
+          problems_result_dir_characters, problems_key_reader_minimum_size,
+          problems_key_reader_one_block, problems_key_reader_number_sizes]
+
+
+def problems_of(check):
+    try:
+        return [f"{check.__name__}: {p}" for p in check()]
+    except FoundProblem as found:  # a planted run: the case stopped at its first problem
+        return [f"{check.__name__}: {found.args[0]}"]
+    except Exception as problem:  # a defect that crashes a check is found too
+        return [f"{check.__name__} crashed: {problem.__class__.__name__}: {problem}"]
+
+
+UNPLANTED = []
+
+
+def all_problems():
+    """The problems of every case on the step as it is. One run, shared by every test that reads it."""
+    if not UNPLANTED:
+        UNPLANTED.append([found for check in CHECKS for found in problems_of(check)])
+    return UNPLANTED[0]
+
+
+def case_problems(name):
+    """The problems of the one case that must catch a planted defect: the defect counts as caught when this case finds one."""
+    Problems.stop_at_first = True
+    try:
+        return [found for check in CHECKS if check.__name__ == name for found in problems_of(check)]
+    finally:
+        Problems.stop_at_first = False
+
+
+# ---- planted defects: each breaks one rule of fix_test.py ----
+
+def without_check(position):
+    return tuple(c if i != position else (lambda values, config: []) for i, c in enumerate(fix_test.RIGHTS_CHECKS))
+
+
+REAL_RUN_SQLCMD = fix_test.run_sqlcmd
+REAL_CHECK_REASONS = fix_test.check_reasons
+REAL_QUERY_TIMEOUT = fix_test.QUERY_TIMEOUT
+OLD_QUERY_TIMEOUT = re.compile(r"(?i)(?<!login )timeout expired")  # before #63 N11: the words anywhere in the text
+REAL_KILLED = fix_test.killed_client
+REAL_ROW_REASONS = fix_test.row_reasons
+
+
+def killed_client_without_output(problem, seconds, password):
+    """The defect: what the killed client printed before the kill is dropped, so a failed check is never in view."""
+    return fix_test.CallFailed(f"sqlcmd did not finish in {seconds} seconds")
+
+
+def killed_client_released_when(pattern):
+    """The defect: a client that the step killed counts as never logged in when its stderr has the pattern, and the claim is released."""
+    def killed(problem, seconds, password):
+        said = problem.stderr if isinstance(problem.stderr, bytes) else b""
+        if pattern.search(said.decode("utf-8", "replace")):
+            return fix_test.Unreached(f"sqlcmd did not finish in {seconds} seconds")
+        return REAL_KILLED(problem, seconds, password)
+    return killed
+
+
+def row_reasons_with_both(variants):
+    """The defect: a yes row with another count and a missing or extra row gets both reasons."""
+    reasons = REAL_ROW_REASONS(variants)
+    original = fix_test.original_of(variants)
+    if original["result_rows"]:
+        for v in variants:
+            if v["results_match"] == "yes" and not fix_test.row_count_matches(v, original) and not fix_test.has_no_difference(v):
+                reasons.append(f"variant {v['variant_id']} has results_match yes but missing_rows {v['missing_rows']} and extra_rows {v['extra_rows']}, "
+                               "so it is not counted as matching")
+    return reasons
+
+
+def check_ids_by_set(variants, expected_ids):
+    """The defect: a variant_id that comes twice is the same as once."""
+    if {v["variant_id"] for v in variants} != set(expected_ids):
+        raise ValueError("the harness returned rows for other variants than the ones it was given")
+
+
+def verify_passing_a_dead_openssl(signing_input, signature, key_path):
+    """The defect: an openssl that cannot start or runs out of time passes the signature."""
+    try:
+        fix_test.run_openssl(["openssl"])
+    except (subprocess.TimeoutExpired, OSError):
+        return []
+    return REAL_VERIFY(signing_input, signature, key_path)
+REAL_VERIFY = fix_test.verify_signature
+REAL_RUN = fix_test.run
+REAL_BATCH = fix_test.build_run_batch
+REAL_ARGUMENTS = fix_test.sqlcmd_arguments
+REAL_GATE = fix_test.build_gate
+REAL_CHECKS = fix_test.build_checks
+FLUSH = "RAISERROR(N'', 0, 1) WITH NOWAIT;\n\n"
+# The text of a network error, which is not the login timeout line (#104 finding 1, part b)
+NETWORK_ERROR = re.compile(r"(?i)network-related|could not open a connection|tcp provider|named pipes provider|dial tcp|i/o timeout|unable to open tcp")
+REAL_ROW_WIDTH = fix_test.check_row_width
+REAL_CHECK_RIGHTS = fix_test.check_rights
+REAL_PARSE_VARIANTS = fix_test.parse_variants
+REAL_CHECK_TOKEN = fix_test.check_token
+REAL_READ_PASSWORD = fix_test.read_password
+REAL_CHECK_INPUT = fix_test.check_input
+WANTED = {name: want for name, _, want in fix_test.CHECKS}
+
+
+def quoting_batch(payload, config):
+    """The defect: the variants go into the batch as quoted text, so a quote or a GO in one can change the batch."""
+    rows = ",\n".join(f"({v['variant_id']}, N'{v['variant_name']}', N'{v['variant_sql']}')" for v in payload["variants"])
+    return REAL_BATCH(payload, config).split("INSERT")[0] + f"INSERT #variants VALUES\n{rows};\n" + "BEGIN TRY\n    EXECUTE dbo.CompareQueryVariants @runs = 3, @result_columns = NULL;\nEND TRY\nBEGIN CATCH\n    SELECT 'FIXTEST_ERROR', ERROR_NUMBER(), ERROR_SEVERITY(), ERROR_MESSAGE();\nEND CATCH;\n"
+
+
+def run_sqlcmd_without_timeout(command, env, timeout):
+    return fix_test.subprocess.run(command, env=env, capture_output=True)
+
+
+def without_flag(flag, with_value=False):
+    def arguments(exe, config, path):
+        args = REAL_ARGUMENTS(exe, config, path)
+        if with_value:
+            del args[args.index(flag):args.index(flag) + 2]
+            return args
+        return [a for a in args if a != flag]
+    return arguments
+
+
+def quoting_columns_batch(payload, config):
+    """The defect: result_columns goes into the batch as quoted text."""
+    columns = payload.get("result_columns")
+    batch = REAL_BATCH(payload, config)
+    return batch.replace("CONVERT(nvarchar(max), 0x" + fix_test.hex_of(columns) + ")", "N'" + columns.encode("ascii", "replace").decode() + "'") if columns else batch
+
+
+class AnyKey:
+    """The defect: every key of the input is a key that the step takes."""
+
+    def __contains__(self, key):
+        return True
+
+
+class Anything:
+    """The defect: every algorithm in a token header is RS256."""
+
+    def __eq__(self, other):
+        return True
+
+    __hash__ = None
+
+
+
+
+def run_with_the_input_folder(document, settings):
+    """The defect: the result folder is the one that the input names, so the claim is new for each folder."""
+    document = dict(document)
+    folder = document.pop("result_dir", None)
+    return REAL_RUN(document, dict(settings, result_dir=folder or settings.get("result_dir")))
+
+
+REAL_UNUSABLE_CHARACTER_REASON = fix_test.unusable_character_reason
+
+
+def refuses_a_nul_never(text):
+    """The defect (#158): the NUL test is gone, so a NUL is not refused."""
+    return REAL_UNUSABLE_CHARACTER_REASON(text.replace("\x00", ""))
+
+
+def refuses_a_bad_result_dir_after_the_claim(document, settings):
+    """The defect (#158): the folder is refused after the step has claimed and run, not before. The step runs with the folder as it
+    is with the bad characters made into underscores, and the refusal replaces its answer."""
+    reason = REAL_UNUSABLE_CHARACTER_REASON(settings["result_dir"])
+    if reason is None:
+        return REAL_RUN(document, settings)
+    REAL_RUN(document, dict(settings, result_dir=re.sub("[" + "\x00" + "\ud800-\udfff]", "_", settings["result_dir"])))
+    return fix_test.fail("precondition", [reason])
+
+
+LONG_AGO = fix_test.datetime(2000, 1, 1, tzinfo=fix_test.timezone.utc)
+AT_IMPORT = fix_test.datetime.now(fix_test.timezone.utc)  # what a clock read at import would hold
+
+
+def checks_replacing(names, old, new):
+    """The defect: the T-SQL of the named checks has `old` changed to `new`."""
+    names = (names,) if isinstance(names, str) else names
+    return tuple((c, sql.replace(old, new), w) if c in names else (c, sql, w) for c, sql, w in fix_test.CHECKS)
+
+
+def parse_variants_keeping_the_end(stdout, names):
+    """P15: an error_message is cut to its last 300 characters, not its first 300."""
+    with mock.patch.object(fix_test, "ERROR_MESSAGE_LIMIT", 10 ** 6):
+        variants, error = REAL_PARSE_VARIANTS(stdout, names)
+    for variant in variants or []:
+        if variant["error_message"] is not None:
+            variant["error_message"] = variant["error_message"][-300:]
+    return variants, error
+
+
+def check_token_without_the_home_folder(token, request_id, action, settings):
+    """T4: the approver's key is read from the path as written, so a ~ is not the home folder."""
+    with mock.patch.object(fix_test.os.path, "expanduser", lambda path: path):
+        return REAL_CHECK_TOKEN(token, request_id, action, settings)
+
+
+def read_password_without_the_home_folder(settings):
+    """#97 item 5: the password file is read from the path as written, so a ~ is not the home folder."""
+    with mock.patch.object(fix_test.os.path, "expanduser", lambda path: path):
+        return REAL_READ_PASSWORD(settings)
+
+
+def check_input_with_the_cap_on_stripped_text(document):
+    """#97 item 3: the result_columns cap is read after strip, so padding is not counted."""
+    unpadded = copy.deepcopy(document)
+    payload = (unpadded.get("action") or {}).get("payload") or {}
+    if isinstance(payload.get("result_columns"), str) and payload["result_columns"].strip():
+        payload["result_columns"] = payload["result_columns"].strip()
+    # The action that comes back is the original one: the copy has other text, and its hash would not match payload_hash, so the plant
+    # would be caught by the hash check and not by the cap (field-2 finding 3).
+    reasons, run_key, request_id, _ = REAL_CHECK_INPUT(unpadded)
+    return reasons, run_key, request_id, REAL_CHECK_INPUT(document)[3]
+
+
+def objects_replacing(old, new):
+    """The defect: the T-SQL that finds the objects has `old` changed to `new`. The old text must be there, or the plant plants nothing."""
+    assert old in fix_test.OBJECT_MATCHES, old
+    return fix_test.OBJECT_MATCHES.replace(old, new)
+
+
+HARNESS_EXCLUSION = "o.object_id <> ISNULL(OBJECT_ID(N'dbo.CompareQueryVariants'), 0)"
+COLUMN_TEST = "AND   HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'UPDATE', c.name, N'COLUMN') = 1"
+
+
+def objects_without_column_grants():
+    text = fix_test.OBJECT_MATCHES
+    return text[:text.index("    OR EXISTS")] + text[text.index("       )\n", text.index("    OR EXISTS")) + len("       )\n"):]
+
+
+
+DEFECTS = [
+    ("no minimum size for the approver's RSA key (#305)", "RSA_MIN_BITS", 0, "problems_key_reader_minimum_size"),
+    ("a minimum size for the approver's RSA key one bit short (#305)", "RSA_MIN_BITS", 2047, "problems_key_reader_minimum_size"),
+    ("a key file of two PEM blocks is read, as its first PUBLIC KEY block (#304)", "pem_block_count", lambda pem: 1,
+     "problems_key_reader_one_block"),
+    ("P4: the -----END texts are counted, so a private key block with no END line is read (PR 315 review)", "pem_block_count",
+     lambda pem: pem.count(b"-----END"), "problems_key_reader_one_block"),
+    ("P6: a -----BEGIN is counted only at the start of a line, so a key file with a UTF-8 BOM is refused (PR 315 review)",
+     "pem_block_count", lambda pem: sum(line.startswith(b"-----BEGIN") for line in pem.splitlines()), "problems_key_reader_one_block"),
+    ("a key file of two PEM blocks is refused with the reason of a file that is not read (#325)", "rsa_key_size",
+     planted_reader("        return None, None, [KEY_MANY_BLOCKS]\n", "        return None, None, [KEY_NOT_READ]\n"), "problems_key_reader_one_block"),
+    ("an exponent of more than 64 bits is read (PR 308 review)", "RSA_MAX_EXPONENT_BITS", 4096, "problems_key_reader_number_sizes"),
+    ("a modulus of more than 16384 bits is read (PR 308 review)", "RSA_MAX_BITS", 1 << 20, "problems_key_reader_number_sizes"),
+    ("B2: the size in bytes rounded down (PR 308 review)", "rsa_key_size",
+     planted_reader("return (bits + 7) // 8, match", "return bits // 8, match"), "problems_key_reader_number_sizes"),
+    ("S10: the minimum on the DER bytes less one sign byte (PR 308 review)", "rsa_key_size",
+     planted_reader("    if bits < RSA_MIN_BITS:\n", "    if 8 * (len(modulus) - 1) < RSA_MIN_BITS:\n"), "problems_key_reader_number_sizes"),
+    ("the batch does not hash #variants", "VARIANTS_HASH", "0x"),
+    ("no gate before the INSERT: the variants run whatever the checks say", "build_gate", lambda: ""),
+    ("the gate leaves out the last check", "build_gate", lambda: REAL_GATE().replace("\n    AND   c.harness_signatures = 0", "")),
+    ("no check that payload_hash is the hash of the action", "check_hash", lambda action, digest: []),
+    ("a copy of the hash that escapes non-ASCII text", "payload_hash", lambda action: __import__("hashlib").sha256(
+        json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")).hexdigest()),
+    ("no check of the action's target text", "check_target_text", lambda action, config: []),
+    ("no check of the action's copy", "check_copy", lambda action, config: []),
+    ("no check of copy_of", "check_copy_of", lambda action, config: []),
+    ("a claim that does not need to be new", "claim", lambda path: os.open(path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY)),
+    ("the variants go in as quoted text", "build_run_batch", quoting_batch),
+    ("the password is given with -P", "sqlcmd_arguments", lambda exe, config, path: REAL_ARGUMENTS(exe, config, path) + ["-P", PASSWORD]),
+    ("sqlcmd without -x", "sqlcmd_arguments", lambda exe, config, path: [a for a in REAL_ARGUMENTS(exe, config, path) if a != "-x"]),
+    ("the child keeps the SQLCMD variables of the account", "child_environment", lambda password: dict(os.environ, SQLCMDPASSWORD=password)),
+    ("the password is not scrubbed from sqlcmd text", "scrub", lambda text, password: text),
+    ("continue is true for any ok run", "has_match", lambda variants: True),
+    ("a harness refusal is never a refusal", "is_harness_refusal", lambda number, severity: False),
+    ("a failing original counts as a refusal", "is_harness_refusal", lambda number, severity: True),
+    ("a short row is accepted", "check_row_width", lambda number, row: None),
+    ("rows for other variants are accepted", "check_ids", lambda variants, expected: None),
+    ("a login timeout line is not recognised", "LOGIN_TIMEOUT", re.compile("a^")),
+    ("a refused login is not recognised", "LOGIN_REFUSED", re.compile("a^")),
+    ("the time limit is not used", "run_sqlcmd", run_sqlcmd_without_timeout),
+    ("the output of sqlcmd has no cap (#476)", "run_sqlcmd", run_sqlcmd_without_cap, "problems_output_over_the_cap"),
+    ("the cap is one byte more than the cap (#514 finding 3)", "run_sqlcmd",
+     planted_function("run_sqlcmd", 'room = MAX_OUTPUT_BYTES - state["kept"]', 'room = MAX_OUTPUT_BYTES + 1 - state["kept"]'), "problems_output_cap_is_exact"),
+    ("the cap stops at the last byte before it (#514 finding 3)", "run_sqlcmd",
+     planted_function("run_sqlcmd", 'room = MAX_OUTPUT_BYTES - state["kept"]', 'room = MAX_OUTPUT_BYTES - 1 - state["kept"]'), "problems_output_cap_is_exact"),
+    ("the cap counts only stderr (#514 finding 3, field-2)", "run_sqlcmd",
+     planted_function("run_sqlcmd", 'room = MAX_OUTPUT_BYTES - state["kept"]', 'room = MAX_OUTPUT_BYTES - state["kept"] if into is kept["err"] else len(chunk)'), "problems_output_cap_is_exact"),
+    ("the cap counts only stdout (#514 finding 3, field-2)", "run_sqlcmd",
+     planted_function("run_sqlcmd", 'room = MAX_OUTPUT_BYTES - state["kept"]', 'room = MAX_OUTPUT_BYTES - state["kept"] if into is kept["out"] else len(chunk)'), "problems_output_cap_is_exact"),
+    ("sqlcmd is not killed at the cap (#514 finding 3, field-2)", "run_sqlcmd",
+     planted_function("run_sqlcmd", 'state["over"] = True\n                        process.kill()', 'state["over"] = True'), "problems_output_cap_is_exact"),
+    ("the readers are joined with no limit (#514 finding 4)", "run_sqlcmd",
+     planted_function("run_sqlcmd", 'reader.join(max(0.0, until - time.monotonic()))', 'reader.join()'), "problems_reader_wait_is_limited"),
+    ("the time limit drops the partial output (#514, field-2 finding 2)", "run_sqlcmd",
+     planted_function("run_sqlcmd", 'raise subprocess.TimeoutExpired(command, timeout, output=bytes(kept["out"]), stderr=bytes(kept["err"]))',
+                      'raise subprocess.TimeoutExpired(command, timeout, output=None, stderr=bytes(kept["err"]))'), "problems_time_limit_keeps_the_partial_output"),
+    ("a token part nested too deep gets a reason of its own, not the decode refusal (#493 item 1)", "read_token",
+     planted_function("read_token", "except (ValueError, RecursionError):",
+                      'except RecursionError:\n        return None, None, None, ["approval_token has a part nested too deep"]\n    except ValueError:', missing_ok=True), "problems_approval"),
+    ("sqlcmd without -k2", "sqlcmd_arguments", without_flag("-k2")),
+    ("sqlcmd without -r1", "sqlcmd_arguments", without_flag("-r1")),
+    ("sqlcmd without -W", "sqlcmd_arguments", without_flag("-W")),
+    ("sqlcmd without -b", "sqlcmd_arguments", without_flag("-b")),
+    ("sqlcmd without -t", "sqlcmd_arguments", without_flag("-t", True)),
+    ("result_columns goes in as quoted text", "build_run_batch", quoting_columns_batch, "problems_result_columns"),
+    ("any severity 11 error is a refusal", "is_harness_refusal", lambda number, severity: severity == "11", "problems_harness_errors"),
+    ("a call that failed after the checks passed is read as having no check row", "check_reasons", lambda out, config: None, "problems_statuses"),
+    ("a call that failed after a failed check is read as having passed it", "check_reasons", lambda out, config: [], "problems_statuses"),
+    ("the -t limit on stderr, with exit 0, is not recognised", "QUERY_TIMEOUT", re.compile("a^"), "problems_statuses"),
+    ("a bare Timeout expired is a login timeout", "LOGIN_TIMEOUT", re.compile(r"(?i)timeout expired"), "problems_statuses"),
+    ("any text on stderr is a login timeout", "LOGIN_TIMEOUT", re.compile("."), "problems_statuses"),
+    ("104-1b a network error alone is a login timeout", "LOGIN_TIMEOUT", NETWORK_ERROR, "problems_statuses"),
+    ("104-1a a login timeout line is never seen", "never_logged_in", lambda code, err: False, "problems_statuses"),
+    ("126-1 a refused-login text counts with an exit code under 0", "login_refused", lambda code, text: fix_test.LOGIN_REFUSED.search(text) is not None, "problems_statuses"),
+    ("137-F2-1 a refused-login text counts inside another line", "LOGIN_REFUSED", re.compile(r"(?i)login failed for user|cannot open database"), "problems_statuses"),
+    # #154 item 1 (field-1, plants 03, 05b and 06 of PR 147): each kept every case before the cases of a refusal after another line were added
+    ("154-03 only the first line of stderr is read for a refused-login text", "LOGIN_REFUSED",
+     re.compile(r"(?i)^[ \t]*(?:sqlcmd: error: (?:[^\r\n]*?: )?)?(?:login failed for user|cannot open database)"), "problems_statuses"),
+    ("154-05b a cannot open database text is not a refused-login text", "LOGIN_REFUSED",
+     re.compile(r"(?im)^[ \t]*(?:sqlcmd: error: (?:[^\r\n]*?: )?)?(?:login failed for user|cannot open database_x)"), "problems_statuses"),
+    ("154-06 a refused-login text may not follow spaces", "LOGIN_REFUSED",
+     re.compile(r"(?im)^(?:sqlcmd: error: (?:[^\r\n]*?: )?)?(?:login failed for user|cannot open database)"), "problems_statuses"),
+    # #167: the Go sqlcmd's own refusal
+    ("167-1 the lead mssql: login error: is not taken", "LOGIN_REFUSED",
+     re.compile(r"(?im)^[ \t]*(?:sqlcmd: error: (?:[^\r\n]*?: )?)?(?:login failed for user|cannot open database)"), "problems_statuses"),
+    ("167-2 any text before the refusal words counts", "LOGIN_REFUSED",
+     re.compile(r"(?im)^.*(?:login failed for user|cannot open database)"), "problems_statuses"),
+    ("167-3 stdout is never read as a refusal", "refusal_only", lambda code, out: False, "problems_statuses"),
+    ("167-4 stdout is a refusal when any line of it is one", "refusal_only",
+     lambda code, out: code > 0 and fix_test.LOGIN_REFUSED.search(out) is not None, "problems_statuses"),
+    ("167-5 stdout of only refusal lines counts with an exit code under 0", "refusal_only",
+     lambda code, out: all(fix_test.LOGIN_REFUSED.match(line) for line in out.splitlines() if line.strip()) and bool(out.strip()), "problems_statuses"),
+    ("178-1 stdout is a refusal when its first non-blank line is one", "refusal_only",
+     lambda code, out: code > 0 and bool([l for l in out.splitlines() if l.strip()]) and fix_test.LOGIN_REFUSED.match([l for l in out.splitlines() if l.strip()][0]) is not None,
+     "problems_statuses"),
+    ("178-2 stdout is a refusal only with exactly two refusal lines", "refusal_only",
+     lambda code, out: code > 0 and len([l for l in out.splitlines() if l.strip()]) == 2
+     and all(fix_test.LOGIN_REFUSED.match(l) for l in out.splitlines() if l.strip()), "problems_statuses"),
+    ("178-3 on stdout only Login failed for user counts", "refusal_only",
+     lambda code, out: code > 0 and bool([l for l in out.splitlines() if l.strip()])
+     and all(fix_test.LOGIN_REFUSED.match(l) and "login failed for user" in l.lower() for l in out.splitlines() if l.strip()), "problems_statuses"),
+    ("178-5 F1-1 stdout is split at every Unicode line boundary", "refusal_only",
+     lambda code, out: code > 0 and bool([l for l in out.splitlines() if l.strip()])
+     and all(fix_test.LOGIN_REFUSED.match(l) for l in out.splitlines() if l.strip()), "problems_statuses"),
+    ("178-4 stderr and stdout are joined with no line break", "joined_text", lambda err, out: err + out, "problems_statuses"),
+    # #184 (field-2): the code before the change, and the two plants that passed the suite after PR 181
+    ("184-1 stdout is read at line feeds only", "refusal_only",
+     lambda code, out: code > 0 and bool([l for l in out.split("\n") if l.strip()]) and all(fix_test.LOGIN_REFUSED.match(l) for l in out.split("\n") if l.strip()),
+     "problems_statuses"),
+    ("184-N3 stdout is split at CR LF only", "refusal_only",
+     lambda code, out: code > 0 and bool([l for l in out.split("\r\n") if l.strip()]) and all(
+         fix_test.LOGIN_REFUSED.match(l) for l in out.split("\r\n") if l.strip()), "problems_statuses"),
+    ("184-N4 only empty lines are dropped from stdout, not lines of white space", "refusal_only",
+     lambda code, out: code > 0 and bool([l for l in out.split("\n") if l]) and all(
+         fix_test.LOGIN_REFUSED.match(l) for l in [l for l in out.split("\n") if l] + [l for l in out.splitlines() if l]), "problems_statuses"),
+    ("188-1 the splitlines reading counts lines of white space", "refusal_only",
+     lambda code, out: code > 0 and bool([l for l in out.split("\n") if l.strip()]) and all(
+         fix_test.LOGIN_REFUSED.match(l) for l in [l for l in out.split("\n") if l.strip()] + [l for l in out.splitlines() if l]), "problems_statuses"),
+    ("126-2 a server error line counts anywhere in a line", "SERVER_ERROR", re.compile(r"\bMsg \d+, Level (?:1[1-9]|2[0-5])\b"), "problems_statuses"),
+    ("126-3 a server error line counts only at the start of stderr", "SERVER_ERROR", MatchAtStart(fix_test.SERVER_ERROR), "problems_statuses"),
+    ("126-3 rows, a login timeout line and an exit code over 0 release the claim as unreached", "failed_after_rows",
+     lambda code, out, err: fix_test.Unreached("the server could not be reached") if code > 0 and fix_test.LOGIN_TIMEOUT.search(err) else fix_test.CallFailed(
+         f"sqlcmd failed with exit code {code} after it returned rows", out), "problems_statuses"),
+    ("126-3 rows and an exit code under 0 count as a clean end", "ended_cleanly", lambda code: code <= 0, "problems_statuses"),
+    ("126-5 a ~ in the middle of a path is another account's home", "names_another_home",
+     lambda path: "~" in path and path != "~" and not path.startswith(("~/", "~\\")), "problems_home_in_settings"),
+    ("111-4 LOGIN_TIMEOUT has no start anchor, so words before it count", "LOGIN_TIMEOUT", re.compile(r"(?im)login timeout expired\.?[ \t\r]*$"), "problems_statuses"),
+    ("111-4 LOGIN_TIMEOUT has no end anchor, so words after it count", "LOGIN_TIMEOUT",
+     re.compile(r"(?im)^[ \t]*(?:sqlcmd: error: (?:[^\r\n]*?: )?)?login timeout expired"), "problems_statuses"),
+    ("104-1a a login timeout line counts with an exit code under 0", "never_logged_in",
+     lambda code, err: fix_test.LOGIN_TIMEOUT.search(err) is not None, "problems_statuses"),
+    ("a call that may have run the variants releases the claim", "may_have_run", lambda reason: (fix_test.fail("error", [reason]), False), "problems_statuses"),
+    ("the check row is not sent to the client before the gate", "build_checks", lambda payload, config: REAL_CHECKS(payload, config).replace(FLUSH, ""),
+     "problems_ok_run_and_batch"),
+    ("a variant with another row count is counted as matching", "row_count_matches", lambda variant, original: True, "problems_row_counts"),
+    ("an original with no rows gives no reason", "row_reasons", lambda variants: [], "problems_row_counts"),
+    ("error_message is not cut", "ERROR_MESSAGE_LIMIT", 10 ** 6, "problems_error_message_cap"),
+    ("run_key may hold a slash", "RUN_KEY", re.compile(r"[A-Za-z0-9._/\\-]{1,80}"), "problems_input"),
+    ("runs has no upper bound", "MAX_RUNS", 10 ** 6, "problems_input"),
+    ("the number of variants has no cap", "MAX_VARIANTS", 10 ** 6, "problems_input"),
+    ("the size of a variant has no cap", "MAX_VARIANT_CHARS", 10 ** 9, "problems_input"),
+    ("the signature of the token is not checked", "verify_signature", lambda *args: [], "problems_approval"),
+    ("a missing openssl is not a reason", "verify_signature", lambda signing_input, signature, key: [] if fix_test.shutil.which("openssl") is None
+     else REAL_VERIFY(signing_input, signature, key), "problems_approval"),
+    ("the algorithm of the token header is not checked", "TOKEN_ALGORITHM", Anything(), "problems_approval"),
+    ("no check of iss", "check_iss", lambda claims: [], "problems_approval"),
+    ("no check of the key owner", "check_key_owner", lambda claims, owner: [], "problems_approval"),
+    ("no check of exp", "check_not_expired", lambda claims, now: [], "problems_approval"),
+    ("the clock is far in the past", "now_utc", lambda: LONG_AGO, "problems_approval"),
+    ("the clock is read once, at import, in place of at the call", "now_utc", lambda: AT_IMPORT, "problems_approval"),
+    ("two decisions for the request are accepted", "check_one_entry", lambda entries: [], "problems_approval"),
+    ("a reject is accepted", "check_approved", lambda entry: [], "problems_approval"),
+    ("the hash in the decision is not compared with the action", "check_entry_is_for_action", lambda entry, action: [], "problems_approval"),
+    ("request_id need not be the ID that approval-gate makes", "check_request_id", lambda run_key, request_id, action: [], "problems_approval"),
+    ("no check of the token at all", "check_token", lambda token, request_id, action, settings: [], "problems_approval"),
+    ("a key of the input that the step does not take is accepted", "INPUT_KEYS", AnyKey(), "problems_input_keys"),
+    ("config is a key that the input may carry", "INPUT_KEYS", fix_test.INPUT_KEYS + ("config",), "problems_input_keys"),
+    ("result_dir is a key that the input may carry", "INPUT_KEYS", fix_test.INPUT_KEYS + ("result_dir",), "problems_result_dir"),
+    ("the result folder is the one that the input names", "run", run_with_the_input_folder, "problems_result_dir"),
+    ("a relative result_dir in the settings file is accepted", "is_absolute_folder", lambda path: True, "problems_input"),
+    ("the settings file need not have a result_dir", "SETTINGS_TEXT_KEYS", tuple(k for k in fix_test.SETTINGS_TEXT_KEYS if k != "result_dir"), "problems_input"),
+    ("a NUL in result_dir is not refused (#158)", "unusable_character_reason", refuses_a_nul_never, "problems_result_dir_characters"),
+    ("only a high surrogate in result_dir is refused, so U+DC80 to U+DFFF get through (#158)", "LONE_SURROGATE", re.compile("[\ud800-\udbff]"), "problems_result_dir_characters"),
+    ("a result_dir with a NUL or a lone surrogate is refused after the claim and the sqlcmd call (#158)", "run", refuses_a_bad_result_dir_after_the_claim,
+     "problems_result_dir_characters"),
+    ("a stored file is returned whatever it holds", "stored_differences", lambda stored, base: [], "problems_stored_result"),
+    ("the default settings file is in another folder", "default_settings_path", lambda: fix_test.Path("no-such-folder") / "fix-test.json", "problems_settings_file"),
+    ("--settings is ignored", "parse_arguments", lambda argv: (fix_test.default_settings_path(), argv[-1]), "problems_settings_file"),
+    ("the batch has no SET NOCOUNT ON", "build_run_batch", lambda payload, config: REAL_BATCH(payload, config).replace("SET NOCOUNT ON;\n", "", 1),
+     "problems_check_text"),
+    ("the sysadmin check asks serveradmin", "CHECKS", checks_replacing("is_sysadmin", "N'sysadmin'", "N'serveradmin'"), "problems_check_text"),
+    ("the marker checks count a property on any object", "CHECKS",
+     checks_replacing(("marker_present", "marker_matches"), "ep.class = 0", "ep.class >= 0"), "problems_check_text"),
+    ("the ddladmin check asks db_denydatawriter", "CHECKS", checks_replacing("is_db_ddladmin", "N'db_ddladmin'", "N'db_denydatawriter'"), "problems_check_text"),
+    ("the database allow list also allows EXECUTE", "CHECKS",
+     checks_replacing("database_permissions_extra", "N'SELECT'", "N'SELECT', N'EXECUTE'"), "problems_check_text"),
+    ("the object count leaves out UPDATE", "OBJECT_MATCHES",
+     fix_test.OBJECT_MATCHES.replace("\n        OR HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'UPDATE') = 1", ""), "problems_check_text"),
+    ("the schema count leaves out UPDATE", "CHECKS",
+     checks_replacing("schemas_with_changing_rights", "\n        OR HAS_PERMS_BY_NAME(QUOTENAME(s.name), N'SCHEMA', N'UPDATE') = 1", ""), "problems_check_text"),
+    ("the object count leaves out a column grant of UPDATE", "OBJECT_MATCHES", objects_without_column_grants(), "problems_check_text"),
+    ("the names of the check row ask the objects again", "CHECKS",
+     checks_replacing("objects_with_changing_rights_names", "FROM #fix_test_objects AS m",
+                      "FROM sys.objects AS m WHERE HAS_PERMS_BY_NAME(QUOTENAME(m.name), N'OBJECT', N'EXECUTE') = 1 AND 1 = 0", ), "problems_check_text"),
+    ("the objects are found after the check row", "build_checks",
+     lambda payload, config: REAL_CHECKS(payload, config).replace(fix_test.OBJECT_MATCHES, "") + fix_test.OBJECT_MATCHES, "problems_check_text"),
+    ("the gate joins the checks with OR", "build_gate", lambda: REAL_GATE().replace("\n    AND   ", "\n    OR    "), "problems_gate_text"),
+    ("the tamper test compares #variants with itself", "build_run_batch",
+     lambda payload, config: REAL_BATCH(payload, config).replace("<> ISNULL(@variants_hash, 0x)", f"<> ISNULL({fix_test.VARIANTS_HASH}, 0x)"), "problems_gate_text"),
+    # #63: the limits of sqlcmd, the status of a call that ends after the check row, and the cases of N10 (c1, c2, c6, c7, c9, c10)
+    ("P6 check_reasons sees no check row when harness rows follow it", "check_reasons",
+     lambda out, config: None if len([line for line in out.splitlines() if line.strip()]) > 1 else REAL_CHECK_REASONS(out, config), "problems_time_limits"),
+    ("P8 the step stops sqlcmd at the -t value", "run_sqlcmd",
+     lambda command, env, timeout: REAL_RUN_SQLCMD(command, env, int(command[command.index("-t") + 1])), "problems_time_limits"),
+    ("the -t value leaves the login's seconds out of the margin", "query_timeout", lambda config: fix_test.timeout_of(config) - 5, "problems_time_limits"),
+    ("P22 a refusal is error 50000 at any severity", "is_harness_refusal", lambda number, severity: number == "50000", "problems_harness_errors"),
+    ("T1 an openssl that cannot start or runs out of time passes the signature", "verify_signature", verify_passing_a_dead_openssl,
+     "problems_openssl_that_cannot_run"),
+    ("Q3 the -t text is also looked for on stdout", "stopped_at_time_limit",
+     lambda out, err: OLD_QUERY_TIMEOUT.search(err + "\n" + out) is not None, "problems_time_limits"),
+    ("Q7 a killed client loses the check row that it printed", "killed_client", killed_client_without_output, "problems_time_limits"),
+    ("N11 a killed client that shows a network error is released as unreached", "killed_client", killed_client_released_when(NETWORK_ERROR), "problems_time_limits"),
+    ("104-1c a killed client with a login timeout line is released as unreached", "killed_client",
+     killed_client_released_when(fix_test.LOGIN_TIMEOUT), "problems_statuses"),
+    ("104-1c a killed client with a network error and no check row is released as unreached", "killed_client",
+     killed_client_released_when(NETWORK_ERROR), "problems_statuses"),
+    ("N11 the -t text counts anywhere in stderr", "QUERY_TIMEOUT", OLD_QUERY_TIMEOUT, "problems_time_limits"),
+    ("97-6 the -t line is also found when text comes before it", "QUERY_TIMEOUT",
+     re.compile(REAL_QUERY_TIMEOUT.pattern.replace("^[ \\t]*", "", 1), REAL_QUERY_TIMEOUT.flags), "problems_time_limits"),
+    ("97-6 the -t line is also found when text comes after it", "QUERY_TIMEOUT",
+     re.compile(REAL_QUERY_TIMEOUT.pattern.replace("\\.?[ \\t\\r]*$", "", 1), REAL_QUERY_TIMEOUT.flags), "problems_time_limits"),
+    ("97-7 a stderr of only a CRLF counts as text", "failed_before_the_checks",
+     lambda code, out, err: code > 0 and bool(err.strip("\n")) and not fix_test.stopped_at_time_limit(out, err), "problems_statuses"),
+    ("97-6 the -t line is read on the first line of stderr only", "QUERY_TIMEOUT",
+     re.compile(REAL_QUERY_TIMEOUT.pattern.replace("(?im)", "(?i)")), "problems_time_limits"),
+    ("97-4 a ~ before a backslash is another account's home", "names_another_home",
+     lambda path: path.startswith("~") and len(path) > 1 and path[1] != "/", "problems_home_in_settings"),
+    ("97-4 only a name that starts with a letter is another account's home", "names_another_home",
+     lambda path: path.startswith("~") and len(path) > 1 and path[1].isalpha(), "problems_home_in_settings"),
+    ("97-5 a relative key or password path is accepted", "ABSOLUTE_SETTINGS", ("result_dir",), "problems_home_in_settings"),
+    ("104-1b any text on stderr counts as a server error", "failed_before_the_checks",
+     lambda code, out, err: code > 0 and bool(err.strip()) and not fix_test.stopped_at_time_limit(out, err), "problems_statuses"),
+    ("104-1a a death by a signal counts as failed before the checks", "failed_before_the_checks",
+     lambda code, out, err: fix_test.SERVER_ERROR.search(err) is not None and not fix_test.stopped_at_time_limit(out, err), "problems_statuses"),
+    ("104-1b a message of level 10 is a server error", "SERVER_ERROR", re.compile(r"\bMsg \d+, Level (?:1[0-9]|2[0-5])\b"), "problems_statuses"),
+    ("104-1b level 11 is not a server error", "SERVER_ERROR", re.compile(r"\bMsg \d+, Level (?:1[2-9]|2[0-5])\b"), "problems_statuses"),
+    ("104-1b level 25 is not a server error", "SERVER_ERROR", re.compile(r"\bMsg \d+, Level (?:1[1-9]|2[0-4])\b"), "problems_statuses"),
+    ("104-1b level 26 is a server error", "SERVER_ERROR", re.compile(r"\bMsg \d+, Level (?:1[1-9]|2[0-6])\b"), "problems_statuses"),
+    ("97-8 a sqlcmd that said nothing gets a reason with a colon after the exit code", "failed_with_exit_code",
+     lambda code, text: f"sqlcmd failed with exit code {code}: {text}", "problems_statuses"),
+    ("97-3 the result_columns cap is read on the stripped text", "check_input", check_input_with_the_cap_on_stripped_text, "problems_input_limits"),
+    ("N2 a call that failed before the checks is never known as that", "failed_before_the_checks", lambda code, out, err: False, "problems_statuses"),
+    ("N2 a call that stopped at -t with an exit code and no rows also counts as failed before the checks", "failed_before_the_checks",
+     lambda code, out, err: code > 0 and fix_test.SERVER_ERROR.search(err) is not None, "problems_statuses"),
+    ("N2 a sqlcmd that said nothing on stderr also counts as failed before the checks", "failed_before_the_checks",
+     lambda code, out, err: code > 0 and not fix_test.stopped_at_time_limit(out, err), "problems_statuses"),
+    # #104 finding 2: plants 07, 11 and 12 of field-2, each a part of the -t line that only a full line shows
+    ("104-2 plant 07 the -t line with a full stop is not read", "QUERY_TIMEOUT",
+     re.compile(REAL_QUERY_TIMEOUT.pattern.replace("\\.?", "", 1), REAL_QUERY_TIMEOUT.flags), "problems_time_limits"),
+    ("104-2 plant 11 the -t line after the driver lead is not read", "QUERY_TIMEOUT",
+     re.compile(REAL_QUERY_TIMEOUT.pattern.replace("(?:[^\\r\\n]*?: )?", "", 1), REAL_QUERY_TIMEOUT.flags), "problems_time_limits"),
+    ("104-2 plant 12 the -t line with Query is not read", "QUERY_TIMEOUT",
+     re.compile(REAL_QUERY_TIMEOUT.pattern.replace("(?:query )?", "", 1), REAL_QUERY_TIMEOUT.flags), "problems_time_limits"),
+    # #104 finding 5: plants 01, 05, 08 and 10 of field-2
+    ("104-5 plant 01 a yes row with another count and missing rows gets both reasons", "row_reasons", row_reasons_with_both, "problems_row_counts"),
+    ("104-5 plant 05 timeout_seconds has no default", "timeout_of", lambda settings: settings["timeout_seconds"], "problems_time_limits"),
+    ("104-5 plant 08 a crash after the claim keeps the claim", "crashed",
+     lambda problem: (fix_test.fail("error", [f"the step failed: {problem.__class__.__name__}"]), True), "problems_claim"),
+    ("104-5 plant 10 a repeated variant_id counts", "check_ids", check_ids_by_set, "problems_parse"),
+    ("a kept error does not say how to run again", "kept_error", lambda reason: fix_test.fail("error", [reason]), "problems_statuses"),
+    ("sqlcmd without -l", "sqlcmd_arguments", without_flag("-l", True), "problems_ok_run_and_batch"),
+    ("the lowest timeout_seconds is 10", "MIN_TIMEOUT_SECONDS", 10, "problems_input"),
+    ("the highest timeout_seconds is 65545", "MAX_TIMEOUT_SECONDS", 65545, "problems_input"),
+    ("a float is a whole number", "is_int", lambda value: isinstance(value, (int, float)) and not isinstance(value, bool), "problems_input"),
+    # #63 second part: N3, N5, K3 and the cases c3, c4, c5, c8, e1 and e2 (plants C3 to C8, and the P10 to P13, P15, P18 and T4 of field-2's round 3)
+    ("N3 result_columns has no cap", "MAX_RESULT_COLUMNS_CHARS", 10 ** 9, "problems_input_limits"),
+    ("N3 the cap of result_columns is 3999", "MAX_RESULT_COLUMNS_CHARS", 3999, "problems_input_limits"),
+    ("P10 runs may not be 20", "MAX_RUNS", 19, "problems_input_limits"),
+    ("P11 20 variants are too many", "MAX_VARIANTS", 19, "problems_input_limits"),
+    ("P12 a variant of 100000 characters is too long", "MAX_VARIANT_CHARS", 99999, "problems_input_limits"),
+    ("P15 error_message keeps its last 300 characters", "parse_variants", parse_variants_keeping_the_end, "problems_error_message_cap"),
+    ("P18 the original is the first row of the output", "original_of", lambda variants: variants[0], "problems_row_counts"),
+    ("N5 a yes row is counted whatever its missing and extra rows", "has_no_difference", lambda variant: True, "problems_row_counts"),
+    ("N5 only missing_rows must be 0", "has_no_difference", lambda variant: variant["missing_rows"] == 0, "problems_row_counts"),
+    ("N5 only extra_rows must be 0", "has_no_difference", lambda variant: variant["extra_rows"] == 0, "problems_row_counts"),
+    ("97-1 a NULL missing_rows or extra_rows counts as 0", "has_no_difference",
+     lambda variant: not variant["missing_rows"] and not variant["extra_rows"], "problems_row_counts"),
+    ("97-1 a NULL missing_rows counts as 0", "has_no_difference",
+     lambda variant: not variant["missing_rows"] and variant["extra_rows"] == 0, "problems_row_counts"),
+    ("97-1 a NULL extra_rows counts as 0", "has_no_difference",
+     lambda variant: variant["missing_rows"] == 0 and not variant["extra_rows"], "problems_row_counts"),
+    ("T4 the approver's key path is not read with ~ as the home folder", "check_token", check_token_without_the_home_folder, "problems_approval"),
+    ("K3 the test for an absolute result_dir does not read ~", "is_absolute_folder", lambda path: os.path.isabs(path), "problems_result_dir"),
+    ("97-2 the test for an absolute result_dir also accepts any text that starts with ~", "is_absolute_folder",
+     lambda path: os.path.isabs(os.path.expanduser(path)) or path.startswith("~"), "problems_result_dir"),
+    ("97-4 a ~name is read as another account's home", "names_another_home", lambda path: False, "problems_home_in_settings"),
+    ("97-4 a ~ alone is refused", "names_another_home", lambda path: path.startswith("~") and not path.startswith(("~/", "~\\")),
+     "problems_home_in_settings"),
+    ("97-4 only result_dir is checked for ~name", "HOME_SETTINGS", ("result_dir",), "problems_home_in_settings"),
+    ("97-4 only the key and the password file are checked for ~name", "HOME_SETTINGS", ("approver_public_key", "password_file"), "problems_home_in_settings"),
+    ("111-5 an empty home is read as the root of the drive", "reads_an_empty_home", lambda path: False, "problems_home_in_settings"),
+    ("137-3 only an empty home is read as the root of the drive, a home of / is not", "reads_an_empty_home",
+     lambda path: path.startswith("~") and os.path.expanduser("~") == "", "problems_home_in_settings"),
+    ("154-08 only an empty home and a home of / are read as the root of the drive, a home of // is not", "reads_an_empty_home",
+     lambda path: path.startswith("~") and os.path.expanduser("~") in ("", "/"), "problems_home_in_settings"),
+    ("111-6 a relative home is checked for result_dir only", "is_absolute_folder",
+     lambda path: (path.startswith("~") and not path.endswith("results")) or os.path.isabs(fix_test.home_path(path)), "problems_home_in_settings"),
+    ("97-5 the password file path is not read with ~ as the home folder", "read_password", read_password_without_the_home_folder, "problems_home_in_settings"),
+    ("K3 the step uses result_dir as written", "result_folder", lambda settings: settings["result_dir"], "problems_result_dir"),
+    ("C3 the column test asks only the first column", "OBJECT_MATCHES", objects_replacing(COLUMN_TEST, "AND   c.column_id = 1\n           " + COLUMN_TEST),
+     "problems_object_text"),
+    ("C4 the count reads no row of the temp table", "CHECKS", checks_replacing("objects_with_changing_rights", "FROM #fix_test_objects AS m",
+                                                                         "FROM #fix_test_objects AS m WHERE 1 = 0"), "problems_object_text"),
+    ("C5 the names read no row", "CHECKS", checks_replacing("objects_with_changing_rights_names", "SELECT TOP (5)", "SELECT TOP (0)"), "problems_object_text"),
+    ("e2 the names keep more than 5 objects", "CHECKS", checks_replacing("objects_with_changing_rights_names", "SELECT TOP (5)", "SELECT TOP (500)"),
+     "problems_object_text"),
+    ("C6 the harness is not left out of the EXECUTE test", "OBJECT_MATCHES", objects_replacing(HARNESS_EXCLUSION + "\n        AND ", ""),
+     "problems_object_text"),
+    ("C7 the harness is left out of every right, not only EXECUTE", "OBJECT_MATCHES",
+     objects_replacing("WHERE o.is_ms_shipped = 0\n", "WHERE o.is_ms_shipped = 0\nAND   " + HARNESS_EXCLUSION + "\n"), "problems_object_text"),
+    ("C8 the column test is not tied to its object", "OBJECT_MATCHES", objects_replacing("WHERE c.object_id = o.object_id", "WHERE 1 = 1"),
+     "problems_object_text"),
+    ("a NULL at a check passes", "check_rights", lambda cells, config: REAL_CHECK_RIGHTS(
+        {k: (WANTED.get(k) or v) if v == "NULL" else v for k, v in cells.items()}, config), "problems_nulls"),
+]
+# One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
+RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
+                 ("source instance", "source instance"), ("sysadmin", "sysadmin"), ("db_owner", "db_owner"), ("db_datawriter", "db_datawriter"),
+                 ("db_ddladmin", "db_ddladmin"), ("server allow list", "server permission"), ("database allow list", "database permission"),
+                 ("object rights", "object rights"), ("schema rights", "schema rights"), ("impersonation", "impersonation"),
+                 ("other databases", "other databases"), ("linked servers", "linked servers"), ("instance settings", "instance settings"),
+                 ("TRUSTWORTHY", "trustworthy"), ("DB_CHAINING", "db chaining"), ("harness exists", "harness missing"),
+                 ("harness execute", "harness not executable"), ("harness definition visible", "harness not visible"),
+                 ("harness hash", "harness changed"), ("harness EXECUTE AS", "harness EXECUTE AS"), ("harness signature", "harness signed")]
+# Planted defects of install.sql and of the restore of the harness, each with the live case that must fail on it (#76). Each is
+# (description, text in install.sql, its replacement, case). The case "restore" has no install.sql text: it runs the restore without its SET lines.
+INSTALL_PLANTS = [
+    ("install.sql does not refuse a three-part name", "        OR d.referenced_database_name IS NOT NULL\n", "", "names"),
+    ("install.sql does not refuse a one-part name of a user object (EXECUTE awl_test_proc;)",
+     "        OR\n        (\n            d.referenced_database_name IS NULL\n            AND d.referenced_id IS NULL\n            AND EXISTS\n"
+     "                (\n                    SELECT\n                        1/0\n                    FROM [$(copy_db)].sys.objects AS u\n"
+     "                    WHERE u.name = d.referenced_entity_name\n                    AND   u.is_ms_shipped = 0\n                )\n        )\n", "", "names"),
+    ("install.sql refuses every row with no referenced_id, so it refuses the course harness",
+     "WHERE u.name = d.referenced_entity_name\n", "WHERE 1 = 1\n", "hidden"),
+    ("install.sql does not refuse a three-part name of tempdb (plant L05 of field-2, #137)",
+     "    WHERE d.referencing_id = OBJECT_ID(N'[$(copy_db)].dbo.CompareQueryVariants')\n",
+     "    WHERE d.referencing_id = OBJECT_ID(N'[$(copy_db)].dbo.CompareQueryVariants')\n    AND   ISNULL(d.referenced_database_name, N'') <> N'tempdb'\n", "names"),
+    ("the user batch does not deny EXECUTE to fix_test, so a first install that stops after it leaves a grant to public (#137, field-2 finding 2)",
+     "DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;\nGO\n", "SET NOCOUNT ON;\nGO\n", "first"),
+    ("install.sql does not refuse a hidden object that holds a right", "IF @hidden > 0", "IF @hidden < 0", "hidden"),
+    ("install.sql refuses a hidden object that holds no right", "AND\n(\n    (\n        a.object_id <> OBJECT_ID(N'dbo.CompareQueryVariants')",
+     "AND\n(\n    1 = 1\n    OR\n    (\n        a.object_id <> OBJECT_ID(N'dbo.CompareQueryVariants')", "hidden"),
+    ("install.sql does not look at column grants of a hidden object", "AND   HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE', c.column_name, N'COLUMN') = 1",
+     "AND   1 = 0", "hidden"),
+    ("install.sql does not look at UPDATE on a hidden table or on its columns",
+     ("    OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE') = 1\n", "AND   HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE', c.column_name, N'COLUMN') = 1"),
+     ("", "AND   1 = 0"), "hidden"),
+    ("install.sql does not look at EXECUTE on a hidden procedure", "        AND HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
+     "        AND 1 = 0\n", "hidden"),
+    ("the start of the changes does not deny EXECUTE to fix_test (#111)",
+     "        N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n", "        N'SET NOCOUNT ON;';\nEND;\nGO\n", "denies"),
+    ("the refusal of 50006 does not deny EXECUTE to fix_test",
+     "            N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n", "            N'SET NOCOUNT ON;';\n    END;\n", "denies"),
+    ("the DENY of the start of the changes has no CASCADE, so a grant WITH GRANT OPTION stops it",
+     "        N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n",
+     "        N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test];';\nEND;\nGO\n", "denies"),
+    ("the DENY of the refusal of 50006 has no CASCADE",
+     "            N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n",
+     "            N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test];';\n    END;\n", "denies"),
+    ("the start of the changes revokes the user's EXECUTE instead of denying it, so a grant to public stays",
+     "        N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n",
+     "        N'REVOKE EXECUTE ON dbo.CompareQueryVariants FROM [fix_test] CASCADE;';\nEND;\nGO\n", "denies"),
+    ("the refusal of 50006 revokes the user's EXECUTE instead of denying it",
+     "            N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n",
+     "            N'REVOKE EXECUTE ON dbo.CompareQueryVariants FROM [fix_test] CASCADE;';\n    END;\n", "denies"),
+    ("EXECUTE is granted before the check of the hidden objects, not in the last batch",
+     ("GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];\n", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n"),
+     ("GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];\n", "SET NOCOUNT ON;\nGO\n"), "hidden"),
+    ("a clean install never grants EXECUTE", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n", "SET NOCOUNT ON;\nGO\n", "denies"),
+    ("the restore of the harness does not set QUOTED_IDENTIFIER and ANSI_NULLS", None, None, "restore"),
+    # #233 item 1 (field-2): the two columns that install.sql prints for the settings of the harness, each read from the wrong place or wrong for 0
+    ("install.sql prints quoted_identifier_on from uses_ansi_nulls", "quoted_identifier_on = CASE m.uses_quoted_identifier", "quoted_identifier_on = CASE m.uses_ansi_nulls", "options"),
+    ("install.sql prints ansi_nulls_on as yes for 0", "    ansi_nulls_on = CASE m.uses_ansi_nulls WHEN 1 THEN 'yes' WHEN 0 THEN 'no' END\n",
+     "    ansi_nulls_on = CASE m.uses_ansi_nulls WHEN 1 THEN 'yes' WHEN 0 THEN 'yes' END\n", "options"),
+    # #233 item 3: no install.sql text. The live case that gives a restore a user of its own runs HARNESS_RESTORE_FIXED_LIST instead of HARNESS_RESTORE.
+    ("the restore of the harness gives back only the fixed list of grants and denies, so the deny of any other user is lost", None, None, "restore"),
+]
+
+
+def plant_parts(old, new):
+    """The (old, new) pairs of a plant: one pair, or several when a plant changes two places of install.sql."""
+    return list(zip(old, new)) if isinstance(old, tuple) else [(old, new)]
+
+
+def problems_process_fake_cuts_only_the_check_row():
+    """The process fake (test-data/fake_sqlcmd.py) cuts the cells of the check row at 256 characters on both of its paths (it printed first, or
+    it printed at the end), and cuts nothing else: a harness row of 400 characters comes back whole, and so does the first line of a batch
+    that does not print the check row. The step runs one batch, and it always names the table of the check row, so the last part calls the
+    shim with a batch of its own."""
+    problems = Problems()
+    names, cut = long_names()
+    for printed_first in (False, True):
+        step = {"stdout": check_row(**extra("database_permissions_extra", 40, names)), "output_first": printed_first}
+        fake = FakeSqlcmd([step], real=True)
+        try:
+            out = fake.run(fake.document())
+            if (out["status"], out["reasons"]) != ("precondition", [DDLADMIN_REASONS[1]]):
+                problems.append(f"the process fake (output_first {printed_first}) gave a list of {len(names)} characters as {out.get('reasons')}, not its first {len(cut)}")
+        finally:
+            fake.close()
+    run = harness_row(1, "original", "original") + harness_row(2, "a", "yes") + harness_row(3, "b", "error", error="a" * 300 + "b" * 100)
+    fake = FakeSqlcmd(ok_scenario(run), real=True)
+    try:
+        out = fake.run(fake.document())
+        message = out["variants"][2]["error_message"] if out["status"] == "ok" else out
+        if message != "a" * 300:
+            problems.append(f"the process fake gave an error_message of 400 characters as {message!r}, not its first 300")
+    finally:
+        fake.close()
+    fake = FakeSqlcmd([{"stdout": "z" * 400 + "\r\n"}], real=True)
+    try:
+        batch_path = os.path.join(fake.dir.name, "other.sql")
+        with open(batch_path, "w", encoding="ascii") as f:
+            f.write("SELECT 1;\n")
+        shown = subprocess.run([shutil_which("sqlcmd"), "-i", batch_path], capture_output=True, timeout=60).stdout.decode("utf-8").strip()
+        if shown != "z" * 400:
+            problems.append(f"the process fake cut the first line of a batch that does not print the check row, to {len(shown)} characters")
+    finally:
+        fake.close()
+    return problems
+
+
+# The planted defects of the process fake: (description, file of test-data, old text, new text). Each runs the case on a copy of test-data.
+PROCESS_FAKE_PLANTS = [
+    ("the process fake cuts the first line of every batch, not only the batch of the check row", "sqlcmd_width.py",
+     ' or "INTO #fix_test_checks" not in batch', ""),
+    ("the process fake does not cut on the path that prints first", "fake_sqlcmd.py",
+     'if step.get("output_first"):\n    sys.stdout.buffer.write(sqlcmd_width.cut_check_row(batch, step.get("stdout", "")).encode("utf-8"))',
+     'if step.get("output_first"):\n    sys.stdout.buffer.write(step.get("stdout", "").encode("utf-8"))'),
+    ("the process fake does not cut on the path that prints at the end", "fake_sqlcmd.py",
+     'if not step.get("output_first"):\n    sys.stdout.buffer.write(sqlcmd_width.cut_check_row(batch, step.get("stdout", "")).encode("utf-8"))',
+     'if not step.get("output_first"):\n    sys.stdout.buffer.write(step.get("stdout", "").encode("utf-8"))'),
+]
+
+
+class ProcessTests(unittest.TestCase):
+    """Real processes: the shim and fake sqlcmd, and approval-gate's own command line."""
+
+    def test_the_process_fake_cuts_the_check_row_and_nothing_else(self):
+        self.assertEqual(list(problems_process_fake_cuts_only_the_check_row()), [])
+
+    def test_the_real_shim_gets_the_arguments_and_the_batch(self):
+        fake = FakeSqlcmd(ok_scenario(), real=True)
+        try:
+            out = fake.run(fake.document())
+            self.assertEqual((out["status"], out["continue"], out["matching"]), ("ok", True, [2]), out)
+            calls = fake.calls()
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0]["args"][calls[0]["args"].index("-s") + 1], S)
+            self.assertEqual(calls[0]["password"], PASSWORD)
+            self.assertEqual(calls[0]["sqlcmd_variables"], ["SQLCMDPASSWORD"])
+            self.assertEqual(decoded_batch_texts(calls[0]["batch"].partition("INSERT #variants")[2])[1::2], [v["variant_sql"] for v in make_action()["payload"]["variants"]])
+        finally:
+            fake.close()
+
+    def test_a_slow_real_process_with_no_output_keeps_the_claim_at_the_time_limit(self):
+        # Nothing was printed before the kill, however long the process took to start, so this does not depend on load. The
+        # server was reached, so the variants may have run, and the claim stays.
+        fake = FakeSqlcmd([{"stdout": "", "sleep": 3}], real=True)
+        try:
+            # The step's limit has to be 11 seconds or more, so the kill happens after 1 second here: the real kill, with the real
+            # partial output, and not a wait of 11 seconds.
+            with mock.patch.object(fix_test, "run_sqlcmd", lambda command, env, timeout: REAL_RUN_SQLCMD(command, env, 1)):
+                out = fake.run(fake.document(), timeout_seconds=11)
+            self.assertEqual((out["status"], out["reasons"], fake.claim_files()), (
+                "error", [f"the call ended before a check row came back, so the variants may have run: sqlcmd did not finish in 11 seconds. {RETRY}"],
+                [fake.claim_name()]))
+        finally:
+            fake.close()
+
+    def test_a_slow_real_process_that_printed_the_checks_is_an_error_at_the_time_limit(self):
+        # The partial output of a killed process is what the step judges: the check row came first, so the variants may have run.
+        # The limit of the step has to start after the fake has flushed the row, whatever the load. The fake writes a marker
+        # file once it has flushed, and this run of the process waits for the marker and only then starts the clock. It is
+        # the same Popen and communicate that subprocess.run uses, so the kill and the partial output are the real ones.
+        marker_dir = tempfile.TemporaryDirectory()
+        marker = os.path.join(marker_dir.name, "flushed")
+        fake = FakeSqlcmd([{"stdout": check_row(), "sleep": 3, "output_first": True, "marker": marker}], real=True)
+        try:
+            def run_after_marker(command, env, timeout):
+                with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+                    try:
+                        waited = time.monotonic()
+                        while not os.path.exists(marker):
+                            if time.monotonic() - waited > 120:
+                                raise AssertionError("the fake did not write its marker in 120 seconds")
+                            time.sleep(0.05)
+                        process.communicate(timeout=1)
+                    except subprocess.TimeoutExpired as expired:
+                        process.kill()
+                        expired.stdout, expired.stderr = process.communicate()
+                        raise
+                    except BaseException:
+                        process.kill()
+                        raise
+                    raise AssertionError("the fake finished before the limit")
+
+            with mock.patch.object(fix_test, "run_sqlcmd", run_after_marker):
+                out = fake.run(fake.document(), timeout_seconds=11)
+            self.assertTrue(os.path.exists(marker))
+            self.assertEqual((out["status"], out["reasons"], fake.claim_files()), (
+                "error", [f"the checks passed and then the call failed, so the variants may have run: sqlcmd did not finish in 11 seconds. {RETRY}"],
+                [fake.claim_name()]))
+        finally:
+            fake.close()
+            marker_dir.cleanup()
+
+    def test_a_real_process_that_ends_at_its_own_time_limit_shows_the_check_row_and_exits_0(self):
+        # The shape of the real sqlcmd at -t: exit 0, the check row on stdout, "Timeout expired" on stderr.
+        fake = FakeSqlcmd([{"stdout": check_row(), "stderr": "Timeout expired", "exit": 0}], real=True)
+        try:
+            out = fake.run(fake.document())
+            self.assertEqual((out["status"], out["reasons"], fake.claim_files()), (
+                "error", [f"the checks passed and then the call failed, so the variants may have run: sqlcmd stopped the batch at its own time limit of 10 seconds. {RETRY}"],
+                [fake.claim_name()]))
+        finally:
+            fake.close()
+
+    def test_the_hash_in_an_approval_gate_request_is_the_hash_fix_test_checks(self):
+        for sample in (make_action(), {"kind": "k", "target": "t", "payload": {"x": "café", "y": [1, 2.5, None]}}):
+            run = subprocess.run([sys.executable, os.path.join(HERE, "..", "approval-gate", "approval_gate.py"), "request"],
+                                 input=json.dumps({"action": sample, "run_key": "k", "approvers": ["a"], "now": "2026-01-15T03:00:00Z",
+                                              "resume_url": "http://127.0.0.1:8080/resume/1"}).encode("utf-8"),
+                                 capture_output=True)
+            self.assertEqual(json.loads(run.stdout)["request"]["payload_hash"], fix_test.payload_hash(sample))
+
+
+@unittest.skipUnless(REAL_OPENSSL, "openssl is not on PATH, so the real signature is not checked")
+class RealSignatureTests(unittest.TestCase):
+    """The one case that signs with a throwaway key and lets the real openssl verify, as the approver's signer and the step do."""
+
+    def openssl(self, *args, data=None):
+        done = subprocess.run([REAL_OPENSSL, *args], input=data, capture_output=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_a_token_signed_with_a_throwaway_key_is_verified_by_real_openssl(self):
+        with tempfile.TemporaryDirectory() as folder:
+            keys = {name: os.path.join(folder, name + ".pem") for name in ("approver", "stranger")}
+            for path in keys.values():
+                self.openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", path)
+            public = os.path.join(folder, "approver.pub.pem")
+            self.openssl("pkey", "-in", keys["approver"], "-pubout", "-out", public)
+            action = make_action()
+
+            def signed_by(name):
+                return lambda signing_input: self.openssl("dgst", "-sha256", "-sign", keys[name], data=signing_input)
+
+            for label, make, want in [
+                    ("the approver's key", lambda: make_token(action, signer=signed_by("approver")), ("ok", [])),
+                    ("another key", lambda: make_token(action, signer=signed_by("stranger")),
+                     ("precondition", ["the signature of the token does not verify against the approver's public key"])),
+                    ]:
+                fake = FakeSqlcmd(ok_scenario(), fake_openssl=False)
+                try:
+                    doc = dict(fake.document(action), approval_token=make())
+                    out = fake.run(doc, approver_public_key=public)
+                    self.assertEqual((out["status"], out["reasons"]), want, label)
+                    self.assertEqual(len(fake.calls()), 1 if want[0] == "ok" else 0, label)
+                finally:
+                    fake.close()
+            # The shown claims change after the approver signed: the first two parts differ from what was signed.
+            token = make_token(action, signer=signed_by("approver"))
+            head, body, signature = token.split(".")
+            changed = b64(json.dumps({"iss": "agent-workflows-lab", "sub": OWNER, "exp": int(time.time()) + 99999, "decisions": []}).encode("utf-8"))
+            fake = FakeSqlcmd(ok_scenario(), fake_openssl=False)
+            try:
+                out = fake.run(dict(fake.document(action), approval_token=f"{head}.{changed}.{signature}"), approver_public_key=public)
+                self.assertEqual((out["status"], out["reasons"], len(fake.calls())), (
+                    "precondition", ["the signature of the token does not verify against the approver's public key"], 0))
+            finally:
+                fake.close()
+
+    def test_a_signature_not_the_key_size_and_a_key_that_is_not_rsa_never_reach_openssl(self):
+        """Issue 251: openssl reads only the key's size of signature bytes and checks with any key kind, so fix_test.py reads the
+        key from the PEM itself. Each refusal has its reason and no openssl call; a good signature of each RSA size still passes."""
+        action = make_action()
+        with tempfile.TemporaryDirectory() as folder:
+            def key(name, *options):
+                private, public = os.path.join(folder, name + ".pem"), os.path.join(folder, name + ".pub.pem")
+                made = subprocess.run([REAL_OPENSSL, "genpkey", *options, "-out", private], capture_output=True)
+                if made.returncode != 0:
+                    return None, made.stderr.decode("ascii", "replace").strip()[:200]
+                self.openssl("pkey", "-in", private, "-pubout", "-out", public)
+                return (private, public), None
+
+            def sign(private, signing_input):
+                return self.openssl("dgst", "-sha256", "-sign", private, data=signing_input)
+
+            def check(label, token, public, want, openssl_calls):
+                calls = []
+                fake = FakeSqlcmd(ok_scenario(), fake_openssl=False)
+                try:
+                    with mock.patch.object(fix_test, "run_openssl", lambda command, real=fix_test.run_openssl: calls.append(command) or real(command)):
+                        out = fake.run(dict(fake.document(action), approval_token=token), approver_public_key=public)
+                    self.assertEqual((out["status"], out["reasons"], len(calls)), want + (openssl_calls,), label)
+                finally:
+                    fake.close()
+
+            refused = ("precondition", [fix_test.NOT_VERIFIED])
+            rsa = {}
+            for bits in (2048, 3072, 4096):
+                rsa[bits], problem = key(f"rsa{bits}", "-algorithm", "RSA", "-pkeyopt", f"rsa_keygen_bits:{bits}")
+                self.assertIsNone(problem, f"openssl could not make an RSA key of {bits} bits")
+            for bits in (1024, 2047):  # #305: a good signature of a real key under 2048 bits is refused with its size, before openssl
+                made, problem = key(f"small{bits}", "-algorithm", "RSA", "-pkeyopt", f"rsa_keygen_bits:{bits}")
+                self.assertIsNone(problem, f"openssl could not make an RSA key of {bits} bits")
+                small = make_token(action, signer=lambda signing_input, private=made[0]: sign(private, signing_input))
+                check(f"a good signature of a {bits}-bit key", small, made[1],
+                      ("precondition", [fix_test.KEY_TOO_SMALL.format(bits=bits, minimum=2048)]), 0)
+            signature_of = {bits: sign(rsa[bits][0], b"x") for bits in rsa}
+            for bits, (private, public) in rsa.items():
+                good = make_token(action, signer=lambda signing_input, private=private: sign(private, signing_input))
+                head, body, text = good.split(".")
+                signature = fix_test.b64url_decode(text)
+                other = {2048: 3072, 3072: 4096, 4096: 2048}[bits]
+                cases = [("a good signature", good, ("ok", []), 1),
+                         ("one byte short", f"{head}.{body}.{b64(signature[:-1])}", refused, 0),
+                         ("one byte long", f"{head}.{body}.{b64(signature + signature[:1])}", refused, 0),
+                         (f"the size of a {other} bit key", f"{head}.{body}.{b64(signature_of[other])}", refused, 0)]
+                cases += [(f"{n} characters added to the third part", f"{good}{'A' * n}",  # 1 more than a multiple of 4 is no base64
+                           ("precondition", [DOES_NOT_DECODE]) if (len(text) + n) % 4 == 1 else refused, 0) for n in (1, 2, 50)]
+                if len(text) % 4:  # the last character has bits that no byte uses: setting one keeps the bytes and changes the text
+                    unused = text[:-1] + B64URL[B64URL.index(text[-1]) ^ 1]
+                    cases.append(("an unused bit set in the third part", f"{head}.{body}.{unused}",
+                                  ("precondition", ["the token's third part is not the standard base64url text of its signature"]), 0))
+                for label, token, want, openssl_calls in cases:
+                    with self.subTest(f"RSA {bits}: {label}"):
+                        check(f"RSA {bits}: {label}", token, public, want, openssl_calls)
+            for label, options in (("an EC key", ("-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256")), ("an Ed25519 key", ("-algorithm", "ED25519"))):
+                with self.subTest(label):
+                    pair, problem = key(label.split()[1].lower(), *options)
+                    if pair is None:
+                        self.skipTest(f"openssl on this machine cannot make {label}: {problem}")
+                    signer = (lambda signing_input: sign(pair[0], signing_input)) if "EC" in label else None
+                    token = make_token(action, signer=signer or (lambda signing_input: sign(rsa[2048][0], signing_input)))
+                    check(label, token, pair[1], ("precondition", [fix_test.KEY_NOT_RSA]), 0)
+            with open(rsa[2048][0], "rb") as f:
+                private_text = f.read()
+            good = make_token(action, signer=lambda signing_input: sign(rsa[2048][0], signing_input))
+            for label, content in (("a PEM that is not a key", b"-----BEGIN PUBLIC KEY-----\nZmFrZQ==\n-----END PUBLIC KEY-----\n"),
+                                   ("an empty file", b""), ("the private key named by mistake", private_text),
+                                   ("an RSA key with a byte after it", rsa_public_pem(256).replace("-----END", "AA==\n-----END").encode("ascii"))):
+                with self.subTest(label):
+                    path = os.path.join(folder, "bad-" + hashlib.sha256(label.encode("ascii")).hexdigest()[:12] + ".pem")
+                    with open(path, "wb") as f:
+                        f.write(content)
+                    check(label, good, path, ("precondition", [fix_test.KEY_NOT_READ]), 0)
+
+    def test_openssl_checks_with_the_pem_block_that_was_read_and_not_another_block_of_the_file(self):
+        """PR 283 review (field-2): openssl loads PEM blocks that PUBLIC_KEY_PEM skips (a BEGIN line with a space at its end, a
+        base64 line with a tab at its end, BEGIN RSA PUBLIC KEY). openssl is given only the block that was read, so a token passes
+        only under the key whose kind and size were checked. Since #304 a file of two blocks is refused by the reader with no
+        openssl call; a file of one block still gives openssl the block and not the file. Keys made here by openssl."""
+        action = make_action()
+        with tempfile.TemporaryDirectory() as folder:
+            def key(name, bits=None, curve=None):
+                private, public = os.path.join(folder, name + ".pem"), os.path.join(folder, name + ".pub.pem")
+                options = ("-algorithm", "EC", "-pkeyopt", f"ec_paramgen_curve:{curve}") if curve else ("-algorithm", "RSA", "-pkeyopt", f"rsa_keygen_bits:{bits}")
+                self.openssl("genpkey", *options, "-out", private)
+                self.openssl("pkey", "-in", private, "-pubout", "-out", public)
+                with open(public, "rb") as f:
+                    return private, lf(f.read())
+
+            def lf(pem_bytes):
+                # OpenSSL on Windows writes a PEM file in text mode, with CRLF line ends. The cases below build their line ends from
+                # LF (the CRLF case adds the CR itself, and two cases edit the text at a line feed), so the bytes are read as LF.
+                return pem_bytes.replace(b"\r\n", b"\n")
+
+            def token(private, extra=b""):
+                good = make_token(action, signer=lambda signing_input: self.openssl("dgst", "-sha256", "-sign", private, data=signing_input))
+                head, body, text = good.split(".")
+                return f"{head}.{body}.{b64(fix_test.b64url_decode(text) + extra)}", len(fix_test.b64url_decode(text) + extra)
+
+            ec_private, ec_public = key("ec", curve="P-256")
+            ec_token, ec_size = token(ec_private)  # header RS256, an ECDSA signature
+            rsa_ec_size = key("rsa-ec-size", bits=8 * ec_size)[1]  # an RSA key whose size is the ECDSA signature's
+            # The two ECDSA cases lower RSA_MIN_BITS to that key's size, so that the block rule and not the size rule refuses them.
+            a_private, a_public = key("a", bits=2048)
+            b_private, b_public = key("b", bits=2048)
+            a_rsa_public = os.path.join(folder, "a.rsapub.pem")
+            self.openssl("rsa", "-in", a_private, "-RSAPublicKey_out", "-out", a_rsa_public)
+            with open(a_rsa_public, "rb") as f:
+                a_pkcs1 = lf(f.read())
+            self.assertIn(b"-----BEGIN RSA PUBLIC KEY-----", a_pkcs1)
+            c257 = key("c257", bits=2056)[1]
+            ec_lines = ec_public.split(b"\n")
+            ec_lines[1] += b"\t"
+            one_block, accepted = ("precondition", [fix_test.KEY_MANY_BLOCKS]), ("ok", [])
+            cases = [
+                ("an EC key with a space after its BEGIN line, then an RSA key of the ECDSA size; an ECDSA signature",
+                 ec_public.replace(b"-----\n", b"----- \n", 1) + rsa_ec_size, ec_token, one_block),
+                ("an EC key with a tab after a base64 line, then an RSA key of the ECDSA size; an ECDSA signature",
+                 b"\n".join(ec_lines) + rsa_ec_size, ec_token, one_block),
+                ("a BEGIN RSA PUBLIC KEY block, then an RSA key of 257 bytes; its good signature with one byte added",
+                 a_pkcs1 + c257, token(a_private, b"\x00")[0], one_block),
+                ("two keys A then B; signed by A", a_public + b_public, token(a_private)[0], one_block),
+                ("two keys A then B; signed by B", a_public + b_public, token(b_private)[0], one_block),
+                ("the key with CRLF line ends; a good signature", a_public.replace(b"\n", b"\r\n"), token(a_private)[0], accepted),
+                ("a note line before the one block; a good signature", b"the approver's key\n" + a_public, token(a_private)[0], accepted),
+            ]
+            for number, (label, content, text, want) in enumerate(cases):
+                with self.subTest(label):
+                    path = os.path.join(folder, f"key-file-{number}.pem")
+                    with open(path, "wb") as f:
+                        f.write(content)
+                    calls = []
+                    fake = FakeSqlcmd(ok_scenario(), fake_openssl=False)
+                    try:
+                        with mock.patch.object(fix_test, "RSA_MIN_BITS", 8 * ec_size if number < 2 else fix_test.RSA_MIN_BITS), \
+                                mock.patch.object(fix_test, "run_openssl", lambda command, real=fix_test.run_openssl: calls.append(command) or real(command)):
+                            out = fake.run(dict(fake.document(action), approval_token=text), approver_public_key=path)
+                        self.assertEqual((out["status"], out["reasons"], len(calls)), want + (0 if want == one_block else 1,), label)
+                        if calls:
+                            self.assertNotIn(path, calls[0], label)
+                    finally:
+                        fake.close()
+            # #305: under the 2048-bit minimum, the RSA key of the ECDSA size, alone in its file
+            self.assertEqual(fix_test.rsa_key_size(rsa_ec_size)[2], [fix_test.KEY_TOO_SMALL.format(bits=8 * ec_size, minimum=2048)])
+
+
+class KeyReaderTests(unittest.TestCase):
+    """PR 283 review (field-2): one hand-made key for each rule of rsa_key_size, read with no openssl."""
+
+    def test_each_rule_of_the_key_reader(self):
+        modulus, exponent = b"\x00" + b"\xff" * 256, b"\x01\x00\x01"
+        oid, null = bytes.fromhex("06092a864886f70d010101"), b"\x05\x00"
+        good_rsa = der(0x30, der(0x02, modulus) + der(0x02, exponent))
+
+        def spki(algorithm=oid + null, rsa=good_rsa, bits=b"\x00", after_rsa=b"", after_bits=b"", after_spki=b""):
+            return der(0x30, der(0x30, algorithm) + der(0x03, bits + rsa + after_rsa) + after_bits) + after_spki
+
+        def pem(data, end="\n"):
+            return ("-----BEGIN PUBLIC KEY-----\n" + base64.encodebytes(data).decode("ascii") + "-----END PUBLIC KEY-----\n").replace("\n", end).encode("ascii")
+
+        good, not_read, not_rsa = (256, []), (None, [fix_test.KEY_NOT_READ]), (None, [fix_test.KEY_NOT_RSA])
+        blocks = (None, [fix_test.KEY_MANY_BLOCKS])
+
+        def too_small(bits):
+            return None, [fix_test.KEY_TOO_SMALL.format(bits=bits, minimum=2048)]
+
+        text = base64.b64encode(spki()).decode("ascii")
+        padded = base64.b64encode(spki(rsa=der(0x30, der(0x02, modulus[:-1]) + der(0x02, exponent)))).decode("ascii")
+        self.assertTrue(padded.endswith("=") and not text.endswith("="))
+        cases = [
+            ("the control: rsaEncryption, NULL, two positive INTEGERs", pem(spki()), good),
+            ("CRLF line ends", pem(spki(), "\r\n"), good),
+            ("two blocks: refused, one block only (#304)", pem(spki()) + rsa_public_pem(100).encode("ascii"), blocks),
+            ("a public key, then a private key block (#304)", pem(spki()) + pem(spki()).replace(b"PUBLIC", b"PRIVATE"), blocks),
+            ("a private key block, then a public key (#304)", pem(spki()).replace(b"PUBLIC", b"PRIVATE") + pem(spki()), blocks),
+            ("two public keys, the same key twice (#304)", pem(spki()) + pem(spki()), blocks),
+            ("a note line before the one block", b"the approver's key\n" + pem(spki()), good),
+            ("a public key, then a private key block with no END line (#304)",
+             pem(spki()) + pem(spki()).replace(b"PUBLIC", b"PRIVATE").split(b"-----END")[0], blocks),
+            ("a UTF-8 BOM before the one block", b"\xef\xbb\xbf" + pem(spki()), good),
+            ("rsaEncryption with no parameters", pem(spki(algorithm=oid)), not_rsa),
+            ("rsaEncryption with an INTEGER for parameters", pem(spki(algorithm=oid + der(0x02, b"\x00"))), not_rsa),
+            ("a byte after the bit string, inside the key", pem(spki(after_bits=null)), not_read),
+            ("a byte after the key", pem(spki(after_spki=b"\x00")), not_read),
+            ("a byte after the RSA key, inside the bit string", pem(spki(after_rsa=b"\x00")), not_read),
+            ("a byte after the exponent, inside the RSA key", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, exponent) + b"\x00"))), not_read),
+            ("a bit string with an unused bit", pem(spki(bits=b"\x01")), not_read),
+            ("a negative modulus", pem(spki(rsa=der(0x30, der(0x02, modulus[1:]) + der(0x02, exponent)))), not_read),
+            ("a negative exponent", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, b"\x81\x00\x01")))), not_read),
+            ("an empty modulus", pem(spki(rsa=der(0x30, der(0x02, b"") + der(0x02, exponent)))), not_read),
+            ("an empty exponent", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, b"")))), not_read),
+            # #305 item 3: the exponent is odd and 3 or more (under an exponent of 1 the padded digest verifies as its own signature)
+            ("an exponent of 0", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, b"\x00")))), not_read),
+            ("an exponent of 1", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, b"\x01")))), not_read),
+            ("an exponent of 2", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, b"\x02")))), not_read),
+            ("an exponent of 4", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, b"\x04")))), not_read),
+            ("an even exponent of 65536", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, b"\x01\x00\x00")))), not_read),
+            ("an exponent of 3", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, b"\x03")))), good),
+            # #305 item 1: a modulus of RSA_MIN_BITS (2048) bits or more
+            ("a modulus of 1024 bits", pem(spki(rsa=der(0x30, der(0x02, b"\x00" + b"\xff" * 128) + der(0x02, exponent)))), too_small(1024)),
+            ("a modulus of 2047 bits", pem(spki(rsa=der(0x30, der(0x02, b"\x7f" + b"\xff" * 255) + der(0x02, exponent)))), too_small(2047)),
+            ("a modulus of 2048 bits with only its top bit set", pem(spki(rsa=der(0x30, der(0x02, b"\x00\x80" + b"\x00" * 255) + der(0x02, exponent)))), good),
+            ("a modulus of 2049 bits is 257 bytes", pem(spki(rsa=der(0x30, der(0x02, b"\x01" + b"\xff" * 256) + der(0x02, exponent)))), (257, [])),
+            ("a modulus of 2047 bits with a needless zero byte in front", pem(spki(rsa=der(0x30, der(0x02, b"\x00\x7f" + b"\xff" * 255) + der(0x02, exponent)))), too_small(2047)),
+            ("an exponent of more than 64 bits", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, b"\x01" + b"\x00" * 7 + b"\x01")))), not_read),
+            ("an exponent of 64 bits", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, b"\x00" + b"\xff" * 8)))), good),
+            ("the modulus as its own exponent", pem(spki(rsa=der(0x30, der(0x02, modulus) + der(0x02, modulus)))), not_read),
+            ("a modulus of zero", pem(spki(rsa=der(0x30, der(0x02, b"\x00") + der(0x02, exponent)))), not_read),
+            ("a long length for a short item", pem(spki(rsa=der(0x30, der(0x02, modulus) + b"\x02\x81\x03" + exponent))), not_read),
+            ("a long length with a leading zero byte", pem(spki(rsa=der(0x30, b"\x02\x83\x00\x01\x01" + modulus + der(0x02, exponent)))), not_read),
+            ("an indefinite length", pem(b"\x30\x80" + spki()[4:] + b"\x00\x00"), not_read),
+            ("an item that runs past the data", pem(spki()[:-1]), not_read),
+            ("an OCTET STRING in place of the bit string", pem(spki().replace(b"\x03\x82\x01\x0f\x00", b"\x04\x82\x01\x0f\x00", 1)), not_read),
+            ("padding inside the base64", f"-----BEGIN PUBLIC KEY-----\n{text[:8]}===={text[8:]}\n-----END PUBLIC KEY-----\n".encode("ascii"), not_read),
+            ("base64 text after the padding", f"-----BEGIN PUBLIC KEY-----\n{padded}AAAA\n-----END PUBLIC KEY-----\n".encode("ascii"), not_read),
+            ("a character that is not base64", f"-----BEGIN PUBLIC KEY-----\n{text[:8]}.{text[8:]}\n-----END PUBLIC KEY-----\n".encode("ascii"), not_read),
+        ]
+        for label, content, want in cases:
+            with self.subTest(label):
+                size, block, reasons = fix_test.rsa_key_size(content)
+                self.assertEqual((size, reasons), want, label)
+                self.assertEqual(block is None, want[0] is None, label)
+        self.assertEqual(fix_test.rsa_key_size(b"the approver's key\n" + pem(spki()))[1], pem(spki()))
+
+    def test_a_key_file_that_cannot_be_read_is_refused_with_no_openssl_call(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(fix_test, "run_openssl", lambda command: calls.append(command)), \
+                mock.patch.object(fix_test.shutil, "which", lambda name: "/usr/bin/openssl"):
+            for label, path in (("a missing file", os.path.join(folder, "missing.pem")), ("a folder", folder)):
+                with self.subTest(label):
+                    reasons = fix_test.verify_signature(b"x.y", b"\x01" * 256, path)
+                    self.assertEqual(len(reasons), 1, label)
+                    self.assertTrue(reasons[0].startswith("the approver's public key file could not be read: "), (label, reasons))
+        self.assertEqual(calls, [])
+
+
+class OfflineTests(unittest.TestCase):
+    def test_the_checks_find_nothing_without_a_defect(self):
+        self.assertEqual(all_problems(), [])
+
+    def test_no_status_is_empty(self):
+        all_problems()
+        self.assertEqual(STATUSES - {"ok", "precondition", "unavailable", "error"}, set())
+        self.assertEqual(STATUSES, {"ok", "precondition", "unavailable", "error"})
+
+    def test_an_empty_input_is_a_precondition(self):
+        out = fix_test.run({}, {})
+        self.assertEqual(out["status"], "precondition")
+        self.assertIs(out["continue"], False)
+
+    def test_the_command_line_reads_a_file_and_exits_1_unless_ok(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "in.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("not json")
+            run = subprocess.run([sys.executable, os.path.join(HERE, "fix_test.py"), path], capture_output=True)
+            out = json.loads(run.stdout.decode("ascii"))
+            self.assertEqual(run.returncode, 1)
+            self.assertEqual((out["status"], out["reasons"]), ("precondition", ["the input could not be read as a JSON object: JSONDecodeError"]))
+
+
+# The case that must catch each planted defect, by the target it replaces. A defect that only crashes some
+# other check, or that a different case catches by accident, does not count.
+CATCHER = {
+    "check_hash": "problems_hash", "payload_hash": "problems_hash",
+    "check_target_text": "problems_target", "check_copy": "problems_target", "check_copy_of": "problems_target",
+    "claim": "problems_claim", "build_run_batch": "problems_ok_run_and_batch", "sqlcmd_arguments": "problems_ok_run_and_batch",
+    "child_environment": "problems_ok_run_and_batch", "build_gate": "problems_ok_run_and_batch", "VARIANTS_HASH": "problems_ok_run_and_batch", "scrub": "problems_password_is_not_printed",
+    "has_match": "problems_no_match", "is_harness_refusal": "problems_harness_errors",
+    "check_row_width": "problems_parse", "check_ids": "problems_parse",
+    "LOGIN_TIMEOUT": "problems_statuses", "LOGIN_REFUSED": "problems_statuses", "run_sqlcmd": "problems_statuses",
+}
+
+
+def offline_plant_miss(description, name, old, new, case, reason):
+    """"" when the case of an offline install plant gives the plant's reason in its first problem, and what is wrong when it does not (#188 item 2). A crash
+    of the check is a miss, and the reason is looked for after the case name, so an empty reason or a piece of the case name catches nothing."""
+    text = getattr(_THIS, name)
+    if text.count(old) != 1:
+        return f"the plant '{description}' does not match {name}"
+    with mock.patch.object(_THIS, name, text.replace(old, new)):
+        found = case_problems(case)
+    if found and found[0].startswith(case + " crashed:"):
+        return f"the check {case} crashed on the planted defect '{description}': {found[0]}"
+    if not (reason and found and found[0].startswith(case + ": ") and reason in found[0][len(case) + 2:]):
+        return f"the planted defect '{description}' was not caught by {case} with the reason '{reason}': {found[:1]}"
+    return ""
+
+
+class PlantedDefectTests(unittest.TestCase):
+    def test_the_number_of_planted_defects_is_pinned(self):
+        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS), PLANT_TOTAL)
+        self.assertEqual(len(RIGHTS_PLANTS), len(fix_test.RIGHTS_CHECKS))
+
+    def test_each_planted_defect_fails_its_case(self):
+        for description, target, replacement, *catcher in DEFECTS:
+            catcher = catcher[0] if catcher else CATCHER[target]
+            with self.subTest(defect=description), mock.patch.object(fix_test, target, replacement):
+                found = case_problems(catcher)
+                self.assertTrue(any(p.startswith(catcher + ":") for p in found),
+                                f"the planted defect '{description}' was not caught by {catcher}: {found[:3]}")
+
+    def test_each_offline_check_of_install_sql_and_the_restore_is_needed(self):
+        for plant in OFFLINE_INSTALL_PLANTS:
+            with self.subTest(defect=plant[0]):
+                self.assertEqual(offline_plant_miss(*plant), "")
+
+    def test_the_offline_plant_check_refuses_a_plant_caught_for_another_reason(self):
+        for description, name, old, new, case, reason in OFFLINE_WRONG_REASONS:
+            with self.subTest(defect=description):
+                # The control must match once and be caught by its case, so the helper refuses it for its reason and not for a text that does not
+                # match or a case that finds nothing (#206 item 2).
+                text = getattr(_THIS, name)
+                self.assertEqual(text.count(old), 1, f"the control '{description}' does not match {name} once")
+                with mock.patch.object(_THIS, name, text.replace(old, new)):
+                    found = case_problems(case)
+                self.assertTrue(found and found[0].startswith(case + ": "), f"the control '{description}' is not caught by {case}: {found[:1]}")
+                self.assertNotEqual(offline_plant_miss(description, name, old, new, case, reason), "", "the plant check counted a control that it must refuse")
+        # #211 item 1: each row above gives one problem, so the rows cannot tell "first" from "any". A stub of case_problems gives two problems with the
+        # reason only in the second, so a rule that counts any problem counts it. The helper must count the reason of the stub's first problem, so a
+        # refusal is for "first" and not for a stub that the helper does not call.
+        def two_problems(checked):
+            return [checked + ": another problem comes first", checked + ": the stub reason is in the second problem"]
+
+        name, old, new, case = "INSTALL_TEXT", "PWDCOMPARE(N'', sl.password_hash)", "PWDCOMPARE(N'x', sl.password_hash)", "problems_install_refuses_an_unset_password"
+        with self.subTest(defect="G2 with two problems from a stub, the reason in the second"), mock.patch.object(_THIS, "case_problems", two_problems):
+            self.assertEqual(offline_plant_miss("G2 with the reason of the stub's first problem", name, old, new, case, "another problem comes first"), "",
+                             "the plant check did not count the reason of the first problem of the stub")
+            self.assertNotEqual(offline_plant_miss("G2 with two problems from a stub", name, old, new, case, "the stub reason"), "",
+                                "the plant check counted a reason that is not in the first problem")
+
+    def test_the_offline_plant_check_refuses_a_text_that_matches_more_than_once(self):
+        # #211 item 2: this text is in install.sql twice, and its case, with both replaced, gives the reason in its first problem, so a count rule that
+        # takes two matches counts it. It cannot be a row of OFFLINE_WRONG_REASONS, whose texts match once.
+        name, old, new, case, reason = "INSTALL_TEXT", "WITH\n    (TABLOCK)\n", "", "problems_install_hidden_check_rights", "has no WITH (TABLOCK)"
+        text = getattr(_THIS, name)
+        self.assertGreater(text.count(old), 1, f"the control does not match {name} more than once")
+        with mock.patch.object(_THIS, name, text.replace(old, new)):
+            found = case_problems(case)
+        self.assertTrue(found and found[0].startswith(case + ": ") and reason in found[0][len(case) + 2:],
+                        f"the control with each match replaced is not caught by {case} with the reason '{reason}': {found[:1]}")
+        self.assertNotEqual(offline_plant_miss("both TABLOCK hints of install.sql taken out", name, old, new, case, reason), "",
+                            "the plant check counted a plant whose text matches more than once")
+
+    def test_the_offline_plant_check_refuses_a_text_that_does_not_match(self):
+        # #214: "once" must not become "at most once". With the text absent the replace changes nothing, and the real case finds nothing, so the reason
+        # check refuses it anyway. A stub of case_problems that always gives the reason takes that route away, so only the count rule can refuse it.
+        def the_reason_always(checked):
+            return [checked + ": the stub reason"]
+
+        name, old, case = "INSTALL_TEXT", "this text is not in install.sql", "problems_install_hidden_check_rights"
+        self.assertEqual(getattr(_THIS, name).count(old), 0, f"the control text is in {name}")
+        with mock.patch.object(_THIS, "case_problems", the_reason_always):
+            self.assertNotEqual(offline_plant_miss("a text that is not in install.sql", name, old, "", case, "the stub reason"), "",
+                                "the plant check counted a plant whose text does not match")
+
+    def test_each_planted_defect_of_a_helper_of_this_file_is_needed(self):
+        for description, name, value, case in HELPER_PLANTS:
+            with self.subTest(defect=description), mock.patch.object(_THIS, name, value):
+                found = case_problems(case)
+            self.assertTrue(any(p.startswith(case + ":") for p in found), f"the planted defect '{description}' was not caught by {case}: {found[:3]}")
+
+    def test_each_cut_of_the_in_process_fake_is_needed(self):
+        for description, owner, name, value, case in FAKE_CUT_PLANTS:
+            with self.subTest(defect=description), mock.patch.object(owner, name, value):
+                found = case_problems(case)
+            self.assertTrue(any(p.startswith(case + ":") for p in found), f"the planted defect '{description}' was not caught by {case}: {found[:3]}")
+
+    def test_each_cut_of_the_process_fake_is_needed(self):
+        data = os.path.join(HERE, "test-data")
+        for description, name, old, new in PROCESS_FAKE_PLANTS:
+            with self.subTest(defect=description), tempfile.TemporaryDirectory() as copy_dir:
+                for file_name in ("fake_sqlcmd.py", "sqlcmd_width.py", "fake_openssl.py"):
+                    with open(os.path.join(data, file_name), encoding="utf-8", newline="") as f:
+                        text = f.read()
+                    if file_name == name:
+                        self.assertEqual(text.count(old), 1, f"the plant '{description}' does not match {name}")
+                        text = text.replace(old, new)
+                    with open(os.path.join(copy_dir, file_name), "w", encoding="utf-8", newline="") as f:
+                        f.write(text)
+                with mock.patch.object(_THIS, "FAKE", os.path.join(copy_dir, "fake_sqlcmd.py")):
+                    found = list(problems_process_fake_cuts_only_the_check_row())
+                self.assertTrue(found, f"the planted defect '{description}' was not caught by problems_process_fake_cuts_only_the_check_row")
+
+    def test_each_rights_check_is_needed(self):
+        cases = {case[0]: case for case in RIGHTS_CASES}
+        for position, (name, label) in enumerate(RIGHTS_PLANTS):
+            with self.subTest(defect=f"no {name} check"), mock.patch.object(fix_test, "RIGHTS_CHECKS", without_check(position)):
+                found = []
+                rights_case(found, cases[label])
+                self.assertTrue(found, f"the planted defect 'no {name} check' was not caught by its case of problems_rights, '{label}'")
+
+
+# ---- live ----
+
+def live_settings():
+    """The live settings file: FIX_TEST_SETTINGS, or ~/.step-runner/fix-test-live.json. It holds the harness hash that install.sql
+    printed, so a live case fails on a harness that changed, and it names the password file and the approver's public key."""
+    path = os.environ.get("FIX_TEST_SETTINGS", os.path.expanduser("~/.step-runner/fix-test-live.json"))
+    if not os.path.exists(path) or not os.environ.get("FIX_TEST_APPROVER_KEY") or not os.environ.get("FIX_TEST_ADMIN_SQLCMD") or not REAL_OPENSSL:
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def live_action(settings, variants, runs=2):
+    return {"kind": "compare_query_variants", "target": f"{settings['server']}/{settings['database']}",
+            "payload": {"finding_id": "f1", "source": {"server": "s", "database": settings["copy_of"], "query_id": 1},
+                        "copy": {"server": settings["server"], "database": settings["database"]}, "runs": runs,
+                        "result_columns": None, "variants": variants}}
+
+
+def live_with_hash(settings):
+    """The settings as the file has them: the harness hash is the one that install.sql printed, never read from the copy."""
+    return dict(settings)
+
+
+def live_read_hash(settings):
+    """The hash of the harness now, read through the login (install.sql gave it VIEW DEFINITION). Only for the case that changes it."""
+    password, problem = fix_test.read_password(settings)
+    text = fix_test.call_sqlcmd("SET NOCOUNT ON;\nSELECT CONVERT(varchar(64), HASHBYTES('SHA2_256', OBJECT_DEFINITION(OBJECT_ID(N'dbo.CompareQueryVariants'))), 2);\n",
+                                settings, password)
+    return text.strip()
+
+
+def live_sign(signing_input):
+    """RS256 with the throwaway approver key of FIX_TEST_APPROVER_KEY, by the real openssl."""
+    done = subprocess.run([REAL_OPENSSL, "dgst", "-sha256", "-sign", os.environ["FIX_TEST_APPROVER_KEY"]], input=signing_input, capture_output=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def live_config(settings, folder, **changes):
+    """The settings of a live run: the result folder is a new one for each run, so a claim of an earlier run is never met."""
+    return dict(live_with_hash(settings), result_dir=folder, **changes)
+
+
+def live_document(settings, action, folder, token_action=None):
+    digest = approval_gate.payload_hash(action)
+    token = make_token(token_action or action, signer=live_sign, claims={"sub": settings["approver_key_owner"]})
+    return {"run_key": RUN_KEY, "request_id": approval_gate.request_id_for(RUN_KEY, digest), "payload_hash": digest, "action": action,
+            "approval_token": token}
+
+
+def live_run(settings, variants, request_id, config=None, runs=2):
+    """The whole step, with every check, against the lab SQL Server 2025, with a token that the throwaway approver key signed."""
+    action = live_action(settings, variants, runs)
+    with tempfile.TemporaryDirectory() as folder:
+        return fix_test.run(live_document(settings, action, folder), dict(config or live_with_hash(settings), result_dir=folder))
+
+
+def live_admin(sql):
+    """(exit code, output) of one script run by the admin wrapper, which checks the server name before it runs anything."""
+    admin = os.environ["FIX_TEST_ADMIN_SQLCMD"]
+    prefix = [sys.executable, admin] if admin.endswith(".py") else [admin]
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "admin.sql")
+        with open(path, "w", encoding="ascii") as f:
+            f.write(sql)
+        done = subprocess.run(prefix + ["-b", "-i", path], capture_output=True)
+    return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
+
+
+# The harness is saved in a table of the copy before a case changes it, and put back by running the saved text. A case changes it
+# with ALTER, which keeps its grants. The restore drops it and runs the saved text as it was, so the hash is the installed one,
+# and then it gives back every grant and deny that the harness held when it was saved, for every user (#233). The admin session turns QUOTED_IDENTIFIER off (the ODBC sqlcmd does,
+# unless it gets -I), and the hash of the text does not cover that setting, so the restore sets both options on before it makes the
+# harness again, and compares uses_quoted_identifier and uses_ansi_nulls in sys.sql_modules with the values saved first (#76, N8).
+HARNESS_SAVED = (
+    "DECLARE @t nvarchar(max) =\n"
+    "(\n"
+    "    SELECT TOP (1)\n"
+    "        b.definition\n"
+    "    FROM dbo.awl_harness_backup AS b\n"
+    ");\n"
+)
+HARNESS_AS_ALTER = HARNESS_SAVED + "SET @t = STUFF(@t, 1, CHARINDEX(N'PROCEDURE', @t) - 1, N'ALTER ');\n"
+HARNESS_SAVE = (
+    "IF OBJECT_ID(N'dbo.awl_harness_backup', N'U') IS NULL\n"
+    "BEGIN\n"
+    "    CREATE TABLE dbo.awl_harness_backup\n"
+    "    (\n"
+    "        definition nvarchar(max) NOT NULL,\n"
+    "        uses_quoted_identifier bit NOT NULL,\n"
+    "        uses_ansi_nulls bit NOT NULL\n"
+    "    );\n"
+    "\n"
+    "    INSERT\n"
+    "        dbo.awl_harness_backup\n"
+    "    (\n"
+    "        definition,\n"
+    "        uses_quoted_identifier,\n"
+    "        uses_ansi_nulls\n"
+    "    )\n"
+    "    SELECT\n"
+    "        OBJECT_DEFINITION(m.object_id),\n"
+    "        m.uses_quoted_identifier,\n"
+    "        m.uses_ansi_nulls\n"
+    "    FROM sys.sql_modules AS m\n"
+    "    WHERE m.object_id = OBJECT_ID(N'dbo.CompareQueryVariants');\n"
+    "\n"
+    "    CREATE TABLE dbo.awl_harness_permissions\n"
+    "    (\n"
+    "        principal_name sysname NOT NULL,\n"
+    "        state_desc nvarchar(60) NOT NULL,\n"
+    "        permission_name nvarchar(128) NOT NULL\n"
+    "    );\n"
+    "\n"
+    "    INSERT\n"
+    "        dbo.awl_harness_permissions\n"
+    "    (\n"
+    "        principal_name,\n"
+    "        state_desc,\n"
+    "        permission_name\n"
+    "    )\n"
+    "    SELECT\n"
+    "        pr.name,\n"
+    "        p.state_desc,\n"
+    "        p.permission_name\n"
+    "    FROM sys.database_permissions AS p\n"
+    "    JOIN sys.database_principals AS pr\n"
+    "      ON pr.principal_id = p.grantee_principal_id\n"
+    "    WHERE p.class = 1\n"
+    "    AND   p.major_id = OBJECT_ID(N'dbo.CompareQueryVariants')\n"
+    "    AND   p.minor_id = 0;\n"
+    "END;\n"
+    "GO\n"
+)
+HARNESS_SET_OPTIONS = "    SET QUOTED_IDENTIFIER ON;\n    SET ANSI_NULLS ON;\n"
+HARNESS_REMAKE = (
+    "IF OBJECT_ID(N'dbo.awl_harness_backup', N'U') IS NOT NULL\n"
+    "BEGIN\n" + HARNESS_SAVED
+    + "    IF OBJECT_ID(N'dbo.CompareQueryVariants', N'P') IS NOT NULL\n"
+    "    BEGIN\n"
+    "        DROP PROCEDURE dbo.CompareQueryVariants;\n"
+    "    END;\n"
+    "\n" + HARNESS_SET_OPTIONS
+    + "    EXECUTE sys.sp_executesql\n"
+    "        @t;\n"
+    "END;\n"
+    "GO\n"
+)
+# The fixed list that the restore gave back before #233: only fix_test and awl_agents, so a deny that install.sql made for the agents' own user was lost.
+# It stays as the text of the plant of the live case that gives a restore a user of its own, and nothing else uses it.
+HARNESS_REGRANT_FIXED_LIST = (
+    "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\n"
+    "GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];\n"
+    "DENY ALTER ON dbo.CompareQueryVariants TO [fix_test];\n"
+    "DENY ALTER ON dbo.CompareQueryVariants TO [awl_agents];\n"
+    "DENY CONTROL ON dbo.CompareQueryVariants TO [awl_agents];\n"
+    "DENY TAKE OWNERSHIP ON dbo.CompareQueryVariants TO [awl_agents];\n"
+    "GO\n"
+)
+# Every grant and deny that the harness held when HARNESS_SAVE ran, for every principal, as HARNESS_SAVE read them (#233). The DROP of the
+# restore takes them all, and this gives them back, so the harness has what install.sql gave it, for the agents' own user too.
+HARNESS_REGRANT = (
+    "IF OBJECT_ID(N'dbo.awl_harness_backup', N'U') IS NOT NULL\n"
+    "BEGIN\n"
+    "    DECLARE @g nvarchar(max) = N'';\n"
+    "\n"
+    "    SELECT\n"
+    "        @g += CASE p.state_desc\n"
+    "                  WHEN N'GRANT_WITH_GRANT_OPTION'\n"
+    "                  THEN N'GRANT '\n"
+    "                  ELSE p.state_desc + N' '\n"
+    "              END\n"
+    "              + p.permission_name + N' ON dbo.CompareQueryVariants TO ' + QUOTENAME(p.principal_name)\n"
+    "              + CASE p.state_desc\n"
+    "                    WHEN N'GRANT_WITH_GRANT_OPTION'\n"
+    "                    THEN N' WITH GRANT OPTION'\n"
+    "                    ELSE N''\n"
+    "                END\n"
+    "              + N';' + NCHAR(10)\n"
+    "    FROM dbo.awl_harness_permissions AS p;\n"
+    "\n"
+    "    EXECUTE sys.sp_executesql\n"
+    "        @g;\n"
+    "END;\n"
+    "GO\n"
+)
+# The compare comes last, so that the grants are back before it throws. The saved table stays when it throws, so a restore can follow.
+HARNESS_COMPARE = (
+    "IF OBJECT_ID(N'dbo.awl_harness_backup', N'U') IS NOT NULL\n"
+    "BEGIN\n"
+    "    DECLARE @changed bigint =\n"
+    "    (\n"
+    "        SELECT\n"
+    "            COUNT_BIG(*)\n"
+    "        FROM sys.sql_modules AS m\n"
+    "        CROSS JOIN dbo.awl_harness_backup AS b\n"
+    "        WHERE m.object_id = OBJECT_ID(N'dbo.CompareQueryVariants')\n"
+    "        AND   NOT\n"
+    "        (\n"
+    "            m.uses_quoted_identifier = b.uses_quoted_identifier\n"
+    "            AND m.uses_ansi_nulls = b.uses_ansi_nulls\n"
+    "        )\n"
+    "    );\n"
+    "\n"
+    "    IF @changed > 0\n"
+    "    BEGIN\n"
+    "        THROW 51000, N'The restored harness has other QUOTED_IDENTIFIER or ANSI_NULLS settings than the one that was installed.', 1;\n"
+    "    END;\n"
+    "\n"
+    "    DROP TABLE dbo.awl_harness_backup;\n"
+    "    DROP TABLE dbo.awl_harness_permissions;\n"
+    "END;\n"
+    "GO\n"
+)
+HARNESS_RESTORE = HARNESS_REMAKE + HARNESS_REGRANT + HARNESS_COMPARE
+# The restore that gives back the fixed list only, as a plant (#233 item 3). It has no compare, so it leaves both saved tables, and the HARNESS_RESTORE in
+# the finally of the case still finds them and gives every permission back. With the compare of c027c43 the plant dropped the tables and left the harness
+# with the fixed list only.
+HARNESS_RESTORE_FIXED_LIST = HARNESS_REMAKE + HARNESS_REGRANT_FIXED_LIST
+# The restore without the two SET lines, as a plant: the admin session keeps QUOTED_IDENTIFIER off, and the compare must see it.
+HARNESS_RESTORE_WITHOUT_SET = HARNESS_REMAKE.replace(HARNESS_SET_OPTIONS, "") + HARNESS_REGRANT + HARNESS_COMPARE
+
+# The two settings of the installed harness, read once before the first harness case (#221). A harness made with QUOTED_IDENTIFIER or
+# ANSI_NULLS off (the ODBC sqlcmd does that without -I) makes HARNESS_RESTORE put it back with both on, so the compare throws, the saved
+# table stays, and each later harness case compares with the old value and fails in its teardown. The check stops them all at once.
+HARNESS_OPTIONS_SQL = (
+    "DECLARE\n"
+    "    @quoted_identifier bit,\n"
+    "    @ansi_nulls bit;\n"
+    "\n"
+    "SELECT\n"
+    "    @quoted_identifier = m.uses_quoted_identifier,\n"
+    "    @ansi_nulls = m.uses_ansi_nulls\n"
+    "FROM sys.sql_modules AS m\n"
+    "WHERE m.object_id = OBJECT_ID(N'dbo.CompareQueryVariants');\n"
+    "\n"
+    "PRINT N'harness_options ' + COALESCE(CONVERT(nvarchar(1), @quoted_identifier), N'none') + N' ' + COALESCE(CONVERT(nvarchar(1), @ansi_nulls), N'none');\n"
+)
+# Planted defects of the check above, each (description, text in HARNESS_OPTIONS_SQL, its replacement). The live case
+# test_the_check_of_the_harness_options_names_the_setting_that_is_off must fail on each.
+HARNESS_OPTIONS_PLANTS = [
+    ("the check reads uses_quoted_identifier as the ANSI_NULLS setting", "@ansi_nulls = m.uses_ansi_nulls", "@ansi_nulls = m.uses_quoted_identifier"),
+    ("the check never sees the harness, so it reports no setting", "WHERE m.object_id = OBJECT_ID(N'dbo.CompareQueryVariants');", "WHERE 1 = 0;"),
+    ("the check reports ANSI_NULLS as on whatever the harness has", "@ansi_nulls = m.uses_ansi_nulls", "@ansi_nulls = 1"),
+]
+HARNESS_OPTIONS_TAIL = ("so every harness case would fail in a chain through dbo.awl_harness_backup. Make the harness again with both options on, for example "
+                        "with the ODBC sqlcmd -I or in SSMS, run install.sql again, and run the live cases again.")
+# The two saved tables of an earlier run (#237 finding 2). A run that stopped halfway leaves them, the first restore of the next run then drops the harness and
+# stops at the old table before it gives any grant back, so fix_test loses EXECUTE and the step cases fail too (#221 again). The check says it once, up front.
+HARNESS_LEFTOVERS_SQL = (
+    "PRINT N'harness_leftovers '\n"
+    "    + CASE\n"
+    "          WHEN OBJECT_ID(N'dbo.awl_harness_backup', N'U') IS NULL\n"
+    "          THEN N'no'\n"
+    "          ELSE N'yes'\n"
+    "      END\n"
+    "    + N' '\n"
+    "    + CASE\n"
+    "          WHEN OBJECT_ID(N'dbo.awl_harness_permissions', N'U') IS NULL\n"
+    "          THEN N'no'\n"
+    "          ELSE N'yes'\n"
+    "      END;\n"
+)
+HARNESS_CHECK_SQL = HARNESS_OPTIONS_SQL + "\n" + HARNESS_LEFTOVERS_SQL
+# Planted defects of the check of the leftover tables, each (description, text in HARNESS_LEFTOVERS_SQL, its replacement). The live case
+# test_the_check_of_the_harness_names_the_tables_of_an_earlier_run must fail on each.
+HARNESS_LEFTOVERS_PLANTS = [
+    ("the check looks for the permissions table where it looks for the backup table", "OBJECT_ID(N'dbo.awl_harness_backup', N'U')", "OBJECT_ID(N'dbo.awl_harness_permissions', N'U')"),
+    ("the check never sees the permissions table", "OBJECT_ID(N'dbo.awl_harness_permissions', N'U')", "NULL"),
+]
+HARNESS_LEFTOVERS_TAIL = (" already in the copy (a run of these cases that stopped halfway leaves such a table), so the first restore would drop the harness and stop "
+                          "before it gives any grant back, and every harness case would fail in a chain. Put the harness back, drop both dbo.awl_harness_backup and "
+                          "dbo.awl_harness_permissions, run install.sql for each agents' user, and run the live cases again.")
+
+
+def harness_options_problem(code, text, leftovers=True):
+    """None when the output says that both settings are on and that neither saved table is in the copy, else the one reason that every harness case
+    fails with. The settings come first. `leftovers` is False for the case that makes the saved tables itself and reads the settings only (#237 finding 2)."""
+    found = re.search(r"harness_options (\w+) (\w+)", text)
+    if code != 0 or found is None:
+        return f"the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.CompareQueryVariants did not run (exit code {code}): {text.strip()[:200]}"
+    quoted, nulls = found.groups()
+    if "none" in (quoted, nulls):
+        return "dbo.CompareQueryVariants is not in the copy, so the harness cases cannot run: install the harness (course 1 module 06a) and run install.sql"
+    off = [name for name, value in (("QUOTED_IDENTIFIER", quoted), ("ANSI_NULLS", nulls)) if value != "1"]
+    if off:
+        return (f"dbo.CompareQueryVariants was made with {' and '.join(off)} off (sys.sql_modules: uses_quoted_identifier {quoted}, uses_ansi_nulls {nulls}), "
+                + HARNESS_OPTIONS_TAIL)
+    if not leftovers:
+        return None
+    left = re.search(r"harness_leftovers (\w+) (\w+)", text)
+    if left is None:
+        return f"the check for the saved tables of an earlier run did not run (exit code {code}): {text.strip()[:200]}"
+    tables = [name for name, value in (("dbo.awl_harness_backup", left.group(1)), ("dbo.awl_harness_permissions", left.group(2))) if value != "no"]
+    if not tables:
+        return None
+    return f"{' and '.join(tables)} {'is' if len(tables) == 1 else 'are'}" + HARNESS_LEFTOVERS_TAIL
+
+
+_REAL_HARNESS_OPTIONS_PROBLEM = harness_options_problem
+
+
+def harness_options_problem_without_the_exit_code(code, text, leftovers=True):
+    """The plant of #233 item 2: the check as it was with `code != 0 or` taken out of its first test, so a row in the output counts whatever the exit code."""
+    return _REAL_HARNESS_OPTIONS_PROBLEM(0 if re.search(r"harness_options (\w+) (\w+)", text) else code, text, leftovers)
+
+
+def harness_options_problem_without_the_permissions_table(code, text, leftovers=True):
+    """A plant of #237 finding 2: the check that never sees dbo.awl_harness_permissions, so a leftover permissions table gives no reason."""
+    return _REAL_HARNESS_OPTIONS_PROBLEM(code, re.sub(r"(harness_leftovers \w+) \w+", r"\1 no", text), leftovers)
+
+
+def harness_options_problem_without_the_leftovers(code, text, leftovers=True):
+    """A plant of #237 finding 2: the check that reads no row of leftover tables, so a run that stopped halfway gives no reason."""
+    return _REAL_HARNESS_OPTIONS_PROBLEM(code, text, False)
+
+
+def harness_options_now(check_sql=HARNESS_CHECK_SQL, leftovers=True):
+    """The problem with the installed harness, or None, read now through the admin program. The settings come first, then the saved tables of an earlier run."""
+    code, text = live_admin(f"USE [{SETTINGS['database']}];\nGO\n" + check_sql)
+    return harness_options_problem(code, text, leftovers)
+
+
+_HARNESS_OPTIONS_SEEN = []
+
+
+def require_harness_options(case):
+    """The first harness case reads the settings, and every harness case fails with that one reason when one is off (#221)."""
+    if not _HARNESS_OPTIONS_SEEN:
+        _HARNESS_OPTIONS_SEEN.append(harness_options_now())
+    if _HARNESS_OPTIONS_SEEN[0] is not None:
+        case.fail(_HARNESS_OPTIONS_SEEN[0])
+
+
+def require_harness_options_that_skips(case):
+    """The plant of #256 item 2 (P4): the check as it is, but `case.skipTest` where it has `case.fail`."""
+    if not _HARNESS_OPTIONS_SEEN:
+        _HARNESS_OPTIONS_SEEN.append(harness_options_now())
+    if _HARNESS_OPTIONS_SEEN[0] is not None:
+        case.skipTest(_HARNESS_OPTIONS_SEEN[0])
+
+
+def require_harness_options_with_a_fixed_reason(case):
+    """The plant of #269: the check as it is, but it fails with a fixed message where it has `_HARNESS_OPTIONS_SEEN[0]`, so only the reason check
+    of problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing can tell it from the check."""
+    if not _HARNESS_OPTIONS_SEEN:
+        _HARNESS_OPTIONS_SEEN.append(harness_options_now())
+    if _HARNESS_OPTIONS_SEEN[0] is not None:
+        case.fail("a harness setting is off")
+
+
+TOP50 = "SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p ORDER BY p.Score DESC, p.Id;"
+SETTINGS = live_settings()
+INSTALL_SQL = os.path.join(HERE, "install.sql")
+with open(INSTALL_SQL, encoding="utf-8", newline="") as _f:
+    INSTALL_TEXT = _f.read()
+_THIS = sys.modules[__name__]
+# The DENY of the user batch of install.sql with the GO after it, up to the role batch, and the tail of the script from it (#154, for the plants of t4).
+USER_DENY = "DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;\nGO\n\n"
+
+
+def cut_out(text, start, end):
+    """The part of text from the first `start` through the next `end`, or an empty text when either is missing. A changed install.sql makes the
+    cases name the problem and the plants that need the cut fail by name, where str.index stopped the whole file at import (#157 finding 3)."""
+    first = text.find(start)
+    last = text.find(end, first) if first >= 0 else -1
+    return text[first:last + len(end)] if last >= 0 else ""
+
+
+_MOVED = INSTALL_TEXT.find(USER_DENY + "ALTER ROLE db_datareader")
+MOVED_DENY_TAIL = INSTALL_TEXT[_MOVED:] if _MOVED >= 0 else ""
+LAST_GRANT = "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n"
+# The guard batch of install.sql (#472): from its DECLARE to the END of its refusal, cut out of the script for the plants of t5.
+# The branch of the guard that refuses a password of only spaces, up to the end of its message (#514 finding 2).
+SPACES_BRANCH = cut_out(INSTALL_TEXT, "            WHEN EXISTS\n", "then run ALTER LOGIN fix_test ENABLE.'\n")
+LOGIN_GUARD = cut_out(INSTALL_TEXT, "DECLARE\n    @message", "THROW 50008, @message, 1;\nEND;\n")
+# The guard batch with its comments taken out (#514, field-2 finding 1): the one text that the case reads it against.
+GUARD_PINNED = r"""DECLARE
+    @message nvarchar(400) = NULL,
+    @password nvarchar(128) = N'',
+    @sql nvarchar(max) = N'';
+
+SELECT
+    @message =
+        CASE
+            WHEN sl.password_hash IS NULL
+            THEN N'The runner cannot read the password hash of fix_test, so the password was not checked and the login is now disabled. Run this script as a login with CONTROL SERVER (or, from SQL Server 2022, VIEW ANY CRYPTOGRAPHICALLY SECURED DEFINITION), set the variable fix_test_password in the environment, and run this again.'
+            WHEN PWDCOMPARE(N'', sl.password_hash) = 1
+            THEN N'The password of fix_test is not set, so the login is now disabled. Set the variable fix_test_password in the environment, with a value that is not empty, run this again, then run ALTER LOGIN fix_test ENABLE.'
+            WHEN EXISTS
+                 (
+                     SELECT
+                         1/0
+                     FROM
+                     (
+                         SELECT TOP (128)
+                             n = ROW_NUMBER() OVER (ORDER BY ac.object_id, ac.column_id)
+                         FROM sys.all_columns AS ac
+                     ) AS numbers
+                     WHERE PWDCOMPARE(SPACE(numbers.n), sl.password_hash) = 1
+                 )
+            THEN N'The password of fix_test is only spaces, so the login is now disabled. Set the variable fix_test_password in the environment, with a value that has a character other than a space, run this again, then run ALTER LOGIN fix_test ENABLE.'
+            WHEN PWDCOMPARE(N'$' + N'(fix_test_password)', sl.password_hash) = 1
+            THEN N'The password of fix_test is not set, so the login is now disabled. Set the variable fix_test_password in the environment, with a value that is not empty, run this again, then run ALTER LOGIN fix_test ENABLE.'
+        END
+FROM sys.sql_logins AS sl
+WHERE sl.name = N'fix_test';
+
+IF @message IS NOT NULL
+BEGIN
+    ALTER LOGIN
+        [fix_test]
+    DISABLE;
+
+    SELECT
+        @password = CONVERT(nvarchar(64), CRYPT_GEN_RANDOM(32), 2) + N'-a!';
+
+    SELECT
+        @sql = N'ALTER LOGIN [fix_test] WITH PASSWORD = N''' + @password + N''';';
+
+    EXECUTE sys.sp_executesql
+        @sql;
+
+    THROW 50008, @message, 1;
+END;
+"""
+# The batch of install.sql that makes the user, up to its DENY and the GO after it (#157, for the plants of t4 that change how the DENY runs).
+USER_BATCH = cut_out(INSTALL_TEXT, "IF USER_ID(N'fix_test') IS NULL\nBEGIN\n    CREATE USER", USER_DENY)
+# Planted defects of the offline cases above, each (description, name of the text that it changes in this file, old, new, case, reason). The text
+# is install.sql (INSTALL_TEXT) or a part of the restore of the harness.
+OFFLINE_INSTALL_PLANTS = [
+    ("t1: a plant text that is not in install.sql", "INSTALL_TEXT", "        OR d.referenced_database_name IS NOT NULL\n", "", "problems_install_plants_match_the_text", "is in install.sql 0 times"),
+    ("t1: a plant text that is in install.sql twice", "INSTALL_TEXT", "        OR d.referenced_database_name IS NOT NULL\n",
+     "        OR d.referenced_database_name IS NOT NULL\n        OR d.referenced_database_name IS NOT NULL\n", "problems_install_plants_match_the_text", "is in install.sql 2 times"),
+    ("t2: the hidden check does not ask EXECUTE", "INSTALL_TEXT", "        AND HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
+     "        AND 1 = 0\n", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
+    ("t2: the hidden check asks EXECUTE on the harness too", "INSTALL_TEXT", "        a.object_id <> OBJECT_ID(N'dbo.CompareQueryVariants')\n        AND ",
+     "        ", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
+    ("t2: the hidden check does not look at the columns", "INSTALL_TEXT", "AND   HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE', c.column_name, N'COLUMN') = 1",
+     "AND   1 = 0", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
+] + [
+    (f"t2: the hidden check does not ask {right}", "INSTALL_TEXT", f"    OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'{right}') = 1\n", "    OR 1 = 0\n",
+     "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once") for right in fix_test.CHANGING_RIGHTS
+] + [
+    ("t3: the restore does not set QUOTED_IDENTIFIER", "HARNESS_RESTORE", "    SET QUOTED_IDENTIFIER ON;\n", "", "problems_restore_sets_both_options", "does not run SET QUOTED_IDENTIFIER ON; before it runs the saved text"),
+    ("t3: the restore does not set ANSI_NULLS", "HARNESS_RESTORE", "    SET ANSI_NULLS ON;\n", "", "problems_restore_sets_both_options", "does not run SET ANSI_NULLS ON; before it runs the saved text"),
+    ("t3: the restore sets the options after the saved text ran", "HARNESS_RESTORE", HARNESS_SET_OPTIONS + "    EXECUTE sys.sp_executesql\n        @t;\n",
+     "    EXECUTE sys.sp_executesql\n        @t;\n" + HARNESS_SET_OPTIONS, "problems_restore_sets_both_options", "does not run SET QUOTED_IDENTIFIER ON; before it runs the saved text"),
+    ("t3: the compare does not look at QUOTED_IDENTIFIER", "HARNESS_COMPARE", "m.uses_quoted_identifier = b.uses_quoted_identifier", "1 = 1",
+     "problems_restore_sets_both_options", "does not compare uses_quoted_identifier"),
+    ("t3: the compare does not look at ANSI_NULLS", "HARNESS_COMPARE", "m.uses_ansi_nulls = b.uses_ansi_nulls", "1 = 1", "problems_restore_sets_both_options", "does not compare uses_ansi_nulls"),
+    ("t2: the INSERT into #objects has no TABLOCK", "INSTALL_TEXT", "INSERT\n    #objects\nWITH\n    (TABLOCK)\n", "INSERT\n    #objects\n",
+     "problems_install_hidden_check_rights", "the INSERT into #objects has no WITH (TABLOCK)"),
+    ("t2: the INSERT into #columns has no TABLOCK", "INSTALL_TEXT", "INSERT\n    #columns\nWITH\n    (TABLOCK)\n", "INSERT\n    #columns\n",
+     "problems_install_hidden_check_rights", "the INSERT into #columns has no WITH (TABLOCK)"),
+    # The plants of the review of PR 102 that passed every case: a line that no right test can see, a test in a comment, and a restore line in a comment.
+    ("t2: an extra condition after the DELETE test", "INSTALL_TEXT", "    OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'DELETE') = 1\n",
+     "    OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'DELETE') = 1\n    AND 1 = 0\n", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
+    ("t2: the INSERT test is in a block comment", "INSTALL_TEXT", "    OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'INSERT') = 1\n",
+     "    /* OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'INSERT') = 1 */\n", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
+    ("t2: EXECUTE AS USER is in a block comment, so the check runs as the login of the script", "INSTALL_TEXT",
+     "EXECUTE AS USER = N'fix_test';\n\nSELECT\n    @hidden", "/* EXECUTE AS USER = N'fix_test'; */\n\nSELECT\n    @hidden", "problems_install_hidden_check_rights", "has no EXECUTE AS USER"),
+    ("t2: #columns is filled after EXECUTE AS USER", "INSTALL_TEXT", "INSERT\n    #columns\n",
+     "EXECUTE AS USER = N'fix_test';\n\nINSERT\n    #columns\n", "problems_install_hidden_check_rights", "does not fill #columns before EXECUTE AS USER"),
+    ("t3: SET ANSI_NULLS ON of the restore is in a block comment", "HARNESS_RESTORE", "    SET ANSI_NULLS ON;\n", "    /* SET ANSI_NULLS ON; */\n",
+     "problems_restore_sets_both_options", "does not run SET ANSI_NULLS ON; before it runs the saved text"),
+    # #137 item 5 (field-1, plant s04 of PR 130: the line removed, which passed every offline case and every live case, because those run with -b)
+    ("t4: the line :on error exit is not in install.sql, so without -b a THROW does not stop it (plant s04)", "INSTALL_TEXT", ":on error exit\n", "",
+     "problems_install_stops_at_an_error", "has no line :on error exit outside its comments"),
+    ("t4: the line :on error exit is in a block comment", "INSTALL_TEXT", ":on error exit\n", "/* :on error exit */\n", "problems_install_stops_at_an_error", "has no line :on error exit outside its comments"),
+    ("t4: the line :on error exit comes after the first GO", "INSTALL_TEXT", ":on error exit\nGO\n\nSET NOCOUNT ON;\nGO\n",
+     "GO\n\nSET NOCOUNT ON;\n:on error exit\nGO\n", "problems_install_stops_at_an_error", "is not before its first GO"),
+    # #137 item 4 (field-2, plants L03 and L04 of PR 130, which kept every plant text)
+    ("t4: a GRANT EXECUTE WITH GRANT OPTION comes before the last GRANT (plant L03)", "INSTALL_TEXT", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n",
+     "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test] WITH GRANT OPTION;\nGRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n",
+     "problems_install_stops_at_an_error", "has a GRANT OPTION outside its comments"),
+    ("t4: the last GRANT is to public (plant L04)", "INSTALL_TEXT", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n",
+     "GRANT EXECUTE ON dbo.CompareQueryVariants TO [public];\nGO\n", "problems_install_stops_at_an_error", "the last batch of install.sql is not GRANT EXECUTE"),
+    ("t4: a batch follows the last GRANT", "INSTALL_TEXT", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n",
+     "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n\nSET NOCOUNT ON;\nGO\n", "problems_install_stops_at_an_error", "the last batch of install.sql is not GRANT EXECUTE"),
+    ("t4: the last GRANT has no GO after it", "INSTALL_TEXT", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n",
+     "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\n", "problems_install_stops_at_an_error", "does not end with a GO after its last GRANT"),
+    # #154 items 2 and 3 (field-1, plants 11 to 14 and 19 to 21 of PR 147): each kept every offline case, or failed only because a plant text no longer matched
+    ("t4: an :on error ignore and a GO come after the :on error exit, before the first check of the copy (plant 19)", "INSTALL_TEXT",
+     ":on error exit\nGO\n\nSET NOCOUNT ON;\nGO\n", ":on error exit\nGO\n\n:on error ignore\nGO\n\nSET NOCOUNT ON;\nGO\n", "problems_install_stops_at_an_error", "':on error ignore' outside its comments"),
+    ("t4: a GRANT EXEC batch comes before the role batch of the user (plant 11)", "INSTALL_TEXT", USER_DENY + "ALTER ROLE db_datareader",
+     USER_DENY + "GRANT EXEC ON dbo.CompareQueryVariants TO [fix_test];\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+    ("t4: the DENY of the user batch is not in install.sql (plant 12)", "INSTALL_TEXT", USER_DENY, "GO\n\n", "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
+    ("t4: the DENY of the user batch has no CASCADE (plant 13)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace(" CASCADE", ""), "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
+    ("t4: the DENY of the user batch is to public (plant 14)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace("[fix_test]", "[public]"), "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
+    ("t4: a GRANT EXEC in dynamic SQL comes before the role batch of the user (plant 20)", "INSTALL_TEXT", USER_DENY + "ALTER ROLE db_datareader",
+     USER_DENY + "EXECUTE sys.sp_executesql N'GRANT EXEC ON dbo.CompareQueryVariants TO [fix_test]';\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+    ("t4: the DENY of the user batch is moved to just before the last batch (plant 21)", "INSTALL_TEXT", MOVED_DENY_TAIL,
+     MOVED_DENY_TAIL.replace(USER_DENY, "", 1).replace(LAST_GRANT, USER_DENY + LAST_GRANT), "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
+    # #148: the guard of the login batch against an empty password and the text of an unset variable (the Go sqlcmd leaves the reference as text)
+    ("t4: the DENY of the user batch is to another user (#157 plant 09)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace("[fix_test]", "[fix_test_x]"),
+     "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
+    ("t4: the DENY of the user batch runs only for a user that was there before (#157 plant M4 of field-2)", "INSTALL_TEXT", USER_BATCH,
+     "DECLARE @had_user bit = CASE WHEN USER_ID(N'fix_test') IS NULL THEN 0 ELSE 1 END;\n" + USER_BATCH.replace("DENY EXECUTE ON", "IF @had_user = 1\nDENY EXECUTE ON"),
+     "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
+    ("t4: a GRANT ALL on the harness, which gives EXECUTE on a procedure (#157 plant M5 of field-2)", "INSTALL_TEXT",
+     "GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];\n",
+     "GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];\nGRANT ALL ON dbo.CompareQueryVariants TO [fix_test];\n", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+    ("t4: a REVOKE of EXECUTE after the DENY of the user batch (#157 plant M6 of field-2)", "INSTALL_TEXT", "ALTER ROLE db_datareader ADD MEMBER [fix_test];\n",
+     "REVOKE EXECUTE ON dbo.CompareQueryVariants FROM [fix_test];\nALTER ROLE db_datareader ADD MEMBER [fix_test];\n", "problems_install_stops_at_an_error", "has a REVOKE outside its comments"),
+    ("t4: a REVOKE of EXECUTE between a line comment that holds a block comment start and a line comment that holds its end (#175, field-2 A4)", "INSTALL_TEXT",
+     "ALTER ROLE db_datareader ADD MEMBER [fix_test];\n",
+     "-- note /*\nREVOKE EXECUTE ON dbo.CompareQueryVariants FROM [fix_test];\n-- */\nALTER ROLE db_datareader ADD MEMBER [fix_test];\n", "problems_install_stops_at_an_error", "has a REVOKE outside its comments"),
+    # #472: the password is only the value of PASSWORD in a plain login statement, and the guard is a PWDCOMPARE batch after it
+    ("t5: the login batch compares the password, the shape that SQL Server records whole (#472)", "INSTALL_TEXT",
+     "BEGIN\n    ALTER LOGIN\n        [fix_test]\n    WITH\n        PASSWORD = N'$(fix_test_password)';",
+     "BEGIN\n    IF N'$(fix_test_password)' = N''\n    BEGIN\n        THROW 50008, N'x', 1;\n    END;\n\n    ALTER LOGIN\n        [fix_test]\n    WITH\n        PASSWORD = N'$(fix_test_password)';",
+     "problems_install_refuses_an_unset_password", "the login batch of install.sql holds 3 references"),
+    ("t5: the ALTER LOGIN is built in a string for sp_executesql, a batch that SQL Server records whole (#472)", "INSTALL_TEXT",
+     "    ALTER LOGIN\n        [fix_test]\n    WITH\n        PASSWORD = N'$(fix_test_password)';",
+     "    EXECUTE sys.sp_executesql\n        N'ALTER LOGIN [fix_test] WITH PASSWORD = N''$(fix_test_password)'';';",
+     "problems_install_refuses_an_unset_password", "and 1 of them are the whole value of PASSWORD"),
+    ("t5: the password is put into a third statement in another batch (#472)", "INSTALL_TEXT", "THROW 50008, @message, 1;\nEND;\nGO\n",
+     "THROW 50008, @message, 1;\nEND;\nGO\n\nPRINT N'$(fix_test_password)';\nGO\n", "problems_install_refuses_an_unset_password", "has 3 references to the variable fix_test_password, not 2"),
+    ("t5: a reference to the variable in a comment, which sqlcmd also fills in (#148)", "INSTALL_TEXT", "this repository prints it (#148).",
+     "this repository prints it ($(fix_test_password)) (#148).", "problems_install_refuses_an_unset_password", "has 3 references to the variable fix_test_password, not 2"),
+    ("t5: there is no guard batch after the login batch (#472)", "INSTALL_TEXT", LOGIN_GUARD, "", "problems_install_refuses_an_unset_password", "has no PWDCOMPARE"),
+    ("t5: the guard batch is in a block comment (#472)", "INSTALL_TEXT", LOGIN_GUARD, "/*\n" + LOGIN_GUARD + "*/\n", "problems_install_refuses_an_unset_password", "has no PWDCOMPARE"),
+    ("t5: an empty password is not refused (#148)", "INSTALL_TEXT", "PWDCOMPARE(N'', sl.password_hash)", "PWDCOMPARE(N'x', sl.password_hash)",
+     "problems_install_refuses_an_unset_password", "an empty password:"),
+    ("t5: the text of an unset variable is not refused (#148)", "INSTALL_TEXT", "PWDCOMPARE(N'$' + N'(fix_test_password)', sl.password_hash)", "PWDCOMPARE(N'x', sl.password_hash)",
+     "problems_install_refuses_an_unset_password", "a variable that is not set, with the Go sqlcmd: the guard of install.sql throws None, not 50008"),
+    ("t5: the unset text is written as one literal, which sqlcmd fills with the password (#148)", "INSTALL_TEXT", "PWDCOMPARE(N'$' + N'(fix_test_password)', sl.password_hash)",
+     "PWDCOMPARE(N'$(fix_test_password)', sl.password_hash)", "problems_install_refuses_an_unset_password", "a real password:"),
+    ("t5: a password hash that cannot be read is not refused (#472)", "INSTALL_TEXT", "WHEN sl.password_hash IS NULL", "WHEN sl.password_hash IS NOT NULL AND 1 = 0",
+     "problems_install_refuses_an_unset_password", "does not refuse a password hash that it cannot read"),
+    ("t5: the refusal does not disable the login (#472)", "INSTALL_TEXT", "    ALTER LOGIN\n        [fix_test]\n    DISABLE;\n\n", "",
+     "problems_install_refuses_an_unset_password", "does not disable the login"),
+    ("t5: the refusal throws the number of the hidden-object refusal (#148)", "INSTALL_TEXT", "THROW 50008, @message", "THROW 50007, @message",
+     "problems_install_refuses_an_unset_password", "throws 50007, not 50008"),
+    ("t5: a GO between the password hash check and the refusal (#472)", "INSTALL_TEXT", "WHERE sl.name = N'fix_test';\n\nIF @message", "WHERE sl.name = N'fix_test';\nGO\n\nIF @message",
+     "problems_install_refuses_an_unset_password", "has no IF @message IS NOT NULL"),
+    ("t5: the random password of the refusal is a fixed text (#472)", "INSTALL_TEXT", "CONVERT(nvarchar(64), CRYPT_GEN_RANDOM(32), 2) + N'-a!'", "N'Fixed-test-value-1'",
+     "problems_install_refuses_an_unset_password", "one assignment from CRYPT_GEN_RANDOM is expected"),
+    ("t5: a second assignment of @password with a fixed text (#472)", "INSTALL_TEXT", "    SELECT\n        @sql = N'ALTER LOGIN [fix_test]",
+     "    SET @password = N'Fixed-test-value-1';\n\n    SELECT\n        @sql = N'ALTER LOGIN [fix_test]", "problems_install_refuses_an_unset_password", "assigns @password 2 times"),
+    ("t5: a second PASSWORD setting with a fixed text in the refusal (#472)", "INSTALL_TEXT", "    THROW 50008, @message, 1;",
+     "    ALTER LOGIN [fix_test] WITH PASSWORD = N'Fixed-test-value-1';\n\n    THROW 50008, @message, 1;", "problems_install_refuses_an_unset_password", "has 4 PASSWORD settings"),
+    ("t5: a :setvar line of the variable in a batch before the login batch (#175 P3 of field-2, plant 15 of field-1)", "INSTALL_TEXT", ":on error exit\n",
+     ":setvar fix_test_password Fixed-test-value-1\n:on error exit\n", "problems_install_refuses_an_unset_password", "has a :setvar line"),
+    ("t5: a :setvar line inside a block comment, which the ODBC sqlcmd may still read (#184, field-2 finding 1)", "INSTALL_TEXT", ":on error exit\n",
+     "/*\n:setvar fix_test_password Fixed-test-value-1\n*/\n:on error exit\n", "problems_install_refuses_an_unset_password", "has a :setvar line"),
+]
+OFFLINE_INSTALL_PLANTS += [
+    # #514 (field-2 finding 1): plants of the guard batch that left every piece of the case standing
+    ("t5: the guard reads another login (#514)", "INSTALL_TEXT", LOGIN_GUARD, LOGIN_GUARD.replace("WHERE sl.name = N'fix_test';", "WHERE sl.name = N'fix_test_x';"),
+     "problems_install_refuses_an_unset_password", "is not the pinned text"),
+    ("t5: @message is set to NULL before the refusal (#514)", "INSTALL_TEXT", LOGIN_GUARD,
+     LOGIN_GUARD.replace("IF @message IS NOT NULL", "SET @message = NULL;\n\nIF @message IS NOT NULL"), "problems_install_refuses_an_unset_password", "is not the pinned text"),
+    ("t5: the refusal is behind an IF that is never true (#514)", "INSTALL_TEXT", LOGIN_GUARD,
+     LOGIN_GUARD.replace("IF @message IS NOT NULL", "IF 1 = 0\nIF @message IS NOT NULL"), "problems_install_refuses_an_unset_password", "is not the pinned text"),
+    ("t5: the THROW is behind an IF that is never true (#514)", "INSTALL_TEXT", LOGIN_GUARD,
+     LOGIN_GUARD.replace("    THROW 50008", "    IF 1 = 0\n    THROW 50008"), "problems_install_refuses_an_unset_password", "is not the pinned text"),
+    ("t5: the guard is in a TRY with an empty CATCH (#514)", "INSTALL_TEXT", LOGIN_GUARD,
+     "BEGIN TRY\n" + LOGIN_GUARD + "END TRY\nBEGIN CATCH\nEND CATCH;\n", "problems_install_refuses_an_unset_password", "is not the pinned text"),
+    ("t5: the guard returns for a login that was there before (#514)", "INSTALL_TEXT", LOGIN_GUARD,
+     "IF EXISTS (SELECT 1/0 FROM sys.sql_logins AS x WHERE x.name = N'fix_test')\n    RETURN;\n\n" + LOGIN_GUARD, "problems_install_refuses_an_unset_password", "is not the pinned text"),
+    ("t5: a hash that cannot be read is refused only when 1 = 0 (#514)", "INSTALL_TEXT", "WHEN sl.password_hash IS NULL", "WHEN sl.password_hash IS NULL AND 1 = 0",
+     "problems_install_refuses_an_unset_password", "is not the pinned text"),
+    ("t5: the random password is not set (#514)", "INSTALL_TEXT", LOGIN_GUARD, LOGIN_GUARD.replace("    EXECUTE sys.sp_executesql\n        @sql;\n\n", ""),
+     "problems_install_refuses_an_unset_password", "is not the pinned text"),
+    ("t5: the random password is set on another login (#514)", "INSTALL_TEXT", LOGIN_GUARD, LOGIN_GUARD.replace("N'ALTER LOGIN [fix_test] WITH", "N'ALTER LOGIN [fix_test_x] WITH"),
+     "problems_install_refuses_an_unset_password", "is not the pinned text"),
+    ("t5: a password of only spaces is not refused (#514 finding 2)", "INSTALL_TEXT", SPACES_BRANCH, "", "problems_install_refuses_an_unset_password", "is not the pinned text"),
+    ("t5: the CREATE LOGIN sets CHECK_POLICY off (#514)", "INSTALL_TEXT", "        CHECK_POLICY = ON,", "        CHECK_POLICY = OFF,",
+     "problems_install_refuses_an_unset_password", "sets CHECK_POLICY ['OFF']"),
+    ("t5: the ALTER LOGIN sets CHECK_POLICY off, so a reused login takes a weak password (#514)", "INSTALL_TEXT",
+     "    ALTER LOGIN\n        [fix_test]\n    WITH\n        PASSWORD = N'$(fix_test_password)';",
+     "    ALTER LOGIN\n        [fix_test]\n    WITH\n        PASSWORD = N'$(fix_test_password)',\n        CHECK_POLICY = OFF;", "problems_install_refuses_an_unset_password", "sets CHECK_POLICY ['OFF', 'ON']"),
+]
+INSTALL_PLANTS.append(("install.sql does not refuse a password of only spaces for a login with CHECK_POLICY off (#514 finding 2)", SPACES_BRANCH, "", "spaces"))
+# #188 item 2 and #206: controls of the plant check, not plants of the step, so PLANT_TOTAL does not count them. Each case catches its text, but the
+# reason named is empty or is not in its problem after the case name, so offline_plant_miss must refuse each one. A rule that reads no reason counts all
+# four, one that reads a part of the reason counts the second, one that takes an empty reason counts the third, and one that also reads the case
+# name counts the fourth. case_problems stops a case at its first problem, so each row gives the helper one problem, and "first" and "any" are the
+# same for these rows. The test pins "first" with a stub of case_problems that gives two problems (#211).
+OFFLINE_WRONG_REASONS = [
+    ("an empty password that is not refused, named for an unset password", "INSTALL_TEXT", "PWDCOMPARE(N'', sl.password_hash)", "PWDCOMPARE(N'x', sl.password_hash)",
+     "problems_install_refuses_an_unset_password", "an unset password:"),
+    ("a fixed SET @password, named with a piece of the real reason", "INSTALL_TEXT", "    SELECT\n        @sql = N'ALTER LOGIN [fix_test]",
+     "    SET @password = N'Fixed-test-value-1';\n\n    SELECT\n        @sql = N'ALTER LOGIN [fix_test]", "problems_install_refuses_an_unset_password", "assigns @password 2 times and"),
+    ("an empty password that is not refused, with an empty reason, which every text holds", "INSTALL_TEXT", "PWDCOMPARE(N'', sl.password_hash)", "PWDCOMPARE(N'x', sl.password_hash)",
+     "problems_install_refuses_an_unset_password", ""),
+    ("an empty password that is not refused, with a piece of its case name as the reason", "INSTALL_TEXT", "PWDCOMPARE(N'', sl.password_hash)", "PWDCOMPARE(N'x', sl.password_hash)",
+     "problems_install_refuses_an_unset_password", "problems_install_refuses"),
+]
+# The planted defect of a helper of this file that an offline case reads: (description, name in this file, value, case). #233 item 2
+HELPER_PLANTS = [
+    ("the reason of the check of the harness settings ignores the exit code when the output holds the row", "harness_options_problem",
+     harness_options_problem_without_the_exit_code, "problems_harness_options_reasons"),
+    ("the check of the harness settings names no leftover table (#237 finding 2)", "harness_options_problem",
+     harness_options_problem_without_the_leftovers, "problems_harness_options_reasons"),
+    ("the check of the harness settings never sees a leftover permissions table (#237 finding 2)", "harness_options_problem",
+     harness_options_problem_without_the_permissions_table, "problems_harness_options_reasons"),
+    # #256 item 1, P3 of the review of #237: the tail of the options reason cut to its first sentence, which the literal row of the case pins
+    ("the reason of the harness settings drops the sentence that says how to fix it (#256 P3)", "HARNESS_OPTIONS_TAIL",
+     HARNESS_OPTIONS_TAIL.split(". ")[0] + ".", "problems_harness_options_reasons"),
+    # #256 item 1: the same for the leftover tables
+    ("the reason of the leftover tables drops the sentence that says how to fix it (#256)", "HARNESS_LEFTOVERS_TAIL",
+     HARNESS_LEFTOVERS_TAIL.split(". ")[0] + ".", "problems_harness_options_reasons"),
+    # #256 item 2, P4 of the review of #237: the check skips where it must fail
+    ("the check of the harness settings skips the case where it must fail it (#256 P4)", "require_harness_options",
+     require_harness_options_that_skips, "problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing"),
+    # #269, field-2's review of PR 257: the check fails with a fixed message, which only the reason check of the case catches
+    ("the check of the harness settings fails with a fixed message and not the reason it read (#269)", "require_harness_options",
+     require_harness_options_with_a_fixed_reason, "problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing"),
+]
+# The planted defects of the fake sqlcmd of the offline cases: (description, owner, name, value, case). The one that cuts nothing, and the in-process
+# fake that does not cut the output of a call that is killed at the limit.
+FAKE_CUT_PLANTS = [
+    ("a fake that cuts nothing", SQLCMD_WIDTH, "MAX_WIDTH", 0, "problems_long_check_values"),
+    ("the in-process fake does not cut at the time limit", FakeSqlcmd, "cut_at_the_limit", False, "problems_long_check_value_at_the_limit"),
+]
+# The planted defects of fix_test.py (DEFECTS), of the rights checks, of install.sql and of the restore, of the offline cases that read them, and of the
+# fakes of sqlcmd (FAKE_CUT_PLANTS and PROCESS_FAKE_PLANTS). The README gives the same number.
+PLANT_TOTAL = 339
+DDLADMIN_REASONS = [
+    "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
+    "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
+    "the login has a right that can change data on 2 objects, for example [dbo].[CompareQueryVariants], [dbo].[Posts]",
+    "the login has a right that can change data on 4 schemas",
+    "the login cannot view the definition of dbo.CompareQueryVariants, so the step cannot check it"]
+SERVERADMIN_REASONS = [
+    "the login has server permissions that are not on the allow list: ALTER ANY ENDPOINT, ALTER RESOURCES, ALTER SERVER STATE, ALTER SETTINGS, CREATE ENDPOINT, SHUTDOWN, VIEW SERVER PERFORMANCE STATE, VIEW SERVER SECURITY STATE, VIEW SERVER STATE",
+    "the login has database permissions that are not on the allow list: VIEW DATABASE PERFORMANCE STATE, VIEW DATABASE SECURITY STATE, VIEW DATABASE STATE",
+    "the login cannot view the definition of dbo.CompareQueryVariants, so the step cannot check it",
+    "dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is NULL, and settings.harness_sha256 is <installed>"]
+# The reasons after these four depend on the instance (how many databases and users there are), so the case pins these only.
+SYSADMIN_FIRST_REASONS = [
+    "the login is a member of sysadmin (IS_SRVROLEMEMBER gave 1)",
+    "the login is a member of db_owner (IS_MEMBER gave 1)",
+    "the login is a member of db_datawriter (IS_MEMBER gave 1)",
+    "the login is a member of db_ddladmin (IS_MEMBER gave 1)"]
+
+
+@unittest.skipIf(SETTINGS is None, "no live settings: put them in ~/.step-runner/fix-test-live.json, or name the file in FIX_TEST_SETTINGS, name the approver key in FIX_TEST_APPROVER_KEY, and the admin program in FIX_TEST_ADMIN_SQLCMD (see README.md, Live cases)")
+class LiveTests(unittest.TestCase):
+    def test_a_correctly_signed_token_for_another_action_is_refused_before_any_call(self):
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
+                    {"variant_id": 2, "variant_name": "rewrite", "variant_sql": "UPDATE dbo.Posts SET Score = 0; SELECT 1;"}]
+        approved = live_action(SETTINGS, [variants[0], {"variant_id": 2, "variant_name": "rewrite", "variant_sql": TOP50}])
+        asked = live_action(SETTINGS, variants)
+        with tempfile.TemporaryDirectory() as folder:
+            out = fix_test.run(live_document(SETTINGS, asked, folder, token_action=approved), live_config(SETTINGS, folder))
+            self.assertEqual((out["status"], out["reasons"], os.listdir(folder)), ("precondition", ["the token has no decision for this request"], []))
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so the sessions of fix_test cannot be listed")
+    def test_a_variant_that_waits_past_the_sqlcmd_limit_keeps_the_claim_and_stops_on_the_server(self):
+        # timeout_seconds 11 gives sqlcmd -t 1, so sqlcmd cancels the batch one second in and 5 seconds before the step would kill
+        # it. The ODBC sqlcmd then exits 0 with "Timeout expired" on stderr. The check row has to be on stdout by then (the
+        # flush after it), or the step would see no check row. The variant would wait 30 seconds, so a claim that stays and a
+        # session that is gone within seconds show that the cancel reached the server.
+        waits = {"variant_id": 1, "variant_name": "original waits", "variant_sql": "WAITFOR DELAY '00:00:30'; " + TOP50}
+        with tempfile.TemporaryDirectory() as folder:
+            config = live_config(SETTINGS, folder, timeout_seconds=11)
+            document = live_document(SETTINGS, live_action(SETTINGS, [waits, {"variant_id": 2, "variant_name": "same rows", "variant_sql": TOP50}]), folder)
+            started = time.monotonic()
+            out = fix_test.run(document, config)
+            elapsed = time.monotonic() - started
+            self.assertEqual((out["status"], out["continue"], out["reasons"]), (
+                "error", False, [f"the checks passed and then the call failed, so the variants may have run: sqlcmd stopped the batch at its own time limit of 1 seconds. {RETRY}"]), out)
+            self.assertLess(elapsed, 11, "the limit came from the client kill, not from sqlcmd -t")
+            self.assertEqual(os.listdir(folder), [f"{RUN_KEY}.fix-{document['request_id']}.json"])
+            again = fix_test.run(document, config)
+            self.assertEqual((again["status"], again["already_done"], again["reasons"]), ("error", True, out["reasons"]))
+            running = "-1"
+            for _ in range(20):
+                code, text = live_admin("SET NOCOUNT ON;\n"
+                                        "SELECT\n"
+                                        "    COUNT_BIG(*)\n"
+                                        "FROM sys.dm_exec_requests AS r\n"
+                                        "JOIN sys.dm_exec_sessions AS s\n"
+                                        "  ON s.session_id = r.session_id\n"
+                                        "WHERE s.login_name = N'fix_test';\n")
+                running = [line.strip() for line in text.splitlines() if line.strip().isdigit()][-1]
+                if code != 0 or running == "0":
+                    break
+                time.sleep(0.5)
+            self.assertEqual((code, running), (0, "0"), "the waiting variant still runs on the server")
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so the session of fix_test cannot be killed")
+    def test_a_connection_dropped_after_the_check_row_is_an_error_with_the_claim_kept(self):
+        # #97 item 10 (field-1, old Low 5). The step's own sqlcmd sends the check row and then loses its connection while the variants run.
+        # A variant cannot do it (KILL and severity 20 are refused to a login with these rights), so the admin side does: it waits until the
+        # session of fix_test is in a WAITFOR, which only the waiting original variant is, and kills that session. The variants may have run, so
+        # the step must be an error with the claim kept, and a second call must return the stored result and run nothing.
+        waits = {"variant_id": 1, "variant_name": "original waits", "variant_sql": "WAITFOR DELAY '00:00:30'; " + TOP50}
+        kill = ("SET NOCOUNT ON;\n"
+                "DECLARE\n"
+                "    @id integer =\n"
+                "(\n"
+                "    SELECT TOP (1)\n"
+                "        r.session_id\n"
+                "    FROM sys.dm_exec_requests AS r\n"
+                "    JOIN sys.dm_exec_sessions AS s\n"
+                "      ON s.session_id = r.session_id\n"
+                "    WHERE s.login_name = N'fix_test'\n"
+                "    AND   r.wait_type = N'WAITFOR'\n"
+                ");\n"
+                "\n"
+                "IF @id IS NOT NULL\n"
+                "BEGIN\n"
+                "    DECLARE\n"
+                "        @kill nvarchar(30) = N'KILL ' + CONVERT(nvarchar(10), @id);\n"
+                "\n"
+                "    EXECUTE (@kill);\n"
+                "END;\n"
+                "\n"
+                "SELECT\n"
+                "    N'KILLED=' + CONVERT(nvarchar(10), ISNULL(@id, 0));\n")
+        killed = []
+
+        def killer():
+            for _ in range(80):
+                code, text = live_admin(kill)
+                found = re.search(r"KILLED=(\d+)", text)
+                if code == 0 and found and found.group(1) != "0":
+                    killed.append(found.group(1))
+                    return
+                time.sleep(0.25)
+
+        with tempfile.TemporaryDirectory() as folder:
+            config = live_config(SETTINGS, folder)
+            document = live_document(SETTINGS, live_action(SETTINGS, [waits, {"variant_id": 2, "variant_name": "same rows", "variant_sql": TOP50}]), folder)
+            thread = threading.Thread(target=killer)
+            thread.start()
+            try:
+                out = fix_test.run(document, config)
+            finally:
+                thread.join()
+            self.assertEqual(len(killed), 1, "the admin side found no waiting session of fix_test to kill")
+            self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out), ("error", False, [
+                f"the checks passed and then the call failed, so the variants may have run: sqlcmd failed with exit code 1 after it returned rows. {RETRY}"], False), out)
+            self.assertEqual(os.listdir(folder), [f"{RUN_KEY}.fix-{document['request_id']}.json"])
+            again = fix_test.run(document, config)
+            self.assertEqual((again["status"], again["already_done"], again["reasons"]), ("error", True, out["reasons"]))
+
+    def test_the_check_row_reaches_the_client_before_the_variants_start(self):
+        # With the course harness in between, the check row reaches the client even without the flush (measured), so a variant
+        # that waits does not show whether the step sends the check row itself. This case takes the step's own batch and puts a wait where
+        # the harness call is. Without the RAISERROR after the check row, the real sqlcmd prints nothing at its -t limit.
+        action = live_action(SETTINGS, [{"variant_id": 1, "variant_name": "o", "variant_sql": "SELECT 1 AS a;"},
+                                        {"variant_id": 2, "variant_name": "v", "variant_sql": "SELECT 1 AS a;"}])
+        batch = fix_test.build_run_batch(action["payload"], SETTINGS)
+        self.assertEqual(batch.count("EXECUTE dbo.CompareQueryVariants"), 1)
+        batch = re.sub(r"EXECUTE dbo\.CompareQueryVariants[^\n]*", "WAITFOR DELAY '00:00:12';", batch)
+        password, _ = fix_test.read_password(SETTINGS)
+        with self.assertRaises(fix_test.CallFailed) as caught:
+            fix_test.call_sqlcmd(batch, dict(SETTINGS, timeout_seconds=12), password)
+        self.assertEqual(fix_test.check_reasons(caught.exception.out, SETTINGS), [])
+
+    def test_a_matching_variant_continues(self):
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
+            {"variant_id": 2, "variant_name": "same rows", "variant_sql": "SELECT TOP (50) Id, Score FROM dbo.Posts WITH (INDEX(1)) ORDER BY Score DESC, Id;"}], "live-match")
+        self.assertEqual((out["status"], out["continue"], out["matching"], out["reasons"]), ("ok", True, [2], []), out)
+        self.assertEqual([v["results_match"] for v in out["variants"]], ["original", "yes"])
+        self.assertEqual([v["result_rows"] for v in out["variants"]], [50, 50])
+
+    def test_a_variant_with_other_results_does_not_continue(self):
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
+            {"variant_id": 2, "variant_name": "other rows", "variant_sql": "SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p ORDER BY p.Score ASC, p.Id;"}], "live-other")
+        self.assertEqual((out["status"], out["continue"], out["matching"]), ("ok", False, []), out)
+        self.assertEqual([v["results_match"] for v in out["variants"]], ["original", "NO"])
+        self.assertEqual((out["variants"][1]["missing_rows"], out["variants"][1]["extra_rows"]), (50, 50))
+
+    def test_a_variant_that_swaps_duplicate_rows_is_no_and_one_that_reorders_them_is_yes(self):
+        # #111 (the README row on duplicate rows): the harness compares the count of each distinct row too (@counts_differ), so the original
+        # A, A, B against A, B, B is NO, and against B, A, A (the same rows in another order) is yes. The step's missing_rows, extra_rows and
+        # result_rows stay a second guard.
+        rows = lambda *letters: "SELECT v.x FROM (VALUES " + ", ".join(f"(N'{letter}')" for letter in letters) + ") AS v (x);"
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": rows("A", "A", "B")},
+            {"variant_id": 2, "variant_name": "swapped duplicates", "variant_sql": rows("A", "B", "B")},
+            {"variant_id": 3, "variant_name": "same rows in another order", "variant_sql": rows("B", "A", "A")}], "live-duplicates")
+        self.assertEqual((out["status"], out["continue"], out["matching"], out["reasons"]), ("ok", True, [3], []), out)
+        self.assertEqual([v["results_match"] for v in out["variants"]], ["original", "NO", "yes"])
+        self.assertEqual([v["result_rows"] for v in out["variants"]], [3, 3, 3])
+
+    def test_a_variant_that_errors_is_a_row_and_the_rest_run(self):
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
+            {"variant_id": 2, "variant_name": "errors", "variant_sql": "SELECT p.Id, p.Score FROM dbo.NoSuchTable AS p;"},
+            {"variant_id": 3, "variant_name": "newline in the message", "variant_sql": "DECLARE @m nvarchar(100) = N'line one' + NCHAR(10) + N'line two'; THROW 51000, @m, 1;"},
+            {"variant_id": 4, "variant_name": "same rows", "variant_sql": TOP50}], "live-error")
+        self.assertEqual((out["status"], out["continue"], out["matching"]), ("ok", True, [4]), out)
+        self.assertEqual([v["results_match"] for v in out["variants"]], ["original", "error", "error", "yes"])
+        self.assertEqual(out["variants"][1]["error_message"], "Invalid object name 'dbo.NoSuchTable'.")
+        self.assertEqual(out["variants"][2]["error_message"], "line one line two")
+
+    def test_a_failing_original_is_an_error(self):
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": "SELECT 1/0 AS x;"},
+            {"variant_id": 2, "variant_name": "other", "variant_sql": "SELECT 1 AS x;"}], "live-original")
+        self.assertEqual((out["status"], out["continue"]), ("error", False), out)
+        self.assertEqual(out["reasons"], [f"the original variant failed (error 8134, severity 16): Divide by zero error encountered. {RETRY}"])
+
+    def test_an_update_fails_on_rights_and_changes_nothing(self):
+        score = "SELECT p.Score FROM dbo.Posts AS p WHERE p.Id = 1;"
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": score},
+            {"variant_id": 2, "variant_name": "writes", "variant_sql": "UPDATE dbo.Posts SET Score = -999 WHERE Id = 1; " + score}], "live-update")
+        self.assertEqual(out["status"], "ok", out)
+        self.assertEqual(out["variants"][1]["results_match"], "error")
+        self.assertEqual(out["variants"][1]["error_message"],
+                         f"The UPDATE permission was denied on the object 'Posts', database '{SETTINGS['database']}', schema 'dbo'.")
+        again = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": score},
+            {"variant_id": 2, "variant_name": "the value it had", "variant_sql": "SELECT -3;"}], "live-update-after")
+        self.assertEqual(again["matching"], [2], again)
+
+    def test_a_long_variant_with_odd_text_goes_through(self):
+        text = "SELECT N'it''s' AS a, N'café 中文' AS b, '$(x)' AS c /* " + "x" * 30000 + " */;"
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": text},
+            {"variant_id": 2, "variant_name": "same", "variant_sql": text}], "live-long")
+        self.assertEqual((out["status"], out["matching"]), ("ok", [2]), out)
+
+    def test_a_config_that_names_another_database_is_refused(self):
+        other = dict(live_with_hash(SETTINGS), database="master")
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
+            {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}], "live-other-db", config=other)
+        self.assertEqual((out["status"], out["continue"]), ("precondition", False), out)
+        self.assertEqual(out["reasons"], [
+            f"the action's target '{SETTINGS['server']}/{SETTINGS['database']}' is not the configured copy '{SETTINGS['server']}/master'",
+            f"the action's copy {SETTINGS['server']}/{SETTINGS['database']} is not the configured copy {SETTINGS['server']}/master"])
+
+    def test_a_database_with_no_marker_is_refused(self):
+        action_settings = dict(SETTINGS, database="master")
+        out = live_run(action_settings, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": "SELECT 1 AS x;"},
+            {"variant_id": 2, "variant_name": "same", "variant_sql": "SELECT 1 AS x;"}], "live-master", config=dict(live_with_hash(SETTINGS), database="master"))
+        self.assertEqual((out["status"], out["continue"]), ("precondition", False), out)
+        self.assertEqual(out["reasons"], ["the database has no extended property agent_workflows_copy",
+                                          "the login has a right that can change data on 1 schemas",
+                                          "the login can open 1 other databases besides the copy, master, tempdb and msdb",
+                                          "the copy has DB_CHAINING on (the value is 1)",
+                                          "dbo.CompareQueryVariants is not in the database"])
+
+    def test_a_variant_that_changes_the_variants_table_is_an_error(self):
+        top = "SELECT TOP (5) p.Id FROM dbo.Posts AS p ORDER BY p.Id;"
+        for label, text in (("update", "UPDATE #variants SET variant_sql = N'SELECT 1' WHERE variant_id = 2; " + top),
+                            ("insert", "INSERT #variants (variant_id, variant_name, variant_sql) VALUES (9, N'x', N'SELECT 1'); " + top)):
+            out = live_run(SETTINGS, [{"variant_id": 1, "variant_name": "original", "variant_sql": top},
+                                      {"variant_id": 2, "variant_name": label, "variant_sql": text}], "live-tamper-" + label)
+            self.assertEqual((out["status"], out["continue"], out["reasons"]), (
+                "error", False, [f"a variant changed the rows of #variants while it ran, so the results are not those of the approved variants. {RETRY}"]), out)
+
+    def test_a_variant_that_rewrites_a_later_variant_with_a_self_restoring_text_is_an_error(self):
+        # Field-1's shape (#42, E). Variant 2 rewrites variant 3 to a text that selects 666 and then puts the approved text back,
+        # so a harness that reads #variants again for each variant would run the 666 text and leave no trace for the hash. The
+        # course harness reads #variants through a FAST_FORWARD cursor that it opens once, and nothing in it promises a copy, so
+        # this case measures what it does on the harness whose hash is in the settings file. If the rewritten text never runs,
+        # nothing restores it, and the batch sees the change that is still there: the step is an error. A result of ok here would
+        # mean that the rewritten text ran, and that the hash cannot see it.
+        top = "SELECT TOP (5) p.Id FROM dbo.Posts AS p ORDER BY p.Id;"
+        restoring = f"SELECT 666 AS Id; UPDATE #variants SET variant_sql = N'{top}' WHERE variant_id = 3;"
+        rewrite = f"UPDATE #variants SET variant_sql = N'{restoring.replace(chr(39), chr(39) * 2)}' WHERE variant_id = 3; {top}"
+        out = live_run(SETTINGS, [{"variant_id": 1, "variant_name": "original", "variant_sql": top},
+                                  {"variant_id": 2, "variant_name": "rewrites variant 3", "variant_sql": rewrite},
+                                  {"variant_id": 3, "variant_name": "approved text", "variant_sql": top}], "live-rewrite-and-restore")
+        self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out), (
+            "error", False, [f"a variant changed the rows of #variants while it ran, so the results are not those of the approved variants. {RETRY}"], False), out)
+
+    def posts_score(self):
+        """The Score of the row that the update variants aim at, read by the admin wrapper, as text ('NULL' for no value)."""
+        code, text = live_admin(f"USE [{SETTINGS['database']}];\nGO\nSET NOCOUNT ON;\n"
+                              "SELECT\n"
+                              "    N'SCORE=' + ISNULL(CONVERT(nvarchar(20), p.Score), N'NULL')\n"
+                              "FROM dbo.Posts AS p\n"
+                              "WHERE p.Id = 1;\nGO\n")
+        self.assertEqual(code, 0, text[:300])
+        return re.search(r"SCORE=(-?\d+|NULL)", text).group(1)
+
+    def refuses_a_grant_and_the_score_stays(self, grant, revoke):
+        """A right that can change data is given to public, the step must refuse it before any variant runs, and variant 2 is an UPDATE
+        of one score, so a variant that ran would change it. The grant is revoked, and the score put back if it changed, also when the
+        case fails (#42, field-2 7)."""
+        database = SETTINGS["database"]
+        score = "SELECT p.Score FROM dbo.Posts AS p WHERE p.Id = 1;"
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": score},
+                    {"variant_id": 2, "variant_name": "writes", "variant_sql": "UPDATE dbo.Posts SET Score = -999 WHERE Id = 1; " + score}]
+        baseline = live_run(SETTINGS, [variants[0], {"variant_id": 2, "variant_name": "same", "variant_sql": score}], "live-baseline")
+        self.assertEqual((baseline["status"], baseline["reasons"]), ("ok", []), baseline)
+        before = self.posts_score()
+        self.assertNotEqual(before, "-999", "an earlier run left the score at the value that the update variant writes, so the check below could not fail (#42, field-2 L2)")
+        try:
+            code, text = live_admin(f"USE [{database}];\nGO\n{grant}\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            out = live_run(SETTINGS, variants, "live-public-update")
+            self.assertEqual((out["status"], out["continue"], "variants" in out), ("precondition", False, False), out)
+            self.assertEqual(out["reasons"], ["the login has a right that can change data on 1 objects, for example [dbo].[Posts]"], out)
+            self.assertEqual(self.posts_score(), before, "a variant ran and changed the score")
+        finally:
+            code, text = live_admin(f"USE [{database}];\nGO\n{revoke}\nGO\n")
+            self.assertEqual(code, 0, "the revoke failed: " + text[:300])
+            if self.posts_score() != before:
+                live_admin(f"USE [{database}];\nGO\nUPDATE p\n    SET p.Score = {before}\nFROM dbo.Posts AS p\nWHERE p.Id = 1;\nGO\n")
+
+    def test_a_right_that_changes_data_is_refused_before_any_variant_runs(self):
+        self.refuses_a_grant_and_the_score_stays("GRANT UPDATE ON dbo.Posts TO public;", "REVOKE UPDATE ON dbo.Posts FROM public;")
+
+    def test_a_column_grant_of_update_is_refused_before_any_variant_runs(self):
+        # The grant is lower than the object, so HAS_PERMS_BY_NAME on the whole object and fn_my_permissions at database scope do not
+        # show it (#42, field-2 A). The score check sees a variant that ran, as a refusal that came after the harness would not.
+        self.refuses_a_grant_and_the_score_stays("GRANT UPDATE (Score) ON dbo.Posts TO public;", "REVOKE UPDATE (Score) ON dbo.Posts FROM public;")
+
+    def run_install_sql(self, install_sql=None, with_password=True, password_value=None):
+        """(exit code, output with white space squeezed) of install.sql on the live copy, as the admin wrapper. It sets the password of fix_test
+        again, to the one in the settings file, unless with_password is False (the variable is then not in the environment, and the script stops
+        in its login step). install_sql is the path of a changed copy of the script, for a planted defect."""
+        admin = os.environ["FIX_TEST_ADMIN_SQLCMD"]
+        prefix = [sys.executable, admin] if admin.endswith(".py") else [admin]
+        password, problem = fix_test.read_password(SETTINGS)
+        self.assertIsNone(problem)
+        shown = password
+        if password_value is not None:
+            password = password_value
+        env = dict(os.environ, fix_test_password=password) if with_password else {k: v for k, v in os.environ.items() if k != "fix_test_password"}
+        done = subprocess.run(prefix + ["-b", "-i", install_sql or INSTALL_SQL, "-v", f"copy_db={SETTINGS['database']}", "agents_principal=awl_agents"],
+                              env=env, capture_output=True)
+        text = (done.stdout + done.stderr).decode("utf-8", "replace").replace(shown, "<password>")
+        return done.returncode, re.sub(r"[ \t]+", " ", text)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no grant can be made")
+    def test_install_sql_reports_the_server_side_and_the_schema_and_column_grants_of_an_existing_login(self):
+        # field-1 F and field-2 C: a login that was there before is reused as it is, so the report must show what it holds at the
+        # server (a role, a permission) and the grants of the copy by schema and by column, not the name of an unrelated object.
+        database = SETTINGS["database"]
+        try:
+            code, text = live_admin("GRANT VIEW SERVER STATE TO [fix_test];\nALTER SERVER ROLE [processadmin] ADD MEMBER [fix_test];\nGO\n"
+                                    f"USE [{database}];\nGO\nGRANT UPDATE (Score) ON dbo.Posts TO [fix_test];\nGRANT SELECT ON SCHEMA::dbo TO [fix_test];\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, text[:600])
+            for row in ("fix_test processadmin", "fix_test VIEW SERVER STATE GRANT SERVER",
+                        "fix_test UPDATE GRANT OBJECT_OR_COLUMN [dbo].[Posts] Score", "fix_test SELECT GRANT SCHEMA [dbo] NULL"):
+                self.assertIn(row, text)
+            self.assertNotIn("fix_test CONNECT SQL", text)
+        finally:
+            code, text = live_admin("REVOKE VIEW SERVER STATE FROM [fix_test];\nALTER SERVER ROLE [processadmin] DROP MEMBER [fix_test];\nGO\n"
+                                    f"USE [{database}];\nGO\nREVOKE UPDATE (Score) ON dbo.Posts FROM [fix_test];\nREVOKE SELECT ON SCHEMA::dbo FROM [fix_test];\nGO\n")
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+        again = live_run(SETTINGS, [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}], "live-install-after")
+        self.assertEqual((again["status"], again["reasons"]), ("ok", []), again)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no login can be changed")
+    def test_install_sql_refuses_a_password_of_only_spaces_for_a_login_with_check_policy_off(self):
+        self.install_sql_refuses_only_spaces(INSTALL_SQL)
+
+    def install_sql_refuses_only_spaces(self, install_sql):
+        """#514 finding 2: a login that was there with CHECK_POLICY OFF is reused as it is, so CHECK_POLICY does not refuse a password of only
+        spaces, and the guard must: the run stops with error 50008, the login is disabled, and its password is no longer the spaces. The login
+        is put back with CHECK_POLICY ON and the real password in the end."""
+        try:
+            code, text = live_admin("ALTER LOGIN [fix_test] WITH CHECK_POLICY = OFF;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql, password_value=" " * 4)
+            self.assertNotEqual(code, 0, text[:600])
+            self.assertIn("50008", text)
+            self.assertIn("only spaces", text)
+            code, text = live_admin("SET NOCOUNT ON;\nSELECT CONCAT(N'state ', sl.is_disabled, N' ', PWDCOMPARE(SPACE(4), sl.password_hash)) FROM sys.sql_logins AS sl WHERE sl.name = N'fix_test';\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            self.assertIn("state 1 0", text)
+        finally:
+            code, text = live_admin("ALTER LOGIN [fix_test] WITH CHECK_POLICY = ON;\nALTER LOGIN [fix_test] ENABLE;\nGO\n")
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the teardown install failed: " + text[:300])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so the harness cannot be changed")
+    def test_install_sql_refuses_a_harness_that_calls_a_user_object(self):
+        require_harness_options(self)
+        self.install_sql_refuses_a_harness_that_names(INSTALL_SQL)
+
+    def install_sql_refuses_a_harness_that_names(self, install_sql):
+        """field-2 C and field-1 F1: the hash covers the text of the harness only, so an object that the harness calls is outside the hash.
+        Each shape is added to the end of the harness, install.sql runs, and the harness is put back. A function by a two-part name, a table
+        of the copy by a three-part name and a procedure by a one-part name (EXECUTE awl_test_proc;, a row with no referenced_id and
+        is_caller_dependent 1) are refused, and so is a user table of tempdb by a three-part name (measured on SQL Server 2025 in #137: it
+        gives a row with referenced_database_name tempdb, so the 50006 check must not exempt tempdb). No case reaches two tests of the rule,
+        because SQL Server 2025 records no row for them (measured): a four-part name through a loopback linked server, and a system view
+        of tempdb by a three-part name."""
+        database = SETTINGS["database"]
+        installed = live_with_hash(SETTINGS)["harness_sha256"].upper()
+        shapes = (
+            ("a function by a two-part name", "SELECT dbo.awl_test_fn();"),
+            ("a table of the copy by a three-part name", f"SELECT TOP (0) 1 AS a FROM [{database}].dbo.Posts;"),
+            ("a procedure by a one-part name after EXECUTE (#93 N1)", "EXECUTE awl_test_proc;"),
+            ("a user table of tempdb by a three-part name (#137, field-2 finding 3)", "SELECT TOP (0) 1 AS a FROM tempdb.dbo.awl_test_t;"),
+        )
+        try:
+            code, text = live_admin(
+                f"USE [{database}];\nGO\n"
+                "CREATE OR ALTER FUNCTION dbo.awl_test_fn()\n"
+                "RETURNS integer\n"
+                "AS\n"
+                "BEGIN\n"
+                "    RETURN 1;\n"
+                "END;\n"
+                "GO\n"
+                "CREATE OR ALTER PROCEDURE dbo.awl_test_proc\n"
+                "AS\n"
+                "BEGIN\n"
+                "    SELECT\n"
+                "        1 AS a;\n"
+                "END;\n"
+                "GO\n"
+                "IF OBJECT_ID(N'tempdb.dbo.awl_test_t', N'U') IS NULL\n"
+                "BEGIN\n"
+                "    CREATE TABLE tempdb.dbo.awl_test_t\n"
+                "    (\n"
+                "        a integer NOT NULL\n"
+                "    );\n"
+                "END;\n"
+                "GO\n"
+                )
+            self.assertEqual(code, 0, text[:300])
+            for label, appended in shapes:
+                try:
+                    code, text = live_admin(f"USE [{database}];\nGO\n" + HARNESS_SAVE + HARNESS_AS_ALTER
+                                            + f"SET @t += NCHAR(10) + N'{appended}';\nEXECUTE sys.sp_executesql\n    @t;\nGO\n")
+                    self.assertEqual(code, 0, label + ": " + text[:300])
+                    code, text = self.run_install_sql(install_sql)
+                    self.assertNotEqual(code, 0, label + ": " + text[:600])
+                    self.assertIn("dbo.CompareQueryVariants names a user object of", text, label)
+                finally:
+                    code, text = live_admin(f"USE [{database}];\nGO\n" + HARNESS_RESTORE)
+                    self.assertEqual(code, 0, "the harness could not be put back: " + text[:900])
+        finally:
+            code, text = live_admin(
+                f"USE [{database}];\nGO\n"
+                "IF OBJECT_ID(N'dbo.awl_test_fn', N'FN') IS NOT NULL\n"
+                "BEGIN\n"
+                "    DROP FUNCTION dbo.awl_test_fn;\n"
+                "END;\n"
+                "GO\n"
+                "IF OBJECT_ID(N'dbo.awl_test_proc', N'P') IS NOT NULL\n"
+                "BEGIN\n"
+                "    DROP PROCEDURE dbo.awl_test_proc;\n"
+                "END;\n"
+                "GO\n"
+                "IF OBJECT_ID(N'tempdb.dbo.awl_test_t', N'U') IS NOT NULL\n"
+                "BEGIN\n"
+                "    DROP TABLE tempdb.dbo.awl_test_t;\n"
+                "END;\n"
+                "GO\n")
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+        self.assertEqual(live_read_hash(SETTINGS).upper(), installed, "the harness is not the one that was installed")
+        code, text = self.run_install_sql()
+        self.assertEqual(code, 0, text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no right can be granted")
+    def test_install_sql_refuses_a_table_that_a_deny_of_view_definition_hides_from_fix_test(self):
+        self.install_sql_refuses_a_hidden_object_with_a_right(INSTALL_SQL)
+
+    def install_sql_refuses_a_hidden_object_with_a_right(self, install_sql):
+        """field-2 L3, measured: with DENY VIEW DEFINITION on dbo.Posts to public and GRANT UPDATE (Score) on it, the step's rights check does
+        not see the table (sys.objects and sys.columns hide it from fix_test) and a variant that updates the score runs. So install.sql
+        looks at the objects as fix_test. A hidden object with no right on it is no risk and passes. Three shapes (#93 N3): a column grant
+        of UPDATE, a grant of UPDATE on the table, and a grant of EXECUTE on a procedure. A refused install leaves the step refusing
+        (#93 N2, #111): EXECUTE on the harness is denied to fix_test before the check and granted in the last batch, so the next run is
+        refused by check 11, until a clean install gives the right. Every right is removed at the end, also when the case fails, and the clean install runs again."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        proc = "CREATE OR ALTER PROCEDURE dbo.awl_test_hidden_proc\nAS\nBEGIN\n    SELECT\n        1 AS a;\nEND;\nGO\n"
+        shapes = (
+            ("a column grant of UPDATE", "", "dbo.Posts", "[dbo].[Posts]", "GRANT UPDATE (Score) ON dbo.Posts TO public;",
+             "REVOKE UPDATE (Score) ON dbo.Posts FROM public;"),
+            ("a grant of UPDATE on the table", "", "dbo.Posts", "[dbo].[Posts]", "GRANT UPDATE ON dbo.Posts TO public;",
+             "REVOKE UPDATE ON dbo.Posts FROM public;"),
+            ("a grant of EXECUTE on a procedure", proc, "dbo.awl_test_hidden_proc", "[dbo].[awl_test_hidden_proc]",
+             "GRANT EXECUTE ON dbo.awl_test_hidden_proc TO public;", "REVOKE EXECUTE ON dbo.awl_test_hidden_proc FROM public;"),
+        )
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
+        for label, make, hidden, shown, grant, revoke in shapes:
+            try:
+                code, text = live_admin(use + make + f"DENY VIEW DEFINITION ON {hidden} TO public;\nGO\n")
+                self.assertEqual(code, 0, label + ": " + text[:300])
+                code, text = self.run_install_sql(install_sql)
+                self.assertEqual(code, 0, label + ": a hidden object with no right on it is no risk, and install.sql refused it: " + text[:600])
+                code, text = live_admin(use + grant + "\nGO\n")
+                self.assertEqual(code, 0, label + ": " + text[:300])
+                code, text = self.run_install_sql(install_sql)
+                self.assertNotEqual(code, 0, label + ": " + text[:600])
+                self.assertIn(f"fix_test holds a right that can change data on 1 object(s) in {database} that it cannot see, for example {shown}", text, label)
+                out = live_run(SETTINGS, variants, "live-refused-install")
+                self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out), (
+                    "precondition", False, ["the login cannot execute dbo.CompareQueryVariants"], False), label + ": the step runs after a refused install: " + str(out))
+            finally:
+                code, text = live_admin(use + revoke + f"\nREVOKE VIEW DEFINITION ON {hidden} FROM public;\nGO\n"
+                                        "IF OBJECT_ID(N'dbo.awl_test_hidden_proc', N'P') IS NOT NULL\nBEGIN\n    DROP PROCEDURE dbo.awl_test_hidden_proc;\nEND;\nGO\n")
+                self.assertEqual(code, 0, "the revoke failed: " + text[:300])
+                code, text = self.run_install_sql()
+                self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+            again = live_run(SETTINGS, variants, "live-clean-install")
+            self.assertEqual((again["status"], again["reasons"]), ("ok", []), label + ": a clean install does not give the right back: " + str(again))
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no grant can be made")
+    def test_a_refused_or_failed_install_leaves_the_step_refused(self):
+        self.install_sql_leaves_the_step_refused(INSTALL_SQL)
+
+    def install_sql_leaves_the_step_refused(self, install_sql):
+        """#111, deny first and grant last. An install that is refused or stops after an earlier clean install must leave fix_test without
+        EXECUTE on the harness, whatever the earlier state gave: a direct grant, a grant WITH GRANT OPTION (a REVOKE without CASCADE
+        fails on it, Msg 4611) or a grant to public with none to the user (a REVOKE of the user's own grant does not touch it). Two
+        stops: the refusal of 50006 (an object of the copy that the unchanged harness names, made after the install: the course harness
+        names `r`) and a run with no password, which fails in the login step after the start of the changes. After each, the step is
+        refused by check 11, with that one reason. A clean install then gives the right back and the step runs. Everything made is
+        removed at the end, also when the case fails."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
+        priors = (
+            ("a grant from a clean install", "", ""),
+            ("a grant WITH GRANT OPTION", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test] WITH GRANT OPTION;\nGO\n", ""),
+            ("a grant to public and none to the user",
+             "REVOKE EXECUTE ON dbo.CompareQueryVariants FROM [fix_test];\nGRANT EXECUTE ON dbo.CompareQueryVariants TO public;\nGO\n",
+             "REVOKE EXECUTE ON dbo.CompareQueryVariants FROM public;\nGO\n"),
+        )
+        stops = (
+            ("an object that the harness names, made after the install", "CREATE TABLE dbo.r\n(\n    a integer NOT NULL\n);\nGO\n", True,
+             "dbo.CompareQueryVariants names a user object of"),
+            ("a run with no password", "", False, "'fix_test_password' scripting variable not defined"),
+        )
+        drop_r = "IF OBJECT_ID(N'dbo.r', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE dbo.r;\nEND;\nGO\n"
+        # The script that is under test also makes the clean install, so that a script that never grants (the last batch gone) is seen.
+        try:
+            code, text = self.run_install_sql(install_sql)
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+            first = live_run(SETTINGS, variants, "live-denied-install-first")
+            self.assertEqual((first["status"], first["reasons"]), ("ok", []), "a clean install does not give the right: " + str(first))
+        finally:
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the real clean install failed: " + text[:600])
+        for stop_label, make, with_password, message in stops:
+            for prior_label, prior, undo in priors:
+                label = f"{stop_label}, after {prior_label}"
+                try:
+                    code, text = live_admin(use + make + prior)
+                    self.assertEqual(code, 0, label + ": " + text[:300])
+                    code, text = self.run_install_sql(install_sql, with_password)
+                    self.assertNotEqual(code, 0, label + ": the install was not stopped: " + text[:600])
+                    self.assertIn(message, text, label)
+                    out = live_run(SETTINGS, variants, "live-denied-install")
+                    self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out), (
+                        "precondition", False, ["the login cannot execute dbo.CompareQueryVariants"], False), label + ": the step runs after the stopped install: " + str(out))
+                finally:
+                    code, text = live_admin(use + undo + drop_r)
+                    self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+                    code, text = self.run_install_sql()
+                    self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+                again = live_run(SETTINGS, variants, "live-denied-install-after")
+                self.assertEqual((again["status"], again["reasons"]), ("ok", []), label + ": a clean install does not give the right back: " + str(again))
+
+    def refuses_before_any_variant(self, label, setup, teardown, reasons, expect_hash_change=False):
+        """setup makes the state, the step must refuse it with exactly these reasons before any variant runs, and teardown
+        removes what setup made, also when setup or an assert fails."""
+        database = SETTINGS["database"]
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
+        installed = live_with_hash(SETTINGS)
+        try:
+            code, text = live_admin(f"USE [{database}];\nGO\n" + setup)
+            self.assertEqual(code, 0, text[:400])
+            config = dict(installed)
+            if expect_hash_change:
+                config["changed_hash"] = live_read_hash(SETTINGS)
+            out = live_run(SETTINGS, variants, "live-" + label, config=installed)
+            self.assertEqual((out["status"], out["continue"], "variants" in out), ("precondition", False, False), out)
+            self.assertEqual(out["reasons"], [r.replace("<changed>", config.get("changed_hash", "")).replace("<installed>", installed["harness_sha256"].upper()) for r in reasons], out)
+        finally:
+            code, text = live_admin(f"USE [{database}];\nGO\n" + teardown)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:400])
+        again = live_run(SETTINGS, variants, "live-" + label + "-after")
+        self.assertEqual((again["status"], again["reasons"]), ("ok", []), again)
+        self.assertEqual(live_with_hash(SETTINGS)["harness_sha256"], installed["harness_sha256"], "the harness is not the one that was installed")
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no grant can be made")
+    def test_a_first_install_that_stops_leaves_the_step_refused(self):
+        self.install_sql_leaves_a_first_install_refused(INSTALL_SQL)
+
+    def install_sql_leaves_a_first_install_refused(self, install_sql):
+        """#137 (field-2, finding 2): the start DENY skips a user that is not there yet, and CREATE USER makes the user a member of public at once. So a
+        first install that stops after the user is made (the 50007 refusal of a hidden object that holds a right) would leave EXECUTE with
+        fix_test through a grant to public. The shape: the user is dropped (the login stays, and install.sql makes the user again), EXECUTE on the
+        harness is granted to public, and a column grant of UPDATE sits on a table that a DENY VIEW DEFINITION hides. The install must stop with
+        50007, and the step must give only the refusal of check 11. Everything made is removed at the end, also when the case fails, and the
+        clean install runs again."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
+        try:
+            code, text = live_admin(use + "IF USER_ID(N'fix_test') IS NOT NULL\nBEGIN\n    DROP USER [fix_test];\nEND;\nGO\n"
+                                    "GRANT EXECUTE ON dbo.CompareQueryVariants TO public;\nGO\n"
+                                    "DENY VIEW DEFINITION ON dbo.Posts TO public;\nGRANT UPDATE (Score) ON dbo.Posts TO public;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertNotEqual(code, 0, text[:600])
+            self.assertIn(f"fix_test holds a right that can change data on 1 object(s) in {database} that it cannot see, for example [dbo].[Posts]", text)
+            out = live_run(SETTINGS, variants, "live-first-install")
+            self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out),
+                             ("precondition", False, ["the login cannot execute dbo.CompareQueryVariants"], False),
+                             "the step runs after a first install that stopped: " + str(out))
+        finally:
+            code, text = live_admin(use + "REVOKE EXECUTE ON dbo.CompareQueryVariants FROM public;\nREVOKE UPDATE (Score) ON dbo.Posts FROM public;\n"
+                                    "REVOKE VIEW DEFINITION ON dbo.Posts FROM public;\nGO\n")
+            self.assertEqual(code, 0, "the revoke failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+        again = live_run(SETTINGS, variants, "live-clean-install")
+        self.assertEqual((again["status"], again["reasons"]), ("ok", []), "a clean install does not give the right back: " + str(again))
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_a_procedure_that_updates_posts_with_execute_for_public_is_refused(self):
+        self.refuses_before_any_variant(
+            "public-proc",
+            "CREATE OR ALTER PROCEDURE dbo.awl_test_writer\nAS\nBEGIN\n    UPDATE p\n        SET p.Score = p.Score\n    FROM dbo.Posts AS p\n    WHERE p.Id = 1;\nEND;\nGO\n"
+            "GRANT EXECUTE ON dbo.awl_test_writer TO public;\nGO\n",
+            "IF OBJECT_ID(N'dbo.awl_test_writer', N'P') IS NOT NULL\nBEGIN\n    DROP PROCEDURE dbo.awl_test_writer;\nEND;\nGO\n",
+            ["the login has a right that can change data on 1 objects, for example [dbo].[awl_test_writer]"])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no linked server can be made")
+    def test_a_linked_server_mapped_for_all_logins_is_refused(self):
+        self.refuses_before_any_variant(
+            "linked-server",
+            "EXECUTE sys.sp_addlinkedserver\n    @server = N'awl_test_link',\n    @srvproduct = N'SQL Server';\n"
+            "EXECUTE sys.sp_addlinkedsrvlogin\n    @rmtsrvname = N'awl_test_link',\n    @useself = N'True',\n    @locallogin = NULL;\nGO\n",
+            "IF EXISTS\n(\n    SELECT\n        1/0\n    FROM sys.servers AS s\n    WHERE s.name = N'awl_test_link'\n    AND   s.server_id > 0\n)\nBEGIN\n"
+            "    EXECUTE sys.sp_dropserver\n        @server = N'awl_test_link',\n        @droplogins = 'droplogins';\nEND;\nGO\n",
+            ["the instance has 1 linked servers"])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so the harness cannot be changed")
+    def test_a_harness_changed_after_install_is_refused(self):
+        require_harness_options(self)
+        self.refuses_before_any_variant(
+            "harness-changed", HARNESS_SAVE + HARNESS_AS_ALTER + "SET @t += NCHAR(10) + N'/* changed after install */';\nEXECUTE sys.sp_executesql\n    @t;\nGO\n",
+            HARNESS_RESTORE,
+            ["dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is <changed>, and settings.harness_sha256 is <installed>"],
+            expect_hash_change=True)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so the harness cannot be changed")
+    def test_a_harness_with_execute_as_owner_is_refused(self):
+        require_harness_options(self)
+        self.refuses_before_any_variant(
+            "harness-execute-as", HARNESS_SAVE + HARNESS_AS_ALTER
+            + "SET @t = STUFF(@t, CHARINDEX(N'AS', @t, CHARINDEX(N'definition*/', @t)), 0, N'WITH EXECUTE AS OWNER' + NCHAR(10));\nEXECUTE sys.sp_executesql\n    @t;\nGO\n",
+            HARNESS_RESTORE,
+            ["dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is <changed>, and settings.harness_sha256 is <installed>",
+             "dbo.CompareQueryVariants runs with EXECUTE AS, so its variants would not run as this login"],
+            expect_hash_change=True)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no user can be impersonated")
+    def test_the_agents_user_cannot_alter_the_harness(self):
+        require_harness_options(self)
+        database = SETTINGS["database"]
+        installed = live_with_hash(SETTINGS)["harness_sha256"]
+        try:
+            code, text = live_admin(f"USE [{database}];\nGO\n" + HARNESS_SAVE + "EXECUTE AS USER = N'awl_agents';\nGO\nALTER PROCEDURE dbo.CompareQueryVariants\nAS\nSELECT\n    1;\nGO\n")
+            self.assertNotEqual(code, 0, text[:400])
+            self.assertIn("Msg 3701, Level 14, State 20", text)
+            self.assertIn("Cannot alter the procedure 'CompareQueryVariants', because it does not exist or you do not have permission.", text)
+        finally:
+            code, text = live_admin(f"USE [{database}];\nGO\n" + HARNESS_RESTORE)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:400])
+        self.assertEqual(live_with_hash(SETTINGS)["harness_sha256"], installed)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so the harness cannot be changed")
+    def test_the_check_of_the_harness_options_names_the_setting_that_is_off(self):
+        require_harness_options(self)
+        self.harness_options_check_names_the_setting(HARNESS_OPTIONS_SQL)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no table can be made in the copy")
+    def test_the_check_of_the_harness_names_the_tables_of_an_earlier_run(self):
+        require_harness_options(self)
+        self.harness_leftovers_check_names_the_tables(HARNESS_LEFTOVERS_SQL)
+
+    def harness_leftovers_check_names_the_tables(self, leftovers_sql):
+        """#237 finding 2: each of the four states of the two saved tables is made with a plain table of one column (the harness is not touched), and the check
+        must give no problem for neither table and the exact reason for the others. Both tables are dropped before each state and at the end, also when a check fails."""
+        use = f"USE [{SETTINGS['database']}];\nGO\n"
+        backup, permissions = "dbo.awl_harness_backup", "dbo.awl_harness_permissions"
+        drop = use + "".join(f"IF OBJECT_ID(N'{name}', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE {name};\nEND;\n" for name in (backup, permissions)) + "GO\n"
+        shapes = ((False, False, None),
+                  (True, False, f"{backup} is{HARNESS_LEFTOVERS_TAIL}"),
+                  (False, True, f"{permissions} is{HARNESS_LEFTOVERS_TAIL}"),
+                  (True, True, f"{backup} and {permissions} are{HARNESS_LEFTOVERS_TAIL}"))
+        check_sql = HARNESS_OPTIONS_SQL + "\n" + leftovers_sql
+        # Before the first drop below: an earlier case can keep the only saved copy of the harness (field-2, round 2 on PR 237).
+        self.assertIsNone(harness_options_now(), "a saved table is already in the copy, so this case drops nothing and does not run")
+        try:
+            for with_backup, with_permissions, expected in shapes:
+                code, text = live_admin(drop)
+                self.assertEqual(code, 0, "the saved tables could not be dropped: " + text[:300])
+                make = use + "".join(f"CREATE TABLE {name}\n(\n    x int NOT NULL\n);\n" for name, wanted in ((backup, with_backup), (permissions, with_permissions)) if wanted) + "GO\n"
+                code, text = live_admin(make)
+                self.assertEqual(code, 0, "the saved tables could not be made: " + text[:300])
+                self.assertEqual(harness_options_now(check_sql), expected, f"backup table {with_backup}, permissions table {with_permissions}")
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the saved tables could not be dropped at the end: " + text[:300])
+
+    def install_sql_prints_the_harness_options(self, install_sql=None):
+        """#233 item 1: the four pairs with the real check and a planted copy of install.sql (None for the real one), for the plants of its two columns."""
+        self.harness_options_check_names_the_setting(HARNESS_OPTIONS_SQL, install_sql)
+
+    def harness_options_check_names_the_setting(self, check_sql, install_sql=None):
+        """#221: the harness is made again with each pair of settings, and the check must give no problem for both on and the exact reason for
+        each other pair. The saved harness is put back at the end, also when a check fails, and its hash must be the installed one.
+        #233 item 1: install.sql then runs on each pair, and the row it prints must hold the installed hash and yes or no for each setting."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        installed = live_with_hash(SETTINGS)["harness_sha256"].upper()
+        head = "dbo.CompareQueryVariants was made with "
+        shapes = (
+            ("ON", "ON", None),
+            ("OFF", "ON", f"{head}QUOTED_IDENTIFIER off (sys.sql_modules: uses_quoted_identifier 0, uses_ansi_nulls 1), {HARNESS_OPTIONS_TAIL}"),
+            ("ON", "OFF", f"{head}ANSI_NULLS off (sys.sql_modules: uses_quoted_identifier 1, uses_ansi_nulls 0), {HARNESS_OPTIONS_TAIL}"),
+            ("OFF", "OFF", f"{head}QUOTED_IDENTIFIER and ANSI_NULLS off (sys.sql_modules: uses_quoted_identifier 0, uses_ansi_nulls 0), {HARNESS_OPTIONS_TAIL}"))
+        try:
+            code, text = live_admin(use + HARNESS_SAVE)
+            self.assertEqual(code, 0, text[:300])
+            for quoted, nulls, expected in shapes:
+                options = f"    SET QUOTED_IDENTIFIER {quoted};\n    SET ANSI_NULLS {nulls};\n"
+                code, text = live_admin(use + HARNESS_REMAKE.replace(HARNESS_SET_OPTIONS, options) + HARNESS_REGRANT)
+                self.assertEqual(code, 0, f"the harness could not be made with QUOTED_IDENTIFIER {quoted} and ANSI_NULLS {nulls}: " + text[:300])
+                self.assertEqual(harness_options_now(check_sql, leftovers=False), expected, f"QUOTED_IDENTIFIER {quoted}, ANSI_NULLS {nulls}")
+                code, text = self.run_install_sql(install_sql)
+                self.assertEqual(code, 0, f"install.sql failed on a harness with QUOTED_IDENTIFIER {quoted} and ANSI_NULLS {nulls}: " + text[:600])
+                row = f"{installed} {'yes' if quoted == 'ON' else 'no'} {'yes' if nulls == 'ON' else 'no'}"
+                self.assertIn(row, text, f"the row of install.sql for QUOTED_IDENTIFIER {quoted} and ANSI_NULLS {nulls} is not '{row}': " + text[:600])
+        finally:
+            code, text = live_admin(use + HARNESS_RESTORE)
+            self.assertEqual(code, 0, "the real restore failed: " + text[:600])
+        self.assertEqual(live_read_hash(SETTINGS).upper(), installed, "the harness is not the one that was installed")
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so the harness cannot be changed")
+    def test_a_restore_of_the_harness_gives_back_the_denies_of_every_user(self):
+        require_harness_options(self)
+        self.restore_gives_back_the_denies_of_another_user(HARNESS_RESTORE)
+
+    def restore_gives_back_the_denies_of_another_user(self, restore):
+        """#233 item 3: a user that is not awl_agents gets DENY ALTER, CONTROL and TAKE OWNERSHIP on the harness, `restore` runs after the harness
+        is saved, and the user must still hold all three. The user is made here and dropped at the end, and the real restore runs first, also
+        when a check fails, so the harness is the installed one and keeps nothing of the case. Round 1 of #237: every row of sys.database_permissions
+        for the harness is read before the user is made, and again after the real restore and the drop of the user, and the two sets must be the same,
+        so a restore that leaves the harness with fewer rows fails here even when the check of the user's own rows passed."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        user = "awl_restore_probe"
+        denies = ("ALTER", "CONTROL", "TAKE OWNERSHIP")
+        installed = live_with_hash(SETTINGS)["harness_sha256"].upper()
+        make = (use + f"IF USER_ID(N'{user}') IS NULL\nBEGIN\n    CREATE USER [{user}] WITHOUT LOGIN;\nEND;\n"
+                + "".join(f"DENY {right} ON dbo.CompareQueryVariants TO [{user}];\n" for right in denies) + "GO\n")
+        read = (use + "SELECT\n    pr.name,\n    p.state_desc,\n    p.permission_name\nFROM sys.database_permissions AS p\nJOIN sys.database_principals AS pr\n"
+                "  ON pr.principal_id = p.grantee_principal_id\nWHERE p.class = 1\nAND   p.major_id = OBJECT_ID(N'dbo.CompareQueryVariants')\n"
+                f"AND   pr.name = N'{user}';\nGO\n")
+        drop = use + f"IF USER_ID(N'{user}') IS NOT NULL\nBEGIN\n    DROP USER [{user}];\nEND;\nGO\n"
+        # One column with a marker, so that a permission name with a space is one cell and the other lines of the output are not rows.
+        # Each catalog column has COLLATE DATABASE_DEFAULT, so a copy whose collation differs from the catalog's does not stop with Msg 451 (field-2, round 2 on PR 237).
+        read_all = (use + "SELECT\n    N'perm|' + pr.name COLLATE DATABASE_DEFAULT + N'|' + p.state_desc COLLATE DATABASE_DEFAULT + N'|' + p.permission_name COLLATE DATABASE_DEFAULT\nFROM sys.database_permissions AS p\nJOIN sys.database_principals AS pr\n"
+                    "  ON pr.principal_id = p.grantee_principal_id\nWHERE p.class = 1\nAND   p.major_id = OBJECT_ID(N'dbo.CompareQueryVariants');\nGO\n")
+
+        def permissions_of_the_harness():
+            code, text = live_admin(read_all)
+            self.assertEqual(code, 0, text[:300])
+            return sorted(re.findall(r"^\s*perm\|(.+?)\s*$", text, re.MULTILINE))
+
+        before = permissions_of_the_harness()
+        self.assertTrue(before, "the harness holds no permission before the case, so install.sql has not run for its users")
+        try:
+            code, text = live_admin(make)
+            self.assertEqual(code, 0, "the user could not be made: " + text[:300])
+            try:
+                code, text = live_admin(use + HARNESS_SAVE)
+                self.assertEqual(code, 0, text[:300])
+                code, text = live_admin(use + restore)
+                self.assertEqual(code, 0, "the restore failed: " + text[:600])
+                code, text = live_admin(read)
+                self.assertEqual(code, 0, text[:300])
+                rows = re.sub(r"\s+", " ", text)
+                for right in denies:
+                    self.assertIn(f"{user} DENY {right}", rows, f"the restore did not give back DENY {right} to {user}: " + rows[:300])
+            finally:
+                code, text = live_admin(use + HARNESS_RESTORE)
+                self.assertEqual(code, 0, "the real restore failed: " + text[:600])
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the user could not be dropped: " + text[:300])
+            after = permissions_of_the_harness()
+            self.assertEqual(after, before, f"the harness holds other permissions than before the case: {before} before, {after} after")
+        self.assertEqual(live_read_hash(SETTINGS).upper(), installed, "the harness is not the one that was installed")
+
+    def refuses_a_temporary_login(self, login, roles_sql, reasons, server_roles_sql="", in_the_copy=True, only_first=False):
+        """A login is made for the case with the rights of server_roles_sql (at the server) and roles_sql (in the copy), and the step must refuse
+        it with exactly these reasons. The user and the login are dropped at the end, also when the case fails. The password is made for the case,
+        goes to a file in a temporary folder and to the admin script's environment, and is never printed."""
+        admin = os.environ["FIX_TEST_ADMIN_SQLCMD"]
+        prefix = [sys.executable, admin] if admin.endswith(".py") else [admin]
+        password = "Wr1" + os.urandom(12).hex() + "Zz"
+        database = SETTINGS["database"]
+        create = (f"IF SUSER_ID(N'{login}') IS NULL\nBEGIN\n    CREATE LOGIN [{login}] WITH PASSWORD = N'$(login_password)', CHECK_POLICY = OFF;\nEND;\nGO\n"
+                  + server_roles_sql)
+        if in_the_copy:
+            create += (f"USE [{database}];\nGO\nIF USER_ID(N'{login}') IS NULL\nBEGIN\n    CREATE USER [{login}] FOR LOGIN [{login}];\nEND;\n"
+                       f"ALTER ROLE db_datareader ADD MEMBER [{login}];\n{roles_sql}GRANT EXECUTE ON dbo.CompareQueryVariants TO [{login}];\nGO\n")
+        drop = (f"USE [{database}];\nGO\nIF USER_ID(N'{login}') IS NOT NULL\nBEGIN\n    DROP USER [{login}];\nEND;\nGO\n"
+                f"USE master;\nGO\nIF SUSER_ID(N'{login}') IS NOT NULL\nBEGIN\n    DROP LOGIN [{login}];\nEND;\nGO\n")
+        with tempfile.TemporaryDirectory() as folder:
+            def admin_run(sql, name):
+                path = os.path.join(folder, name)
+                with open(path, "w", encoding="ascii") as f:
+                    f.write(sql)
+                done = subprocess.run(prefix + ["-b", "-i", path], env=dict(os.environ, login_password=password), capture_output=True)
+                self.assertEqual(done.returncode, 0, (done.stdout[:300] + done.stderr[:300]).decode("utf-8", "replace").replace(password, "<password>"))
+            password_file = os.path.join(folder, "login-password")
+            with open(password_file, "w", encoding="utf-8", newline="") as f:
+                f.write(password)
+            try:
+                admin_run(create, "create.sql")
+                config = dict(live_with_hash(SETTINGS), login=login, password_file=password_file)
+                out = live_run(SETTINGS, [
+                    {"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
+                    {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}], "live-" + login, config=config)
+                self.assertEqual((out["status"], out["continue"]), ("precondition", False), out)
+                wanted = [r.replace("<installed>", config["harness_sha256"].upper()) for r in reasons]
+                self.assertEqual(out["reasons"][:len(wanted)] if only_first else out["reasons"], wanted, out)
+            finally:
+                admin_run(drop, "drop.sql")
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no login can be made")
+    def test_a_login_in_db_datawriter_is_refused(self):
+        self.refuses_a_temporary_login("fix_test_writer", "ALTER ROLE db_datawriter ADD MEMBER [fix_test_writer];\n", [
+            "the login is a member of db_datawriter (IS_MEMBER gave 1)",
+            "the login has database permissions that are not on the allow list: DELETE, INSERT, UPDATE",
+            "the login has a right that can change data on 1 objects, for example [dbo].[Posts]",
+            "the login has a right that can change data on 4 schemas",
+            "the login cannot view the definition of dbo.CompareQueryVariants, so the step cannot check it",
+            "dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is NULL, and settings.harness_sha256 is <installed>"])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no login can be made")
+    def test_a_login_in_db_ddladmin_is_refused(self):
+        # Plant D8 (field-2): the check asks db_denydatawriter, not db_ddladmin. Only the offline cases caught it before (#63).
+        self.refuses_a_temporary_login("fix_test_ddl", "ALTER ROLE db_ddladmin ADD MEMBER [fix_test_ddl];\n", DDLADMIN_REASONS)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no login can be made")
+    def test_a_login_in_sysadmin_is_refused(self):
+        # Plant D4 (field-2): the check asks serveradmin, not sysadmin. A sysadmin login is dbo in every database, so it needs no user.
+        self.refuses_a_temporary_login("fix_test_sysadmin", "", SYSADMIN_FIRST_REASONS,
+                                       server_roles_sql="ALTER SERVER ROLE sysadmin ADD MEMBER [fix_test_sysadmin];\nGO\n", in_the_copy=False, only_first=True)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no login can be made")
+    def test_a_login_in_serveradmin_is_refused_and_is_not_called_a_sysadmin(self):
+        # Plant D4 again, from the other side: a member of sysadmin is also a member of serveradmin, so the sysadmin case above cannot tell the
+        # two role names apart. A member of serveradmin only can, because no reason may say sysadmin for it.
+        self.refuses_a_temporary_login("fix_test_serveradmin", "", SERVERADMIN_REASONS,
+                                       server_roles_sql="ALTER SERVER ROLE serveradmin ADD MEMBER [fix_test_serveradmin];\nGO\n")
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no property can be made")
+    def test_a_marker_on_a_table_and_none_on_the_database_is_refused(self):
+        # Plant D5 (field-2): both marker checks count a property on any object, with no ep.class = 0. The database marker is taken off,
+        # the same value is put on dbo.Posts, and both are put back at the end, also when the case fails.
+        value = ("DECLARE @v nvarchar(300) = CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName')) + N'/' + DB_NAME();\n")
+        on_the_table = ("    @name = N'agent_workflows_copy',\n    @value = @v,\n    @level0type = N'SCHEMA',\n    @level0name = N'dbo',\n"
+                        "    @level1type = N'TABLE',\n    @level1name = N'Posts';\n")
+        setup = (value + "EXECUTE sys.sp_dropextendedproperty\n    @name = N'agent_workflows_copy';\n"
+                 "EXECUTE sys.sp_addextendedproperty\n" + on_the_table + "GO\n")
+        teardown = (value
+                    + "IF EXISTS\n(\n    SELECT\n        1/0\n    FROM sys.extended_properties AS ep\n    WHERE ep.class = 1\n"
+                    "    AND   ep.major_id = OBJECT_ID(N'dbo.Posts')\n    AND   ep.minor_id = 0\n    AND   ep.name = N'agent_workflows_copy'\n)\nBEGIN\n"
+                    "    EXECUTE sys.sp_dropextendedproperty\n        @name = N'agent_workflows_copy',\n        @level0type = N'SCHEMA',\n        @level0name = N'dbo',\n"
+                    "        @level1type = N'TABLE',\n        @level1name = N'Posts';\nEND;\n"
+                    "IF NOT EXISTS\n(\n    SELECT\n        1/0\n    FROM sys.extended_properties AS ep\n    WHERE ep.class = 0\n    AND   ep.name = N'agent_workflows_copy'\n)\nBEGIN\n"
+                    "    EXECUTE sys.sp_addextendedproperty\n        @name = N'agent_workflows_copy',\n        @value = @v;\nEND;\nGO\n")
+        self.refuses_before_any_variant("marker-on-table", setup, teardown, ["the database has no extended property agent_workflows_copy"])
+
+
+@unittest.skipIf(SETTINGS is None or not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "no live settings or no admin program (see README.md, Live cases)")
+class LivePlantedDefectTests(unittest.TestCase):
+    """The plants of INSTALL_PLANTS, run on the live copy: each must fail the case that names it, and the real script passes it."""
+
+    def test_each_planted_defect_of_install_sql_fails_its_case(self):
+        require_harness_options(self)
+        cases = {"names": ("install_sql_refuses_a_harness_that_names", "test_install_sql_refuses_a_harness_that_calls_a_user_object"),
+                 "denies": ("install_sql_leaves_the_step_refused", "test_a_refused_or_failed_install_leaves_the_step_refused"),
+                 "first": ("install_sql_leaves_a_first_install_refused", "test_a_first_install_that_stops_leaves_the_step_refused"),
+                 "hidden": ("install_sql_refuses_a_hidden_object_with_a_right", "test_install_sql_refuses_a_table_that_a_deny_of_view_definition_hides_from_fix_test"),
+                 "spaces": ("install_sql_refuses_only_spaces", "test_install_sql_refuses_a_password_of_only_spaces_for_a_login_with_check_policy_off"),
+                 "options": ("install_sql_prints_the_harness_options", "test_the_check_of_the_harness_options_names_the_setting_that_is_off")}
+        with open(INSTALL_SQL, encoding="utf-8", newline="") as f:
+            real = f.read()
+        for description, old, new, case in INSTALL_PLANTS:
+            if old is None:
+                continue
+            method, owner = cases[case]
+            with self.subTest(defect=description), tempfile.TemporaryDirectory() as folder:
+                text = real
+                for part_old, part_new in plant_parts(old, new):
+                    self.assertEqual(real.count(part_old), 1, f"the plant '{description}' does not match install.sql")
+                    text = text.replace(part_old, part_new)
+                planted = os.path.join(folder, "install.sql")
+                with open(planted, "w", encoding="utf-8", newline="") as f:
+                    f.write(text)
+                with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}"):
+                    getattr(LiveTests(owner), method)(planted)
+
+    def test_a_restore_of_the_harness_with_other_settings_is_seen(self):
+        require_harness_options(self)
+        # The plant of the restore: the admin session has QUOTED_IDENTIFIER off, and without the SET lines the harness is made again with it
+        # off. The compare with the saved values must throw. The real restore then puts the harness back.
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        installed = live_with_hash(SETTINGS)["harness_sha256"].upper()
+        try:
+            code, text = live_admin(use + HARNESS_SAVE)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + HARNESS_RESTORE_WITHOUT_SET)
+            self.assertNotEqual(code, 0, "the restore without the SET lines found no change of settings: " + text[:300])
+            self.assertIn("other QUOTED_IDENTIFIER or ANSI_NULLS settings", text)
+        finally:
+            code, text = live_admin(use + HARNESS_RESTORE)
+            self.assertEqual(code, 0, "the real restore failed: " + text[:600])
+        self.assertEqual(live_read_hash(SETTINGS).upper(), installed, "the harness is not the one that was installed")
+
+    def test_a_restore_that_gives_back_only_the_fixed_list_is_seen(self):
+        require_harness_options(self)
+        # The plant of the restore for #233 item 3: it gives back the grants and denies of fix_test and awl_agents only, so the deny of the case's own user is gone.
+        with self.assertRaises(AssertionError, msg="the restore with the fixed list was not caught by its case") as raised:
+            LiveTests("test_a_restore_of_the_harness_gives_back_the_denies_of_every_user").restore_gives_back_the_denies_of_another_user(HARNESS_RESTORE_FIXED_LIST)
+        self.assertIn("did not give back", str(raised.exception))
+
+    def test_each_planted_defect_of_the_check_of_the_harness_options_fails_its_case(self):
+        require_harness_options(self)
+        for description, old, new in HARNESS_OPTIONS_PLANTS:
+            with self.subTest(defect=description):
+                self.assertEqual(HARNESS_OPTIONS_SQL.count(old), 1, f"the plant '{description}' does not match the check")
+                with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by its case"):
+                    LiveTests("test_the_check_of_the_harness_options_names_the_setting_that_is_off").harness_options_check_names_the_setting(
+                        HARNESS_OPTIONS_SQL.replace(old, new))
+
+    def test_each_planted_defect_of_the_check_of_the_leftover_tables_fails_its_case(self):
+        require_harness_options(self)
+        for description, old, new in HARNESS_LEFTOVERS_PLANTS:
+            with self.subTest(defect=description):
+                self.assertEqual(HARNESS_LEFTOVERS_SQL.count(old), 1, f"the plant '{description}' does not match the check")
+                with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by its case"):
+                    LiveTests("test_the_check_of_the_harness_names_the_tables_of_an_earlier_run").harness_leftovers_check_names_the_tables(
+                        HARNESS_LEFTOVERS_SQL.replace(old, new))
+
+
+class HarnessOptionsOffTests(unittest.TestCase):
+    """#221: with one setting off, each harness case fails at once with the one reason, and runs no admin script and no step."""
+
+    HARNESS_CASES = [(LiveTests, name) for name in (
+        "test_install_sql_refuses_a_harness_that_calls_a_user_object", "test_a_harness_changed_after_install_is_refused",
+        "test_a_harness_with_execute_as_owner_is_refused", "test_the_agents_user_cannot_alter_the_harness",
+        "test_the_check_of_the_harness_options_names_the_setting_that_is_off", "test_the_check_of_the_harness_names_the_tables_of_an_earlier_run",
+        "test_a_restore_of_the_harness_gives_back_the_denies_of_every_user")] + [
+        (LivePlantedDefectTests, name) for name in (
+        "test_each_planted_defect_of_install_sql_fails_its_case", "test_a_restore_of_the_harness_with_other_settings_is_seen",
+        "test_a_restore_that_gives_back_only_the_fixed_list_is_seen",
+        "test_each_planted_defect_of_the_check_of_the_harness_options_fails_its_case",
+        "test_each_planted_defect_of_the_check_of_the_leftover_tables_fails_its_case")]
+
+    def test_each_harness_case_fails_with_the_one_reason_and_runs_nothing(self):
+        # The check is an offline case (#256 item 2), so a plant of require_harness_options can fail it, and a SkipTest fails it too.
+        self.assertEqual(problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing(), [])
+
+    def test_the_check_reads_the_settings_once_for_all_harness_cases(self):
+        reads = []
+
+        def now():
+            reads.append(1)
+            return None
+
+        with mock.patch.object(_THIS, "_HARNESS_OPTIONS_SEEN", []), mock.patch.object(_THIS, "harness_options_now", now):
+            for _ in range(3):
+                require_harness_options(self)
+        self.assertEqual(len(reads), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,18 @@
+{
+  "description": "A unit written straight after a number, as in 5ms and 100GB, does not hide the number.",
+  "input": {
+    "data": {
+      "wait_ms": 5,
+      "size": 100
+    },
+    "report": "Waits of 5ms on 100GB, and 7ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 3,
+    "unsupported": [
+      "7"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "description": "The data holds 1234 ms. The report says 1.2 seconds. The check does not convert units, so the agent must use the data's units.",
+  "input": {
+    "data": {
+      "wait_ms": 1234
+    },
+    "report": "The wait was 1.2 seconds."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "1.2"
+    ]
+  }
+}

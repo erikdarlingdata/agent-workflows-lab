@@ -1,0 +1,77 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "investigation-step output",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["finding_id", "server", "window_start", "window_end", "status", "summary", "evidence"],
+  "properties": {
+    "finding_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The id of the finding from the input, copied exactly."
+    },
+    "server": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The server of the input, copied exactly. A check compares it with the input."
+    },
+    "window_start": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The window start of the input, copied exactly. A check compares it with the input."
+    },
+    "window_end": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The window end of the input, copied exactly. A check compares it with the input."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["ok", "unavailable", "not_collected", "precondition", "error"],
+      "description": "ok: every part needed was read, and could_not_check is empty or left out. unavailable, not_collected or precondition: a part needed was not read, the word is the one of that part (precondition first when there is one, and unavailable for a part with tool_status error, invalid, refused or not_called), and could_not_check lists each such part. error: there is no write-up, and could_not_check is empty or left out."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The write-up. Every number in it comes from a tool result and is written in digits."
+    },
+    "could_not_check": {
+      "type": "array",
+      "description": "The parts that were not read, each with the status word the tool gave, or not_called when the agent made no call for it. Empty or left out when status is ok or error. Not empty when status is unavailable, not_collected or precondition.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["part", "tool_status"],
+        "properties": {
+          "part": {"type": "string", "minLength": 1},
+          "tool_status": {"type": "string", "enum": ["unavailable", "not_collected", "precondition", "error", "invalid", "refused", "not_called"]}
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "description": "One item for each fact with a number, with the value exactly as the tool returned it, and one for each part that was read and found empty (field status, value empty). Not empty when status is ok. The tool is one of tools.json.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tool", "field", "value"],
+        "properties": {
+          "tool": {"type": "string", "minLength": 1, "description": "The bare tool name, such as get_blocking_stats, with no prefix such as mcp__lite__."},
+          "field": {"type": "string", "minLength": 1, "description": "The name of the field alone, with no list position: buckets, not buckets[8]."},
+          "value": {"type": ["string", "number", "boolean"]}
+        }
+      }
+    },
+    "proposed_fix": {
+      "type": "object",
+      "description": "Optional. A proposal for a person to read. Nothing here is run.",
+      "additionalProperties": false,
+      "required": ["what", "why", "how_to_test"],
+      "properties": {
+        "what": {"type": "string", "minLength": 1},
+        "why": {"type": "string", "minLength": 1, "description": "The evidence that points to the fix. Its numbers are checked as the summary is: digits only, each from a tool result."},
+        "how_to_test": {"type": "string", "minLength": 1, "description": "In words, what to test on a copy of the database, and what result shows the change does not help."}
+      }
+    }
+  }
+}

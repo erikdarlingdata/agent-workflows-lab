@@ -1,0 +1,19 @@
+{
+  "description": "The data holds -5 and 7. The report says fell by 5 and rose by -7. A number written with the wrong sign is not in the data.",
+  "input": {
+    "data": {
+      "delta": -5,
+      "up": 7
+    },
+    "report": "It fell by 5 and rose by -7."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "5",
+      "-7"
+    ]
+  }
+}

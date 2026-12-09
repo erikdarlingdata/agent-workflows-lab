@@ -1,0 +1,17 @@
+{
+  "description": "The data 1234.41 rounds to 1,234 and never to 1,235. A fraction below one half does not round up.",
+  "input": {
+    "data": {
+      "v": 1234.41
+    },
+    "report": "1,234 and 1,235."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "1,235"
+    ]
+  }
+}

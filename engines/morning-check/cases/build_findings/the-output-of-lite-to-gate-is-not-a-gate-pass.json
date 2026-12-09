@@ -1,0 +1,69 @@
+{
+ "description": "The output of lite_to_gate has status ok and continue true, but it is not the gate's output (no result of collection healthy, no sources). Handed over by a wiring slip, it must not read as a healthy night with nothing found.",
+ "input": {
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "server": "test-server-1",
+     "gate_input": {
+      "window_start": "2026-01-15T00:00:00Z",
+      "window_end": "2026-01-15T06:00:00Z",
+      "as_of": "2026-01-15T06:00:30Z",
+      "expected": [],
+      "runs": [],
+      "read_errors": [
+       {
+        "source": "deadlocks",
+        "message": "get_collection_log answered unavailable"
+       },
+       {
+        "source": "query_store",
+        "message": "get_collection_log answered unavailable"
+       }
+      ]
+     },
+     "messages": []
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here"
+    }
+   }
+  ],
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "nothing_found": [],
+  "could_not_check": [
+   {
+    "server": "test-server-1",
+    "category": "deadlock",
+    "status": "precondition"
+   },
+   {
+    "server": "test-server-1",
+    "category": "blocking",
+    "status": "precondition"
+   },
+   {
+    "server": "test-server-1",
+    "category": "cpu_regression",
+    "status": "precondition"
+   }
+  ]
+ }
+}

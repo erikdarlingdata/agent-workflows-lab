@@ -1,0 +1,56 @@
+{
+ "lab-b": {
+  "server": "lab-b",
+  "hours_back": 12,
+  "buckets": [
+   {"hour": "2026-01-14T18:00:00Z", "lock_wait_ms": 0},
+   {"hour": "2026-01-14T19:00:00Z", "lock_wait_ms": 0},
+   {"hour": "2026-01-14T20:00:00Z", "lock_wait_ms": 0},
+   {"hour": "2026-01-14T21:00:00Z", "lock_wait_ms": 0},
+   {"hour": "2026-01-14T22:00:00Z", "lock_wait_ms": 0},
+   {"hour": "2026-01-14T23:00:00Z", "lock_wait_ms": 0},
+   {"hour": "2026-01-15T00:00:00Z", "lock_wait_ms": 0},
+   {"hour": "2026-01-15T01:00:00Z", "lock_wait_ms": 0},
+   {"hour": "2026-01-15T02:00:00Z", "lock_wait_ms": 104700},
+   {"hour": "2026-01-15T03:00:00Z", "lock_wait_ms": 0},
+   {"hour": "2026-01-15T04:00:00Z", "lock_wait_ms": 0},
+   {"hour": "2026-01-15T05:00:00Z", "lock_wait_ms": 0}
+  ]
+ },
+ "lab-a": {
+  "status": "empty",
+  "message": "No lock waits in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-c": {
+  "status": "empty",
+  "message": "No lock waits in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-d": {
+  "status": "empty",
+  "message": "No lock waits in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-e": {
+  "status": "empty",
+  "message": "No lock waits in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ }
+}

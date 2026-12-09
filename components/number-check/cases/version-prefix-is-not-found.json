@@ -1,0 +1,17 @@
+{
+  "description": "A dotted version is looked for as text and never as the start of a longer one. 15.0.415 is the start of 15.0.4153.",
+  "input": {
+    "data": {
+      "build": "15.0.4153"
+    },
+    "report": "Build 15.0.415."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "15.0.415"
+    ]
+  }
+}

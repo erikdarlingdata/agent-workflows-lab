@@ -1,0 +1,19 @@
+{
+  "description": "A date such as 12/05 is one token matched as text, not the numbers 12 and 5. The data holds 5 and 12 as numbers and no 12/05 as text.",
+  "input": {
+    "data": {
+      "count": 5,
+      "server_count": 12,
+      "deadlock_time": "2026-12-04T03:12:44Z"
+    },
+    "report": "The deadlock was on 12/05."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "12/05"
+    ]
+  }
+}

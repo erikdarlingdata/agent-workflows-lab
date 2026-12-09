@@ -1,0 +1,45 @@
+{
+ "lab-a": {
+  "server": "lab-a",
+  "hours_back": 12,
+  "queries": [
+   {"query_id": 4021, "database_name": "StackOverflow2013", "total_cpu_ms": 2369700, "executions": 3550, "avg_cpu_ms": 667.52, "query_text": "SELECT p.Id, p.Title, p.Score FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC;", "query_text_truncated": false}
+  ]
+ },
+ "lab-b": {
+  "status": "empty",
+  "message": "No queries in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-c": {
+  "status": "empty",
+  "message": "No queries in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-d": {
+  "status": "empty",
+  "message": "No queries in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-e": {
+  "status": "empty",
+  "message": "No queries in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ }
+}

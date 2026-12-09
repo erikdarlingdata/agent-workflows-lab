@@ -1,0 +1,113 @@
+{
+  "note": "The same two findings the next morning are chronic, not new.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      },
+      "deadlocks": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts",
+        "detail": {
+          "blocked_sessions": 4,
+          "longest_wait_seconds": 31,
+          "head_blocker_session": 57
+        }
+      },
+      {
+        "fingerprint": "deadlocks|deadlock|dbo.votes",
+        "source": "deadlocks",
+        "title": "Deadlocks on dbo.Votes",
+        "detail": {
+          "deadlocks": 2,
+          "victim_object": "dbo.Votes"
+        }
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "deadlocks": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        },
+        "deadlocks|deadlock|dbo.votes": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Votes",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [
+      "blocking|blocked_by|dbo.posts",
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "resolved": [],
+    "reasons": [],
+    "report": [
+      "Chronic: Sessions blocked on dbo.Posts (blocking). Open 1 day, seen in 2 runs.",
+      "Chronic: Deadlocks on dbo.Votes (deadlocks). Open 1 day, seen in 2 runs."
+    ],
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "runs_seen": 2,
+        "days_open": 1,
+        "first_seen": "2026-01-12T07:05:00Z",
+        "last_seen": "2026-01-13T07:05:00Z"
+      }
+    },
+    "history_items": {
+      "blocking|blocked_by|dbo.posts": {
+        "seen_in": [
+          "morning-check:2026-01-12",
+          "morning-check:2026-01-13"
+        ],
+        "last_seen": "2026-01-13T07:05:00Z"
+      }
+    },
+    "history_runs": 2
+  }
+}

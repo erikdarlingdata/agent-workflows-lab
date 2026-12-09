@@ -1,0 +1,74 @@
+{
+  "note": "No history yet: every finding is new.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-12",
+    "checked_at": "2026-01-12T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      },
+      "deadlocks": {
+        "status": "ok"
+      },
+      "waits": {
+        "status": "empty"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts",
+        "detail": {
+          "blocked_sessions": 4,
+          "longest_wait_seconds": 31,
+          "head_blocker_session": 57
+        }
+      },
+      {
+        "fingerprint": "deadlocks|deadlock|dbo.votes",
+        "source": "deadlocks",
+        "title": "Deadlocks on dbo.Votes",
+        "detail": {
+          "deadlocks": 2,
+          "victim_object": "dbo.Votes"
+        }
+      }
+    ],
+    "history": null
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [
+      "blocking|blocked_by|dbo.posts",
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "reasons": [],
+    "report": [
+      "New: Sessions blocked on dbo.Posts (blocking).",
+      "New: Deadlocks on dbo.Votes (deadlocks)."
+    ],
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "runs_seen": 1,
+        "days_open": 0,
+        "first_seen": "2026-01-12T07:05:00Z"
+      }
+    },
+    "history_items": {
+      "blocking|blocked_by|dbo.posts": {
+        "state": "open",
+        "seen_in": [
+          "morning-check:2026-01-12"
+        ]
+      }
+    },
+    "history_runs": 1
+  }
+}

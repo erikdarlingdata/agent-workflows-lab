@@ -1,0 +1,109 @@
+{
+ "description": "A stored file that starts with a UTF-8 byte order mark (an editor on Windows adds one) is read as the history, so night 2 sees the item of night 1 as chronic and not as new.",
+ "plants": [
+  "the_bom_of_the_stored_file_is_not_stripped"
+ ],
+ "initial": {
+  "morning-check.json": "\ufeff{\n  \"before_last_run\": null,\n  \"items\": {\n    \"test-server-1/blocking|blocking|test-server-1\": {\n      \"first_seen\": \"2026-01-15T06:00:00Z\",\n      \"last_seen\": \"2026-01-15T06:00:00Z\",\n      \"open_since\": \"2026-01-15T06:00:00Z\",\n      \"resolved_at\": null,\n      \"seen_in\": [\n        \"morning-check:2026-01-15T06Z\"\n      ],\n      \"source\": \"test-server-1/blocking\",\n      \"state\": \"open\",\n      \"title\": \"blocking on test-server-1\"\n    }\n  },\n  \"runs\": [\n    {\n      \"checked_at\": \"2026-01-15T06:00:00Z\",\n      \"run_key\": \"morning-check:2026-01-15T06Z\",\n      \"sources\": {\n        \"test-server-1/blocking\": \"ok\",\n        \"test-server-1/cpu_regression\": \"empty\",\n        \"test-server-1/deadlock\": \"empty\"\n      }\n    }\n  ],\n  \"version\": 1,\n  \"workflow\": \"morning-check\"\n}\n"
+ },
+ "runs": [
+  {
+   "input": {
+    "window_end": "2026-01-16T06:00:00Z",
+    "servers": [
+     {
+      "server": "test-server-1"
+     }
+    ],
+    "build": {
+     "status": "ok",
+     "continue": true,
+     "window": {
+      "start": "2026-01-15T18:00:00Z",
+      "end": "2026-01-16T06:00:00Z"
+     },
+     "findings": [
+      {
+       "id": "blocking-test-server-1",
+       "kind": "blocking",
+       "server": "test-server-1",
+       "category": "blocking",
+       "investigate": {},
+       "slice_truncated": false,
+       "data": {
+        "reports": [
+         {
+          "row": 0
+         },
+         {
+          "row": 1
+         },
+         {
+          "row": 2
+         }
+        ]
+       },
+       "coverage_complete": true,
+       "coverage_reasons": []
+      }
+     ],
+     "not_investigated": [],
+     "nothing_found": [
+      {
+       "server": "test-server-1",
+       "category": "deadlock"
+      },
+      {
+       "server": "test-server-1",
+       "category": "cpu_regression"
+      }
+     ],
+     "could_not_check": []
+    },
+    "investigations": [
+     {
+      "finding_id": "blocking-test-server-1",
+      "investigation": {
+       "status": "ok",
+       "continue": true,
+       "tool_data_truncated": false,
+       "result": {
+        "summary": "test"
+       }
+      },
+      "check_input": {
+       "status": "ok",
+       "continue": true
+      },
+      "number_check": {
+       "status": "ok",
+       "continue": true,
+       "checked": 3,
+       "unsupported": []
+      }
+     }
+    ]
+   },
+   "expect": {
+    "status": "ok",
+    "continue": true,
+    "complete": true,
+    "stored": true,
+    "run_key": "morning-check:2026-01-16T06Z",
+    "reasons": [],
+    "report": [
+     "Chronic: blocking on test-server-1 (test-server-1/blocking). Open 1 day, seen in 2 runs."
+    ]
+   },
+   "listing": [
+    "morning-check.json",
+    "morning-check.json.bak"
+   ],
+   "disk": "changed",
+   "component_input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-16T06Z"
+   }
+  }
+ ]
+}

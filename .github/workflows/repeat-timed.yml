@@ -1,0 +1,58 @@
+# The repeat of the timed cases (#554). A case that a clock bounds (a wait that must end by a deadline, a call that must return in
+# under a second) can pass once on a quiet machine and fail on a loaded one, so each such test method runs three times in a row on
+# Python 3.13 on Linux, for a pull request that is ready. Only those methods run, not whole files, in one job: a job bills at least
+# a minute however short it is. tools/timed_files.py finds the methods (a test method whose body, or a helper it names, reads
+# time.monotonic, time.perf_counter or time.process_time) and runs them, and any pass that fails fails the job.
+# The five LangGraph scripts have no case ids and cannot run alone (NOT_ALONE in tools/timed_files.py): ci.yml runs them on every
+# ready event on 3.10 and 3.13.
+# The last job, repeat-ok, is the check to read next to ci-ok of ci.yml: ci-ok cannot see this workflow, and a pull request that is
+# ready is green when both are. repeat-ok fails unless the repeat job succeeded, so a repeat that failed, was cancelled or never
+# started is not read as a pass.
+# It reads a draft as nothing to do: it starts for the ready_for_review event and for each push to a ready pull request.
+name: repeat-timed
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# A new push to a pull request cancels the run it replaces, as in ci.yml.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # No pip install: no timed case needs a package, and the LangGraph scripts that do are not in the repeat.
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+      # Three passes of each timed case, in a row. The run fails when the Python it runs is not 3.13, when no timed case is found,
+      # when a pass ran fewer cases than it was asked for or skipped all of them, and when any pass fails.
+      - env:
+          EXPECTED_PYTHON: "3.13"
+        run: python tools/timed_files.py run
+
+  repeat-ok:
+    needs: repeat
+    # always() so that a failed, cancelled or skipped repeat reaches this job and fails it. Without it a failed repeat would skip
+    # this job, and a skipped check reads as passed. The draft test keeps a draft from billing a minute for it.
+    if: always() && github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - env:
+          RESULT: ${{ needs.repeat.result }}
+        run: python3 tools/timed_files.py gate "$RESULT"

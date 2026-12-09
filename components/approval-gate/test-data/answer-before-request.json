@@ -1,0 +1,45 @@
+{
+  "note": "The answer is older than the request, so it cannot be about it.",
+  "input": {
+    "request": {
+      "request_id": "8c1eb5eb21c9a7bf",
+      "run_key": "morning-check:2026-01-14",
+      "action": {
+        "kind": "run_sql_on_copy",
+        "target": "StackOverflow2013 copy",
+        "payload": {
+          "database": "StackOverflow2013_copy",
+          "statement": "CREATE INDEX ix_Posts_OwnerUserId ON dbo.Posts (OwnerUserId);"
+        }
+      },
+      "payload_hash": "bfe6e81ae80991c4c327a7c1e8a3b673aa8217469632de6700975b0f4307420a",
+      "approvers": [
+        "dba.on.call"
+      ],
+      "created_at": "2026-01-14T07:10:00Z",
+      "expires_at": "2026-01-14T09:10:00Z"
+    },
+    "answer": {
+      "request_id": "8c1eb5eb21c9a7bf",
+      "payload_hash": "bfe6e81ae80991c4c327a7c1e8a3b673aa8217469632de6700975b0f4307420a",
+      "decision": "approve",
+      "approver": "dba.on.call",
+      "approver_kind": "person",
+      "channel": "chat",
+      "answered_at": "2026-01-14T07:00:00Z"
+    },
+    "trusted_channels": [
+      "chat"
+    ],
+    "now": "2026-01-14T07:43:00Z",
+    "already_used": []
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "outcome": "invalid",
+    "reasons": [
+      "the answer is older than the request"
+    ]
+  }
+}

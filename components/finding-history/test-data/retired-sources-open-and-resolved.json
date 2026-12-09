@@ -1,0 +1,114 @@
+{
+  "note": "Two sources retire at once. deadlocks has an open item and a resolved one, and Waits has an open item. Every item of both sources leaves the history, the resolved one too. Only the open items are listed as retired, in order by source, and Waits, with a capital, comes before deadlocks, which is not the order of the fingerprints.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15",
+    "checked_at": "2026-01-15T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      }
+    ],
+    "retired": [
+      "deadlocks",
+      "Waits"
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-14",
+          "checked_at": "2026-01-14T07:05:00Z",
+          "sources": {
+            "Waits": "ok",
+            "blocking": "ok",
+            "deadlocks": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-14T07:05:00Z",
+          "open_since": "2026-01-14T07:05:00Z",
+          "last_seen": "2026-01-14T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-14"
+          ]
+        },
+        "deadlocks|deadlock|dbo.badges": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Badges",
+          "state": "resolved",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": "2026-01-13T07:05:00Z",
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        },
+        "deadlocks|deadlock|dbo.votes": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Votes",
+          "state": "open",
+          "first_seen": "2026-01-14T07:05:00Z",
+          "open_since": "2026-01-14T07:05:00Z",
+          "last_seen": "2026-01-14T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-14"
+          ]
+        },
+        "waits|top_wait|writelog": {
+          "source": "Waits",
+          "title": "WRITELOG is the top wait",
+          "state": "open",
+          "first_seen": "2026-01-14T07:05:00Z",
+          "open_since": "2026-01-14T07:05:00Z",
+          "last_seen": "2026-01-14T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-14"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "resolved": [],
+    "retired": [
+      "waits|top_wait|writelog",
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "reasons": [],
+    "report": [
+      "Chronic: Sessions blocked on dbo.Posts (blocking). Open 1 day, seen in 2 runs.",
+      "Retired: WRITELOG is the top wait (Waits). The workflow no longer reads Waits, so the item leaves the history without a check.",
+      "Retired: Deadlocks on dbo.Votes (deadlocks). The workflow no longer reads deadlocks, so the item leaves the history without a check."
+    ],
+    "history_fingerprints": [
+      "blocking|blocked_by|dbo.posts"
+    ]
+  }
+}

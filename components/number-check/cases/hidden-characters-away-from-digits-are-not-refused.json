@@ -1,0 +1,16 @@
+{
+  "description": "#290: a format character or a mark that touches no digit is text: an accent on a letter (cafe and U+0301), U+200B between two words, U+00AD inside a word, U+FE0F and U+200D in emoji. The numbers 9 and 12 are read as usual.",
+  "input": {
+    "data": {
+      "count": 9,
+      "sessions": 12
+    },
+    "report": "The cafe\u0301 database had 9 waits; zero\u200bwidth, data\u00adbase, \u2764\ufe0f and \ud83d\udc68\u200d\ud83d\udcbb are text, and 12 sessions waited."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

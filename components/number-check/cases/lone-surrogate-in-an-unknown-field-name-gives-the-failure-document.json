@@ -1,0 +1,19 @@
+{
+  "description": "#322: a field name with a lone surrogate is refused as an unknown field. The name is echoed in the message, and the output is written with the surrogate as the JSON escape \\ud800, so the check gives its failure document and does not stop with a traceback.",
+  "input": {
+    "data": {
+      "a": 1
+    },
+    "report": "1",
+    "bad\ud800name": 1
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "messages": [
+      "bad\ud800name: not a field of this check, and it would change nothing"
+    ]
+  }
+}

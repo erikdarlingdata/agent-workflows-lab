@@ -1,0 +1,19 @@
+{
+  "description": "Three times that the gate cannot read. window_start is the first second of year 1 at +05:00, and as_of is the last second of year 9999 at -05:00, so neither one has a UTC value. A run has a UTC offset of +00:75, and an offset has at most 59 minutes. The gate gives one line for each problem and checks nothing.",
+  "input": {
+    "window_start": "0001-01-01T00:00:00+05:00",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "9999-12-31T23:59:59-05:00",
+    "expected": [
+      {"source": "blocking", "max_gap_seconds": 1200}
+    ],
+    "runs": [
+      {"source": "blocking", "ran_at": "2026-01-15T00:10:00+00:75", "succeeded": true}
+    ]
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "message_count": 3
+  }
+}

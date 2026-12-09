@@ -1,0 +1,71 @@
+{
+ "description": "A history with status ok and complete false lists its lines and then why it is not complete, so the report never reads as a full comparison when a source was not checked.",
+ "plants": [
+  "the_reasons_of_an_incomplete_history_are_left_out"
+ ],
+ "input": {
+  "run_key": "history",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "history": {
+   "status": "ok",
+   "continue": true,
+   "complete": false,
+   "stored": true,
+   "run_key": "morning-check:2026-01-15T06Z",
+   "reasons": [
+    "test-server-1/blocking: today's read was unavailable, so items from it that are missing today stay open as not checked"
+   ],
+   "report": [
+    "Not checked: blocking on test-server-1 (test-server-1/blocking). Today's read of test-server-1/blocking was unavailable, so it stays open. Last seen 2026-01-14."
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Since the last run",
+  "lines": [
+   "",
+   "- `Not checked: blocking on test-server-1 (test-server-1/blocking). Today's read of test-server-1/blocking was unavailable, so it stays open. Last seen 2026-01-14.`",
+   "",
+   "The history is not complete:",
+   "",
+   "- `test-server-1/blocking: today's read was unavailable, so items from it that are missing today stay open as not checked`",
+   ""
+  ]
+ }
+}

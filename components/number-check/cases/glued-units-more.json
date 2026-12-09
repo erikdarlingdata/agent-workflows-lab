@@ -1,0 +1,20 @@
+{
+  "description": "30days, 45seconds and 2bn are numbers with a unit, so they are checked. 48GiB is in the data and the rest are not.",
+  "input": {
+    "data": {
+      "mem_gb": 48,
+      "wait_us": 5
+    },
+    "report": "Memory 48GiB, 30days, 45seconds and 2bn."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 4,
+    "unsupported": [
+      "30",
+      "45",
+      "2"
+    ]
+  }
+}

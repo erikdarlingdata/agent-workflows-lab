@@ -1,0 +1,57 @@
+{
+  "description": "run-14 succeeded at 07:10 and run-14b, for the same time, started at 07:12 and is still going at the 07:31 check. No later check judges this time again, so the run that is still going raises did_not_finish beside the success.",
+  "input": {
+    "check_from": "2026-01-14T06:31:00-05:00",
+    "as_of": "2026-01-14T07:31:00-05:00",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "scheduled_for": "2026-01-14T12:00:00.000+00:00",
+        "started_at": "2026-01-14T12:00:05.000+00:00",
+        "finished_at": "2026-01-14T12:10:00.000+00:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14b",
+        "scheduled_for": "2026-01-14T12:00:00.000+00:00",
+        "started_at": "2026-01-14T12:12:00.000+00:00",
+        "finished_at": null,
+        "status": "running",
+        "attempts": 1,
+        "open_step": "send-report"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "did_not_finish",
+        "morning-check",
+        "2026-01-14T12:00:00Z"
+      ]
+    ],
+    "message_contains": [
+      "stopped in send-report",
+      "run-14 succeeded for this time too"
+    ]
+  }
+}

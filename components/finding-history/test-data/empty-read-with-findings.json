@@ -1,0 +1,78 @@
+{
+  "note": "blocking said empty but sent A. The read contradicts itself, so D, missing today, is not checked.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "empty"
+      },
+      "deadlocks": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts",
+        "detail": {
+          "blocked_sessions": 4,
+          "longest_wait_seconds": 31,
+          "head_blocker_session": 57
+        }
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "deadlocks": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.comments": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Comments",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": false,
+    "new": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "back": [],
+    "not_checked": [
+      "blocking|blocked_by|dbo.comments"
+    ],
+    "chronic": [],
+    "resolved": [],
+    "reasons": [
+      "blocking: today's read said empty but sent findings, so it does not count as a clean read",
+      "finding blocking|blocked_by|dbo.posts came from blocking, whose read today was empty; it is recorded as seen"
+    ],
+    "report": [
+      "New: Sessions blocked on dbo.Posts (blocking).",
+      "Not checked: Sessions blocked on dbo.Comments (blocking). Today's read of blocking said empty but sent findings, so it stays open. Last seen 2026-01-12."
+    ]
+  }
+}

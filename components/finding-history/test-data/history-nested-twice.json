@@ -1,0 +1,77 @@
+{
+  "note": "The history's before_last_run holds a before_last_run of its own. The step keeps one level only, so a history nested twice is not one this step wrote, and it is refused.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-14",
+    "checked_at": "2026-01-14T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-13",
+          "checked_at": "2026-01-13T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-13T07:05:00Z",
+          "open_since": "2026-01-13T07:05:00Z",
+          "last_seen": "2026-01-13T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-13"
+          ]
+        }
+      },
+      "before_last_run": {
+        "workflow": "morning-check",
+        "version": 1,
+        "runs": [
+          {
+            "run_key": "morning-check:2026-01-12",
+            "checked_at": "2026-01-12T07:05:00Z",
+            "sources": {
+              "blocking": "ok"
+            }
+          }
+        ],
+        "items": {},
+        "before_last_run": {
+          "workflow": "morning-check",
+          "version": 1,
+          "runs": [],
+          "items": {},
+          "before_last_run": null
+        }
+      }
+    }
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "reasons": [
+      "history.before_last_run.before_last_run must be null"
+    ],
+    "report": [],
+    "history": null
+  }
+}

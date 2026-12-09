@@ -1,0 +1,40 @@
+{
+ "lab-a": {
+  "server": "lab-a",
+  "hours_back": 12,
+  "regressions_returned": 1,
+  "truncated": false,
+  "regressions": [
+   {"query_id": 4021, "query_hash": "0xA1B2C3D4E5F60718", "database_name": "StackOverflow2013", "query_text": "SELECT p.Id, p.Title, p.Score FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC;", "query_text_truncated": false, "baseline_plan_id": 311, "regressed_plan_id": 312, "plan_changed": true, "baseline_avg_cpu_ms": 42.5, "recent_avg_cpu_ms": 1310.4, "cpu_ratio": 30.83, "baseline_executions": 1800, "recent_executions": 1750, "regression_started": "2026-01-15T02:40:00Z", "regression_reason": "cost"}
+  ],
+  "effective_start": "2026-01-01T00:00:00Z",
+  "window_truncated": false
+ },
+ "lab-b": {
+  "status": "empty",
+  "message": "No Query Store regressions in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-c": {
+  "status": "empty",
+  "message": "No Query Store regressions in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ },
+ "lab-e": {
+  "status": "empty",
+  "message": "No Query Store regressions in the window.",
+  "hints": {
+   "effective_start": "2026-01-01T00:00:00Z",
+   "window_truncated": false,
+   "truncation_note": null
+  }
+ }
+}

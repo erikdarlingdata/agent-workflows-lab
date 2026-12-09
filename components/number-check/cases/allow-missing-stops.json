@@ -1,0 +1,17 @@
+{
+  "description": "The same report without the allow list: the 12 is not in the data, and the check stops.",
+  "input": {
+    "data": {
+      "count": 4
+    },
+    "report": "In the last 12 hours there were 4 sessions."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "12"
+    ]
+  }
+}

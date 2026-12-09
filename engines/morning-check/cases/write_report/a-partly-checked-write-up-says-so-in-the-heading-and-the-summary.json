@@ -1,0 +1,81 @@
+{
+ "description": "The investigation answered unavailable (a part could not be checked) with a write-up, and its numbers passed the number check. The heading says partly checked with the word, and the summary counts the finding instead of 0.",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "ok",
+   "continue": true,
+   "findings": [
+    {
+     "id": "blocking-test-server-1",
+     "kind": "blocking",
+     "server": "test-server-1",
+     "category": "blocking"
+    }
+   ],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "investigations": [
+   {
+    "finding_id": "blocking-test-server-1",
+    "investigation": {
+     "status": "unavailable",
+     "continue": true,
+     "result": {
+      "finding_id": "blocking-test-server-1",
+      "status": "ok",
+      "summary": "There were 2 blocked process reports.",
+      "evidence": []
+     },
+     "cost_usd": 0.05,
+     "tool_data_truncated": false,
+     "tool_data": []
+    },
+    "check_input": {
+     "status": "ok",
+     "continue": true
+    },
+    "number_check": {
+     "status": "ok",
+     "continue": true,
+     "checked": 2,
+     "unsupported": []
+    }
+   }
+  ]
+ },
+ "expect": {
+  "status": "ok",
+  "written": true,
+  "verdicts": {
+   "blocking-test-server-1": "numbers supported"
+  }
+ },
+ "md_contains": [
+  "### blocking-test-server-1: numbers supported, partly checked (`unavailable`)",
+  "stopped, not verified or partly checked: 1."
+ ]
+}

@@ -1,0 +1,41 @@
+{
+  "note": "The input is a list, not an object.",
+  "input": [
+    [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ]
+  ],
+  "expect": {
+    "status": "precondition",
+    "decision": "undecided",
+    "continue": false,
+    "reasons": [
+      "the input is not a JSON object"
+    ]
+  }
+}

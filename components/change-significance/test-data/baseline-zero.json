@@ -1,0 +1,65 @@
+{
+  "note": "A query that used no measurable CPU now uses 30 ms. The relative change has no value, and the absolute change decides.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "current": [
+      30,
+      31,
+      29,
+      30,
+      32,
+      30,
+      28,
+      31,
+      30,
+      29,
+      30,
+      31
+    ],
+    "confirm": [
+      31,
+      30,
+      29,
+      30,
+      30,
+      32,
+      31,
+      29,
+      30,
+      30,
+      28,
+      31
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "regression",
+    "continue": false,
+    "stats": {
+      "change_absolute": 30,
+      "change_relative": null
+    },
+    "reasons": [
+      "The median of current is 30 ms (12 samples) against 0 ms in baseline (12 samples): +30 ms, no percentage (the baseline median is 0).",
+      "The median of confirm, the later window, is 30 ms (12 samples) against 0 ms in baseline (12 samples): +30 ms, no percentage (the baseline median is 0).",
+      "The later window shows it too, so it is a regression."
+    ]
+  }
+}

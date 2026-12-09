@@ -1,0 +1,46 @@
+{
+ "lab-a": {
+  "server": "lab-a",
+  "settings": [
+   {
+    "name": "blocked process threshold (s)",
+    "value_configured": 5,
+    "value_in_use": 5,
+    "values_match": true
+   }
+  ]
+ },
+ "lab-b": {
+  "server": "lab-b",
+  "settings": [
+   {
+    "name": "blocked process threshold (s)",
+    "value_configured": 5,
+    "value_in_use": 5,
+    "values_match": true
+   }
+  ]
+ },
+ "lab-c": {
+  "server": "lab-c",
+  "settings": [
+   {
+    "name": "blocked process threshold (s)",
+    "value_configured": 5,
+    "value_in_use": 5,
+    "values_match": true
+   }
+  ]
+ },
+ "lab-e": {
+  "server": "lab-e",
+  "settings": [
+   {
+    "name": "blocked process threshold (s)",
+    "value_configured": 5,
+    "value_in_use": 5,
+    "values_match": true
+   }
+  ]
+ }
+}

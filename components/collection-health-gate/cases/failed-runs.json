@@ -1,0 +1,27 @@
+{
+  "description": "The deadlock collector ran every 15 minutes, but three runs in a row failed. A run that failed collected nothing, so a gate that counts every run passes the gap.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {"source": "deadlocks", "max_gap_seconds": 1200}
+    ],
+    "runs": [
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:05:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:20:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:35:00Z", "succeeded": false},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:50:00Z", "succeeded": false},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:05:00Z", "succeeded": false},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:20:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:35:00Z", "succeeded": true},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:50:00Z", "succeeded": true}
+    ]
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": false,
+    "sources": {"deadlocks": "not_collected"},
+    "details": {"deadlocks": {"gaps": 1, "failed_runs": 3, "longest_gap_seconds": 3600}}
+  }
+}

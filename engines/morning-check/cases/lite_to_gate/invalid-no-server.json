@@ -1,0 +1,19 @@
+{
+ "description": "Input that is not valid is a precondition with continue false, and no gate_input.",
+ "input": {
+  "server": "",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": [
+   "deadlocks",
+   "query_store"
+  ],
+  "collection_logs": {},
+  "schedules": {}
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false
+ }
+}

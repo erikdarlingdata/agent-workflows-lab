@@ -1,0 +1,35 @@
+{
+  "note": "Seven problems at once. Every one is listed, and nothing is compared.",
+  "input": {
+    "run_key": "",
+    "checked_at": "yesterday morning",
+    "sources": {
+      "blocking": {
+        "status": "fine"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      }
+    ],
+    "retired": "waits"
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "history": null,
+    "reasons": [
+      "workflow is missing",
+      "run_key is missing",
+      "checked_at is not an ISO 8601 time",
+      "sources.blocking.status is not one of ok, empty, unavailable, not_collected, precondition, error",
+      "findings[0].fingerprint is missing or empty",
+      "retired must be a list of source names",
+      "history is missing; give null only for the first run, or every open item reads as new"
+    ],
+    "report": []
+  }
+}

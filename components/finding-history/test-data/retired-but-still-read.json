@@ -1,0 +1,43 @@
+{
+  "note": "retired names waits, but today's sources still read waits, and a finding came from deadlocks, which is retired too. A retired source is not read, so the input is refused.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15",
+    "checked_at": "2026-01-15T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      },
+      "waits": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      },
+      {
+        "fingerprint": "deadlocks|deadlock|dbo.votes",
+        "source": "deadlocks",
+        "title": "Deadlocks on dbo.Votes"
+      }
+    ],
+    "retired": [
+      "deadlocks",
+      "waits"
+    ],
+    "history": null
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "history": null,
+    "reasons": [
+      "retired names waits, which is in today's sources; a retired source is not read",
+      "findings came from deadlocks, which is retired; a retired source is not read"
+    ],
+    "report": []
+  }
+}

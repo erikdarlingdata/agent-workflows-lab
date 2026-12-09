@@ -1,0 +1,69 @@
+{
+ "description": "A history that is not ok or empty is not a comparison. The section says that it was not updated, with its status and its reasons, and lists no report line of it.",
+ "plants": [
+  "a_failed_history_reads_as_updated",
+  "the_reasons_of_a_history_that_was_not_updated_are_left_out"
+ ],
+ "input": {
+  "run_key": "history",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "history": {
+   "status": "precondition",
+   "continue": true,
+   "complete": false,
+   "stored": false,
+   "reasons": [
+    "run key morning-check:2026-01-15T06Z already ran and is not the newest run in the history; replaying it would rewrite later results"
+   ],
+   "report": [
+    "New: blocking on test-server-1 (test-server-1/blocking)."
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Since the last run",
+  "lines": [
+   "",
+   "History not updated: `precondition`",
+   "",
+   "- `run key morning-check:2026-01-15T06Z already ran and is not the newest run in the history; replaying it would rewrite later results`",
+   ""
+  ]
+ }
+}

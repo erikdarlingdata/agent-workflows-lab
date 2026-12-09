@@ -1,0 +1,55 @@
+{
+  "note": "70 ms to 40 ms. An improvement raises no alarm, so it needs no later window.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "current": [
+      40,
+      42,
+      39,
+      41,
+      40,
+      43,
+      41,
+      39,
+      40,
+      42,
+      41,
+      40
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "improvement",
+    "continue": true,
+    "stats": {
+      "baseline": {
+        "median": 70.5
+      },
+      "current": {
+        "median": 40.5
+      },
+      "change_absolute": -30.0
+    },
+    "reasons": [
+      "The median of current is 40.5 ms (12 samples) against 70.5 ms in baseline (12 samples): -30 ms, -42.6%.",
+      "It is an improvement."
+    ]
+  }
+}

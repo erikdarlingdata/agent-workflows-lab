@@ -1,0 +1,44 @@
+{
+  "note": "The last run read blocking and deadlocks and found nothing. Today's sources leave out blocking, and no item of blocking is open. Nothing is listed, but blocking was not read, so the status is ok with complete false, never empty.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "deadlocks": {
+        "status": "ok"
+      }
+    },
+    "findings": [],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "deadlocks": "ok"
+          }
+        }
+      ],
+      "items": {},
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": false,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "reasons": [
+      "blocking: not in today's sources, so its items that are missing today stay open as not checked"
+    ],
+    "report": [],
+    "history_fingerprints": []
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "description": "#301: a no-break space between a word and a number, a narrow no-break space and a thin space between a number and its unit, and U+2800 between words are not between two digits, so they change nothing. 1 234 with an ASCII space is still the numbers 1 and 234.",
+  "input": {
+    "data": {
+      "cpu": 12,
+      "wait": 34,
+      "rows": 1,
+      "more": 234,
+      "next": 5
+    },
+    "report": "CPU\u00a012% at\u202f34\u2009ms; 1 234 rows,\u2800done. Next:\u20285\u2028rows.\u2029Done."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 5,
+    "unsupported": []
+  }
+}

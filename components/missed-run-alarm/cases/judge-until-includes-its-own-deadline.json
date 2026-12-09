@@ -1,0 +1,40 @@
+{
+  "description": "The deadline, 12:30:00Z, is judge_until itself, so this check judges the time, and no run started. as_of is later and plays no part in the judging.",
+  "input": {
+    "check_from": "2026-01-14T12:00:00Z",
+    "as_of": "2026-01-14T12:30:03Z",
+    "judge_until": "2026-01-14T12:30:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "missed",
+        "morning-check",
+        "2026-01-14T12:00:00Z"
+      ]
+    ],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-14T12:00:00Z",
+        "missed"
+      ]
+    ]
+  }
+}

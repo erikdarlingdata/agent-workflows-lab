@@ -1,0 +1,913 @@
+{
+ "description": "A rerun the same morning, hours after the schedule: the newest Query Store snapshot was taken at 08:30:01, one second after the window end plus the schedule delay plus the lag of Query Store. Lite keeps only the newest snapshot, so it can hold a state that was fixed after the night. The empty read is could not check with not_collected and the reason says the state was read after the window. The run is at 08:45, so the blocked process threshold was read too late as well.",
+ "plants": [
+  "a late state is accepted"
+ ],
+ "now": "2026-01-15T08:45:00Z",
+ "input": {
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here",
+     "hints": {
+      "effective_start": "2026-01-15T00:00:00Z",
+      "window_truncated": false,
+      "truncation_note": null
+     }
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here",
+     "hints": {
+      "effective_start": "2026-01-15T00:00:00Z",
+      "window_truncated": false,
+      "truncation_note": null
+     }
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here",
+     "hints": {
+      "effective_start": "2026-01-15T00:00:00Z",
+      "window_truncated": false,
+      "truncation_note": null
+     }
+    },
+    "collection_logs": {
+     "deadlocks": {
+      "server": "test-server-1",
+      "collector_name": "deadlocks",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T00:55:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:55:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T02:55:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:55:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T04:55:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:55:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     },
+     "blocked_process_report": {
+      "server": "test-server-1",
+      "collector_name": "blocked_process_report",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T00:55:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:55:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T02:55:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:55:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T04:55:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:05:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:10:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:15:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:20:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:25:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:35:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:40:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:45:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:50:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:55:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     },
+     "query_store": {
+      "server": "test-server-1",
+      "collector_name": "query_store",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T00:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T01:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T02:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T02:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T03:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T04:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T04:30:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T05:30:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     }
+    },
+    "server_config": {
+     "server": "test-server-1",
+     "settings": [
+      {
+       "name": "blocked process threshold (s)",
+       "value_configured": 5,
+       "value_in_use": 5,
+       "values_match": true
+      }
+     ]
+    },
+    "query_store_health": {
+     "server": "test-server-1",
+     "captured_at": "2026-01-15T08:30:01Z",
+     "databases": [
+      {
+       "database_name": "test_db",
+       "actual_state": "READ_WRITE",
+       "desired_state": "READ_WRITE",
+       "state_matches_desired": true
+      }
+     ]
+    }
+   }
+  ],
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "expect": {
+  "status": "not_collected",
+  "continue": false,
+  "findings": [],
+  "could_not_check": [
+   {
+    "server": "test-server-1",
+    "category": "blocking",
+    "status": "not_collected",
+    "reasons": [
+     "the state was read after the window"
+    ],
+    "reason": "the state was read after the window"
+   },
+   {
+    "server": "test-server-1",
+    "category": "cpu_regression",
+    "status": "not_collected",
+    "reasons": [
+     "the state was read after the window"
+    ],
+    "reason": "the state was read after the window"
+   }
+  ],
+  "nothing_found": [
+   {
+    "server": "test-server-1",
+    "category": "deadlock"
+   }
+  ]
+ }
+}

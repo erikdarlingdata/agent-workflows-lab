@@ -1,0 +1,15 @@
+{
+  "description": "#355: a no-break space between a minus sign and a digit is not joined. Only U+2028 and U+2029 hide beside a sign, and the 5 is supported by the data.",
+  "input": {
+    "data": {
+      "a": 5
+    },
+    "report": "The delta was -\u00a05 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 1,
+    "unsupported": []
+  }
+}

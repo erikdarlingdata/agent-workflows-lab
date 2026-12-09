@@ -1,0 +1,97 @@
+{
+  "note": "The last run read blocking and waits. The history holds one open deadlocks item, which the last run did not read. Today only blocking is read, cleanly, with no findings, and retired names deadlocks and waits. The only item listed is retired, so the status is ok, not empty, because empty lists nothing. Each retired name matches: deadlocks an item in the history, and waits a source of the last run. So no reason is given.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-14",
+    "checked_at": "2026-01-14T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [],
+    "retired": [
+      "deadlocks",
+      "waits"
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "deadlocks": "ok"
+          }
+        },
+        {
+          "run_key": "morning-check:2026-01-13",
+          "checked_at": "2026-01-13T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "waits": "ok"
+          }
+        }
+      ],
+      "items": {
+        "deadlocks|deadlock|dbo.votes": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Votes",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": {
+        "workflow": "morning-check",
+        "version": 1,
+        "runs": [
+          {
+            "run_key": "morning-check:2026-01-12",
+            "checked_at": "2026-01-12T07:05:00Z",
+            "sources": {
+              "deadlocks": "ok"
+            }
+          }
+        ],
+        "items": {
+          "deadlocks|deadlock|dbo.votes": {
+            "source": "deadlocks",
+            "title": "Deadlocks on dbo.Votes",
+            "state": "open",
+            "first_seen": "2026-01-12T07:05:00Z",
+            "open_since": "2026-01-12T07:05:00Z",
+            "last_seen": "2026-01-12T07:05:00Z",
+            "resolved_at": null,
+            "seen_in": [
+              "morning-check:2026-01-12"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "retired": [
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "reasons": [],
+    "report": [
+      "Retired: Deadlocks on dbo.Votes (deadlocks). The workflow no longer reads deadlocks, so the item leaves the history without a check."
+    ],
+    "history_fingerprints": []
+  }
+}

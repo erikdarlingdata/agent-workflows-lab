@@ -1,0 +1,24 @@
+{
+  "description": "#292: the first paragraph of the report holds only supported numbers and the second holds an Arabic-Indic nine (U+0669) and no ASCII digit. The check reads the whole report, so it refuses the digit and names it as U+0669. A scan of the first paragraph only would pass the report.",
+  "input": {
+    "data": {
+      "reports": 2,
+      "wait_ms": 12
+    },
+    "report": "There were 2 blocked process reports.\n\nThe longest wait was \u0669 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "U+0669"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9"
+    ],
+    "contexts": [
+      "he longest wait was U+0669 ms."
+    ]
+  }
+}

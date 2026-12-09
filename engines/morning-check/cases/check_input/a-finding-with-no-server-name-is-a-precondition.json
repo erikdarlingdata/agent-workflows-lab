@@ -1,0 +1,46 @@
+{
+ "description": "The finding was made by hand and has no server. A call of the run with no server_name would read as the same empty name and be kept as data, so 4242 would be a supported number. The finding is refused instead, and no number_check_input is built.",
+ "input": {
+  "finding": {
+   "id": "deadlock-x",
+   "kind": "deadlock",
+   "data": {
+    "deadlocks": []
+   }
+  },
+  "investigation": {
+   "status": "ok",
+   "continue": true,
+   "result": {
+    "finding_id": "deadlock-x",
+    "status": "ok",
+    "summary": "There were 4242 blocked sessions.",
+    "evidence": []
+   },
+   "cost_usd": 0.05,
+   "tool_data_truncated": false,
+   "tool_data": [
+    {
+     "tool": "get_deadlocks",
+     "input": {},
+     "result": {
+      "deadlocks": [
+       {
+        "id": 7,
+        "blocked_sessions": 4242
+       }
+      ]
+     },
+     "is_error": false
+    }
+   ]
+  }
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "finding.server must be a non-blank string, because the tool calls are matched to the finding by server_name"
+  ]
+ }
+}

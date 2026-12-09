@@ -1,0 +1,64 @@
+{
+  "description": "Today ran, yesterday did not. A check of the newest run only would pass this.",
+  "input": {
+    "check_from": "2026-01-12T00:00:00Z",
+    "as_of": "2026-01-14T15:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-12",
+        "started_at": "2026-01-12T07:00:05-05:00",
+        "finished_at": "2026-01-12T07:10:00-05:00",
+        "status": "succeeded"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "started_at": "2026-01-14T07:00:05-05:00",
+        "finished_at": "2026-01-14T07:10:00-05:00",
+        "status": "succeeded"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "missed",
+        "morning-check",
+        "2026-01-13T12:00:00Z"
+      ]
+    ],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-12T12:00:00Z",
+        "ok"
+      ],
+      [
+        "morning-check",
+        "2026-01-13T12:00:00Z",
+        "missed"
+      ],
+      [
+        "morning-check",
+        "2026-01-14T12:00:00Z",
+        "ok"
+      ]
+    ]
+  }
+}

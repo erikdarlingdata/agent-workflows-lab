@@ -1,0 +1,28 @@
+{
+  "description": "#301, from field-1's review of PR 307: a C1 control character (U+0080 to U+009F) shows the reader nothing too. U+0085 inside a number and U+009F before one are refused with the digits they touch.",
+  "input": {
+    "data": {
+      "sessions": 12,
+      "other": 34,
+      "waits": 1234
+    },
+    "report": "Sessions: 12\u008534, waits: \u009f1234 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "12 U+0085 34",
+      "U+009F 1234"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "write it in the digits 0 to 9"
+    ],
+    "contexts": [
+      "Sessions: 12 U+0085 34, waits: U+009F 1234 ms.",
+      "ions: 12 U+0085 34, waits: U+009F 1234 ms."
+    ]
+  }
+}

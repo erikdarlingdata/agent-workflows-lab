@@ -1,0 +1,381 @@
+{
+ "description": "Two servers, each with one category that has rows. Each finding gets only its own page as data, the other categories that were empty on a server that passed the gate are nothing found, and the investigate body is ready for investigation-step.",
+ "input": {
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "server": "x",
+     "hours_back": 6,
+     "reports_returned": 2,
+     "truncated": false,
+     "reports": [
+      {
+       "event_time": "2026-01-15T02:00:00Z",
+       "wait_time_ms": 1000
+      },
+      {
+       "event_time": "2026-01-15T02:01:00Z",
+       "wait_time_ms": 1001
+      }
+     ],
+     "effective_start": "2026-01-15T00:00:00Z",
+     "window_truncated": false
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here",
+     "hints": {
+      "effective_start": "2026-01-15T00:00:00Z",
+      "window_truncated": false,
+      "truncation_note": null
+     }
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here",
+     "hints": {
+      "effective_start": "2026-01-15T00:00:00Z",
+      "window_truncated": false,
+      "truncation_note": null
+     }
+    },
+    "collection_logs": {
+     "deadlocks": {
+      "server": "test-server-1",
+      "collector_name": "deadlocks",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     },
+     "blocked_process_report": {
+      "server": "test-server-1",
+      "collector_name": "blocked_process_report",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     },
+     "query_store": {
+      "server": "test-server-1",
+      "collector_name": "query_store",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     }
+    },
+    "server_config": {
+     "server": "test-server-1",
+     "settings": [
+      {
+       "name": "blocked process threshold (s)",
+       "value_configured": 5,
+       "value_in_use": 5,
+       "values_match": true
+      }
+     ]
+    },
+    "query_store_health": {
+     "server": "test-server-1",
+     "captured_at": "2026-01-15T05:30:00Z",
+     "databases": [
+      {
+       "database_name": "test_db",
+       "actual_state": "READ_WRITE",
+       "desired_state": "READ_WRITE",
+       "state_matches_desired": true
+      }
+     ]
+    }
+   },
+   {
+    "server": "test-server-2",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here",
+     "hints": {
+      "effective_start": "2026-01-15T00:00:00Z",
+      "window_truncated": false,
+      "truncation_note": null
+     }
+    },
+    "deadlocks": {
+     "server": "x",
+     "hours_back": 6,
+     "deadlocks_returned": 1,
+     "truncated": false,
+     "deadlocks": [
+      {
+       "event_time": "2026-01-15T03:00:00Z",
+       "victim": "spid 55"
+      }
+     ],
+     "effective_start": "2026-01-15T00:00:00Z",
+     "window_truncated": false
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here",
+     "hints": {
+      "effective_start": "2026-01-15T00:00:00Z",
+      "window_truncated": false,
+      "truncation_note": null
+     }
+    },
+    "collection_logs": {
+     "deadlocks": {
+      "server": "test-server-2",
+      "collector_name": "deadlocks",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "deadlocks",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     },
+     "blocked_process_report": {
+      "server": "test-server-2",
+      "collector_name": "blocked_process_report",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "blocked_process_report",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     },
+     "query_store": {
+      "server": "test-server-2",
+      "collector_name": "query_store",
+      "truncated": false,
+      "window_truncated": false,
+      "runs": [
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T01:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T03:00:00Z",
+        "status": "SUCCESS"
+       },
+       {
+        "collector": "query_store",
+        "collection_time": "2026-01-15T05:00:00Z",
+        "status": "SUCCESS"
+       }
+      ]
+     }
+    },
+    "server_config": {
+     "server": "test-server-2",
+     "settings": [
+      {
+       "name": "blocked process threshold (s)",
+       "value_configured": 5,
+       "value_in_use": 5,
+       "values_match": true
+      }
+     ]
+    },
+    "query_store_health": {
+     "server": "test-server-2",
+     "captured_at": "2026-01-15T05:30:00Z",
+     "databases": [
+      {
+       "database_name": "test_db",
+       "actual_state": "READ_WRITE",
+       "desired_state": "READ_WRITE",
+       "state_matches_desired": true
+      }
+     ]
+    }
+   }
+  ],
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "findings": [
+   {
+    "id": "blocking-test-server-1",
+    "kind": "blocking",
+    "server": "test-server-1",
+    "data": {
+     "reports_returned": 2
+    }
+   },
+   {
+    "id": "deadlock-test-server-2",
+    "kind": "deadlock",
+    "server": "test-server-2",
+    "investigate": {
+     "finding": {
+      "id": "deadlock-test-server-2",
+      "kind": "deadlock",
+      "server": "test-server-2",
+      "detail": "Lite returned 1 deadlocks for this server in the window.",
+      "window_start": "2026-01-15T00:00:00Z",
+      "window_end": "2026-01-15T06:00:00Z"
+     }
+    },
+    "data": {
+     "deadlocks_returned": 1
+    },
+    "slice_truncated": false
+   }
+  ],
+  "nothing_found": [
+   {
+    "server": "test-server-1",
+    "category": "deadlock"
+   },
+   {
+    "server": "test-server-1",
+    "category": "cpu_regression"
+   },
+   {
+    "server": "test-server-2",
+    "category": "blocking"
+   },
+   {
+    "server": "test-server-2",
+    "category": "cpu_regression"
+   }
+  ],
+  "could_not_check": [],
+  "not_investigated": []
+ },
+ "config": {
+  "max_lag_minutes": {
+   "deadlock": 180,
+   "blocking": 180,
+   "cpu_regression": 180
+  }
+ }
+}

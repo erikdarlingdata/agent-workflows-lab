@@ -1,0 +1,44 @@
+{
+ "description": "A build with status ok and a messages list is not an incomplete list of findings, so the report shows no Build message line for it (#319).",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "ok",
+   "continue": true,
+   "nothing_found": [
+    {"server": "test-server-1", "category": "deadlock"},
+    {"server": "test-server-1", "category": "blocking"},
+    {"server": "test-server-1", "category": "cpu_regression"}
+   ],
+   "messages": [
+    "the read of test-server-1 had a note"
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_contains": [
+  "collection healthy"
+ ],
+ "md_not_contains": [
+  "- Build message:",
+  "the read of test-server-1 had a note"
+ ],
+ "json_build_messages": [
+  "the read of test-server-1 had a note"
+ ]
+}

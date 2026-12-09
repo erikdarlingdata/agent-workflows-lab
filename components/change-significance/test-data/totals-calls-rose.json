@@ -1,0 +1,56 @@
+{
+  "note": "Per execution it went from 70 ms to 40 ms, and the total for the day rose 71%: more calls.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "current": [
+      40,
+      42,
+      39,
+      41,
+      40,
+      43,
+      41,
+      39,
+      40,
+      42,
+      41,
+      40
+    ],
+    "totals": {
+      "baseline": 352500,
+      "current": 603750,
+      "baseline_hours": 24,
+      "current_hours": 24
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "improvement",
+    "continue": true,
+    "stats": {
+      "total_change_relative": 0.7128
+    },
+    "reasons": [
+      "The median of current is 40.5 ms (12 samples) against 70.5 ms in baseline (12 samples): -30 ms, -42.6%.",
+      "It is an improvement.",
+      "But the total per hour rose by 71.3% while per sample it did not get worse. If the total cost matters, run this check again with the totals of several windows as the samples."
+    ]
+  }
+}

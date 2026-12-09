@@ -1,0 +1,72 @@
+{
+  "note": "2 ms to 4 ms is +100% in both windows, but only 2 ms: under the 5 ms absolute threshold.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      2.1,
+      1.9,
+      2.0,
+      2.2,
+      2.0,
+      1.8,
+      2.0,
+      2.1,
+      1.9,
+      2.0,
+      2.2,
+      2.0
+    ],
+    "current": [
+      4.0,
+      4.2,
+      3.9,
+      4.1,
+      4.0,
+      3.8,
+      4.0,
+      4.3,
+      4.1,
+      3.9,
+      4.0,
+      4.2
+    ],
+    "confirm": [
+      4.1,
+      3.9,
+      4.0,
+      4.2,
+      4.0,
+      4.1,
+      3.8,
+      4.0,
+      4.2,
+      4.0,
+      3.9,
+      4.1
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "no_change",
+    "continue": true,
+    "stats": {
+      "baseline": {
+        "median": 2.0
+      },
+      "current": {
+        "median": 4.0
+      },
+      "change_absolute": 2.0,
+      "change_relative": 1.0
+    },
+    "reasons": [
+      "The median of current is 4 ms (12 samples) against 2 ms in baseline (12 samples): +2 ms, +100.0%.",
+      "That is not a change worth a look: it is under the absolute threshold of 5 ms.",
+      "The median of confirm, the later window, is 4 ms (12 samples) against 2 ms in baseline (12 samples): +2 ms, +100.0%.",
+      "There is no change worth a look."
+    ]
+  }
+}

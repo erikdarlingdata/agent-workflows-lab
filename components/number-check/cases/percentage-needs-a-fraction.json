@@ -1,0 +1,20 @@
+{
+  "description": "Only a data number below one in size is scaled by 100 for a percentage. The data holds 1 and 3 and 0.125, so 100% and 300% are not supported, and 12.5% is.",
+  "input": {
+    "data": {
+      "sessions": 1,
+      "waits": 3,
+      "share": 0.125
+    },
+    "report": "CPU hit 100% and rose 300%, then settled at 12.5%."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 3,
+    "unsupported": [
+      "100%",
+      "300%"
+    ]
+  }
+}

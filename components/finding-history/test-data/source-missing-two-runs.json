@@ -1,0 +1,101 @@
+{
+  "note": "deadlocks found dbo.Votes on the 12th. The runs of the 13th and the 14th read only blocking. On the 14th the last run did not read deadlocks either, but dbo.Votes is still open, so deadlocks is still expected: the item is not checked, and the morning is never a clean empty.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-14",
+    "checked_at": "2026-01-14T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "deadlocks": "ok"
+          }
+        },
+        {
+          "run_key": "morning-check:2026-01-13",
+          "checked_at": "2026-01-13T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "deadlocks|deadlock|dbo.votes": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Votes",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": {
+        "workflow": "morning-check",
+        "version": 1,
+        "runs": [
+          {
+            "run_key": "morning-check:2026-01-12",
+            "checked_at": "2026-01-12T07:05:00Z",
+            "sources": {
+              "blocking": "ok",
+              "deadlocks": "ok"
+            }
+          }
+        ],
+        "items": {
+          "deadlocks|deadlock|dbo.votes": {
+            "source": "deadlocks",
+            "title": "Deadlocks on dbo.Votes",
+            "state": "open",
+            "first_seen": "2026-01-12T07:05:00Z",
+            "open_since": "2026-01-12T07:05:00Z",
+            "last_seen": "2026-01-12T07:05:00Z",
+            "resolved_at": null,
+            "seen_in": [
+              "morning-check:2026-01-12"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": false,
+    "new": [],
+    "back": [],
+    "not_checked": [
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "chronic": [],
+    "resolved": [],
+    "retired": [],
+    "reasons": [
+      "deadlocks: not in today's sources, so its items that are missing today stay open as not checked"
+    ],
+    "report": [
+      "Not checked: Deadlocks on dbo.Votes (deadlocks). Today's read of deadlocks did not happen, so it stays open. Last seen 2026-01-12."
+    ],
+    "entries": {
+      "deadlocks|deadlock|dbo.votes": {
+        "source_status": null,
+        "last_seen": "2026-01-12T07:05:00Z"
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "description": "A four-digit year straight after SQL Server, Windows Server or Visual Studio is a product name and is not read. The same year elsewhere is read. The data holds the version 15.0.4153.",
+  "input": {
+    "data": {
+      "build": "15.0.4153"
+    },
+    "report": "SQL Server 2019 runs build 15.0.4153, as do Windows Server 2022 and visual studio 2022. The year 2019 alone is read."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "2019"
+    ]
+  }
+}

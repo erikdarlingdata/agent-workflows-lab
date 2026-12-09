@@ -1,0 +1,83 @@
+{
+  "description": "One 07:00Z time with a 30 minute deadline. run-14 for 07:00Z succeeded. run-15 and run-16 are both scheduled for 12:30Z, which is not a time of the schedule, and both are still running. One time gives one alarm, as two runs for a listed time give one ran_twice, so the check raises one unmatched_run for 12:30Z whose message names both runs. Both runs are listed in unmatched_runs.",
+  "input": {
+    "check_from": "2026-01-14T06:00:00Z",
+    "as_of": "2026-01-14T13:30:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "Z",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "scheduled_for": "2026-01-14T07:00:00.000+00:00",
+        "started_at": "2026-01-14T07:00:05.000+00:00",
+        "finished_at": "2026-01-14T07:10:00.000+00:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-15",
+        "scheduled_for": "2026-01-14T12:30:00.000+00:00",
+        "started_at": "2026-01-14T12:30:04.000+00:00",
+        "finished_at": null,
+        "status": "running",
+        "attempts": 1,
+        "open_step": "send-report"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-16",
+        "scheduled_for": "2026-01-14T12:30:00.000+00:00",
+        "started_at": "2026-01-14T12:30:09.000+00:00",
+        "finished_at": null,
+        "status": "running",
+        "attempts": 1,
+        "open_step": "send-report"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "unmatched_run",
+        "morning-check",
+        "2026-01-14T12:30:00Z"
+      ]
+    ],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-14T07:00:00Z",
+        "ok"
+      ]
+    ],
+    "unmatched_runs": [
+      [
+        "morning-check",
+        "run-15"
+      ],
+      [
+        "morning-check",
+        "run-16"
+      ]
+    ],
+    "messages": [
+      "morning-check: 2 runs (run-15, run-16) are scheduled for 2026-01-14T12:30:00Z, which is not one of its scheduled times (daily_at 07:00 at utc_offset Z), so they count for none. The engine and the schedule list disagree. Check daily_at, utc_offset and weekdays against the engine"
+    ]
+  }
+}

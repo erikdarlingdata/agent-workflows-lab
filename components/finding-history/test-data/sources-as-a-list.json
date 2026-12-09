@@ -1,0 +1,25 @@
+{
+  "note": "sources is given as a list, the shape that collection-health-gate returns. This step needs an object that maps each source name to the status of its read, and the reason says so.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-12",
+    "checked_at": "2026-01-12T07:05:00Z",
+    "sources": [
+      {
+        "source": "blocking",
+        "status": "ok"
+      }
+    ],
+    "findings": [],
+    "history": null
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "history": null,
+    "reasons": [
+      "sources must be an object that maps each source name to {\"status\": ...}, not a list"
+    ],
+    "report": []
+  }
+}

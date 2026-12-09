@@ -1,0 +1,12 @@
+{
+ "description": "The schedule runs at 07:00, an hour after the window end, and still reads the window of 06:00 today.",
+ "now": "2026-12-05T07:00:00Z",
+ "input": {},
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "window_end": "2026-12-05T06:00:00Z",
+  "window_hours": 12,
+  "run_key": "2026-12-05T06Z"
+ }
+}

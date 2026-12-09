@@ -1,0 +1,24 @@
+{
+  "description": "#292: the report writes 9 as the mathematical bold digit nine (U+1D7D7), a code point above U+FFFF, and the data holds no 9. The check refuses it and names it as U+1D7D7, so a scan of the Basic Multilingual Plane only would miss it.",
+  "input": {
+    "data": {
+      "reports": 2,
+      "wait_ms": 12
+    },
+    "report": "There were 2 blocked process reports. The longest wait was \ud835\udfd7 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "U+1D7D7"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9"
+    ],
+    "contexts": [
+      "he longest wait was U+1D7D7 ms."
+    ]
+  }
+}

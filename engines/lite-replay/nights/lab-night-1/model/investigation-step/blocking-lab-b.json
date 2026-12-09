@@ -1,0 +1,79 @@
+{
+  "tool_calls": [
+    {
+      "tool": "get_blocked_process_reports",
+      "arguments": {
+        "server_name": "lab-b",
+        "hours_back": 12,
+        "as_of": "2026-01-15T06:00:00Z"
+      }
+    },
+    {
+      "tool": "get_blocking_stats",
+      "arguments": {
+        "server_name": "lab-b",
+        "hours_back": 12,
+        "as_of": "2026-01-15T06:00:00Z"
+      }
+    },
+    {
+      "tool": "get_object_locking",
+      "arguments": {
+        "server_name": "lab-b",
+        "hours_back": 12,
+        "as_of": "2026-01-15T06:00:00Z"
+      }
+    }
+  ],
+  "answer": {
+    "finding_id": "blocking-lab-b",
+    "server": "lab-b",
+    "window_start": "2026-01-14T18:00:00Z",
+    "window_end": "2026-01-15T06:00:00Z",
+    "status": "ok",
+    "summary": "Lite returned 2 blocked process reports for lab-b in the window, at 2026-01-15T02:14:09Z and 2026-01-15T02:31:52Z. One session, 55, was the head blocker for both. It was sleeping with 1 open transaction after an update of dbo.Users, and it blocked session 61 for 41200 ms and session 64 for 63500 ms. The longest wait was 63500 ms. The lock waits on dbo.Users came to 104700 ms in total.",
+    "evidence": [
+      {
+        "tool": "get_blocked_process_reports",
+        "field": "reports_returned",
+        "value": 2
+      },
+      {
+        "tool": "get_blocked_process_reports",
+        "field": "blocking_spid",
+        "value": 55
+      },
+      {
+        "tool": "get_blocked_process_reports",
+        "field": "blocking_open_transactions",
+        "value": 1
+      },
+      {
+        "tool": "get_blocked_process_reports",
+        "field": "wait_time_ms",
+        "value": 41200
+      },
+      {
+        "tool": "get_blocked_process_reports",
+        "field": "wait_time_ms",
+        "value": 63500
+      },
+      {
+        "tool": "get_blocking_stats",
+        "field": "max_wait_ms",
+        "value": 63500
+      },
+      {
+        "tool": "get_object_locking",
+        "field": "wait_time_ms",
+        "value": 104700
+      }
+    ],
+    "proposed_fix": {
+      "what": "Commit or roll back the transaction of the update of dbo.Users as soon as the update is done, so that the session does not hold its lock while it sleeps.",
+      "why": "Session 55 was sleeping with 1 open transaction while other sessions waited, the longest for 63500 ms (get_blocked_process_reports, blocking_open_transactions and wait_time_ms).",
+      "how_to_test": "On a copy of the database, run the update with the commit moved right after it, next to a session that reads the same row, and compare the lock wait. If the wait does not drop, the change does not help."
+    }
+  },
+  "note": "Written by hand for lab-night-1. It is test data, not the output of a model."
+}

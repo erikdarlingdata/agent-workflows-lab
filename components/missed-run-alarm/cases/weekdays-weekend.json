@@ -1,0 +1,48 @@
+{
+  "description": "A schedule for Monday to Friday, checked from Friday 2026-01-16 to the end of Sunday. Friday's run succeeded, and Saturday and Sunday have no scheduled time.",
+  "input": {
+    "check_from": "2026-01-16T00:00:00Z",
+    "as_of": "2026-01-19T00:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true,
+        "weekdays": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri"
+        ]
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-16",
+        "started_at": "2026-01-16T07:00:05-05:00",
+        "finished_at": "2026-01-16T07:10:00-05:00",
+        "status": "succeeded"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "empty",
+    "continue": true,
+    "alarm": false,
+    "alarms": [],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-16T12:00:00Z",
+        "ok"
+      ]
+    ]
+  }
+}

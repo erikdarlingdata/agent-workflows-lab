@@ -1,0 +1,86 @@
+{
+ "description": "An empty servers list is a precondition and nothing is written: a report of no server would read as a clean night.",
+ "input": {
+  "run_key": "case",
+  "servers": [],
+  "build": {
+   "status": "ok",
+   "continue": true,
+   "findings": [
+    {
+     "id": "blocking-test-server-1",
+     "kind": "blocking",
+     "server": "test-server-1",
+     "category": "blocking"
+    }
+   ],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [
+    {
+     "server": "test-server-2",
+     "category": "deadlock",
+     "status": "precondition",
+     "reason": "no gate result"
+    },
+    {
+     "server": "test-server-2",
+     "category": "blocking",
+     "status": "precondition",
+     "reason": "no gate result"
+    },
+    {
+     "server": "test-server-2",
+     "category": "cpu_regression",
+     "status": "precondition",
+     "reason": "no gate result"
+    }
+   ],
+   "not_investigated": []
+  },
+  "investigations": [
+   {
+    "finding_id": "blocking-test-server-1",
+    "investigation": {
+     "status": "ok",
+     "continue": true,
+     "result": {
+      "finding_id": "blocking-test-server-1",
+      "status": "ok",
+      "summary": "There were 2 blocked process reports.",
+      "evidence": []
+     },
+     "cost_usd": 0.05,
+     "tool_data_truncated": false,
+     "tool_data": []
+    },
+    "check_input": {
+     "status": "ok",
+     "continue": true
+    },
+    "number_check": {
+     "status": "ok",
+     "continue": true,
+     "checked": 2,
+     "unsupported": []
+    }
+   }
+  ]
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "servers must be a list with at least one server"
+  ]
+ },
+ "nothing_written": true
+}

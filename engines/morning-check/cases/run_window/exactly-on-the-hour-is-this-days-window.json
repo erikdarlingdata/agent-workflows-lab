@@ -1,0 +1,12 @@
+{
+ "description": "At 06:00:00 exactly the window that ends then has passed (not after now), so the key changes on the hour.",
+ "now": "2026-12-05T06:00:00Z",
+ "input": {},
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "window_end": "2026-12-05T06:00:00Z",
+  "window_hours": 12,
+  "run_key": "2026-12-05T06Z"
+ }
+}

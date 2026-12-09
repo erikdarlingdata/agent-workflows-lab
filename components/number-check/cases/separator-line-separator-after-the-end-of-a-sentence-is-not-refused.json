@@ -1,0 +1,15 @@
+{
+  "description": "#355: a dot after a letter is the end of a sentence, so a line separator and a digit after it are not joined. The 5 is supported by the data and the report passes. A dot after a digit is refused: see the case for a comma or a dot.",
+  "input": {
+    "data": {
+      "a": 5
+    },
+    "report": "The scan ended.\u20285 rows were read."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 1,
+    "unsupported": []
+  }
+}

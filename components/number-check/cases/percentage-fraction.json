@@ -1,0 +1,15 @@
+{
+  "description": "The data holds the fraction 0.125. A percentage in the report matches it, at the report's precision: 12.5% and 13% (a tie rounds up).",
+  "input": {
+    "data": {
+      "cpu_share": 0.125
+    },
+    "report": "CPU was 12.5%, about 13%."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

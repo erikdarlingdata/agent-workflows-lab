@@ -1,0 +1,33 @@
+{
+  "note": "Every reader failed and nothing was found. Nothing was compared, so the status is unavailable, never ok or empty. The history still comes back, with today's run in it.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-12",
+    "checked_at": "2026-01-12T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "unavailable"
+      },
+      "deadlocks": {
+        "status": "not_collected"
+      }
+    },
+    "findings": [],
+    "history": null
+  },
+  "expect": {
+    "status": "unavailable",
+    "complete": false,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "reasons": [
+      "blocking: today's read was unavailable, so items from it that are missing today stay open as not checked",
+      "deadlocks: today's read was not_collected, so items from it that are missing today stay open as not checked"
+    ],
+    "report": [],
+    "history_runs": 1
+  }
+}

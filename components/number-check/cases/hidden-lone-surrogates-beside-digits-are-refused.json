@@ -1,0 +1,34 @@
+{
+  "description": "#322: a lone surrogate (Cs) is not a character a reader can see, so 12, U+D800, 34 reads as 1234. U+D800, U+DBFF and U+DFFF inside a number, U+D800 before one and U+DC00 after one are refused with the digits they touch.",
+  "input": {
+    "data": {
+      "sessions": 12,
+      "other": 34,
+      "waits": 1234,
+      "rows": 5,
+      "more": 6,
+      "pages": 7,
+      "extra": 8
+    },
+    "report": "Sessions: 12\ud80034, rows: 5\udbff6, pages: 7\udfff8, waits: \ud8001234 ms, reads: 1234\udc00 pages."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 5,
+    "unsupported": [
+      "12 U+D800 34",
+      "5 U+DBFF 6",
+      "7 U+DFFF 8",
+      "U+D800 1234",
+      "1234 U+DC00"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

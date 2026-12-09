@@ -1,0 +1,27 @@
+{
+  "description": "Twelve numbers are unsupported. The output lists all twelve, and the message names ten and counts the rest.",
+  "input": {
+    "data": {},
+    "report": "101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112"
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 12,
+    "unsupported": [
+      "101",
+      "102",
+      "103",
+      "104",
+      "105",
+      "106",
+      "107",
+      "108",
+      "109",
+      "110",
+      "111",
+      "112"
+    ],
+    "message_count": 1
+  }
+}

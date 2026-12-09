@@ -1,0 +1,132 @@
+{
+ "description": "A number check that answered empty is shown as no numbers to check, which is not stopped.",
+ "input": {
+  "run_key": "2026-01-15",
+  "run_at": "2026-01-15T07:00:00Z",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   },
+   {
+    "server": "test-server-3",
+    "gate": {
+     "status": "not_collected",
+     "continue": false,
+     "result": "could not check",
+     "messages": [
+      "deadlocks: no successful run for 2400 s"
+     ]
+    }
+   }
+  ],
+  "build": {
+   "status": "precondition",
+   "continue": true,
+   "max_findings": 5,
+   "findings": [
+    {
+     "id": "blocking-test-server-1",
+     "kind": "blocking",
+     "server": "test-server-1"
+    },
+    {
+     "id": "deadlock-test-server-1",
+     "kind": "deadlock",
+     "server": "test-server-1"
+    },
+    {
+     "id": "cpu_regression-test-server-1",
+     "kind": "cpu_regression",
+     "server": "test-server-1"
+    }
+   ],
+   "nothing_found": [
+    {
+     "server": "test-server-2",
+     "category": "blocking"
+    }
+   ],
+   "could_not_check": [
+    {
+     "server": "test-server-3",
+     "category": "deadlock",
+     "status": "not_collected",
+     "reason": "collection health gate: could not check"
+    }
+   ],
+   "not_investigated": [
+    {
+     "id": "blocking-test-server-4",
+     "kind": "blocking",
+     "server": "test-server-4",
+     "count": 3,
+     "reason": "over the limit of 5 findings"
+    }
+   ],
+   "messages": []
+  },
+  "investigations": [
+   {
+    "finding_id": "blocking-test-server-1",
+    "investigation": {
+     "status": "ok",
+     "continue": true,
+     "result": {
+      "finding_id": "blocking-test-server-1",
+      "status": "ok",
+      "summary": "There were 2 blocked process reports.",
+      "evidence": [],
+      "proposed_fix": {
+       "what": "Shorten the transaction.",
+       "why": "Waits reached 1,001 ms.",
+       "how_to_test": "Compare waits on a copy."
+      }
+     },
+     "cost_usd": 0.05,
+     "tool_data_truncated": false,
+     "tool_data": [
+      {
+       "tool": "get_blocked_process_reports",
+       "input": {
+        "hours_back": 24,
+        "limit": 5
+       },
+       "result": {
+        "reports_returned": 2
+       },
+       "is_error": false
+      },
+      {
+       "tool": "get_deadlocks",
+       "input": {},
+       "result": "Error: boom 777",
+       "is_error": true
+      }
+     ]
+    },
+    "number_check": {
+     "status": "empty",
+     "continue": true,
+     "checked": 0,
+     "unsupported": [],
+     "messages": []
+    }
+   }
+  ]
+ },
+ "expect": {
+  "verdicts": {
+   "blocking-test-server-1": "no numbers to check"
+  }
+ },
+ "md_contains": [
+  "### blocking-test-server-1: no numbers to check"
+ ]
+}

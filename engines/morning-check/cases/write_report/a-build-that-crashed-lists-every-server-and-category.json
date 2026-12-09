@@ -1,0 +1,46 @@
+{
+ "description": "build_findings crashed and answered only status error and continue false. Both servers passed the gate, and the report must not show them as clean: each of the 6 server and category pairs is under Could not check with the reason no result from build_findings, and the summary counts them.",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   },
+   {
+    "server": "test-server-2",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "error",
+   "continue": false
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_contains": [
+  "- Could not check: 6 (6 with no result from build_findings).",
+  "- Could not check: deadlock on `test-server-1` (`error`): `no result from build_findings`",
+  "- Could not check: blocking on `test-server-1` (`error`): `no result from build_findings`",
+  "- Could not check: cpu_regression on `test-server-1` (`error`): `no result from build_findings`",
+  "- Could not check: deadlock on `test-server-2` (`error`): `no result from build_findings`",
+  "- Could not check: blocking on `test-server-2` (`error`): `no result from build_findings`",
+  "- Could not check: cpu_regression on `test-server-2` (`error`): `no result from build_findings`",
+  "The list of findings is incomplete (status `error`)"
+ ]
+}

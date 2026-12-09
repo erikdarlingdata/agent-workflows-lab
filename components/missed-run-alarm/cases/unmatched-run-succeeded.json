@@ -1,0 +1,76 @@
+{
+  "description": "A weekday schedule at 07:00 -05:00. run-14 for 12:00Z succeeded on time. run-15 is scheduled for 12:30Z, which is not a time of the schedule, and succeeded too. A run that succeeded still raises unmatched_run, because the engine and the list disagree. run-15 started at 12:30:04Z, in the period, so this check judges it. The message names the schedule's times as the list writes them.",
+  "input": {
+    "check_from": "2026-01-14T12:00:00Z",
+    "as_of": "2026-01-14T13:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true,
+        "weekdays": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri"
+        ]
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-14",
+        "scheduled_for": "2026-01-14T12:00:00.000+00:00",
+        "started_at": "2026-01-14T07:00:05-05:00",
+        "finished_at": "2026-01-14T07:10:00-05:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-15",
+        "scheduled_for": "2026-01-14T12:30:00.000+00:00",
+        "started_at": "2026-01-14T07:30:04-05:00",
+        "finished_at": "2026-01-14T07:40:00-05:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "unmatched_run",
+        "morning-check",
+        "2026-01-14T12:30:00Z"
+      ]
+    ],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-14T12:00:00Z",
+        "ok"
+      ]
+    ],
+    "unmatched_runs": [
+      [
+        "morning-check",
+        "run-15"
+      ]
+    ],
+    "messages": [
+      "morning-check: run-15 is scheduled for 2026-01-14T12:30:00Z, which is not one of its scheduled times (daily_at 07:00 at utc_offset -05:00 on mon, tue, wed, thu, fri), so it counts for none. The engine and the schedule list disagree. Check daily_at, utc_offset and weekdays against the engine"
+    ]
+  }
+}

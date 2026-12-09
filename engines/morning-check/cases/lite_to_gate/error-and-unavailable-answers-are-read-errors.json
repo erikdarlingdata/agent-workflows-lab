@@ -1,0 +1,73 @@
+{
+ "description": "An error or unavailable answer for one collector is a read error for that source only, with no runs. The other collector is unaffected.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": [
+   "deadlocks",
+   "query_store"
+  ],
+  "collection_logs": {
+   "deadlocks": {
+    "status": "error",
+    "message": "Error during get_collection_log: boom"
+   },
+   "query_store": {
+    "status": "unavailable",
+    "message": "store not ready"
+   }
+  },
+  "schedules": {
+   "deadlocks": {
+    "status": "empty",
+    "collector": "x",
+    "server": "test-server-1",
+    "overrides": [],
+    "server_schedules": [
+     {
+      "server": "test-server-1",
+      "schedule": "default"
+     }
+    ],
+    "code_default": {
+     "enabled": true,
+     "frequency_minutes": 5,
+     "retention_days": 30
+    }
+   },
+   "query_store": {
+    "status": "empty",
+    "collector": "x",
+    "server": "test-server-1",
+    "overrides": [],
+    "server_schedules": [
+     {
+      "server": "test-server-1",
+      "schedule": "default"
+     }
+    ],
+    "code_default": {
+     "enabled": true,
+     "frequency_minutes": 5,
+     "retention_days": 30
+    }
+   }
+  }
+ },
+ "expect": {
+  "status": "error",
+  "gate_input": {
+   "runs": [],
+   "read_errors": [
+    {
+     "source": "deadlocks"
+    },
+    {
+     "source": "query_store"
+    }
+   ]
+  }
+ }
+}

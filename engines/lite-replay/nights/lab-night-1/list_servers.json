@@ -1,0 +1,36 @@
+{
+ "_": {
+  "servers": [
+   {
+    "server_name": "lab-a",
+    "display_name": null,
+    "engine": "SQL Server",
+    "enabled": true
+   },
+   {
+    "server_name": "lab-b",
+    "display_name": null,
+    "engine": "SQL Server",
+    "enabled": true
+   },
+   {
+    "server_name": "lab-c",
+    "display_name": null,
+    "engine": "SQL Server",
+    "enabled": true
+   },
+   {
+    "server_name": "lab-d",
+    "display_name": null,
+    "engine": "SQL Server",
+    "enabled": true
+   },
+   {
+    "server_name": "lab-e",
+    "display_name": null,
+    "engine": "SQL Server",
+    "enabled": true
+   }
+  ]
+ }
+}

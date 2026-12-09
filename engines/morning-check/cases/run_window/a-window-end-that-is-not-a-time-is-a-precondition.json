@@ -1,0 +1,14 @@
+{
+ "description": "Text that is not a time is refused with the reason.",
+ "now": "2026-12-05T07:00:00Z",
+ "input": {
+  "window_end": "yesterday"
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "not an ISO 8601 time: 'yesterday'"
+  ]
+ }
+}

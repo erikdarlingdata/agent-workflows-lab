@@ -1,0 +1,22 @@
+{
+  "description": "#290: a mark at the end of a number, the enclosing circle U+20DD (Me) or the acute accent U+0301 (Mn) after 99, is refused with the digits, even when the data holds 99.",
+  "input": {
+    "data": {
+      "count": 99
+    },
+    "report": "There were 99\u20dd sessions and 99\u0301 waits."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "99 U+20DD",
+      "99 U+0301"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

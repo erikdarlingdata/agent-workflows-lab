@@ -1,0 +1,52 @@
+{
+  "note": "A min_samples equal to the limit is allowed. Twelve samples on each side are too few for it.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "thresholds": {
+      "min_samples": 100000
+    }
+  },
+  "expect": {
+    "status": "not_collected",
+    "decision": "undecided",
+    "continue": false,
+    "thresholds": {
+      "min_samples": 100000
+    },
+    "reasons": [
+      "baseline has 12 samples, and at least 100000 are needed to decide anything.",
+      "current has 12 samples, and at least 100000 are needed to decide anything."
+    ]
+  }
+}

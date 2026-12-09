@@ -1,0 +1,17 @@
+{
+  "description": "A time followed straight by a colon and a digit, as in 04:05:7 or 04:05:00:5, is not a time, because the digits belong to a longer string. Each part is read as a number. The data holds 4, 5 and 0 and not 7, so the 7 is not in the data.",
+  "input": {
+    "data": {
+      "a": 4,
+      "b": 5,
+      "c": 0
+    },
+    "report": "Codes 04:05:7 and 04:05:00:5."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 7,
+    "unsupported": ["7"]
+  }
+}

@@ -1,0 +1,12 @@
+{
+ "description": "At 05:00 UTC on 1 January the latest window ended at 06:00 on 31 December.",
+ "now": "2027-01-01T05:00:00Z",
+ "input": {},
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "window_end": "2026-12-31T06:00:00Z",
+  "window_hours": 12,
+  "run_key": "2026-12-31T06Z"
+ }
+}

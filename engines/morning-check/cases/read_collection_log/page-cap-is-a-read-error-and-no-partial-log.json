@@ -1,0 +1,111 @@
+{
+ "description": "The window needs 3 pages and max_log_pages is 2. That is a read error. collection_log is an error envelope with no runs, never the runs of the 2 pages read.",
+ "config": {
+  "max_log_pages": 2
+ },
+ "input": {
+  "server": "test-server-1",
+  "collector": "deadlocks",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "lite": [
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T06:00:00Z"
+   },
+   "answer": {
+    "server": "test-server-1",
+    "window_truncated": false,
+    "effective_start": "2026-01-14T18:00:00.0000000Z",
+    "run_count": 3,
+    "truncated": true,
+    "order": "collection_time_desc",
+    "collector_name": "deadlocks",
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T06:00:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:58:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:56:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     }
+    ],
+    "newest_returned_collection_time": "2026-01-15T06:00:00.0000000Z",
+    "oldest_returned_collection_time": "2026-01-15T05:56:00.0000000Z"
+   }
+  },
+  {
+   "expect_arguments": {
+    "server_name": "test-server-1",
+    "collector_name": "deadlocks",
+    "hours_back": 6,
+    "as_of": "2026-01-15T05:56:00.0000000Z"
+   },
+   "answer": {
+    "server": "test-server-1",
+    "window_truncated": false,
+    "effective_start": "2026-01-14T18:00:00.0000000Z",
+    "run_count": 3,
+    "truncated": true,
+    "order": "collection_time_desc",
+    "collector_name": "deadlocks",
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:56:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:54:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     },
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:52:00.0000000",
+      "duration_ms": 90,
+      "rows_collected": 0,
+      "status": "SUCCESS"
+     }
+    ],
+    "newest_returned_collection_time": "2026-01-15T05:56:00.0000000Z",
+    "oldest_returned_collection_time": "2026-01-15T05:52:00.0000000Z"
+   }
+  }
+ ],
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "pages": 2,
+  "collection_log": {
+   "status": "error"
+  }
+ },
+ "expect_absent": {
+  "collection_log": [
+   "runs"
+  ]
+ }
+}

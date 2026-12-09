@@ -1,0 +1,56 @@
+{
+ "lab-a": {
+  "server": "lab-a",
+  "hours_back": 12,
+  "waits": [
+   {
+    "wait_type": "SOS_SCHEDULER_YIELD",
+    "wait_time_ms": 912000
+   }
+  ]
+ },
+ "lab-b": {
+  "server": "lab-b",
+  "hours_back": 12,
+  "waits": [
+   {
+    "wait_type": "LCK_M_S",
+    "wait_time_ms": 104700
+   },
+   {
+    "wait_type": "PAGEIOLATCH_SH",
+    "wait_time_ms": 14000
+   }
+  ]
+ },
+ "lab-c": {
+  "server": "lab-c",
+  "hours_back": 12,
+  "waits": [
+   {
+    "wait_type": "PAGEIOLATCH_SH",
+    "wait_time_ms": 14000
+   }
+  ]
+ },
+ "lab-d": {
+  "server": "lab-d",
+  "hours_back": 12,
+  "waits": [
+   {
+    "wait_type": "PAGEIOLATCH_SH",
+    "wait_time_ms": 14000
+   }
+  ]
+ },
+ "lab-e": {
+  "server": "lab-e",
+  "hours_back": 12,
+  "waits": [
+   {
+    "wait_type": "PAGEIOLATCH_SH",
+    "wait_time_ms": 14000
+   }
+  ]
+ }
+}

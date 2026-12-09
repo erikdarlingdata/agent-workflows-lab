@@ -1,0 +1,11 @@
+{
+  "description": "The input is not JSON. The check still writes JSON and stops.",
+  "input_text": "this is not json",
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "message_count": 1
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "description": "#355, from field-2: U+2028 before a comma with no digit after the comma, U+2029 before a dot with no digit after it, and a no-break space beside a comma or a sign are not refused. Every number is supported by the data.",
+  "input": {
+    "data": {
+      "a": 7,
+      "b": 8,
+      "c": 9,
+      "d": 10,
+      "e": 6
+    },
+    "report": "Read 7\u2028, then 8\u2029. Done. CPU 9\u00a0,10 and -\u00a06 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 5,
+    "unsupported": []
+  }
+}

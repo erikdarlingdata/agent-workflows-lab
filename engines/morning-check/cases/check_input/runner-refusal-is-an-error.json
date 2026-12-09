@@ -1,0 +1,43 @@
+{
+ "description": "A body of the runner with no output, such as a 504, is a stop with its error text.",
+ "input": {
+  "finding": {
+   "id": "blocking-test-server-1",
+   "kind": "blocking",
+   "server": "test-server-1",
+   "data": {
+    "server": "x",
+    "hours_back": 6,
+    "reports_returned": 2,
+    "truncated": false,
+    "reports": [
+     {
+      "event_time": "2026-01-15T02:00:00Z",
+      "wait_time_ms": 1000
+     },
+     {
+      "event_time": "2026-01-15T02:01:00Z",
+      "wait_time_ms": 1001
+     }
+    ]
+   },
+   "investigate": {
+    "finding": {
+     "id": "blocking-test-server-1",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  },
+  "investigation": {
+   "exit_code": null,
+   "output": null,
+   "error": "the step ran past its time limit",
+   "stderr_tail": ""
+  }
+ },
+ "expect": {
+  "status": "error",
+  "continue": false
+ }
+}

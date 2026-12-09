@@ -1,0 +1,13 @@
+{
+ "description": "A call with no engine field is an n8n call, so the export that sends nothing new keeps its ledger run keys.",
+ "now": "2026-12-05T07:00:03Z",
+ "input": {
+  "trigger": "schedule",
+  "execution_id": "100"
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "ledger_run_key": "n8n-100-20261205T070003Z"
+ }
+}

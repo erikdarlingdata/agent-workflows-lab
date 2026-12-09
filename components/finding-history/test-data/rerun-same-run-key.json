@@ -1,0 +1,191 @@
+{
+  "note": "The run of the 13th runs again with the history it wrote. B stays new, A is seen in 2 runs (not 3), C is still resolved today.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      },
+      "deadlocks": {
+        "status": "ok"
+      },
+      "waits": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts",
+        "detail": {
+          "blocked_sessions": 4,
+          "longest_wait_seconds": 31,
+          "head_blocker_session": 57
+        }
+      },
+      {
+        "fingerprint": "deadlocks|deadlock|dbo.votes",
+        "source": "deadlocks",
+        "title": "Deadlocks on dbo.Votes",
+        "detail": {
+          "deadlocks": 2,
+          "victim_object": "dbo.Votes"
+        }
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "waits": "ok"
+          }
+        },
+        {
+          "run_key": "morning-check:2026-01-13",
+          "checked_at": "2026-01-13T07:05:00Z",
+          "sources": {
+            "blocking": "ok",
+            "deadlocks": "ok",
+            "waits": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-13T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12",
+            "morning-check:2026-01-13"
+          ]
+        },
+        "deadlocks|deadlock|dbo.votes": {
+          "source": "deadlocks",
+          "title": "Deadlocks on dbo.Votes",
+          "state": "open",
+          "first_seen": "2026-01-13T07:05:00Z",
+          "open_since": "2026-01-13T07:05:00Z",
+          "last_seen": "2026-01-13T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-13"
+          ]
+        },
+        "waits|top_wait|writelog": {
+          "source": "waits",
+          "title": "WRITELOG is the top wait",
+          "state": "resolved",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": "2026-01-13T07:05:00Z",
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": {
+        "workflow": "morning-check",
+        "version": 1,
+        "runs": [
+          {
+            "run_key": "morning-check:2026-01-12",
+            "checked_at": "2026-01-12T07:05:00Z",
+            "sources": {
+              "blocking": "ok",
+              "waits": "ok"
+            }
+          }
+        ],
+        "items": {
+          "blocking|blocked_by|dbo.posts": {
+            "source": "blocking",
+            "title": "Sessions blocked on dbo.Posts",
+            "state": "open",
+            "first_seen": "2026-01-12T07:05:00Z",
+            "open_since": "2026-01-12T07:05:00Z",
+            "last_seen": "2026-01-12T07:05:00Z",
+            "resolved_at": null,
+            "seen_in": [
+              "morning-check:2026-01-12"
+            ]
+          },
+          "waits|top_wait|writelog": {
+            "source": "waits",
+            "title": "WRITELOG is the top wait",
+            "state": "open",
+            "first_seen": "2026-01-12T07:05:00Z",
+            "open_since": "2026-01-12T07:05:00Z",
+            "last_seen": "2026-01-12T07:05:00Z",
+            "resolved_at": null,
+            "seen_in": [
+              "morning-check:2026-01-12"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [
+      "deadlocks|deadlock|dbo.votes"
+    ],
+    "back": [],
+    "not_checked": [],
+    "chronic": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "resolved": [
+      "waits|top_wait|writelog"
+    ],
+    "reasons": [],
+    "report": [
+      "New: Deadlocks on dbo.Votes (deadlocks).",
+      "Chronic: Sessions blocked on dbo.Posts (blocking). Open 1 day, seen in 2 runs.",
+      "Resolved: WRITELOG is the top wait (waits)."
+    ],
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "runs_seen": 2,
+        "first_seen": "2026-01-12T07:05:00Z"
+      },
+      "deadlocks|deadlock|dbo.votes": {
+        "runs_seen": 1,
+        "first_seen": "2026-01-13T07:05:00Z"
+      }
+    },
+    "history_items": {
+      "blocking|blocked_by|dbo.posts": {
+        "seen_in": [
+          "morning-check:2026-01-12",
+          "morning-check:2026-01-13"
+        ]
+      },
+      "deadlocks|deadlock|dbo.votes": {
+        "seen_in": [
+          "morning-check:2026-01-13"
+        ]
+      },
+      "waits|top_wait|writelog": {
+        "state": "resolved",
+        "resolved_at": "2026-01-13T07:05:00Z"
+      }
+    },
+    "history_runs": 2
+  }
+}

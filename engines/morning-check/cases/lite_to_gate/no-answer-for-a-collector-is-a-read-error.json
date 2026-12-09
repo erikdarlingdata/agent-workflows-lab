@@ -1,0 +1,28 @@
+{
+ "description": "A collector with no log answer and no schedule answer is a read error, never a quiet source.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": [
+   "deadlocks"
+  ],
+  "collection_logs": {},
+  "schedules": {}
+ },
+ "expect": {
+  "status": "unavailable",
+  "gate_input": {
+   "runs": [],
+   "read_errors": [
+    {
+     "source": "deadlocks"
+    },
+    {
+     "source": "deadlocks"
+    }
+   ]
+  }
+ }
+}

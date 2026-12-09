@@ -1,0 +1,18 @@
+{
+  "description": "The gap limit for deadlocks is a whole number of 400 digits. It is a valid limit, longer than the window, and the collector never ran, so deadlocks stops with not_collected. A gate that turns the limit into a float to check it crashes, and returns error for input that it could check.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {"source": "deadlocks", "max_gap_seconds": 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}
+    ],
+    "runs": []
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": false,
+    "sources": {"deadlocks": "not_collected"},
+    "details": {"deadlocks": {"runs_in_window": 0, "gaps": 1}}
+  }
+}

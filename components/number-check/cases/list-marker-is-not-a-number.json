@@ -1,0 +1,16 @@
+{
+  "description": "A numbered list marker at the start of a line (1. or 1) with a space after it, indented or not) is not a number. The data holds neither 1, 2, 3, 4 nor 5. The numbers in the lines (7 and 1,204) are checked.",
+  "input": {
+    "data": {
+      "sessions": 7,
+      "wait_ms": 1204
+    },
+    "report": "1. 7 sessions waited.\n2. Wait was 1,204 ms.\n3) Nothing else.\n4. Still nothing.\n  5) Done."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

@@ -1,0 +1,78 @@
+{
+ "description": "An ok answer that is not complete and has no lines says only that no change was found in the sources that were checked, then why it is not complete. It never says there is nothing to report.",
+ "plants": [
+  "an_incomplete_history_with_no_lines_reads_as_a_quiet_night"
+ ],
+ "input": {
+  "run_key": "history",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "history": {
+   "status": "ok",
+   "continue": true,
+   "complete": false,
+   "stored": true,
+   "reasons": [
+    "test-server-1/blocking: today's read was unavailable, so items from it that are missing today stay open as not checked"
+   ],
+   "report": []
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Since the last run",
+  "lines": [
+   "",
+   "No change was found in the sources that were checked.",
+   "",
+   "The history is not complete:",
+   "",
+   "- `test-server-1/blocking: today's read was unavailable, so items from it that are missing today stay open as not checked`",
+   ""
+  ]
+ },
+ "json_history": {
+  "ran": true,
+  "status": "ok",
+  "complete": false,
+  "stored": true,
+  "report": [],
+  "reasons": [
+   "test-server-1/blocking: today's read was unavailable, so items from it that are missing today stay open as not checked"
+  ]
+ }
+}

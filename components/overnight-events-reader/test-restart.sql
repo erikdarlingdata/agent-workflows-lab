@@ -1,0 +1,654 @@
+/*
+Restart test for overnight-events-reader. Run it after install.sql, in the
+database named AgentWorkflowsLab, as a sysadmin of a throwaway test instance,
+and run it last: it stops and starts system_health, so the deadlocks from
+before the restart are no longer covered for any window that starts before it.
+It refuses any other database name. plant_defects.py does not run it.
+
+A restart of system_health keeps its old event files, so the oldest event they
+hold is from before the restart, and only the start of the session shows the
+hole. The test checks:
+    a window that starts before the restart  deadlocks not_collected, covered
+                                             from the restart, never ok or empty
+                                             (from the start of the restart's
+                                             second, 400 ms before it, and 1
+                                             second before it)
+    a window that starts after the restart   deadlocks ok or empty, covered from
+                                             @since
+The windows are placed from the start of the restarted session, not from a second
+reading of the clock (#680). That start is the later of create_time and the smaller
+of c and the time in the name of the file the session writes to now, read by this
+test by the rule of the reader, which is the start the reader states. c is
+create_time plus the gain of the tick count over the clock since the instance
+started. create_time alone is not a steady start on the Linux build the CI
+container runs: it moves earlier as the tick count gains on the clock, so two reads of
+one session differed by 157 and 226 ms in two CI runs, the reader's covered_from read
+364, 404 and 524 ms before the first read in three failures, and one failure read a
+start 1 s early (#722, #735). The time in the file name does not move after the file is
+made, so covered_from is checked within 250 ms of the start (1500 ms where the start is
+create_time on a build whose gain is above 0, because create_time moves in steps there). The test
+prints one INFO line on every run with create_time, c, the time of the current file and
+the gain, so a log shows how far each is from the others.
+The test restarts system_health once and lists the numbers in the file names before and
+after its own restart: the files that are new are the restarted run, and the smallest is
+its first file, made by the restart. covered_from earlier than 50 ms before the time in
+that file's name fails on every build, which a reader with no floor reaches on the build
+that drifts (where the reader takes create_time as the start, create_time is 0 to 24 ms
+before that time, so the 50 ms is the slack that needs), and covered_from before the
+restart was issued fails too. The
+restart is issued 850 to 880 ms into a second, so a reader that cuts the start to the
+second answers 850 ms or more before the start.
+
+It changes the instance while it runs:
+    session system_health  stopped and started again, and started again at the
+                           end when a check fails after the stop
+
+Every check raises an error, number 51200 or more, that names the check. With
+sqlcmd -b the exit code is not 0. The last line it prints is RESTART TEST
+PASSED. If that line is missing, the test failed.
+
+sqlcmd starts a session with QUOTED_IDENTIFIER OFF, and the XML methods of the
+reader need it ON, so the script sets it first.
+*/
+
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+SET NOCOUNT ON;
+
+IF DB_NAME() <> N'AgentWorkflowsLab'
+BEGIN
+    THROW 51201, N'test-restart.sql runs only in a database named AgentWorkflowsLab.', 1;
+END;
+
+IF OBJECT_ID(N'dbo.overnight_events_reader', N'P') IS NULL
+BEGIN
+    THROW 51202, N'overnight-events-reader is not installed. Run install.sql first.', 1;
+END;
+
+IF ISNULL(IS_SRVROLEMEMBER(N'sysadmin'), 0) <> 1
+BEGIN
+    THROW 51203, N'test-restart.sql needs sysadmin on a test instance: it stops and starts system_health.', 1;
+END;
+GO
+
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+SET NOCOUNT ON;
+
+DECLARE
+    @sh_file nvarchar(400) = NULL,
+    @sh_pattern nvarchar(400) = NULL,
+    @sh_oldest datetime2(3) = NULL,
+    @before_restart datetime2(3) = NULL,
+    @covered_from datetime2(3) = NULL,
+    @started_utc datetime2(3) = NULL,
+    @create_time datetime2(3) = NULL,
+    @create_utc datetime2(3) = NULL,
+    @converted datetime2(3) = NULL,
+    @issued_utc datetime2(3) = NULL,
+    @sh_file_now nvarchar(400) = NULL,
+    @name_text nvarchar(400) = NULL,
+    @cur_ticks bigint = NULL,
+    @cur_utc datetime2(3) = NULL,
+    @first_ticks bigint = NULL,
+    @first_utc datetime2(3) = NULL,
+    @gain_ms bigint = NULL,
+    @c_utc datetime2(3) = NULL,
+    @cand_utc datetime2(3) = NULL,
+    @since_case datetime2(3) = NULL,
+    @case_name nvarchar(60) = NULL,
+    @s nvarchar(40) = NULL,
+    @r nvarchar(max) = NULL,
+    @info nvarchar(900) = NULL,
+    @zone sysname = NULL,
+    @bound_ms integer = 250,
+    @sql nvarchar(max) = N'',
+    @fail_message nvarchar(2048) = NULL;
+
+/* The numbers in the names of the files of the run before the restart */
+DECLARE @made_before TABLE
+(
+    made bigint NOT NULL
+);
+
+BEGIN TRY
+    SELECT
+        @sh_file = CONVERT(xml, t.target_data).value('(EventFileTarget/File/@name)[1]', 'nvarchar(400)')
+    FROM sys.dm_xe_sessions AS s
+    JOIN sys.dm_xe_session_targets AS t
+      ON t.event_session_address = s.address
+    WHERE s.name = N'system_health'
+    AND   t.target_name = N'event_file';
+
+    IF @sh_file IS NULL
+    BEGIN
+        THROW 51204, N'system_health is not running with an event_file target on this instance, so there is nothing to restart.', 1;
+    END;
+
+    SELECT
+        @sh_pattern = LEFT(@sh_file, LEN(@sh_file) - CHARINDEX(N'_', REVERSE(@sh_file))) + N'_*.xel';
+
+    SELECT
+        @sh_oldest = CONVERT(datetime2(3), MIN(f.timestamp_utc))
+    FROM sys.fn_xe_file_target_read_file(@sh_pattern, NULL, NULL, NULL) AS f;
+
+    /*
+    The files of the run before the restart, as the numbers in their names (when each
+    was made, in 100 ns since 1601-01-01 UTC): every file that holds an event, and the
+    file the session writes to now, which may hold none yet. After the restart the
+    files whose number is not in this list are the files of the new run, and the
+    smallest of them is its first file, the one the restart made. Finding it by this
+    difference needs no time and no wait: a file of the old run is never new, however
+    close it was made to the restart.
+    */
+    INSERT
+        @made_before
+    (
+        made
+    )
+    SELECT
+        m.made
+    FROM
+    (
+        SELECT
+            made = TRY_CONVERT(bigint, REPLACE(CASE WHEN CHARINDEX(N'_', REVERSE(n.file_name)) > 1 THEN RIGHT(n.file_name, CHARINDEX(N'_', REVERSE(n.file_name)) - 1) END, N'.xel', N''))
+        FROM
+        (
+            SELECT
+                f.file_name
+            FROM sys.fn_xe_file_target_read_file(@sh_pattern, NULL, NULL, NULL) AS f
+            GROUP BY
+                f.file_name
+            UNION
+            SELECT
+                @sh_file
+        ) AS n
+    ) AS m
+    WHERE m.made IS NOT NULL;
+
+    /* The window of the first check starts now, so the files keep an event from before it */
+    WAITFOR DELAY '00:00:01';
+
+    SELECT
+        @before_restart = CONVERT(datetime2(3), SYSUTCDATETIME());
+
+    IF @sh_oldest IS NULL
+    OR @sh_oldest >= @before_restart
+    BEGIN
+        THROW 51205, N'the system_health files hold no event from before the test, so the restart would not leave a hole behind old files.', 1;
+    END;
+
+    WAITFOR DELAY '00:00:01';
+
+    /*
+    The start of the restarted session is read by the rule of the reader: the later
+    of create_time (as UTC and as local time, unless after now) and the smaller of c
+    and the time in the name of the file the session writes to now, where c is
+    create_time plus the gain of the tick count over the clock since the instance
+    started. The windows below sit against that start and not against a second
+    reading of the clock (#680). create_time alone moves earlier on the Linux build
+    of the CI container as the tick count gains on the clock, by 0.8 s to 1.6 s and
+    growing in the runs measured, so a reference read from it would drift under the
+    reader (#722, #735). The file name does not move, and c is never early: it is
+    late by the gain before the session started, which is why a restarted session
+    reads the file name time instead (the file is made at the restart, before c).
+    The restart is issued 850 to 880 ms into a second and the session starts some
+    tens of milliseconds after it, so the start of that second is 850 ms or more
+    before the start of the session, and a reader that cuts the start to the second
+    is shown by a window that starts there. It is one restart: every restart rolls
+    the event files, and a few more would take the events from before the test.
+    */
+    WHILE DATEPART(MILLISECOND, SYSUTCDATETIME()) NOT BETWEEN 850 AND 880
+    BEGIN
+        WAITFOR DELAY '00:00:00.005';
+    END;
+
+    SELECT
+        @issued_utc = CONVERT(datetime2(3), SYSUTCDATETIME());
+
+    ALTER EVENT SESSION system_health ON SERVER STATE = STOP;
+
+    ALTER EVENT SESSION system_health ON SERVER STATE = START;
+
+    /*
+    The restart rolls the event files. When it removed the only file that held an
+    event from before the test (a second run on one instance, back to back), the
+    files no longer reach back past the windows, and the reader would be right to
+    answer as it does. That is set-up, not a reader fault, so it is 51205 and not
+    51206.
+    */
+    SELECT
+        @sh_oldest = CONVERT(datetime2(3), MIN(f.timestamp_utc))
+    FROM sys.fn_xe_file_target_read_file(@sh_pattern, NULL, NULL, NULL) AS f;
+
+    IF @sh_oldest IS NULL
+    OR @sh_oldest >= @before_restart
+    BEGIN
+        THROW 51205, N'the system_health files hold no event from before the test, so the restart would not leave a hole behind old files.', 1;
+    END;
+
+    SELECT
+        @create_time = s.create_time
+    FROM sys.dm_xe_sessions AS s
+    WHERE s.name = N'system_health';
+
+    SELECT
+        @converted = DATEADD(MINUTE, 0 - DATEPART(TZOFFSET, SYSDATETIMEOFFSET()), @create_time);
+
+    SELECT
+        @create_utc =
+            CASE
+                WHEN @create_time > @converted
+                AND  @create_time <= CONVERT(datetime2(3), SYSUTCDATETIME())
+                THEN @create_time
+                ELSE @converted
+            END;
+
+    SELECT
+        @sh_file_now = CONVERT(xml, t.target_data).value('(EventFileTarget/File/@name)[1]', 'nvarchar(400)')
+    FROM sys.dm_xe_sessions AS s
+    JOIN sys.dm_xe_session_targets AS t
+      ON t.event_session_address = s.address
+    WHERE s.name = N'system_health'
+    AND   t.target_name = N'event_file';
+
+    /*
+    The time of the file the session writes to now: the number after the last _ and
+    before the first . after it. A name with no _ or no . there gives no text, and
+    that stops here with the named error and not on an error of RIGHT or LEFT (the
+    reader has its own parse for such a name). A number before 2000 is no time.
+    */
+    SELECT
+        @name_text =
+            CASE
+                WHEN CHARINDEX(N'_', REVERSE(@sh_file_now)) > 1
+                THEN RIGHT(@sh_file_now, CHARINDEX(N'_', REVERSE(@sh_file_now)) - 1)
+            END;
+
+    SELECT
+        @name_text =
+            CASE
+                WHEN CHARINDEX(N'.', @name_text) > 0
+                THEN LEFT(@name_text, CHARINDEX(N'.', @name_text) - 1)
+            END;
+
+    IF @name_text IS NULL
+    OR LEN(@name_text) NOT BETWEEN 1 AND 18
+    OR @name_text LIKE N'%[^0-9]%'
+    OR TRY_CONVERT(bigint, @name_text) < 125911584000000000
+    BEGIN
+        SELECT
+            @fail_message =
+                N'restart: the file system_health writes to has no number in its name after the last _ and before the first . after it, so the start the reader states cannot be read from it. file now ' +
+                ISNULL(@sh_file_now, N'(none)') +
+                N'.';
+
+        THROW 51210, @fail_message, 1;
+    END;
+
+    SELECT
+        @cur_ticks = CONVERT(bigint, @name_text);
+
+    SELECT
+        @cur_utc =
+            DATEADD
+            (
+                MILLISECOND,
+                CONVERT(integer, (@cur_ticks % 864000000000) / 10000),
+                DATEADD
+                (
+                    DAY,
+                    CONVERT(integer, @cur_ticks / 864000000000),
+                    CONVERT(datetime2(3), N'16010101', 112)
+                )
+            );
+
+    /*
+    The first file of the restarted run: the smallest number of the files that hold
+    an event, and the file written to now, that was not in the list from before the
+    restart.
+    */
+    SELECT
+        @first_ticks = MIN(m.made)
+    FROM
+    (
+        SELECT
+            made = TRY_CONVERT(bigint, REPLACE(CASE WHEN CHARINDEX(N'_', REVERSE(n.file_name)) > 1 THEN RIGHT(n.file_name, CHARINDEX(N'_', REVERSE(n.file_name)) - 1) END, N'.xel', N''))
+        FROM
+        (
+            SELECT
+                f.file_name
+            FROM sys.fn_xe_file_target_read_file(@sh_pattern, NULL, NULL, NULL) AS f
+            GROUP BY
+                f.file_name
+            UNION
+            SELECT
+                @sh_file_now
+        ) AS n
+    ) AS m
+    WHERE m.made >= 125911584000000000
+    AND   NOT EXISTS
+          (
+              SELECT
+                  1/0
+              FROM @made_before AS b
+              WHERE b.made = m.made
+          );
+
+    IF @first_ticks IS NULL
+    BEGIN
+        THROW 51212, N'restart: the restart made no file that was not there before it, so the first file of the restarted run cannot be found.', 1;
+    END;
+
+    SELECT
+        @first_utc =
+            DATEADD
+            (
+                MILLISECOND,
+                CONVERT(integer, (@first_ticks % 864000000000) / 10000),
+                DATEADD
+                (
+                    DAY,
+                    CONVERT(integer, @first_ticks / 864000000000),
+                    CONVERT(datetime2(3), N'16010101', 112)
+                )
+            );
+
+    /*
+    The start by the rule: the later of create_time and the smaller of c and the time
+    of the file written to now (a time after now is no reading). With a gain of 0 or
+    less c is not after create_time, so the start is create_time, as on Windows.
+    The gain is read in UTC on both sides (#730), as the reader reads it:
+    sqlserver_start_time is local time, converted by the reader's rule for a local time
+    (the smaller of the offsets at it and an hour after it, in the zone of the server)
+    and compared with SYSUTCDATETIME(), so a daylight saving change since the instance
+    started does not move it by an hour. With no zone name there is no gain, and the
+    start is the later of create_time and the time of the file written to now.
+    */
+    IF CONVERT(integer, SERVERPROPERTY('ProductMajorVersion')) >= 16
+    BEGIN
+        SET @sql = N'
+SELECT
+    @zone = CURRENT_TIMEZONE_ID();';
+
+        EXECUTE sys.sp_executesql
+            @sql,
+            N'@zone sysname OUTPUT',
+            @zone OUTPUT;
+    END;
+
+    IF @zone IS NOT NULL
+    BEGIN
+        SELECT
+            @gain_ms =
+                (i.ms_ticks - i.sqlserver_start_time_ms_ticks) -
+                DATEDIFF_BIG
+                (
+                    MILLISECOND,
+                    DATEADD
+                    (
+                        MINUTE,
+                        0 -
+                        (
+                            SELECT
+                                MIN(o.offset_minutes)
+                            FROM
+                            (
+                                VALUES
+                                    (DATEPART(TZOFFSET, i.sqlserver_start_time AT TIME ZONE @zone)),
+                                    (DATEPART(TZOFFSET, DATEADD(HOUR, 1, i.sqlserver_start_time) AT TIME ZONE @zone))
+                            ) AS o (offset_minutes)
+                        ),
+                        i.sqlserver_start_time
+                    ),
+                    SYSUTCDATETIME()
+                )
+        FROM sys.dm_os_sys_info AS i;
+    END;
+
+    SELECT
+        @c_utc =
+            CASE
+                WHEN @gain_ms BETWEEN -2000000000 AND 2000000000
+                THEN DATEADD(MILLISECOND, CONVERT(integer, @gain_ms), @create_utc)
+            END;
+
+    SELECT
+        @started_utc = @create_utc,
+        @cand_utc = @c_utc;
+
+    IF @cur_utc <= CONVERT(datetime2(3), SYSUTCDATETIME())
+    AND (@cand_utc IS NULL OR @cur_utc < @cand_utc)
+    AND (@c_utc IS NOT NULL OR @zone IS NULL)
+    BEGIN
+        SELECT
+            @cand_utc = @cur_utc;
+    END;
+
+    IF @cand_utc > @started_utc
+    BEGIN
+        SELECT
+            @started_utc = @cand_utc;
+    END;
+
+    /*
+    The bound on covered_from against the start read here. It is 250 ms where the start
+    is the time of the file (that time does not move after the file is made), and on
+    Windows, where create_time holds. Where the start is create_time on a build whose
+    tick count gains on the clock (a gain above 0), create_time itself moves in steps of
+    about 920 ms every 30 s and read up to 946 ms after the first file of the new run in
+    one run (#730), so a second read by the reader can differ from this one by a step:
+    the bound is 1500 ms there. The start is the rule's from the values read here, and
+    no set-up check stops on where create_time lies against the first file.
+    */
+    IF @started_utc = @create_utc
+    AND @gain_ms > 0
+    BEGIN
+        SELECT
+            @bound_ms = 1500;
+    END;
+
+    /* The values of the start, on every run, so a log shows how far create_time and c are from the file time */
+    SELECT
+        @info =
+            N'INFO restart: create_time ' +
+            ISNULL(CONVERT(varchar(23), @create_utc, 121), N'(none)') +
+            N', c ' +
+            ISNULL(CONVERT(varchar(23), @c_utc, 121), N'(none)') +
+            N', current file time ' +
+            ISNULL(CONVERT(varchar(23), @cur_utc, 121), N'(none)') +
+            N', gain ' +
+            ISNULL(CONVERT(varchar(20), @gain_ms), N'(none)') +
+            N' ms (UTC, zone ' + ISNULL(@zone, N'(none)') + N'), first file of the new run ' +
+            ISNULL(CONVERT(varchar(23), @first_utc, 121), N'(none)') +
+            N', restart issued ' +
+            ISNULL(CONVERT(varchar(23), @issued_utc, 121), N'(none)') +
+            N', start used ' +
+            ISNULL(CONVERT(varchar(23), @started_utc, 121), N'(none)') +
+            N', start from ' +
+            CASE WHEN @started_utc = @create_utc THEN N'create_time' ELSE N'the file time or c' END +
+            N', bound ' +
+            CONVERT(varchar(10), @bound_ms) +
+            N' ms';
+
+    RAISERROR(N'%s', 0, 1, @info) WITH NOWAIT;
+
+    IF @create_time IS NULL
+    BEGIN
+        THROW 51208, N'restart: system_health has no create_time in sys.dm_xe_sessions after the restart, so the start cannot be read.', 1;
+    END;
+
+    WAITFOR DELAY '00:00:02';
+
+    /*
+    Windows that start before the restart: the files reach back past @since, the
+    session does not: the start of the second of the restart (850 ms or more before
+    it), 400 ms before it, and 1 second before it. The 400 ms window shows a
+    reader that compares its start with @since 400 ms or more early while stating
+    the right covered_from, which the cut to the second does not reach. Each case is
+    not_collected from the restart, never ok or empty.
+    */
+    DECLARE @cases TABLE
+    (
+        case_name nvarchar(60) NOT NULL,
+        since_utc datetime2(3) NOT NULL
+    );
+
+    INSERT
+        @cases
+    (
+        case_name,
+        since_utc
+    )
+    VALUES
+        (N'the start of the second of the restart', DATEADD(MILLISECOND, 0 - DATEPART(MILLISECOND, @started_utc), @started_utc)),
+        (N'400 milliseconds before the restart', DATEADD(MILLISECOND, -400, @started_utc)),
+        (N'1 second before the restart', DATEADD(SECOND, -1, @started_utc));
+
+    DECLARE before_cases CURSOR LOCAL FAST_FORWARD FOR
+        SELECT
+            c.case_name,
+            c.since_utc
+        FROM @cases AS c
+        ORDER BY
+            c.since_utc;
+
+    OPEN before_cases;
+
+    FETCH NEXT FROM before_cases INTO @case_name, @since_case;
+
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        SELECT
+            @s = CONVERT(nvarchar(30), @since_case, 126) + N'Z';
+
+        EXECUTE dbo.overnight_events_reader
+            @since = @s,
+            @output = 'none',
+            @result_json = @r OUTPUT;
+
+        SELECT
+            @covered_from = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
+
+        IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+        OR @covered_from IS NULL
+        OR ABS(DATEDIFF_BIG(MILLISECOND, @covered_from, @started_utc)) > @bound_ms
+        OR @covered_from < DATEADD(MILLISECOND, -50, @issued_utc)
+        OR @covered_from < DATEADD(MILLISECOND, -50, @first_utc)
+        OR ISNULL(JSON_VALUE(@r, '$.status'), '') IN ('ok', 'empty')
+        BEGIN
+            SELECT
+                @fail_message =
+                    N'restart: a window that starts ' + @case_name + N' of system_health was not not_collected from the restart. status ' +
+                    ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
+                    N', covered_from ' +
+                    ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
+                    N', restart ' +
+                    REPLACE(CONVERT(varchar(23), @started_utc, 121), ' ', 'T') +
+                    N'+00:00, issued ' +
+                    REPLACE(CONVERT(varchar(23), @issued_utc, 121), ' ', 'T') +
+                    N'+00:00, first file of the new run ' +
+                    REPLACE(CONVERT(varchar(23), @first_utc, 121), ' ', 'T') +
+                    N'+00:00, current file time ' +
+                    REPLACE(CONVERT(varchar(23), @cur_utc, 121), ' ', 'T') +
+                    N'+00:00, c ' +
+                    ISNULL(CONVERT(varchar(23), @c_utc, 121), N'(none)') +
+                    N', gain ' +
+                    ISNULL(CONVERT(varchar(20), @gain_ms), N'(none)') +
+                    N' ms, create_time then ' +
+                    ISNULL(CONVERT(varchar(23), @create_time, 121), N'(none)') +
+                    N', create_time now ' +
+                    ISNULL(CONVERT(varchar(23), (SELECT s.create_time FROM sys.dm_xe_sessions AS s WHERE s.name = N'system_health'), 121), N'(none)') +
+                    N', reason ' +
+                    ISNULL(CONVERT(nvarchar(500), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'(none)') +
+                    N'.';
+
+            THROW 51206, @fail_message, 1;
+        END;
+
+        FETCH NEXT FROM before_cases INTO @case_name, @since_case;
+    END;
+
+    CLOSE before_cases;
+
+    DEALLOCATE before_cases;
+
+    RAISERROR(N'PASS restart 1: a window that starts before a restart of system_health, from the start of its second to 1 second before it, is not_collected from the restart', 0, 1) WITH NOWAIT;
+
+    /* A window that starts just after the restart is covered from @since */
+    SELECT
+        @since_case = DATEADD(MILLISECOND, 400 + (@bound_ms - 250), @started_utc);
+
+    SELECT
+        @s = CONVERT(nvarchar(30), @since_case, 126) + N'Z';
+
+    EXECUTE dbo.overnight_events_reader
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @covered_from = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
+
+    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') NOT IN ('ok', 'empty')
+    OR @covered_from IS NULL
+    OR @covered_from <> @since_case
+    BEGIN
+        SELECT
+            @fail_message =
+                N'restart: a window that starts 400 ms after a restart of system_health was not ok or empty from @since. status ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
+                N', covered_from ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
+                N', restart ' +
+                REPLACE(CONVERT(varchar(23), @started_utc, 121), ' ', 'T') +
+                N'+00:00.';
+
+        THROW 51209, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS restart 1b: a window that starts 400 ms after a restart of system_health is covered from @since', 0, 1) WITH NOWAIT;
+
+    /* A window that starts after the restart is covered */
+    SELECT
+        @s = CONVERT(nvarchar(30), DATEADD(SECOND, -1, SYSUTCDATETIME()), 126) + N'Z';
+
+    EXECUTE dbo.overnight_events_reader
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') NOT IN ('ok', 'empty')
+    OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> REPLACE(CONVERT(varchar(23), TRY_CONVERT(datetime2(3), LEFT(@s, LEN(@s) - 1)), 121), ' ', 'T') + '+00:00'
+    BEGIN
+        SELECT
+            @fail_message =
+                N'restart: a window that starts after a restart of system_health was not ok or empty from @since. status ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
+                N', covered_from ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
+                N'.';
+
+        THROW 51207, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS restart 2: a window that starts after a restart of system_health is covered from @since', 0, 1) WITH NOWAIT;
+END TRY
+BEGIN CATCH
+    /* system_health runs again whatever failed */
+    IF NOT EXISTS
+    (
+        SELECT
+            1/0
+        FROM sys.dm_xe_sessions AS s
+        WHERE s.name = N'system_health'
+    )
+    BEGIN
+        ALTER EVENT SESSION system_health ON SERVER STATE = START;
+    END;
+
+    THROW;
+END CATCH;
+
+RAISERROR(N'RESTART TEST PASSED', 0, 1) WITH NOWAIT;
+GO

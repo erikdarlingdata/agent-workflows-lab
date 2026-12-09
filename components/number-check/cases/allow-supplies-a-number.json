@@ -1,0 +1,18 @@
+{
+  "description": "The workflow supplies the window length. The allow list holds 12, so 'the last 12 hours' passes.",
+  "input": {
+    "data": {
+      "count": 4
+    },
+    "allow": [
+      "12"
+    ],
+    "report": "In the last 12 hours there were 4 sessions."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

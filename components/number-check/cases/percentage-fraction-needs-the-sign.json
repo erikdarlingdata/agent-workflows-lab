@@ -1,0 +1,17 @@
+{
+  "description": "The data holds the fraction 0.125. The report says 12.5 with no percent sign. The check does not scale a number the report does not mark as a percentage.",
+  "input": {
+    "data": {
+      "cpu_share": 0.125
+    },
+    "report": "The share was 12.5 of the total, or 12.5%."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "12.5"
+    ]
+  }
+}

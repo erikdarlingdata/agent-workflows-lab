@@ -1,0 +1,21 @@
+{
+  "description": "A date, a slashed date, a month-name date, a clock time, a dotted version, a number with a thousands separator and a decimal number are each read whole when the next character is a colon, a dot, a comma, a semicolon, a closing parenthesis or the end of the text. The data holds each one once. Nothing in it is read as separate numbers.",
+  "input": {
+    "data": {
+      "day": "2026-12-05",
+      "slashed": "12/5/2026",
+      "named": "Dec 5, 2026",
+      "clock": "4pm",
+      "version": "16.0.4236",
+      "count": 1204,
+      "share": 12.5
+    },
+    "report": "Seen 2026-12-05: 2026-12-05. 2026-12-05, 2026-12-05; (2026-12-05) 2026-12-05 then 12/5/2026: 12/5/2026. 12/5/2026, 12/5/2026; (12/5/2026) 12/5/2026 then Dec 5, 2026: Dec 5, 2026. Dec 5, 2026, Dec 5, 2026; (Dec 5, 2026) Dec 5, 2026 then 4pm: 4pm. 4pm, 4pm; (4pm) 4pm then 16.0.4236: 16.0.4236. 16.0.4236, 16.0.4236; (16.0.4236) 16.0.4236 then 1,204: 1,204. 1,204, 1,204; (1,204) 1,204 then 12.5: 12.5. 12.5, 12.5; (12.5) 12.5"
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 42,
+    "unsupported": []
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "description": "#355, from field-2: U+2212 and U+2013 are signs for a line separator as the hyphen is. Each is one refused run with the note for a line break. A check that reads only the hyphen and the plus sign in the list of signs accepts this report.",
+  "input": {
+    "data": {
+      "a": 5,
+      "b": 3
+    },
+    "report": "The delta was \u2212\u20285 rows and \u2013\u20283 pages."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "U+2028 5",
+      "U+2028 3"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break"
+    ],
+    "contexts": [
+      "The delta was \u2212U+2028 5 rows and \u2013U+2028 3 pages.",
+      "a was \u2212U+2028 5 rows and \u2013U+2028 3 pages."
+    ]
+  }
+}

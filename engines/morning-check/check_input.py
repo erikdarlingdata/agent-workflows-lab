@@ -1,0 +1,344 @@
+"""Builds the input of components/number-check for one finding, from the finding and its investigation.
+
+    python engines/morning-check/check_input.py < input.json
+
+Input (JSON object):
+    finding        one entry of build_findings `findings`: {id, kind, server, investigate, data, ...}
+    investigation  the output of the investigation step (the answer of the step runner, or its `output`)
+
+The number check must look for the numbers of the write-up in what Lite returned, never in what the agent quoted, so
+`data` holds the data slice of the finding and the results of the Lite tool calls of the agent run for the server of
+the finding (the `server_name` of the call). The inputs of those calls are left out: a `hours_back` of 24 that the agent
+chose is not a measurement, and Lite repeats it at the top of its answer, so a top-level key of a result with the name and
+the value of an input of the same call is left out too (#477). The text that the monitored server collected (query text,
+application, host and login names, messages) is left out of the data as well, because a person who can run one query on the
+server controls it and a number in it is not a measurement (#478). `report` is the summary, one line for each evidence item and the `why` of the proposed fix, which
+restates the evidence. The `what` and `how_to_test` of the fix are left out, because their numbers (a fill factor, a
+MAXDOP) are advice, not measurements. The `part` of each `could_not_check` entry is left out too: it names what the agent did not
+read, and the report says its numbers were not checked (#494 item 7).
+
+Output: status, continue, number_check_input, messages.
+    ok            number_check_input is ready: {data, report, allow, numbers_required}. numbers_required is always true,
+                  so a write-up with no number in it stops at the number check.
+                  messages has one line for each tool call that was left out of the data because its input has no
+                  server_name or names another server.
+    unavailable   the tool data of the run was cut (tool_data_truncated), so a check against it cannot be trusted.
+                  continue is false, and the report must say the numbers were not verified.
+    the word of the investigation (precondition, error, unavailable or not_collected)
+                  the investigation gave no write-up, so there is nothing to check. continue is false.
+    precondition  the input is not valid: a field is missing or has the wrong type, finding.server is not a non-blank
+                  string (the calls are matched to the finding by its server name), or the field of an evidence item
+                  is not a string.
+"""
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mc_common as mc  # noqa: E402
+import controls  # noqa: E402
+
+
+# A list position inside a field name, as in `buckets[8].wait_ms`. Only `[` digits `]` counts, so a field such as `top10`
+# or `p95_ms` keeps its digits. Each position leaves `[]` in its place and not nothing, so the text on each side keeps the
+# neighbour it had: `reports[1]1400` must not become `reports1400`, which hides the 1400, and `x 1[0]00` must not become
+# the number 100 (#263). The digits are 0 to 9 only: `\d` also takes digits outside ASCII (U+0668, U+FF19), so `a[` U+0668 `]`
+# would become `a[]` and its digit would never reach the number check, which is where such a digit is judged (#270, #271).
+# A position is only where a list is indexed, so a name character is directly before the run of positions and `.`, `[` or the end of the
+# field is directly after it. Without that, the field `[99999]`, `wait[1400]ms` and `a[[8]]` were taken out whole, and the
+# number check, which reads this line, never saw their number (#291). The number is `0` or digits that do not start with 0, so `a[08]` is text
+# and not a position. The end is `\Z` and not `$`, which would also match before a trailing newline.
+# The name character is before the whole run of positions and not before each one. A `]` before a position also stood for a
+# bracket that was kept as text, so `[2][99999]`, `x [2][99999]`, `a[02][99999]` and `[2][99999].wait_ms` lost their 99999 (#299).
+LIST_POSITION_RUN = re.compile(r"(?<=[A-Za-z0-9_])(?:\[(?:0|[1-9][0-9]*)\])+(?=[.\[]|\Z)")
+
+
+def evidence_line(item):
+    """The report line of one evidence item: `<tool> <field>: <value>`.
+
+    A list position in `field` becomes `[]`, because it says where in a list the value sat and is not a claim about the data
+    (#249: a model wrote `buckets[8]`, and the number check read 8 as a number of the report, which the data does not hold).
+    `[]` stays in its place so that the text on each side is not joined (#263).
+    `tool` and `value` are not touched, so a number in them is still checked in full. `field` is a string: run refuses an
+    item whose field is not one, because the text of a list such as `[99999]` was a list position before #291 and would hide its number (#271).
+    """
+    field = LIST_POSITION_RUN.sub(lambda run: "[]" * run.group(0).count("["), item["field"])
+    return f"{item.get('tool')} {field}: {item.get('value')}"
+
+
+# The key of a collected text: a name that holds what a person or a program on the monitored server wrote, as opposed to
+# what Lite measured. That text is outside the lab's control, so a number in it must not support a number of the write-up
+# (#478). Only the end of the key counts (`query_text`, `blocked_query_text`, `blocking_statement`), so that a key such as
+# `query_text_truncated` or `plan_id` is not read as text, and a word needs `_` or the start of the key before it, so that
+# `context` and `ghost` are not read as `text` and `host`. The match is in lower case and ignores spaces at the ends. Each
+# word may take a plural `s` (`messages`, `errors`), except `hint`: the `hints` of an empty envelope is an object that
+# holds a date Lite measured. `detail` is the key of a status envelope beside `error` and `message`. `transaction_name`
+# and `input_buffer` are texts that one session controls. `queries` and `batches` are not listed, because the `query_text`
+# inside each of their rows is. A name that is not here is not read as text, and neither is a camelCase or a hyphen key,
+# because Lite answers in snake_case. That is the limit that the number check README lists.
+COLLECTED_TEXT_KEY = re.compile(
+    r"(?:^|_)(?:(?:text|sql|statement|batch|command|query|xml|plan|message|note|error|detail|reason|description"
+    r"|application|app|program|host|hostname|login|user|username|transaction_name|input_buffer)s?|hint)(?:_name)?\Z"
+)
+
+# The resource of a lock that `sp_getapplock` takes, as `wait_resource` shows it: `APPLICATION: 5:0:[name]:(8e14701f)`.
+# The name is what the caller of `sp_getapplock` chose, and any user of a database can call it, so the name is left out
+# of every string that holds the resource. SQL Server makes the hash from the name, so a caller who tries names can make a
+# hash of digits only (#557), and `wait_resource` is cut at 256 UTF-16 units, so a long name loses its closing bracket and
+# the last `]` that is left may be one that the caller put in the name (#573). Nothing from the first `[` after
+# `APPLICATION:` to the end of the string is kept, whatever the length of the text: the name and the hash are the caller's
+# or carry no number that a report needs, and a real `wait_resource` has nothing after its hash. So no `]`, no cut length
+# and no text before or after the lock can bring a number of the name back. The text before the `[` (`APPLICATION: 5:0:`)
+# stays. It is made with `find` and not with one pattern: `[^\[]*` and then `.*` from every `APPLICATION:` of a long string
+# cost the square of its length, and a string of 120 KB of `application:` held the step for seconds (field-2, Low 2 on PR 501).
+# A KEY lock, `KEY: 5:72057594038779904 (8194443284a0)`, holds a hash of 12 hexadecimal digits that SQL Server makes from the
+# key of the row, which a caller can choose, and a report never needs it. Every such hash is cut to `()`, whatever mix of
+# digits and letters it holds, because its leading digits read as a number (`(47114711abcd)`) as 12 digits do (#573).
+# The text before the hash is at most 40 characters other than parentheses, so the match costs 40 steps for each `KEY:`
+# of a long string.
+APPLICATION_LOCK = re.compile(r"APPLICATION:", re.IGNORECASE)
+KEY_LOCK_HASH = re.compile(r"(KEY:[^()]{0,40})\([0-9a-f]{12}\)", re.IGNORECASE)
+
+
+def is_collected_text_key(name):
+    return isinstance(name, str) and COLLECTED_TEXT_KEY.search(name.strip().lower()) is not None
+
+
+def _kept_string(text):
+    return _without_key_lock_hash(_without_application_lock_name(text))
+
+
+def _without_application_lock_name(text):
+    lock = APPLICATION_LOCK.search(text)
+    if lock is None:
+        return text
+    opened = text.find("[", lock.end())
+    if opened < 0:
+        return text
+    return text[:opened] + "[]"
+
+
+def _without_key_lock_hash(text):
+    """`text` with `()` in place of every 12 hexadecimal digit hash of a KEY lock (#573)."""
+    return KEY_LOCK_HASH.sub(lambda hit: hit.group(1) + "()", text)
+
+
+def _without_text(value, in_text):
+    """A copy of `value` that holds no collected text. A string under a collected text key goes, however deep: the value
+    of such a key can be a string, a list or an object, and `in_text` says that the walk is inside one, where every
+    string goes. A number or a flag stays. The name of an application lock is cut out of every string that is kept.
+    The walk uses a stack of its own, so that a Python of any version gives the same answer at any depth (#121)."""
+    if not isinstance(value, (dict, list)):
+        return _kept_string(value) if isinstance(value, str) and not in_text else value
+    root = {} if isinstance(value, dict) else []
+    stack = [(value, root, in_text)]
+    while stack:
+        source, target, inside = stack.pop()
+        pairs = source.items() if isinstance(source, dict) else ((None, v) for v in source)
+        for key, item in pairs:
+            deeper = inside or (isinstance(source, dict) and is_collected_text_key(key))
+            if isinstance(item, (dict, list)):
+                child = {} if isinstance(item, dict) else []
+                stack.append((item, child, deeper))
+            elif isinstance(item, str):
+                if deeper:
+                    continue
+                child = _kept_string(item)
+            else:
+                child = item
+            if isinstance(source, dict):
+                target[key] = child
+            else:
+                target.append(child)
+    return root
+
+
+def is_text_answer(result):
+    """True when the answer of a call is not a JSON object: plain text, a JSON string, a list or a number. The step runner
+    hands over a parsed answer, so `[37]` arrives as a list and `37` as a number, and neither backs a number (the
+    investigation step calls any answer that is not an object one that could not be checked)."""
+    return not isinstance(result, dict)
+
+
+def without_strings(value):
+    """The value with every string taken out, at any depth: the strings of a list, and the strings of an object at any
+    level. A number or a flag stays. A bare string has no list or object to be taken out of, and comes back as it is."""
+    return _without_text(value, True)
+
+
+def without_collected_text(value):
+    """The value with every string under a collected text key taken out, at any depth. The value of such a key can be a
+    string, a list or an object (`{"query": {"body": "..."}}`), and each string in it goes, however deep. A number or a
+    flag under such a name stays: it is not text, and text is a string."""
+    return _without_text(value, False)
+
+
+def _whole_number(value):
+    """The int that an integer or the text of one stands for, or None. A flag is not one."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+# A number and a unit of letters after it, with no space or one: `37h`, `37 h`, `1.5 hours`. A word after it, a letter
+# before it or a second space is not a unit.
+NUMBER_WITH_UNIT = re.compile(r"([+-]?[0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?|[+-]?[0-9]+\.)[ ]?[A-Za-z]+\Z")
+
+
+def _plain_number(text):
+    """The int or the float that the text stands for, or None. Integer text is read as an int, so it stays exact."""
+    whole = _whole_number(text)
+    if whole is not None:
+        return whole
+    try:
+        return float(text.strip())
+    except ValueError:
+        return None
+
+
+def _read_number(value):
+    """The number that a value stands for, or None: an int or a float is itself, a flag is none, and a string is the number
+    that it reads as, with or without a unit of letters after it (#557)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    if not isinstance(value, str):
+        return None
+    plain = _plain_number(value)
+    if plain is not None:
+        return plain
+    unit = NUMBER_WITH_UNIT.match(value.strip())
+    if unit is None:
+        return None
+    return _plain_number(unit.group(1))
+
+
+def same_input_value(left, right):
+    """True when two JSON values are the same value. A flag is not a number here, so `true` is not the 1 of an input.
+    A number and a string that reads as that number are the same value too, in either order: a Lite that reads `"37"`
+    for an integer input answers 37. Two integers, or integers and the text of integers, are compared as integers, so
+    the comparison is exact above 2**53, where a float cannot tell 9007199254740993 from 9007199254740992 (field-1,
+    fix first 2 of round 2 on PR 501). Any other pair reads text as a float, so `5` and `5.0` are one value.
+    Two strings that both read as numbers are compared as numbers (`"37"` and `"37.0"`), and a number followed by a unit
+    of letters (`37h`, `37 h`) is the same value as the bare number (#557). An echo backs no number, so a match that is
+    too wide only leaves more numbers unsupported, which is the safe side."""
+    if isinstance(left, bool) != isinstance(right, bool):
+        return False
+    whole_left, whole_right = _whole_number(left), _whole_number(right)
+    if whole_left is not None and whole_right is not None:
+        return whole_left == whole_right
+    if isinstance(left, str) or isinstance(right, str):
+        read_left, read_right = _read_number(left), _read_number(right)
+        if read_left is not None and read_right is not None:
+            return read_left == read_right
+    return left == right
+
+
+def without_echoed_inputs(result, given):
+    """The result of a call without the top-level keys that repeat an input of the call, by name and by value (#477).
+    Lite answers a read with the window it was asked for, so a `hours_back` that the agent chose comes back as a number
+    of the answer. Only the top level of the result is read, and only a key with the same name and the same value."""
+    if not isinstance(result, dict) or not isinstance(given, dict):
+        return result
+    return {k: v for k, v in result.items() if not (k in given and same_input_value(given[k], v))}
+
+
+def step_output(value):
+    """The output of a step from what the step runner answered: its `output`, or the body of one of its refusals."""
+    if isinstance(value, dict) and "exit_code" in value:
+        out = value.get("output")
+        if isinstance(out, dict):
+            return out
+        return {"status": "error", "continue": False,
+                "messages": [str(value.get("error") or value.get("stderr_tail") or "the step gave no JSON")[:300]]}
+    if isinstance(value, dict) and "messages" not in value and isinstance(value.get("error"), str):
+        # A refusal of the runner (400, 403, 404, 413, 429) has `error` and no messages. Keep the text, so the report
+        # says why the step did not run.
+        return {**value, "messages": [value["error"][:300]]}
+    return value if isinstance(value, dict) else None
+
+
+def run(doc, config):
+    finding, inv = doc.get("finding"), step_output(doc.get("investigation"))
+    if not isinstance(finding, dict) or "data" not in finding or not isinstance(inv, dict):
+        return {"status": "precondition", "continue": False,
+                "messages": ["finding (with data) and investigation must be objects"]}
+    if not isinstance(finding.get("server"), str) or not finding["server"].strip():
+        # The calls of the run are matched to the finding by server_name. With no name on the finding, a call with no
+        # server_name would read as the same "" and be kept as data, so its numbers would count as supported.
+        return {"status": "precondition", "continue": False,
+                "messages": ["finding.server must be a non-blank string, because the tool calls are matched to the finding by server_name"]}
+    result = inv.get("result")
+    if inv.get("continue") is not True or not isinstance(result, dict):
+        # The investigation's own word says what happened to it. precondition here is for an input of this step that
+        # is missing or mistyped, so a failed investigation must not send the workflow down that path.
+        word = inv.get("status") if inv.get("status") in mc.WORST_FIRST else "precondition"
+        return {"status": word, "continue": False,
+                "messages": ["the investigation gave no write-up, so there is nothing to check: "
+                             f"status {inv.get('status')}"]}
+    if inv.get("tool_data_truncated") is not False or not isinstance(inv.get("tool_data"), list):
+        # True means cut. Anything else means the runner did not say, which is no proof that the data is whole.
+        return {"status": "unavailable", "continue": False,
+                "messages": ["the tool data of the investigation was cut or its size is unknown, "
+                             "so the number check cannot be trusted for this finding"]}
+    # The report holds the summary, one line for each evidence item and the `why` of the proposed fix, as the number
+    # check expects. `why` restates the evidence ("the blocking lasted 9,999 seconds"), so its numbers must be found in
+    # Lite's data. `what` and `how_to_test` stay out: their numbers (a fill factor, a MAXDOP) are advice, not measurements,
+    # and would stop a correct write-up.
+    fix = result.get("proposed_fix")
+    lines = [result.get("summary")]
+    for n, item in enumerate(result.get("evidence") if isinstance(result.get("evidence"), list) else [], 1):
+        if isinstance(item, dict):
+            if not isinstance(item.get("field"), str):
+                # The schema of the investigation step refuses this first. A list, a number, null or an object is not
+                # made into text here: `[99999]` as text was a list position before #291, and its number would never be checked.
+                return {"status": "precondition", "continue": False,
+                        "messages": [f"evidence item {n} of the write-up has a field that is not a string"]}
+            lines.append(evidence_line(item))
+    lines.append(fix.get("why") if isinstance(fix, dict) else None)
+    report = "\n\n".join(p for p in lines if isinstance(p, str) and p.strip())
+    if not report:
+        return {"status": "precondition", "continue": False, "messages": ["the write-up has no text"]}
+    # Only the calls for this finding's server are data. A deadlock count that the agent read for another server
+    # must not support a number in this write-up. A call with no server_name is left out, which fails closed, and each
+    # call that is left out for its server gets a message, so that a stop of the number check is explained.
+    # Names are compared by controls.name_key, as same_server compares them (field-1, finding 4 on #92).
+    server = controls.name_key(finding["server"])
+    results, messages = [], []
+    for t in inv["tool_data"]:
+        if not isinstance(t, dict) or t.get("is_error"):
+            continue
+        given = t.get("input")
+        named = controls.name_key(given.get("server_name")) if isinstance(given, dict) else None
+        tool = str(t.get("tool"))[:80]
+        if named is not None and named == server and is_text_answer(t.get("result")):
+            # Text, a list or a number: the investigation step calls an answer that is not an object one that could not
+            # be checked, so the write-up has no claim to support from it.
+            messages.append(f"the call to {tool} was left out of the data: its answer is not a JSON object")
+            continue
+        if named is not None and named == server:
+            results.append(without_collected_text(without_echoed_inputs(t.get("result"), given)))
+            continue
+        reason = "its input has no server_name" if named is None else "its input names a different server_name"
+        messages.append(f"the call to {tool} was left out of the data: {reason}")
+    inner = finding.get("investigate", {}).get("finding", {}) if isinstance(finding.get("investigate"), dict) else {}
+    allow = [str(inner[k]) for k in ("window_start", "window_end") if inner.get(k)]
+    return {"status": "ok", "continue": True, "messages": messages,
+            "number_check_input": {"data": {"finding_data": without_collected_text(finding["data"]),
+                                           "tool_results": results},
+                                   "report": report, "allow": allow,
+                                   # Every finding has counts, so a write-up that cites no number did not say what it
+                                   # saw. Without this the number check answers empty with continue true.
+                                   "numbers_required": True}}
+
+
+if __name__ == "__main__":
+    sys.exit(mc.main(run))

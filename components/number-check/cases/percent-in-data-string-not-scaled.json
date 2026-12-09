@@ -1,0 +1,17 @@
+{
+  "description": "A percent sign in a data string is dropped and the number is kept. The string holds 12.5 and never 0.125.",
+  "input": {
+    "data": {
+      "note": "CPU 12.5%"
+    },
+    "report": "A share of 0.125."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "0.125"
+    ]
+  }
+}

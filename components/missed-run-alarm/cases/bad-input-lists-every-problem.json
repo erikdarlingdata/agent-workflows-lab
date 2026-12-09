@@ -1,0 +1,42 @@
+{
+  "description": "Five problems in one input: the period runs backward, the offset and the deadline are not valid, one outcome is unknown and one run ends before it starts. Each gets its own line.",
+  "input": {
+    "check_from": "2026-01-15T00:00:00Z",
+    "as_of": "2026-01-14T15:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "EST",
+        "due_within_seconds": 0,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "run-12",
+        "started_at": "2026-01-12T07:00:05-05:00",
+        "finished_at": "2026-01-12T07:10:00-05:00",
+        "status": "done"
+      },
+      {
+        "workflow": "morning-check",
+        "run_key": "run-13",
+        "started_at": "2026-01-13T07:00:05-05:00",
+        "finished_at": "2026-01-13T06:59:00-05:00",
+        "status": "succeeded"
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "alarm": true,
+    "alarms": [],
+    "message_count": 5
+  }
+}

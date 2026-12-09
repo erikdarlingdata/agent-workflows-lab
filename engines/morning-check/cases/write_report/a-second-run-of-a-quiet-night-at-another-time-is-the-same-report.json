@@ -1,0 +1,69 @@
+{
+ "description": "A quiet night written at 07:00 and run again at 08:15 is the same report. run_at is left out of the comparison, so the second run says already_written with differs false and continue true, and the file on disk keeps the time of the first run. The heading shows the start and end of the window.",
+ "input": {
+  "run_key": "2026-01-15T06Z",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 12,
+  "run_at": "2026-01-15T07:00:00Z"
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "written": true,
+  "differs": false,
+  "verdicts": {}
+ },
+ "md_contains": [
+  "Window 2026-01-14T18:00:00Z to 2026-01-15T06:00:00Z.",
+  "Run at `2026-01-15T07:00:00Z`.",
+  "No finding was investigated."
+ ],
+ "md_not_contains": [
+  "08:15"
+ ],
+ "second": {
+  "input_changes": {
+   "run_at": "2026-01-15T08:15:00Z"
+  },
+  "expect": {
+   "status": "ok",
+   "continue": true,
+   "written": false,
+   "already_written": true,
+   "differs": false
+  }
+ }
+}

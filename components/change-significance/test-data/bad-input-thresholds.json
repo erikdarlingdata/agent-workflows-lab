@@ -1,0 +1,54 @@
+{
+  "note": "Thresholds outside their ranges, each listed.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "thresholds": {
+      "min_relative": "0.2",
+      "min_absolute": 0,
+      "min_samples": 2,
+      "min_shape_share": 0.8
+    }
+  },
+  "expect": {
+    "status": "precondition",
+    "decision": "undecided",
+    "continue": false,
+    "reasons": [
+      "thresholds.min_relative must be a number above 0, not \"0.2\"",
+      "thresholds.min_absolute must be a number above 0, not 0",
+      "thresholds.min_samples must be a whole number of at least 3, not 2",
+      "thresholds.min_shape_share must be above 0 and at most 0.5, not 0.8"
+    ]
+  }
+}

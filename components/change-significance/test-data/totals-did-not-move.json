@@ -1,0 +1,55 @@
+{
+  "note": "Per execution twice as slow, and both totals are 0. The total did not move, so it is watch, not regression: the calls may have timed out.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40
+    ],
+    "current": [
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80
+    ],
+    "totals": {
+      "baseline": 0,
+      "current": 0,
+      "baseline_hours": 24,
+      "current_hours": 24
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "watch",
+    "continue": false,
+    "stats": {
+      "total_change_relative": null
+    },
+    "reasons": [
+      "The median of current is 80 ms (12 samples) against 40 ms in baseline (12 samples): +40 ms, +100.0%.",
+      "Per sample it is worse, but the total per hour did not move. It may cost no more in total, or calls may have timed out or stopped early, so this is watch, not regression."
+    ]
+  }
+}

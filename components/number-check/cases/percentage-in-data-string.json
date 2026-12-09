@@ -1,0 +1,15 @@
+{
+  "description": "The data holds the percentage inside a string. It supports the report with or without the percent sign.",
+  "input": {
+    "data": {
+      "summary": "CPU 12.5% busy"
+    },
+    "report": "CPU was 12.5% busy, a load of 12.5."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

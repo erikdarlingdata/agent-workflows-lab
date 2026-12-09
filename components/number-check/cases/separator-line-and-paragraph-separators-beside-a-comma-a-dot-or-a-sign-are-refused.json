@@ -1,0 +1,33 @@
+{
+  "description": "#346: a line or paragraph separator that a renderer draws as nothing also hides beside a comma, a dot or a sign, as U+2060 does. 1, U+2028, then ,234 can show as 1,234, 12, U+2029, then .5 as 12.5, and a minus sign, U+2028, then 5 as -5. Each is one refused run with the note for a line break, and the numbers beside it that the data holds do not support it.",
+  "input": {
+    "data": {
+      "a": 1,
+      "b": 234,
+      "c": 12,
+      "d": 0.5,
+      "e": 5
+    },
+    "report": "The scan read 1\u2028,234 rows, 12\u2029.5 ms and -\u20285 deltas."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 5,
+    "unsupported": [
+      "1 U+2028",
+      "12 U+2029",
+      "U+2028 5"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break",
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break"
+    ],
+    "contexts": [
+      "The scan read 1 U+2028,234 rows, 12 U+2029.5 ms",
+      "n read 1 U+2028,234 rows, 12 U+2029.5 ms and -U+2028 5 deltas",
+      "rows, 12 U+2029.5 ms and -U+2028 5 deltas."
+    ]
+  }
+}

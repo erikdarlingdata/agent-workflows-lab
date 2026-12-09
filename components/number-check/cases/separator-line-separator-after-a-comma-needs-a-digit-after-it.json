@@ -1,0 +1,16 @@
+{
+  "description": "#355: U+2028 after a comma that has a digit before it is joined only when a digit comes after the space. In 3, then U+2028, then a word, the 3 is a number before a comma and the report passes.",
+  "input": {
+    "data": {
+      "a": 3,
+      "b": 4
+    },
+    "report": "The scan read 3,\u2028then 4 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

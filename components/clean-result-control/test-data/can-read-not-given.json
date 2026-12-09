@@ -1,0 +1,36 @@
+{
+  "note": "The control has no can_read field at all. A missing flag is a wiring fault, not a login without the permission.",
+  "result": {
+    "status": "empty",
+    "items": [],
+    "source": "system_health deadlocks",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    }
+  },
+  "control": {
+    "source": "system_health deadlocks",
+    "instance": "example-instance",
+    "window": {
+      "start": "2026-01-14T00:00:00Z",
+      "end": "2026-01-14T07:00:00Z"
+    },
+    "reachable": true,
+    "collecting": true,
+    "oldest_kept": "2026-01-10T03:12:00Z",
+    "newest_kept": "2026-01-14T06:58:00Z",
+    "longest_quiet_minutes": 12,
+    "error": null,
+    "activity_in_window": 40
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "can_report_clean": false,
+    "complete": false,
+    "reasons": [
+      "the control has no can_read flag that is true or false"
+    ]
+  }
+}

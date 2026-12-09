@@ -1,0 +1,29 @@
+{
+  "description": "#355, from field-2: a run that holds U+2028 or U+2029 and a hidden character that is not a line break character gets the digits note, the same as for a number character outside ASCII.",
+  "input": {
+    "data": {
+      "a": 1,
+      "b": 234,
+      "c": 56,
+      "d": 7
+    },
+    "report": "The scan read 1\u2028234\u200b rows and 56\u20297\uff18 pages."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "1 U+2028 234 U+200B",
+      "56 U+2029 7 U+FF18"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ],
+    "contexts": [
+      "The scan read 1 U+2028 234 U+200B rows and 56 U+2029 7 U+FF18 page",
+      "ead 1 U+2028 234 U+200B rows and 56 U+2029 7 U+FF18 pages."
+    ]
+  }
+}

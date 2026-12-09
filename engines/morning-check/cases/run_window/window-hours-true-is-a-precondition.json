@@ -1,0 +1,14 @@
+{
+ "description": "true is a boolean, and a boolean is not a number of hours even though Python counts it as 1.",
+ "now": "2026-12-05T07:00:00Z",
+ "input": {
+  "window_hours": true
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "window_hours must be a whole number of hours, 1 or more"
+  ]
+ }
+}

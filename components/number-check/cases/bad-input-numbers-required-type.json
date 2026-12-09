@@ -1,0 +1,17 @@
+{
+  "description": "numbers_required must be true or false. A string is a precondition.",
+  "input": {
+    "data": {
+      "count": 4
+    },
+    "report": "4 sessions waited.",
+    "numbers_required": "yes"
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "message_count": 1
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "note": "The offset +00:75 has 75 minutes. No zone has that, so the time is refused.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00+00:75",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [],
+    "history": null
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "history": null,
+    "reasons": [
+      "checked_at is not a valid time"
+    ],
+    "report": []
+  }
+}

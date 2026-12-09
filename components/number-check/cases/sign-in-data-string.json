@@ -1,0 +1,17 @@
+{
+  "description": "A sign inside a data string is kept. The data string says delta -5, so the report 5 is not supported.",
+  "input": {
+    "data": {
+      "note": "delta -5"
+    },
+    "report": "It changed by 5."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "5"
+    ]
+  }
+}

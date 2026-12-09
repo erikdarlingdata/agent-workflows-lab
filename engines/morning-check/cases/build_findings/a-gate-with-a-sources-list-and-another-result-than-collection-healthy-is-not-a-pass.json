@@ -1,0 +1,85 @@
+{
+ "description": "The gate has status ok, continue true and a sources list that holds every source with ok, but its result is could not check and not collection healthy. It is not a pass, so no category is checked and there is no finding, although one read has rows.",
+ "input": {
+  "window_end": "2026-01-15T06:00:00+00:00",
+  "window_hours": 6,
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "could not check",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "deadlocks": {
+     "status": "ok",
+     "truncated": false,
+     "deadlocks": [
+      {
+       "deadlock_id": 1
+      }
+     ]
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here"
+    }
+   }
+  ]
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "findings": [],
+  "nothing_found": [],
+  "could_not_check": [
+   {
+    "server": "test-server-1",
+    "category": "deadlock",
+    "status": "precondition",
+    "reason": "this is not the output of the collection health gate (it has no result of collection healthy and a sources list), so it does not show that collection ran"
+   },
+   {
+    "server": "test-server-1",
+    "category": "blocking",
+    "status": "precondition",
+    "reason": "this is not the output of the collection health gate (it has no result of collection healthy and a sources list), so it does not show that collection ran"
+   },
+   {
+    "server": "test-server-1",
+    "category": "cpu_regression",
+    "status": "precondition",
+    "reason": "this is not the output of the collection health gate (it has no result of collection healthy and a sources list), so it does not show that collection ran"
+   }
+  ],
+  "messages": [
+   "test-server-1 deadlock: could not check. this is not the output of the collection health gate (it has no result of collection healthy and a sources list), so it does not show that collection ran",
+   "test-server-1 blocking: could not check. this is not the output of the collection health gate (it has no result of collection healthy and a sources list), so it does not show that collection ran",
+   "test-server-1 cpu_regression: could not check. this is not the output of the collection health gate (it has no result of collection healthy and a sources list), so it does not show that collection ran"
+  ]
+ }
+}

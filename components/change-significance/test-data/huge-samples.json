@@ -1,0 +1,55 @@
+{
+  "note": "Twelve samples of 1e308 have a median of 1e308, not infinity, so the 70% rise is watch.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      1e+308,
+      1e+308,
+      1e+308,
+      1e+308,
+      1e+308,
+      1e+308,
+      1e+308,
+      1e+308,
+      1e+308,
+      1e+308,
+      1e+308,
+      1e+308
+    ],
+    "current": [
+      1.7e+308,
+      1.7e+308,
+      1.7e+308,
+      1.7e+308,
+      1.7e+308,
+      1.7e+308,
+      1.7e+308,
+      1.7e+308,
+      1.7e+308,
+      1.7e+308,
+      1.7e+308,
+      1.7e+308
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "decision": "watch",
+    "continue": false,
+    "stats": {
+      "baseline": {
+        "median": 1e+308
+      },
+      "current": {
+        "median": 1.7e+308
+      },
+      "change_relative": 0.7
+    },
+    "reasons": [
+      "The median of current is 1.7e+308 ms (12 samples) against 1e+308 ms in baseline (12 samples): +7e+307 ms, +70.0%.",
+      "Only one window shows it, so this is watch, not regression. Pass the next window as confirm."
+    ]
+  }
+}

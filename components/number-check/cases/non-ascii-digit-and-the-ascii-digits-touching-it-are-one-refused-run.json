@@ -1,0 +1,23 @@
+{
+  "description": "#270: 9 then U+FF19 is one refused run, not a supported 9 that the data holds, and 05 then U+0665 after 04: is one refused run, not the time 04:05 that the data holds.",
+  "input": {
+    "data": {
+      "wait_ms": 9,
+      "last": "04:05"
+    },
+    "report": "Waits 9\uff19 ms at 04:05\u0665."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "9 U+FF19",
+      "05 U+0665"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

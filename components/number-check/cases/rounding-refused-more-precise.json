@@ -1,0 +1,17 @@
+{
+  "description": "The data holds the whole number 1235. The report claims 1,234.6, a precision and a value the data does not have. Rounding goes from the data to the report, never back.",
+  "input": {
+    "data": {
+      "total_ms": 1235
+    },
+    "report": "The total was 1,234.6 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "1,234.6"
+    ]
+  }
+}

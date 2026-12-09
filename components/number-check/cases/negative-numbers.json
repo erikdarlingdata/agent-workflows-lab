@@ -1,0 +1,16 @@
+{
+  "description": "The data holds -5 and -4.6. The report uses both with their sign, and -4.6 rounded to -5.",
+  "input": {
+    "data": {
+      "delta": -5,
+      "other": -4.6
+    },
+    "report": "The change was -5 and -4.6, or -5 rounded."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 3,
+    "unsupported": []
+  }
+}

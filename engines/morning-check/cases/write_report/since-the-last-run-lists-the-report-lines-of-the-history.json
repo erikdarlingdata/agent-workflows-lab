@@ -1,0 +1,69 @@
+{
+ "description": "A history that compared the night lists its report lines in the section right after the summary, one line each, and says nothing of the reasons when the history is complete.",
+ "plants": [
+  "the_report_lines_are_left_out"
+ ],
+ "input": {
+  "run_key": "history",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "empty",
+   "continue": false,
+   "findings": [],
+   "nothing_found": [
+    {
+     "server": "test-server-1",
+     "category": "blocking"
+    },
+    {
+     "server": "test-server-1",
+     "category": "deadlock"
+    },
+    {
+     "server": "test-server-1",
+     "category": "cpu_regression"
+    }
+   ],
+   "could_not_check": [],
+   "not_investigated": []
+  },
+  "history": {
+   "status": "ok",
+   "continue": true,
+   "complete": true,
+   "stored": true,
+   "run_key": "morning-check:2026-01-15T06Z",
+   "reasons": [],
+   "report": [
+    "New: blocking on test-server-1 (test-server-1/blocking).",
+    "Chronic: deadlock on test-server-1 (test-server-1/deadlock). Open 3 days, seen in 4 runs.",
+    "Resolved: cpu_regression on test-server-1 (test-server-1/cpu_regression)."
+   ]
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_section": {
+  "heading": "## Since the last run",
+  "lines": [
+   "",
+   "- `New: blocking on test-server-1 (test-server-1/blocking).`",
+   "- `Chronic: deadlock on test-server-1 (test-server-1/deadlock). Open 3 days, seen in 4 runs.`",
+   "- `Resolved: cpu_regression on test-server-1 (test-server-1/cpu_regression).`",
+   ""
+  ]
+ }
+}

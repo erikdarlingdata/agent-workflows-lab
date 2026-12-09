@@ -1,0 +1,19 @@
+{
+  "description": "A time such as 4am or 4 pm is one text token, looked for as text. The data holds the number 4, which does not support it.",
+  "input": {
+    "data": {
+      "count": 4,
+      "at": "2026-12-04T03:12:44Z"
+    },
+    "report": "The deadlock happened at 4am and 4 pm."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "4am",
+      "4 pm"
+    ]
+  }
+}

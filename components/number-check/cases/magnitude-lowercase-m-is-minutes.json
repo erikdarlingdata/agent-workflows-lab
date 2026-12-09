@@ -1,0 +1,17 @@
+{
+  "description": "A lower case m after a number is minutes and never scales it. The data holds 5, so 5m is supported. M is million, and 5000000 is not in the data.",
+  "input": {
+    "data": {
+      "wait": 5
+    },
+    "report": "Waited 5m, then 5M rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "5M"
+    ]
+  }
+}

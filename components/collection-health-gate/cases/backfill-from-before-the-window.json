@@ -1,0 +1,27 @@
+{
+  "description": "The deadlock collector came back at 00:10, and its first run wrote the sample that it had missed at 23:40, before the window. The gate judges a run by the time it ran, so that run is in the window and covers its start. A gate that picks the runs in the window by sample_time drops it, finds a 1500 s gap at the start, and stops a healthy night.",
+  "input": {
+    "window_start": "2026-01-15T00:00:00Z",
+    "window_end": "2026-01-15T02:00:00Z",
+    "as_of": "2026-01-15T02:00:30Z",
+    "expected": [
+      {"source": "deadlocks", "max_gap_seconds": 1200}
+    ],
+    "runs": [
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:10:00Z", "succeeded": true, "sample_time": "2026-01-14T23:40:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:25:00Z", "succeeded": true, "sample_time": "2026-01-15T00:25:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:40:00Z", "succeeded": true, "sample_time": "2026-01-15T00:40:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T00:55:00Z", "succeeded": true, "sample_time": "2026-01-15T00:55:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:10:00Z", "succeeded": true, "sample_time": "2026-01-15T01:10:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:25:00Z", "succeeded": true, "sample_time": "2026-01-15T01:25:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:40:00Z", "succeeded": true, "sample_time": "2026-01-15T01:40:00Z"},
+      {"source": "deadlocks", "ran_at": "2026-01-15T01:55:00Z", "succeeded": true, "sample_time": "2026-01-15T01:55:00Z"}
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "sources": {"deadlocks": "ok"},
+    "details": {"deadlocks": {"runs_in_window": 8, "backfilled_runs": 1, "longest_gap_seconds": 900}}
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "description": "true and false are not 1 and 0, and null is not a number.",
+  "input": {
+    "data": {
+      "blocked": true,
+      "idle": false,
+      "other": null
+    },
+    "report": "1 session was blocked and 0 were idle."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "1",
+      "0"
+    ]
+  }
+}

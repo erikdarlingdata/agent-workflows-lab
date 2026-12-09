@@ -1,0 +1,44 @@
+{
+  "note": "A metric that is a list is not a JSON object. It is there, so it is not missing.",
+  "input": {
+    "metric": [
+      "ms"
+    ],
+    "baseline": [
+      41,
+      39,
+      40,
+      42,
+      38,
+      40,
+      41,
+      43,
+      39,
+      40,
+      42,
+      40
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ]
+  },
+  "expect": {
+    "status": "precondition",
+    "decision": "undecided",
+    "continue": false,
+    "reasons": [
+      "metric is not a JSON object"
+    ]
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "note": "A baseline median this close to 0 makes the percentage too large for a number. The check refuses it and does not guess.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      1e-310,
+      1e-310,
+      1e-310,
+      1e-310,
+      1e-310,
+      1e-310,
+      1e-310,
+      1e-310,
+      1e-310,
+      1e-310,
+      1e-310,
+      1e-310
+    ],
+    "current": [
+      10000000000.0,
+      10000000000.0,
+      10000000000.0,
+      10000000000.0,
+      10000000000.0,
+      10000000000.0,
+      10000000000.0,
+      10000000000.0,
+      10000000000.0,
+      10000000000.0,
+      10000000000.0,
+      10000000000.0
+    ]
+  },
+  "expect": {
+    "status": "precondition",
+    "decision": "undecided",
+    "continue": false,
+    "stats": null,
+    "reasons": [
+      "the change of current against baseline is too large to give as a percentage, so the check cannot compare it"
+    ]
+  }
+}

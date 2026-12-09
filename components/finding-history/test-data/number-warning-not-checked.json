@@ -1,0 +1,71 @@
+{
+  "note": "The key holds the wait time. Today's read of blocking failed, so yesterday's key is not checked, not resolved. The warning still compares the new key with it, because it is an earlier key from the same source. The only read failed, so the status is unavailable.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "error"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|wait_48s|dbo.posts",
+        "source": "blocking",
+        "title": "dbo.Posts waited 48 s"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|wait_31s|dbo.posts": {
+          "source": "blocking",
+          "title": "dbo.Posts waited 31 s",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "unavailable",
+    "complete": false,
+    "new": [
+      "blocking|wait_48s|dbo.posts"
+    ],
+    "back": [],
+    "not_checked": [
+      "blocking|wait_31s|dbo.posts"
+    ],
+    "chronic": [],
+    "resolved": [],
+    "retired": [],
+    "reasons": [
+      "blocking: today's read was error, so items from it that are missing today stay open as not checked",
+      "finding blocking|wait_48s|dbo.posts came from blocking, whose read today was error; it is recorded as seen",
+      "new item blocking|wait_48s|dbo.posts and earlier item blocking|wait_31s|dbo.posts differ only in numbers; if the number is a count, a duration or a time, take it out of the fingerprint"
+    ],
+    "report": [
+      "New: dbo.Posts waited 48 s (blocking).",
+      "Not checked: dbo.Posts waited 31 s (blocking). Today's read of blocking was error, so it stays open. Last seen 2026-01-12."
+    ]
+  }
+}

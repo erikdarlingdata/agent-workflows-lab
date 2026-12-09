@@ -1,0 +1,23 @@
+{
+  "description": "#355: U+2028 between a plus sign and a digit is refused as it is after a minus sign. +, U+2028, 5 can read as +5 and is one refused run with the note for a line break.",
+  "input": {
+    "data": {
+      "a": 5
+    },
+    "report": "The delta was +\u20285 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "U+2028 5"
+    ],
+    "notes": [
+      "U+2028, U+2029, U+0085, U+000B and U+000C are other line break characters, so use LF (\\n) for a line break"
+    ],
+    "contexts": [
+      "The delta was +U+2028 5 rows."
+    ]
+  }
+}

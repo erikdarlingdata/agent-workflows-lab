@@ -1,0 +1,43 @@
+{
+  "note": "checked_at has spaces before and after it. Spaces around a time are ignored, so the run goes ahead at 07:05 UTC.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "  2026-01-13T07:05:00Z ",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts"
+      }
+    ],
+    "history": null
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [],
+    "reasons": [],
+    "report": [
+      "New: Sessions blocked on dbo.Posts (blocking)."
+    ],
+    "history_runs": 1,
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "first_seen": "2026-01-13T07:05:00Z",
+        "last_seen": "2026-01-13T07:05:00Z"
+      }
+    }
+  }
+}

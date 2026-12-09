@@ -1,0 +1,19 @@
+{
+  "description": "A scaled number is supported under the rounding rule at its own precision: 1.2k matches 1204 and not 1300, and the same holds for K, M, million and billion. The data holds 1204, 3000000 and 2500000000.",
+  "input": {
+    "data": {
+      "wait_ms": 1204,
+      "rows": 3000000,
+      "big": 2500000000
+    },
+    "report": "Waited 1.2k ms, 1.2K again, 3M rows, 3 million rows, 2.5 billion in all, and 1.3k ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 6,
+    "unsupported": [
+      "1.3k"
+    ]
+  }
+}

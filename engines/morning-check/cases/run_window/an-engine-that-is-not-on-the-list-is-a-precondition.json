@@ -1,0 +1,16 @@
+{
+ "description": "An engine that is not n8n, windmill or langgraph is refused, and no window is given. A key for an engine that does not exist would file the run under no engine.",
+ "now": "2026-12-05T07:00:03Z",
+ "input": {
+  "engine": "temporal",
+  "trigger": "schedule",
+  "execution_id": "100"
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": [
+   "engine must be one of n8n, windmill or langgraph"
+  ]
+ }
+}

@@ -1,0 +1,36 @@
+{
+ "description": "The runner refused the build call with a 413 and answered status error, continue false and an error text, with no messages list (#319). The report shows the banner and the text of the refusal, so a reader knows why nothing was checked, and the json keeps it as build_messages.",
+ "input": {
+  "run_key": "case",
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z"
+    }
+   }
+  ],
+  "build": {
+   "status": "error",
+   "continue": false,
+   "error": "the body is over 1000000 bytes"
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "written": true
+ },
+ "md_contains": [
+  "The list of findings is incomplete (status `error`)",
+  "- Build message: `the body is over 1000000 bytes`",
+  "- Could not check: 3 (3 with no result from build_findings)."
+ ],
+ "md_not_contains": [],
+ "json_build_messages": [
+  "the body is over 1000000 bytes"
+ ]
+}

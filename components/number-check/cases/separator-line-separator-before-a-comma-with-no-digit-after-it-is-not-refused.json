@@ -1,0 +1,16 @@
+{
+  "description": "#355: U+2028 between a digit and a comma that touches no digit after it is a space before a comma, as in 5, then. The 5 and the 7 are supported by the data and the report passes.",
+  "input": {
+    "data": {
+      "a": 5,
+      "b": 7
+    },
+    "report": "The scan read 5\u2028, then 7 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 2,
+    "unsupported": []
+  }
+}

@@ -1,0 +1,12 @@
+{
+ "description": "06:30 at UTC+02:00 is 04:30 UTC, before the hour, so the window is yesterday's although the local clock reads after 06:00.",
+ "now": "2026-12-05T06:30:00+02:00",
+ "input": {},
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "window_end": "2026-12-04T06:00:00Z",
+  "window_hours": 12,
+  "run_key": "2026-12-04T06Z"
+ }
+}

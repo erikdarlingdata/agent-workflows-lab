@@ -1,0 +1,1507 @@
+"""fix-test: run an approved set of query variants through dbo.CompareQueryVariants on a
+copy of the database, as a login that cannot change data.
+
+usage:
+    python fix_test.py [--settings settings.json] [input.json]
+
+Reads one JSON object from the named file, or from standard input, and prints one JSON
+object. The contract is in README.md. Standard library only.
+
+The input is exactly `run_key`, `request_id`, `payload_hash`, `action` (the compare_query_variants
+action from approval-gate) and `approval_token` (the approver's signed token). Any other key is
+refused. The program, the server, the login, the password file, the copy, the approver's public key
+and the result folder come from the settings file (`~/.step-runner/fix-test.json`, or the file
+that --settings names), never from the input.
+
+The step checks the approval itself: the RS256 signature of the token against the public key of
+the settings file, then approve, the request ID, the hash of the action, iss, exp and the key
+owner. It claims `<result_dir>/<run_key>.fix-<request_id>.json` (the result_dir of the settings file) before
+it runs anything, so a second call with the same key returns the stored result and runs nothing.
+
+It runs ONE batch through sqlcmd. Each variant goes into the batch as the hex of its UTF-16
+text, inside CONVERT(nvarchar(max), 0x...), so no quote, GO or $( in a variant can change
+the batch. The password reaches sqlcmd only in the child's SQLCMDPASSWORD.
+
+Exit code: 0 when the status is ok, 1 for every other status.
+"""
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # keep __pycache__ out of this folder and out of approval-gate
+HERE = os.path.dirname(os.path.abspath(__file__))
+# The hash, the request ID and the claim rules are approval-gate's own functions, never a copy: a copy could
+# drift, and then the approver would approve one action while a different one runs.
+sys.path.insert(0, os.path.join(HERE, "..", "approval-gate"))
+from approval_gate import (  # noqa: E402
+    ISSUER, check_decisions_list, check_entry_decision, check_entry_hash, check_exp_number, check_iss, check_key_owner,
+    check_not_expired, check_one_entry, check_sub, entries_for, payload_hash, request_id_for)
+
+KIND = "compare_query_variants"
+# The whole input. The program, the server, the login, the password file and the result folder are in the settings file, so
+# the input cannot name them, and a key of the input that is not here is refused. The result folder holds the claim that
+# stops one approval from running twice, and the token does not tie the folder (#42, K), so an input that named it could
+# send the same signed document with another folder and get a fresh claim.
+INPUT_KEYS = ("run_key", "request_id", "payload_hash", "action", "approval_token")
+TOKEN_PART = re.compile(r"[A-Za-z0-9_-]+")
+TOKEN_ALGORITHM = "RS256"
+# What `openssl dgst -verify` prints when the signature does not verify: "Verification failure" (3.x), "Verification Failure" (1.1).
+VERIFY_FAILED = re.compile(rb"(?i)^verification failure\r?$", re.MULTILINE)
+# The approver's key as `openssl pkey -pubout` writes it: one PEM block of a SubjectPublicKeyInfo (issue 251).
+PUBLIC_KEY_PEM = re.compile(rb"-----BEGIN PUBLIC KEY-----\r?\n([A-Za-z0-9+/=\r\n]+)-----END PUBLIC KEY-----")
+RSA_ALGORITHM = bytes.fromhex("06092a864886f70d0101010500")  # the OID rsaEncryption and NULL parameters
+NOT_VERIFIED = "the signature of the token does not verify against the approver's public key"
+KEY_NOT_READ = "the approver's public key file is not a PEM public key that the check can read, so the signature of the token cannot be checked"
+KEY_MANY_BLOCKS = "the approver's public key file holds more than one PEM block, so the signature of the token cannot be checked"
+KEY_NOT_RSA = "the approver's public key is not an RSA key (rsaEncryption), so it cannot check an RS256 signature"
+RSA_MIN_BITS = 2048  # RFC 7518 section 3.3: a key for RS256 is 2048 bits or larger
+# openssl refuses a larger modulus, and a larger exponent, only inside dgst -verify, where it reads as a signature that does not verify
+RSA_MAX_BITS = 16384
+RSA_MAX_EXPONENT_BITS = 64
+KEY_TOO_SMALL = ("the approver's RSA key is {bits} bits, under the minimum of {minimum} bits for RS256 (RFC 7518 section 3.3), so the "
+                 "signature of the token is not checked")
+SETTINGS_TEXT_KEYS = ("server", "database", "copy_of", "login", "password_file", "approver_public_key", "approver_key_owner", "result_dir")
+HARNESS = "dbo.CompareQueryVariants"
+SEPARATOR = "\x1f"  # a control character, which sqlcmd -k2 replaces with a space in every cell
+RUN_KEY = re.compile(r"[A-Za-z0-9._-]{1,80}")
+REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+WINDOWS_DEVICE = re.compile(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?")
+DEFAULT_TIMEOUT_SECONDS = 300
+# The most of sqlcmd's output, stdout and stderr together, that the step keeps in memory. At more the step kills sqlcmd and answers error with the
+# claim kept, because the variants ran or were running. The harness output is a check row and a few rows of cells cut at 256 characters, so a call
+# that writes this much is a variant that loops and prints (#476).
+MAX_OUTPUT_BYTES = 16 * 1024 * 1024
+# The least time that run_sqlcmd waits for each reader of a pipe after sqlcmd has ended or was killed, when the time limit is already spent (#514).
+READER_GRACE_SECONDS = 1
+# The one openssl call that checks the signature of the token. The step-runner limit of the fix-test entry must cover this, the sqlcmd
+# limit and the start-up margin (issue 166).
+OPENSSL_TIMEOUT_SECONDS = 30
+# The margin of the same entry limit for start-up, the claim and the result file. The step-runner limit of the fix-test entry is the sqlcmd
+# limit (DEFAULT_TIMEOUT_SECONDS), OPENSSL_TIMEOUT_SECONDS and this, so the three parts are named in one place (issue 175).
+START_UP_MARGIN_SECONDS = 15
+# The columns of the one result set of dbo.CompareQueryVariants.
+COLUMNS = ["variant_id", "variant_name", "results_match", "result_rows", "missing_rows", "extra_rows",
+           "cpu_ms_avg", "cpu_ms_min", "duration_ms_avg", "duration_ms_min", "duration_vs_original", "error_message"]
+INTEGER_COLUMNS = ("result_rows", "missing_rows", "extra_rows", "cpu_ms_avg", "cpu_ms_min", "duration_ms_avg", "duration_ms_min")
+RESULTS_MATCH = ("original", "yes", "NO", "error")
+# sqlcmd's own line when the login did not finish in -l seconds: the run never logged in, so nothing ran. Only the whole line counts, as
+# for QUERY_TIMEOUT. A network error alone is not this line: with -l 5 a client that is still running at the step's limit got past the
+# login, and a network error can come after the variants started (#104 finding 1).
+LOGIN_TIMEOUT = re.compile(r"(?im)^[ \t]*(?:sqlcmd: error: (?:[^\r\n]*?: )?)?login timeout expired\.?[ \t\r]*$")
+# The line that sqlcmd -b prints for a batch that the server failed: `Msg <number>, Level <11 to 25>, State ...`. A warning, a PRINT or a
+# message of level 10 or less is not it.
+SERVER_ERROR = re.compile(r"(?m)^[ \t]*Msg \d+, Level (?:1[1-9]|2[0-5])\b")
+# sqlcmd -t ran out. The sqlcmd of the ODBC tools then exits 0 and prints "Timeout expired" on stderr, with or without rows.
+# Only the whole line counts, with the "Sqlcmd: Error: <driver> :" lead that some builds print and an optional "Query". With -r1
+# sqlcmd also writes PRINT text and low severity messages to stderr, and a full run that ends with "the cache timeout expired at
+# noon" there is not a stop at the -t limit. A "Login timeout expired" line is not this line either: it is LOGIN_TIMEOUT.
+QUERY_TIMEOUT = re.compile(r"(?im)^[ \t]*(?:sqlcmd: error: (?:[^\r\n]*?: )?)?(?:query )?timeout expired\.?[ \t\r]*$")
+# sqlcmd's own refusal of the login: it starts a line, with or without the "Sqlcmd: Error: <driver> :" lead, and the line after `Msg 18456` does too.
+# The same words inside another line (a PRINT line of a variant, which -r1 sends to stderr) are not it. On Windows a kill from outside exits with
+# 1, so the exit code does not tell the two apart there (#137, field-2 finding 1). The Go sqlcmd (v1.9.0) prints `mssql: login error: <the server's text>`,
+# and it prints it on STDOUT, twice, with exit 1 (#167): the optional lead takes that line, and refusal_only reads it on stdout.
+LOGIN_REFUSED = re.compile(r"(?im)^[ \t]*(?:sqlcmd: error: (?:[^\r\n]*?: )?)?(?:mssql: )?(?:login error: )?(?:login failed for user|cannot open database)")
+# A character that a file name cannot hold on every system. NUL ends a name in the system call, and a lone surrogate (U+D800 to U+DFFF, which
+# includes U+DC80 to U+DCFF, the range Python reads as the raw bytes 0x80 to 0xFF on Linux) cannot be encoded as UTF-8. A valid pair of
+# surrogates is one character above U+FFFF once the JSON is read, so it never matches (#158).
+LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+HARNESS_SHA256 = re.compile(r"[0-9A-Fa-f]{64}")
+# What fn_my_permissions gives the login on a fresh lab copy, after install.sql. Anything else is refused.
+ALLOWED_SERVER_PERMISSIONS = ("CONNECT SQL", "VIEW ANY DATABASE")
+ALLOWED_DATABASE_PERMISSIONS = ("CONNECT", "SELECT", "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION", "VIEW ANY COLUMN MASTER KEY DEFINITION")
+# The rights that let a login change something, or give the login a way to.
+CHANGING_RIGHTS = ("INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL", "TAKE OWNERSHIP")
+INSTANCE_SETTINGS = ("xp_cmdshell", "Ole Automation Procedures", "clr enabled", "Ad Hoc Distributed Queries")
+# Limits on what an action may ask for. An action with 500 variants of 200000 characters each reached sqlcmd as a 400 MB batch.
+MAX_RUNS = 20
+MAX_VARIANTS = 20
+MAX_VARIANT_CHARS = 100000
+MAX_RESULT_COLUMNS_CHARS = 4000  # the column list goes into the batch as hex: no cap made a 50 million character list a 200 MB batch (#63 N3)
+# error_message is text from the copy (a conversion error prints the value), and it goes into the output, the claim file
+# and the next model step, so it is cut.
+ERROR_MESSAGE_LIMIT = 300
+# timeout_seconds is the limit on the one call to sqlcmd, and the step kills the client when it runs out. It is split in three:
+# sqlcmd -l gives the login LOGIN_TIMEOUT_SECONDS, sqlcmd -t cancels the batch on the server, and the CANCEL_MARGIN_SECONDS that
+# are left are the margin in which sqlcmd cancels before the step kills the client, because a killed client does not always
+# stop the query on the server. sqlcmd takes -t from 1 to 65534, so timeout_seconds runs from 11 to 65544.
+LOGIN_TIMEOUT_SECONDS = 5
+CANCEL_MARGIN_SECONDS = 5
+MIN_TIMEOUT_SECONDS = LOGIN_TIMEOUT_SECONDS + CANCEL_MARGIN_SECONDS + 1
+MAX_TIMEOUT_SECONDS = LOGIN_TIMEOUT_SECONDS + CANCEL_MARGIN_SECONDS + 65534
+# Said at the end of every error whose claim stays. The stored result is what a second call with the same run_key gets back, and
+# an engine reads the reason, not the README.
+RETRY_NOTE = "The claim stays, so a retry needs a new run_key and a new approval."
+
+
+def tsql_list(names):
+    return ", ".join(f"N'{name}'" for name in names)
+
+
+def rights_test(securable, name, with_execute):
+    """A T-SQL test that is true when the login has a right that changes something on the securable."""
+    rights = (("EXECUTE",) if with_execute else ()) + CHANGING_RIGHTS
+    return "\n        OR ".join(f"HAS_PERMS_BY_NAME({name}, N'{securable}', N'{right}') = 1" for right in rights)
+
+
+def names_of(source, where):
+    """The names of what the allow list refuses, as one text. NULL when there is none."""
+    return (f"STUFF\n    (\n        (\n            SELECT\n                N', ' + p.permission_name\n            FROM {source} AS p\n"
+            f"            WHERE {where}\n            ORDER BY\n                p.permission_name\n            FOR XML PATH(N''), TYPE\n"
+            f"        ).value(N'.[1]', N'nvarchar(max)'),\n        1,\n        2,\n        N''\n    )")
+
+
+# The objects that carry a right that changes something for the login, found once and kept in a temp table, so that the count and the
+# names of the check row read one answer. A column grant is lower than the object, so HAS_PERMS_BY_NAME on the whole object does not
+# see it, and neither does fn_my_permissions at database scope. UPDATE is the one changing right that a column can hold, so an object
+# with it on any column counts, once (#42, field-2 A). Each object costs up to 7 calls to HAS_PERMS_BY_NAME and a copy can hold tens
+# of thousands of objects, so the count and the names no longer ask twice (#42, field-2 C).
+OBJECT_MATCHES = f"""SELECT
+    n.full_name
+INTO #fix_test_objects
+FROM sys.objects AS o
+CROSS APPLY
+(
+    SELECT
+        full_name = QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name)
+) AS n
+WHERE o.is_ms_shipped = 0
+AND   o.parent_object_id = 0
+AND
+(
+    (
+        o.object_id <> ISNULL(OBJECT_ID(N'{HARNESS}'), 0)
+        AND HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'EXECUTE') = 1
+    )
+    OR {rights_test("OBJECT", "n.full_name", False)}
+    OR EXISTS
+       (
+           SELECT
+               1/0
+           FROM sys.columns AS c
+           WHERE c.object_id = o.object_id
+           AND   HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'UPDATE', c.name, N'COLUMN') = 1
+       )
+);
+
+"""
+
+# The checks, in the order of the columns of the one row that the run batch returns first. Each is (column, T-SQL, wanted).
+# A wanted value is the text of the 0 or 1 that passes. None is a value that is only read, for the reason of another check.
+# {database_hex}, {source_hex} and {sha_hex} are the hex of the configured copy, the source instance and the harness hash.
+CHECKS = (
+    ("database_name", "DB_NAME()", None),
+    ("server_name", "CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName'))", None),
+    ("database_is_copy", "CASE WHEN DB_NAME() COLLATE Latin1_General_100_BIN2 = CONVERT(nvarchar(128), 0x{database_hex}) THEN 1 ELSE 0 END", "1"),
+    ("marker_present", """CASE
+        WHEN EXISTS
+             (
+                 SELECT
+                     1/0
+                 FROM sys.extended_properties AS ep
+                 WHERE ep.class = 0
+                 AND   ep.name = N'agent_workflows_copy'
+             )
+        THEN 1
+        ELSE 0
+    END""", "1"),
+    ("marker_matches", """CASE
+        WHEN EXISTS
+             (
+                 SELECT
+                     1/0
+                 FROM sys.extended_properties AS ep
+                 WHERE ep.class = 0
+                 AND   ep.name = N'agent_workflows_copy'
+                 AND   CONVERT(nvarchar(4000), ep.value) COLLATE Latin1_General_100_BIN2 =
+                           CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName')) + N'/' + DB_NAME()
+             )
+        THEN 1
+        ELSE 0
+    END""", "1"),
+    ("is_source_instance", "CASE WHEN CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName')) = CONVERT(nvarchar(128), 0x{source_hex}) THEN 1 ELSE 0 END", "0"),
+    ("is_sysadmin", "IS_SRVROLEMEMBER(N'sysadmin')", "0"),
+    ("is_db_owner", "IS_MEMBER(N'db_owner')", "0"),
+    ("is_db_datawriter", "IS_MEMBER(N'db_datawriter')", "0"),
+    ("is_db_ddladmin", "IS_MEMBER(N'db_ddladmin')", "0"),
+    ("server_permissions_extra", f"""
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM sys.fn_my_permissions(NULL, N'SERVER') AS p
+        WHERE p.permission_name NOT IN ({tsql_list(ALLOWED_SERVER_PERMISSIONS)})
+    )""", "0"),
+    ("server_permissions_extra_names", names_of("sys.fn_my_permissions(NULL, N'SERVER')", f"p.permission_name NOT IN ({tsql_list(ALLOWED_SERVER_PERMISSIONS)})"), None),
+    ("database_permissions_extra", f"""
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM sys.fn_my_permissions(NULL, N'DATABASE') AS p
+        WHERE p.permission_name NOT IN ({tsql_list(ALLOWED_DATABASE_PERMISSIONS)})
+    )""", "0"),
+    ("database_permissions_extra_names", names_of("sys.fn_my_permissions(NULL, N'DATABASE')", f"p.permission_name NOT IN ({tsql_list(ALLOWED_DATABASE_PERMISSIONS)})"), None),
+    ("objects_with_changing_rights", """
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM #fix_test_objects AS m
+    )""", "0"),
+    ("objects_with_changing_rights_names", """
+    STUFF
+    (
+        (
+            SELECT TOP (5)
+                N', ' + m.full_name
+            FROM #fix_test_objects AS m
+            ORDER BY
+                m.full_name
+            FOR XML PATH(N''), TYPE
+        ).value(N'.[1]', N'nvarchar(max)'),
+        1,
+        2,
+        N''
+    )""", None),
+    ("schemas_with_changing_rights", f"""
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM sys.schemas AS s
+        WHERE s.schema_id < 16384 /* the schemas of the fixed database roles are 16384 and up, and a member of the role owns its schema */
+        AND
+        (
+            HAS_PERMS_BY_NAME(QUOTENAME(s.name), N'SCHEMA', N'EXECUTE') = 1
+            OR {rights_test("SCHEMA", "QUOTENAME(s.name)", False)}
+        )
+    )""", "0"),
+    ("impersonable_principals", """
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM sys.database_principals AS dp
+        WHERE dp.principal_id <> USER_ID()
+        AND   HAS_PERMS_BY_NAME(QUOTENAME(dp.name), N'USER', N'IMPERSONATE') = 1
+    )
+    +
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM sys.server_principals AS sp
+        WHERE sp.principal_id <> SUSER_ID()
+        AND   HAS_PERMS_BY_NAME(QUOTENAME(sp.name), N'LOGIN', N'IMPERSONATE') = 1
+    )""", "0"),
+    ("other_databases", """
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM sys.databases AS d
+        WHERE d.database_id <> DB_ID()
+        AND   d.name NOT IN (N'master', N'tempdb', N'msdb')
+        AND   HAS_DBACCESS(d.name) = 1
+    )""", "0"),
+    ("linked_servers", """
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM sys.servers AS s
+        WHERE s.server_id > 0
+    )""", "0"),
+    ("instance_settings_on", f"""
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM sys.configurations AS c
+        WHERE c.name IN ({tsql_list(INSTANCE_SETTINGS)})
+        AND   c.value_in_use = 1
+    )""", "0"),
+    ("instance_settings_on_names", f"""
+    STUFF
+    (
+        (
+            SELECT
+                N', ' + c.name
+            FROM sys.configurations AS c
+            WHERE c.name IN ({tsql_list(INSTANCE_SETTINGS)})
+            AND   c.value_in_use = 1
+            ORDER BY
+                c.name
+            FOR XML PATH(N''), TYPE
+        ).value(N'.[1]', N'nvarchar(max)'),
+        1,
+        2,
+        N''
+    )""", None),
+    ("is_trustworthy", """
+    (
+        SELECT
+            CONVERT(integer, d.is_trustworthy_on)
+        FROM sys.databases AS d
+        WHERE d.database_id = DB_ID()
+    )""", "0"),
+    ("is_db_chaining", """
+    (
+        SELECT
+            CONVERT(integer, d.is_db_chaining_on)
+        FROM sys.databases AS d
+        WHERE d.database_id = DB_ID()
+    )""", "0"),
+    ("harness_exists", f"CASE WHEN OBJECT_ID(N'{HARNESS}', N'P') IS NULL THEN 0 ELSE 1 END", "1"),
+    ("harness_executable", f"HAS_PERMS_BY_NAME(N'{HARNESS}', N'OBJECT', N'EXECUTE')", "1"),
+    ("harness_definition_visible", f"HAS_PERMS_BY_NAME(N'{HARNESS}', N'OBJECT', N'VIEW DEFINITION')", "1"),
+    ("harness_sha256", f"CONVERT(varchar(64), HASHBYTES('SHA2_256', OBJECT_DEFINITION(OBJECT_ID(N'{HARNESS}'))), 2)", None),
+    ("harness_unchanged", f"CASE WHEN HASHBYTES('SHA2_256', OBJECT_DEFINITION(OBJECT_ID(N'{HARNESS}'))) = 0x{{sha_hex}} THEN 1 ELSE 0 END", "1"),
+    ("harness_executes_as", f"""
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM sys.sql_modules AS sm
+        WHERE sm.object_id = OBJECT_ID(N'{HARNESS}')
+        AND   sm.execute_as_principal_id IS NOT NULL
+    )""", "0"),
+    ("harness_signatures", f"""
+    (
+        SELECT
+            COUNT_BIG(*)
+        FROM sys.crypt_properties AS cp
+        WHERE cp.class = 1
+        AND   cp.major_id = OBJECT_ID(N'{HARNESS}')
+    )""", "0"),
+)
+CHECK_COLUMNS = tuple(name for name, _, _ in CHECKS)
+
+
+def fail(status, reasons, **more):
+    return dict({"status": status, "continue": False, "already_done": False, "reasons": reasons}, **more)
+
+
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def hex_of(text):
+    """The UTF-16LE bytes of text as a T-SQL hex literal body: CONVERT(nvarchar(max), 0x<this>) is text again."""
+    return text.encode("utf-16-le").hex()
+
+
+# The settings that the step reads with a leading ~ as the home folder, in the order that check_settings reports them.
+HOME_SETTINGS = ("result_dir", "approver_public_key", "password_file")
+# The settings whose path must be absolute once ~ is read. A relative path is another file for each working directory: for the
+# approver's key that means that whoever can write to the working directory of the step can approve their own action (#97, field-2 4).
+ABSOLUTE_SETTINGS = HOME_SETTINGS
+
+
+def names_another_home(path):
+    """True for a ~ that is not alone and not followed by a slash or a backslash: ~root/x reads as the home folder of the account
+    root with os.path.expanduser, and the step takes only the home folder of the account it runs as (#97)."""
+    return path.startswith("~") and len(path) > 1 and path[1] not in "/\\"
+
+
+def reads_an_empty_home(path):
+    """A leading ~ that reads an empty home (HOME or USERPROFILE set to an empty text) makes the path start at the root of the drive,
+    so a result folder, a key or a password file would be read from the root with no sign of it in the settings file (#111)."""
+    return path.startswith("~") and os.path.expanduser("~").rstrip("/\\") == ""
+
+
+def home_path(path):
+    """A leading ~ alone or before a slash is the home folder. Every setting in HOME_SETTINGS is read through this, so that none of
+    them reads ~name as another account's home. check_settings refuses such a path before any of them is read, and read here
+    it stays as written, so it names no file that exists."""
+    return path if names_another_home(path) else os.path.expanduser(path)
+
+
+def result_folder(settings):
+    """The result folder of the settings file, with a leading ~ read as the home folder. The test for an absolute path and the step read it
+    the same way, so a result_dir of ~/results is the folder in the home and never a folder named ~ in the working directory (#63 K3)."""
+    return home_path(settings["result_dir"])
+
+
+def is_absolute_folder(path):
+    """A relative result folder is a different folder for each working directory, and so a different claim for the same approval."""
+    return os.path.isabs(home_path(path))
+
+
+def unusable_character_reason(text):
+    """The reason for a text that holds a NUL or a lone surrogate, or None. The NUL reason comes first when both are there."""
+    if "\x00" in text:
+        return "the settings file's result_dir holds a NUL character"
+    if LONE_SURROGATE.search(text):
+        return "the settings file's result_dir holds a lone surrogate character"
+    return None
+
+
+def check_settings(settings):
+    """Reasons the settings file cannot be used. Exact and in a fixed order. The file is the one place that names the
+    program, the server, the login, the password file, the copy, the approver's key and the result folder."""
+    reasons = []
+    for field in SETTINGS_TEXT_KEYS:
+        if not isinstance(settings.get(field), str) or not settings[field].strip():
+            reasons.append(f"the settings file has no {field}")
+    for field in HOME_SETTINGS:
+        value = settings.get(field)
+        if field == "result_dir" and isinstance(value, str) and unusable_character_reason(value):
+            # Refused before any claim, and before the other tests of the path, which would give a second reason for the same value (#158).
+            # The reason does not carry the character, so it prints as it is. Without it the step gave error with UnicodeEncodeError or
+            # ValueError before the claim, or for U+DC80 to U+DCFF ran the variants and then could not store the result.
+            reasons.append(unusable_character_reason(value))
+        elif isinstance(value, str) and names_another_home(value):
+            reasons.append(f"the settings file's {field} must not start with ~ and a name: only a ~ alone or before a slash is the home folder")
+        elif field in ABSOLUTE_SETTINGS and isinstance(value, str) and value.strip() and (reads_an_empty_home(value) or not is_absolute_folder(value)):
+            reasons.append(f"the settings file's {field} must be an absolute path")
+    timeout = settings.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
+    if not is_int(timeout) or not MIN_TIMEOUT_SECONDS <= timeout <= MAX_TIMEOUT_SECONDS:
+        reasons.append(f"the settings file's timeout_seconds must be a whole number from {MIN_TIMEOUT_SECONDS} to {MAX_TIMEOUT_SECONDS}")
+    if "sqlcmd" in settings and (not isinstance(settings["sqlcmd"], str) or not settings["sqlcmd"].strip()):
+        reasons.append("the settings file's sqlcmd must be the name or path of sqlcmd")
+    if not isinstance(settings.get("harness_sha256"), str) or not HARNESS_SHA256.fullmatch(settings["harness_sha256"]):
+        reasons.append("the settings file's harness_sha256 must be the 64 hexadecimal digits that install.sql printed")
+    return reasons
+
+
+def default_settings_path():
+    return Path.home() / ".step-runner" / "fix-test.json"
+
+
+def load_settings(path):
+    """(settings, reasons). The settings file is a JSON object. A file that cannot be read is a reason, and the step makes no call."""
+    try:
+        with open(path, "rb") as f:
+            settings = json.loads(f.read().decode("utf-8-sig"), parse_constant=refuse_constant)
+        if not isinstance(settings, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError) as problem:
+        return {}, [f"the settings file could not be read as a JSON object: {problem.__class__.__name__}"]
+    return settings, []
+
+
+def check_input(document):
+    """(reasons, run_key, request_id, action). Every reason is exact and in a fixed order."""
+    reasons = []
+    for key in sorted(k for k in document if k not in INPUT_KEYS)[:10]:
+        if key == "config":
+            reasons.append("the input has a config, and the step takes its program, server, login and password file from the settings file only")
+        elif key == "result_dir":
+            reasons.append("the input has a result_dir, and the step takes the result folder from the settings file only")
+        else:
+            reasons.append(f"the input has a key that the step does not take: {key[:40]!r}")
+    run_key, request_id = document.get("run_key"), document.get("request_id")
+    if not isinstance(run_key, str) or not RUN_KEY.fullmatch(run_key) or run_key in (".", "..") or WINDOWS_DEVICE.fullmatch(run_key):
+        reasons.append("run_key must be 1 to 80 letters, digits, dots, underscores or hyphens, and not a Windows device name")
+    if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
+        reasons.append("request_id must be 1 to 64 letters, digits, underscores or hyphens")
+    digest = document.get("payload_hash")
+    if not isinstance(digest, str) or not digest:
+        reasons.append("payload_hash is missing")
+    token = document.get("approval_token")
+    if not isinstance(token, str) or not token.strip():
+        reasons.append("approval_token is missing")
+    action = document.get("action")
+    if not isinstance(action, dict):
+        reasons.append("action is missing")
+        return reasons, run_key, request_id, {}
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else None
+    if action.get("kind") != KIND:
+        reasons.append(f"action.kind must be {KIND}")
+    if payload is None:
+        reasons.append("action.payload is missing")
+        return reasons, run_key, request_id, action
+    copy = payload.get("copy")
+    if not isinstance(copy, dict) or not isinstance(copy.get("server"), str) or not isinstance(copy.get("database"), str):
+        reasons.append("action.payload.copy needs a server and a database")
+    source = payload.get("source")
+    if not isinstance(source, dict) or not isinstance(source.get("server"), str) or not source["server"].strip() \
+            or not isinstance(source.get("database"), str):
+        reasons.append("action.payload.source needs a server and a database")
+    runs = payload.get("runs")
+    if not is_int(runs) or not 1 <= runs <= MAX_RUNS:
+        reasons.append(f"action.payload.runs must be a whole number from 1 to {MAX_RUNS}")
+    columns = payload.get("result_columns")
+    if columns is not None and (not isinstance(columns, str) or not columns.strip()):
+        reasons.append("action.payload.result_columns must be null or the column list as text")
+    elif isinstance(columns, str) and len(columns) > MAX_RESULT_COLUMNS_CHARS:
+        reasons.append(f"action.payload.result_columns is {len(columns)} characters, and the most that it takes is {MAX_RESULT_COLUMNS_CHARS}")
+    variants = payload.get("variants")
+    if not isinstance(variants, list) or len(variants) < 2:
+        reasons.append("action.payload.variants needs the original and at least one other variant")
+        return reasons, run_key, request_id, action
+    if len(variants) > MAX_VARIANTS:
+        reasons.append(f"action.payload.variants holds {len(variants)} variants, and the most that one run takes is {MAX_VARIANTS}")
+        return reasons, run_key, request_id, action
+    seen = set()
+    for number, variant in enumerate(variants, 1):
+        where = f"action.payload.variants[{number}]"
+        if not isinstance(variant, dict) or not is_int(variant.get("variant_id")):
+            reasons.append(f"{where} needs a whole number variant_id")
+            continue
+        if variant["variant_id"] in seen:
+            reasons.append(f"{where} repeats variant_id {variant['variant_id']}")
+        seen.add(variant["variant_id"])
+        name, sql = variant.get("variant_name"), variant.get("variant_sql")
+        if not isinstance(name, str) or not 1 <= len(name) <= 100:
+            reasons.append(f"{where} needs a variant_name of 1 to 100 characters")
+        if not isinstance(sql, str) or not sql.strip():
+            reasons.append(f"{where} needs variant_sql")
+        elif len(sql) > MAX_VARIANT_CHARS:
+            reasons.append(f"{where} variant_sql is {len(sql)} characters, and the most that a variant takes is {MAX_VARIANT_CHARS}")
+            continue
+        for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
+            try:
+                if isinstance(text, str):
+                    hex_of(text)
+            except UnicodeEncodeError:
+                reasons.append(f"{where} {field} is not text that SQL Server can hold")
+    return reasons, run_key, request_id, action
+
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
+
+def check_request_id(run_key, request_id, action):
+    """The request ID is approval-gate's ID for this run and this action, so a new request_id cannot run the same action again."""
+    if request_id != request_id_for(run_key, payload_hash(action)):
+        return ["request_id is not the ID that approval-gate makes for this run_key and this action"]
+    return []
+
+
+def b64url_decode(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def read_token(token):
+    """(signing_input, signature, claims, reasons). The token is three base64url parts. The header must say RS256, so a
+    token with alg none, or another algorithm, never reaches openssl. The claims are read here and trusted only after the
+    signature verifies."""
+    parts = token.split(".")
+    if len(parts) != 3 or not all(TOKEN_PART.fullmatch(part) for part in parts):
+        return None, None, None, ["approval_token is not a compact token of three base64url parts"]
+    try:
+        header = json.loads(b64url_decode(parts[0]).decode("utf-8"), parse_constant=refuse_constant)
+        claims = json.loads(b64url_decode(parts[1]).decode("utf-8"), parse_constant=refuse_constant)
+        signature = b64url_decode(parts[2])
+    except (ValueError, RecursionError):  # bad base64, bad UTF-8, bad JSON, a JSON constant that is not JSON, or a part nested too deep (#493 item 1)
+        return None, None, None, ["approval_token does not decode as a header, claims and a signature"]
+    if not isinstance(header, dict) or not isinstance(claims, dict):
+        return None, None, None, ["approval_token does not decode as a header, claims and a signature"]
+    if header.get("alg") != TOKEN_ALGORITHM:
+        return None, None, None, ["the token's header does not say RS256"]
+    if base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii") != parts[2]:
+        return None, None, None, ["the token's third part is not the standard base64url text of its signature"]
+    return (parts[0] + "." + parts[1]).encode("ascii"), signature, claims, []
+
+
+def der_item(data, at, tag):
+    """(contents, end) of the DER item with this tag at `at` of `data`. ValueError for any other tag, a length that is not the
+    shortest or that runs past the data."""
+    if at + 2 > len(data) or data[at] != tag:
+        raise ValueError("not the DER item that was expected")
+    size, at = data[at + 1], at + 2
+    if size & 0x80:
+        count = size & 0x7F
+        if not 1 <= count <= 4 or at + count > len(data) or data[at] == 0:
+            raise ValueError("a DER length that this reader does not take")
+        size, at = int.from_bytes(data[at:at + count], "big"), at + count
+        if size < 0x80:
+            raise ValueError("a DER length that is not the shortest")
+    if at + size > len(data):
+        raise ValueError("a DER item that runs past the data")
+    return data[at:at + size], at + size
+
+
+def pem_block_count(pem):
+    """The -----BEGIN texts in the key file's text, at any place in a line, so a BEGIN line of a PEM block of any kind counts,
+    and so does a note line that holds the text. openssl reads a block at each BEGIN line, so the reader takes a file of exactly
+    one (#304): a private key beside the approver's public key is a setup mistake, and is refused."""
+    return pem.count(b"-----BEGIN")
+
+
+def rsa_key_size(pem):
+    """(the size in bytes of the RSA key in the PEM text, the PEM block it was read from, reasons). The key is read here, with no
+    second process: the file's one PEM block (pem_block_count; a file of two or more blocks of any kind is KEY_MANY_BLOCKS), which
+    PUBLIC_KEY_PEM matches, of a SubjectPublicKeyInfo whose algorithm is rsaEncryption
+    with NULL parameters, and an RSAPublicKey of a positive modulus and an odd public exponent of 3 or more (under an exponent
+    of 1 the padded digest itself verifies as a signature) of at most RSA_MAX_EXPONENT_BITS bits, with a modulus of at most
+    RSA_MAX_BITS bits (openssl refuses larger ones only inside the check, where they read as a signature that does not verify). Anything else, and any byte left over at any level, is refused: a
+    key of another kind with KEY_NOT_RSA, a modulus under RSA_MIN_BITS bits with KEY_TOO_SMALL, the rest with KEY_NOT_READ.
+    openssl is given that block alone, never the file: openssl also loads blocks that the pattern skips, so the key whose kind
+    and size are checked here is the key that verifies."""
+    match, blocks = PUBLIC_KEY_PEM.search(pem), pem_block_count(pem)
+    if blocks > 1:
+        return None, None, [KEY_MANY_BLOCKS]
+    if match is None or blocks != 1:
+        return None, None, [KEY_NOT_READ]
+    try:
+        der = base64.b64decode(b"".join(match.group(1).split()), validate=True)
+        spki, end = der_item(der, 0, 0x30)
+        algorithm, at = der_item(spki, 0, 0x30)
+        key, key_end = der_item(spki, at, 0x03)
+        if end != len(der) or key_end != len(spki):
+            raise ValueError("bytes after the key")
+        if algorithm != RSA_ALGORITHM:
+            return None, None, [KEY_NOT_RSA]
+        if key[:1] != b"\x00":
+            raise ValueError("a bit string with unused bits")
+        rsa, end = der_item(key, 1, 0x30)
+        modulus, at = der_item(rsa, 0, 0x02)
+        exponent, rsa_end = der_item(rsa, at, 0x02)
+        if end != len(key) or rsa_end != len(rsa) or not modulus or not exponent or (modulus[0] | exponent[0]) & 0x80 \
+                or not exponent[-1] & 1 or int.from_bytes(exponent, "big") < 3:
+            raise ValueError("an RSAPublicKey that is not a positive modulus and an odd exponent of 3 or more")
+    except ValueError:  # bad base64 (binascii.Error is a ValueError) or DER that this reader does not follow
+        return None, None, [KEY_NOT_READ]
+    bits = int.from_bytes(modulus, "big").bit_length()
+    if not bits or bits > RSA_MAX_BITS or int.from_bytes(exponent, "big").bit_length() > RSA_MAX_EXPONENT_BITS:
+        return None, None, [KEY_NOT_READ]
+    if bits < RSA_MIN_BITS:
+        return None, None, [KEY_TOO_SMALL.format(bits=bits, minimum=RSA_MIN_BITS)]
+    return (bits + 7) // 8, match.group(0) + b"\n", []
+
+
+def verify_signature(signing_input, signature, key_path):
+    """Reasons the RS256 signature does not verify. The key must be an RSA public key of RSA_MIN_BITS bits or more (rsa_key_size), and a signature that is not
+    exactly the key's size in bytes does not verify, as a JWT library says; neither reaches openssl. openssl does the check, on
+    files in a new temporary folder (the PEM block that was read, the signing input and the signature), in one call. Only openssl's own verdict (VERIFY_FAILED on standard output) is a signature
+    that does not verify. Any other failure, such as a key file that openssl cannot load as a public key, is a check that could
+    not be made."""
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        return ["the openssl command was not found on PATH, so the signature of the token cannot be checked"]
+    try:
+        with open(key_path, "rb") as f:
+            size, block, reasons = rsa_key_size(f.read())
+    except OSError as problem:
+        return [f"the approver's public key file could not be read: {problem.__class__.__name__}"]
+    if reasons:
+        return reasons
+    if len(signature) != size:  # openssl reads only the key's size of signature bytes and ignores the rest (issue 251)
+        return [NOT_VERIFIED]
+    with tempfile.TemporaryDirectory(prefix="fix-test-") as folder:
+        block_path, data_path, signature_path = (os.path.join(folder, name) for name in ("public-key.pem", "signing-input", "signature"))
+        for path, content in ((block_path, block), (data_path, signing_input), (signature_path, signature)):
+            with open(path, "wb") as f:
+                f.write(content)
+        try:
+            done = run_openssl([openssl, "dgst", "-sha256", "-verify", block_path, "-signature", signature_path, data_path])
+        except (subprocess.TimeoutExpired, OSError) as problem:
+            return [f"the openssl command could not check the signature: {problem.__class__.__name__}"]
+    if done.returncode != 0 and VERIFY_FAILED.search(done.stdout or b""):
+        return [NOT_VERIFIED]
+    if done.returncode != 0:
+        return ["openssl could not load the approver's public key, so the signature of the token cannot be checked"]
+    return []
+
+
+def run_openssl(command):
+    return subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=OPENSSL_TIMEOUT_SECONDS)
+
+
+def check_claims(claims, request_id, action, settings):
+    """The claims of a token whose signature verified: approval-gate's own rules for iss, exp, sub and the one decision,
+    then that the decision is approve and is for this action."""
+    reasons = (check_sub(claims) + check_decisions_list(claims) + check_iss(claims) + check_exp_number(claims)
+               + check_not_expired(claims, now_utc()) + check_key_owner(claims, settings["approver_key_owner"]))
+    if reasons:
+        return reasons
+    entries = entries_for(claims, request_id)
+    reasons = check_one_entry(entries)
+    if reasons:
+        return reasons
+    if not entries:
+        return ["the token has no decision for this request"]
+    entry = entries[0]
+    reasons = check_entry_hash(entry) + check_entry_decision(entry)
+    if reasons:
+        return reasons
+    return check_approved(entry) + check_entry_is_for_action(entry, action)
+
+
+def check_approved(entry):
+    return [] if entry["decision"] == "approve" else [f"the token's decision for this request is {entry['decision']}, not approve"]
+
+
+def check_entry_is_for_action(entry, action):
+    return [] if entry["payload_hash"] == payload_hash(action) else ["the decision's payload_hash is not the hash of the action"]
+
+
+def check_token(token, request_id, action, settings):
+    """Reasons the step may not run: the signature of the token, then its claims. Nothing in the input can make this pass
+    but a token that the approver's key signed for this request."""
+    signing_input, signature, claims, reasons = read_token(token)
+    if reasons:
+        return reasons
+    key_path = home_path(settings["approver_public_key"])
+    try:
+        with open(key_path, "rb"):
+            pass
+    except OSError as problem:
+        return [f"the approver's public key file could not be read: {problem.__class__.__name__}"]
+    reasons = verify_signature(signing_input, signature, key_path)
+    return reasons or check_claims(claims, request_id, action, settings)
+
+
+def check_target_text(action, settings):
+    configured = f"{settings['server']}/{settings['database']}"
+    if action.get("target") != configured:
+        return [f"the action's target {str(action.get('target'))[:200]!r} is not the configured copy {configured!r}"]
+    return []
+
+
+def check_copy(action, settings):
+    copy = action["payload"]["copy"]
+    if copy["server"] != settings["server"] or copy["database"] != settings["database"]:
+        return [f"the action's copy {copy['server'][:100]}/{copy['database'][:100]} is not the configured copy "
+                f"{settings['server']}/{settings['database']}"]
+    return []
+
+
+def check_copy_of(action, settings):
+    source = action["payload"]["source"]["database"]
+    if source != settings["copy_of"]:
+        return [f"the finding's database {source[:100]!r} is not the configured copy_of {settings['copy_of']!r}"]
+    return []
+
+
+def check_hash(action, digest):
+    if payload_hash(action) != digest:
+        return ["payload_hash is not the hash of the action, so this is not the action that was approved"]
+    return []
+
+
+def build_checks(payload, settings):
+    """The check SELECT: one row of named values, kept in #fix_test_checks and returned first. The batch never names a
+    database, so DB_NAME() is the one that sqlcmd -d gave. The expected names and the harness hash are hex, like the variants."""
+    fills = {"database_hex": hex_of(settings["database"]), "source_hex": hex_of(payload["source"]["server"]),
+             "sha_hex": settings["harness_sha256"].upper()}
+    columns = ",\n".join(f"    {name} = {sql.format(**fills)}" for name, sql, _ in CHECKS)
+    shown = ",\n".join(f"    c.{name}" for name in CHECK_COLUMNS)
+    # The empty RAISERROR WITH NOWAIT sends the check row to the client now. A small result stays in the server's output buffer
+    # until it fills or something flushes it, so without this a call that ends in the variants (the -t limit, a killed client)
+    # would show no check row, although the checks had passed and the variants had started.
+    return (OBJECT_MATCHES + f"SELECT\n{columns}\nINTO #fix_test_checks;\n\nSELECT\n{shown}\nFROM #fix_test_checks AS c;\n\n"
+            "RAISERROR(N'', 0, 1) WITH NOWAIT;\n\n")
+
+
+def build_gate():
+    """Stop the batch, in the same session as the checks, unless every check has its wanted value. A NULL fails."""
+    wanted = "\n    AND   ".join(f"c.{name} = {want}" for name, _, want in CHECKS if want is not None)
+    return f"IF NOT EXISTS\n(\n    SELECT\n        1/0\n    FROM #fix_test_checks AS c\n    WHERE {wanted}\n)\nBEGIN\n    RETURN;\nEND;\n\n"
+
+
+# The hash of the rows of #variants. A variant runs in the same session as the batch, and a temp table needs no right,
+# so a variant could change the text of a later variant or add one. The batch hashes the rows before the harness and
+# after it, and a difference is reported as a FIXTEST_TAMPER row. The hash catches only a change that is still there when
+# the harness returns: a variant that rewrites a later variant with a text that puts the old text back when it runs is not
+# seen (#42, E). The course harness reads #variants through a FAST_FORWARD cursor while the variants run and does not copy
+# it first, so the contract "copy #variants into a table variable before the first variant" is not met as written. What stands
+# in front of this hash is the approver reading the exact text of every variant. The check of query-variants does not parse
+# T-SQL: it refuses an UPDATE of any table, #variants too (UPDATE has no exception), and it lets an INSERT into a session #temp
+# table and a DROP TABLE of one through only when the same text made that table earlier or the original writes it, so an INSERT into #variants or a DROP of
+# #variants or #results is refused (#493 item 3).
+VARIANTS_HASH = """HASHBYTES
+    (
+        'SHA2_256',
+        CONVERT
+        (
+            varchar(max),
+            (
+                SELECT
+                    CONVERT(varchar(64), HASHBYTES('SHA2_256', CONCAT(v.variant_id, NCHAR(31), v.variant_name, NCHAR(31), v.variant_sql)), 2)
+                FROM #variants AS v
+                ORDER BY
+                    v.variant_id
+                FOR XML PATH('')
+            )
+        )
+    )"""
+
+
+def build_run_batch(payload, settings):
+    """The one batch, pure ASCII. It checks, stops when a check fails, and only then runs the variants, all in one session.
+    Variants are hex, so nothing in them is read as T-SQL, GO or a sqlcmd variable."""
+    rows = ",\n".join(
+        f"    ({v['variant_id']}, CONVERT(nvarchar(100), 0x{hex_of(v['variant_name'])}), CONVERT(nvarchar(max), 0x{hex_of(v['variant_sql'])}))"
+        for v in payload["variants"])
+    columns = payload.get("result_columns")
+    columns_sql = "NULL" if columns is None else f"CONVERT(nvarchar(max), 0x{hex_of(columns)})"
+    # QUOTED_IDENTIFIER is off in sqlcmd, and the .value() calls of the check row fail without it.
+    # An error in the harness comes back as one row marked FIXTEST_ERROR, with its number, severity and text.
+    return ("SET NOCOUNT ON;\nSET QUOTED_IDENTIFIER ON;\n\n" + build_checks(payload, settings) + build_gate() +
+            "CREATE TABLE #variants (variant_id integer NOT NULL, variant_name nvarchar(100) NOT NULL, variant_sql nvarchar(max) NOT NULL);\n"
+            f"INSERT #variants WITH (TABLOCK) (variant_id, variant_name, variant_sql) VALUES\n{rows};\n\n"
+            f"DECLARE\n    @variants_hash varbinary(32) = {VARIANTS_HASH};\n\n"
+            "BEGIN TRY\n"
+            f"    EXECUTE {HARNESS} @runs = {payload['runs']}, @result_columns = {columns_sql};\n"
+            "END TRY\n"
+            "BEGIN CATCH\n"
+            "    SELECT 'FIXTEST_ERROR', ERROR_NUMBER(), ERROR_SEVERITY(), ERROR_MESSAGE();\n"
+            "END CATCH;\n\n"
+            "BEGIN TRY\n"
+            f"    IF ISNULL({VARIANTS_HASH}, 0x) <> ISNULL(@variants_hash, 0x)\n"
+            "    BEGIN\n"
+            "        SELECT 'FIXTEST_TAMPER';\n"
+            "    END;\n"
+            "END TRY\n"
+            "BEGIN CATCH\n"
+            "    SELECT 'FIXTEST_TAMPER';\n"
+            "END CATCH;\n")
+
+
+def read_password(settings):
+    """(password, reason). The file holds only the password."""
+    try:
+        with open(home_path(settings["password_file"]), encoding="utf-8") as f:
+            password = f.read().strip("\r\n")
+    except (OSError, UnicodeDecodeError):
+        return None, "the password file could not be read"
+    if not password:
+        return None, "the password file is empty"
+    return password, None
+
+
+class Unreached(Exception):
+    """sqlcmd ended by itself with an exit code over 0, no rows and its own login timeout line: the run never logged in, so nothing
+    ran and the claim is released."""
+
+
+class CallFailed(Exception):
+    """The call failed or ran out of time (sqlcmd -t, or the client killed at timeout_seconds) with nothing that shows that no variant
+    ran. `out` is what it printed before that. A check row in it with every check passed, or no check row at all, means the variants
+    may have run, and the step keeps the claim. A check row with a failed check means nothing ran, because the gate stopped the batch."""
+
+    def __init__(self, message, out=""):
+        super().__init__(message)
+        self.out = out
+
+
+class BatchFailed(Exception):
+    """sqlcmd ended by itself with an exit code over 0, no rows on stdout, a server error line on stderr (`Msg <n>, Level <11 to 25>`)
+    and no line of its -t limit. The check row goes to the client before the gate (RAISERROR WITH NOWAIT), and sqlcmd writes out what
+    it got when it ends, so a call with no check row on stdout and an error from the server failed before the checks, and no variant
+    ran. The claim is released. Any other call with no check row keeps it (#104 finding 1)."""
+
+
+class Refused(Exception):
+    """sqlcmd reached the server and the login was refused."""
+
+
+def scrub(text, password):
+    return text.replace(password, "<password>") if password else text
+
+
+def child_environment(password):
+    """The environment of sqlcmd: ours without any SQLCMD* variable, in any letter case, plus the password. A SQLCMDUSER,
+    SQLCMDINI or SQLCMDPASSWORD that the account already has must not reach a run as this login."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("SQLCMD")}
+    env["SQLCMDPASSWORD"] = password
+    return env
+
+
+def sqlcmd_arguments(exe, settings, path):
+    """-x: no sqlcmd variable substitution. -b: exit on error. -h -1 -W: rows only, trimmed.
+    -k2: control characters in the data become a space, so a cell can hold no separator or line break.
+    -r1: messages go to stderr, so stdout holds only the result rows. There is no -P: the password is in the environment.
+    -l: the login gives up after LOGIN_TIMEOUT_SECONDS, so a slow login cannot use up the margin of -t.
+    -t: sqlcmd cancels the batch on the server a few seconds before the step kills the client (see query_timeout)."""
+    return [exe, "-S", settings["server"], "-d", settings["database"], "-U", settings["login"], "-x", "-b", "-h", "-1", "-W",
+            "-k2", "-r1", "-l", str(LOGIN_TIMEOUT_SECONDS), "-t", str(query_timeout(settings)), "-s", SEPARATOR, "-i", path]
+
+
+def timeout_of(settings):
+    return settings.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
+
+
+def query_timeout(settings):
+    """The whole seconds for sqlcmd -t: the login's and the margin's seconds under timeout_seconds. check_settings keeps
+    timeout_seconds from MIN_TIMEOUT_SECONDS to MAX_TIMEOUT_SECONDS, which makes this 1 to 65534, the range of sqlcmd -t."""
+    return timeout_of(settings) - LOGIN_TIMEOUT_SECONDS - CANCEL_MARGIN_SECONDS
+
+
+class OutputTooLarge(Exception):
+    """sqlcmd wrote more than MAX_OUTPUT_BYTES to stdout and stderr together, and the step killed it (#476). `out` and `err` are what was read."""
+
+    def __init__(self, out, err):
+        super().__init__(f"sqlcmd wrote more than {MAX_OUTPUT_BYTES} bytes, so the step stopped it")
+        self.out = out
+        self.err = err
+
+
+def run_sqlcmd(command, env, timeout):
+    """Run sqlcmd and return (as subprocess.run does) its exit code and its stdout and stderr, read through two threads that keep MAX_OUTPUT_BYTES
+    in all, the two streams together, and not a byte more (#476). A variant that loops and prints would otherwise fill the memory of the runner
+    host before the time limit. At the first byte over the cap sqlcmd is killed and OutputTooLarge carries what was kept. At the time limit it is
+    killed and TimeoutExpired carries it. Each reader is joined only for the time that is left, and at least READER_GRACE_SECONDS, so a child of
+    sqlcmd that outlives it and holds the pipe cannot hold the call past its limit: the call then answers with TimeoutExpired (OutputTooLarge when
+    the cap was passed), and the reader that is still running closes its pipe when the pipe ends."""
+    started = time.monotonic()
+    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    kept = {"out": bytearray(), "err": bytearray()}
+    state = {"kept": 0, "over": False}
+    lock = threading.Lock()
+
+    def drain(pipe, into):
+        try:
+            while True:
+                chunk = pipe.read1(65536)
+                if not chunk:
+                    return
+                with lock:
+                    room = MAX_OUTPUT_BYTES - state["kept"]
+                    taken = chunk[:max(0, room)]
+                    into.extend(taken)
+                    state["kept"] += len(taken)
+                    if len(taken) < len(chunk) and not state["over"]:
+                        state["over"] = True
+                        process.kill()
+        finally:
+            pipe.close()  # the reader that uses a pipe closes it, so a reader that is still running never has its pipe closed under it
+
+    readers = [threading.Thread(target=drain, args=(process.stdout, kept["out"]), daemon=True),
+               threading.Thread(target=drain, args=(process.stderr, kept["err"]), daemon=True)]
+    for reader in readers:
+        reader.start()
+    expired = False
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        expired = True
+        process.kill()
+        process.wait()
+    now = time.monotonic()
+    until = now + READER_GRACE_SECONDS if expired else max(started + timeout, now + READER_GRACE_SECONDS)
+    for reader in readers:
+        reader.join(max(0.0, until - time.monotonic()))
+    held = any(reader.is_alive() for reader in readers)
+    if state["over"]:
+        raise OutputTooLarge(bytes(kept["out"]), bytes(kept["err"]))
+    if expired or held:
+        raise subprocess.TimeoutExpired(command, timeout, output=bytes(kept["out"]), stderr=bytes(kept["err"]))
+    return subprocess.CompletedProcess(command, process.returncode, bytes(kept["out"]), bytes(kept["err"]))
+
+
+def call_sqlcmd(batch, settings, password):
+    """Run one batch. Returns stdout. The password is only in the child's SQLCMDPASSWORD."""
+    exe = shutil.which(settings.get("sqlcmd", "sqlcmd"))
+    if exe is None:
+        raise FileNotFoundError("sqlcmd was not found")
+    env = child_environment(password)
+    fd, path = tempfile.mkstemp(prefix="fix-test-", suffix=".sql")
+    try:
+        with os.fdopen(fd, "w", encoding="ascii", newline="\n") as f:
+            f.write(batch)
+        command = sqlcmd_arguments(exe, settings, path)
+        try:
+            done = run_sqlcmd(command, env, timeout_of(settings))
+        except subprocess.TimeoutExpired as problem:
+            raise killed_client(problem, timeout_of(settings), password)
+        except OutputTooLarge as problem:  # the claim stays: the variants ran or were running (#476)
+            raise CallFailed(str(problem), scrub(problem.out.decode("utf-8", "replace"), password))
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    out = scrub(done.stdout.decode("utf-8", "replace"), password)
+    err = scrub(done.stderr.decode("utf-8", "replace"), password)
+    if not ended_cleanly(done.returncode) and (not out.strip() or refusal_only(done.returncode, out)):
+        text = joined_text(err, out)
+        if login_refused(done.returncode, text):
+            raise Refused()
+        if never_logged_in(done.returncode, err):
+            raise Unreached("the server could not be reached")
+        said = failed_with_exit_code(done.returncode, ' '.join(text.split())[:200])
+        if failed_before_the_checks(done.returncode, out, err):
+            raise BatchFailed(said)
+        raise CallFailed(said)
+    if not ended_cleanly(done.returncode):  # rows came back and the exit code is still not 0: the call ran, whatever stderr says
+        raise failed_after_rows(done.returncode, out, err)
+    if stopped_at_time_limit(out, err):  # the -t limit: the ODBC sqlcmd exits 0, and the batch was cancelled on the server
+        raise CallFailed(f"sqlcmd stopped the batch at its own time limit of {query_timeout(settings)} seconds", out)
+    return out
+
+
+def joined_text(err, out):
+    """Stderr and stdout as one text, with a line break between them. The Go sqlcmd's refusal can be on stdout (#167), and a last line of
+    stderr with no line break would otherwise take the refusal into its own line, so the refusal would no longer start a line (#178)."""
+    return err + "\n" + out
+
+
+def ended_cleanly(code):
+    """Only an exit code of 0 is a clean end. A code under 0 is a death by a signal, so the rows before it may be only a part of the
+    output, and the tamper check comes after the rows of the harness (#126)."""
+    return code == 0
+
+
+def login_refused(code, text):
+    """True for a call that ended by itself with an exit code over 0 and a refused-login text. A code under 0 is a death by a signal and
+    says nothing of what ran: stderr can hold a PRINT line of a variant with the same words (#126)."""
+    return code > 0 and LOGIN_REFUSED.search(text) is not None
+
+
+def refusal_only(code, out):
+    """True when stdout holds nothing but refusal lines and the call ended by itself with an exit code over 0. The Go sqlcmd writes its refusal of
+    the login to stdout (#167). Any other line on stdout, a row of the harness or the refusal words inside other text, makes it rows again and the
+    claim stays. A variant's text cannot start a line with the refusal words: every call that reached the batch prints the check row first, and that row
+    starts with the database name, so the first line of its stdout is never a refusal line. Both readings of a line must hold (#178, #184): the line
+    feed split agrees with LOGIN_REFUSED, whose (?m)^ starts a line only after a line feed, and splitlines() agrees with split_check, which reads the
+    check row with splitlines(), so a check row after U+2028 is a row of its own and keeps the claim."""
+    lines = [line for line in out.split("\n") if line.strip()]  # line feeds only: the reading of LOGIN_REFUSED (#178)
+    pieces = [line for line in out.splitlines() if line.strip()]  # split_check reads the check row with splitlines(), so both readings must hold (#184)
+    return code > 0 and bool(lines) and all(LOGIN_REFUSED.match(line) for line in lines + pieces)
+
+
+def failed_after_rows(code, out, err):
+    """The error for a call that returned rows and still ended with an exit code that is not 0: the call ran, whatever stderr says, so
+    the claim stays (#104 finding 1, side effect)."""
+    return CallFailed(f"sqlcmd failed with exit code {code} after it returned rows", out)
+
+
+def failed_with_exit_code(code, text):
+    """What the reason says of a sqlcmd that ended with an exit code and no rows. With nothing on stderr there is no text, and the
+    reason ends at the exit code: kept_error cuts the trailing dots and spaces, which left `exit code 1:.` after a bare colon."""
+    return f"sqlcmd failed with exit code {code}: {text}" if text else f"sqlcmd failed with exit code {code}"
+
+
+def stopped_at_time_limit(out, err):
+    """True when sqlcmd wrote the line of its own -t limit. Only stderr is read: stdout holds the rows of the harness, and an
+    error_message in one of them is text from the copy that can say anything, "Query timeout expired" among it."""
+    return QUERY_TIMEOUT.search(err) is not None
+
+
+def killed_client(problem, seconds, password):
+    """The error for a client that the step killed at its limit. The claim stays whatever stderr says, unless the check row shows a
+    failed check (the caller reads it): with -l 5 a client that still runs at the limit got past the login, and a network error
+    can come after the variants started (#104 finding 1, part c)."""
+    partial = problem.stdout if isinstance(problem.stdout, bytes) else b""
+    return CallFailed(f"sqlcmd did not finish in {seconds} seconds", scrub(partial.decode("utf-8", "replace"), password))
+
+
+def never_logged_in(code, err):
+    """True for a call that ended by itself with an exit code over 0 and sqlcmd's own login timeout line. A code under 0 is a death
+    by a signal, which says nothing of what ran."""
+    return code > 0 and LOGIN_TIMEOUT.search(err) is not None
+
+
+def failed_before_the_checks(code, out, err):
+    """True for a call that ended by itself with an exit code over 0 and no row on stdout (the caller has checked the rows), when
+    stderr has a server error line and not the line of the -t limit. A code under 0 is a death by a signal: sqlcmd may have lost
+    stdout that it had not written, and stderr also carries PRINT text and warnings from the variants, so only a server error line
+    on a call that ended by itself shows that the batch failed before the checks. Any other call keeps the claim (#104 finding 1)."""
+    return code > 0 and SERVER_ERROR.search(err) is not None and not stopped_at_time_limit(out, err)
+
+
+def rows_of(stdout):
+    return [line.split(SEPARATOR) for line in stdout.splitlines() if line.strip()]
+
+
+def flag_check(column, reason, when=None):
+    """A check on one value of the check row. It passes when the value is the wanted one: a NULL, or a value that is
+    not there, is a failed check. `when` is a test of the row that says whether the check is asked at all."""
+    wanted = {name: want for name, _, want in CHECKS}[column]
+
+    def check(cells, settings):
+        if (when is None or when(cells)) and cells[column] != wanted:
+            return [reason(cells, settings)]
+        return []
+    return check
+
+
+def harness_there(cells):
+    return cells["harness_exists"] == "1"
+
+
+def role_reason(label, function, column):
+    return lambda cells, settings: f"the login is a member of {label} ({function} gave {cells[column]})"
+
+
+def extra_names(cells, column):
+    return cells[column + "_names"]
+
+
+# In the order of CHECKS. Every one must pass before anything runs. Each reason is exact.
+RIGHTS_CHECKS = (
+    flag_check("database_is_copy", lambda cells, settings:
+               f"the connection is in database {cells['database_name']!r}, not the configured copy {settings['database']!r}"),
+    flag_check("marker_present", lambda cells, settings: "the database has no extended property agent_workflows_copy"),
+    flag_check("marker_matches", lambda cells, settings:
+               "the extended property agent_workflows_copy does not hold this instance and database as <instance>/<database>, "
+               "so this is not the copy that was marked", when=lambda cells: cells["marker_present"] == "1"),
+    flag_check("is_source_instance", lambda cells, settings:
+               f"the instance {cells['server_name']!r} is the instance of the source database, and a copy must not run on it"),
+    flag_check("is_sysadmin", role_reason("sysadmin", "IS_SRVROLEMEMBER", "is_sysadmin")),
+    flag_check("is_db_owner", role_reason("db_owner", "IS_MEMBER", "is_db_owner")),
+    flag_check("is_db_datawriter", role_reason("db_datawriter", "IS_MEMBER", "is_db_datawriter")),
+    flag_check("is_db_ddladmin", role_reason("db_ddladmin", "IS_MEMBER", "is_db_ddladmin")),
+    flag_check("server_permissions_extra", lambda cells, settings:
+               f"the login has server permissions that are not on the allow list: {extra_names(cells, 'server_permissions_extra')}"),
+    flag_check("database_permissions_extra", lambda cells, settings:
+               f"the login has database permissions that are not on the allow list: {extra_names(cells, 'database_permissions_extra')}"),
+    flag_check("objects_with_changing_rights", lambda cells, settings:
+               f"the login has a right that can change data on {cells['objects_with_changing_rights']} objects, "
+               f"for example {extra_names(cells, 'objects_with_changing_rights')}"),
+    flag_check("schemas_with_changing_rights", lambda cells, settings:
+               f"the login has a right that can change data on {cells['schemas_with_changing_rights']} schemas"),
+    flag_check("impersonable_principals", lambda cells, settings:
+               f"the login can impersonate {cells['impersonable_principals']} users or logins"),
+    flag_check("other_databases", lambda cells, settings:
+               f"the login can open {cells['other_databases']} other databases besides the copy, master, tempdb and msdb"),
+    flag_check("linked_servers", lambda cells, settings: f"the instance has {cells['linked_servers']} linked servers"),
+    flag_check("instance_settings_on", lambda cells, settings:
+               f"the instance has these settings on: {extra_names(cells, 'instance_settings_on')}"),
+    flag_check("is_trustworthy", lambda cells, settings: f"the copy has TRUSTWORTHY on (the value is {cells['is_trustworthy']})"),
+    flag_check("is_db_chaining", lambda cells, settings: f"the copy has DB_CHAINING on (the value is {cells['is_db_chaining']})"),
+    flag_check("harness_exists", lambda cells, settings: f"{HARNESS} is not in the database"),
+    flag_check("harness_executable", lambda cells, settings: f"the login cannot execute {HARNESS}", when=harness_there),
+    flag_check("harness_definition_visible", lambda cells, settings:
+               f"the login cannot view the definition of {HARNESS}, so the step cannot check it", when=harness_there),
+    flag_check("harness_unchanged", lambda cells, settings:
+               f"{HARNESS} is not the harness that was installed: its SHA-256 is {cells['harness_sha256']}, "
+               f"and settings.harness_sha256 is {settings['harness_sha256'].upper()}", when=harness_there),
+    flag_check("harness_executes_as", lambda cells, settings:
+               f"{HARNESS} runs with EXECUTE AS, so its variants would not run as this login", when=harness_there),
+    flag_check("harness_signatures", lambda cells, settings:
+               f"{HARNESS} is signed, so its variants could run with the rights of the signature", when=harness_there),
+)
+
+
+def split_check(stdout):
+    """(cells, rest). The first row of the output is the check row, and the rest is the harness's. A ValueError when there is no check row."""
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError("the batch returned no check row")
+    row = lines[0].split(SEPARATOR)
+    if len(row) != len(CHECK_COLUMNS):
+        raise ValueError(f"the check row has {len(row)} values, not {len(CHECK_COLUMNS)}")
+    return dict(zip(CHECK_COLUMNS, row)), "\n".join(lines[1:])
+
+
+def check_rights(cells, settings):
+    """Reasons from the copy, the login's rights and the harness. [] when every check passes."""
+    return [reason for check in RIGHTS_CHECKS for reason in check(cells, settings)]
+
+
+def check_row_width(number, row):
+    if len(row) != len(COLUMNS):
+        raise ValueError(f"row {number} has {len(row)} values, not {len(COLUMNS)}")
+
+
+def check_ids(variants, expected_ids):
+    if sorted(v["variant_id"] for v in variants) != sorted(expected_ids):
+        raise ValueError("the harness returned rows for other variants than the ones it was given")
+
+
+def row_count_matches(variant, original):
+    """The harness compares the rows with EXCEPT, which drops duplicates, so a variant that loses or adds duplicate rows
+    reads as yes. A variant is counted as matching only when it also returns as many rows as the original. Equal counts
+    do not show equal rows: A, A, B and A, B, B have 3 rows each. The harness would have to compare the count of each distinct
+    row in both directions to see that, and the harness is not in this repository (#63 N5)."""
+    return variant["result_rows"] == original["result_rows"]
+
+
+def has_no_difference(variant):
+    """A yes row has no missing and no extra row. The harness gives no other yes row, but the step does not take its word for it (#63 N5)."""
+    return variant["missing_rows"] == 0 and variant["extra_rows"] == 0
+
+
+def counts_as_match(variant, original):
+    return variant["results_match"] == "yes" and row_count_matches(variant, original) and has_no_difference(variant)
+
+
+def original_of(variants):
+    return [v for v in variants if v["results_match"] == "original"][0]
+
+
+def matching_ids(variants):
+    original = original_of(variants)
+    if not original["result_rows"]:
+        return []
+    return [v["variant_id"] for v in variants if counts_as_match(v, original)]
+
+
+def has_match(variants):
+    return bool(matching_ids(variants))
+
+
+def row_reasons(variants):
+    """Why a variant that the harness called yes is not counted, and why nothing can be counted when the original has no rows."""
+    original = original_of(variants)
+    if not original["result_rows"]:
+        return ["the original returned no rows, so no variant can be shown to match it"]
+    reasons = []
+    for v in variants:
+        if v["results_match"] != "yes":
+            continue
+        if not row_count_matches(v, original):
+            reasons.append(f"variant {v['variant_id']} has results_match yes but returned {v['result_rows']} rows, and the original returned "
+                           f"{original['result_rows']}, so it is not counted as matching")
+        elif not has_no_difference(v):
+            reasons.append(f"variant {v['variant_id']} has results_match yes but missing_rows {v['missing_rows']} and extra_rows {v['extra_rows']}, "
+                           "so it is not counted as matching")
+    return reasons
+
+
+def is_harness_refusal(number, severity):
+    """The harness refuses its own input with RAISERROR at severity 11 (error 50000). Any other error is the original failing."""
+    return number == "50000" and severity == "11"
+
+
+def parse_variants(stdout, names):
+    """names maps each variant_id given to the harness to its name in the action. (variants, harness_error). A harness_error is (number, severity, text). A row that is short, or a value that is
+    not one the harness gives, raises ValueError."""
+    rows = rows_of(stdout)
+    if any(row[0] == "FIXTEST_TAMPER" for row in rows):
+        return None, ("tamper", "", "")
+    if len(rows) == 1 and rows[0][0] == "FIXTEST_ERROR":
+        if len(rows[0]) != 4:
+            raise ValueError("the harness error row is short")
+        return None, (rows[0][1], rows[0][2], rows[0][3])
+    if not rows:
+        raise ValueError("the harness returned no rows")
+    expected_ids = list(names)
+    variants = []
+    for number, row in enumerate(rows, 1):
+        check_row_width(number, row)
+        cells = {name: (None if value == "NULL" else value) for name, value in zip(COLUMNS, row)}
+        if cells["variant_id"] is None or not re.fullmatch(r"-?\d+", cells["variant_id"]):
+            raise ValueError(f"row {number} has no whole-number variant_id")
+        if cells["results_match"] not in RESULTS_MATCH:
+            raise ValueError(f"row {number} has a results_match that the harness does not give")
+        for name in INTEGER_COLUMNS:
+            if cells[name] is not None and not re.fullmatch(r"\d+", cells[name]):
+                raise ValueError(f"row {number} has a {name} that is not a whole number")
+            if cells[name] is not None:
+                cells[name] = int(cells[name])
+        if cells["duration_vs_original"] is not None:
+            # sqlcmd prints a decimal(9,2) of 0.5 as .50
+            if not re.fullmatch(r"-?(\d+(\.\d+)?|\.\d+)", cells["duration_vs_original"]):
+                raise ValueError(f"row {number} has a duration_vs_original that is not a number")
+            cells["duration_vs_original"] = float(cells["duration_vs_original"])
+        cells["variant_id"] = int(cells["variant_id"])
+        if cells["error_message"] is not None:
+            cells["error_message"] = cells["error_message"][:ERROR_MESSAGE_LIMIT]
+        # The name is the action's own. The output's copy of it passes through the code page of sqlcmd, which garbles
+        # characters that are not ASCII.
+        cells["variant_name"] = names.get(cells["variant_id"], cells["variant_name"])
+        variants.append(cells)
+    check_ids(variants, expected_ids)
+    original = min(expected_ids)
+    if [v["variant_id"] for v in variants if v["results_match"] == "original"] != [original]:
+        raise ValueError("the harness did not mark the lowest variant_id as the original")
+    return variants, None
+
+
+def finish(status, variants, **more):
+    """An ok run that found no matching variant is a job done, with `continue` false. `reasons` then says which variants
+    the harness called yes and were not counted, or that the original returned no rows."""
+    return dict({"status": status, "continue": status == "ok" and has_match(variants), "already_done": False,
+                 "reasons": row_reasons(variants) if status == "ok" else [], "variants": variants,
+                 "matching": matching_ids(variants)}, **more)
+
+
+def check_reasons(out, settings):
+    """None when `out` has no readable check row. Otherwise the reasons of the check row: [] when every check has its wanted
+    value. A call that failed after a check row with no reasons, or that gave no check row, may have run the variants."""
+    try:
+        cells, _ = split_check(out)
+    except ValueError:
+        return None
+    return check_rights(cells, settings)
+
+
+def kept_error(reason):
+    """An error whose claim stays: the stored result is what a second call with the same run_key gets back, so the reason ends by
+    saying how to run again."""
+    return fail("error", [f"{reason.rstrip('. ')}. {RETRY_NOTE}"])
+
+
+def may_have_run(reason):
+    """(output, keep_claim) for a call that ended after the server was reached with no failed check in view. The variants may
+    have run for some of the time, so the claim stays and a retry cannot run them all again."""
+    return kept_error(reason), True
+
+
+def run_after_claim(run_key, request_id, action, settings):
+    """(output, keep_claim). keep_claim is true when the variants ran or were tried, so a second call must not run them again."""
+    password, problem = read_password(settings)
+    if problem:
+        return fail("precondition", [problem]), False
+    payload = action["payload"]
+    try:
+        # One call, one session: the checks and the gate are at the top of the batch, so the variants run on the
+        # instance and with the rights that were checked, and not on whatever a second connection would reach.
+        stdout = call_sqlcmd(build_run_batch(payload, settings), settings, password)
+        cells, stdout = split_check(stdout)
+        reasons = check_rights(cells, settings)
+        if reasons:
+            return fail("precondition", reasons), False
+    except Refused:
+        return fail("precondition", ["the login could not sign in to the copy. The sqlcmd must read the password from "
+                                     "SQLCMDPASSWORD, which the sqlcmd of the ODBC tools does and the Go sqlcmd does not"]), False
+    except BatchFailed as problem:  # no check row came back, so the batch failed before the checks and no variant ran
+        return fail("error", [f"the batch failed before the checks, so no variant ran: {scrub(str(problem), password)}"]), False
+    except Unreached as problem:
+        return fail("unavailable", [str(problem)]), False  # the login timed out: nothing ran
+    except CallFailed as problem:
+        shown = check_reasons(problem.out, settings)
+        if shown:
+            return fail("precondition", shown), False  # a check failed, and the gate stopped the batch before any variant
+        # With every check passed, or with no check row at all (the check row may be held in a buffer, or the call may have
+        # ended before it came), the variants may have run for some of the time, and a retry would run them all again. The
+        # claim stays, and the stored result says so.
+        said = scrub(str(problem), password)
+        if shown == []:
+            return may_have_run(f"the checks passed and then the call failed, so the variants may have run: {said}")
+        return may_have_run(f"the call ended before a check row came back, so the variants may have run: {said}")
+    except FileNotFoundError as problem:
+        return fail("precondition", [str(problem)]), False
+    except ValueError as problem:  # no check row, or a short one, after a call that ended with exit 0
+        return may_have_run(f"{scrub(str(problem), password)}, so the variants may have run")
+    names = {v["variant_id"]: v["variant_name"] for v in payload["variants"]}
+    try:
+        variants, harness_error = parse_variants(stdout, names)
+    except ValueError as problem:
+        return kept_error(f"the harness output could not be read: {problem}"), True
+    if harness_error:
+        number, severity, text = harness_error
+        if number == "tamper":
+            return kept_error("a variant changed the rows of #variants while it ran, so the results are not those of the approved variants"), True
+        text = " ".join(text.split())[:300]
+        if is_harness_refusal(number, severity):
+            return fail("precondition", [f"{HARNESS} refused its input: {text}"]), False
+        return kept_error(f"the original variant failed (error {number}, severity {severity}): {text}"), True
+    return finish("ok", variants), True
+
+
+def crashed(problem):
+    """(output, keep_claim) for a step that crashed after the claim: it gives no result, so the claim goes."""
+    return fail("error", [f"the step failed: {problem.__class__.__name__}"]), False
+
+
+def run(document, settings):
+    reasons, run_key, request_id, action = check_input(document)
+    reasons = check_settings(settings) + reasons
+    if not reasons:
+        reasons = check_target_text(action, settings) + check_copy(action, settings) + check_copy_of(action, settings)
+        if not reasons:
+            reasons = check_hash(action, document["payload_hash"]) + check_request_id(run_key, request_id, action)
+        if not reasons:
+            reasons = check_token(document["approval_token"], request_id, action, settings)
+    if reasons:
+        return fail("precondition", reasons)
+    base = {"run_key": run_key, "request_id": request_id, "payload_hash": document["payload_hash"]}
+    result_dir = result_folder(settings)
+    path = os.path.join(result_dir, f"{run_key}.fix-{request_id}.json")
+    try:
+        os.makedirs(result_dir, exist_ok=True)
+        fd = claim(path)
+        if fd is None:
+            return stored_result(path, base)
+    except OSError as problem:
+        return dict(fail("error", [f"the result folder could not be used: {problem.__class__.__name__}"]), **base)
+    keep = False
+    try:
+        out, keep = run_after_claim(run_key, request_id, action, settings)
+    except Exception as problem:  # a crash gives no result, and the claim is released
+        out, keep = crashed(problem)
+    out = dict(out, **base, result_path=path)
+    try:
+        if keep:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(out, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+        else:
+            os.close(fd)
+            os.unlink(path)
+    except OSError as problem:
+        return dict(fail("error", [f"the result could not be stored: {problem.__class__.__name__}"]), **base)
+    return out
+
+
+def claim(path):
+    """The open file when this call made it, None when it was there already. The create fails if the file exists."""
+    try:
+        return os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return None
+
+
+def stored_differences(stored, base):
+    return [f"the stored result's {field} is not this run's {field}, so it is not returned" for field in ("run_key", "request_id", "payload_hash")
+            if stored.get(field) != base[field]]
+
+
+def stored_result(path, base):
+    """The result of the first call, or an error when the first call left a claim and no result, or when the file under the claim
+    is not the result of this run: a file that someone wrote by hand, or that another run left, is never returned."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            stored = json.load(f)
+    except (OSError, ValueError):
+        stored = None
+    if not isinstance(stored, dict) or stored.get("status") not in ("ok", "error"):
+        return dict(fail("error", [f"a claim for this request exists and holds no result, so an earlier call did not finish. "
+                                   f"If no call is running, delete {os.path.basename(path)} in the result folder and run again"]), **base)
+    reasons = stored_differences(stored, base)
+    if reasons:
+        return dict(fail("error", reasons), **base)
+    return dict(stored, already_done=True)
+
+
+def refuse_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
+def read_input(path, stdin):
+    if path:
+        with open(path, "rb") as f:
+            data = f.read()
+    else:
+        data = stdin.buffer.read()
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16")
+    return data.decode("utf-8-sig")
+
+
+def parse_arguments(argv):
+    """(settings path, input path or None). `--settings <path>` names the settings file, and one more argument names the input."""
+    args = list(argv[1:])
+    settings_path = default_settings_path()
+    if "--settings" in args:
+        at = args.index("--settings")
+        if at + 1 >= len(args):
+            raise ValueError("--settings needs a path")
+        settings_path = args[at + 1]
+        del args[at:at + 2]
+    if len(args) > 1:
+        raise ValueError("more than one input file")
+    return settings_path, (args[0] if args else None)
+
+
+def main(argv, stdin=None, stdout=None):
+    stdin = sys.stdin if stdin is None else stdin
+    stdout = sys.stdout if stdout is None else stdout
+    try:
+        settings_path, input_path = parse_arguments(argv)
+        document = json.loads(read_input(input_path, stdin), parse_constant=refuse_constant)
+        if not isinstance(document, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError) as problem:
+        out = fail("precondition", [f"the input could not be read as a JSON object: {problem.__class__.__name__}"])
+    else:
+        settings, reasons = load_settings(settings_path)
+        try:
+            out = fail("precondition", reasons) if reasons else run(document, settings)
+        except Exception as problem:  # a crash is an error, never ok
+            out = fail("error", [f"the step failed: {problem.__class__.__name__}"])
+    stdout.write(json.dumps(out, indent=2, ensure_ascii=True, allow_nan=False) + "\n")
+    return 0 if out.get("status") == "ok" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

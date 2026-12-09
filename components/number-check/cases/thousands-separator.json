@@ -1,0 +1,16 @@
+{
+  "description": "A number with separators in the report matches the same value without them in the data, and the other way round. A number written with separators inside a data string counts too.",
+  "input": {
+    "data": {
+      "rows": 1234567,
+      "note": "reads 1,500 pages"
+    },
+    "report": "1,234,567 rows, 1500 pages and 1,500 pages."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 3,
+    "unsupported": []
+  }
+}

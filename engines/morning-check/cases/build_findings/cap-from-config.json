@@ -1,0 +1,81 @@
+{
+ "description": "The cap is max_findings of the config. With 1, the second finding is not investigated.",
+ "input": {
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "ok",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "server": "x",
+     "hours_back": 6,
+     "reports_returned": 1,
+     "truncated": false,
+     "reports": [
+      {
+       "event_time": "2026-01-15T02:00:00Z",
+       "wait_time_ms": 1000
+      }
+     ]
+    },
+    "deadlocks": {
+     "server": "x",
+     "hours_back": 6,
+     "deadlocks_returned": 1,
+     "truncated": false,
+     "deadlocks": [
+      {
+       "event_time": "2026-01-15T03:00:00Z",
+       "victim": "spid 55"
+      }
+     ]
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here"
+    }
+   }
+  ],
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "expect": {
+  "findings": [
+   {
+    "id": "deadlock-test-server-1"
+   }
+  ],
+  "not_investigated": [
+   {
+    "id": "blocking-test-server-1"
+   }
+  ],
+  "max_findings": 1
+ },
+ "config": {
+  "max_findings": 1
+ }
+}

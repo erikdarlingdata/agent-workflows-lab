@@ -1,0 +1,24 @@
+{
+  "description": "#290: 9, the soft hyphen U+00AD (Cf) and 9 read as 99, so they are one refused run, and a soft hyphen at the start of 204 after 1, is refused, not 1 and 204 that the data holds.",
+  "input": {
+    "data": {
+      "count": 9,
+      "first": 1,
+      "reads": 204
+    },
+    "report": "There were 9\u00ad9 sessions and 1,\u00ad204 reads."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 3,
+    "unsupported": [
+      "9 U+00AD 9",
+      "U+00AD 204"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

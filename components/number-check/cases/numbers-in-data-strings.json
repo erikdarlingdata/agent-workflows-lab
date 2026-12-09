@@ -1,0 +1,26 @@
+{
+  "description": "The data holds numbers inside strings, deep inside lists and objects. They support the report. The 9 is in none of them.",
+  "input": {
+    "data": {
+      "chains": [
+        {
+          "text": "waited 1,204 ms on 3 sessions"
+        },
+        {
+          "notes": [
+            "load 41.7 percent"
+          ]
+        }
+      ]
+    },
+    "report": "3 sessions waited 1,204 ms at a load of 41.7, and 9 more were blocked."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 4,
+    "unsupported": [
+      "9"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "description": "#301: Hangul words, a Hangul filler (U+3164) between two Hangul letters, U+200D in an emoji and U+FE0F after a heart touch no digit, so they are text, and 12, 9 and 34 are read as usual.",
+  "input": {
+    "data": {
+      "sessions": 12,
+      "waits": 9,
+      "reads": 34
+    },
+    "report": "\uc11c\ubc84 \uc138\uc158: 12 sessions; \ud55c\u3164\uae00 9 waits; \ud83d\udc69\u200d\ud83d\udcbb 34 reads \u2764\ufe0f."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 3,
+    "unsupported": []
+  }
+}

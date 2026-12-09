@@ -1,0 +1,62 @@
+{
+ "description": "A cut newest-first page drops the oldest runs. Without a read error it would look like a gap at the window start and give the wrong word.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": [
+   "deadlocks"
+  ],
+  "collection_logs": {
+   "deadlocks": {
+    "server": "test-server-1",
+    "hours_back": 6,
+    "effective_start": null,
+    "window_truncated": true,
+    "truncated": false,
+    "run_count": 1,
+    "runs": [
+     {
+      "collector": "deadlocks",
+      "collection_time": "2026-01-15T05:55:00Z",
+      "duration_ms": 120,
+      "rows_collected": 3,
+      "status": "SUCCESS",
+      "error_message": null
+     }
+    ]
+   }
+  },
+  "schedules": {
+   "deadlocks": {
+    "status": "empty",
+    "collector": "x",
+    "server": "test-server-1",
+    "overrides": [],
+    "server_schedules": [
+     {
+      "server": "test-server-1",
+      "schedule": "default"
+     }
+    ],
+    "code_default": {
+     "enabled": true,
+     "frequency_minutes": 5,
+     "retention_days": 30
+    }
+   }
+  }
+ },
+ "expect": {
+  "status": "unavailable",
+  "gate_input": {
+   "runs": [],
+   "read_errors": [
+    {
+     "source": "deadlocks"
+    }
+   ]
+  }
+ }
+}

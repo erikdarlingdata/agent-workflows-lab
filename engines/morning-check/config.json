@@ -1,0 +1,18 @@
+{
+  "expected_collectors": ["blocked_process_report", "dmv_blocking_snapshot", "deadlocks", "query_store"],
+  "category_sources": {"deadlock": "deadlocks", "blocking": "blocked_process_report", "cpu_regression": "query_store"},
+  "max_lag_minutes": {"deadlock": 15, "blocking": 15, "cpu_regression": 90},
+  "gap_factor": 2,
+  "gap_slack_seconds": 300,
+  "default_frequency_minutes": 5,
+  "max_findings": 5,
+  "max_log_pages": 20,
+  "log_limit": 1000,
+  "window_end_hour_utc": 6,
+  "window_hours": 12,
+  "schedule_at_utc": "07:00",
+  "report_dir": "reports",
+  "retired_servers": [],
+  "fix_test": {"settings_file": "~/.step-runner/fix-test.json", "runs": 3},
+  "approval": {"expires_in_minutes": 120, "channel": "approver-key", "trusted_channels": ["approver-key"]}
+}

@@ -1,0 +1,60 @@
+{
+  "description": "The 07:00 run of the 14th did not start, and a hand rerun at 20:00 succeeded. The rerun counts for the latest time at or before its start, so the 14th is late. Nothing ran on the 15th, and the rerun must not fill it.",
+  "input": {
+    "check_from": "2026-01-14T12:00:00Z",
+    "as_of": "2026-01-15T13:00:00Z",
+    "schedules": [
+      {
+        "workflow": "morning-check",
+        "daily_at": [
+          "07:00"
+        ],
+        "utc_offset": "-05:00",
+        "due_within_seconds": 1800,
+        "enabled": true
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "morning-check",
+        "run_key": "rerun-14",
+        "scheduled_for": null,
+        "started_at": "2026-01-15T01:00:00.000+00:00",
+        "finished_at": "2026-01-15T01:05:00.000+00:00",
+        "status": "succeeded",
+        "attempts": 1,
+        "open_step": null
+      }
+    ],
+    "read_error": null
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "alarm": true,
+    "alarms": [
+      [
+        "late",
+        "morning-check",
+        "2026-01-14T12:00:00Z"
+      ],
+      [
+        "missed",
+        "morning-check",
+        "2026-01-15T12:00:00Z"
+      ]
+    ],
+    "states": [
+      [
+        "morning-check",
+        "2026-01-14T12:00:00Z",
+        "late"
+      ],
+      [
+        "morning-check",
+        "2026-01-15T12:00:00Z",
+        "missed"
+      ]
+    ]
+  }
+}

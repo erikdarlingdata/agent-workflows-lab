@@ -1,0 +1,69 @@
+{
+ "description": "A gate output with continue true and status unavailable did not pass. Only continue true together with status ok passes, so every category is could_not_check and nothing is found.",
+ "input": {
+  "servers": [
+   {
+    "server": "test-server-1",
+    "gate": {
+     "status": "unavailable",
+     "continue": true,
+     "result": "collection healthy",
+     "window_start": "2026-01-15T00:00:00Z",
+     "window_end": "2026-01-15T06:00:00Z",
+     "sources": [
+      {
+       "source": "blocked_process_report",
+       "status": "ok"
+      },
+      {
+       "source": "dmv_blocking_snapshot",
+       "status": "ok"
+      },
+      {
+       "source": "deadlocks",
+       "status": "ok"
+      },
+      {
+       "source": "query_store",
+       "status": "ok"
+      }
+     ]
+    },
+    "blocking": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "deadlocks": {
+     "status": "empty",
+     "message": "nothing here"
+    },
+    "query_store": {
+     "status": "empty",
+     "message": "nothing here"
+    }
+   }
+  ],
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6
+ },
+ "expect": {
+  "status": "unavailable",
+  "continue": false,
+  "findings": [],
+  "nothing_found": [],
+  "could_not_check": [
+   {
+    "category": "deadlock",
+    "status": "unavailable"
+   },
+   {
+    "category": "blocking",
+    "status": "unavailable"
+   },
+   {
+    "category": "cpu_regression",
+    "status": "unavailable"
+   }
+  ]
+ }
+}

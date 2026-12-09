@@ -1,0 +1,51 @@
+{
+  "note": "The baseline holds four samples, so there is nothing to compare with.",
+  "input": {
+    "metric": {
+      "name": "cpu_ms_per_execution",
+      "unit": "ms"
+    },
+    "baseline": [
+      40,
+      41,
+      39,
+      42
+    ],
+    "current": [
+      71,
+      69,
+      72,
+      70,
+      68,
+      73,
+      70,
+      71,
+      69,
+      74,
+      70,
+      72
+    ],
+    "confirm": [
+      70,
+      72,
+      69,
+      71,
+      73,
+      70,
+      68,
+      72,
+      71,
+      70,
+      69,
+      74
+    ]
+  },
+  "expect": {
+    "status": "not_collected",
+    "decision": "undecided",
+    "continue": false,
+    "reasons": [
+      "baseline has 4 samples, and at least 10 are needed to decide anything."
+    ]
+  }
+}

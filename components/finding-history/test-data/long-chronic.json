@@ -1,0 +1,140 @@
+{
+  "note": "A has been open for 30 runs. The history keeps the last 30 run keys, so runs_seen stays at 30 and the report says 30 or more.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "blocking": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "blocking|blocked_by|dbo.posts",
+        "source": "blocking",
+        "title": "Sessions blocked on dbo.Posts",
+        "detail": {
+          "blocked_sessions": 4,
+          "longest_wait_seconds": 31,
+          "head_blocker_session": 57
+        }
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "blocking|blocked_by|dbo.posts": {
+          "source": "blocking",
+          "title": "Sessions blocked on dbo.Posts",
+          "state": "open",
+          "first_seen": "2025-12-14T07:05:00Z",
+          "open_since": "2025-12-14T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2025-12-14",
+            "morning-check:2025-12-15",
+            "morning-check:2025-12-16",
+            "morning-check:2025-12-17",
+            "morning-check:2025-12-18",
+            "morning-check:2025-12-19",
+            "morning-check:2025-12-20",
+            "morning-check:2025-12-21",
+            "morning-check:2025-12-22",
+            "morning-check:2025-12-23",
+            "morning-check:2025-12-24",
+            "morning-check:2025-12-25",
+            "morning-check:2025-12-26",
+            "morning-check:2025-12-27",
+            "morning-check:2025-12-28",
+            "morning-check:2025-12-29",
+            "morning-check:2025-12-30",
+            "morning-check:2025-12-31",
+            "morning-check:2026-01-01",
+            "morning-check:2026-01-02",
+            "morning-check:2026-01-03",
+            "morning-check:2026-01-04",
+            "morning-check:2026-01-05",
+            "morning-check:2026-01-06",
+            "morning-check:2026-01-07",
+            "morning-check:2026-01-08",
+            "morning-check:2026-01-09",
+            "morning-check:2026-01-10",
+            "morning-check:2026-01-11",
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "reasons": [],
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [
+      "blocking|blocked_by|dbo.posts"
+    ],
+    "resolved": [],
+    "entries": {
+      "blocking|blocked_by|dbo.posts": {
+        "runs_seen": 30,
+        "days_open": 30,
+        "first_seen": "2025-12-14T07:05:00Z"
+      }
+    },
+    "report": [
+      "Chronic: Sessions blocked on dbo.Posts (blocking). Open 30 days, seen in 30 or more runs."
+    ],
+    "history_items": {
+      "blocking|blocked_by|dbo.posts": {
+        "seen_in": [
+          "morning-check:2025-12-15",
+          "morning-check:2025-12-16",
+          "morning-check:2025-12-17",
+          "morning-check:2025-12-18",
+          "morning-check:2025-12-19",
+          "morning-check:2025-12-20",
+          "morning-check:2025-12-21",
+          "morning-check:2025-12-22",
+          "morning-check:2025-12-23",
+          "morning-check:2025-12-24",
+          "morning-check:2025-12-25",
+          "morning-check:2025-12-26",
+          "morning-check:2025-12-27",
+          "morning-check:2025-12-28",
+          "morning-check:2025-12-29",
+          "morning-check:2025-12-30",
+          "morning-check:2025-12-31",
+          "morning-check:2026-01-01",
+          "morning-check:2026-01-02",
+          "morning-check:2026-01-03",
+          "morning-check:2026-01-04",
+          "morning-check:2026-01-05",
+          "morning-check:2026-01-06",
+          "morning-check:2026-01-07",
+          "morning-check:2026-01-08",
+          "morning-check:2026-01-09",
+          "morning-check:2026-01-10",
+          "morning-check:2026-01-11",
+          "morning-check:2026-01-12",
+          "morning-check:2026-01-13"
+        ]
+      }
+    }
+  }
+}

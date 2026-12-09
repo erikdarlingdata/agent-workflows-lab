@@ -1,0 +1,16 @@
+{
+ "description": "A call that names the engine langgraph gets a ledger run key that starts with langgraph-, then the execution id and the time of the run. The window and its run key do not change.",
+ "now": "2026-12-05T07:00:03Z",
+ "input": {
+  "engine": "langgraph",
+  "trigger": "schedule",
+  "execution_id": "100"
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "window_end": "2026-12-05T06:00:00Z",
+  "run_key": "2026-12-05T06Z",
+  "ledger_run_key": "langgraph-100-20261205T070003Z"
+ }
+}

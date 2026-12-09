@@ -1,0 +1,22 @@
+{
+  "description": "A string value in the data longer than 200 characters, such as a query plan, supports no number. A short string still does. The plan holds 9001, 250, 23 and 88.3, and the short note holds 7.",
+  "input": {
+    "data": {
+      "query_plan": "<RelOp NodeId=\"0\" EstimateRows=\"4712\" EstimatedTotalSubtreeCost=\"88.3\" AvgRowSize=\"23\"><RunTimeCountersPerThread Thread=\"0\" ActualRows=\"250\" ActualElapsedms=\"9001\" /></RelOp><!-- xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx -->",
+      "cpu_ms": 41,
+      "note": "waited 7 ms"
+    },
+    "report": "CPU rose to 9,001 ms on 250 executions, 23 times the 88.3 ms baseline, after 7 ms."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 5,
+    "unsupported": [
+      "9,001",
+      "250",
+      "23",
+      "88.3"
+    ]
+  }
+}

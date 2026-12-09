@@ -1,0 +1,15 @@
+{
+  "description": "The report is a number and allow is a string. One message for each.",
+  "input": {
+    "data": {},
+    "report": 5,
+    "allow": "7"
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "message_count": 2
+  }
+}

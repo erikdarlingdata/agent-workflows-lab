@@ -1,0 +1,47 @@
+{
+ "description": "An MCP client step hands over content blocks or a string that holds the JSON. All three forms read the same.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": [
+   "deadlocks",
+   "query_store"
+  ],
+  "collection_logs": {
+   "deadlocks": [
+    {
+     "type": "text",
+     "text": "{\"server\": \"test-server-1\", \"hours_back\": 6, \"effective_start\": null, \"window_truncated\": false, \"truncated\": false, \"run_count\": 1, \"runs\": [{\"collector\": \"deadlocks\", \"collection_time\": \"2026-01-15T05:55:00Z\", \"duration_ms\": 120, \"rows_collected\": 3, \"status\": \"SUCCESS\", \"error_message\": null}]}"
+    }
+   ],
+   "query_store": "{\"server\": \"test-server-1\", \"hours_back\": 6, \"effective_start\": null, \"window_truncated\": false, \"truncated\": false, \"run_count\": 1, \"runs\": [{\"collector\": \"query_store\", \"collection_time\": \"2026-01-15T05:55:00Z\", \"duration_ms\": 120, \"rows_collected\": 3, \"status\": \"SUCCESS\", \"error_message\": null}]}"
+  },
+  "schedules": {
+   "deadlocks": {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"status\": \"empty\", \"collector\": \"x\", \"server\": \"test-server-1\", \"overrides\": [], \"server_schedules\": [{\"server\": \"test-server-1\", \"schedule\": \"default\"}], \"code_default\": {\"enabled\": true, \"frequency_minutes\": 5, \"retention_days\": 30}}"
+     }
+    ]
+   },
+   "query_store": "{\"status\": \"empty\", \"collector\": \"x\", \"server\": \"test-server-1\", \"overrides\": [], \"server_schedules\": [{\"server\": \"test-server-1\", \"schedule\": \"default\"}], \"code_default\": {\"enabled\": true, \"frequency_minutes\": 5, \"retention_days\": 30}}"
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "gate_input": {
+   "runs": [
+    {
+     "source": "deadlocks"
+    },
+    {
+     "source": "query_store"
+    }
+   ],
+   "read_errors": []
+  }
+ }
+}

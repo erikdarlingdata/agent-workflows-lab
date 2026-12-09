@@ -1,0 +1,26 @@
+{
+  "description": "#301: the half-width Hangul filler U+FFA0 (Lo) is Default_Ignorable and can show nothing. Inside a number, before it and after it, it is refused with the digits it touches, so 12, U+FFA0, 34 is not an identifier and not the numbers 12 and 34 that the data holds.",
+  "input": {
+    "data": {
+      "sessions": 12,
+      "other": 34,
+      "waits": 1234
+    },
+    "report": "Sessions: 12\uffa034, waits: \uffa01234 ms, reads: 1234\uffa0 pages."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 3,
+    "unsupported": [
+      "12 U+FFA0 34",
+      "U+FFA0 1234",
+      "1234 U+FFA0"
+    ],
+    "notes": [
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9",
+      "write it in the digits 0 to 9"
+    ]
+  }
+}

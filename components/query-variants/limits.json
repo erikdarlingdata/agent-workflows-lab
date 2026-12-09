@@ -1,0 +1,7 @@
+{
+  "max_cost_usd": 0.25,
+  "max_minutes": 3,
+  "max_turns": 2,
+  "max_tool_calls": 1,
+  "max_variant_chars": 10000
+}

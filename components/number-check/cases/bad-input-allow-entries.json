@@ -1,0 +1,20 @@
+{
+  "description": "One allow entry holds no number and one is not a string.",
+  "input": {
+    "data": {
+      "a": 1
+    },
+    "report": "1",
+    "allow": [
+      "hours",
+      7
+    ]
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "checked": 0,
+    "unsupported": [],
+    "message_count": 2
+  }
+}
