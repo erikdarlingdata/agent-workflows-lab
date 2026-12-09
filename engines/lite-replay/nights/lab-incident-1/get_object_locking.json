@@ -1,0 +1,14 @@
+{
+ "lab-f": {
+  "server": "lab-f",
+  "hours_back": 1,
+  "objects": [
+   {
+    "database_name": "StackOverflow2013",
+    "object_name": "dbo.Users",
+    "lock_waits": 4,
+    "wait_time_ms": 141700
+   }
+  ]
+ }
+}

@@ -29,13 +29,27 @@ that holds its own captured_at keeps it. A night whose captured_at is missing, n
 the morning check reads (mc_common.parse_time: 2026-01-15T05:30:00Z, a fraction and an offset such as -05:00 allowed), or
 outside the window is refused at start.
 
+An incident night (#132) is a night folder that also holds `investigation.json`. It adds the three investigation tools of
+tools-investigation.json to tools/list (list_investigation_requests, claim_investigation_request and
+submit_investigation_report), and those three keep state: the claim answers `claimed` the first time and `already_claimed`
+after, and the submit answers `reported` the first time and `already_reported` after and writes the arguments it got to the
+file of --submit-file. The state is held by the Replay (one per process), or in the file of --state-file when one is given,
+so a test chooses whether two runs share it: one replay at a time, a second replay or process takes the file only after the
+first has stopped. A night with no `investigation.json` has none of this: its tools/list and its
+answers are what they were before.
+
 The server binds to 127.0.0.1 only, and answers 400 to a request whose Host header is not 127.0.0.1 or localhost, as Lite
 does, so an engine that works here also works against Lite. Python 3.10 or later, standard library only.
 """
 import argparse
 import json
+import os
 import re
 import sys
+import tempfile
+import threading
+import unicodedata
+import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -48,6 +62,10 @@ MAX_BODY = 1_000_000
 PROTOCOL_VERSION = "2025-03-26"
 NO_SERVER = "(no server_name)"
 NIGHT_FILE = "night.json"
+INVESTIGATION_FILE = "investigation.json"
+INVESTIGATION_TOOLS_FILE = "tools-investigation.json"
+LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL = "list_investigation_requests", "claim_investigation_request", "submit_investigation_report"
+INVESTIGATION_TOOLS = (LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL)
 NIGHT_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 ALLOWED_HOSTS = ("127.0.0.1", "localhost")
 
@@ -55,6 +73,11 @@ ALLOWED_HOSTS = ("127.0.0.1", "localhost")
 def load_tools(path=None):
     """The tool definitions of tools/list: a list of {name, description, inputSchema}."""
     return json.loads(Path(path or HERE / "tools.json").read_text(encoding="utf-8"))["tools"]
+
+
+def load_investigation_tools():
+    """The three investigation tools that an incident night adds to tools/list (tools-investigation.json)."""
+    return load_tools(HERE / INVESTIGATION_TOOLS_FILE)
 
 
 def check_night_name(night):
@@ -76,8 +99,8 @@ def load_night(night, nights_dir=None, tools=None):
     names = {t["name"] for t in (tools if tools is not None else load_tools())}
     recorded = {}
     for path in sorted(folder.glob("*.json")):
-        if path.name == NIGHT_FILE:
-            continue  # the window of the night, read by load_window
+        if path.name in (NIGHT_FILE, INVESTIGATION_FILE):
+            continue  # the window of the night, read by load_window, and the facts of an incident night, read by load_investigation
         if path.stem not in names:
             raise ValueError(f"{path.name} is a recording for {path.stem}, which tools/list does not hold")
         try:
@@ -181,15 +204,352 @@ def rpc_error(request_id, code, message):
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
+# The investigation tools of an incident night (#132). The words are Lite's (Mcp/McpInvestigationTools.cs and
+# PerformanceMonitor.Common/Investigations/InvestigationToolCore.cs): the states and families of the list filters, the
+# verdicts and evidence bases of a report, the agent id rule, and the sentences of the answers that the flow reads.
+STATES = ("open", "claimed", "reported", "closed", "expired")
+FAMILIES = ("blocking", "query_performance", "resources", "availability", "jobs", "self_monitor", "other")
+VERDICTS = ("real", "false_positive", "needs_person")
+BASES = ("verified", "inferred")
+AGENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+AGENT_ID_RULE = "agent_id must be 1-64 characters of letters, digits, '.', '_', ':' or '-'."
+BRIEF_FORMAT = REPORT_FORMAT = 1
+MAX_LIMIT, DEFAULT_LIMIT = 100, 20
+MAX_SUMMARY, MAX_NOTE = 4000, 2000
+# The size caps of a report, from PerformanceMonitor.Common/Investigations/InvestigationToolCore.cs lines 47 to 63. A length is a
+# count of UTF-16 code units, as .NET's string.Length counts it, never of code points.
+MAX_ROOT_CAUSE, MAX_EVIDENCE_ITEMS, MAX_EVIDENCE_VALUE, MAX_EVIDENCE_BYTES = 8000, 50, 1000, 32768
+
+
+def utf16_len(text):
+    """The length of a text in UTF-16 code units: an astral character is two, as in Lite. A lone surrogate is one."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def status_text(status, message, hints=None):
+    """The answer of Lite's McpHelpers.Status: {status, message} and, when there are hints, {hints}."""
+    doc = {"status": status, "message": message}
+    if hints is not None:
+        doc["hints"] = hints
+    return json.dumps(doc)
+
+
+def refusal(parameter, sentence):
+    """Lite's McpHelpers.Refusal: status `invalid` with the name of the parameter in hints."""
+    return status_text("invalid", sentence, {"parameter": parameter})
+
+
+def as_doc(value):
+    """A recorded value as a parsed document: a text is parsed, anything else is returned as it is."""
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def guid_of(value):
+    """The uuid.UUID of a text, or None for anything that is not a request or claim id."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def load_investigation(night, nights_dir, recorded):
+    """The facts of an incident night, or None for a night with no investigation.json: {request_id, reported_at, list,
+    claim, reported}, where list, claim and reported are the parsed `_` recordings of the three tools. Raises ValueError for
+    a file that is not an object with a request_id and a reported_at (a time with an offset), for a night that lacks one of
+    the three recordings, and for recordings that do not agree on the request: the list must hold it open, the claimed answer
+    must name it with a claim_id, a lease_until and a claim_count, and the reported answer must say `reported`. The replay
+    refuses such a night at start, as it refuses a bad night.json."""
+    path = Path(nights_dir or NIGHTS) / night / INVESTIGATION_FILE
+    if not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise ValueError(f"{INVESTIGATION_FILE} is not JSON: {e}") from None
+    if not isinstance(doc, dict):
+        raise ValueError(f"{INVESTIGATION_FILE} must be a JSON object")
+    request_id = doc.get("request_id")
+    if guid_of(request_id) is None:
+        raise ValueError(f"{INVESTIGATION_FILE} needs a request_id that is a UUID")
+    if parse_instant(doc.get("reported_at")) is None:
+        raise ValueError(f"{INVESTIGATION_FILE} needs a reported_at that is an ISO 8601 time with an offset: the time the "
+                         "list gives as reported_at once the report is in")
+    docs = {}
+    for tool in INVESTIGATION_TOOLS:
+        if "_" not in recorded.get(tool, {}):
+            raise ValueError(f"an incident night needs a recording of {tool} under the key `_`")
+        docs[tool] = as_doc(recorded[tool]["_"])
+        if not isinstance(docs[tool], dict):
+            raise ValueError(f"the recording of {tool} must be a JSON object")
+    rows = docs[LIST_TOOL].get("requests")
+    mine = [r for r in rows if isinstance(r, dict) and guid_of(r.get("request_id")) == guid_of(request_id)] \
+        if isinstance(rows, list) else []
+    if len(mine) != 1 or mine[0].get("state") != "open":
+        raise ValueError(f"the recording of {LIST_TOOL} must hold the request {request_id} once, with the state open")
+    claim = docs[CLAIM_TOOL]
+    if (claim.get("status") != "claimed" or guid_of(claim.get("request_id")) != guid_of(request_id)
+            or guid_of(claim.get("claim_id")) is None or not isinstance(claim.get("lease_until"), str)
+            or isinstance(claim.get("claim_count"), bool) or not isinstance(claim.get("claim_count"), int)):
+        raise ValueError(f"the recording of {CLAIM_TOOL} must be a `claimed` answer for the request {request_id}, with a "
+                         "claim_id, a lease_until and a claim_count")
+    if docs[SUBMIT_TOOL].get("status") != "reported":
+        raise ValueError(f"the recording of {SUBMIT_TOOL} must be a `reported` answer")
+    return {"request_id": request_id, "reported_at": doc["reported_at"], "list": docs[LIST_TOOL], "claim": claim,
+            "reported": docs[SUBMIT_TOOL]}
+
+
+class InvestigationState:
+    """What an incident night has done so far: the claim, and the report. In memory (one per Replay, so one per process) or,
+    when `path` is given, in that JSON file, read at every call, so a test shares the state between two replays by giving
+    both the file, and resets it by deleting the file. One replay at a time: the file has no lock, so a second replay or
+    process takes it only after the first has stopped. A write is atomic (a temp file in the same folder, then os.replace), so
+    a read beside a write sees the old file or the new one, never a half-written one."""
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path is not None else None
+        self._memory = {"claim": None, "report": None}
+
+    def read(self):
+        if self.path is None:
+            return json.loads(json.dumps(self._memory))
+        if not self.path.is_file():
+            return {"claim": None, "report": None}
+        try:
+            doc = json.loads(self.path.read_text(encoding="utf-8"))
+        except ValueError as e:
+            raise ValueError(f"the state file {self.path.name} is not JSON: {e}") from None
+        except RecursionError:  # a file of brackets nested past the recursion limit is refused like any other bad file
+            raise ValueError(f"the state file {self.path.name} is not JSON: nested too deep") from None
+        claim, report = (doc.get("claim"), doc.get("report")) if isinstance(doc, dict) else (0, 0)
+        if (claim is not None and not (isinstance(claim, dict) and isinstance(claim.get("agent_id"), str)
+                                       and isinstance(claim.get("claim_id"), str))) or \
+                (report is not None and not (isinstance(report, dict) and isinstance(report.get("claim_id"), str))):
+            raise ValueError(f"the state file {self.path.name} must hold {{\"claim\": null or {{agent_id, claim_id}}, "
+                             "\"report\": null or {claim_id}}")
+        return {"claim": claim, "report": report}
+
+    def write(self, state):
+        if self.path is None:
+            self._memory = json.loads(json.dumps(state))
+        else:
+            fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(json.dumps(state))
+                os.replace(temp, self.path)
+            except BaseException:
+                try:
+                    os.unlink(temp)
+                except OSError:
+                    pass
+                raise
+
+
+class NumberText(str):
+    """A JSON number kept as the text it was written with, so the width it prints at can be counted."""
+
+
+def _no_literal(name):
+    raise ValueError(f"'{name}' is not a JSON value")
+
+
+def parse_evidence(text, numbers_as_text=False):
+    """Lite's JsonNode.Parse of evidence: the NaN, Infinity and -Infinity literals that Python's parser takes are refused, as
+    System.Text.Json refuses them, and a text nested past the recursion limit is refused too, both as ValueError."""
+    extra = {"parse_int": NumberText, "parse_float": NumberText} if numbers_as_text else {}
+    try:
+        return json.loads(text, parse_constant=_no_literal, **extra)
+    except RecursionError:
+        raise ValueError("nested too deep") from None
+
+
+def quoted_bytes(text):
+    """The bytes of a JSON string as PostgreSQL prints it, as Lite counts them (InvestigationToolCore.QuotedBytes, which
+    serializes with System.Text.Json's relaxed encoder): a quote, a backslash and the five short escapes take two bytes, any
+    other control character, format character, line or paragraph separator, space but U+0020, private use or unassigned
+    character takes six, a character past U+FFFF takes two six-byte escapes, and any other takes its UTF-8 bytes. The
+    categories are Python's, which can differ from .NET's for a character that one of them has and the other lacks."""
+    total = 2
+    for ch in text:
+        point = ord(ch)
+        if ch in '"\\\b\t\n\f\r':
+            total += 2
+        elif point > 0xFFFF:
+            total += 12
+        elif point < 0x80 and point >= 0x20 and point != 0x7F:
+            total += 1
+        elif point >= 0x80 and unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp", "Zs"):
+            total += len(ch.encode("utf-8"))
+        else:
+            total += 6
+    return total
+
+
+def number_width(number):
+    """The width PostgreSQL prints a JSON number at, as Lite counts it (InvestigationToolCore.PgNumberChars): the sign, the
+    integer digits the exponent moves, and the scale max(0, fraction digits - exponent). A huge exponent saturates."""
+    body = number.strip()
+    sign = 1 if body.startswith("-") else 0
+    body = body.lstrip("-")
+    exponent = 0
+    e = next((i for i, ch in enumerate(body) if ch in "eE"), -1)
+    if e >= 0:
+        try:
+            exponent = int(body[e + 1:])
+        except ValueError:  # an exponent of thousands of digits, which Lite's long.TryParse refuses
+            return 2 ** 31 - 1
+        if abs(exponent) > 1_000_000:
+            return 2 ** 31 - 1
+        body = body[:e]
+    dot = body.find(".")
+    int_digits = dot if dot >= 0 else len(body)
+    if int_digits == 1 and body[0] == "0":
+        int_digits = 0
+    frac_digits = len(body) - dot - 1 if dot >= 0 else 0
+    scale = max(0, frac_digits - exponent)
+    return sign + max(1, int_digits + exponent) + (1 + scale if scale > 0 else 0)
+
+
+def evidence_sizes(items):
+    """(longest string value in UTF-16 units, bytes as PostgreSQL prints it) of a parsed evidence array. Object keys are not
+    values for the first. Walked without recursion, so a depth that the parser took cannot fail here."""
+    longest, total, stack = 0, 0, [items]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            total += 2 + 2 * max(len(node) - 1, 0) + sum(quoted_bytes(k) + 2 for k in node)
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            total += 2 + 2 * max(len(node) - 1, 0)
+            stack.extend(node)
+        elif isinstance(node, NumberText):
+            total += number_width(node)
+        elif isinstance(node, str):
+            longest = max(longest, utf16_len(node))
+            total += quoted_bytes(node)
+        else:
+            total += 5 if node is False else 4
+    return longest, total
+
+
+def cap_problems(arguments):
+    """Lite's InvestigationToolCore.CapProblems for root_cause and evidence, as (field, cap, sentence) in its order: root_cause
+    over its cap, then evidence over its item cap, a string value over its cap, and its byte cap. Evidence that is not a JSON
+    array is left to the invalid check. queries_run is not modeled."""
+    problems = []
+    root_cause = arguments.get("root_cause")
+    root_cause = root_cause.strip() if isinstance(root_cause, str) else ""
+    if utf16_len(root_cause) > MAX_ROOT_CAUSE:
+        problems.append(("root_cause", MAX_ROOT_CAUSE, f"root_cause: {utf16_len(root_cause)} characters, over {MAX_ROOT_CAUSE}."))
+    evidence = arguments.get("evidence")
+    items = None
+    if isinstance(evidence, str) and evidence.strip():
+        try:
+            items = parse_evidence(evidence, numbers_as_text=True)
+        except ValueError:
+            items = None
+    if isinstance(items, list):
+        if len(items) > MAX_EVIDENCE_ITEMS:
+            problems.append(("evidence", MAX_EVIDENCE_ITEMS, f"evidence: {len(items)} items, over {MAX_EVIDENCE_ITEMS}."))
+        longest, size = evidence_sizes(items)
+        if longest > MAX_EVIDENCE_VALUE:
+            problems.append(("evidence", MAX_EVIDENCE_VALUE,
+                             f"evidence: a string value of {longest} characters, over {MAX_EVIDENCE_VALUE}."))
+        if size > MAX_EVIDENCE_BYTES:
+            problems.append(("evidence", MAX_EVIDENCE_BYTES, f"evidence: {size} bytes as stored, over {MAX_EVIDENCE_BYTES}."))
+    return problems
+
+
+def evidence_problem(evidence):
+    """Lite's ValidateEvidence with the basis required: None for a JSON array of at least one {tool, arguments,
+    key_numbers, basis}, else the sentence that says what is wrong."""
+    shape = "{tool, arguments, key_numbers, basis}"
+    if not isinstance(evidence, str) or not evidence.strip():
+        return f"missing; give a JSON array of at least one {shape}."
+    try:
+        items = parse_evidence(evidence)
+    except ValueError as e:
+        return f"is not JSON: {e}"
+    if not isinstance(items, list) or not items:
+        return f"must be a JSON array of at least one {shape}."
+    missing = []
+    for i, item in enumerate(items):
+        if not isinstance(item, dict):
+            missing.append(f"item {i} is not an object")
+            continue
+        if not isinstance(item.get("tool"), str) or not item["tool"].strip():
+            missing.append(f"item {i} has no tool")
+        if item.get("arguments") is None:
+            missing.append(f"item {i} has no arguments")
+        if item.get("key_numbers") is None:
+            missing.append(f"item {i} has no key_numbers")
+        if item.get("basis") is None:
+            missing.append(f"item {i} has no basis (give {' or '.join(BASES)})")
+        elif item["basis"] not in BASES:
+            missing.append(f"item {i} basis '{item['basis']}' is not {' or '.join(BASES)}")
+    return "; ".join(missing) + "." if missing else None
+
+
+def report_problems(arguments):
+    """Lite's ValidateReport for the fields that the lab models, as (field, sentence) in parameter order: an empty list is a
+    valid report. Lengths are UTF-16 units, as in Lite. links, family_of, queries_run and follow_up_at are not modeled. The
+    caps on root_cause and evidence are checked apart, by cap_problems, as Lite checks them apart and before this."""
+    problems = []
+    text = lambda key: arguments.get(key) if isinstance(arguments.get(key), str) else None  # noqa: E731
+    if guid_of(arguments.get("request_id")) is None:
+        problems.append(("request_id", "missing or not a request id."))
+    if guid_of(arguments.get("claim_id")) is None:
+        problems.append(("claim_id", "missing or not a claim id."))
+    verdict = text("verdict")
+    if verdict is None or not verdict.strip():
+        problems.append(("verdict", "missing; give real, false_positive or needs_person."))
+    elif verdict not in VERDICTS:
+        problems.append(("verdict", f"'{verdict}' is not real, false_positive or needs_person."))
+    if text("root_cause") is None or not text("root_cause").strip():
+        problems.append(("root_cause", "missing; say what caused the alert, or that you could not tell."))
+    summary = text("summary")
+    if summary is None or not summary.strip():
+        problems.append(("summary", "missing."))
+    elif utf16_len(summary.strip()) > MAX_SUMMARY:
+        problems.append(("summary", f"{utf16_len(summary.strip())} characters, over {MAX_SUMMARY}."))
+    note = text("proposed_note")
+    if note is not None and note.strip() and utf16_len(note.strip()) > MAX_NOTE:
+        problems.append(("proposed_note", f"{utf16_len(note.strip())} characters, over {MAX_NOTE}."))
+    if (why := evidence_problem(arguments.get("evidence"))) is not None:
+        problems.append(("evidence", why))
+    proposals = text("action_proposals")
+    if proposals is not None and proposals.strip() and proposals.strip() not in ("[]", "null"):
+        problems.append(("action_proposals", "refused at Level 1; an investigation proposes no action. Omit it."))
+    fmt = arguments.get("report_format")
+    if isinstance(fmt, bool) or not isinstance(fmt, int):
+        problems.append(("report_format", "missing or not a whole number; give 1."))
+    return problems
+
+
 class Replay:
     """The answers of one night. `handle` takes one parsed JSON-RPC request and returns the response dict, or None for a
-    notification."""
+    notification. `state_file` and `submit_file` are for an incident night only (see the top of the file): the file that holds
+    the claim and the report between two replays, and the file that gets the arguments of the first accepted submit."""
 
-    def __init__(self, night, nights_dir=None, tools=None):
+    def __init__(self, night, nights_dir=None, tools=None, state_file=None, submit_file=None):
         self.night = night
-        self.tools = tools if tools is not None else load_tools()
+        self.tools = list(tools if tools is not None else load_tools())
+        check_night_name(night)  # before the name makes a path
+        if (Path(nights_dir or NIGHTS) / night / INVESTIGATION_FILE).is_file():
+            have = {t["name"] for t in self.tools}
+            self.tools += [t for t in load_investigation_tools() if t["name"] not in have]
+        elif state_file is not None or submit_file is not None:
+            raise ValueError(f"night {night} has no {INVESTIGATION_FILE}, so a state file or a submit file means nothing for it")
         self.recorded = load_night(night, nights_dir, self.tools)
         self.window = load_window(night, nights_dir)
+        self.investigation = load_investigation(night, nights_dir, self.recorded)
+        self.state = InvestigationState(state_file)
+        self.submit_file = Path(submit_file) if submit_file is not None else None
+        self._lock = threading.Lock()
+        if self.investigation is not None:
+            self.state.read()  # a state file that is not valid is refused at start
 
     def lookup(self, name, arguments):
         """(text, server) of the recording for this call, or (None, server) when there is none."""
@@ -235,6 +595,8 @@ class Replay:
         arguments = params.get("arguments", {})
         if not isinstance(arguments, dict):
             return rpc_error(request_id, -32602, f"the arguments of {name} must be an object")
+        if self.investigation is not None and name in INVESTIGATION_TOOLS:
+            return {"jsonrpc": "2.0", "id": request_id, "result": self.investigate(name, arguments)}
         text, server = self.lookup(name, arguments)
         if text is None:
             text = f"no recording of {name} for server {server if server is not None else NO_SERVER} in night {self.night}"
@@ -245,6 +607,120 @@ class Replay:
         else:
             result = {"content": [{"type": "text", "text": self.with_read_time(name, text)}], "isError": False}
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+    def investigate(self, name, arguments):
+        """The tool result of one call to an investigation tool of an incident night. The state is read, changed and written
+        under one lock, so two calls at once on one Replay cannot both win a claim (the lock is not shared with another Replay
+        or process: see InvestigationState). A state file or a submit file that cannot be read or
+        written gives an error result that names it, never a dropped connection."""
+        handler = {LIST_TOOL: self.list_requests, CLAIM_TOOL: self.claim, SUBMIT_TOOL: self.submit}[name]
+        try:
+            with self._lock:
+                text = handler(arguments, self.state.read())
+            return {"content": [{"type": "text", "text": text}], "isError": False}
+        except (OSError, ValueError) as e:
+            text = f"{name} could not read or write the state of night {self.night}: {e}"
+            return {"content": [{"type": "text", "text": text}], "isError": True}
+
+    def overlay(self, row, state):
+        """The row of the recorded list with what the state says since: claimed after a claim, reported after a report."""
+        facts = self.investigation
+        if guid_of(row.get("request_id")) != guid_of(facts["request_id"]):
+            return row
+        row = dict(row)
+        if state["claim"] is not None:
+            row.update(state="claimed", claimed_by=state["claim"]["agent_id"], lease_until=facts["claim"]["lease_until"],
+                       claim_count=facts["claim"]["claim_count"])
+        if state["report"] is not None:
+            row.update(state="reported", reported_at=facts["reported_at"])
+        return row
+
+    def list_requests(self, arguments, state):
+        """list_investigation_requests: the recorded requests with their state and the filters of Lite (state, family,
+        server_name, limit), newest first as recorded. The state is what the claim and the submit made of it. It is not a
+        function of the clock: a lease does not lapse and a request does not expire in the replay."""
+        wanted, family, server = arguments.get("state"), arguments.get("family"), arguments.get("server_name")
+        limit = arguments.get("limit", DEFAULT_LIMIT)
+        if wanted is not None and wanted not in STATES:
+            return refusal("state", f"Invalid state value '{str(wanted)[:80]}'. Must be one of: {', '.join(STATES)}.")
+        if family is not None and family not in FAMILIES:
+            return refusal("family", f"Invalid family value '{str(family)[:80]}'. Must be one of: {', '.join(FAMILIES)}.")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
+            return refusal("limit", f"Invalid limit value '{str(limit)[:80]}'. Must be an integer from 1 to {MAX_LIMIT}.")
+        rows = [self.overlay(r, state) for r in self.investigation["list"]["requests"]]
+        if isinstance(server, str) and not server.strip():
+            server = None  # a blank name is no name, as in Lite
+        if server is not None:
+            if not isinstance(server, str):
+                return refusal("server_name", "server_name must be text.")
+            names = lambda r: {r.get("server_name"), r.get("instance_name"), r.get("display_name")}  # noqa: E731
+            exact = [r for r in rows if server in names(r)]
+            partial = [r for r in rows if any(isinstance(n, str) and server.lower() in n.lower() for n in names(r))]
+            rows = exact or partial
+            if not rows:
+                return refusal("server_name", f"Could not resolve server. No monitored server matches '{str(server)[:80]}'.")
+        rows = [r for r in rows if (wanted is None or r.get("state") == wanted) and (family is None or r.get("family") == family)]
+        truncated = len(rows) > limit
+        rows = rows[:limit]
+        return json.dumps({"status": "ok" if rows else "empty",
+                           "message": None if rows else "No investigation request matches these filters.",
+                           "requests_returned": len(rows), "truncated": truncated, "requests": rows})
+
+    def claim(self, arguments, state):
+        """claim_investigation_request: the recorded `claimed` answer the first time, `already_claimed` after, and `not_open`
+        once the request is reported. A renewal
+        (a claim_id in the call) is not modeled: Lite has no tool that releases a claim and the flow never renews one."""
+        facts = self.investigation
+        request_id, agent_id, brief_format = arguments.get("request_id"), arguments.get("agent_id"), arguments.get("brief_format")
+        if guid_of(request_id) is None:
+            return status_text("not_found", f"request_id '{str(request_id)[:80]}' is not a request id.")
+        if not isinstance(agent_id, str) or not AGENT_ID.fullmatch(agent_id):
+            return refusal("agent_id", AGENT_ID_RULE)
+        if brief_format is not None and (isinstance(brief_format, bool) or brief_format != BRIEF_FORMAT):
+            return status_text("unsupported_format", f"brief_format {str(brief_format)[:20]} is not supported. Lite composes "
+                                                     f"brief_format {BRIEF_FORMAT}.")
+        if guid_of(request_id) != guid_of(facts["request_id"]):
+            return status_text("not_found", "No investigation request has that id.")
+        if state["report"] is not None:  # Lite's store answers a reported request with not_open, before already_claimed
+            return status_text("not_open", "The request is not open to a claim: reported.")
+        if state["claim"] is not None:
+            return status_text("already_claimed", "Another claim holds a live lease on this request.")
+        self.state.write({**state, "claim": {"agent_id": agent_id, "claim_id": facts["claim"]["claim_id"]}})
+        return json.dumps(facts["claim"])
+
+    def submit(self, arguments, state):
+        """submit_investigation_report: the recorded `reported` answer the first time, and the arguments of that call written
+        to the submit file. After it `already_reported`, and the file is not touched. A report over a size cap (cap_problems)
+        is `refused`, one that does not pass the checks of report_problems is `invalid`, a claim_id that does not hold the
+        request is `lease_lost`, and none of them changes the state. Lite's order: unsupported_format, refused, invalid, then
+        the request (not_found, already_reported, lease_lost), so an existing report is answered before the claim."""
+        facts = self.investigation
+        problems = report_problems(arguments)
+        fmt = arguments.get("report_format")
+        if isinstance(fmt, int) and not isinstance(fmt, bool) and fmt != REPORT_FORMAT:
+            return status_text("unsupported_format", f"report_format {fmt} is not supported. Lite accepts report_format "
+                                                     f"{REPORT_FORMAT}. The brief you claimed is brief_format {BRIEF_FORMAT}.")
+        if oversize := cap_problems(arguments):  # after unsupported_format and before invalid, as in Lite's SubmitAsync
+            return status_text("refused", "The report was not stored: it is over a size cap. "
+                               + " ".join(sentence for _, _, sentence in oversize),
+                               {"parameter": oversize[0][0], "cap": oversize[0][1]})
+        if problems:
+            return refusal(problems[0][0], "The report was not stored. Fix every field listed: "
+                           + " ".join(f"{field}: {sentence}" for field, sentence in problems))
+        request_id = guid_of(arguments["request_id"])
+        if request_id != guid_of(facts["request_id"]):
+            return status_text("not_found", f"No investigation request has id {request_id}.")
+        if state["report"] is not None:
+            return status_text("already_reported", "The request already holds a report.")
+        claim = state["claim"]
+        if claim is None or guid_of(arguments["claim_id"]) != guid_of(claim["claim_id"]):
+            return status_text("lease_lost", "This claim_id no longer holds the request: a newer claim superseded it, or it "
+                                             "never held one. The report was not stored.")
+        if self.submit_file is not None:
+            self.submit_file.write_text(json.dumps(arguments, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.state.write({**state, "report": {"claim_id": claim["claim_id"]}})
+        note = arguments.get("proposed_note")
+        return json.dumps({**facts["reported"], "proposed_note": "pending" if isinstance(note, str) and note.strip() else None})
 
     def with_read_time(self, name, text):
         """The answer of get_server_config with `captured_at` of night.json, the time the night's state was read. A live
@@ -373,9 +849,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="A recorded Lite for the morning check. Test data only.")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--night", default=DEFAULT_NIGHT)
+    parser.add_argument("--state-file", help="an incident night only: the JSON file that holds the claim and the report, "
+                                             "so that two replays share them. Default: in memory, one state for each process")
+    parser.add_argument("--submit-file", help="an incident night only: the file that gets the arguments of the first accepted "
+                                              "submit_investigation_report. Default: none is written")
     args = parser.parse_args(argv)
     try:
-        replay = Replay(args.night)
+        replay = Replay(args.night, state_file=args.state_file, submit_file=args.submit_file)
         server = make_server(replay, args.port)
     except (ValueError, OSError) as e:
         print(f"lite-replay: {e}", file=sys.stderr)

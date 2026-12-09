@@ -1,0 +1,68 @@
+{
+ "lab-f": {
+  "server": "lab-f",
+  "hours_back": 1,
+  "reports_returned": 4,
+  "truncated": false,
+  "reports": [
+   {
+    "event_time": "2026-02-03T14:06:20Z",
+    "database_name": "StackOverflow2013",
+    "lock_mode": "S",
+    "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+    "wait_time_ms": 18400,
+    "blocked_spid": 68,
+    "blocking_spid": 57,
+    "blocking_chain_depth": 1,
+    "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+    "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+    "blocking_status": "sleeping",
+    "blocking_open_transactions": 1
+   },
+   {
+    "event_time": "2026-02-03T14:07:41Z",
+    "database_name": "StackOverflow2013",
+    "lock_mode": "S",
+    "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+    "wait_time_ms": 31900,
+    "blocked_spid": 71,
+    "blocking_spid": 57,
+    "blocking_chain_depth": 1,
+    "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+    "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+    "blocking_status": "sleeping",
+    "blocking_open_transactions": 1
+   },
+   {
+    "event_time": "2026-02-03T14:09:05Z",
+    "database_name": "StackOverflow2013",
+    "lock_mode": "S",
+    "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+    "wait_time_ms": 67300,
+    "blocked_spid": 77,
+    "blocking_spid": 57,
+    "blocking_chain_depth": 1,
+    "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+    "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+    "blocking_status": "sleeping",
+    "blocking_open_transactions": 1
+   },
+   {
+    "event_time": "2026-02-03T14:11:30Z",
+    "database_name": "StackOverflow2013",
+    "lock_mode": "S",
+    "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+    "wait_time_ms": 24100,
+    "blocked_spid": 83,
+    "blocking_spid": 57,
+    "blocking_chain_depth": 1,
+    "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+    "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+    "blocking_status": "sleeping",
+    "blocking_open_transactions": 1
+   }
+  ],
+  "effective_start": "2026-02-03T13:21:00Z",
+  "window_truncated": false
+ }
+}
