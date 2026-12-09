@@ -511,16 +511,17 @@ def second_run_setup(env, ledger):
 def compact(value, limit=1500):
     """The value with each part whose JSON text is longer than `limit` characters replaced by its length and SHA-256, so the fixture
     stays a file that a person can review: the reads of Lite (logs, trends) and the whole notes are checked by their digest."""
-    def walk(item):
+    def walk(item, depth):
         if isinstance(item, dict):
-            item = {k: walk(v) for k, v in item.items()}
+            item = {k: walk(v, depth + 1) for k, v in item.items()}
         elif isinstance(item, list):
-            item = [walk(v) for v in item]
+            item = [walk(v, depth + 1) for v in item]
         text = json.dumps(item, sort_keys=True, ensure_ascii=True)
-        if len(text) > limit and not (isinstance(item, dict) and set(item) == {"bytes", "sha256"}):
+        # The row, its list of calls, a call and its answer or body (depth 0 to 3) stay open, so every step and word shows in the file.
+        if len(text) > limit and (depth >= 4 or isinstance(item, str)) and not (isinstance(item, dict) and set(item) == {"bytes", "sha256"}):
             return {"bytes": len(text), "sha256": hashlib.sha256(text.encode("ascii")).hexdigest()}
         return item
-    return walk(value)
+    return walk(value, 0)
 
 
 def rows():
