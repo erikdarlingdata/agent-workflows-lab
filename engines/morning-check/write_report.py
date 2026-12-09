@@ -1001,18 +1001,21 @@ def write_pair(key, what, folder, md_path, json_path, claim, md, js, base, from_
 
 def run_report(doc, config, key, report_dir=None, token_reader=None):
     folder, md_path, json_path, claim = report_paths(key, config, report_dir)
-    token, _ = mc.lite_token(token_reader)
+    # The reason a token read failed is kept (as build_findings keeps it): with no token, every gate text reads NOT_SHOWN, so the
+    # answer's messages are the only place that says why. The message holds no token (mc_common.lite_token).
+    token, token_messages = mc.lite_token(token_reader)
     try:
         r = hidden_gates(analyse(dict(doc, run_key=key)), token)
         r["approvals"] = approvals_of(doc.get("approvals"), key, folder, sign_command_of(key, config, report_dir))
         md, js = no_lone_surrogate(render(r)), dump_json(r)
     except ValueError as e:  # analyse refuses an input, and allow_nan=False refuses a NaN or an infinity anywhere in it
-        return {"status": "precondition", "continue": False, "messages": [str(e)]}
+        return {"status": "precondition", "continue": False, "messages": [str(e), *token_messages]}
     base = {"run_key": key, "md_path": str(md_path), "json_path": str(json_path),
             "verdicts": {f["id"]: f["verdict"] for f in r["findings"]}, "cost_usd": r["cost"]["total_usd"]}
-    return write_pair(key, "a report", folder, md_path, json_path, claim, md, js, base,
-                      lambda d: {"verdicts": {f["id"]: f["verdict"] for f in d["findings"]}, "cost_usd": d["cost"]["total_usd"]},
-                      {"verdicts": None, "cost_usd": None})
+    out = write_pair(key, "a report", folder, md_path, json_path, claim, md, js, base,
+                     lambda d: {"verdicts": {f["id"]: f["verdict"] for f in d["findings"]}, "cost_usd": d["cost"]["total_usd"]},
+                     {"verdicts": None, "cost_usd": None})
+    return dict(out, messages=[*(out.get("messages") or []), *token_messages]) if token_messages else out
 
 
 def fixes_paths(key, config, report_dir=None):

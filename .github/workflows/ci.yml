@@ -1,10 +1,12 @@
 # Tests for the lab. tools/ci_select.py picks the test files from the changed paths and packs them into shards. Any change other than
-# a .md file in the top folder runs every test file (#554). A pull request runs that scope on Linux only, ready or draft, and its
-# sql job also runs the four T-SQL test files (#587). The Actions budget is small, so four Pythons run only where they prove a merge
-# or a release. Linux runs each shard on Python 3.10, 3.11, 3.12 and 3.13 as parallel jobs for a push (to main, so a break on 3.11 or
-# 3.12 shows right after the merge), the weekly schedule and a manual run with scope full, on 3.10 and 3.13 for the ready_for_review
-# event, and on 3.10 only for every other event: a draft push, a push to a ready pull request and a manual run with scope changed
-# (#554, #739).
+# a .md file in the top folder runs every test file (#554), except what the pull request gate skips: the three plant-only Windmill
+# files unless the pull request changes engines/windmill or a path they read or import (PLANT_INPUTS), and the restart test of the events reader (test-restart.sql) unless it
+# changes components/overnight-events-reader or this file. A push to main or to a train branch (the merge run), a manual run and the
+# weekly schedule run every file. tools/test_ci_select.py is in no shard: the plan job runs it. A pull request runs on Linux only,
+# ready or draft, and its sql job also runs the T-SQL test files (#587). The Actions budget is small, so four Pythons run only for
+# a release. Linux runs each shard on Python 3.10, 3.11, 3.12 and 3.13 as parallel jobs for the weekly schedule and a manual run
+# with scope full, on 3.13 for a push to main or to a train branch, and on 3.10 only for every pull request event (3.10 and 3.13 when it changes a LangGraph requirements file) and for a manual
+# run with scope changed (#554, #739). A run of one Python has up to 8 shards, a run of several up to 5.
 # The Windows job runs on the merge run: a push to main on 3.13, the weekly schedule and a manual run with windows yes
 # (gh workflow run ci.yml --ref <branch> -f scope=changed -f windows=yes) on 3.10 and 3.13.
 # The schedule runs every file once a week. Only a draft pull request with no server file selected (or a manual run with windows no
@@ -59,6 +61,7 @@ jobs:
       windows_jobs: ${{ steps.plan.outputs.windows_jobs }}
       sql: ${{ steps.plan.outputs.sql }}
       sql_run: ${{ steps.plan.outputs.sql_run }}
+      sql_restart: ${{ steps.plan.outputs.sql_restart }}
       inline_run: ${{ steps.plan.outputs.inline_run }}
       inline_ran: ${{ steps.inline_done.outputs.ran }}
       selected: ${{ steps.plan.outputs.selected }}
@@ -247,13 +250,16 @@ jobs:
       # install.sql with :r, a path from the folder sqlcmd runs in) and fails on a non-zero exit or when its last line is not
       # the line it prints on success. A SKIP line (a case the instance cannot run) is shown and does not fail the file, as the
       # file's own last line says. test-restart.sql runs last: it stops and starts system_health, which no other file may see
-      # half done. All four files run here, in the container, and none is left to a lab machine. Runs also when the Python
+      # half done. All four files run here, in the container, and none is left to a lab machine (a pull request skips test-restart.sql
+# unless it changes the reader or this workflow, see sql_restart). Runs also when the Python
       # server cases failed, so one red job shows every file that is red.
       # The `|| true` is for a file whose output has no non-blank line: grep -v exits 1, and under the step's -e and pipefail that
       # would end the step with no ::error and skip the later files.
       - name: Run the T-SQL test files
         if: ${{ !cancelled() }}
         shell: bash
+        env:
+          SQL_RESTART: ${{ needs.plan.outputs.sql_restart }}
         run: |
           failed=0
           run_sql_file() {
@@ -277,7 +283,13 @@ jobs:
           run_sql_file components/quoted-identifier-check/test.sql '^ALL CASES PASSED$'
           run_sql_file components/run-ledger/test.sql '^ALL CASES PASSED$'
           run_sql_file components/overnight-events-reader/test.sql '^ALL CASES PASSED(, [0-9]+ SKIPPED)?$'
-          run_sql_file components/overnight-events-reader/test-restart.sql '^RESTART TEST PASSED$'
+          # A pull request runs the restart test only when it changes the reader or this workflow (the plan decides, sql_restart).
+          # Every other event runs it, and so does an empty or missing value: only the exact word false skips it.
+          if [ "$SQL_RESTART" != "false" ]; then
+            run_sql_file components/overnight-events-reader/test-restart.sql '^RESTART TEST PASSED$'
+          else
+            echo "components/overnight-events-reader/test-restart.sql skipped: no change to the reader or to ci.yml"
+          fi
           exit "$failed"
       - if: always()
         shell: bash

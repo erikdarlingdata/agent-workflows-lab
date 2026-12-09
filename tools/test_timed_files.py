@@ -290,6 +290,50 @@ def case_the_repeat_fails_on_a_failed_pass_on_no_timed_case_and_on_another_pytho
     return problems
 
 
+def case_the_speed_of_the_runner_is_logged_at_the_start_and_after_a_failed_pass_and_changes_no_result(m):
+    """The fixed loop of #21. run_command logs its speed once at the start, before the first pass, and run_all after each failed pass
+    up to SPEED_CHECKS_AFTER_FAILURES, never after a pass that passed. The lines go to the summary too. The failures, the rows and
+    the exit code are the same as with no speed at all. The ratio is the time over the time of a normal runner, and the loop reads
+    the clock it is given."""
+    problems = []
+
+    def speed():
+        return 2 * m.SPEED_REFERENCE_SECONDS
+
+    calls, runner = fake_runner({("a.py", 2)})
+    lines, speeds = [], []
+    failures, rows = m.run_all({"a.py": ["T.t1", "T.t2"], "b.py": ["T.t3"]}, runner, out=lines.append, speed=speed, speeds=speeds)
+    problems += is_exactly("the failures with a speed", failures, [("a.py", 2, "exited 1")])
+    problems += is_exactly("the rows with a speed", [row[:3] for row in rows], [("a.py", 2, 2), ("b.py", 1, 3)])
+    logged = [line for line in lines if line.startswith("runner speed")]
+    problems += is_exactly("the speed lines of one failed pass", logged, [m.speed_line("after pass 2 of a.py", speed())])
+    problems += is_exactly("the speed lines kept for the summary", speeds, logged)
+    fail_at = next((i for i, line in enumerate(lines) if "FAIL a.py pass 2 of 3" in line), None)
+    speed_at = next((i for i, line in enumerate(lines) if line.startswith("runner speed")), None)
+    problems += [] if fail_at is not None and speed_at is not None and speed_at > fail_at else ["the speed line is not after the failed pass"]
+    calls, runner = fake_runner({(rel, n) for rel in ("a.py", "b.py", "c.py") for n in (1, 2, 3)})
+    lines = []
+    m.run_all({"a.py": ["T.t1"], "b.py": ["T.t2"], "c.py": ["T.t3"]}, runner, out=lines.append, speed=speed)
+    problems += is_exactly("the speed lines of nine failed passes", sum(line.startswith("runner speed") for line in lines),
+                           m.SPEED_CHECKS_AFTER_FAILURES)
+    with tempfile.TemporaryDirectory() as folder:
+        root = make_tree(folder)
+        summary = root / "summary.md"
+        for failing, want in ((set(), 0), ({("x/test_a.py", 3)}, 1)):
+            calls, runner = fake_runner(failing)
+            lines = []
+            rc = m.run_command(root, runner, {"GITHUB_STEP_SUMMARY": str(summary)}, lines.append, speed=speed)
+            problems += is_exactly(f"the exit code with a speed and {len(failing)} failed pass", rc, want)
+            start = m.speed_line("at the start", speed())
+            problems += [] if lines[:1] == [start] else [f"the first line is not the speed at the start: {lines[:1]!r}"]
+            problems += [] if f"- {start}" in summary.read_text(encoding="utf-8") else ["the summary has no speed line"]
+            summary.unlink()
+    problems += [] if "2.0 times a normal runner" in m.speed_line("x", 0.5, reference=0.25) else ["the ratio is not the time over the reference"]
+    ticks = iter([10.0, 10.75])
+    problems += is_exactly("the time of the loop on a given clock", m.speed_seconds(loops=3, clock=lambda: next(ticks)), 0.75)
+    return problems
+
+
 def case_the_gate_passes_only_on_success_and_the_list_names_each_case(m):
     """The last job of the workflow passes for `success` and fails for failure, cancelled, skipped and nothing, through main as the
     workflow runs it. The `list` command prints one `path::Class.method` for each timed case of a small tree (make_tree), all of them
@@ -438,9 +482,11 @@ CASES = [
     case_the_gate_passes_only_on_success_and_the_list_names_each_case,
     case_the_workflow_has_a_gate_that_fails_unless_the_repeat_succeeded,
     case_a_clock_in_a_module_beside_a_test_file_that_imports_it_makes_the_cases_timed,
+    case_the_speed_of_the_runner_is_logged_at_the_start_and_after_a_failed_pass_and_changes_no_result,
 ]
 CASES_BY_NAME = {case.__name__: case for case in CASES}
-(NOT_ALONE_CASE, TREE_CASE, FINDER, CASE_LIST, PROBLEM, HANGS, PYTHON, EVERY_PASS, REPEAT, GATE, WORKFLOW_CASE, SIBLING_CASE) = (case.__name__ for case in CASES)
+(NOT_ALONE_CASE, TREE_CASE, FINDER, CASE_LIST, PROBLEM, HANGS, PYTHON, EVERY_PASS, REPEAT, GATE, WORKFLOW_CASE, SIBLING_CASE,
+ SPEED) = (case.__name__ for case in CASES)
 
 # (name, the exact text to replace once, its replacement, the case that must fail on it)
 PLANTS = [
@@ -528,6 +574,13 @@ PLANTS = [
      "    for cls in (n for each in trees for n in each.body):\n        if not isinstance(cls, ast.ClassDef)", SIBLING_CASE),
     ("the modules beside a test file of any folder are read", 'if path.parent.name == "tests" else []', "if True else []", SIBLING_CASE),
     ("a clock of a module beside the file is not read", "        modules |= found_modules\n        names |= found_names\n", "        if each is tree:\n            modules |= found_modules\n            names |= found_names\n", SIBLING_CASE),
+    ("the speed is not logged at the start", "    out(speeds[0])\n", "", SPEED),
+    ("the speed at the start is not in the summary", "    text = summary_text(failures, rows, speeds=speeds)\n", "    text = summary_text(failures, rows)\n", SPEED),
+    ("the speed is not logged after a failed pass", "                    out(speeds[-1])\n", "", SPEED),
+    ("the speed is logged with no cap", "if speed is not None and checked < SPEED_CHECKS_AFTER_FAILURES:", "if speed is not None:", SPEED),
+    ("a slow runner fails the job", "    return 1 if failures else 0\n", "    return 1 if failures or speeds[0].endswith(\"2.0 times a normal runner\") else 0\n", SPEED),
+    ("the ratio is upside down", "{seconds / reference:.1f} times", "{reference / seconds:.1f} times", SPEED),
+    ("the loop reads another clock", "    start = clock()\n", "    start = time.process_time()\n", SPEED),
 ]
 
 # (name, the exact text to replace once, its replacement): the workflow with one edit, and workflow_problems must report a problem.
