@@ -9,7 +9,7 @@ a command line is visible to every process on the machine. Stop before sqlcmd st
 Go sqlcmd (v1.9.0) leaves the name of an unset variable in the text and would set that text as the password:
 
     set LedgerPassword=<a long random password of letters and digits>
-    if not defined LedgerPassword (echo Set LedgerPassword first & exit /b 1) else sqlcmd -S <server> -d master -E -b -i engines/morning-check/ledger_login.sql
+    if not defined LedgerPassword (echo Set LedgerPassword first & cmd /c exit 1) else sqlcmd -S <server> -d master -E -b -i engines/morning-check/ledger_login.sql
 
 A run again sets the same login to the password in the variable, so this is also how the password is changed. Put the
 password in the file that ledger_password_command of the runner config reads, and nowhere else.
