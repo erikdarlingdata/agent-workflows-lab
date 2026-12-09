@@ -4,6 +4,7 @@
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,8 @@ class TheNote(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.dir = Path(self._tmp.name)
+        self.dir = Path(self._tmp.name) / "notes"  # a folder of its own, so a path that climbs out of it lands in the temporary folder
+        self.dir.mkdir()
         self.folder = self.dir / cc.SERVER
 
     def write(self, doc=None):
@@ -101,7 +103,8 @@ class TheNote(unittest.TestCase):
                         child.rmdir()
 
     def test_an_input_that_is_not_valid_writes_nothing(self):
-        for doc in ({}, {**DOC, "change_key": "AB" * 32}, {**DOC, "change_key": "ab" * 31}, {**DOC, "note": {**NOTE, "change_key": "cd" * 32}},
+        for doc in ({}, {**DOC, "change_key": "AB" * 32, "note": {**NOTE, "change_key": "AB" * 32}},
+                    {**DOC, "change_key": "ab" * 31, "note": {**NOTE, "change_key": "ab" * 31}}, {**DOC, "note": {**NOTE, "change_key": "cd" * 32}},
                     {**DOC, "note": {**NOTE, "server": "other"}}, {**DOC, "note": []}, {**DOC, "markdown": " "}, {**DOC, "markdown": 1},
                     {**DOC, "x": 1}):
             with self.subTest(doc=str(doc)[:60]):
@@ -147,8 +150,7 @@ class Plants(unittest.TestCase):
              "test_a_note_that_is_there_is_kept_and_the_answer_is_already_noted"),
             ("the server is the folder name as it is", mock.patch.object(cr_write_note.cr, "folder_of", folder_is_the_raw_name),
              "test_a_server_name_never_makes_a_path"),
-            ("a note of another key is written", mock.patch.object(cr_write_note.cr, "note_paths", lambda server, key, folder=None: {
-                kind: Path(folder) / server / f"{key}.{kind}" for kind in ("md", "json")}),
+            ("any text is a change key", mock.patch.object(cr_write_note.cr, "CHANGE_KEY", re.compile(".+")),
              "test_an_input_that_is_not_valid_writes_nothing"),
         ]
         for description, patch, method in plants:
