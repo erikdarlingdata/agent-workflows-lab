@@ -42,6 +42,7 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
 import http.server
 import json
 import os
+import re
 import sqlite3
 import stat
 import subprocess
@@ -58,6 +59,7 @@ import test_offline as t  # noqa: E402
 
 MARKER = "marker-secret-text"
 NO_LITE = "give --lite-url or --lite-replay"
+DIAGNOSED = set()
 
 
 def engine(d, port, *args, checkpoints, lite=None):
@@ -73,12 +75,33 @@ def engine(d, port, *args, checkpoints, lite=None):
         doc = json.loads(last)
     except ValueError:
         doc = {}
+    folder = Path(checkpoints).parent
+    if "is open to other accounts" in doc.get("stopped", "") and folder not in DIAGNOSED:
+        DIAGNOSED.add(folder)
+        print(f"ACL the folder check refused {folder.name}: {doc['stopped'][:200]}")
+        acl_diagnosis(folder.name, folder)
     return p.returncode, doc, p.stdout, p.stderr
 
 
 def icacls_listing(path):
     """What `icacls` prints for a file or folder, as the runner's key file test reads it."""
     return subprocess.run(["icacls", str(path)], capture_output=True, text=True).stdout
+
+
+def acl_diagnosis(label, path):
+    """Prints what a Windows run needs to read a refusal of the folder check (and a failed checkpoint-private): the rights
+    `icacls` lists for path, the DACL line `icacls /save` writes (the line windows_folder_reason reads), and the user's name and
+    SID that whoami gives. The part of a SID that names the machine is cut. Nothing prints off Windows."""
+    if os.name != "nt":
+        return
+    cut = re.compile(r"S-1-5-21-\d+-\d+-\d+")
+    saved = Path(tempfile.mkdtemp(prefix="acl-diagnosis-")) / "acl.txt"
+    subprocess.run(["icacls", str(path), "/save", str(saved)], capture_output=True)
+    lines = saved.read_bytes().decode("utf-16-le", "replace").splitlines() if saved.exists() else []
+    who = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout.strip()
+    print(f"ACL {label}: user={os.environ.get('USERNAME')} whoami={cut.sub('S-1-5-21-*', who)}")
+    print(f"ACL {label}: icacls={cut.sub('S-1-5-21-*', ' | '.join(icacls_listing(path).split()))[:700]}")
+    print(f"ACL {label}: sddl={cut.sub('S-1-5-21-*', lines[1] if len(lines) > 1 else '(none)')[:700]}")
 
 
 def private(d, port):
@@ -105,6 +128,9 @@ def private(d, port):
         ok = ran and path.exists() and limited and cannot_make
         print(f"FLAG checkpoint-private {'PASS' if ok else 'FAIL'}: run={ran} file={path.exists()} limited={limited} "
               f"cannot_make={cannot_make} stderr={err[-120:]!r} (Windows has no mode, so the rights icacls lists are checked)")
+        if not ok:
+            acl_diagnosis("file", path)
+            acl_diagnosis("folder", d)
         return ok
     modes = {p.name: stat.S_IMODE(p.stat().st_mode) for p in d.glob("private.sqlite*")}
     new_private = ran and bool(modes) and all(m == 0o600 for m in modes.values())
@@ -713,6 +739,8 @@ def answer_cap():
 
 def main():
     d = Path(tempfile.mkdtemp(prefix="lg-cli-guards-"))
+    acl_diagnosis("start", d)  # temporary: both Pythons' folders, to read before the fix
+    acl_diagnosis("temp", tempfile.gettempdir())
     runner, port = c.start(d)
     if runner is None:
         print("FLAG setup FAIL: the runner did not answer /health")
