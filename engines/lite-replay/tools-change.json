@@ -55,6 +55,17 @@
    }
   },
   {
+   "name": "get_server_properties",
+   "description": "Properties of one server: its identity and sizing, and sqlserver_start_time, the UTC time the SQL Server instance started (null when the night records none).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {"type": "string", "description": "The server name, as list_servers gives it."}
+    },
+    "required": ["server_name"]
+   }
+  },
+  {
    "name": "get_wait_trend",
    "description": "The wait time of one wait type over a window in time buckets: milliseconds waited per second.",
    "inputSchema": {

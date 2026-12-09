@@ -32,7 +32,8 @@ NIGHT_DIR = REPLAY / "nights" / NIGHT
 SERVER = "lab-f"
 WINDOW = {"server_name": SERVER, "hours_back": 48, "as_of": "2026-03-10T12:00:00Z"}
 CHECK_SCRIPT = ROOT / "components" / "change-significance" / "change_significance.py"
-CHANGE_READS = ("get_server_config_changes", "get_database_config_changes", "get_trace_flag_changes", "get_memory_trend")
+CHANGE_READS = ("get_server_config_changes", "get_database_config_changes", "get_trace_flag_changes", "get_memory_trend",
+                "get_server_properties")
 
 
 def recording(name):
@@ -156,6 +157,69 @@ class TheNight(unittest.TestCase):
                                      "wait_time_ms_per_second:CXPACKET": "regression",
                                      "wait_time_ms_per_second:PAGEIOLATCH_SH": "no_change",
                                      "query_store_elapsed_ms_per_second": "no_change"})
+
+
+class TheStartTime(unittest.TestCase):
+    """get_server_properties on a change night gives `sqlserver_start_time` at the top level, next to `captured_at`, from the
+    `server_start` of change.json (#191, PerformanceMonitor #11197 adds it to Lite): a UTC time with Z, or null when the night records
+    none. The change at 2026-03-09T20:00:00Z has a capture before it at 19:00:00Z, so the span of CR12 is 19:00 to 08:00 of the next day."""
+
+    replay_class = lite_replay.Replay
+    INSIDE = "2026-03-09T21:30:00Z"  # after the change and inside the span of CR12
+    BEFORE = "2026-03-05T06:00:00Z"  # before the window of the night, so before the span
+
+    def start_of(self, change):
+        """The answer of get_server_properties for lab-f of a copy of the night whose marker is changed by `change`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = copy_night(tmp)
+            edit(folder, "change", change)
+            lite = Running(self.replay_class("n", tmp))
+            try:
+                return lite.call("get_server_properties", {"server_name": SERVER})
+            finally:
+                lite.close()
+
+    def test_a_start_inside_the_window_is_given_as_a_utc_time_with_z_next_to_captured_at(self):
+        got, is_error = self.start_of(lambda doc: doc.update(server_start=self.INSIDE))
+        self.assertFalse(is_error)
+        self.assertEqual(got, {"server_name": SERVER, "captured_at": "2026-03-10T11:30:00Z", "sqlserver_start_time": self.INSIDE})
+
+    def test_a_start_before_the_window_is_given_as_recorded_and_an_offset_is_written_as_utc(self):
+        got, _ = self.start_of(lambda doc: doc.update(server_start=self.BEFORE))
+        self.assertEqual(got["sqlserver_start_time"], self.BEFORE)
+        got, _ = self.start_of(lambda doc: doc.update(server_start="2026-03-09T23:30:00+02:00"))
+        self.assertEqual(got["sqlserver_start_time"], self.INSIDE)
+
+    def test_a_night_that_records_no_start_gives_null_and_the_committed_night_records_none(self):
+        got, is_error = self.start_of(lambda doc: doc.pop("server_start", None))
+        self.assertFalse(is_error)
+        self.assertEqual(got, {"server_name": SERVER, "captured_at": "2026-03-10T11:30:00Z", "sqlserver_start_time": None})
+        got, _ = self.start_of(lambda doc: doc.update(server_start=None))
+        self.assertIsNone(got["sqlserver_start_time"])
+        self.assertNotIn("server_start", json.loads((NIGHT_DIR / "change.json").read_text(encoding="utf-8")))
+        committed = Running(self.replay_class(NIGHT))
+        self.addCleanup(committed.close)
+        self.assertEqual(committed.call("get_server_properties", {"server_name": SERVER})[0]["sqlserver_start_time"], None)
+
+    def test_another_server_has_no_recording_and_the_tool_needs_a_server_name(self):
+        lite = Running(self.replay_class(NIGHT))
+        self.addCleanup(lite.close)
+        got, is_error = lite.call("get_server_properties", {"server_name": "lab-g"})
+        self.assertTrue(is_error)
+        self.assertIn("no recording of get_server_properties for server lab-g", got)
+        tool = {t["name"]: t for t in lite.tools()}["get_server_properties"]
+        self.assertEqual(tool["inputSchema"]["required"], ["server_name"])
+
+    def test_a_start_that_is_not_a_time_or_is_after_the_window_is_refused(self):
+        for what, value, words in (("not a time", "soon", "needs a server_start"), ("a number", 5, "needs a server_start"),
+                                   ("after the window", "2026-03-10T12:00:01Z", "not after the end")):
+            with self.subTest(what=what):
+                with tempfile.TemporaryDirectory() as tmp:
+                    folder = copy_night(tmp)
+                    edit(folder, "change", lambda doc: doc.update(server_start=value))
+                    with self.assertRaises(ValueError) as caught:
+                        lite_replay.Replay("n", tmp)
+                self.assertIn(words, str(caught.exception))
 
 
 class TheOtherNights(unittest.TestCase):
@@ -331,6 +395,26 @@ class Plants(unittest.TestCase):
             table = self.recorded["get_wait_trend"]
             return json.dumps(table[sorted(k for k in table if k.startswith(server + "/"))[0]]), server
 
+    class StartAlwaysNull(lite_replay.Replay):
+        def server_properties(self, server):
+            text, found = super().server_properties(server)
+            return (None if text is None else json.dumps({**json.loads(text), "sqlserver_start_time": None})), found
+
+    class StartNotInUtc(lite_replay.Replay):
+        def server_properties(self, server):
+            text, found = super().server_properties(server)
+            if text is None or json.loads(text)["sqlserver_start_time"] is None:
+                return text, found
+            doc = json.loads(text)
+            doc["sqlserver_start_time"] = doc["sqlserver_start_time"][:-1] + "+00:00"
+            return json.dumps(doc), found
+
+    class StartNested(lite_replay.Replay):
+        def server_properties(self, server):
+            text, found = super().server_properties(server)
+            doc = json.loads(text)
+            return json.dumps({"server_name": server, "properties": {"sqlserver_start_time": doc.pop("sqlserver_start_time")}, **doc}), found
+
     @staticmethod
     def caught(case_class, method, replay_class):
         case = type("Plant", (case_class,), {"replay_class": replay_class})(method)
@@ -346,6 +430,12 @@ class Plants(unittest.TestCase):
              "test_a_wait_type_the_night_lacks_answers_empty_and_a_server_it_lacks_has_no_recording"),
             ("every wait type gets the first trend", self.AnyWaitTypeGetsTheFirstTrend, TheNight,
              "test_each_wait_type_of_the_night_answers_its_own_trend"),
+            ("the start time is always null", self.StartAlwaysNull, TheStartTime,
+             "test_a_start_inside_the_window_is_given_as_a_utc_time_with_z_next_to_captured_at"),
+            ("the start time is written with an offset and not Z", self.StartNotInUtc, TheStartTime,
+             "test_a_start_before_the_window_is_given_as_recorded_and_an_offset_is_written_as_utc"),
+            ("the start time is nested and not at the top level", self.StartNested, TheStartTime,
+             "test_a_start_inside_the_window_is_given_as_a_utc_time_with_z_next_to_captured_at"),
         ]
         for what, replay_class, case_class, method in plants:
             with self.subTest(plant=what):
