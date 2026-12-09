@@ -1,5 +1,5 @@
 {
-  "description": "The step says unavailable and its write-up says ok with nothing listed: the step status counts.",
+  "description": "The step says unavailable and its write-up says ok with nothing listed: the step status counts, and the agent's text, which says nothing was missing, is not sent.",
   "input": {
     "claim": {
       "status": "claimed",
@@ -97,11 +97,15 @@
   },
   "expect": {
     "verdict": "needs_person",
-    "agent_text": true,
+    "agent_text": false,
     "reasons": [
-      "the investigation status is unavailable, not ok"
+      "the investigation status is unavailable, not ok",
+      "the write-up says every part was read, and the step says it was not"
     ],
     "status": "ok",
-    "continue": true
+    "continue": true,
+    "summary_contains": [
+      "The write-up says every part was read, but the investigation step says it was not."
+    ]
   }
 }

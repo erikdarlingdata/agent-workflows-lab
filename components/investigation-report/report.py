@@ -12,6 +12,7 @@ contract.
 The step changes nothing and calls nothing. Each rule is a small function, so that
 the test can plant a defect in one rule and prove that the cases catch it.
 """
+import datetime
 import json
 import math
 import re
@@ -62,6 +63,12 @@ MAX_ARGUMENT_NUMBER_DIGITS = 15
 MAX_ARGUMENT_NUMBER_CHARS = 20
 # A fixed text names an integer by its shape when the integer has more digits than this.
 MAX_SHOWN_DIGITS = 20
+
+# The tools that take no window: a call of them is for this run when it names the server. Every other tool of the step reads
+# a window, so its call is for this run only when it read the window of the finding. This mirrors TOOLS_WITHOUT_WINDOW of
+# check_input (engines/morning-check/check_input.py), which leaves every other call out of the data of the number check.
+TOOLS_WITHOUT_WINDOW = frozenset(("list_servers", "get_collection_health"))
+WHOLE_NUMBER = re.compile(r"[0-9]+")
 
 GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 # Text of the agent goes into a fixed text only in these shapes, and only when it is also the name of a tool in tool_data
@@ -245,6 +252,10 @@ def read_result(result):
         "status": result.get("status"),
         "summary": summary,
         "verdict": result.get("verdict"),
+        # The runner checks that these three are the ones of the finding (check_echo of investigation-step).
+        "server": result.get("server"),
+        "window_start": result.get("window_start"),
+        "window_end": result.get("window_end"),
         "evidence": cited,
         "unread": unread,
     }
@@ -265,7 +276,7 @@ def investigation_read(inv, agent):
         and agent is not None
         and agent["readable"]
         and agent["status"] == "ok"
-        and inv.get("tool_data_truncated", False) is False
+        and inv.get("tool_data_truncated") is False
     )
 
 
@@ -373,10 +384,9 @@ def allowed_arguments(tool_input):
     return {name: value for name, value in tool_input.items() if name in ARGUMENT_NAMES and argument_value_ok(value)}
 
 
-def tool_arguments(tool_data, tool):
-    """The allowed arguments of the first call of the tool that gave an answer, else of its first call, from tool_data."""
-    calls = worked_calls(tool_data, tool) or [entry for entry in tool_data if entry["tool"] == tool]
-    return allowed_arguments(calls[0].get("input", {})) if calls else {}
+def tool_arguments(call):
+    """The allowed arguments of one call of tool_data."""
+    return allowed_arguments(call.get("input", {}))
 
 
 def pair_text(field, value):
@@ -408,11 +418,56 @@ def known_tools(tool_data):
     return {entry["tool"] for entry in tool_data}
 
 
+def parse_time(text):
+    """A time with a zone as an aware datetime, else None."""
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    if text[-1:] in ("Z", "z"):
+        text = text[:-1] + "+00:00"
+    try:
+        moment = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def run_of(agent):
+    """(server key, end of the window, hours of the window) of the finding, as the write-up copies them (the runner checks
+    the copy), or None when one does not read: then no call counts as data for a cited value."""
+    server = agent.get("server")
+    start, end = parse_time(agent.get("window_start")), parse_time(agent.get("window_end"))
+    if not isinstance(server, str) or not server.strip() or start is None or end is None or end <= start:
+        return None
+    hours = (end - start).total_seconds() / 3600
+    return (server.strip().casefold(), end, int(hours)) if hours == int(hours) else None
+
+
+def call_is_for_run(call, run):
+    """The call named the server of the finding and, unless the tool takes no window, read the window of the finding:
+    as_of is its end and hours_back is its hours. A call with no server, or for another window, says nothing about it."""
+    if run is None:
+        return False
+    server, end, hours = run
+    given = call.get("input", {})
+    name = given.get("server_name")
+    if not isinstance(name, str) or name.strip().casefold() != server:
+        return False
+    if call["tool"] in TOOLS_WITHOUT_WINDOW:
+        return True
+    hours_back = given.get("hours_back")
+    whole = hours_back if isinstance(hours_back, int) and not isinstance(hours_back, bool) else (
+        int(hours_back) if isinstance(hours_back, str) and WHOLE_NUMBER.fullmatch(hours_back.strip()) else None)
+    return parse_time(given.get("as_of")) == end and whole == hours
+
+
 def cited_evidence(agent, tool_data):
-    """One entry for each tool the agent cited, with its allowed arguments from tool_data and its field=value pairs, basis
-    verified. Returns (entries, missing): missing names each cited value that is not, under its field, in the answers of
-    the calls of its tool, and each cited tool that has no call that worked."""
+    """One entry for each call that holds a cited value, in the order first cited, with that call's allowed arguments and
+    its field=value pairs, basis verified. A cited value is found in the first call of its tool that gave an answer for the
+    server and window of the finding and holds the field with that value. Returns (entries, missing): missing names each
+    cited value that no such call holds, and each cited tool that has no such call."""
     known = known_tools(tool_data)
+    run = run_of(agent)
     order = []
     pairs = {}
     for tool, field, value in agent["evidence"]:
@@ -423,14 +478,19 @@ def cited_evidence(agent, tool_data):
     entries = []
     missing = []
     for tool in order:
-        calls = worked_calls(tool_data, tool)
+        calls = [call for call in worked_calls(tool_data, tool) if call_is_for_run(call, run)]
         if not calls:
-            missing.append(f"{tool_label(tool, known)} was cited and has no call that gave an answer")
-        else:
-            for field, value in pairs[tool]:
-                if not pair_in_calls(field, value, calls):
-                    missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} is not in its answers: {value_label(value)}")
-        entries.append(evidence_entry(tool_label(tool, known), tool_arguments(tool_data, tool), key_numbers_text(pairs[tool]), "verified"))
+            missing.append(f"{tool_label(tool, known)} was cited and has no call that gave an answer for this server and window")
+            continue
+        held = {}
+        for field, value in pairs[tool]:
+            index = next((i for i, call in enumerate(calls) if pair_in_calls(field, value, [call])), None)
+            if index is None:
+                missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} is not in its answers: {value_label(value)}")
+            else:
+                held.setdefault(index, []).append((field, value))
+        for index, chosen in held.items():
+            entries.append(evidence_entry(tool_label(tool, known), tool_arguments(calls[index]), key_numbers_text(chosen), "verified"))
     return entries, missing
 
 
@@ -536,10 +596,16 @@ def evidence_fits(entries):
     )
 
 
-def agent_text_allowed(gate_ok, check_ok, data_whole, cited_ok):
-    """The agent's text goes out only when the number check passed against the whole data, the gate passed, and the
-    evidence it cites is in that data."""
-    return gate_ok and check_ok and data_whole and cited_ok
+def write_up_agrees(inv, agent):
+    """The write-up does not say ok while the step says another word. The runner turns the step status to that word when the
+    write-up hides a failed read, so an ok write-up beside it is a write-up that the runner overruled."""
+    return inv is None or agent is None or not agent["readable"] or not (agent["status"] == "ok" and inv["status"] != "ok")
+
+
+def agent_text_allowed(gate_ok, check_ok, data_whole, cited_ok, agrees=True):
+    """The agent's text goes out only when the number check passed against the whole data, the gate passed, the
+    evidence it cites is in that data, and the write-up agrees with the step on what was read."""
+    return gate_ok and check_ok and data_whole and cited_ok and agrees
 
 
 def choose_verdict(gate_ok, read, unread, check_ok, cited_ok, agent_word):
@@ -623,13 +689,16 @@ def evaluate(doc):
         if inv["status"] != "ok":
             reasons.append(f"the investigation status is {inv['status']}, not ok")
             texts.append(f"The investigation did not finish (status {inv['status']}).")
+            if not write_up_agrees(inv, agent):
+                reasons.append("the write-up says every part was read, and the step says it was not")
+                texts.append("The write-up says every part was read, but the investigation step says it was not.")
         elif agent is not None and not agent["readable"]:
             reasons.append(f"the investigation answer is not readable: {agent['why']}")
             texts.append("The answer of the investigation could not be read.")
         elif agent is not None and agent["status"] != "ok":
             reasons.append(f"the write-up status is {status_kind(agent['status'])}, not ok")
             texts.append("The write-up of the investigation did not say that every part was read.")
-        if inv.get("tool_data_truncated", False) is not False:
+        if inv.get("tool_data_truncated") is not False:
             reasons.append("the data of the calls was cut, so the write-up cannot be checked against it")
             texts.append("The data of the calls was cut, so the write-up could not be checked against it.")
         if has_unread_parts(agent):
@@ -673,9 +742,9 @@ def evaluate(doc):
             evidence_fit = False
             reasons.append("the evidence with the cited values is over the limits of Lite")
             texts.append("The evidence with the cited values is over the limits that Lite accepts.")
-    data_whole = inv is not None and inv.get("tool_data_truncated", False) is False
+    data_whole = inv is not None and inv.get("tool_data_truncated") is False
     cited_ok = evidence_ok(agent, missing, evidence_fit)
-    text_ok = agent_text_allowed(gate_ok, check_ok, data_whole, cited_ok)
+    text_ok = agent_text_allowed(gate_ok, check_ok, data_whole, cited_ok, write_up_agrees(inv, agent))
     if not text_ok:
         entries = called_evidence(tool_data)
 

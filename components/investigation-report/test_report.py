@@ -34,7 +34,7 @@ REPORT = os.path.join(HERE, "report.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 79
+MIN_CASES = 86
 
 # Lite's submit_investigation_report: the arguments this step sends, the verdicts and the limits
 # (PerformanceMonitor.Common/Investigations/InvestigationToolCore.cs).
@@ -223,6 +223,10 @@ def case_problems(output, expect, case_input):
                                                               and re.fullmatch(r"[A-Za-z0-9_.:+\\\-]+", value))
             if name not in ARGUMENT_NAMES or not plain:
                 problems.append(f"argument {name!r} of {item['tool']} is not a known name with a plain value")
+    for tool, argument_list in expect.get("argument_lists", {}).items():
+        found = [item["arguments"] for item in json.loads(submit["evidence"]) if item["tool"] == tool]
+        if found != argument_list:
+            problems.append(f"arguments of {tool} are {found!r}, expected {argument_list!r}")
     for tool, arguments in expect.get("arguments", {}).items():
         found = [item["arguments"] for item in json.loads(submit["evidence"]) if item["tool"] == tool]
         if found != [arguments]:
@@ -308,7 +312,7 @@ def fallback_problems():
     expect_blocked = {"status": "ok", "continue": True, "verdict": "needs_person", "agent_text": False}
     runs = (
         ("a NaN in the input of a call", nan_input, None, None, {"status": "ok", "continue": True, "verdict": "real"}),
-        ("a NaN that a rule hands to the evidence", clean, "tool_arguments", lambda tool_data, tool: {"hours_back": float("nan")}, expect_blocked),
+        ("a NaN that a rule hands to the evidence", clean, "tool_arguments", lambda call: {"hours_back": float("nan")}, expect_blocked),
         ("a fixed text of 5,000 characters", blocked, "fixed_text", lambda problems: "x" * 5000, expect_blocked),
     )
     for label, document, target, replacement, expect in runs:
@@ -354,8 +358,8 @@ def calls_of_any_tool(tool_data, tool):
     return [entry for entry in tool_data if not entry.get("is_error", False)]
 
 
-def first_call_whatever_it_gave(tool_data, tool):
-    return REAL["allowed_arguments"](next(entry for entry in tool_data if entry["tool"] == tool).get("input", {}))
+def first_call_whatever_it_gave(call):
+    return dict(call.get("input", {}))
 
 
 def one_entry_per_item(agent, tool_data):
@@ -365,8 +369,22 @@ def one_entry_per_item(agent, tool_data):
         calls = report.worked_calls(tool_data, tool)
         if not calls or not report.pair_in_calls(field, value, calls):
             missing.append("a cited value is not in the data")
-        entries.append(report.evidence_entry(tool, report.tool_arguments(tool_data, tool), report.key_numbers_text([(field, value)]), "verified"))
+        entries.append(report.evidence_entry(tool, report.tool_arguments(calls[0]) if calls else {}, report.key_numbers_text([(field, value)]), "verified"))
     return entries, missing
+
+
+def arguments_of_the_first_call(agent, tool_data):
+    """cited_evidence with the arguments of the first call of the tool, though a later call holds the value."""
+    entries, missing = REAL["cited_evidence"](agent, tool_data)
+    for entry in entries:
+        entry["arguments"] = REAL["tool_arguments"](REAL["worked_calls"](tool_data, entry["tool"])[0])
+    return entries, missing
+
+
+def server_but_not_window(call, run):
+    if run is None:
+        return False
+    return str(call.get("input", {}).get("server_name", "")).strip().casefold() == run[0]
 
 
 def value_under_any_field(field, value, calls):
@@ -503,8 +521,8 @@ def verdict_without(drop):
 
 def text_without(drop):
     """agent_text_allowed without one of its conditions."""
-    def allowed(gate_ok, check_ok, data_whole, cited_ok):
-        conditions = {"gate": gate_ok, "check": check_ok, "whole": data_whole, "cited": cited_ok}
+    def allowed(gate_ok, check_ok, data_whole, cited_ok, agrees=True):
+        conditions = {"gate": gate_ok, "check": check_ok, "whole": data_whole, "cited": cited_ok, "agrees": agrees}
         conditions.pop(drop)
         return all(conditions.values())
     return allowed
@@ -532,6 +550,9 @@ DEFECTS = [
     ("the status of the investigation step is not read", "investigation_read", read_ignoring(step=False)),
     ("the status of the write-up is not read", "investigation_read", read_ignoring(write_up=False)),
     ("cut tool data counts as read", "investigation_read", read_ignoring(truncated=False)),
+    ("a missing flag of cut data counts as read", "investigation_read", lambda inv, agent: (
+        inv is not None and agent is not None and agent["readable"] and inv["status"] == "ok" and agent["status"] == "ok"
+        and inv.get("tool_data_truncated", False) is False)),
     ("could_not_check is not read", "has_unread_parts", lambda agent: False),
     ("a number check always passes", "number_check_passed", lambda check: True),
     ("no number check output passes", "number_check_passed", check_passes(none_passes=True)),
@@ -545,7 +566,7 @@ DEFECTS = [
     ("the verdict ignores could_not_check", "choose_verdict", verdict_without("unread")),
     ("the verdict ignores the number check", "choose_verdict", verdict_without("check")),
     ("the verdict ignores the cited evidence", "choose_verdict", verdict_without("cited")),
-    ("the agent's text always goes out", "agent_text_allowed", lambda gate_ok, check_ok, data_whole, cited_ok: True),
+    ("the agent's text always goes out", "agent_text_allowed", lambda gate_ok, check_ok, data_whole, cited_ok, agrees=True: True),
     ("the agent's text goes out when the gate did not pass", "agent_text_allowed", text_without("gate")),
     ("the agent's text goes out when the number check did not pass", "agent_text_allowed", text_without("check")),
     ("the agent's text goes out when the data was cut", "agent_text_allowed", text_without("whole")),
@@ -563,8 +584,13 @@ DEFECTS = [
     ("a call of any tool counts as data for a tool", "worked_calls", calls_of_any_tool),
     ("a cited value always counts as found", "pair_in_calls", lambda field, value, calls: True),
     ("a cited value counts as found under any field", "pair_in_calls", value_under_any_field),
-    ("the arguments are empty", "tool_arguments", lambda tool_data, tool: {}),
-    ("the arguments come from the first call, whatever it gave", "tool_arguments", first_call_whatever_it_gave),
+    ("the arguments are empty", "tool_arguments", lambda call: {}),
+    ("the arguments are the whole input of the call", "tool_arguments", first_call_whatever_it_gave),
+    ("the arguments are those of the first call of the tool, though another holds the value", "cited_evidence", arguments_of_the_first_call),
+    ("a call for another server or window is data", "call_is_for_run", lambda call, run: True),
+    ("a call for another window is data", "call_is_for_run", server_but_not_window),
+    ("a write-up that says ok beside another step word keeps its text", "write_up_agrees", lambda inv, agent: True),
+    ("the agent's text goes out when the write-up is overruled", "agent_text_allowed", text_without("agrees")),
     ("a report without the agent's text carries the input of each call", "called_evidence", called_evidence_with_arguments),
     ("the whole input of a call is repeated", "allowed_arguments", keep_the_whole_input),
     ("any value of an argument is repeated", "argument_value_ok", lambda value: True),
@@ -656,7 +682,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_there_are_sixty_two_planted_defects(self):
-        self.assertEqual(len(DEFECTS), 88)
+        self.assertEqual(len(DEFECTS), 94)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
