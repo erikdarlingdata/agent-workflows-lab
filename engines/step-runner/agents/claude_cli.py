@@ -1161,7 +1161,7 @@ def _runner_timeout():
     return min(seconds, MAX_RUNNER_SECONDS)
 
 
-def step_deadline(started, clock=time.monotonic):
+def step_deadline(started):
     """The time of clock at which the step must be done: the limit that the runner gave it in the environment, counted from
     started, less the margin for the kill, or None when the runner gave no limit. Raises ValueError for a limit that is
     not a finite number, as _runner_timeout does."""
