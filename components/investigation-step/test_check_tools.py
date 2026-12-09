@@ -34,6 +34,8 @@ REVIEWED_TOOLS = [
     "get_cpu_scheduler_pressure", "get_top_queries_by_cpu", "get_top_procedures_by_cpu",
     "get_query_store_regressions", "get_query_store_duration_trend", "get_query_duration_trend",
     "get_procedure_duration_trend", "get_wait_stats", "get_wait_trend",
+    # #152: the four reads of change review (#147). Each was read in Lite's code: a read of collected data, no write.
+    "get_server_config_changes", "get_database_config_changes", "get_trace_flag_changes", "get_memory_trend",
 ]
 
 # The four failure words, the words for a part that was not read, and the rule that collected text is data.
@@ -48,6 +50,9 @@ REQUIRED_PROMPT_PHRASES = [
     "a field other than `server`, `hours_back`, `error`, `message` and `detail` that holds a value",
     "Give a verdict when `finding.source` is `alert`:",
     "When `finding.source` is missing or is any other word, leave `verdict` out.",
+    "The verdict is in the input. Do not give one of your own.",
+    "When `finding.kind` is `change`, this rule overrides rule 10, whatever `finding.source` says.",
+    "Leave `verdict` out, and do not give or change the verdict in the summary either.",
 ]
 
 # #419: the sentence that says a data answer counts as read.
@@ -106,7 +111,7 @@ class RealFiles(unittest.TestCase):
 
     def test_tools_are_the_reviewed_names(self):
         self.assertEqual(sorted(load("tools.json")["tools"]), sorted(REVIEWED_TOOLS))
-        self.assertEqual(len(REVIEWED_TOOLS), 22)
+        self.assertEqual(len(REVIEWED_TOOLS), 26)
 
     def test_schema_accepts_a_full_output(self):
         full = copy.deepcopy(GOOD_OUTPUT)
@@ -350,7 +355,7 @@ class CheckInput(unittest.TestCase):
                                  ["finding.display_name must be text or null"])
 
     def test_each_kind_passes(self):
-        for kind in ("blocking", "deadlock", "cpu_regression"):
+        for kind in ("blocking", "deadlock", "cpu_regression", "change"):
             self.assertEqual(check_tools.check_input(self.finding(kind=kind)), [])
 
     def test_offsets_other_than_utc_pass(self):
@@ -404,6 +409,30 @@ class OutputValidator(unittest.TestCase):
     def test_empty_evidence_for_a_part_that_was_read_passes(self):
         doc = with_changes(GOOD_OUTPUT, evidence=[{"tool": "get_deadlocks", "field": "status", "value": "empty"}])
         self.assertEqual(self.check(doc), [])
+
+    def test_a_verdict_on_a_change_finding_is_refused(self):
+        # #152: a change finding has no source of alert, so check_echo refuses a verdict on it. The verdict of a change
+        # comes from the input, and the agent gives none of its own.
+        doc = {"finding": {**GOOD_INPUT["finding"], "kind": "change"}}
+        self.assertEqual(check_tools.check_input(doc), [])
+        self.assertEqual(check_tools.check_echo(GOOD_OUTPUT, doc), [])
+        for word in PINNED_VERDICT_WORDS:
+            with self.subTest(verdict=word):
+                self.assertEqual(len(check_tools.check_echo(with_changes(GOOD_OUTPUT, verdict=word), doc)), 1)
+
+    def test_a_verdict_on_a_change_finding_is_refused_even_with_the_source_alert(self):
+        # #152: rule 11 says to leave the verdict out whatever finding.source says, so the source alert does not open it.
+        doc = {"finding": {**GOOD_INPUT["finding"], "kind": "change", "source": "alert"}}
+        self.assertEqual(check_tools.check_input(doc), [])
+        self.assertEqual(check_tools.check_echo(GOOD_OUTPUT, doc), [])
+        for word in PINNED_VERDICT_WORDS:
+            with self.subTest(verdict=word):
+                self.assertEqual(len(check_tools.check_echo(with_changes(GOOD_OUTPUT, verdict=word), doc)), 1)
+        # The other kinds still take a verdict with the source alert.
+        for kind in ("blocking", "deadlock", "cpu_regression"):
+            with self.subTest(kind=kind):
+                other = {"finding": {**GOOD_INPUT["finding"], "kind": kind, "source": "alert"}}
+                self.assertEqual(check_tools.check_echo(with_changes(GOOD_OUTPUT, verdict="real"), other), [])
 
     def test_each_verdict_word_passes_and_no_verdict_still_passes(self):
         # #128: the verdict is optional, so the output of the morning check (no verdict) is valid as before.
