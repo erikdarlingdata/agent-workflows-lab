@@ -30,6 +30,7 @@ It prints one FLAG line for each point and exits 1 if one fails:
 import argparse
 import concurrent.futures
 import datetime
+import hashlib
 import http.server
 import json
 import os
@@ -51,6 +52,7 @@ ROOT = t.ROOT
 FIXTURE = ROOT / "workflows" / "tests" / "morning-check.parity.json"
 WORKFLOWS = ROOT / "workflows"
 SEED = 179
+LIMIT = 3000  # bytes of canonical JSON, over which a body, an answer or a file is kept as its digest (shrink)
 NIGHT = "lab-night-1"
 WORKERS = 4
 LITE_TOOLS = ["list_servers", "get_collector_schedules", "get_blocked_process_reports", "get_deadlocks",
@@ -133,6 +135,23 @@ def canon(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def shrink(value):
+    """A body, answer or file over LIMIT bytes of canonical JSON, as its digest: {"sha256", "bytes"}, the scalars of its top level
+    (a status, a count, a flag: what a reader branches on), and the ids of its `findings`. The digest is of the normalized
+    value, so an engine that gives the same value gives the same digest, and the fixture stays a few hundred kilobytes (a night's
+    logs, gate inputs and report bodies are over a megabyte for each case)."""
+    text = canon(value)
+    if len(text) <= LIMIT:
+        return value
+    digest = {"sha256": hashlib.sha256(text.encode("ascii")).hexdigest(), "bytes": len(text)}
+    if isinstance(value, dict):
+        digest["scalars"] = {k: v for k, v in value.items() if v is None or isinstance(v, (bool, int, float))
+                             or (isinstance(v, str) and len(v) <= 200)}
+        if isinstance(value.get("findings"), list):
+            digest["findings"] = [f.get("id") if isinstance(f, dict) else f for f in value["findings"]]
+    return digest
+
+
 # ---------------------------------------------------------------- one case
 
 class Events:
@@ -205,6 +224,13 @@ def make_proxy(runner_port, key, events):
     return server
 
 
+def field(value, key):
+    """`key` of a body or answer, whole or as its digest (the scalars of the top level are kept in a digest)."""
+    if not isinstance(value, dict):
+        return None
+    return value.get(key, (value.get("scalars") or {}).get(key))
+
+
 def snapshot(repo, folders, now):
     """What the real steps wrote: each file of the reports folder, JSON as a value and the rest as lines."""
     found = {}
@@ -215,7 +241,7 @@ def snapshot(repo, folders, now):
             content = json.loads(text) if f.suffix == ".json" else text.splitlines()
         except ValueError:
             content = text.splitlines()
-        found[f.relative_to(reports).as_posix()] = normalize(content, folders, now)
+        found[f.relative_to(reports).as_posix()] = shrink(normalize(content, folders, now))
     return found
 
 
@@ -316,9 +342,10 @@ def run_case(name, plant, resume):
     rows = []
     for n, item in enumerate(events.items, 1):
         row = {"case": name, "n": n, **item}
-        rows.append(normalize(row, folders, now))
+        row = normalize(row, folders, now)
+        rows.append({**row, "body": shrink(row["body"]), "answer": shrink(row.get("answer"))})
     case["files"] = snapshot(repo, folders, now)
-    case["ledger"] = [{"call": r["body"].get("call"), "run_status": r["body"].get("run_status"), "status": r["status"]}
+    case["ledger"] = [{"call": field(r["body"], "call"), "run_status": field(r["body"], "run_status"), "status": r["status"]}
                       for r in rows if r["kind"] == "step" and r["step"] in LEDGER_STEPS]
     case["rows"] = rows
     # record_step.py's own rows of the case, for the envelope check: (step, status, continue) of each, in call order.
@@ -415,12 +442,12 @@ def reach_problems(fixture):
         if f"stop-{id_}" not in cases or rows(f"stop-{id_}", later):
             missing.append(f"no skipped when after {id_} ({later} ran)")
     decides = [r["body"] for r in rows("lab-night-1", "morning-check-approval-decide")]
-    if not any(b and b.get("wait_ran_out") is False and b.get("authorization") for b in decides):
+    if not any(b and field(b, "wait_ran_out") is False and field(b, "authorization") for b in decides):
         missing.append("no wait that ends with a signed answer")
-    if not any(r["body"] and r["body"].get("wait_ran_out") is True for r in rows("wait-ran-out", "morning-check-approval-decide")):
+    if not any(r["body"] and field(r["body"], "wait_ran_out") is True for r in rows("wait-ran-out", "morning-check-approval-decide")):
         missing.append("no wait that ran out")
     checks = [r["answer"] for r in rows("wait-two-rounds", "approval-check-resume")]
-    if [bool((a or {}).get("resume")) for a in checks] != [False, True]:
+    if [bool(field(a, "resume")) for a in checks] != [False, True]:
         missing.append("the case with two rounds is not a refused answer, then a signed one")
     tools = {r["step"] for c in fixture["cases"] for r in c["rows"] if r["kind"] == "tool"}
     missing += [f"no row of the Lite tool {tool}" for tool in LITE_TOOLS if tool not in tools]
@@ -441,14 +468,14 @@ def night_problems(fixture):
     if gates != set(SERVERS):
         bad.append(f"logs of {sorted(gates, key=str)}")
     builds = step("morning-check-build-findings")
-    found = sorted(f.get("id") for f in ((builds[0]["answer"] or {}).get("findings") or [])) if builds else []
+    found = sorted(f.get("id") if isinstance(f, dict) else f for f in ((builds[0]["answer"] or {}).get("findings") or [])) if builds else []
     if not builds or builds[0]["status"] != "not_collected" or found != sorted(FINDINGS) or builds[0]["continue"] is not True:
         bad.append(f"build {builds[0]['status'] if builds else None} {found}")
     inv = step("investigation-step")
     if not inv or not all(r["status"] == "ok" and '"model": "replay"' in json.dumps(r["answer"]) for r in inv):
         bad.append("investigation")
     writes = step("morning-check-write-report-with-ledger")
-    if not writes or (writes[0]["answer"] or {}).get("findings_complete") is not False:
+    if not writes or field(writes[0]["answer"], "findings_complete") is not False:
         bad.append("write findings_complete")
     return bad
 
