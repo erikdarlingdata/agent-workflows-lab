@@ -72,6 +72,11 @@
         "why": {"type": "string", "minLength": 1, "description": "The evidence that points to the fix. Its numbers are checked as the summary is: digits only, each from a tool result."},
         "how_to_test": {"type": "string", "minLength": 1, "description": "In words, what to test on a copy of the database, and what result shows the change does not help."}
       }
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["real", "false_positive", "needs_person"],
+      "description": "Optional. Given when finding.source of the input is alert, and left out otherwise, so the output of the morning check has none. real: the tool results show what the alert reported. false_positive: every part was read and the tool results show nothing of it. needs_person: anything else, including a part that could not be checked."
     }
   }
 }

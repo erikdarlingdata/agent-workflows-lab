@@ -120,6 +120,8 @@ BEGIN
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none_roll;
 
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none_multi;
+
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_rolled;
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_nozone;
@@ -6458,12 +6460,24 @@ WITH
     less than the fixed cost of a call.
 
     #11: whether a pushed timestamp_utc bound filters differs between builds (it
-    is ignored on the SQL Server 2022 and 2019 builds measured). The case probes
-    it on the same file: a bound 100 ns below the oldest event must give zero
-    rows, and a bound at the oldest event at least one. Only then does it check
-    that the filtered read keeps the oldest event. Where the probe shows the
-    bound is ignored, the case prints a SKIP line for that part and counts it as
-    skipped: it never passes there.
+    is ignored on the SQL Server 2022 and 2019 builds measured). The case has two
+    parts, and they prove different things.
+    First, a copy that counts the rows of the filtered read of a session of more
+    than one partition (the read where the bound runs): the one-partition session of
+    this case is read as a PER_CPU one by the copy, and the expected time is the
+    oldest event plus the rows the build keeps at or before the first row. It runs on
+    every build, and it fails on a bound turned to >= (plant P3) where >= keeps a
+    different count than <= does, as it does on the 2022 build measured (>= keeps none).
+    It cannot catch the bound taken out (plant P11out) where the build ignores the
+    bound, because the read keeps every row with it and without it, and it cannot catch
+    P3 on a build that ignores both <= and >=. Only a build where the bound filters
+    catches P11out.
+    Second, a probe of the bound on the same file: a bound 100 ns below the oldest
+    event must give zero rows, and a bound at the oldest event at least one. Only
+    then does it check that the filtered read keeps the oldest event. Where the
+    probe shows the bound is ignored, the case prints a SKIP line for that part and
+    counts it as skipped: it never passes there. That part reads the file in this
+    test, not the procedure, so it cannot catch a change to the procedure by itself.
     */
     SELECT
         @case = 31;
@@ -6486,6 +6500,11 @@ WITH
         @xn_first_marker nvarchar(100) = N'@sh_oldest = CONVERT(datetime2(3), MIN(p.timestamp_utc))',
         @xn_again_marker nvarchar(100) = N'@sh_oldest_again = CONVERT(datetime2(3), MIN(f.timestamp_utc))',
         @xn_name_marker nvarchar(100) = N'@sh_file_before = @sh_file;',
+        @xn_part_marker nvarchar(100) = N'm.memory_partition_mode_desc = N''NONE''',
+        @xn_filter_marker nvarchar(100) = N'@sh_oldest = CONVERT(datetime2(3), MIN(f.timestamp_utc))',
+        @xn_pos integer = NULL,
+        @xn_first7 datetime2(7) = NULL,
+        @xn_kept bigint = NULL,
         @xn_count_sql nvarchar(max) = NULL;
 
     SET @xn_sql = N'
@@ -6694,6 +6713,76 @@ WITH
     END;
 
     RAISERROR(N'PASS case 31 (#4): the second read of the oldest time after a roll, for a one-partition session, reads its first 1000 rows', 0, 1) WITH NOWAIT;
+
+    /*
+    #11, the read the procedure makes for a session of more than one partition: the
+    first row of the file, then the minimum over the rows at or before that time. A copy
+    reads this session as one of more than one partition (the catalog test names PER_CPU
+    in place of NONE) and adds the count of the rows of that filtered read to the time it
+    reads, in milliseconds. The count is what the build gives for the bound, so the
+    expected time is the oldest event plus the count of the rows at or before the first row
+    of the file, read here with the same bound: all rows where the build ignores the bound,
+    the few at the first row where it filters. A bound turned to >= keeps another count or
+    none, and then the fallback reads the whole file with no count, so its time has no count
+    added (plant P3 of the review of PR 111). It cannot tell a bound taken out from the
+    bound where the build ignores it (both read every row), and it cannot tell P3 from the
+    right bound on a build where the bound is ignored for both <= and >=.
+    */
+    IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xn_part_marker, N''))) / LEN(@xn_part_marker) <> 1
+    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xn_filter_marker, N''))) / LEN(@xn_filter_marker) <> 2
+    BEGIN
+        THROW 51286, N'case 31: the installed procedure has no single catalog test for one partition, or not exactly two reads of the minimum time over rows at or before the first row (the filtered read, then the whole-file read), so the test cannot count the rows of the filtered read.', 1;
+    END;
+
+    SELECT
+        @xn_count_sql = REPLACE(@xn_sql, N'dbo.oer_test_reader_none', N'dbo.oer_test_reader_none_multi');
+
+    SELECT
+        @xn_count_sql = REPLACE(@xn_count_sql, @xn_part_marker, N'm.memory_partition_mode_desc = N''PER_CPU''');
+
+    SELECT
+        @xn_pos = CHARINDEX(@xn_filter_marker, @xn_count_sql);
+
+    SELECT
+        @xn_count_sql = STUFF(@xn_count_sql, @xn_pos, LEN(@xn_filter_marker), N'@sh_oldest = CONVERT(datetime2(3), DATEADD(MILLISECOND, CONVERT(integer, COUNT_BIG(*)), MIN(f.timestamp_utc)))');
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none_multi;
+
+    EXECUTE sys.sp_executesql
+        @xn_count_sql;
+
+    EXECUTE dbo.oer_test_reader_none_multi
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT TOP (1)
+        @xn_first7 = f.timestamp_utc
+    FROM sys.fn_xe_file_target_read_file(@xn_file, NULL, NULL, NULL) AS f;
+
+    SELECT
+        @xn_kept = COUNT_BIG(*)
+    FROM sys.fn_xe_file_target_read_file(@xn_file, NULL, NULL, NULL) AS f
+    WHERE f.timestamp_utc <= @xn_first7;
+
+    SELECT
+        @xn_expected = REPLACE(CONVERT(varchar(23), CONVERT(datetime2(3), DATEADD(MILLISECOND, CONVERT(integer, @xn_kept), @xn_oldest7)), 121), ' ', 'T') + '+00:00';
+
+    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+    OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xn_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 31: the filtered read of the oldest time of a session of more than one partition did not touch the rows at or before the first row of the file (status ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
+                N', rows ' + CONVERT(nvarchar(20), @xn_kept) +
+                N', expected covered_from ' + @xn_expected +
+                N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') + N').';
+
+        THROW 51287, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 31 (#11): the read of the oldest time for a session of more than one partition reads the %I64d rows at or before the first row of the file', 0, 1, @xn_kept) WITH NOWAIT;
 
     /* #11: does a pushed timestamp_utc bound filter on this build? */
     SELECT
