@@ -1,0 +1,18 @@
+{
+  "description": "The agent is never given a server to choose, so a brief request with no server name stops: status precondition, no finding.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "e6000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {"id": "e6000000-0000-0000-0000-000000000001", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 1},
+        "alerts": [],
+        "findings": []
+      }
+    }
+  },
+  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["claim.brief.request.server"]}
+}

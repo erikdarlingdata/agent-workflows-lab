@@ -1,0 +1,62 @@
+{
+  "description": "The investigation answered error and there is no write-up.",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "11111111-2222-3333-4444-555555555555",
+      "claim_id": "66666666-7777-8888-9999-000000000000",
+      "lease_until": "2026-01-01T10:15:00Z",
+      "claim_count": 1,
+      "brief_format": 1,
+      "report_formats": [
+        1
+      ],
+      "brief": {
+        "composed_at": "2026-01-01T10:00:00Z",
+        "request": {
+          "server": "test-server"
+        }
+      }
+    },
+    "gate": {
+      "status": "ok",
+      "continue": true,
+      "result": "collection healthy",
+      "sources": [],
+      "unexpected_sources": [],
+      "messages": []
+    },
+    "investigation": {
+      "status": "error",
+      "continue": false,
+      "result": null,
+      "tool_data_truncated": false,
+      "tool_data": [],
+      "messages": [
+        "the agent did not answer"
+      ]
+    },
+    "number_check": null
+  },
+  "expect": {
+    "verdict": "needs_person",
+    "agent_text": false,
+    "evidence": [
+      [
+        "investigation-step",
+        "status=error",
+        "inferred"
+      ]
+    ],
+    "reasons": [
+      "the investigation status is error, not ok",
+      "the number check did not run"
+    ],
+    "summary_contains": [
+      "The investigation did not finish (status error).",
+      "The number check did not run."
+    ],
+    "status": "ok",
+    "continue": true
+  }
+}

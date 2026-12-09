@@ -120,6 +120,8 @@ BEGIN
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none_roll;
 
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none_multi;
+
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_rolled;
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_nozone;
@@ -129,6 +131,10 @@ BEGIN
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_gone;
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_gone_rolled;
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_history;
+
+    DROP TABLE IF EXISTS dbo.oer_test_history_kept;
 
     IF EXISTS
     (
@@ -6480,12 +6486,24 @@ WITH
     less than the fixed cost of a call.
 
     #11: whether a pushed timestamp_utc bound filters differs between builds (it
-    is ignored on the SQL Server 2022 and 2019 builds measured). The case probes
-    it on the same file: a bound 100 ns below the oldest event must give zero
-    rows, and a bound at the oldest event at least one. Only then does it check
-    that the filtered read keeps the oldest event. Where the probe shows the
-    bound is ignored, the case prints a SKIP line for that part and counts it as
-    skipped: it never passes there.
+    is ignored on the SQL Server 2022 and 2019 builds measured). The case has two
+    parts, and they prove different things.
+    First, a copy that counts the rows of the filtered read of a session of more
+    than one partition (the read where the bound runs): the one-partition session of
+    this case is read as a PER_CPU one by the copy, and the expected time is the
+    oldest event plus the rows the build keeps at or before the first row. It runs on
+    every build, and it fails on a bound turned to >= (plant P3) where >= keeps a
+    different count than <= does, as it does on the 2022 build measured (>= keeps none).
+    It cannot catch the bound taken out (plant P11out) where the build ignores the
+    bound, because the read keeps every row with it and without it, and it cannot catch
+    P3 on a build that ignores both <= and >=. Only a build where the bound filters
+    catches P11out.
+    Second, a probe of the bound on the same file: a bound 100 ns below the oldest
+    event must give zero rows, and a bound at the oldest event at least one. Only
+    then does it check that the filtered read keeps the oldest event. Where the
+    probe shows the bound is ignored, the case prints a SKIP line for that part and
+    counts it as skipped: it never passes there. That part reads the file in this
+    test, not the procedure, so it cannot catch a change to the procedure by itself.
     */
     SELECT
         @case = 31;
@@ -6508,6 +6526,11 @@ WITH
         @xn_first_marker nvarchar(100) = N'@sh_oldest = CONVERT(datetime2(3), MIN(p.timestamp_utc))',
         @xn_again_marker nvarchar(100) = N'@sh_oldest_again = CONVERT(datetime2(3), MIN(f.timestamp_utc))',
         @xn_name_marker nvarchar(100) = N'@sh_file_before = @sh_file;',
+        @xn_part_marker nvarchar(100) = N'm.memory_partition_mode_desc = N''NONE''',
+        @xn_filter_marker nvarchar(100) = N'@sh_oldest = CONVERT(datetime2(3), MIN(f.timestamp_utc))',
+        @xn_pos integer = NULL,
+        @xn_first7 datetime2(7) = NULL,
+        @xn_kept bigint = NULL,
         @xn_count_sql nvarchar(max) = NULL;
 
     SET @xn_sql = N'
@@ -6717,6 +6740,76 @@ WITH
 
     RAISERROR(N'PASS case 31 (#4): the second read of the oldest time after a roll, for a one-partition session, reads its first 1000 rows', 0, 1) WITH NOWAIT;
 
+    /*
+    #11, the read the procedure makes for a session of more than one partition: the
+    first row of the file, then the minimum over the rows at or before that time. A copy
+    reads this session as one of more than one partition (the catalog test names PER_CPU
+    in place of NONE) and adds the count of the rows of that filtered read to the time it
+    reads, in milliseconds. The count is what the build gives for the bound, so the
+    expected time is the oldest event plus the count of the rows at or before the first row
+    of the file, read here with the same bound: all rows where the build ignores the bound,
+    the few at the first row where it filters. A bound turned to >= keeps another count or
+    none, and then the fallback reads the whole file with no count, so its time has no count
+    added (plant P3 of the review of PR 111). It cannot tell a bound taken out from the
+    bound where the build ignores it (both read every row), and it cannot tell P3 from the
+    right bound on a build where the bound is ignored for both <= and >=.
+    */
+    IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xn_part_marker, N''))) / LEN(@xn_part_marker) <> 1
+    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xn_filter_marker, N''))) / LEN(@xn_filter_marker) <> 2
+    BEGIN
+        THROW 51286, N'case 31: the installed procedure has no single catalog test for one partition, or not exactly two reads of the minimum time over rows at or before the first row (the filtered read, then the whole-file read), so the test cannot count the rows of the filtered read.', 1;
+    END;
+
+    SELECT
+        @xn_count_sql = REPLACE(@xn_sql, N'dbo.oer_test_reader_none', N'dbo.oer_test_reader_none_multi');
+
+    SELECT
+        @xn_count_sql = REPLACE(@xn_count_sql, @xn_part_marker, N'm.memory_partition_mode_desc = N''PER_CPU''');
+
+    SELECT
+        @xn_pos = CHARINDEX(@xn_filter_marker, @xn_count_sql);
+
+    SELECT
+        @xn_count_sql = STUFF(@xn_count_sql, @xn_pos, LEN(@xn_filter_marker), N'@sh_oldest = CONVERT(datetime2(3), DATEADD(MILLISECOND, CONVERT(integer, COUNT_BIG(*)), MIN(f.timestamp_utc)))');
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none_multi;
+
+    EXECUTE sys.sp_executesql
+        @xn_count_sql;
+
+    EXECUTE dbo.oer_test_reader_none_multi
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT TOP (1)
+        @xn_first7 = f.timestamp_utc
+    FROM sys.fn_xe_file_target_read_file(@xn_file, NULL, NULL, NULL) AS f;
+
+    SELECT
+        @xn_kept = COUNT_BIG(*)
+    FROM sys.fn_xe_file_target_read_file(@xn_file, NULL, NULL, NULL) AS f
+    WHERE f.timestamp_utc <= @xn_first7;
+
+    SELECT
+        @xn_expected = REPLACE(CONVERT(varchar(23), CONVERT(datetime2(3), DATEADD(MILLISECOND, CONVERT(integer, @xn_kept), @xn_oldest7)), 121), ' ', 'T') + '+00:00';
+
+    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+    OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xn_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 31: the filtered read of the oldest time of a session of more than one partition did not touch the rows at or before the first row of the file (status ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
+                N', rows ' + CONVERT(nvarchar(20), @xn_kept) +
+                N', expected covered_from ' + @xn_expected +
+                N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') + N').';
+
+        THROW 51287, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 31 (#11): the read of the oldest time for a session of more than one partition reads the %I64d rows at or before the first row of the file', 0, 1, @xn_kept) WITH NOWAIT;
+
     /* #11: does a pushed timestamp_utc bound filter on this build? */
     SELECT
         @xn_below = COUNT_BIG(*)
@@ -6757,6 +6850,299 @@ WITH
 
         RAISERROR(N'PASS case 31 (#11): the pushed timestamp_utc bound filters on this build, and the filtered read keeps the oldest event', 0, 1) WITH NOWAIT;
     END;
+
+    /*
+    Case 32 (#4): the job history read keeps only the rows that can reach the
+    window and the oldest row of each job, and the output is what it was when
+    it kept every row. The test writes the history of two jobs itself, in the
+    order of instance_id that an out-of-order history has: the oldest rows of a
+    job (two of them, at the same second) are written last, with the highest
+    instance_id. Times are labels: an old row is placed from @since as it is, the
+    way the read tests it (its raw local end against @since less 26 hours), so
+    that the case does not depend on the clock of the server.
+    Job oer-test-order-k: three old rows that the window cannot reach (60, 40
+    and 28 hours before @since), a failed step with its failed outcome row one
+    second after @since, and the two oldest rows (100 hours before @since).
+    The job is made before @since, so it is checked for coverage: without its
+    oldest row it would keep no row from before @since and the jobs part would
+    name it as a job whose history was trimmed.
+    Job oer-test-order-n: its failed step and outcome row are at one second
+    after @since in a zone 12 hours behind UTC (Dateline Standard Time), so
+    their raw local time is 12 hours before @since, and a window that read
+    only an hour back would lose them. Its oldest row is 50 hours back.
+    Three checks, in this order, each one the output of the installed
+    procedure against the output as it was before the read kept fewer rows
+    (the values below were taken from the read without the filter), then the
+    rows the read keeps, counted by a copy of the reader that writes the rows
+    of #job_history of the two jobs to a table just after the insert:
+    1. the events of job k and its coverage;
+    2. the events of job n with the zone 12 hours behind UTC;
+    3. the rows kept: the failed step and outcome rows of both jobs, the two
+       oldest rows of k and the oldest row of n, and none of the others.
+    A history in which a row with a later instance_id than a window row is
+    older than the window by more than 26 hours has a different chain than it
+    had (that row is no longer in the table), and the test does not cover it.
+    */
+    SELECT
+        @case = 32;
+
+    DECLARE
+        @xh_job_k uniqueidentifier = NULL,
+        @xh_job_n uniqueidentifier = NULL,
+        @xh_since datetime2(3) = NULL,
+        @xh_base datetime2(0) = NULL,
+        @xh_u datetime2(0) = NULL,
+        @xh_u_local datetime2(0) = NULL,
+        @xh_u_zone datetime2(0) = NULL,
+        @xh_marker nvarchar(200) = N'msdb times are server local time: convert them to UTC here, and only here,',
+        @xh_sql nvarchar(max) = NULL,
+        @xh_got nvarchar(max) = NULL,
+        @xh_expected nvarchar(max) = NULL;
+
+    EXECUTE msdb.dbo.sp_add_job
+        @job_name = N'oer-test-order-k',
+        @description = N'overnight-events-reader test: history written by test.sql',
+        @job_id = @xh_job_k OUTPUT;
+
+    EXECUTE msdb.dbo.sp_add_job
+        @job_name = N'oer-test-order-n',
+        @description = N'overnight-events-reader test: history written by test.sql',
+        @job_id = @xh_job_n OUTPUT;
+
+    /* @since is after the jobs were made, so they count as existing before it */
+    WAITFOR DELAY '00:00:05';
+
+    SELECT
+        @xh_since = DATEADD(SECOND, -3, SYSUTCDATETIME());
+
+    SELECT
+        @xh_base = CONVERT(datetime2(0), @xh_since);
+
+    SELECT
+        @xh_u = DATEADD(SECOND, 1, @xh_base);
+
+    SELECT
+        @xh_u_local = DATEADD(MINUTE, DATEPART(TZOFFSET, SYSDATETIMEOFFSET()), @xh_u),
+        @xh_u_zone = DATEADD(HOUR, -12, @xh_u);
+
+    INSERT INTO
+        msdb.dbo.sysjobhistory
+    (
+        job_id,
+        step_id,
+        step_name,
+        sql_message_id,
+        sql_severity,
+        message,
+        run_status,
+        run_date,
+        run_time,
+        run_duration,
+        operator_id_emailed,
+        operator_id_netsent,
+        operator_id_paged,
+        retries_attempted,
+        server
+    )
+    SELECT
+        job_id = v.job_id,
+        step_id = v.step_id,
+        step_name = v.step_name,
+        sql_message_id = 0,
+        sql_severity = 0,
+        message = N'oer test: history written by test.sql',
+        run_status = v.run_status,
+        run_date = CONVERT(integer, CONVERT(char(8), v.start_label, 112)),
+        run_time = DATEPART(HOUR, v.start_label) * 10000 + DATEPART(MINUTE, v.start_label) * 100 + DATEPART(SECOND, v.start_label),
+        run_duration = v.run_duration,
+        operator_id_emailed = 0,
+        operator_id_netsent = 0,
+        operator_id_paged = 0,
+        retries_attempted = 0,
+        server = N'oer-test'
+    FROM
+    (
+        VALUES
+            (1, @xh_job_k, 0, N'k-b', 1, DATEADD(HOUR, -60, @xh_base), 100),
+            (2, @xh_job_k, 0, N'k-c', 1, DATEADD(HOUR, -40, @xh_base), 100),
+            (3, @xh_job_k, 0, N'k-e', 1, DATEADD(HOUR, -28, @xh_base), 100),
+            (4, @xh_job_k, 1, N'k-fail', 0, @xh_u_local, 0),
+            (5, @xh_job_k, 0, N'k-outcome', 0, @xh_u_local, 0),
+            (6, @xh_job_k, 2, N'k-tie', 1, DATEADD(HOUR, -100, @xh_base), 100),
+            (7, @xh_job_k, 0, N'k-oldest', 1, DATEADD(HOUR, -100, @xh_base), 100),
+            (8, @xh_job_n, 1, N'n-fail', 0, @xh_u_zone, 0),
+            (9, @xh_job_n, 0, N'n-outcome', 0, @xh_u_zone, 0),
+            (10, @xh_job_n, 0, N'n-old', 1, DATEADD(HOUR, -50, @xh_base), 100)
+    ) AS v (n, job_id, step_id, step_name, run_status, start_label, run_duration)
+    ORDER BY
+        v.n;
+
+    SELECT
+        @s = CONVERT(nvarchar(30), @xh_since, 126) + N'Z';
+
+    /* 1: the events of job k, and its coverage */
+    EXECUTE dbo.overnight_events_reader
+        @blocked_process_session = N'oer_test_blocked_process',
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xh_got =
+            STRING_AGG
+            (
+                CONVERT(nvarchar(max), e.kind + N':' + e.step_name + N':' + CONVERT(nvarchar(11), e.step_id) + N':' + ISNULL(e.job_outcome, N'null') + N':' + ISNULL(e.started, N'null')),
+                N'|'
+            )
+            WITHIN GROUP
+            (
+                ORDER BY
+                    e.step_id,
+                    e.kind
+            )
+    FROM OPENJSON(@r, '$.parts.failed_jobs.events')
+    WITH
+    (
+        kind varchar(20) '$.kind',
+        job_name sysname '$.job_name',
+        step_id integer '$.step_id',
+        step_name nvarchar(200) '$.step_name',
+        job_outcome varchar(20) '$.job_outcome',
+        started varchar(40) '$.started'
+    ) AS e
+    WHERE e.job_name = N'oer-test-order-k';
+
+    SELECT
+        @xh_expected =
+            N'job_failed:k-outcome:0:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00' +
+            N'|step_failed:k-fail:1:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00';
+
+    IF ISNULL(@xh_got, N'') <> @xh_expected
+    OR ISNULL(JSON_VALUE(@r, '$.parts.failed_jobs.reason'), N'') LIKE N'%oer-test-order-k%'
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 32: the events of the job whose oldest rows have the highest instance_id are not what the read of every row gave, or the job is named as one whose history was trimmed (got ' +
+                ISNULL(@xh_got, N'no events') + N', expected ' + @xh_expected + N', reason names the job ' +
+                CASE WHEN ISNULL(JSON_VALUE(@r, '$.parts.failed_jobs.reason'), N'') LIKE N'%oer-test-order-k%' THEN N'yes' ELSE N'no' END + N').';
+
+        THROW 51290, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 32 (#4): an out-of-order history gives the events of the read of every row, and its oldest row keeps the job covered', 0, 1) WITH NOWAIT;
+
+    /* 2: the events of job n, whose raw local time is 12 hours before @since */
+    EXECUTE dbo.overnight_events_reader
+        @blocked_process_session = N'oer_test_blocked_process',
+        @server_time_zone = N'Dateline Standard Time',
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xh_got =
+            STRING_AGG
+            (
+                CONVERT(nvarchar(max), e.kind + N':' + e.step_name + N':' + CONVERT(nvarchar(11), e.step_id) + N':' + ISNULL(e.job_outcome, N'null') + N':' + ISNULL(e.started, N'null')),
+                N'|'
+            )
+            WITHIN GROUP
+            (
+                ORDER BY
+                    e.step_id,
+                    e.kind
+            )
+    FROM OPENJSON(@r, '$.parts.failed_jobs.events')
+    WITH
+    (
+        kind varchar(20) '$.kind',
+        job_name sysname '$.job_name',
+        step_id integer '$.step_id',
+        step_name nvarchar(200) '$.step_name',
+        job_outcome varchar(20) '$.job_outcome',
+        started varchar(40) '$.started'
+    ) AS e
+    WHERE e.job_name = N'oer-test-order-n';
+
+    SELECT
+        @xh_expected =
+            N'job_failed:n-outcome:0:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00' +
+            N'|step_failed:n-fail:1:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00';
+
+    IF ISNULL(@xh_got, N'') <> @xh_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 32: the events of a job whose raw local time is 12 hours before @since (a zone 12 hours behind UTC) are not what the read of every row gave (got ' +
+                ISNULL(@xh_got, N'no events') + N', expected ' + @xh_expected + N').';
+
+        THROW 51291, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 32 (#4): a run whose raw local time is 12 hours before @since is read, in a zone 12 hours behind UTC', 0, 1) WITH NOWAIT;
+
+    /* 3: the rows of #job_history of the two jobs, counted by a copy of the reader */
+    IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xh_marker, N''))) / LEN(@xh_marker) <> 1
+    BEGIN
+        THROW 51292, N'case 32: the installed procedure has no single comment that follows the insert of #job_history, so the test cannot make its copy.', 1;
+    END;
+
+    DROP TABLE IF EXISTS dbo.oer_test_history_kept;
+
+    CREATE TABLE
+        dbo.oer_test_history_kept
+    (
+        job_id uniqueidentifier NOT NULL,
+        step_name nvarchar(128) NOT NULL
+    );
+
+    /* the marker is inside a comment: the copy closes it, writes the rows, and opens another */
+    SELECT
+        @xh_sql = STUFF(@xr_def, @xr_head, LEN(N'dbo.overnight_events_reader'), N'dbo.oer_test_reader_history');
+
+    SELECT
+        @xh_sql = REPLACE(@xh_sql, @xh_marker, @xh_marker + N' */ INSERT dbo.oer_test_history_kept (job_id, step_name) SELECT h.job_id, h.step_name FROM #job_history AS h; /*');
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_history;
+
+    EXECUTE sys.sp_executesql
+        @xh_sql;
+
+    EXECUTE dbo.oer_test_reader_history
+        @blocked_process_session = N'oer_test_blocked_process',
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xh_got =
+            STRING_AGG(CONVERT(nvarchar(max), k.step_name), N',')
+            WITHIN GROUP
+            (
+                ORDER BY
+                    k.step_name
+            )
+    FROM dbo.oer_test_history_kept AS k
+    WHERE k.job_id IN (@xh_job_k, @xh_job_n);
+
+    SELECT
+        @xh_expected = N'k-fail,k-oldest,k-outcome,k-tie,n-fail,n-old,n-outcome';
+
+    IF ISNULL(@xh_got, N'') <> @xh_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 32: the history read did not keep exactly the rows that can reach the window and the oldest rows of each job (kept ' +
+                ISNULL(@xh_got, N'none') + N', expected ' + @xh_expected + N').';
+
+        THROW 51293, @fail_message, 1;
+    END;
+
+    DROP TABLE dbo.oer_test_history_kept;
+
+    DROP PROCEDURE dbo.oer_test_reader_history;
+
+    RAISERROR(N'PASS case 32 (#4): the history read keeps the rows that can reach the window, and the oldest rows of each job, and no others', 0, 1) WITH NOWAIT;
 END TRY
 BEGIN CATCH
     IF @impersonating = 1

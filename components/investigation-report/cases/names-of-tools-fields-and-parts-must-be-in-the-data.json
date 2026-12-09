@@ -1,0 +1,124 @@
+{
+  "description": "A tool, a part or a field that the agent names is written only when it is a tool in tool_data or a key of that tool's answer, whatever its shape.",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "11111111-2222-3333-4444-555555555555",
+      "claim_id": "66666666-7777-8888-9999-000000000000",
+      "lease_until": "2026-01-01T10:15:00Z",
+      "claim_count": 1,
+      "brief_format": 1,
+      "report_formats": [
+        1
+      ],
+      "brief": {
+        "composed_at": "2026-01-01T10:00:00Z",
+        "request": {
+          "server": "test-server"
+        }
+      }
+    },
+    "gate": {
+      "status": "ok",
+      "continue": true,
+      "result": "collection healthy",
+      "sources": [],
+      "unexpected_sources": [],
+      "messages": []
+    },
+    "investigation": {
+      "status": "ok",
+      "continue": true,
+      "result": {
+        "finding_id": "f1",
+        "server": "test-server",
+        "window_start": "2026-01-01T09:00:00Z",
+        "window_end": "2026-01-01T10:00:00Z",
+        "status": "ok",
+        "verdict": "real",
+        "summary": "There were 3 blocked process reports in the hour. The longest wait was 42 seconds.",
+        "evidence": [
+          {
+            "tool": "zz_agent_tool_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "field": "reports_returned",
+            "value": 3
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "zz_agent_field_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "value": 3
+          }
+        ],
+        "could_not_check": [
+          {
+            "part": "zz_agent_part_cccccccccccccccccccccccccccccccccccccccc",
+            "tool_status": "unavailable"
+          }
+        ]
+      },
+      "cost_usd": 0.1,
+      "duration_ms": 1000,
+      "num_turns": 3,
+      "model": "test-model",
+      "tool_data_truncated": false,
+      "number_check_input": {
+        "data": {
+          "tool_results": []
+        },
+        "report": "There were 3 blocked process reports in the hour. The longest wait was 42 seconds.",
+        "allow": [],
+        "numbers_required": true
+      },
+      "tool_data": [
+        {
+          "tool": "get_blocked_process_reports",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "reports_returned": 3,
+            "reports": []
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_blocking_stats",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "max_wait_seconds": 42,
+            "sessions": 2
+          },
+          "is_error": false
+        }
+      ],
+      "messages": []
+    },
+    "number_check": {
+      "status": "ok",
+      "continue": true,
+      "checked": 2,
+      "unsupported": [],
+      "messages": []
+    }
+  },
+  "expect": {
+    "verdict": "needs_person",
+    "agent_text": false,
+    "summary_contains": [
+      "a tool the agent named was cited and has no call that gave an answer",
+      "a value of a field not in the answer from get_blocked_process_reports is not in its answers: 3",
+      "a part the agent named (unavailable)"
+    ],
+    "submit_excludes": [
+      "zz_agent_"
+    ],
+    "status": "ok",
+    "continue": true
+  }
+}

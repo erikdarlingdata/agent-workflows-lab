@@ -1,0 +1,44 @@
+{
+  "description": "With two families in the config, the oldest open request of either family is picked, and a family outside the config is not.",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 3,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "a4000000-0000-0000-0000-000000000001",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:30:00Z"
+          },
+          {
+            "request_id": "a4000000-0000-0000-0000-000000000002",
+            "server_name": "test-server-1",
+            "family": "jobs",
+            "state": "open",
+            "opened_at": "2026-01-15T10:10:00Z"
+          },
+          {
+            "request_id": "a4000000-0000-0000-0000-000000000003",
+            "server_name": "test-server-1",
+            "family": "resources",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking",
+      "jobs"
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "request_id": "a4000000-0000-0000-0000-000000000002"
+  }
+}

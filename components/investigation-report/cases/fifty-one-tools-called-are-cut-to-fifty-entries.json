@@ -1,0 +1,697 @@
+{
+  "description": "The number check did not pass, so the report lists the 51 tools that were called, and Lite takes at most 50 entries: the list is cut to 50.",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "11111111-2222-3333-4444-555555555555",
+      "claim_id": "66666666-7777-8888-9999-000000000000",
+      "lease_until": "2026-01-01T10:15:00Z",
+      "claim_count": 1,
+      "brief_format": 1,
+      "report_formats": [
+        1
+      ],
+      "brief": {
+        "composed_at": "2026-01-01T10:00:00Z",
+        "request": {
+          "server": "test-server"
+        }
+      }
+    },
+    "gate": {
+      "status": "ok",
+      "continue": true,
+      "result": "collection healthy",
+      "sources": [],
+      "unexpected_sources": [],
+      "messages": []
+    },
+    "investigation": {
+      "status": "ok",
+      "continue": true,
+      "result": {
+        "finding_id": "f1",
+        "server": "test-server",
+        "window_start": "2026-01-01T09:00:00Z",
+        "window_end": "2026-01-01T10:00:00Z",
+        "status": "ok",
+        "verdict": "real",
+        "summary": "There were 3 blocked process reports in the hour. The longest wait was 42 seconds.",
+        "evidence": [
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "reports_returned",
+            "value": 3
+          },
+          {
+            "tool": "get_blocking_stats",
+            "field": "max_wait_seconds",
+            "value": 42
+          }
+        ]
+      },
+      "cost_usd": 0.1,
+      "duration_ms": 1000,
+      "num_turns": 3,
+      "model": "test-model",
+      "tool_data_truncated": false,
+      "number_check_input": {
+        "data": {
+          "tool_results": []
+        },
+        "report": "There were 3 blocked process reports in the hour. The longest wait was 42 seconds.",
+        "allow": [],
+        "numbers_required": true
+      },
+      "tool_data": [
+        {
+          "tool": "get_tool_01",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 1
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_02",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 2
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_03",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 3
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_04",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 4
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_05",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 5
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_06",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 6
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_07",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 7
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_08",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 8
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_09",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 9
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_10",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 10
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_11",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 11
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_12",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 12
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_13",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 13
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_14",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 14
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_15",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 15
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_16",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 16
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_17",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 17
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_18",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 18
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_19",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 19
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_20",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 20
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_21",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 21
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_22",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 22
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_23",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 23
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_24",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 24
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_25",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 25
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_26",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 26
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_27",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 27
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_28",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 28
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_29",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 29
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_30",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 30
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_31",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 31
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_32",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 32
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_33",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 33
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_34",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 34
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_35",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 35
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_36",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 36
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_37",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 37
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_38",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 38
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_39",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 39
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_40",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 40
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_41",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 41
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_42",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 42
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_43",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 43
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_44",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 44
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_45",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 45
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_46",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 46
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_47",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 47
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_48",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 48
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_49",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 49
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_50",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 50
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_tool_51",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "rows": 51
+          },
+          "is_error": false
+        }
+      ],
+      "messages": []
+    },
+    "number_check": {
+      "status": "error",
+      "continue": false,
+      "checked": 0,
+      "unsupported": [],
+      "messages": []
+    }
+  },
+  "expect": {
+    "verdict": "needs_person",
+    "agent_text": false,
+    "status": "ok",
+    "continue": true,
+    "evidence_count": 50
+  }
+}

@@ -1886,24 +1886,63 @@ SELECT
                 duration_seconds,
                 message
             )
+            /*
+            Only the rows that can reach the window are kept, and the oldest row of
+            each job (#4). The conversion below turns only those rows into UTC and
+            no filter after it lets any other row into the output, so a row that is
+            not kept had no part in the result, and every statement that reads this
+            table read all of msdb history for a call with a window of minutes. A row
+            is kept by the test of the #local_times insert below: its raw local end,
+            its start plus run_duration, is no earlier than @since less 26 hours. The
+            oldest row of a job is the row with the smallest run_date and run_time,
+            which is the smallest start for a valid run_time (below 240000), and the
+            rows that tie with it are kept too.
+            */
             SELECT
                 instance_id = h.instance_id,
                 job_id = h.job_id,
                 step_id = h.step_id,
                 step_name = h.step_name,
                 run_status = h.run_status,
-                start_local =
-                    DATEADD
-                    (
-                        SECOND,
-                        (h.run_time / 10000) * 3600 + (h.run_time / 100 % 100) * 60 + h.run_time % 100,
-                        CONVERT(datetime2(3), CONVERT(char(8), h.run_date), 112)
-                    ),
-                duration_seconds =
-                    CONVERT(bigint, h.run_duration / 10000) * 3600 + (h.run_duration / 100 % 100) * 60 + h.run_duration % 100,
+                start_local = x.start_local,
+                duration_seconds = x.duration_seconds,
                 message = h.message
             FROM msdb.dbo.sysjobhistory AS h
-            WHERE h.run_date > 0;
+            CROSS APPLY
+            (
+                SELECT
+                    start_local =
+                        DATEADD
+                        (
+                            SECOND,
+                            (h.run_time / 10000) * 3600 + (h.run_time / 100 % 100) * 60 + h.run_time % 100,
+                            CONVERT(datetime2(3), CONVERT(char(8), h.run_date), 112)
+                        ),
+                    duration_seconds =
+                        CONVERT(bigint, h.run_duration / 10000) * 3600 + (h.run_duration / 100 % 100) * 60 + h.run_duration % 100
+            ) AS x
+            LEFT JOIN
+            (
+                SELECT
+                    job_id = o.job_id,
+                    oldest_key = MIN(CONVERT(bigint, o.run_date) * 1000000 + o.run_time)
+                FROM msdb.dbo.sysjobhistory AS o
+                WHERE o.run_date > 0
+                GROUP BY
+                    o.job_id
+            ) AS o
+              ON o.job_id = h.job_id
+            WHERE h.run_date > 0
+            AND
+            (
+                DATEADD(SECOND, x.duration_seconds, x.start_local) >= DATEADD(HOUR, -26, @since_utc)
+             OR CONVERT(bigint, h.run_date) * 1000000 + h.run_time = o.oldest_key
+            )
+            /* a parallel plan of this scan costs more CPU than a serial one and gains no elapsed time (#4) */
+            OPTION
+            (
+                MAXDOP 1
+            );
 
             /*
             msdb times are server local time: convert them to UTC here, and only here,

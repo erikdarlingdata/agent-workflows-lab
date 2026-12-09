@@ -1,0 +1,36 @@
+{
+  "description": "Two requests with the same opening time. The lower request_id is picked, so the same list always gives the same request, whatever its order.",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 2,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "a8000000-0000-0000-0000-00000000000b",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00Z"
+          },
+          {
+            "request_id": "a8000000-0000-0000-0000-00000000000a",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "request_id": "a8000000-0000-0000-0000-00000000000a"
+  }
+}

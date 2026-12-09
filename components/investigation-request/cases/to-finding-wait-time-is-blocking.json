@@ -1,0 +1,20 @@
+{
+  "description": "Blocking Wait Time is in the family blocking and is not a deadlock: the kind is blocking. A brief with no hints key (Lite leaves the key out when there are no hints) gives a page with no hints key.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c3000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {"id": "c3000000-0000-0000-0000-000000000001", "server": "test-server-1", "family": "blocking", "first_metric": "Blocking Wait Time", "alert_count": 3},
+        "alerts": [
+          {"alert_time": "2026-01-15T10:19:00Z", "metric": "Blocking Wait Time", "current_value": 61.5, "threshold_value": 60, "muted": false, "detail_text": "longest wait 61.5 seconds", "context": []}
+        ],
+        "findings": []
+      }
+    }
+  },
+  "expect": {"status": "ok", "finding": {"kind": "blocking"}, "page_keys": ["alerts", "findings", "request"]}
+}

@@ -1,0 +1,11 @@
+{
+  "description": "The input is not an object.",
+  "input": [],
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "reasons_contain": [
+      "the input is not a JSON object"
+    ]
+  }
+}
