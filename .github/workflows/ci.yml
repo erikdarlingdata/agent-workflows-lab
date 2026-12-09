@@ -268,11 +268,11 @@ jobs:
         run: |
           failed=0
           run_sql_file() {
-            local file="$1" expected="$2"
+            local file="$1" expected="$2" database="${3:-AgentWorkflowsLab}"
             local out="$RUNNER_TEMP/$(echo "$file" | tr '/' '-').txt"
             local rc=0
             echo "::group::$file"
-            sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -i "$file" > "$out" 2>&1 || rc=$?
+            sqlcmd -S 127.0.0.1 -d "$database" -U sa -C -b -i "$file" > "$out" 2>&1 || rc=$?
             cat "$out"
             echo "::endgroup::"
             local last
@@ -289,8 +289,9 @@ jobs:
           run_sql_file components/run-ledger/test.sql '^ALL CASES PASSED$'
           run_sql_file components/overnight-events-reader/test.sql '^ALL CASES PASSED(, [0-9]+ SKIPPED)?$'
           # The proxy rights check of the SQL Agent alarm install (it makes and drops throwaway awl_pcheck_ logins as sa, and prints
-          # ALL CASES PASSED last). This was the only live test of that check and ran in no job.
-          run_sql_file engines/sql-agent/tests/proxy_check_test.sql '^ALL CASES PASSED$'
+          # ALL CASES PASSED last). This was the only live test of that check and ran in no job. It runs in master, as its own header
+          # shows: in AgentWorkflowsLab its forced-error case got error 4621 where it expects 51020 (the first run of this step).
+          run_sql_file engines/sql-agent/tests/proxy_check_test.sql '^ALL CASES PASSED$' master
           # A pull request runs the restart test only when it changes the reader or this workflow (the plan decides, sql_restart).
           # Every other event runs it, and so does an empty or missing value: only the exact word false skips it.
           if [ "$SQL_RESTART" != "false" ]; then
