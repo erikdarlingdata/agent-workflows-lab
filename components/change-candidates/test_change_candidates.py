@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import timedelta, timezone
 from unittest import mock
 
 sys.dont_write_bytecode = True  # keep __pycache__ out of the component folder
@@ -28,7 +28,7 @@ CASES_DIR = os.path.join(HERE, "cases")
 STEP = os.path.join(HERE, "change_candidates.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass.
-MIN_CASES = 38
+MIN_CASES = 54
 
 
 def load_cases():
@@ -76,8 +76,15 @@ def case_problems(output, expect, outputs):
         got = [s["configuration_name"] for s in output.get("skipped", [])]
         if got != expect["skipped"]:
             problems.append(f"skipped are {got!r}, expected {expect['skipped']!r}")
+    if "skipped_values" in expect:
+        got = [s["value_in_use"] for s in output.get("skipped", [])]
+        if got != expect["skipped_values"]:
+            problems.append(f"skipped values are {got!r}, expected {expect['skipped_values']!r}")
     if "reason_count" in expect and len(output.get("reasons", [])) != expect["reason_count"]:
         problems.append(f"{len(output.get('reasons', []))} reason(s), expected {expect['reason_count']}: {output.get('reasons')!r}")
+    for text in expect.get("reasons_contain", []):
+        if not any(text in reason for reason in output.get("reasons", [])):
+            problems.append(f"no reason contains {text!r}: {output.get('reasons')!r}")
     if "counts" in expect and output.get("counts") != expect["counts"]:
         problems.append(f"counts are {output.get('counts')!r}, expected {expect['counts']!r}")
     if "windows" in expect:
@@ -152,8 +159,24 @@ def depth_problems():
     return problems
 
 
+def constant_problems():
+    """NaN, Infinity and -Infinity in the input stop the work with precondition: they are not JSON, and a row that held one would
+    be written back as text that no JSON parser reads."""
+    problems = []
+    for constant in ("NaN", "Infinity", "-Infinity"):
+        doc = json.loads(json.dumps(CASE_INPUTS["ready-server-change.json"]))
+        doc["answers"]["server_config"]["changes"][0]["note"] = "@@"
+        stdout = io.StringIO()
+        code = cc.main(["change_candidates.py"], io.StringIO(json.dumps(doc).replace('"@@"', constant)), stdout)
+        output = json.loads(stdout.getvalue())
+        if (code, output.get("status"), output.get("continue")) != (1, "precondition", False):
+            problems.append(f"a row holding {constant} gives exit {code}, status {output.get('status')!r}, continue {output.get('continue')!r}")
+    return problems
+
+
 def all_problems():
-    return run_cases(cc) + [("crash", p) for p in crash_problems()] + [("depth", p) for p in depth_problems()]
+    return (run_cases(cc) + [("crash", p) for p in crash_problems()] + [("depth", p) for p in depth_problems()]
+            + [("constants", p) for p in constant_problems()])
 
 
 # ---- the planted defects. Each replaces one rule of the module, for the length of one check.
@@ -254,6 +277,67 @@ def stop_with(**changes):
     return stop
 
 
+def changes_not_an_array_is_no_row(source, answer, server, problems):
+    if (isinstance(answer, dict) and answer.get("status") in (None, "ok") and answer.get("server") == server
+            and not isinstance(answer.get("changes"), list)):
+        return "ok", [], dict(GOOD_NOTICE)
+    return ORIGINAL["read_answer"](source, answer, server, problems)
+
+
+def unknown_status_is_empty(source, answer, server, problems):
+    known = (None, "ok", "empty", "invalid") + cc.FAILED_WORDS
+    if isinstance(answer, dict) and answer.get("status") not in known:
+        return "empty", [], dict(GOOD_NOTICE)
+    return ORIGINAL["read_answer"](source, answer, server, problems)
+
+
+def bad_effective_start_ignored(where, holder, problems):
+    try:
+        ORIGINAL["parse_time"](holder.get("effective_start"), False)
+    except ValueError:
+        holder = dict(holder, effective_start=None)
+    return ORIGINAL["read_notice"](where, holder, problems)
+
+
+def hints_path_for_every_message(where, holder, problems):
+    return ORIGINAL["read_notice"](where if where.endswith(".hints") else where + ".hints", holder, problems)
+
+
+def fraction_unscaled(value, require_offset):
+    """A fraction read as a count of microseconds: '.5' is 5 microseconds and not 500000."""
+    match = cc.TIME_PATTERN.match(value) if isinstance(value, str) else None
+    if not match or not match.group(7):
+        return ORIGINAL["parse_time"](value, require_offset)
+    base = ORIGINAL["parse_time"](value.replace("." + match.group(7), "", 1), require_offset)
+    return base + timedelta(microseconds=int(match.group(7)[:6]))
+
+
+def empty_server_accepted(doc, problems):
+    server, as_of, hours = ORIGINAL["read_run"](dict(doc, server=doc.get("server") or "x"), problems)
+    return (doc.get("server") if doc.get("server") == "" else server), as_of, hours
+
+
+def zero_hours_accepted(doc, problems):
+    zero = doc.get("window_hours") == 0
+    server, as_of, hours = ORIGINAL["read_run"](dict(doc, window_hours=48) if zero else doc, problems)
+    return server, as_of, (0 if zero else hours)
+
+
+def gate_word_believed(doc, problems):
+    gate = doc.get("gate")
+    if (isinstance(gate, dict) and isinstance(gate.get("status"), str)
+            and gate["status"] not in ("ok",) + cc.FAILED_WORDS and gate.get("continue") is False):
+        return gate["status"]
+    return ORIGINAL["read_gate"](doc, problems)
+
+
+def skipped_without_value(source, rows, skipped):
+    groups = ORIGINAL["group_rows"](source, rows, skipped)
+    for entry in skipped:
+        entry["value_in_use"] = None
+    return groups
+
+
 DEFECTS = [
     # the states
     ("a change waits 12 hours and not 12 hours 15 minutes", "SETTLE", timedelta(hours=12)),
@@ -333,6 +417,31 @@ DEFECTS = [
     ("a nest deeper than the limit is read", "nested_deeper_than", lambda value, limit: False),
     ("the limit is 99 levels", "MAX_DEPTH", 99),
     ("the limit is 101 levels", "MAX_DEPTH", 101),
+    # the review fixes of PR 153
+    ("a not_collected read stops the run, even database_config and trace_flags", "dropped_sources", lambda read_status: {}),
+    ("a not_collected server_config read is dropped", "dropped_sources",
+     lambda read_status: {source: status for source, status in read_status.items() if status == "not_collected"}),
+    ("an unavailable database_config or trace_flags read is dropped like a not_collected one", "dropped_sources",
+     lambda read_status: {source: status for source, status in read_status.items() if status in cc.FAILED_WORDS and source != "server_config"}),
+    ("a server row with null before and after is skipped as unchanged", "is_unchanged",
+     lambda source, row: source == "server_config" and row["raw"].get("old_value_in_use") == row["raw"].get("new_value_in_use")),
+    ("a window of 1 hour is read", "window_is_short", lambda hours: False),
+    ("a window of 24 hours is refused", "window_is_short", lambda hours: hours <= 24),
+    ("a data answer whose changes is not an array reads as no row", "read_answer", changes_not_an_array_is_no_row),
+    ("an unknown read status reads as empty", "read_answer", unknown_status_is_empty),
+    ("a bad effective_start is ignored", "read_notice", bad_effective_start_ignored),
+    ("the fraction of effective_start is cut, not rounded up", "parse_floor", lambda value: ORIGINAL["parse_time"](value, False)),
+    ("the message path of a data answer with status ok says hints", "read_notice", hints_path_for_every_message),
+    ("sets and skipped rows are sorted by the text of change_time", "instant_of", lambda text: text),
+    ("NaN and Infinity in the input are read", "refuse_constant", lambda name: float(name)),
+    ("a fraction is read as a count of microseconds", "parse_time", fraction_unscaled),
+    ("utc_text drops the fraction", "utc_text", lambda moment: moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
+    ("an empty server is accepted", "read_run", empty_server_accepted),
+    ("window_hours 0 is accepted", "read_run", zero_hours_accepted),
+    ("a gate status that is not a status word is believed", "read_gate", gate_word_believed),
+    ("a skipped entry loses its value_in_use", "group_rows", skipped_without_value),
+    ("a previous capture equal to the change time is refused", "previous_is_after",
+     lambda previous, change_time: previous is not None and previous >= change_time),
 ]
 
 
@@ -349,6 +458,9 @@ class CaseTests(unittest.TestCase):
     def test_a_document_of_100_levels_is_read_and_one_of_101_is_refused(self):
         self.assertEqual(depth_problems(), [])
 
+    def test_nan_and_infinity_in_the_input_stop_the_work(self):
+        self.assertEqual(constant_problems(), [])
+
     def test_the_cases_that_name_other_cases_name_real_ones(self):
         for name, expect in CASE_EXPECTS.items():
             for field in ("same_key_as", "different_key_from"):
@@ -360,7 +472,7 @@ class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defects_are_all_named_once(self):
         names = [description for description, _, _ in DEFECTS]
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(len(DEFECTS), 56)
+        self.assertEqual(len(DEFECTS), 76)
 
     def test_every_planted_defect_names_a_rule_of_the_module(self):
         for description, target, _ in DEFECTS:

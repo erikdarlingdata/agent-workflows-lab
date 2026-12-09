@@ -1,5 +1,5 @@
 {
-  "description": "Three server rows at one change_time. One changed only its configured value (the in-use value is the same), one has no in-use value before or after, and one changed its in-use value. The first two are skipped and listed. They join no set, so the set holds one row, and a row that changed only its in-use value (the configured value is the same) is not skipped.",
+  "description": "Three server rows at one change_time. One changed only its configured value (the in-use value is a known number and the same), one has null for the in-use value before and after, and one changed its in-use value. Only the first is skipped and listed: a null is not a known value, so null to null may hide a change and joins the set. The set holds two rows, and a row that changed only its in-use value (the configured value is the same) is not skipped either.",
   "input": {
     "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
     "answers": {
@@ -14,6 +14,6 @@
     }
   },
   "expect": {"status": "ok", "continue": true, "outcome": "candidates",
-    "sets": [{"source": "server_config", "change_time": "2026-03-09T20:00:00Z", "state": "ready", "rows": 1}],
-    "skipped": ["max server memory (MB)", "remote admin connections"], "reason_count": 0}
+    "sets": [{"source": "server_config", "change_time": "2026-03-09T20:00:00Z", "state": "ready", "rows": 2}],
+    "skipped": ["max server memory (MB)"], "reason_count": 0}
 }

@@ -69,7 +69,7 @@ def parse_time(value, require_offset):
 
     Lite writes the times of its change rows as UTC with no offset and up to seven digits of fraction (the README cites the lines),
     so a row time with no offset reads as UTC. A time that the workflow supplies must say its zone, so require_offset is true for
-    as_of. Hour 24 is refused, and the fraction is cut to 6 digits."""
+    as_of. Hour 24 is refused, and the fraction is cut to 6 digits (parse_floor rounds it up where a time is a floor)."""
     if not isinstance(value, str):
         raise ValueError("a time must be a string")
     match = TIME_PATTERN.match(value)
@@ -88,6 +88,14 @@ def parse_time(value, require_offset):
         return moment.astimezone(timezone.utc)
     except (ValueError, OverflowError):
         raise ValueError(f"not a time that exists: {shown(value)}") from None
+
+
+def parse_floor(value):
+    """parse_time for a time that is the floor of an answer (effective_start): the fraction past the 6th digit is rounded up, not
+    cut. A store that starts 100 ns after the window start does not reach it, and cutting would move the floor to the safe side."""
+    moment = parse_time(value, require_offset=False)
+    fraction = TIME_PATTERN.match(value).group(7) or ""
+    return moment + timedelta(microseconds=1) if any(digit != "0" for digit in fraction[6:]) else moment
 
 
 def utc_text(moment):
@@ -151,8 +159,10 @@ def state_of(source, rows, change_time, as_of):
 
 
 def is_unchanged(source, row):
-    """A server row whose value_in_use did not change: only the configured value moved, and that value is not in use yet."""
-    return source == "server_config" and row["raw"].get("old_value_in_use") == row["raw"].get("new_value_in_use")
+    """A server row whose value_in_use is known to be the same before and after: only the configured value moved, and that value
+    is not in use yet. A null on either side is not known, so null to null is a change (the step cannot tell what null stands for)."""
+    old, new = row["raw"].get("old_value_in_use"), row["raw"].get("new_value_in_use")
+    return source == "server_config" and old is not None and old == new
 
 
 def capped(messages):
@@ -179,6 +189,12 @@ def stop_document(status, reasons, server=None):
     }
 
 
+def window_is_short(hours):
+    """True when a run window is shorter than OLDEST_READY. A set is ready from as_of minus 24 hours, so a read of fewer hours
+    starts after the oldest ready change and every change in the ready band is outside it: no_change, whatever happened."""
+    return hours < OLDEST_READY // timedelta(hours=1)
+
+
 def read_run(doc, problems):
     """server, as_of, window_hours of the run, or None for each one that is not valid."""
     server = doc.get("server")
@@ -193,6 +209,9 @@ def read_run(doc, problems):
     hours = doc.get("window_hours")
     if isinstance(hours, bool) or not isinstance(hours, int) or hours <= 0:
         problems.append(f"window_hours must be a whole number above 0, not {shown(hours)}")
+        hours = None
+    elif window_is_short(hours):
+        problems.append("window_hours must be at least 24, so that the reads reach the oldest ready change")
         hours = None
     return server, as_of, hours
 
@@ -213,10 +232,10 @@ def read_gate(doc, problems):
     return status
 
 
-def read_notice(source, holder, problems):
+def read_notice(where, holder, problems):
     """The window floor of an answer: window_truncated (required, a boolean) and effective_start (a time or null). A data answer
-    holds them at its top level and an empty answer under hints (the README cites the lines). None when they are not valid."""
-    where = f"answers.{source}" + ("" if holder.get("status") is None else ".hints")
+    holds them at its top level and an empty answer under hints (the README cites the lines). where is the path of holder in the
+    input, for the messages. None when they are not valid."""
     truncated = holder.get("window_truncated")
     if not isinstance(truncated, bool):
         problems.append(f"{where}.window_truncated must be true or false: a read that does not say whether it covers the window is not an empty read")
@@ -224,7 +243,7 @@ def read_notice(source, holder, problems):
     start = holder.get("effective_start")
     if start is not None:
         try:
-            start = parse_time(start, require_offset=False)
+            start = parse_floor(start)
         except ValueError as error:
             problems.append(f"{where}.effective_start: {error}")
             return None
@@ -255,20 +274,26 @@ def read_answer(source, answer, server, problems):
         if not isinstance(answer.get("changes"), list):
             problems.append(f"answers.{source}.changes must be an array")
             return None, None, None
-        return "ok", answer["changes"], read_notice(source, answer, problems)
+        return "ok", answer["changes"], read_notice(f"answers.{source}", answer, problems)
     if status == "empty":
         hints = answer.get("hints")
         if not isinstance(hints, dict):
             problems.append(f"answers.{source}.hints must be an object: an empty answer carries window_truncated and effective_start there")
             return None, None, None
-        hints = dict(hints, status="empty")
-        return "empty", [], read_notice(source, hints, problems)
+        return "empty", [], read_notice(f"answers.{source}.hints", hints, problems)
     if status == "invalid":
         return "precondition", None, None
     if status in FAILED_WORDS:
         return status, None, None
     problems.append(f"answers.{source}.status is not a status word: {shown(status)}")
     return None, None, None
+
+
+def dropped_sources(read_status):
+    """The sources that a not_collected read removes from the run. The collectors for database configuration and trace flags do not
+    run on every engine, so a server that says not_collected there has none of those changes to read and the run goes on with the
+    rest. server_config is the heart of the review and is never dropped: its not_collected is a stop."""
+    return {source: status for source, status in read_status.items() if status == "not_collected" and source != "server_config"}
 
 
 def read_one(answers, source, server, problems):
@@ -339,6 +364,12 @@ def group_rows(source, rows, skipped):
     return groups
 
 
+def instant_of(text):
+    """The sort key of a change_time that the step wrote: its instant. The text does not sort by time, because a fraction
+    ('.5Z') sorts before 'Z' and so before the whole second that it follows."""
+    return parse_time(text, require_offset=True)
+
+
 def build_sets(server, as_of, answers_rows):
     """(sets, skipped, reasons) for the rows of the three reads."""
     sets, skipped, reasons = [], [], []
@@ -357,8 +388,8 @@ def build_sets(server, as_of, answers_rows):
             })
             if why:
                 reasons.append(f"{source} set at {utc_text(change_time)}: {state}: {why}")
-    sets.sort(key=lambda s: (s["change_time"], s["source"], s["change_key"]))
-    skipped.sort(key=lambda s: (s["change_time"], s["configuration_name"]))
+    sets.sort(key=lambda s: (instant_of(s["change_time"]), s["source"], s["change_key"]))
+    skipped.sort(key=lambda s: (instant_of(s["change_time"]), s["configuration_name"]))
     return sets, skipped, reasons
 
 
@@ -393,7 +424,8 @@ def evaluate(doc):
     window_start = as_of - timedelta(hours=hours)
     cut_short = {source: truncation_of(notice, window_start) for source, notice in read_notices.items() if notice is not None}
     cut_short = {source: why for source, why in cut_short.items() if why}
-    failed = {source: status for source, status in read_status.items() if status in FAILED_WORDS}
+    dropped = dropped_sources(read_status)
+    failed = {source: status for source, status in read_status.items() if status in FAILED_WORDS and source not in dropped}
     if gate_status != "ok" or failed or cut_short:
         reasons = [f"the server_config gate did not pass: {gate_status}"] if gate_status != "ok" else []
         reasons += [f"{READS[source]} did not answer: {status}" for source, status in failed.items()]
@@ -403,15 +435,17 @@ def evaluate(doc):
 
     answers_rows = {}
     for source in READS:
-        parsed = [read_row(source, index, raw, problems) for index, raw in enumerate(read_rows[source])]
+        parsed = [read_row(source, index, raw, problems) for index, raw in enumerate(read_rows[source] or [])]
         answers_rows[source] = [row for row in parsed if row is not None]
     if problems:
         return stop_document("precondition", problems, server)
 
     sets, skipped, reasons = build_sets(server, as_of, answers_rows)
+    reasons = [f"{READS[source]} is not collected on this server, so its changes were not reviewed" for source in dropped] + reasons
     status, keep_going, outcome = outcome_of(sets, skipped)
     if not sets:
-        reasons.append(f"{len(skipped)} row(s) skipped: value_in_use did not change" if skipped else "no change row in the three reads")
+        read_names = ", ".join(READS[source] for source in READS if source not in dropped)
+        reasons.append(f"{len(skipped)} row(s) skipped: value_in_use did not change" if skipped else f"no change row in the reads that were read: {read_names}")
     counts = {state: sum(1 for s in sets if s["state"] == state) for state in ("ready", "too_recent", "too_old", "cannot_place")}
     return {
         "status": status,
@@ -437,6 +471,12 @@ def decode(data):
     return data.decode("utf-8-sig")
 
 
+def refuse_constant(name):
+    """NaN, Infinity and -Infinity are not JSON. Python reads them, and a row that held one would be written back to standard
+    output as text that no JSON parser reads."""
+    raise ValueError(f"{name} is not JSON")
+
+
 def parser_failure(error):
     if isinstance(error, RecursionError):
         return TOO_DEEP
@@ -458,7 +498,7 @@ def main(argv=None, stdin=None, stdout=None):
             else:
                 data = stdin.buffer.read() if hasattr(stdin, "buffer") else stdin.read()
             try:
-                doc = json.loads(decode(data))
+                doc = json.loads(decode(data), parse_constant=refuse_constant)
             except (ValueError, RecursionError) as error:
                 output = stop_document("precondition", [parser_failure(error)])
             else:
