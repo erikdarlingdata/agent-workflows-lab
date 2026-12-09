@@ -166,6 +166,52 @@ class RunnerServer(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(doc, {"ok": True, "steps": sorted(STEPS)})
 
+    def written(self, data):
+        """(status, headers by lower case name, body) of the answer to bytes written as they are, read to the end of the stream."""
+        with socket.create_connection(("127.0.0.1", self.server.server_address[1]), timeout=30) as conn:
+            conn.sendall(data)
+            chunks = []
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        head, _, body = b"".join(chunks).partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        headers = {line.partition(":")[0].lower(): line.partition(":")[2].strip() for line in lines[1:]}
+        return int(lines[0].split(" ", 2)[1]), headers, body
+
+    def test_a_method_the_runner_does_not_serve_is_a_501_in_json_and_not_html(self):
+        port = self.server.server_address[1]
+        for method in ("PUT", "DELETE", "PATCH", "OPTIONS"):
+            for key_line in (f"{KEY_HEADER}: {KEY}\r\n", ""):
+                with self.subTest(method=method, key=bool(key_line)):
+                    status, headers, body = self.written(f"{method} /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{key_line}\r\n".encode())
+                    self.assertEqual(status, 501)
+                    self.assertEqual(headers["content-type"], "application/json")
+                    self.assertNotIn(b"<", body)
+                    assert_stop(self, json.loads(body))
+
+    def test_a_request_line_that_cannot_be_read_is_a_400_in_json_and_not_html(self):
+        for line in ("GET /health HTTP/x.y", "NOTHING", "GET /a b HTTP/1.1 extra"):
+            with self.subTest(line=line):
+                status, headers, body = self.written(f"{line}\r\n\r\n".encode())
+                self.assertEqual(status, 400)
+                self.assertEqual(headers["content-type"], "application/json")
+                self.assertNotIn(b"<", body)
+                assert_stop(self, json.loads(body))
+
+    def test_no_answer_names_the_python_that_runs_the_runner(self):
+        port = self.server.server_address[1]
+        requests = [f"GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{KEY_HEADER}: {KEY}\r\n\r\n",
+                    f"GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n",
+                    f"PUT /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n", "NOTHING\r\n\r\n"]
+        for request in requests:
+            with self.subTest(request=request.split("\r\n")[0]):
+                _, headers, _ = self.written(request.encode())
+                self.assertNotIn("python", headers.get("server", "").lower())
+                self.assertNotIn("basehttp", headers.get("server", "").lower())
+
     def test_unknown_name_is_404_and_nothing_runs(self):
         for path in ("/steps/nope", "/steps/", "/steps/..%2Ffake_step.py", "/steps/echo/extra", "/other"):
             with self.subTest(path=path):

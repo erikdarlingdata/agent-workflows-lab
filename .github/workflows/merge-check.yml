@@ -4,7 +4,8 @@
 # conflicted files) and each conflicting pair with its files. A table is at most an hour old. It does not run on a push to main:
 # each run bills one minute whatever its length, and main gets dozens of pushes a day, so a run for each would cost several times
 # the 24 minutes a day of the hourly run.
-# It is a report. A conflict never fails the job, and a script error does (a list, a fetch or a merge that did not answer).
+# It is a report. A conflict never fails the job, and a script error does (a list or a merge that did not answer). Each head is
+# fetched on its own with a time limit, and a head that cannot be fetched is a "not fetched" row and not a failed job.
 name: merge-check
 
 on:

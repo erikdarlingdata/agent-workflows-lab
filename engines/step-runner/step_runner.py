@@ -433,6 +433,9 @@ def make_server(steps, root, key, port=DEFAULT_PORT, host=HOST, max_concurrent=D
         # #475: a read with no timeout waits as long as the caller likes. The step's own run is not a read of the socket.
         timeout = SOCKET_TIMEOUT_SECONDS
         keyed = False
+        # The Server header of every answer names the Python that runs the runner, which tells a caller what to look up.
+        server_version = ""
+        sys_version = ""
 
         def setup(self):
             super().setup()
@@ -455,6 +458,18 @@ def make_server(steps, root, key, port=DEFAULT_PORT, host=HOST, max_concurrent=D
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+
+        def send_error(self, code, message=None, explain=None):
+            """The base server calls this for a method that has no do_ method (501), a request line it cannot read (400) and a
+            line or header that is too long (414, 431), and its answer is an HTML page. Here the answer is the JSON of every other
+            stop. It does not go through _stop: that reads a body, and the caller of a request that could not be read has sent
+            none that this server can place. The connection is closed. A request line that could not be read leaves the version at
+            HTTP/0.9, which has no status line, so the answer is made an HTTP/1.0 one."""
+            self.log_error("code %d, message %s", code, message)
+            if self.request_version == "HTTP/0.9":
+                self.request_version = "HTTP/1.0"
+            self.close_connection = True
+            self._send(code, {"status": "error", "continue": False, "error": message or self.responses.get(code, ("error",))[0]})
 
         def _discard_body(self):
             """Reads a body that is not going to be used. Closing the connection with it unread makes Windows reset

@@ -345,7 +345,7 @@ class ReplayHandler(BaseHTTPRequestHandler):
             return
         try:
             request = json.loads(body.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):  # a body nested past the recursion limit is refused like any other bad JSON
             self._send(400, rpc_error(None, -32700, "the request is not JSON"))
             return
         response = self.replay.handle(request)

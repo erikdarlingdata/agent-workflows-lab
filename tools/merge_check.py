@@ -10,8 +10,11 @@ checked out and no branch moves), so a pair is reported only for the conflicts t
 a conflict one of them already has with main. A pull request that conflicts with main is not in a pair, and the report names it. A
 pull request whose head shares no history with main gets the row "no merge base" and is in no pair, and the rest are checked as usual.
 
+A head that cannot be fetched (it fails, or takes over FETCH_SECONDS) gets the row "not fetched" and is in no pair. At most MAX_PAIRS
+pairs are merged in one run, and the report says so when that cuts.
+
 The report is a table for the job summary and never a failure by itself. The exit code is 1 only when the check could not run: a
-list, a fetch or a merge-tree that did not answer, so a table is never written for a check that did not happen.
+list or a merge-tree that did not answer, so a table is never written for a check that did not happen.
 Python 3.10 or later, standard library only.
 """
 
@@ -21,21 +24,44 @@ import itertools
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
+
+# Each head is fetched on its own, so a very large head from a fork costs its own row and not the table. A fetch is stopped after
+# FETCH_SECONDS, and once the fetches of one run have used FETCH_TOTAL_SECONDS the heads still to fetch are not fetched (the job has
+# 15 minutes, and the pairs still have to be merged).
+FETCH_SECONDS = 120
+FETCH_TOTAL_SECONDS = 600
+# The most pairs of pull requests merged in one run. Each pair is one `git merge-tree`, and the pairs grow with the square of the
+# pull requests that merge cleanly with main. When it cuts, the summary says how many were checked of how many.
+MAX_PAIRS = 500
 
 # A merge commit made here needs a name and an address, and the runner has none configured. Nothing is pushed.
 IDENTITY = {"GIT_AUTHOR_NAME": "merge-check", "GIT_AUTHOR_EMAIL": "merge-check@localhost",
             "GIT_COMMITTER_NAME": "merge-check", "GIT_COMMITTER_EMAIL": "merge-check@localhost"}
 
 
-def git(repo, *args, env=None, ok=(0,)):
-    """The standard output of one git command in the repository. An exit code outside `ok` raises RuntimeError with git's own words."""
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          env=None if env is None else dict(os.environ, **env))
-    if done.returncode not in ok:
-        raise RuntimeError(f"git {' '.join(args[:2])} exited {done.returncode}: {done.stderr.strip() or done.stdout.strip()}")
-    return done.stdout, done.returncode
+def git(repo, *args, env=None, ok=(0,), timeout=None):
+    """The standard output of one git command in the repository. An exit code outside `ok` raises RuntimeError with git's own words.
+    With a `timeout` in seconds, a command that runs longer is killed with the processes it started (a fetch starts helpers that hold
+    its output pipes open, so killing git alone would leave this call waiting on them), and RuntimeError says it timed out."""
+    proc = subprocess.Popen(["git", "-C", str(repo), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                            errors="replace", env=None if env is None else dict(os.environ, **env),
+                            start_new_session=os.name == "posix")
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        proc.communicate()
+        raise RuntimeError(f"git {' '.join(args[:2])} did not finish in {timeout} seconds") from None
+    if proc.returncode not in ok:
+        raise RuntimeError(f"git {' '.join(args[:2])} exited {proc.returncode}: {stderr.strip() or stdout.strip()}")
+    return stdout, proc.returncode
 
 
 def merge_tree(repo, ours, theirs):
@@ -75,9 +101,10 @@ def has_merge_base(repo, ours, theirs):
     return bool(out.strip())
 
 
-def check(repo, base, heads):
+def check(repo, base, heads, max_pairs=MAX_PAIRS):
     """({number: conflicted files, [] when clean, None when it shares no history with the base}, {(a, b): conflicted files} for each
-    conflicting pair, [numbers not in a pair because they conflict with the base]).
+    conflicting pair, [numbers not in a pair because they conflict with the base], None or (pairs checked, pairs there are) when
+    `max_pairs` stopped the pair loop, which runs in the order of the numbers).
 
     `heads` is {number: commit}. A pull request that conflicts with the base against main is left out of every pair, and so is one
     with no merge base: `git merge-tree` exits 128 for it, and one such pull request (anyone can open one) must not stop the table
@@ -91,25 +118,38 @@ def check(repo, base, heads):
         against_main[number] = files
         if not files:
             merged[number] = merge_commit(repo, base, heads[number], tree)
-    pairs = {}
-    for a, b in itertools.combinations(sorted(merged), 2):
+    pairs, cut = {}, None
+    for done, (a, b) in enumerate(itertools.combinations(sorted(merged), 2)):
+        if done == max_pairs:
+            cut = (max_pairs, len(merged) * (len(merged) - 1) // 2)
+            break
         _, files = merge_tree(repo, merged[a], merged[b])
         if files:
             pairs[(a, b)] = files
-    return against_main, pairs, sorted(n for n, files in against_main.items() if files)
+    return against_main, pairs, sorted(n for n, files in against_main.items() if files), cut
+
+
+# A file name comes from a pull request head, so from anyone who can fork the repository. It is shown as text: the characters that
+# start HTML or Markdown are escaped, and a pipe or a line break must not end the cell.
+CELL_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\\": "\\\\", "|": "\\|", "`": "\\`", "*": "\\*", "_": "\\_", "~": "\\~",
+                "[": "\\[", "]": "\\]", "\r": " ", "\n": " "}
 
 
 def cell(text):
-    """A table cell: a file name with a pipe or a line break in it must not end the cell."""
-    return text.replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+    """A table cell that shows the text as it is: no markup of the text renders, and it cannot end the cell."""
+    return "".join(CELL_ESCAPES.get(char, char) for char in text)
 
 
-def render(base, against_main, pairs, left_out):
-    """The report as Markdown: a table of each pull request against the base, then one row for each conflicting pair."""
+def render(base, against_main, pairs, left_out, cut=None, not_fetched=()):
+    """The report as Markdown: a table of each pull request against the base, then one row for each conflicting pair. `cut` is what
+    check() gave when MAX_PAIRS stopped it, and `not_fetched` the numbers of the pull requests whose head could not be fetched."""
     lines = [f"### Open pull requests against {base}", ""]
-    if against_main:
+    if against_main or not_fetched:
         lines += ["| PR | against main | conflicted files |", "|---|---|---|"]
-        for number in sorted(against_main):
+        for number in sorted(set(against_main) | set(not_fetched)):
+            if number in not_fetched:
+                lines.append(f"| #{number} | not fetched |  |")
+                continue
             files = against_main[number]
             state = "no merge base" if files is None else "conflicts" if files else "clean"
             lines.append(f"| #{number} | {state} | {cell(', '.join(files or []))} |")
@@ -122,6 +162,11 @@ def render(base, against_main, pairs, left_out):
             lines.append(f"| #{a} | #{b} | {cell(', '.join(files))} |")
     else:
         lines.append("No pair of pull requests conflicts.")
+    if cut:
+        lines += ["", f"Only {cut[0]} of the {cut[1]} pairs were checked, the first by pull request number, because a run checks at most "
+                      f"{cut[0]} pairs (MAX_PAIRS in tools/merge_check.py). The other {cut[1] - cut[0]} are not reported."]
+    if not_fetched:
+        lines += ["", "Not checked at all, because the head fetch failed or ran out of time: " + ", ".join(f"#{n}" for n in sorted(not_fetched)) + "."]
     if left_out:
         lines += ["", "Not checked in a pair, because it conflicts with main: " + ", ".join(f"#{n}" for n in left_out) + "."]
     return "\n".join(lines) + "\n"
@@ -142,19 +187,34 @@ def list_open_pull_requests(repository, run=subprocess.run):
     return heads
 
 
-def fetch_heads(repo, heads):
-    """Fetch refs/pull/<number>/head of each pull request into refs/merge-check/<number>, so a head from a fork is there too. The
-    checkout kept no credential, so the token goes into this one command's environment as a git config entry: it is never on a
-    command line and never written to .git/config."""
-    if not heads:
-        return
+def fetch_heads(repo, heads, clock=time.monotonic):
+    """Fetch refs/pull/<number>/head of each pull request into refs/merge-check/<number>, so a head from a fork is there too, and
+    return the sorted numbers of the heads that were not fetched. Each head has its own fetch with its own limit of FETCH_SECONDS,
+    so one that fails or is too big to fetch in time is a row of its own and the rest are still fetched. Once FETCH_TOTAL_SECONDS are
+    used, each head still to fetch is not fetched. The checkout kept no credential, so the token goes into each command's
+    environment as a git config entry: it is never on a command line and never written to .git/config. `clock` is time.monotonic,
+    and a case passes its own."""
     token = os.environ.get("GH_TOKEN", "")
     env = {}
     if token:
         header = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
                "GIT_CONFIG_VALUE_0": f"Authorization: basic {header}"}
-    git(repo, "fetch", "--no-tags", "origin", *[f"+refs/pull/{n}/head:refs/merge-check/{n}" for n in sorted(heads)], env=env)
+    failed = []
+    started = clock()
+    for number in sorted(heads):
+        left = FETCH_TOTAL_SECONDS - (clock() - started)
+        if left <= 0:
+            print(f"#{number}: not fetched, the {FETCH_TOTAL_SECONDS} seconds for the fetches are used", file=sys.stderr)
+            failed.append(number)
+            continue
+        try:
+            git(repo, "fetch", "--no-tags", "origin", f"+refs/pull/{number}/head:refs/merge-check/{number}", env=env,
+                timeout=min(FETCH_SECONDS, left))
+        except RuntimeError as error:
+            print(f"#{number}: not fetched, {str(error)[:200]}", file=sys.stderr)
+            failed.append(number)
+    return failed
 
 
 def main(argv=None):
@@ -165,10 +225,10 @@ def main(argv=None):
     parser.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY", ""))
     args = parser.parse_args(argv)
     opened = list_open_pull_requests(args.repository)
-    fetch_heads(args.repo, opened)
-    heads = {n: git(args.repo, "rev-parse", f"refs/merge-check/{n}^{{commit}}")[0].strip() for n in opened}
-    against_main, pairs, left_out = check(args.repo, args.base, heads)
-    report = render(args.base, against_main, pairs, left_out)
+    not_fetched = fetch_heads(args.repo, opened)
+    heads = {n: git(args.repo, "rev-parse", f"refs/merge-check/{n}^{{commit}}")[0].strip() for n in opened if n not in not_fetched}
+    against_main, pairs, left_out, cut = check(args.repo, args.base, heads)
+    report = render(args.base, against_main, pairs, left_out, cut, not_fetched)
     print(report)
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as f:
