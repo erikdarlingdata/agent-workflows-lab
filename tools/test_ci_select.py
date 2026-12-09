@@ -1408,11 +1408,15 @@ def case_the_shard_count_follows_the_seconds_and_stops_at_five(m):
 
 
 def case_the_windows_files_go_into_fewer_shards_than_the_linux_files(m):
-    """500 seconds of Windows files make 2 shards (a Windows minute counts double), and the same files on Linux would make 3."""
-    weights = {"default_seconds": 5, "seconds": {CLAUDE_CLI: 200, STEP_RUNNER: 200, WINDMILL: 100}}
+    """1000 seconds of Windows files make 2 shards (a Windows minute counts double), and the same files on Linux would make 3. Nine
+    files of 208 seconds (1872 in all, the size of the Windows set, #14) make 3 Windows shards: a target that made 5 of them put two
+    more Windows jobs into every run on the shared Windows runner pool."""
+    weights = {"default_seconds": 5, "seconds": {CLAUDE_CLI: 400, STEP_RUNNER: 400, WINDMILL: 200}}
     plan = m.build_plan(["engines/step-runner/steps.json"], TESTS, "changed", "yes", weights)
+    nine = [f"w{n}.py" for n in range(9)]
     return is_exactly("windows shards", len(plan["windows"]), 2) + is_exactly("shards of the same files on Linux", len(m.pack(
-        [CLAUDE_CLI, STEP_RUNNER, WINDMILL], weights)), 3)
+        [CLAUDE_CLI, STEP_RUNNER, WINDMILL], weights)), 3) + is_exactly("windows shards of nine files of 208 seconds", len(m.pack(
+            nine, {"default_seconds": 2, "seconds": {f: 208 for f in nine}}, target=m.WINDOWS_SHARD_TARGET_SECONDS)), 3)
 
 
 def case_a_file_with_no_weight_counts_the_default(m):
@@ -2371,6 +2375,23 @@ def case_a_file_over_twice_its_weight_and_60_seconds_writes_a_stale_weight_line_
         code, _, summary = run_files(m, {"slow.py": ok}, WEIGHTS_FILE=path, time=FakeClock(0, 0, 150, 150))
         problems += is_exactly("exit code with unreadable weights", code, 0)
         problems += is_exactly("stale lines with unreadable weights", [ln for ln in summary.splitlines() if ln.startswith("#### Stale weight")], [])
+        # #14: a summary that cannot take the warning (read-only, or a folder that is gone) loses the line from the summary only: the run
+        # does not stop, and the line is in the log.
+        path.write_text(json.dumps(weights), encoding="utf-8")
+        real = m.write_summary
+
+        def refuses_the_warning(text):
+            if text.startswith("#### Stale weight"):
+                raise PermissionError("the summary file is read-only")
+            real(text)
+
+        code, text, summary = run_files(m, {"slow.py": ok, "after.py": ok}, WEIGHTS_FILE=path, time=FakeClock(0, 0, 150, 0, 1, 0),
+                                        write_summary=refuses_the_warning)
+        problems += is_exactly("exit code with a summary that refuses the warning", code, 0)
+        problems += is_exactly("the warning in the log", [ln for ln in text.splitlines() if ln.startswith("#### Stale weight")],
+                               ["#### Stale weight: slow.py took 150 s and its weight in tools/ci_weights.json is 50 s"])
+        problems += is_exactly("the files after it run", [ln.split(" rc=")[0] for ln in text.splitlines() if " rc=" in ln], ["OK   slow.py", "OK   after.py"])
+        problems += is_exactly("the table is still written", "| after.py |" in summary, True)
     return problems
 
 
@@ -2741,13 +2762,15 @@ PLANTS = [
     ("a boolean weight is accepted", "isinstance(value, bool) or not isinstance(value, (int, float))", "not isinstance(value, (int, float))", WEIGHT_CASE),
     ("the plan reads the weights without checking them", "weights = load_weights()",
      'weights = json.loads(WEIGHTS_FILE.read_text(encoding="utf-8"))', WEIGHT_CASE),
-    ("a file over twice its weight writes no stale weight line", "        if stale:\n            write_summary(stale)",
-     "        if False:\n            write_summary(stale)", STALE_CASE),
+    ("a file over twice its weight writes no stale weight line", "        if stale:\n            try:\n                write_summary(stale)",
+     "        if False:\n            try:\n                write_summary(stale)", STALE_CASE),
+    ("a stale weight line that cannot be written stops the run", "            except OSError:\n                # A summary file", "            except ZeroDivisionError:\n                # A summary file", STALE_CASE),
+    ("a stale weight line that cannot be written is lost", "                print(stale, flush=True)\n", "                pass\n", STALE_CASE),
     ("a file at exactly twice its weight is stale", "seconds <= STALE_WEIGHT_FACTOR * weight", "seconds < STALE_WEIGHT_FACTOR * weight", STALE_CASE),
     ("a file under 60 s is stale", "seconds < STALE_WEIGHT_MIN_SECONDS", "seconds < 0", STALE_CASE),
     ("a file that is not in the weights is never stale", 'weight = weights["seconds"].get(rel, weights["default_seconds"])',
      'weight = weights["seconds"].get(rel, 10 ** 6)', STALE_CASE),
-    ("a stale weight fails the run", "write_summary(stale)", "write_summary(stale)\n            failed += 1", STALE_CASE),
+    ("a stale weight fails the run", "write_summary(stale)", "write_summary(stale)\n                failed += 1", STALE_CASE),
     ("weights that cannot be read stop the run", "    except (OSError, ValueError):\n        weights = None", "    except OSError:\n        weights = None",
      STALE_CASE),
     ("a file that prints a FAILED summary at exit 0 passes", "if any(UNITTEST_FAILED.match(line.strip()) for line in lines):", "if False:",
@@ -2979,6 +3002,8 @@ PLANTS = [
      "case_the_shard_count_follows_the_seconds_and_stops_at_five"),
     ("the Windows files are packed with the Linux target", "pack(on_windows, weights, target=WINDOWS_SHARD_TARGET_SECONDS)",
      "pack(on_windows, weights)", "case_the_windows_files_go_into_fewer_shards_than_the_linux_files"),
+    ("the Windows target makes five shards of the Windows set", "WINDOWS_SHARD_TARGET_SECONDS = 650", "WINDOWS_SHARD_TARGET_SECONDS = 330",
+     "case_the_windows_files_go_into_fewer_shards_than_the_linux_files"),
     ("a file always counts a fixed time", 'weights["seconds"].get(f, weights["default_seconds"])', 'weights["seconds"].get(f, 5)',
      "case_a_file_with_no_weight_counts_the_default"),
     ("the server files are dropped from the plan", "sql = [f for f in SQL_FILES if f in chosen]", "sql = []",
