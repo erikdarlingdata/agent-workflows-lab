@@ -70,7 +70,7 @@ REQUIREMENTS_OF = {"3.10": "engines/langgraph/requirements-py310.txt", "3.11": "
                    "3.12": "engines/langgraph/requirements.txt", "3.13": "engines/langgraph/requirements.txt"}
 DRAFT = ("3.10",)
 WINDOWS_PY = ["3.10", "3.13"]
-WINDOWS_TESTS = sorted([CHECK_RESUME, CLAUDE_CLI, STEP_RUNNER, WINDMILL])
+WINDOWS_TESTS = sorted([CHECK_RESUME, CLAUDE_CLI, STEP_RUNNER, WINDMILL, LEDGER_STEP])
 # The Windows set of the whole tree, written out: sockets, resets, file permissions, paths and processes.
 WINDOWS_ALL = sorted([
     "components/approval-gate/test_check_resume.py", "components/missed-run-alarm/test_alarm.py",
