@@ -3027,7 +3027,8 @@ def install_problems(install, live):
             problems.append("the live test decides with another test than the install script")
     if "THROW 50110, @message, 1;" not in install:
         problems.append("50110 does not carry the message with the names")
-    if "@right_names" not in install.split("SELECT @message =", 1)[-1].split("THROW 50110", 1)[0]:
+    # The message that 50110 carries is the last SELECT @message before its THROW (the stop for a disabled login has one above it).
+    if "@right_names" not in install.split("THROW 50110", 1)[0].rsplit("SELECT @message =", 1)[-1]:
         problems.append("the text of 50110 does not hold the names of the rights")
     if "FOR XML PATH(N''''), TYPE" not in install:
         problems.append("the names of the rights are not built with FOR XML PATH")
