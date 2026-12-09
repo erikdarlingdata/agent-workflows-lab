@@ -117,7 +117,7 @@ class TheFlow(unittest.TestCase):
         self.assertEqual(row["submit_file"]["verdict"], "needs_person")
         # Its number is not data: the number check stops the write-up, so the fixed text goes out and not the agent's.
         number_check = [c for c in row["calls"] if c["step"] == "number-check"][0]["answer"]
-        self.assertEqual([u["number"] for u in number_check["unsupported"]], ["88888"])
+        self.assertEqual({u["number"] for u in number_check["unsupported"]}, {"88888"})
         self.assertNotIn("head blocker", json.dumps(row["submit_file"]))
 
     def test_a_second_run_with_no_open_request_is_a_clean_stop_and_a_success(self):
