@@ -1197,11 +1197,16 @@ def check_the_effect_key_calls_of_an_engine():
         problems += is_exactly("refused finish", (out["status"], out["continue"]), ("error", False))
         sent = len(calls(folder))
         for label, change in (("stale 0", {"stale_after_seconds": 0}), ("take over 2", {"take_over_stale": 2}),
-                              ("key with a quote", {"effect_key": "submit:'x"}), ("no step name", {"step_name": None})):
+                              ("key with a quote", {"effect_key": "submit:'x"}), ("no step name", {"step_name": None}),
+                              ("step name with a quote", {"step_name": "oncall'submit"}),
+                              # review of PR 200, L3: a bool is not a whole number (True would go into the T-SQL as the text True)
+                              ("take over true", {"take_over_stale": True}), ("stale after true", {"stale_after_seconds": True})):
             out = ledger({**begin, **change})
             problems += is_exactly(label, (out["status"], out["continue"], len(calls(folder))), ("precondition", False, sent))
         out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": 1, "step_status": "done"})
         problems += is_exactly("bad step_status", (out["status"], len(calls(folder))), ("precondition", sent))
+        out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": True, "step_status": "failed"})
+        problems += is_exactly("attempt true", (out["status"], len(calls(folder))), ("precondition", sent))
     return problems
 
 
@@ -1219,6 +1224,18 @@ def stop_that_continues(word, message, **more):
 
 def accepts_anything(name, value):
     return value
+
+
+REAL_CHECK_VALUE = ledger_step.check_value
+REAL_WHOLE_NUMBER = ledger_step.whole_number
+
+
+def step_name_is_not_checked(name, value):
+    return value if name == "step_name" and isinstance(value, str) else REAL_CHECK_VALUE(name, value)
+
+
+def whole_number_takes_a_bool(name, value, low, high):
+    return value if isinstance(value, bool) and low <= value <= high else REAL_WHOLE_NUMBER(name, value, low, high)
 
 
 def key_with_the_run(doc, config):
@@ -1933,6 +1950,9 @@ DEFECTS = [
     ("the new form is never taken", "NEW_FORM_FIELDS", (), "check_finish_run_new_form_a_clean_stop_ends_succeeded"),
     ("a run_status makes the call the new form", "NEW_FORM_FIELDS", ("stop", "report", "outcomes", "run_status"),
      "check_finish_run_old_form_still_takes_the_word_of_the_caller_as_given"),
+    ("the step name is not checked against the character rule", "check_value", step_name_is_not_checked,
+     "check_the_effect_key_calls_of_an_engine"),
+    ("a bool is a whole number", "whole_number", whole_number_takes_a_bool, "check_the_effect_key_calls_of_an_engine"),
 ]
 
 
@@ -1952,7 +1972,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 107)
+        self.assertEqual(len(DEFECTS), 109)
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:

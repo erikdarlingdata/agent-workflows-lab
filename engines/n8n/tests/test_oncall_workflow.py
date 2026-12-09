@@ -9,12 +9,18 @@ driver, and its scenarios against a run of the driver itself. Each rule of the w
 defect, a changed node that the named case must catch (PLANTS).
 
 The one difference from the fixture is the run key, `n8n:<execution_id>` here and `step-runner:<execution_id>` in the file (R2 on #126).
-The ledger step takes finish_run in its new form (stop, report, outcomes) and picks the word itself, so the ledger hook below does
-what the ledger step does: it picks the word with ledger_step.pick_run_status and sends the stub the finish_run of the old form that
-the fixture holds.
+The ledger step takes finish_run in its new form (stop, report, outcomes) and picks the word itself. The ledger hook below runs
+ledger_step.run_ledger itself on each body that the export sends (its argument checks, the choice of the word, the T-SQL), and only
+the sqlcmd call is replaced by a reader of the T-SQL that calls the recording stub, so the stub holds the calls of the fixture.
+
+One end differs from the reference driver (M3 of the review of PR 200): when the runner times a step out (it answers 504), the export
+reads the body of the 504 as the answer of the step, as n8n does with "Never Error", so a timed out submit ends step_failed, sends
+finish_run failed and leaves the effect key begun. The driver raises at flow_driver.py:268 and sends no finish_run. The export keeps its
+end (R5: the ledger takes failed while a step is started), and case_submit_timed_out pins it.
 """
 import copy
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -40,19 +46,55 @@ REQUEST_ID = json.loads((flow_driver.NIGHT_DIR / "investigation.json").read_text
 FREED = ["submit_refused", "submit_not_served", "bad_input"]
 
 
+TSQL_ARGUMENT = re.compile(r"@(\w+) = (?:N'([^']*)'|'([^']*)'|(\d+)|NULL)")
+
+
+def read_tsql(tsql):
+    """The procedure and the arguments of the T-SQL that ledger_step.py built: a text for N'..' and '..', a number for digits, None for
+    NULL. What a procedure of the ledger would receive."""
+    procedure = re.search(r"EXECUTE dbo\.run_ledger_(\w+) ", tsql).group(1)
+    args = {}
+    for m in TSQL_ARGUMENT.finditer(tsql):
+        args[m.group(1)] = (m.group(2) if m.group(2) is not None else m.group(3) if m.group(3) is not None
+                            else int(m.group(4)) if m.group(4) is not None else None)
+    return procedure, args
+
+
+def stub_in_place_of_sqlcmd(ledger, workflow_name):
+    """A sqlcmd_call for ledger_step that reads the T-SQL the step built and gives it to the recording stub as the procedure would
+    get it, and answers with the result row of the procedure (the number of columns of ledger_step.ROW_FIELDS). The stub keeps the
+    call as the fixture holds it: start_run without the scheduled_for and started_by that the step fills in, and finish_run with the
+    workflow name (the T-SQL does not carry it, the step reads it only to pick the word)."""
+    def sqlcmd_call(procedure, tsql, settings):
+        read, args = read_tsql(tsql)
+        assert read == procedure, (read, procedure)
+        body = {"call": procedure, **args}
+        if procedure == "start_run":
+            started_by = body.pop("started_by")
+            assert body.pop("scheduled_for") is None and started_by == "manual", args
+        if procedure == "finish_run":
+            body["workflow_name"] = workflow_name
+        try:
+            answer = ledger.call(body)
+        except flow_driver.LedgerError as e:
+            raise ledger_step.LedgerFailure("error", f"{procedure} failed: {e}") from None
+        if procedure == "start_run":
+            return [answer["decision"], args["run_key"], args["workflow_name"], "NULL", "t", "started", "1", args["started_by"]]
+        if procedure == "begin_step":
+            return [answer["decision"], args["effect_key"], "NULL", args["step_name"], "t", "NULL", str(answer["attempts"])]
+        if procedure == "finish_run":
+            return ["1", args["run_key"], args["run_status"], "t"]
+        return ["1", args["effect_key"], args["step_status"], "t"]
+    return sqlcmd_call
+
+
 def ledger_answer(ledger, body):
-    """What the ledger step answers to its calls, over the recording stub. A finish_run of the new form is turned into the old form
-    by the real pick_run_status, as the ledger step does before it calls the procedure."""
-    body = dict(body)
-    if body["call"] == "finish_run" and "stop" in body:
-        status = ledger_step.pick_run_status(body, body["workflow_name"])[0]
-        body = {"call": "finish_run", "workflow_name": body["workflow_name"], "run_status": status, "run_key": body["run_key"]}
-    try:
-        answer = ledger.call(body)
-    except flow_driver.LedgerError as e:
-        return {"output": {"status": "error", "continue": False, "messages": [str(e)]}, "continue": False}
-    goes_on = answer.get("decision") in ("started", "restarted", "resumed", "go") if body["call"] in ("start_run", "begin_step") else True
-    return {"output": {**answer, "continue": goes_on}, "continue": goes_on}
+    """What the ledger step answers to its calls: ledger_step.run_ledger itself, with the argument checks and the choice of the word
+    for a finish_run of the new form, over the recording stub (M1 of the review of PR 200: a body of the wrong type, such as a bool
+    where the step wants a whole number, is refused here as the step refuses it)."""
+    with mock.patch.object(ledger_step, "sqlcmd_call", stub_in_place_of_sqlcmd(ledger, body.get("workflow_name"))):
+        out = ledger_step.run_ledger(body, {}, settings={})
+    return {"output": out, "continue": out["continue"]}
 
 
 def make_run_flow(workflow, overrides=None):
@@ -75,11 +117,11 @@ def make_run_flow(workflow, overrides=None):
                     finding = body["finding"]
                     env["models"].mkdir(parents=True, exist_ok=True)
                     (env["models"] / f"{finding['id']}.json").write_text(json.dumps(model(finding)), encoding="utf-8")
+                # A status other than 200 is not a stop of the run: the HTTP Request node has "Never Error", so n8n reads the body
+                # (a 504 has output null and no continue) as the answer of the step.
                 http_status, doc = step_runner.run_step(env["steps"][name], name, json.dumps(body).encode("utf-8"), flow_driver.ROOT,
                                                         config_path=env["step_configs"].get(name, env["runner_config"]))
-                if http_status != 200:
-                    raise RuntimeError(f"step {name} gave {http_status}")
-            run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc["continue"]})
+            run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc.get("continue")})
             if name == "investigation-request-pick" and env["case"].preclaim and doc["output"].get("continue"):
                 # another agent takes the request between the pick and the claim (the case of the fixture, made by the test)
                 flow_driver.lite_call(env, flow_driver.oc.CLAIM_TOOL, {"request_id": doc["output"]["request"]["request_id"],
@@ -259,6 +301,23 @@ def case_key_freed(wf, outcome):
     return problems + differences(outcome + " end", (got["outcome"], got["run_status"]), (outcome, "failed"))
 
 
+TIMED_OUT = {"exit_code": None, "output": None, "stderr_tail": "", "error": "step oncall-submit timed out after 60 s and was killed"}
+
+
+def case_submit_timed_out(wf):
+    """M3: a runner timeout of the submit (the body of the 504, output null). n8n reads that body as the answer, so the run ends
+    step_failed with start_run, begin_step and finish_run failed, and the effect key stays begun (no finish_step). The driver raises
+    at this point and sends no finish_run: this is the one end where the export differs from it, and the end of the export is kept."""
+    ledger = flow_driver.LedgerStub()
+    got = play(wf, "submitted-report", ledger=ledger, overrides={"oncall-submit": TIMED_OUT})
+    names = [c["call"]["call"] for c in got["ledger"]]
+    key = next(iter(ledger.steps))
+    return (differences("end", (got["outcome"], got["run_status"]), ("step_failed", "failed")) +
+            differences("ledger calls", names, ["start_run", "begin_step", "finish_run"]) +
+            differences("the key stays begun", ledger.steps[key]["status"], "started") +
+            differences("no submit file", got["submit_file"], None))
+
+
 def case_investigation_failed(wf):
     """An investigation that answers error stops the run failed with investigation_failed, and nothing is reported or submitted."""
     out = {"status": "error", "continue": False, "outcome": None, "reasons": []}
@@ -313,6 +372,14 @@ def case_static(wf):
     for n in wf["nodes"]:
         if n["type"].endswith(".if") and [len(o) for o in out.get(n["name"], {"main": []})["main"]] != [1, 1]:
             problems.append(f"{n['name']}: both ways of an If must lead somewhere")
+        if n["type"].endswith(".if"):
+            # M2: the offline run reads only the left value of the first condition and asks whether it is true, so every If must be
+            # exactly that: one condition, "boolean is true", combinator and, strict types. Then the offline reading is the whole node.
+            c = n["parameters"]["conditions"]
+            operator = c["conditions"][0]["operator"] if len(c["conditions"]) == 1 else {}
+            if (len(c["conditions"]) != 1 or (operator.get("type"), operator.get("operation")) != ("boolean", "true") or
+                    c.get("combinator") != "and" or c["options"].get("typeValidation") != "strict"):
+                problems.append(f"{n['name']}: an If is one condition, boolean is true, combinator and, strict types")
     return problems
 
 
@@ -384,6 +451,11 @@ PLANTS = [
     ("the schedule is on", lambda wf: node(wf, "Every minute").pop("disabled"), ("static", None)),
     ("the families differ from config.json", row_replace("Settings", "families", '["blocking"]', '["blocking", "deadlock"]'), ("static", None)),
     ("a node is cut off the graph", reroute("Report made?", 0, None), ("static", None)),
+    ("a bool where the ledger step wants a whole number", body_replace("Begin submit", "take_over_stale: 1", "take_over_stale: true"), ("row", "submitted-report")),
+    ("Key freed? tests boolean is false", lambda wf: node(wf, "Key freed?")["parameters"]["conditions"]["conditions"][0]["operator"].update(operation="false"), ("static", None)),
+    ("Submit sent? has a second condition that is false", lambda wf: node(wf, "Submit sent?")["parameters"]["conditions"]["conditions"].append(
+        {"id": "second", "leftValue": "={{ false }}", "rightValue": "", "operator": {"type": "boolean", "operation": "true", "singleValue": True}}), ("static", None)),
+    ("a timed out submit is read as sent", condition_replace("Submit sent?", "=== true", "!== false"), ("timeout", None)),
 ]
 
 
@@ -402,6 +474,8 @@ def run_case(wf, kind, arg):
         return guarded(case_key_freed, wf, arg)
     if kind == "investigation":
         return guarded(case_investigation_failed, wf)
+    if kind == "timeout":
+        return guarded(case_submit_timed_out, wf)
     return guarded(case_static, wf)
 
 
@@ -440,6 +514,9 @@ class Wiring(unittest.TestCase):
 
     def test_a_failed_investigation_stops_the_run(self):
         self.check("investigation")
+
+    def test_a_submit_that_the_runner_timed_out_ends_failed_and_leaves_the_key_begun(self):
+        self.check("timeout")
 
 
 class Plants(unittest.TestCase):

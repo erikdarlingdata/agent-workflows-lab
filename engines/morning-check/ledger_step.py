@@ -17,7 +17,13 @@ ledger_password_command (a list, the first line of its output). It goes only in 
 never on a command line, never in the environment of the runner (which reaches every step), and never in an answer.
 
 run-ledger
-    call          start_run or finish_run (required)
+    call          start_run, finish_run, begin_step or finish_step (required). begin_step and finish_step are for an effect key
+                  that the engine names (the on-call submit, #133): begin_step takes step_name (VALUE_RULE), effect_key
+                  (VALUE_RULE), stale_after_seconds (a whole number, 1 to 86400) and take_over_stale (0 or 1), and answers
+                  decision and attempts, with continue true only for the decision `go`. finish_step takes effect_key, attempt
+                  (the number that begin_step gave, a whole number from 1 to 1000000) and step_status (finished or failed), and
+                  answers ok with continue true, or error with continue false when the ledger refuses it. A bool is not a whole
+                  number for these fields.
     run_key       the key of this run, VALUE_RULE (required)
     workflow_name optional, VALUE_RULE, default morning-check
     scheduled_for start_run only, optional: the time the schedule meant, with an offset or Z. Null for a manual run
