@@ -332,7 +332,7 @@ def case_an_original_that_meets_a_rule_that_is_always_applied_gets_no_request(mo
             ("a USE after a dollar sign and two minus signs on one line", SQL + " AND 1 = $--1; USE master;", "the text holds USE"),
             ("a BEGIN TRANSACTION", SQL + ";\nBEGIN TRANSACTION;", "the text opens a transaction"),
             ("a write to the table of the harness", "UPDATE #original_results SET x = 1;", "#original_results"),
-            ("a zero-width space", SQL + "​", "zero-width or format character"),
+            ("a zero-width space", SQL + chr(0x200b), "zero-width or format character"),
             ("a procedure named by a variable", "EXEC @p;", "procedure that is named by a variable")):
         skipped, out = reasons_of(mod, env, findings=[finding(rows=[row(query_text=text)])])
         assert [s["finding_id"] for s in skipped] == ["cpu_regression-test-server-1"], (label, skipped)

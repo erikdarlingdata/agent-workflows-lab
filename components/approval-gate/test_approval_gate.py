@@ -771,7 +771,7 @@ class RequestTests(unittest.TestCase):
     def test_the_shown_payload_has_no_character_outside_ascii_and_the_signed_hash_is_unchanged(self):
         # Hebrew letters (a right-to-left run), a Hangul filler, a braille blank and a Khmer vowel sign are in no category that
         # hidden_characters refuses, so the shown text had to carry them as escapes for the approver to see them.
-        statement = "SELECT N'אבג' AS a; -- ㅤᅟ⠀឴ DROP TABLE dbo.Posts;"
+        statement = "SELECT N'" + "".join(chr(c) for c in (0x5d0, 0x5d1, 0x5d2)) + "' AS a; -- " + chr(0x3164) + chr(0x2800) + chr(0x17b4) + " DROP TABLE dbo.Posts;"
         action = dict(SELECT_ONE, payload={"statement": statement, "note": "café"})
         got = approval_gate.request(dict(REQUEST_INPUT, action=action))
         self.assertEqual((got["status"], got["reasons"]), ("ok", []))
