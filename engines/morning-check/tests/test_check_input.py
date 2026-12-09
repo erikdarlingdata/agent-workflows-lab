@@ -693,8 +693,8 @@ class SupportOfMeasuredData(unittest.TestCase):
         self.assertEqual(self.stopped_on(doc), [])
         out = check_input.run(doc, CONFIG)["number_check_input"]["data"]
         self.assertEqual(out["tool_results"], [{"reports_returned": 2, "database_names": [None] * 5}])
-        short = self.doc(result, summary="There were 2 blocked process reports across 6 databases.")
-        self.assertEqual(self.stopped_on(short), ["6"])
+        short = self.doc(result, summary="There were 2 blocked process reports across 9 databases.")
+        self.assertEqual(self.stopped_on(short), ["9"])
 
     def test_a_key_that_only_ends_in_the_letters_of_name_is_not_a_name(self):
         # `rename` is not a name: only a key whose last word is `name` or `names` is.
