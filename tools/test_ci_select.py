@@ -1419,40 +1419,41 @@ def case_the_windows_files_go_into_fewer_shards_than_the_linux_files(m):
             nine, {"default_seconds": 2, "seconds": {f: 208 for f in nine}}, target=m.WINDOWS_SHARD_TARGET_SECONDS)), 4)
 
 
-# The seconds that one setup step of the Windows job (checkout, setup-python, pip install) is allowed to take. The repository records
-# no measured setup time, so this is an allowance, and the steps it is counted over are read from the workflow.
-SETUP_ALLOWANCE_PER_STEP_SECONDS = 60
+# The seconds that the Windows job spends outside its test step: checkout, setup-python, pip install and the post steps. Push run
+# 48328713314 of main spent at most 35 s there on a Windows job (#121), so 60 s is that figure with room. It is an allowance and not
+# a reading of the workflow: nothing in the repository records it.
+SETUP_ALLOWANCE_SECONDS = 60
 # The slowdown of a runner that is slow as a whole, and not for one file (#21 saw a runner two to four times slower than usual).
 SLOW_RUNNER_FACTOR = 2
 
 
-def windows_job_of_the_workflow():
-    """(the job's timeout-minutes, the number of steps before the step that runs the tests) read from the `windows:` job of ci.yml."""
+def windows_job_timeout_seconds():
+    """The timeout-minutes of the `windows:` job of ci.yml in seconds, or None when the job does not have exactly one."""
     lines = workflow_text().splitlines()
     start = lines.index("  windows:")
     end = next(i for i in range(start + 1, len(lines)) if re.match(r"  [\w-]+:\s*$", lines[i]))
-    job = lines[start:end]
-    minutes = [int(mt.group(1)) for mt in (re.match(r"\s+timeout-minutes:\s*(\d+)\s*$", ln) for ln in job) if mt]
-    steps = [i for i, ln in enumerate(job) if re.match(r"      - ", ln)]
-    last_step = "\n".join(job[steps[-1]:])
-    return (minutes[0] if len(minutes) == 1 else None), (len(steps) - 1 if "tools/ci_select.py run" in last_step else None)
+    minutes = [int(mt.group(1)) for mt in (re.match(r"\s+timeout-minutes:\s*(\d+)\s*$", ln) for ln in lines[start:end]) if mt]
+    return minutes[0] * 60 if len(minutes) == 1 else None
 
 
-def case_the_largest_windows_shard_of_the_tree_on_a_runner_twice_as_slow_fits_the_job_timeout(m):
-    """A runner that is slow as a whole stretches every file of a shard, so the largest shard of the whole Windows set at twice its
-    weights, plus the setup steps of the job, has to stay under the job's timeout-minutes (read from ci.yml). 650 s made three shards
-    of about 625 s, which is 1250 s at twice the weights: the job was stopped before its setup was counted."""
-    timeout_minutes, setup_steps = windows_job_of_the_workflow()
-    if timeout_minutes is None or not setup_steps:
-        return [f"the windows job of ci.yml has timeout-minutes {timeout_minutes} and {setup_steps} setup steps before the test step"]
+def case_the_windows_shards_of_the_tree_fit_the_job_timeout_on_a_slow_runner_and_with_a_hung_file(m):
+    """The whole Windows set, packed as the plan packs it, with the weights of the tree and the setup allowance, stays under the job's
+    timeout-minutes (read from ci.yml) for two inputs. (1) A runner that is slow as a whole: every file of the largest shard takes twice
+    its weight. 650 s made three shards of about 625 s, which is 1250 s at twice the weights, and the job was stopped before its setup
+    was counted (#21). (2) A file that hangs: it runs to the cap of FILE_TIMEOUT_SECONDS before the run kills it and goes on to its
+    table, so a shard takes its weights with the lightest file replaced by the cap, in the worst shard. Over 1200 s the job is stopped
+    first, and the FAIL line and the table are lost (#121)."""
+    limit = windows_job_timeout_seconds()
+    if limit is None:
+        return ["the windows job of ci.yml has no single timeout-minutes line"]
     weights = m.load_weights()
     plan = m.build_plan(["engines/step-runner/steps.json"], m.find_test_files(), "full", "yes", weights)
-    shard_seconds = [sum(weights["seconds"].get(f, weights["default_seconds"]) for f in shard) for shard in plan["windows"]]
-    slowest = SLOW_RUNNER_FACTOR * max(shard_seconds) + setup_steps * SETUP_ALLOWANCE_PER_STEP_SECONDS
-    limit = timeout_minutes * 60
-    return [] if slowest < limit else [
-        f"the largest Windows shard is {max(shard_seconds)} s of {shard_seconds}, {SLOW_RUNNER_FACTOR}x that is {SLOW_RUNNER_FACTOR * max(shard_seconds)} s, "
-        f"and with {setup_steps} setup steps of {SETUP_ALLOWANCE_PER_STEP_SECONDS} s it is {slowest} s, not under the {limit} s of the job"]
+    each = [[weights["seconds"].get(f, weights["default_seconds"]) for f in shard] for shard in plan["windows"]]
+    slow = SLOW_RUNNER_FACTOR * max(sum(s) for s in each) + SETUP_ALLOWANCE_SECONDS
+    hung = max(sum(s) - min(s) + m.FILE_TIMEOUT_SECONDS for s in each) + SETUP_ALLOWANCE_SECONDS
+    shown = f"shards of {[sum(s) for s in each]} s, setup {SETUP_ALLOWANCE_SECONDS} s, job limit {limit} s"
+    return ([] if slow < limit else [f"a runner {SLOW_RUNNER_FACTOR}x slower takes the largest shard to {slow} s: {shown}"]) + (
+        [] if hung < limit else [f"a hung file takes the worst shard to {hung} s: {shown}"])
 
 
 def case_a_file_with_no_weight_counts_the_default(m):
@@ -3050,7 +3051,7 @@ PLANTS = [
     ("the Windows target makes five shards of the Windows set", "WINDOWS_SHARD_TARGET_SECONDS = 500", "WINDOWS_SHARD_TARGET_SECONDS = 330",
      "case_the_windows_files_go_into_fewer_shards_than_the_linux_files"),
     ("the Windows target makes three shards too long for a slow runner", "WINDOWS_SHARD_TARGET_SECONDS = 500", "WINDOWS_SHARD_TARGET_SECONDS = 650",
-     "case_the_largest_windows_shard_of_the_tree_on_a_runner_twice_as_slow_fits_the_job_timeout"),
+     "case_the_windows_shards_of_the_tree_fit_the_job_timeout_on_a_slow_runner_and_with_a_hung_file"),
     ("a file always counts a fixed time", 'weights["seconds"].get(f, weights["default_seconds"])', 'weights["seconds"].get(f, 5)',
      "case_a_file_with_no_weight_counts_the_default"),
     ("the server files are dropped from the plan", "sql = [f for f in SQL_FILES if f in chosen]", "sql = []",
