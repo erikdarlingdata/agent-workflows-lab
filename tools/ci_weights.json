@@ -31,6 +31,7 @@
     "engines/langgraph/tests/test_tracing.py": 50,
     "engines/langgraph/tests/test_wait.py": 168,
     "engines/langgraph/tests/test_wiring.py": 217,
+    "engines/langgraph/tests/test_workflow_parity.py": 85,
     "engines/lite-replay/tests/test_lite_replay.py": 38,
     "engines/lite-replay/tests/test_replay_claude.py": 39,
     "engines/morning-check/tests/test_approval_decide.py": 8,
