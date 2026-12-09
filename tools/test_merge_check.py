@@ -373,10 +373,7 @@ def case_a_run_checks_at_most_max_pairs_pairs_and_the_summary_says_so(m):
 
 def case_a_git_command_over_its_time_limit_is_killed_with_what_it_started(m):
     """A git alias that runs `sleep` leaves a process that holds git's output pipes open, like the helpers of a fetch. git() with a
-    timeout must raise, and not wait for that process to end: it returns in a fraction of the sleep. Posix only (the kill is of the
-    process group)."""
-    if os.name != "posix":
-        return []
+    timeout must raise, and not wait for that process to end: it returns in a fraction of the sleep."""
     with tempfile.TemporaryDirectory() as folder:
         started = time.monotonic()
         try:
@@ -485,15 +482,17 @@ PLANTS = [
     ("a fetch has the whole limit whatever is left of the total", "timeout=min(FETCH_SECONDS, left))", "timeout=FETCH_SECONDS)", FETCH_TOTAL),
     ("the heads are fetched with one command", "        try:\n            git(repo, \"fetch\", \"--no-tags\", \"origin\", f\"+refs/pull/{number}/head:refs/merge-check/{number}\", env=env,",
      "        try:\n            git(repo, \"fetch\", \"--no-tags\", \"origin\", *[f\"+refs/pull/{n}/head:refs/merge-check/{n}\" for n in sorted(heads)], env=env,", NOT_FETCHED),
-    ("a command over its limit is killed without what it started", "            os.killpg(proc.pid, signal.SIGKILL)\n",
-     "            proc.kill()\n", KILL),
+    # The kill is one line on Posix and another on Windows, and only the one that runs can be planted.
+    ("a command over its limit is killed without what it started",
+     *(("os.killpg(proc.pid, signal.SIGKILL)", "proc.kill()") if os.name == "posix" else
+       ('subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)', "proc.kill()")), KILL),
     ("an angle bracket in a name is not escaped", r'"<": "&lt;", ', "", MARKUP),
     ("a closing angle bracket in a name is not escaped", r'">": "&gt;", ', "", MARKUP),
     ("an ampersand in a name is not escaped", r'"&": "&amp;", ', "", MARKUP),
     ("an asterisk in a name is not escaped", r'"*": "\\*", ', "", MARKUP),
     ("an underscore in a name is not escaped", r'"_": "\\_", ', "", MARKUP),
     ("a backtick in a name is not escaped", r'"`": "\\`", ', "", MARKUP),
-    ("a tilde in a name is not escaped", r'"~": "\\~", ', "", MARKUP),
+    ("a tilde in a name is not escaped", r'"~": "\\~",', "", MARKUP),
     ("a bracket in a name is not escaped", r'"[": "\\[", "]": "\\]", ', "", MARKUP),
     ("a pull request that conflicts with main joins the pairs", "        if not files:\n            merged[number] =", "        if True:\n            merged[number] =", CHECK),
     ("the check against main reports every pull request clean", "        against_main[number] = files\n", "        against_main[number] = []\n", CHECK),

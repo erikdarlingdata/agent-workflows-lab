@@ -56,7 +56,7 @@ def git(repo, *args, env=None, ok=(0,), timeout=None):
         if os.name == "posix":
             os.killpg(proc.pid, signal.SIGKILL)
         else:
-            proc.kill()
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
         proc.communicate()
         raise RuntimeError(f"git {' '.join(args[:2])} did not finish in {timeout} seconds") from None
     if proc.returncode not in ok:
