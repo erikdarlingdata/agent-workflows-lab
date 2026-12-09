@@ -25,7 +25,7 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
   and JSON that is not an object (null, a list, a string, nested 100000 deep) prints one `stopped` line that names
   --approval and the error's type, exits 1, runs no step, prints no traceback and none of the file's text, and the
   thread still waits for approval. The same for a JSON object over 65536 bytes, one with an integer past 64 bits and one
-  nested 300 and 252 levels deep (the serializer of the checkpoint refuses it). An endless file (/dev/zero, and a fake
+  nested 300 and 253 levels deep (the serializer of the checkpoint refuses it). An endless file (/dev/zero, and a fake
   file on every system) is read to 65537 bytes and refused with `is over 65536 bytes`.
   lite-required also checks that a --lite-replay file that is not there is one `stopped` line.
 - request-file-refused: the same for `run --request`.
@@ -448,10 +448,10 @@ def bad_files(d):
               "oversize": json.dumps({"pad": MARKER + "a" * 70000}).encode("utf-8"),
               # an object with an integer SQLite cannot store: the checkpoint write would raise past the stopped line
               "int65": b'{"a": 18446744073709551616}',
-              # objects the serializer of the checkpoint cannot write: 300 levels, and 252, which it writes alone but not
+              # objects the serializer of the checkpoint cannot write: 300 levels, and 253, which it writes alone but not
               # three levels down inside a checkpoint
               "nested-300": b'{"a":' * 300 + b"1" + b"}" * 300,
-              "nested-252": b'{"a":' * 252 + b"1" + b"}" * 252}
+              "nested-253": b'{"a":' * 253 + b"1" + b"}" * 253}
     paths = {}
     for label, body in shapes.items():
         paths[label] = d / f"bad-{label}.json"
@@ -520,8 +520,8 @@ def json_file_limits(d):
     cases = {"at-cap": (json.dumps({"pad": "a" * (cap - shell)}).encode("utf-8"), True),
              "over-cap": (json.dumps({"pad": "a" * (cap - shell + 1)}).encode("utf-8"), False),
              "bom": (b"\xef\xbb\xbf" + json.dumps({"pad": "a"}).encode("utf-8"), True),
-             # the serializer check refuses what the checkpoint cannot write, not every deep object
-             "nested-200": (b'{"a":' * 200 + b"1" + b"}" * 200, True)}
+             # the serializer check refuses what the checkpoint cannot write, not every deep object: 252 levels is the deepest it writes
+             "nested-252": (b'{"a":' * 252 + b"1" + b"}" * 252, True)}
     bad = []
     for label, (body, readable) in cases.items():
         path = d / f"limit-{label}.json"
