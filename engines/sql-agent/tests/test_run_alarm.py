@@ -3201,16 +3201,44 @@ def stop_position_problems(install):
         elif throw > first_change:
             problems.append(f"THROW {code} comes after the first statement that changes something, so the script changes things before it stops")
     # A place in the text is not a place in the run: a stop in the proxy branch, or inside an IF, is above the first change in the text and
-    # still never runs for a proxy_account of none. Each stop is a block of its own in the check batch (the text between the first two GO),
-    # which runs on every path: it follows the END of the block before it (round 2 of PR 42, low 2).
+    # still never runs for a proxy_account of none. The check batch is the text between the first two GO. Three rules together say each
+    # stop runs on every path of it (#61):
+    #   1. The stop follows the END of the block before it, so it is a block of its own (round 2 of PR 42, low 2).
+    #   2. The BEGIN/END depth from the start of the batch to the stop is 0, so no IF or loop around it can skip it. Rule 1 alone lets
+    #      a stop sit after the END of an inner IF inside a conditional, or in one conditional with the block before it.
+    #   3. The batch holds no RETURN, GOTO or NOEXEC, which would skip every stop from its first statement.
+    # Comments are gone from the single-spaced text, and the strings and the quoted names are emptied before the words are read.
+    # They do not prove that a stop's own condition is the right one: JOB_STOP and the other pins say that.
     batches = install.split(" GO ")
     if len(batches) < 3:
         problems.append("the install script has no check batch between its first two GO, so the stops cannot be checked")
         return problems
     for code, pin in (("50114", JOB_STOP), ("50115", SCHEDULE_STOP), ("50117", re.escape(LENGTH_STOP))):
-        if not re.search(r"(?:END;|END CATCH;) " + pin, batches[1]):
+        found = re.search(r"(?:END;|END CATCH;) (" + pin + ")", batches[1])
+        if not found:
             problems.append(f"THROW {code} is not a block of its own in the check batch, so it may not run on every path")
+        elif block_depth(batches[1][:found.start(1)]) != 0:
+            problems.append(f"THROW {code} is inside a BEGIN/END block of the check batch, so a condition around it may skip it on some path")
+    skips = set(re.findall(SKIP_WORDS, code_only(batches[1], keep_names=False), re.IGNORECASE))
+    for word in sorted(word.upper() for word in skips):
+        problems.append(f"the check batch holds {word}, which can skip every stop")
     return problems
+
+
+# The words that open and close a block of statements, as the check batch holds them. BEGIN TRY and BEGIN CATCH open one with their BEGIN, and
+# END TRY and END CATCH close one with their END. A CASE expression ends in END too, so it counts as an open.
+BLOCK_WORDS = r"(?<![\w@#$.])(BEGIN|CASE|END)(?![\w@#$])"
+# The statements that leave a batch or skip the rest of it without an IF to say so (#61).
+SKIP_WORDS = r"(?<![\w@#$.])(RETURN|GOTO|NOEXEC)(?![\w@#$])"
+
+
+def block_depth(text):
+    """The BEGIN/END depth at the end of text, with its comments, strings and quoted names taken out first: 0 at the start of a batch, one
+    more inside each BEGIN, CASE or BEGIN TRY, one less after each END (#61)."""
+    depth = 0
+    for word in re.findall(BLOCK_WORDS, code_only(text, keep_names=False), re.IGNORECASE):
+        depth += -1 if word.upper() == "END" else 1
+    return depth
 
 
 def move_stop_to_the_end(install, code):
@@ -3242,6 +3270,30 @@ def wrap_stop_in(install, code, condition):
     _, block = stop_block(install, code)
     at = install.index(block)
     return install[:at] + f"IF {condition} BEGIN {block} END; " + install[at + len(block):].lstrip()
+
+
+def wrap_through(install, first_code, last_code, condition):
+    """The text of the install script with everything from the block of THROW <first_code> to the end of the block of THROW <last_code>
+    inside IF <condition> BEGIN ... END; (one conditional around the blocks before a stop and the stop itself)."""
+    first, last = stop_block(install, first_code)[1], stop_block(install, last_code)[1]
+    start, end = install.index(first), install.index(last) + len(last)
+    assert start < end
+    return install[:start] + f"IF {condition} BEGIN {install[start:end]} END; " + install[end:].lstrip()
+
+
+def wrap_behind_inner_if(install, code, condition):
+    """The text of the install script with the block of THROW <code> after the END of an inner IF, both inside IF <condition> BEGIN ... END;
+    so the stop follows an END; and still sits inside the conditional."""
+    _, block = stop_block(install, code)
+    at = install.index(block)
+    return install[:at] + f"IF {condition} BEGIN IF 1 = 1 BEGIN PRINT 1; END; {block} END; " + install[at + len(block):].lstrip()
+
+
+def start_check_batch_with(install, statement, end_of_batch=""):
+    """The text of the install script with <statement> as the first statement of the check batch, and <end_of_batch> at its end."""
+    first_go = install.index(" GO ") + len(" GO ")
+    second_go = install.index(" GO ", first_go)
+    return install[:first_go] + statement + " " + install[first_go:second_go] + " " + end_of_batch + install[second_go:]
 
 
 SCHEDULE_ID_LOOKUP = r"DECLARE @schedule_id integer = \( SELECT s\.schedule_id FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = @schedule_name \); "
@@ -3415,6 +3467,36 @@ class InstallScriptTests(unittest.TestCase):
             with self.subTest(stop=code, plant="moved to just after the CATCH of xp_fileexist"):
                 moved = move_stop_after(install, code, "@python_exists = 1, @folder_exists = 1; END CATCH;")
                 self.assertEqual(stop_position_problems(moved), [])
+
+    def test_a_stop_that_a_conditional_or_a_jump_can_skip_is_found(self):
+        # #61: each plant follows an END; or END CATCH; directly, so it passes the rule that a stop is a block of its own, and still skips a
+        # stop on some path (a, b) or on every path (c). The install script itself is the control: it passes with no problem.
+        install = single_spaced(INSTALL)
+        self.assertEqual(stop_position_problems(install), [])
+        plants = []
+        for code in ("50114", "50115", "50117"):
+            plants.append((f"THROW {code} after the END of an inner IF inside a conditional", wrap_behind_inner_if(install, code, "1 = 0")))
+        for code in ("50114", "50115"):
+            plants.append((f"one IF around the block of 50111 through the stop of {code}", wrap_through(install, "50111", code, "1 = 0")))
+        plants.extend((
+            ("RETURN as the first statement of the check batch", start_check_batch_with(install, "RETURN;")),
+            ("GOTO as the first statement of the check batch", start_check_batch_with(install, "GOTO finished;", "finished:")),
+            ("SET NOEXEC ON as the first statement of the check batch", start_check_batch_with(install, "SET NOEXEC ON;")),
+        ))
+        for what, planted in plants:
+            with self.subTest(plant=what):
+                self.assertNotEqual(planted, install)
+                self.assertTrue(stop_position_problems(planted), f"{what} passed")
+                self.assertTrue(job_problems(planted), f"{what} passed job_problems")
+
+    def test_the_depth_of_a_block_counts_try_catch_and_case_and_reads_no_string(self):
+        # #61: BEGIN TRY / END TRY and BEGIN CATCH / END CATCH are one block each, CASE ends in END, and a word in a string, a comment or a
+        # name is no block.
+        self.assertEqual(block_depth("BEGIN TRY SELECT 1; END TRY BEGIN CATCH SELECT 2; END CATCH;"), 0)
+        self.assertEqual(block_depth("BEGIN TRY SELECT 1; END TRY BEGIN CATCH SELECT 2;"), 1)
+        self.assertEqual(block_depth("IF 1 = 1 BEGIN IF 2 = 2 BEGIN SELECT 1; END;"), 1)
+        self.assertEqual(block_depth("SELECT CASE WHEN 1 = 1 THEN 2 END AS x; IF 1 = 1 BEGIN SELECT 1;"), 1)
+        self.assertEqual(block_depth("SELECT N'BEGIN', [BEGIN], \"BEGIN\" /* BEGIN */ -- BEGIN\n, @begin, s.end;"), 0)
 
 
 WRAPPER = os.path.join(os.path.dirname(HERE), "install_missed_run_alarm.ps1")
