@@ -736,9 +736,9 @@ def case_the_restart_output_is_true_for_a_change_to_the_events_reader_or_the_wor
             out = run_plan(m, changed=paths, tests=WITH_PLANTS, **settings)[1]
             problems += is_exactly(f"{what}, {paths}: sql_restart", out["sql_restart"], wanted)
             if wanted == "false" and out["sql_run"] == "true":
-                problems += [] if RESTART in SUMMARY_SEEN[0] else [f"{what}, {paths}: the summary does not name {RESTART}"]
+                problems += [] if "skipped on this run: " + RESTART in SUMMARY_SEEN[0] else [f"{what}, {paths}: the summary does not name {RESTART}"]
             if wanted == "true":
-                problems += [] if RESTART not in SUMMARY_SEEN[0] else [f"{what}, {paths}: the summary names {RESTART} as skipped"]
+                problems += [] if "skipped on this run: " + RESTART not in SUMMARY_SEEN[0] else [f"{what}, {paths}: the summary names {RESTART} as skipped"]
     for what, settings in FULL_RUNS:
         out = run_plan(m, changed=["components/number-check/check.py"], tests=WITH_PLANTS, **settings)[1]
         problems += is_exactly(what + ": sql_restart", out["sql_restart"], "true")
@@ -1698,7 +1698,7 @@ def t_sql_step_script():
     return "\n".join(body) + "\n"
 
 
-def run_t_sql_step(outputs):
+def run_t_sql_step(outputs, restart="true"):
     """(exit code, the files sqlcmd was asked to run, the ::error lines) of the real step under `bash -eo pipefail`, with a
     stand-in sqlcmd that exits 0 and prints the given text for each file (nothing is sent to a server)."""
     with tempfile.TemporaryDirectory() as folder:
@@ -1713,7 +1713,7 @@ def run_t_sql_step(outputs):
         script = root / "step.sh"
         script.write_text(t_sql_step_script(), encoding="utf-8", newline="\n")
         env = dict(os.environ, PATH=f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(root),
-                   STUB_LOG=str(root / "log.txt"), STUB_DIR=str(root))
+                   STUB_LOG=str(root / "log.txt"), STUB_DIR=str(root), SQL_RESTART=restart)
         done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], env=env, cwd=root,
                               capture_output=True, text=True, timeout=60)
         log = root / "log.txt"
@@ -1738,7 +1738,10 @@ def case_the_t_sql_step_runs_all_four_files_and_names_each_red_one_even_when_a_f
         problems += is_exactly(f"{what}: exit code", code, want_exit)
         problems += is_exactly(f"{what}: files run", ran, T_SQL_FILES)
         problems += is_exactly(f"{what}: ::error lines", errors, want_errors)
-    return problems
+    # sql_restart false (a pull request that changes neither the reader nor the workflow): the restart test is not run, the rest are.
+    code, ran, errors = run_t_sql_step(T_SQL_PASSED, "false")
+    problems += is_exactly("no restart: exit code and errors", (code, errors), (0, []))
+    return problems + is_exactly("no restart: files run", ran, [f for f in T_SQL_FILES if f != RESTART])
 
 
 # ---- running files
@@ -2272,14 +2275,14 @@ PLANTS = [
     ("documentation next to code is ignored with the code", "code = [path for path in changed if not is_documentation(path)]",
      "code = [path for path in changed if is_documentation(path)]", EVERY_FILE_CASE),
     ("a documentation-only change runs every file", "    if not code:\n        return [],", "    if False:\n        return [],", DOCS_CASE),
-    ("the plan does not say a change is documentation", '"docs_only": only_documentation(changed, scope)}', '"docs_only": False}', DOCS_CASE),
+    ("the plan does not say a change is documentation", '"docs_only": only_documentation(changed, scope),', '"docs_only": False,', DOCS_CASE),
     ("auto runs no Windows file", WINDOWS_RETURN, 'return [] if windows != "yes" else [f for f in chosen if f in WINDOWS_SET]',
      "case_windows_auto_and_yes_run_the_whole_windows_set_for_any_code_change"),
     ("no still runs the Windows files", WINDOWS_RETURN, "return [f for f in chosen if f in WINDOWS_SET]", "case_windows_no_runs_no_windows_file"),
     ("a documentation-only change runs the Windows set", WINDOWS_RETURN, "return [f for f in WINDOWS_SET]", "case_windows_runs_no_file_for_documentation_only"),
     ("WINDOWS_SET loses test_wait.py", '    "engines/langgraph/tests/test_wait.py",\n', "", WINDOWS_PIN),
     ("WINDOWS_SET loses test_run_alarm.py", '    "engines/sql-agent/tests/test_run_alarm.py",\n', "", WINDOWS_PIN),
-    ("WINDOWS_SET loses the third plants file of the flow test", '    "engines/windmill/tests/test_morning_check_flow_push_plants_3.py",\n', "",
+    ("WINDOWS_SET loses the third plants file of the flow test", '    "engines/windmill/tests/test_morning_check_flow_push_plants_3.py",\n))', "))",
      "case_every_file_of_the_windmill_flow_test_is_in_the_windows_set"),
     ("the packer puts every file into one shard", "    shards = [[0, []] for _ in range(count)]\n", "    shards = [[0, []]]\n",
      "case_the_two_slowest_files_are_not_packed_into_one_linux_shard_by_the_weights_of_the_tree"),
@@ -2585,8 +2588,6 @@ HARDENING_PLANTS = [
     ("the Linux job installs one requirements file for every Python", "      - if: matrix.pip\n        env:\n          REQUIREMENTS: ${{ matrix.requirements }}\n",
      "      - if: matrix.pip\n        env:\n          REQUIREMENTS: engines/langgraph/requirements.txt\n", python_problems),
     ("the plan step passes the draft flag false", '--draft "$DRAFT"', '--draft "false"', wiring_problems),
-    ("the plan step passes no action", '--action "$ACTION"', '--action ""', wiring_problems),
-    ("the plan step reads the event name as the action", "ACTION: ${{ github.event.action }}", "ACTION: ${{ github.event_name }}", wiring_problems),
     ("the plan step reads the scope as changed", "SCOPE: ${{ inputs.scope }}", "SCOPE: changed", wiring_problems),
 ]
 
