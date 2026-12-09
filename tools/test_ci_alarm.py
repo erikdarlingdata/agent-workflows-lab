@@ -7,6 +7,10 @@ and each has cases here. The job: it runs for the schedule (and a push to main, 
 reads the result of the last job of its workflow and runs when that is anything but success, and it is the only job with a write
 permission (issues, and nothing else). The script: run under bash with a stand-in gh, it opens the issue when none is open, comments
 on the first one when one is, and treats every value as data (a value with shell syntax in it runs nothing and is written as text).
+The alarm issue is the one with the fixed title that the Actions account opened: an issue with the title from anyone else is not used.
+The alarm's group (ci-alarm-issue, never cancelled), timeout and runner are read too. mutation.yml has cases of its own: the events
+that start a report (opened ready, marked ready, labeled `mutation`) and which runs share a group (a skipped run has a group of its
+own, so it never cancels a report that is running), each evaluated for a table of events.
 Then the planted defects: each one is the workflow with one exact edit, and the cases must report a problem for it. The script cases
 run on bash only, so a laptop with no bash on Windows checks the job and not the script. Python 3.10 or later, standard library only.
 """
@@ -113,6 +117,14 @@ def alarm_problems(text, needed, event_test):
         problems.append(f"the env of the alarm step is {values!r}, wanted {allowed!r}")
     if "uses:" in job:
         problems.append("the alarm uses an action, and it needs none")
+    # The group serialises two alarms (ci.yml and repeat-timed.yml share it), so two reds that land together do not each open the
+    # issue, and a running alarm is never cancelled. The runner and the timeout are the same in both files.
+    if "    concurrency:\n      group: ci-alarm-issue\n      cancel-in-progress: false\n" not in job:
+        problems.append("the alarm is not in the group ci-alarm-issue with cancel-in-progress false")
+    if "    timeout-minutes: 5\n" not in job:
+        problems.append("the alarm has no timeout of 5 minutes")
+    if "    runs-on: ubuntu-24.04\n" not in job:
+        problems.append("the alarm does not run on ubuntu-24.04")
     # No other job of the workflow, and not the workflow itself, can write.
     outside = text.replace(job.rstrip("\n"), "")
     problems += [f"a permission of write outside the alarm: {line.strip()}" for line in outside.split("\n")
@@ -120,17 +132,34 @@ def alarm_problems(text, needed, event_test):
     return problems
 
 
+# The stand-in gh logs its arguments. For `issue list` it reads the open issues as gh prints them with --json number,title,author (the
+# author of an issue the Actions token opened is {"is_bot": true, "login": "app/github-actions"}, read from a real list) and prints
+# the number of each one the --jq text it was given selects: the title is the one in ALARM_TITLE, and the author is the Actions
+# account only when the text asks for it. It writes bytes, so the lines end in a bare newline on Windows too (a text-mode write
+# there ends them in CR LF, and the number the script then reads carries a CR).
 GH_PY = """import json, os, sys
 with open(os.path.join(os.environ["STUB_DIR"], "gh.log"), "a", encoding="utf-8") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 if sys.argv[1:3] == ["issue", "list"]:
-    sys.stdout.write(os.environ.get("STUB_LIST", ""))
+    jq = sys.argv[sys.argv.index("--jq") + 1] if "--jq" in sys.argv else ""
+    for issue in json.loads(os.environ.get("STUB_LIST", "[]")):
+        if issue["title"] != os.environ["ALARM_TITLE"]:
+            continue
+        if '.author.login == "app/github-actions"' in jq and issue["author"]["login"] != "app/github-actions":
+            continue
+        sys.stdout.buffer.write((str(issue["number"]) + "\\n").encode("utf-8"))
 """
+
+
+def issue(number, login="app/github-actions", title=TITLE):
+    """One open issue as the list prints it."""
+    return {"number": number, "title": title, "author": {"is_bot": login.startswith("app/"), "login": login}}
 
 
 def run_alarm(script, listed, values):
     """(exit code, the calls of gh as lists of arguments, the files left in the folder the script ran in) of the script under bash -e
-    -o pipefail, with a gh that logs its arguments and prints `listed` for `issue list`."""
+    -o pipefail, with a gh that logs its arguments and, for `issue list`, prints the numbers it selects from `listed` (a list of
+    issues, see issue())."""
     with tempfile.TemporaryDirectory() as folder:
         root = pathlib.Path(folder)
         (root / "bin").mkdir()
@@ -140,7 +169,7 @@ def run_alarm(script, listed, values):
         stub.write_text(f'#!/bin/sh\nexec "{pathlib.Path(sys.executable).as_posix()}" "{(root / "gh_stub.py").as_posix()}" "$@"\n', encoding="utf-8")
         stub.chmod(0o755)
         (root / "step.sh").write_text(script, encoding="utf-8")
-        env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ.get("PATH", ""), STUB_DIR=str(root), STUB_LIST=listed, **values)
+        env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ.get("PATH", ""), STUB_DIR=str(root), STUB_LIST=json.dumps(listed), **values)
         done = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "../step.sh"], cwd=root / "work", env=env,
                               capture_output=True, text=True, encoding="utf-8", timeout=60)
         log = root / "gh.log"
@@ -152,8 +181,8 @@ VALUES = {"GH_TOKEN": "t", "GH_REPO": "o/r", "ALARM_TITLE": TITLE, "WORKFLOW": "
           "SHA": "0123456789abcdef0123456789abcdef01234567", "NEEDED": "ci-ok", "RESULT": "failure",
           "RUN_URL": "https://github.com/o/r/actions/runs/42"}
 BODY = "Workflow: ci\nEvent: schedule\nCommit: 0123456\nResult of ci-ok: failure\nRun: https://github.com/o/r/actions/runs/42"
-LIST_CALL = ["issue", "list", "--state", "open", "--limit", "500", "--json", "number,title", "--jq",
-             ".[] | select(.title == env.ALARM_TITLE) | .number"]
+LIST_CALL = ["issue", "list", "--state", "open", "--limit", "500", "--json", "number,title,author", "--jq",
+             '.[] | select(.title == env.ALARM_TITLE and .author.login == "app/github-actions") | .number']
 HOSTILE = '"; touch pwned; echo "$(touch pwned2) `touch pwned3`'
 
 
@@ -167,10 +196,17 @@ def script_problems(script):
         return ["bash is not on the PATH, so the script cannot be run"]
     problems = []
     scenarios = [
-        ("no issue is open", "", [LIST_CALL, ["issue", "create", "--title", TITLE, "--body", BODY]], VALUES),
-        ("one issue is open", "7\n", [LIST_CALL, ["issue", "comment", "7", "--body", BODY]], VALUES),
-        ("two issues are open, the first one is used", "7\n9\n", [LIST_CALL, ["issue", "comment", "7", "--body", BODY]], VALUES),
-        ("a cancelled run is written as cancelled", "", [LIST_CALL, ["issue", "create", "--title", TITLE,
+        ("no issue is open", [], [LIST_CALL, ["issue", "create", "--title", TITLE, "--body", BODY]], VALUES),
+        ("one issue is open", [issue(7)], [LIST_CALL, ["issue", "comment", "7", "--body", BODY]], VALUES),
+        ("two issues are open, the first one is used", [issue(7), issue(9)], [LIST_CALL, ["issue", "comment", "7", "--body", BODY]], VALUES),
+        # The same title from a person is not the alarm issue: a new one opens, and the person's issue gets no comment.
+        ("an issue with the title from a person is not used", [issue(7, "someone")],
+         [LIST_CALL, ["issue", "create", "--title", TITLE, "--body", BODY]], VALUES),
+        ("the first issue with the title is a person's, the second the alarm's", [issue(7, "someone"), issue(9)],
+         [LIST_CALL, ["issue", "comment", "9", "--body", BODY]], VALUES),
+        ("an issue of the Actions account with another title is not used", [issue(7, title="another title")],
+         [LIST_CALL, ["issue", "create", "--title", TITLE, "--body", BODY]], VALUES),
+        ("a cancelled run is written as cancelled", [], [LIST_CALL, ["issue", "create", "--title", TITLE,
                                                                        "--body", BODY.replace("failure", "cancelled")]], dict(VALUES, RESULT="cancelled")),
     ]
     for name, listed, want_calls, values in scenarios:
@@ -178,7 +214,7 @@ def script_problems(script):
         if (code, calls, files) != (0, want_calls, []):
             problems.append(f"{name}: exit code {code}, calls {calls!r}, files {files!r}, wanted {want_calls!r}")
     # Shell syntax in a value is text. It runs nothing, and the body holds it as it is.
-    code, calls, files = run_alarm(script, "", dict(VALUES, WORKFLOW=HOSTILE))
+    code, calls, files = run_alarm(script, [], dict(VALUES, WORKFLOW=HOSTILE))
     if code != 0 or files != [] or len(calls) != 2 or HOSTILE not in calls[1][-1]:
         problems.append(f"a value with shell syntax: exit code {code}, files {files!r}, calls {calls!r}")
     return problems
@@ -221,6 +257,112 @@ PLANTS = [
     ("the repeat alarm runs for a pull request", "repeat-timed.yml", "github.event_name == 'schedule'\n    runs-on", "github.event_name == 'pull_request'\n    runs-on"),
     ("the repeat alarm waits for repeat", "repeat-timed.yml", "    needs: [repeat-ok]\n", "    needs: [repeat]\n"),
     ("the repeat alarm can write the repository", "repeat-timed.yml", "      contents: read\n      issues: write\n", "      contents: write\n      issues: write\n"),
+    # An issue any account opened with the title is not the alarm issue. Each of these runs the real script, so a script that finds
+    # the issue by title alone comments on a person's issue, and one that reads another login form finds none and opens a new one.
+    ("the alarm finds its issue by title alone", "ci.yml", ' and .author.login == "app/github-actions")', ")"),
+    ("the alarm reads the author in another form", "ci.yml", '.author.login == "app/github-actions"', '.author.login == "github-actions"'),
+    ("the alarm does not ask for the author", "ci.yml", "--json number,title,author", "--json number,title"),
+    ("the repeat alarm finds its issue by title alone", "repeat-timed.yml", ' and .author.login == "app/github-actions")', ")"),
+    ("the repeat alarm reads the author in another form", "repeat-timed.yml", '.author.login == "app/github-actions"', '.author.login == "github-actions"'),
+    # The group and the timeout of the alarm.
+    ("the alarm has no concurrency block", "ci.yml", "    concurrency:\n      group: ci-alarm-issue\n      cancel-in-progress: false\n", ""),
+    ("the alarm cancels a running alarm", "ci.yml", "      group: ci-alarm-issue\n      cancel-in-progress: false\n", "      group: ci-alarm-issue\n      cancel-in-progress: true\n"),
+    ("the alarm has a group for each run", "ci.yml", "      group: ci-alarm-issue\n", "      group: ci-alarm-${{ github.run_id }}\n"),
+    ("the alarm has a timeout of 6 hours", "ci.yml", "    timeout-minutes: 5\n    concurrency:", "    timeout-minutes: 360\n    concurrency:"),
+    ("the alarm runs on ubuntu-latest", "ci.yml", "    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    concurrency:", "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    concurrency:"),
+    ("the repeat alarm has no concurrency block", "repeat-timed.yml", "    concurrency:\n      group: ci-alarm-issue\n      cancel-in-progress: false\n", ""),
+    ("the repeat alarm cancels a running alarm", "repeat-timed.yml", "      group: ci-alarm-issue\n      cancel-in-progress: false\n", "      group: ci-alarm-issue\n      cancel-in-progress: true\n"),
+    ("the repeat alarm has a group for each run", "repeat-timed.yml", "      group: ci-alarm-issue\n", "      group: ci-alarm-${{ github.run_id }}\n"),
+    ("the repeat alarm has a timeout of 6 hours", "repeat-timed.yml", "    timeout-minutes: 5\n    concurrency:", "    timeout-minutes: 360\n    concurrency:"),
+    ("the repeat alarm runs on ubuntu-latest", "repeat-timed.yml", "    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    concurrency:", "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    concurrency:"),
+]
+
+
+# ---- mutation.yml (#673): when a report starts, and which runs share a group
+
+MUTATION_TYPES = ["labeled", "opened", "ready_for_review"]
+# (the action, whether the pull request is a draft, the label, whether the job runs). `opened` of a draft and a label on a draft
+# start no job, and neither does a label other than `mutation`; a pull request opened ready, marked ready and labeled `mutation` do.
+MUTATION_EVENTS = [
+    ("opened", False, "", True), ("opened", True, "", False), ("ready_for_review", False, "", True),
+    ("labeled", False, "mutation", True), ("labeled", True, "mutation", False), ("labeled", False, "bug", False),
+    ("labeled", True, "bug", False),
+]
+
+
+def top_block(text, key):
+    """The lines under a top-level `key:`, comments dropped, as one text (None when there is no such key)."""
+    lines = text.split("\n")
+    if f"{key}:" not in lines:
+        return None
+    block = []
+    for line in lines[lines.index(f"{key}:") + 1:]:
+        if line.strip() and not line.startswith(" ") and not line.startswith("#"):
+            break
+        if not line.strip().startswith("#"):
+            block.append(line)
+    return "\n".join(block).strip("\n")
+
+
+def evaluate(expression, context):
+    """A GitHub expression of the kinds mutation.yml uses (&&, ||, ==, !=, true, strings, context names), evaluated for `context`. && and
+    || give the operand and not a boolean, in Python as in Actions, so the group text comes out the same."""
+    python = expression.replace("&&", " and ").replace("||", " or ").replace("!= true", "!= True")
+    for name in sorted(context, key=len, reverse=True):
+        python = python.replace(name, f"context[{name!r}]")
+    return eval(python, {"__builtins__": {}}, {"context": context})  # the workflow's own text, as the windows case does
+
+
+def mutation_problems(text):
+    """What is wrong with mutation.yml: the pull request events that start it, the job test, and the group: the runs whose job runs
+    share one group per pull request (a new request replaces the report it replaces) and a run whose job is skipped has a group of
+    its own (so a label on a draft, or the label `bug`, never cancels a report that is running)."""
+    problems = []
+    triggers = top_block(text, "on") or ""
+    types = re.fullmatch(r"  pull_request:\n    types: \[(.*)\]", triggers)
+    if not types:
+        return [f"the triggers are {triggers!r}, wanted pull_request with a list of types alone"]
+    if sorted(t.strip() for t in types.group(1).split(",")) != MUTATION_TYPES:
+        problems.append(f"the pull_request types are [{types.group(1)}], wanted {MUTATION_TYPES}")
+    job = jobs_of(text).get("mutation")
+    condition = if_of(job) if job else None
+    group = re.search(r"^  group: (.*)$", top_block(text, "concurrency") or "", re.MULTILINE)
+    if condition is None or not group:
+        return problems + ["mutation.yml has no job test or no concurrency group"]
+    if "  cancel-in-progress: true" not in (top_block(text, "concurrency") or "").split("\n"):
+        problems.append("a new request for a report does not cancel the one it replaces")
+    groups_of_running = set()
+    for action, draft, label, runs in MUTATION_EVENTS:
+        context = {"github.event.pull_request.draft": draft, "github.event.action": action, "github.event.label.name": label,
+                   "github.event.pull_request.number": 5, "github.run_id": 900 + len(groups_of_running) + len(label) + int(draft), "github.workflow": "mutation"}
+        what = f"{action}, {'draft' if draft else 'ready'}{', label ' + label if label else ''}"
+        if bool(evaluate(condition, context)) != runs:
+            problems.append(f"{what}: the job {'does not run' if runs else 'runs'}")
+        name = re.sub(r"\$\{\{(.*?)\}\}", lambda found: str(evaluate(found.group(1).strip(), context)), group.group(1))
+        if runs:
+            groups_of_running.add(name)
+        elif name.endswith("-report"):
+            problems.append(f"{what}: the job is skipped and the run is in the group of the report, {name}")
+    if groups_of_running != {"mutation-5-report"}:
+        problems.append(f"the runs that start a report are in the groups {sorted(groups_of_running)}, wanted one group for the pull request")
+    if re.search(r"^\s+pull_request_target:|^\s+workflow_run:", text, re.MULTILINE):
+        problems.append("mutation.yml has a pull_request_target or workflow_run trigger")
+    return problems
+
+
+# (name, the exact text to replace once in mutation.yml, its replacement): mutation_problems must report a problem.
+MUTATION_GROUP = ("(github.event.pull_request.draft != true && (github.event.action == 'opened' || github.event.action == 'ready_for_review' || "
+                  "(github.event.action == 'labeled' && github.event.label.name == 'mutation'))) && 'report' || github.run_id")
+MUTATION_PLANTS = [
+    ("the label test accepts any label", "(github.event.action == 'labeled' && github.event.label.name == 'mutation'))\n    runs-on", "github.event.action == 'labeled')\n    runs-on"),
+    ("a push to a pull request starts a report", "types: [opened, ready_for_review, labeled]", "types: [opened, synchronize, ready_for_review, labeled]"),
+    ("a pull request opened ready starts none", "types: [opened, ready_for_review, labeled]", "types: [ready_for_review, labeled]"),
+    ("the group is the same for every run", "&& 'report' || github.run_id }}", "&& 'report' || 'report' }}"),
+    ("a label on a draft cancels a report", MUTATION_GROUP,
+     "github.event.action == 'labeled' && github.event.label.name != 'mutation' && github.run_id || 'report'"),
+    ("a draft opened starts a report", "      github.event.pull_request.draft != true\n      && (", "      true\n      && ("),
+    ("a new request does not cancel the report", "  cancel-in-progress: true", "  cancel-in-progress: false"),
+    ("a pull_request_target trigger", "  pull_request:\n", "  pull_request_target:\n    types: [opened]\n  pull_request:\n"),
 ]
 
 
@@ -248,6 +390,16 @@ class Cases(unittest.TestCase):
                 if found == [] or found[0].startswith("plant "):
                     self.assertNotEqual(found, [], f"plant {name!r} passed")
                     self.fail(found[0])
+
+    def test_mutation_starts_for_the_right_events_and_a_skipped_run_shares_no_group(self):
+        self.assertEqual(mutation_problems((WORKFLOWS / "mutation.yml").read_text(encoding="utf-8")), [])
+
+    def test_every_mutation_plant_is_caught(self):
+        text = (WORKFLOWS / "mutation.yml").read_text(encoding="utf-8")
+        for name, old, new in MUTATION_PLANTS:
+            with self.subTest(name):
+                self.assertEqual(text.count(old), 1, f"plant {name!r}: the text to replace is not in mutation.yml exactly once")
+                self.assertNotEqual(mutation_problems(text.replace(old, new)), [], f"plant {name!r} passed")
 
 
 if __name__ == "__main__":

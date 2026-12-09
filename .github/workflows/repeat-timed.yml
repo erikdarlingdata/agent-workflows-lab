@@ -87,7 +87,10 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           body="$(printf 'Workflow: %s\nEvent: %s\nCommit: %s\nResult of %s: %s\nRun: %s\n' "$WORKFLOW" "$EVENT" "${SHA:0:7}" "$NEEDED" "$RESULT" "$RUN_URL")"
-          open="$(gh issue list --state open --limit 500 --json number,title --jq '.[] | select(.title == env.ALARM_TITLE) | .number')"
+          # Only an issue this workflow's own token opened counts: gh prints that account as app/github-actions (an is_bot author,
+          # checked against a real list), so an issue with the same title from anyone else is not the alarm issue and a new one opens.
+          # --limit 500 reads the 500 newest open issues: with more than that open the alarm issue can be missed and a new one opened.
+          open="$(gh issue list --state open --limit 500 --json number,title,author --jq '.[] | select(.title == env.ALARM_TITLE and .author.login == "app/github-actions") | .number')"
           number="${open%%$'\n'*}"
           if [ -n "$number" ]; then
             gh issue comment "$number" --body "$body"

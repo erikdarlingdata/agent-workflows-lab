@@ -1,26 +1,28 @@
-# A mutation report on the changed lines of a pull request (#673, item 3 of #554), when the pull request is marked ready and when
-# the label `mutation` is put on it, and on no other event: a push to a pull request starts none. tools/mutate_changed.py changes each
+# A mutation report on the changed lines of a pull request (#673, item 3 of #554), when the pull request is opened ready (not as a
+# draft), when it is marked ready, and when the label `mutation` is put on it, and on no other event: a push to a pull request starts
+# none. tools/mutate_changed.py changes each
 # changed line of each changed .py file that is not a test file (a comparison flipped, and swapped with or, a not dropped, an integer
 # plus or minus one, a return turned into return None, True turned into False), runs the test files that cover the file against each
 # change and lists the changes that no test file caught in the run summary. It is a report and never a gate: a survivor fails nothing,
 # only an error of the script fails the job. It runs the unmutated test files side by side first, then the changes side by side (one
 # worker for each core, at most 4, each in its own copy of the tree), in turn across the files, stops starting changes after 10
 # minutes and says how many it did not run, for each file. A run that the cap cut short is never counted as a kill.
-# A draft pull request runs none: the job is skipped, and it runs on ready_for_review and when the label `mutation` is put on a
-# ready pull request (a person with triage access to the repository does that, so a fork's pull request starts it only when one of
-# us asks, and its token is read-only whatever the label).
+# A draft pull request runs none: the job is skipped. It runs on opened (when the pull request is not a draft), on ready_for_review
+# and when the label `mutation` is put on a ready pull request (a person with triage access to the repository does that, so a
+# fork's pull request starts it only when one of us asks, and its token is read-only whatever the label).
 # Same hardening as ci.yml: no stored token, every value through env, actions pinned to the SHAs ci.yml uses, one run for each
 # pull request.
 name: mutation
 
 on:
   pull_request:
-    types: [ready_for_review, labeled]
+    types: [opened, ready_for_review, labeled]
 
-# A new request for a report on a pull request cancels the report it replaces. A run that another label starts, which the job's `if`
-# skips, has a group of its own, so putting a label such as `bug` on a pull request never cancels a report that is running.
+# A new request for a report on a pull request cancels the report it replaces. A run whose job will be skipped (the job's `if` below:
+# a draft, or a label other than `mutation`) has a group of its own, so putting the label `bug`, or `mutation` on a draft, never
+# cancels a report that is running. The test in the group is the same as the job's `if`.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.action == 'labeled' && github.event.label.name != 'mutation' && github.run_id || 'report' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}-${{ (github.event.pull_request.draft != true && (github.event.action == 'opened' || github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'mutation'))) && 'report' || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -31,7 +33,7 @@ jobs:
     # A draft is skipped, and so is every label but `mutation`. ubuntu-24.04 and not ubuntu-latest, the same as ci.yml.
     if: >-
       github.event.pull_request.draft != true
-      && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'mutation'))
+      && (github.event.action == 'opened' || github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'mutation'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
