@@ -333,7 +333,8 @@ class DisplayNameOfTheFinding(unittest.TestCase):
         doc = json.loads(json.dumps(case["input"]))
         doc["finding"]["server"] = "lab-a"
         if display_name != "missing":
-            doc["finding"]["display_name"] = display_name
+            # build_findings puts the display name in `investigate.finding`, as the id and the window are.
+            doc["finding"]["investigate"]["finding"]["display_name"] = display_name
         doc["investigation"]["result"]["summary"] = summary
         doc["investigation"]["tool_data"] = [{**self.CALL, "input": {"server_name": s, **NIGHT}} for s in servers]
         return doc

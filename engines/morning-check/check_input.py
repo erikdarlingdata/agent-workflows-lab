@@ -416,7 +416,10 @@ def run(doc, config):
     # runner counts such a call for the server too (_server_keys in agents/claude_cli.py). build_findings refuses a display name
     # that is the name of another entry (display_name_clash), so the second key is never another server's. A display name that
     # is not text or is blank gives no key (controls.name_key), so a finding without one is matched by its server name alone.
-    servers = {controls.name_key(finding["server"]), controls.name_key(finding.get("display_name"))} - {None}
+    # build_findings puts the display name in `investigate.finding`, with the id and the window, and not on the entry itself.
+    inner = finding.get("investigate", {}).get("finding", {}) if isinstance(finding.get("investigate"), dict) else {}
+    shown = inner.get("display_name") if isinstance(inner, dict) else None
+    servers = {controls.name_key(finding["server"]), controls.name_key(shown)} - {None}
     window = night_window(finding)
     results, messages, names = [], [], []
     for t in inv["tool_data"]:
@@ -449,8 +452,7 @@ def run(doc, config):
             continue
         reason = "its input has no server_name" if named is None else "its input names a different server_name"
         messages.append(f"the call to {tool} was left out of the data: {reason}")
-    inner = finding.get("investigate", {}).get("finding", {}) if isinstance(finding.get("investigate"), dict) else {}
-    allow = [str(inner[k]) for k in ("window_start", "window_end") if inner.get(k)]
+    allow =[str(inner[k]) for k in ("window_start", "window_end") if inner.get(k)]
     finding_data = without_collected_text(finding["data"], names)
     # The names that were left out of the data. The number check blanks them out of the write-up when it reads numbers, so
     # a write-up that quotes a database with digits in its name is not stopped on them, and a name is never support.
