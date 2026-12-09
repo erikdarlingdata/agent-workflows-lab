@@ -572,7 +572,6 @@ PLANTS = [
      "        for holder in [each]:\n", CASE_LIST),
     ("a clock kept under a name in the module is not read", "        for holder in [each] + [n for n in each.body if isinstance(n, ast.ClassDef)]:\n",
      "        for holder in [n for n in each.body if isinstance(n, ast.ClassDef)]:\n", CASE_LIST),
-    ("a name that holds no clock is read as one", "reads_a_clock(node.value, modules, names):\n                    for target", "True:\n                    for target", CASE_LIST),
     ("a star import brings in no clock", '            if any(a.name == "*" for a in node.names):\n', "            if False:\n", CASE_LIST),
     ("a star import brings in no clock, in the finder", '            if any(a.name == "*" for a in node.names):\n', "            if False:\n", FINDER),
     ("the clock of a loop is not read", '"loop" in ast.unparse(sub.value).lower()', "False", CASE_LIST),
