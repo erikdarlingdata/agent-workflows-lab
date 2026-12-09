@@ -17,7 +17,12 @@ Ids, times, ports and folders are normalized (normalize), so the file is the sam
 It prints one FLAG line for each point and exits 1 if one fails:
 - workflow-fixture-generated: the committed file is the text that --print writes now, every `server` in it starts with `lab-`
   (GW12: it holds no name of a real server), and no committed workflows/*.json holds a `families` or `collectors` value (they come
-  from a settings step, GW12; the folder has no workflow file before part 5);
+  from a settings step, GW12; a value is a reference by the workflow-spec checker's own path rule, is_reference);
+- workflow-reference-rule: is_reference answers as the checker does for example.com, blocking.cpu_regression ($run.families and
+  a bare id such as `lists` are paths), with a plant for each (workflow-plant-reference-*);
+- workflow-file-cross-check: every step and tool that workflows/morning-check.json names has a row in the fixture (except the
+  names of NOT_IN_ROWS, with the reason), every step and tool of the rows is named in the file, and each id of IDS calls the
+  step of the rows (workflow-plant-cross-*: one plant for each direction, a stale NOT_IN_ROWS and an id that calls another step);
 - workflow-fixture-reach: a stop at every id, a stop in a `for_each` item that leaves its other items running, a stop in `report`,
   a skipped `when`, a wait that ends with a signed answer and one that ends because it ran out (GW16: and a case with two rounds),
   and a row for each Lite tool of the morning check;
@@ -53,8 +58,12 @@ sys.path.insert(0, str(HERE))
 import test_offline as t  # noqa: E402
 
 ROOT = t.ROOT
+sys.path.insert(0, str(ROOT / "components" / "workflow-spec"))
+import check_workflow as cw  # noqa: E402
+
 FIXTURE = ROOT / "workflows" / "tests" / "morning-check.parity.json"
 WORKFLOWS = ROOT / "workflows"
+WORKFLOW_FILE = WORKFLOWS / "morning-check.json"
 SEED = 179
 LIMIT = 3000  # bytes of canonical JSON, over which a body, an answer or a file is kept as its digest (shrink)
 NIGHT = "lab-night-1"
@@ -438,14 +447,20 @@ def workflow_problems(folder):
         except ValueError:
             bad.append(f"{f.name}: not JSON")
             continue
-        bad += [f"{f.name}: {k}" for k in ("families", "collectors") if any(key == k and not is_reference(v) for key, v in walk(doc))]
+        bad += [f"{f.name}: {k}" for k in ("families", "collectors") if any(key == k and not is_reference(v, doc) for key, v in walk(doc))]
     return bad
 
 
-def is_reference(value):
-    """A dotted path to a step's output (`SO.families`, `settings.output.collectors`), which is how a workflow reads the values of
-    a settings step (GW12). A list, a number, or a word without a dot is a value that the file holds."""
-    return isinstance(value, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value) is not None
+def is_reference(value, doc):
+    """True when `value` is a path of the workflow-spec checker's own rule (#148 L3), judged against the file `doc`: a `$` value the
+    file allows (`$run.<key>` for a key of its `input`), or `<name>.field...` or a bare `<name>` whose first name is an id, an `as`
+    name or the decide step of the file. That is how a workflow reads the values of a settings step (GW12). A host name
+    (`example.com`) or a word that is no name of the file (`blocking.cpu_regression`) is not a path, so it is a value that the file
+    holds. A list, a number and any other value is a value too."""
+    if not isinstance(value, str) or not isinstance(doc, dict):
+        return False
+    ctx = cw.Context(doc)
+    return cw.resolve_path(value, set(ctx.everywhere), ctx, "is_reference", "path-in") == []
 
 
 def reach_problems(fixture):
@@ -575,7 +590,8 @@ def check_all(fixture_text, fresh):
         (Path(folder) / "oncall.json").write_text(json.dumps({"schema": 1, "parts": [{"in": {"collectors": []}}]}), encoding="utf-8")
         (Path(folder) / "clean.json").write_text(json.dumps({"schema": 1}), encoding="utf-8")
         # A key of that name that reads a step's output is no value (GW12), a word is one.
-        (Path(folder) / "reads.json").write_text(json.dumps({"schema": 1, "in": {"families": "SO.families", "collectors": "SO.collectors"}}),
+        (Path(folder) / "reads.json").write_text(json.dumps({"schema": 1, "parts": [{"id": "settings", "step": "oncall-settings"}],
+                                                             "in": {"families": "settings.output.families", "collectors": "settings.output.collectors"}}),
                                                  encoding="utf-8")
         (Path(folder) / "word.json").write_text(json.dumps({"schema": 1, "in": {"families": "blocking"}}), encoding="utf-8")
         planted = workflow_problems(folder)
@@ -594,6 +610,8 @@ def check_all(fixture_text, fresh):
                not check_generated(dump(bare), fresh_text) and any("get_server_config" in m for m in reach_problems(bare)),
                f"reach: {reach_problems(bare)[:2]}")
     ok &= night_plants(fixture_text)
+    ok &= reference_points()
+    ok &= cross_points(fixture_text)
     ok &= volatile_points()
     return ok
 
@@ -637,6 +655,144 @@ def night_plants(fixture_text):
         mutate(copy)
         found = night_problems(copy)
         ok &= flag(f"workflow-plant-night-{name}", any(m.startswith(expect) for m in found), f"night: {found[:2]}")
+    return ok
+
+
+# ---------------------------------------------------------------- the path rule of is_reference (L3 of #148)
+
+# A file with one settings step and the keys of a manual run, and what the checker's rule says of each value read in it.
+REFERENCE_DOC = {"schema": 1, "input": ["families"], "parts": [{"id": "settings", "step": "oncall-settings"},
+                                                              {"id": "lists", "for_each": "settings.output.families", "as": "fam", "do": []}]}
+REFERENCE_CASES = [("example.com", False), ("blocking.cpu_regression", False), ("$run.families", True), ("lists", True),
+                   ("settings.output.families", True), ("$run.other", False), ("blocking", False), ("", False)]
+
+
+def reference_problems(rule):
+    """The values of REFERENCE_CASES that `rule(value, doc)` answers wrongly."""
+    return [value for value, want in REFERENCE_CASES if rule(value, REFERENCE_DOC) is not want]
+
+
+def any_dotted_word(value, doc):
+    """The plant: is_reference as it was, any dotted word."""
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value) is not None
+
+
+def host_is_a_path(value, doc):
+    """The plant: the checker's rule, and a host name read as a path as well."""
+    return is_reference(value, doc) or value == "example.com"
+
+
+def family_word_is_a_path(value, doc):
+    """The plant: the checker's rule, and a dotted family word read as a path as well."""
+    return is_reference(value, doc) or value == "blocking.cpu_regression"
+
+
+def dollar_value_is_a_value(value, doc):
+    """The plant: the checker's rule on names only, so a `$` value is a value that the file holds."""
+    return not value.startswith("$") and is_reference(value, doc)
+
+
+def bare_id_is_a_value(value, doc):
+    """The plant: a path needs a dot, so a bare id is a value that the file holds."""
+    return "." in value and is_reference(value, doc)
+
+
+def reference_points():
+    """The rule of is_reference is the checker's own on REFERENCE_CASES, and each plant (the old any-dotted-word rule, and one
+    defect for each value) misreads the value it is named for."""
+    wrong = reference_problems(is_reference)
+    ok = flag("workflow-reference-rule", not wrong, f"misread: {wrong[:4]}")
+    for name, rule, value in (("any-dotted-word", any_dotted_word, "example.com"), ("host-name", host_is_a_path, "example.com"),
+                              ("family-word", family_word_is_a_path, "blocking.cpu_regression"),
+                              ("dollar-value", dollar_value_is_a_value, "$run.families"), ("bare-id", bare_id_is_a_value, "lists")):
+        planted = reference_problems(rule)
+        ok &= flag(f"workflow-plant-reference-{name}", value in planted, f"misread by the plant: {planted[:4]}")
+    return ok
+
+
+# ---------------------------------------------------------------- the file against the rows (part 5 of #148)
+
+# Names that the file states and the hand graph never calls, with why: no row can hold them until an interpreter calls them.
+NOT_IN_ROWS = {"morning-check-list-servers": "no wiring calls it yet: the hand graph parses the list in read_servers (README of "
+                                             "engines/morning-check, `list_servers.py`)"}
+# The ledger step has one name in the file (`run-ledger`) and the other in the rows of the hand graph. It is one command.
+LEDGER_NAME = "run-ledger"
+
+
+def file_names(doc):
+    """(steps, tools) that the file names: every `step` and `tool` of its entries, and its ledger, approval check and decide."""
+    entries = [e for _, e in cw.all_entries(doc) if isinstance(e, dict)]
+    approval = doc.get("approval") if isinstance(doc.get("approval"), dict) else {}
+    steps = {e["step"] for e in entries if "step" in e} | {doc.get("ledger", {}).get("step"), approval.get("check"), approval.get("decide")}
+    return {LEDGER_NAME if s in LEDGER_STEPS else s for s in steps if s}, {e["tool"] for e in entries if "tool" in e}
+
+
+def row_names(fixture):
+    """(steps, tools) that the rows of the fixture hold."""
+    rows = [r for c in fixture["cases"] for r in c["rows"]]
+    return ({LEDGER_NAME if r["step"] in LEDGER_STEPS else r["step"] for r in rows if r["kind"] == "step"},
+            {r["step"] for r in rows if r["kind"] == "tool"})
+
+
+def cross_problems(doc, fixture):
+    """The file against the rows, one text for each difference: a name of the file with no row (and not in NOT_IN_ROWS), a name of
+    the rows that the file does not state, a NOT_IN_ROWS name that has rows, and an id of IDS whose entry calls another step."""
+    file_steps, file_tools = file_names(doc)
+    row_steps, row_tools = row_names(fixture)
+    bad = [f"the file names step {s}, no row calls it" for s in sorted(file_steps - row_steps - set(NOT_IN_ROWS))]
+    bad += [f"the file names tool {t}, no row calls it" for t in sorted(file_tools - row_tools)]
+    bad += [f"the rows hold step {s}, the file does not name it" for s in sorted(row_steps - file_steps)]
+    bad += [f"the rows hold tool {t}, the file does not name it" for t in sorted(row_tools - file_tools)]
+    bad += [f"NOT_IN_ROWS names {s}, which has rows" for s in sorted(set(NOT_IN_ROWS) & row_steps)]
+    entries = {e.get("id"): e for _, e in cw.all_entries(doc) if isinstance(e, dict)}
+    approval = doc.get("approval") if isinstance(doc.get("approval"), dict) else {}
+    for id_, step, _, _ in IDS:
+        # `check` and `decide` are the steps of `approval`, not entries.
+        have = approval.get(id_) if id_ in ("check", "decide") else (entries.get(id_) or {}).get("step")
+        if have != step:
+            bad.append(f"id {id_} is step {step} in the rows and {have} in the file")
+    return bad
+
+
+def cross_points(fixture_text):
+    """The file `workflows/morning-check.json` against the fixture, and a plant for each direction, for a stale NOT_IN_ROWS and for
+    an id that calls another step."""
+    fixture = json.loads(fixture_text)
+    doc = json.loads(WORKFLOW_FILE.read_text(encoding="utf-8"))
+    found = cross_problems(doc, fixture)
+    ok = flag("workflow-file-cross-check", not found, f"differences: {found[:3]}")
+
+    def with_entry(entry):
+        planted = json.loads(json.dumps(doc))
+        planted["report"].append(entry)
+        return planted
+
+    def renamed(key, name, to):
+        planted = json.loads(json.dumps(doc))
+        for _, e in cw.all_entries(planted):
+            if isinstance(e, dict) and e.get(key) == name:
+                e[key] = to
+        return planted
+
+    def with_row(kind, step):
+        planted = json.loads(fixture_text)
+        planted["cases"][0]["rows"].append({"case": "x", "n": 999, "kind": kind, "step": step, "body": None, "status": "ok",
+                                            "continue": None if kind == "tool" else True, "answer": None})
+        return planted
+
+    plants = [
+        ("file-step-has-no-row", cross_problems(with_entry({"id": "extra", "step": "planted-file-step"}), fixture), "planted-file-step, no row"),
+        ("file-tool-has-no-row", cross_problems(with_entry({"id": "extra", "tool": "planted_file_tool"}), fixture), "planted_file_tool, no row"),
+        ("row-step-not-in-file", cross_problems(doc, with_row("step", "planted-row-step")), "step planted-row-step, the file does not"),
+        ("row-tool-not-in-file", cross_problems(doc, with_row("tool", "planted_row_tool")), "tool planted_row_tool, the file does not"),
+        ("file-drops-a-step", cross_problems(renamed("step", "fix-test", "number-check"), fixture), "rows hold step fix-test"),
+        ("file-drops-a-tool", cross_problems(renamed("tool", "get_deadlocks", "get_server_config"), fixture), "rows hold tool get_deadlocks"),
+        ("stale-not-in-rows", cross_problems(doc, with_row("step", "morning-check-list-servers")), "NOT_IN_ROWS names morning-check-list-servers"),
+        ("id-calls-another-step", cross_problems(renamed("step", "collection-health-gate", "number-check"), fixture),
+         "id gate is step collection-health-gate"),
+    ]
+    for name, problems, expect in plants:
+        ok &= flag(f"workflow-plant-cross-{name}", any(expect in p for p in problems), f"problems: {problems[:2]}")
     return ok
 
 
