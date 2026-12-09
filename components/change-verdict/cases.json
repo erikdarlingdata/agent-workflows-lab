@@ -166,7 +166,7 @@
   },
   "a-set-too-recent-is-refused": {
     "base": "regression-in-both-windows",
-    "edit": {"set.state": "too_recent"},
+    "edit": {"set.state": "too_recent", "set.reason": "The change is less than 12 hours 15 minutes old."},
     "expect": {"status": "precondition", "continue": false, "reasons_mention": ["too_recent"]}
   },
   "a-gate-that-contradicts-itself-is-refused": {
