@@ -396,6 +396,8 @@ class Protocol(unittest.TestCase):
             with self.subTest(tool=name):
                 # Everything else is right: the server has a recording, and the query is the recorded one.
                 arguments = {"server_name": "lab-a", "collector_name": "deadlocks", "query_id": 4021}
+                if name == "get_wait_trend":
+                    arguments["wait_type"] = "SOS_SCHEDULER_YIELD"  # required, and lab-a holds it (#185)
                 doc = self.lite.call(name, {**arguments, "as_of": "2026-01-15T06:00:00Z", "hours_back": 1})
                 self.assertEqual(doc["result"]["content"][0]["text"], WRONG_WINDOW.format(tool=name, server="lab-a"))
                 self.assertTrue(doc["result"]["isError"])
