@@ -3209,7 +3209,8 @@ def stop_position_problems(install):
     #   1. The stop follows the END of the block before it, so it is a block of its own (round 2 of PR 42, low 2).
     #   2. The BEGIN/END depth from the start of the batch to the stop is 0, so no IF or loop around it can skip it. Rule 1 alone lets
     #      a stop sit after the END of an inner IF inside a conditional, or in one conditional with the block before it.
-    #   3. The batch holds no RETURN, GOTO or NOEXEC, which would skip every stop from its first statement.
+    #   3. The check batch and the batch before it hold no RETURN, GOTO, or SET NOEXEC, PARSEONLY or FMTONLY turned on, which would skip every stop
+    #      from its first statement.
     # Comments are gone from the single-spaced text, and the strings and the quoted names are emptied before the words are read.
     # They do not prove that a stop's own condition is the right one: JOB_STOP and the other pins say that.
     batches = install.split(" GO ")
@@ -3222,7 +3223,8 @@ def stop_position_problems(install):
             problems.append(f"THROW {code} is not a block of its own in the check batch, so it may not run on every path")
         elif block_depth(batches[1][:found.start(1)]) != 0:
             problems.append(f"THROW {code} is inside a BEGIN/END block of the check batch, so a condition around it may skip it on some path")
-    skips = set(re.findall(SKIP_WORDS, code_only(batches[1], keep_names=False), re.IGNORECASE))
+    # The batch before the first GO is read too: a SET NOEXEC ON at its end skips the check batch that follows.
+    skips = set(re.findall(SKIP_WORDS, code_only(batches[0] + " " + batches[1], keep_names=False), re.IGNORECASE))
     for word in sorted(word.upper() for word in skips):
         problems.append(f"the check batch holds {word}, which can skip every stop")
     return problems
@@ -3230,10 +3232,13 @@ def stop_position_problems(install):
 
 # The words that open and close a block of statements, as the check batch holds them. BEGIN TRY and BEGIN CATCH open one with their BEGIN, and
 # END TRY and END CATCH close one with their END. A CASE expression ends in END too, so it counts as an open. BEGIN TRANSACTION, BEGIN DISTRIBUTED
-# TRANSACTION, BEGIN DIALOG and BEGIN CONVERSATION are statements, not blocks, and are matched whole so that they count as nothing.
-BLOCK_WORDS = r"(?<![\w@#$.])(BEGIN\s+(?:TRAN|TRANSACTION|DISTRIBUTED|DIALOG|CONVERSATION)|BEGIN|CASE|END)(?![\w@#$])"
-# The statements that leave a batch or skip the rest of it without an IF to say so (#61).
-SKIP_WORDS = r"(?<![\w@#$.])(RETURN|GOTO|NOEXEC)(?![\w@#$])"
+# TRANSACTION, BEGIN DIALOG and BEGIN CONVERSATION are statements, not blocks, and are matched whole so that they count as nothing. So is
+# END CONVERSATION @handle: the statement that ends a dialog, which is not the END of a block. It is told from the END of a CASE by the @ that
+# follows it, so a CASE whose END is followed by an alias named conversation still closes.
+BLOCK_WORDS = r"(?<![\w@#$.])(BEGIN\s+(?:TRAN|TRANSACTION|DISTRIBUTED|DIALOG|CONVERSATION)|END\s+CONVERSATION(?=\s+@)|BEGIN|CASE|END)(?![\w@#$])"
+# The statements that leave a batch or skip the rest of it without an IF to say so (#61). NOEXEC, PARSEONLY and FMTONLY skip the run only when
+# they are turned on, so a SET of one of them OFF is not a skip.
+SKIP_WORDS = r"(?<![\w@#$.])(RETURN|GOTO|(?:NOEXEC|PARSEONLY|FMTONLY)(?!\s+OFF(?![\w@#$])))(?![\w@#$])"
 
 
 def block_depth(text):
@@ -3491,6 +3496,10 @@ class InstallScriptTests(unittest.TestCase):
             ("RETURN as the first statement of the check batch", start_check_batch_with(install, "RETURN;")),
             ("GOTO as the first statement of the check batch", start_check_batch_with(install, "GOTO finished;", "finished:")),
             ("SET NOEXEC ON as the first statement of the check batch", start_check_batch_with(install, "SET NOEXEC ON;")),
+            # PR 67, review of field-2 (Low 1): the other two options that skip the run, and a skip in the batch before the first GO.
+            ("SET PARSEONLY ON as the first statement of the check batch", start_check_batch_with(install, "SET PARSEONLY ON;")),
+            ("SET FMTONLY ON as the first statement of the check batch", start_check_batch_with(install, "SET FMTONLY ON;")),
+            ("SET NOEXEC ON at the end of the batch before the first GO", install.replace(" GO ", " SET NOEXEC ON; GO ", 1)),
         ))
         for what, planted in plants:
             with self.subTest(plant=what):
@@ -3506,6 +3515,17 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(stop_position_problems(text), [])
         # A BEGIN TRANSACTION before a stop is a statement, not a block: the depth stays 0.
         self.assertEqual(stop_position_problems(start_check_batch_with(install, "BEGIN TRANSACTION; COMMIT;")), [])
+        # PR 67, review of field-2 (Low 1): turning NOEXEC, PARSEONLY or FMTONLY OFF skips nothing, in the check batch or the one before it.
+        for option in ("NOEXEC", "PARSEONLY", "FMTONLY"):
+            with self.subTest(option=option):
+                self.assertEqual(stop_position_problems(start_check_batch_with(install, f"SET {option} OFF;")), [])
+                self.assertEqual(stop_position_problems(install.replace(" GO ", f" SET {option} OFF; GO ", 1)), [])
+        # PR 67, review of field-2 (Low 2): END CONVERSATION @handle is a statement, so it is not the END of a block.
+        for statement in ("END CONVERSATION @h;", "END CONVERSATION @h WITH CLEANUP;"):
+            with self.subTest(statement=statement):
+                text = start_check_batch_with(install, f"DECLARE @h uniqueidentifier; {statement}")
+                self.assertNotEqual(text, install)
+                self.assertEqual(stop_position_problems(text), [])
 
     def test_the_depth_of_a_block_counts_try_catch_and_case_and_reads_no_string(self):
         # #61: BEGIN TRY / END TRY and BEGIN CATCH / END CATCH are one block each, CASE ends in END, and a word in a string, a comment or a
@@ -3516,6 +3536,12 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(block_depth("SELECT CASE WHEN 1 = 1 THEN 2 END AS x; IF 1 = 1 BEGIN SELECT 1;"), 1)
         self.assertEqual(block_depth("BEGIN TRAN; BEGIN TRANSACTION t; BEGIN DISTRIBUTED TRANSACTION; BEGIN DIALOG d; BEGIN CONVERSATION TIMER (@h); IF 1 = 1 BEGIN"), 1)
         self.assertEqual(block_depth("SELECT N'BEGIN', [BEGIN], \"BEGIN\" /* BEGIN */ -- BEGIN\n, @begin, s.end;"), 0)
+        # PR 67, review of field-2 (Low 2): END CONVERSATION @h counts as neither an open nor a close. The old pattern read it as a close, so the
+        # first line is -1 and not 0, and the second is 0 and not 1: an open block that it hid from the rule.
+        self.assertEqual(block_depth("DECLARE @h uniqueidentifier; END CONVERSATION @h;"), 0)
+        self.assertEqual(block_depth("IF 1 = 0 BEGIN DECLARE @h uniqueidentifier; END CONVERSATION @h; IF 1 = 1 BEGIN PRINT 1; END;"), 1)
+        # A CASE whose END is followed by an alias named conversation, with no @, is still closed.
+        self.assertEqual(block_depth("SELECT CASE WHEN 1 = 1 THEN 2 END conversation; IF 1 = 1 BEGIN SELECT 1;"), 1)
 
 
 WRAPPER = os.path.join(os.path.dirname(HERE), "install_missed_run_alarm.ps1")

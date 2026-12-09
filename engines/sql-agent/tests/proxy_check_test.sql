@@ -1,7 +1,7 @@
 /*
 Live test for the proxy rights check in install_missed_run_alarm.sql (#54). Run it on a
 test instance, never on a production server, as a member of sysadmin, in master. In any
-other database its GRANT statements fail with error 4621, so it stops before any case runs
+other database its GRANT statements fail with error 4621, so its first case reports error 4621 where it expects 51020, and the file stops there
 (server permissions are granted only in master):
 
     sqlcmd -S <server> -d master -E -b -i engines/sql-agent/tests/proxy_check_test.sql
