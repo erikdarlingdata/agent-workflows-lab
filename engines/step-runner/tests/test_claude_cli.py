@@ -1202,6 +1202,26 @@ class RunWithFakes(unittest.TestCase):
         self.assertEqual((r.out["status"], r.out["messages"]),
                          ("unavailable", ["the write-up cites get_blocking_stats, whose call failed, so that part is not checked"]))
 
+    def test_a_good_call_with_a_blank_server_name_is_no_read_of_this_server(self):
+        # A blank server_name passes the string schema of Lite's tools and names no server. A failed call with one counts
+        # against this server, and one that worked does not make up for a failed call for this server.
+        failed = ["the write-up cites get_blocking_stats, whose call failed, so that part is not checked"]
+        unread = ["the agent called get_query_store_regressions for this server and every call failed, so that part was not read "
+                  "and the write-up does not say so"]
+        for blank in ("  ", "\t"):
+            with self.subTest(blank=blank):
+                r = run_with_results(("get_blocking_stats", "test-server-1", True), ("get_blocking_stats", blank, False))
+                self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", failed))
+                r = run_with_results(("get_blocking_stats", "test-server-1", False), ("get_query_store_regressions", "test-server-1", True),
+                                     ("get_query_store_regressions", blank, False))
+                self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", unread))
+                r = run_with_results(("get_blocking_stats", blank, True))
+                self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", failed))
+        for name in ("", 5, ["test-server-1"]):
+            with self.subTest(name=name):
+                self.assertEqual(claude_cli.failures_for_server([("get_x", "test-server-1", True), ("get_x", name, False)],
+                                                                "test-server-1"), {"get_x": [True]})
+
     def test_a_call_counts_once_however_often_its_event_repeats_and_a_denied_call_counts(self):
         events = [tool_use_event("a", "b"), tool_use_event("a", "b"), tool_use_event("c"), result_event("a", "b", "c"), cli_doc()]
         r = Run("\n".join(json.dumps(e) for e in events), calls=0)
@@ -3074,6 +3094,30 @@ def page_answer(body, n, cursor=None, names=("a",)):
 class ScriptedServerQuiet(unittest.TestCase):
     """The test server prints nothing when a client left before the answer was written (the QuietServer of ScriptedServer)."""
 
+    def test_any_other_error_of_the_server_still_prints(self):
+        handled = threading.Event()
+
+        def answer(_body, _n):
+            raise ValueError("planted")
+
+        real_shutdown_request = http.server.ThreadingHTTPServer.shutdown_request
+
+        def shutdown_request(server, request):
+            try:
+                real_shutdown_request(server, request)
+            finally:
+                handled.set()
+
+        server = ScriptedServer(answer)
+        self.addCleanup(server.close)
+        buffer = io.StringIO()
+        with unittest.mock.patch.object(http.server.ThreadingHTTPServer, "shutdown_request", shutdown_request), \
+                unittest.mock.patch.object(sys, "stderr", buffer):
+            with self.assertRaises((ConnectionError, urllib.error.URLError)):
+                claude_cli._mcp_post_once(server.url, SECRET, "tools/list", {}, 5)
+            self.assertTrue(handled.wait(15), "the thread of the request did not end")
+        self.assertIn("ValueError: planted", buffer.getvalue())
+
     def test_a_client_that_left_first_leaves_nothing_on_stderr(self):
         left = threading.Event()
         handled = threading.Event()
@@ -4142,10 +4186,16 @@ RUNNER_PLANTS = [
     ("one failed call is enough though a later call worked", '    return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in mine and all(mine[t])))',
      '    return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in mine and any(mine[t])))',
      "RunWithFakes.test_a_cited_tool_with_a_failed_call_and_then_a_good_one_stays_ok"),
-    ("a call on another server counts as a call for the finding's server", '    return called_key is None or called_key == key\n',
+    ("a call on another server counts as a call for the finding's server", '    return called_key == key\n',
      '    return True\n', "RunWithFakes.test_a_call_on_another_server_is_not_a_call_for_the_finding_s_server"),
-    ("a call with no server_name is not for the finding's server", '    return called_key is None or called_key == key\n',
-     '    return called_key == key\n', "RunWithFakes.test_a_call_with_no_server_name_is_for_the_finding_s_server"),
+    ("a call with no server_name is not for the finding's server", '    if called_server is None:\n        return True\n',
+     '    if called_server is None:\n        return False\n', "RunWithFakes.test_a_call_with_no_server_name_is_for_the_finding_s_server"),
+    ("a good call with a blank server_name is a read of the finding's server", '    if called_key is None:\n        return failed\n',
+     '    if called_key is None:\n        return True\n',
+     "RunWithFakes.test_a_good_call_with_a_blank_server_name_is_no_read_of_this_server"),
+    ("a failed call with a blank server_name is not for the finding's server", '    if called_key is None:\n        return failed\n',
+     '    if called_key is None:\n        return False\n',
+     "RunWithFakes.test_a_good_call_with_a_blank_server_name_is_no_read_of_this_server"),
     ("a server name is compared as it is written", '    called_key = _server_key(called_server)\n', '    called_key = called_server\n',
      "RunWithFakes.test_a_failed_call_counts_for_its_server_whatever_the_case_or_the_spaces_at_the_ends_of_the_name"),
     ("a tool called only for another server counts as read", '    return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in called and t not in mine))',
