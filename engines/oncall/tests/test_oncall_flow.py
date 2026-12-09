@@ -73,14 +73,17 @@ class TheFlow(unittest.TestCase):
         # The submit is the file of the replay, and the local report is there too.
         sent = body_of(row, "oncall-submit")["submit"]
         self.assertEqual({k: row["submit_file"][k] for k in sent}, sent)
-        self.assertEqual((row["submit_file"]["verdict"], row["report_json"]["verdict"]), ("real", "real"))
+        self.assertEqual((row["submit_file"]["verdict"], row["report_json"]["report"]["verdict"]), ("real", "real"))
+        self.assertEqual(row["report_json"]["report"], sent)
         self.assertIn(REQUEST_ID, row["report_md"])
 
     def test_an_invented_number_is_needs_person_and_none_of_the_agents_text_is_sent(self):
         row = self.rows["invented-number"]
         self.assertEqual((row["submit_file"]["verdict"], row["outcome"]), ("needs_person", "submitted"))
-        self.assertNotIn("99999", json.dumps(row["submit_file"]))
-        self.assertNotIn("99999", row["report_md"])
+        # The fixed text may name the number that was not found, as a number. The agent's own sentences must not go out.
+        self.assertNotIn("head blocker", json.dumps(row["submit_file"]))
+        self.assertNotIn("head blocker", row["report_md"])
+        self.assertIn("None of the agent's text is sent", row["submit_file"]["summary"])
 
     def test_a_collector_gap_is_needs_person_and_the_investigation_is_never_called(self):
         row = self.rows["collector-gap"]
@@ -112,7 +115,10 @@ class TheFlow(unittest.TestCase):
         claim = [c for c in row["calls"] if c["step"] == "oncall-claim"][0]["answer"]["claim"]
         self.assertIn("88888", json.dumps(claim["brief"]["earlier_reports"]))
         self.assertEqual(row["submit_file"]["verdict"], "needs_person")
-        self.assertNotIn("88888", json.dumps(row["submit_file"]))
+        # Its number is not data: the number check stops the write-up, so the fixed text goes out and not the agent's.
+        number_check = [c for c in row["calls"] if c["step"] == "number-check"][0]["answer"]
+        self.assertEqual([u["number"] for u in number_check["unsupported"]], ["88888"])
+        self.assertNotIn("head blocker", json.dumps(row["submit_file"]))
 
     def test_a_second_run_with_no_open_request_is_a_clean_stop_and_a_success(self):
         row = self.rows["second-run-no-open-request"]
