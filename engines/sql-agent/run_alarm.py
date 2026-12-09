@@ -59,6 +59,8 @@ SDDL_RIGHTS = {
     "GA": 0x10000000, "GR": 0x80000000, "GW": 0x40000000, "GX": 0x20000000,
     "FA": 0x1F01FF, "FR": 0x120089, "FW": 0x120116, "FX": 0x1200A0,
     "SD": 0x10000, "RC": 0x20000, "WD": 0x40000, "WO": 0x80000,
+    # Delete child (0x2) and list contents (0x4), which a folder that inherits the defaults of a drive root holds for Users.
+    "DC": 0x2, "LC": 0x4,
 }
 # System, Administrators, the built-in administrator account, domain and enterprise admins, and Creator Owner (an entry
 # that only gives rights to the account that makes a file inside a folder, so it is trusted as an entry and never as an owner).
@@ -378,10 +380,11 @@ def windows_reason(path):
             # icacls /save writes UTF-16-LE with no byte order mark, which decode() takes for UTF-8. It is told from the bytes as a
             # whole (a mark, or a zero byte anywhere: the DACL line is ASCII, so each of its characters has a zero high byte, and
             # UTF-8 text holds none), not from the second byte: a leaf name that starts at U+0100 or above (Cyrillic, CJK, emoji)
-            # has no zero there, and the text would be read as UTF-8 and refused as "icacls wrote no DACL". An odd length is
-            # still refused as undecodable, as it was. The text is split at the line feed only: splitlines() also breaks at
+            # has no zero there, and the text would be read as UTF-8 and refused as "icacls wrote no DACL". A mark of either
+            # order is read through "utf-16", which takes the order from the mark. Text of an odd length that is read as UTF-16
+            # is refused as "cannot be decoded". The text is split at the line feed only: splitlines() also breaks at
             # U+0085, U+2028 and U+2029, which a Windows name may hold, and that moves the DACL line (#65).
-            if data[:2] == b"\xff\xfe":
+            if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
                 text = data.decode("utf-16")
             elif b"\x00" in data:
                 text = data.decode("utf-16-le")
