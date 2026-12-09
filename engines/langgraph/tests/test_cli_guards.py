@@ -32,8 +32,8 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
   handle opened on the old file earlier (POSIX, mode 0644) does not see a made-up token that `resume` writes later, and the
   token is in the file; on Windows an open handle makes the replace fail, and `run` is refused and writes nothing. A
   stopped night's -wal file is read into the copy, a connection still open on the old file does not share the new file's
-  -wal, and a delete or a move that fails is a refusal that leaves the old file and no stray file. POSIX: a different file
-  at the new file's name when the move comes (another account that can write the folder, played by the same user), and a
+  -wal, and a delete or a move that fails is a refusal that leaves the old file and no stray file. The POSIX branch (run on
+  every system, with a wrapped os that answers name "posix"): a different file at the new file's name when the move comes (another account that can write the folder, played by the same user), and a
   file at the checkpoint name that reads as owned by another account after the move, are each refused with the old file's
   rows in place.
 - replay-window: a --lite-replay answer that names another hours_back than the call asked for, and a call for a server that
@@ -586,7 +586,11 @@ class FailingMove:
 class SwapNewFile:
     """The os module of morning_check, standing in for another account that can write the folder (CI has no second account, so
     the same user plays it). At the first lstat or replace of a name that ends in .new, whichever the code under test calls
-    first (so the code before the check is hit too), the new file is moved aside and a different file is made at the name."""
+    first (so the code before the check is hit too), the new file is moved aside and a different file is made at the name.
+    It answers name "posix" and the uid that the files here have (0 on Windows, where stat has no owner), so the POSIX
+    branch of new_night_file runs on every system."""
+
+    name = "posix"
 
     def __init__(self, aside):
         self.aside = aside
@@ -606,13 +610,20 @@ class SwapNewFile:
         self.swap(src)
         return os.replace(src, dst)
 
+    def geteuid(self):
+        return os.geteuid() if hasattr(os, "geteuid") else 0
+
     def __getattr__(self, attr):
         return getattr(os, attr)
 
 
 class OwnerChangesAfterMove:
     """The os module of morning_check where, once replace has run, geteuid answers another uid: the file at the checkpoint
-    name then reads as owned by another account, as it does when a file of another account was moved in. All else is os."""
+    name then reads as owned by another account, as it does when a file of another account was moved in. It answers name
+    "posix", and uid 0 for this user on Windows (where stat has no owner), so the POSIX branch runs on every system. All
+    else is os."""
+
+    name = "posix"
 
     def __init__(self):
         self.moved = False
@@ -623,7 +634,8 @@ class OwnerChangesAfterMove:
         return result
 
     def geteuid(self):
-        return os.geteuid() + 1 if self.moved else os.geteuid()
+        own = os.geteuid() if hasattr(os, "geteuid") else 0
+        return own + 1 if self.moved else own
 
     def __getattr__(self, attr):
         return getattr(os, attr)
@@ -783,40 +795,40 @@ def new_file(d, port):
         if not (isinstance(got, mc.CheckpointRefused) and "could not be replaced by a new file" in str(got)
                 and rows == [("keep",)] and files == sorted(expected)):
             bad.append(f"{label} fails: got={got!r} rows={rows} files={files}")
-    if os.name != "nt":
-        # A file of another account at the new file's name (POSIX, a folder it can write): a different file at the name
-        # before the move is refused with the old file and its rows in place, and a file at the checkpoint name that reads
-        # as owned by another account after the move is refused before any token is written. Windows refuses such a folder.
-        for label in ("swap", "owner"):
-            keep = d / f"keep-{label}.sqlite"
-            db = sqlite3.connect(str(keep))
-            db.execute("CREATE TABLE t (x)")
-            db.execute("INSERT INTO t VALUES ('keep')")
-            db.commit()
-            db.close()
-            aside = d / f"keep-{label}.sqlite.aside"
-            real_os = mc.os
-            mc.os = SwapNewFile(aside) if label == "swap" else OwnerChangesAfterMove()
+    # A file of another account at the new file's name (POSIX, a folder it can write): a different file at the name
+    # before the move is refused with the old file and its rows in place, and a file at the checkpoint name that reads
+    # as owned by another account after the move is refused before any token is written. The wrappers answer name "posix",
+    # so the case runs on Windows too (whose folder check refuses such a folder, so the real engine never takes this branch).
+    for label in ("swap", "owner"):
+        keep = d / f"keep-{label}.sqlite"
+        db = sqlite3.connect(str(keep))
+        db.execute("CREATE TABLE t (x)")
+        db.execute("INSERT INTO t VALUES ('keep')")
+        db.commit()
+        db.close()
+        aside = d / f"keep-{label}.sqlite.aside"
+        real_os = mc.os
+        mc.os = SwapNewFile(aside) if label == "swap" else OwnerChangesAfterMove()
+        try:
             try:
-                try:
-                    mc.checkpoint_file(keep, "run").close()
-                    got = None
-                except mc.CheckpointRefused as e:
-                    got = e
-            finally:
-                mc.os = real_os
-            try:
-                check = sqlite3.connect(str(keep))
-                rows = check.execute("SELECT x FROM t").fetchall()
-                check.close()
-            except sqlite3.Error as e:
-                rows = type(e).__name__
-            files = sorted(p.name for p in d.glob(f"keep-{label}.sqlite*"))
-            wanted = "could not be replaced by a new file" if label == "swap" else "is owned by another account"
-            expected = [keep.name] + ([aside.name] if label == "swap" else [])
-            if not (isinstance(got, mc.CheckpointRefused) and wanted in str(got) and "\n" not in str(got)
-                    and rows == [("keep",)] and files == sorted(expected)):
-                bad.append(f"{label} of the new file: got={got!r} rows={rows} files={files}")
+                mc.checkpoint_file(keep, "run").close()
+                got = None
+            except mc.CheckpointRefused as e:
+                got = e
+        finally:
+            mc.os = real_os
+        try:
+            check = sqlite3.connect(str(keep))
+            rows = check.execute("SELECT x FROM t").fetchall()
+            check.close()
+        except sqlite3.Error as e:
+            rows = type(e).__name__
+        files = sorted(p.name for p in d.glob(f"keep-{label}.sqlite*"))
+        wanted = "could not be replaced by a new file" if label == "swap" else "is owned by another account"
+        expected = [keep.name] + ([aside.name] if label == "swap" else [])
+        if not (isinstance(got, mc.CheckpointRefused) and wanted in str(got) and "\n" not in str(got)
+                and rows == [("keep",)] and files == sorted(expected)):
+            bad.append(f"{label} of the new file: got={got!r} rows={rows} files={files}")
     # A folder and a file with a name outside Latin-1 (Cyrillic folder, CJK file): the read-back of real icacls (Windows) is read
     # whatever the first character of the name line is, for a new file and for one that is there.
     odd = d / "".join(map(chr, (0x43d, 0x43e, 0x432, 0x430, 0x44f)))
