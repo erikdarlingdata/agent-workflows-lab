@@ -1,0 +1,39 @@
+{
+  "about": "investigation must be an object or null.",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "11111111-2222-3333-4444-555555555555",
+      "claim_id": "66666666-7777-8888-9999-000000000000",
+      "lease_until": "2026-01-01T10:15:00Z",
+      "claim_count": 1,
+      "brief_format": 1,
+      "report_formats": [
+        1
+      ]
+    },
+    "gate": {
+      "status": "ok",
+      "continue": true,
+      "result": "collection healthy",
+      "sources": [],
+      "unexpected_sources": [],
+      "messages": []
+    },
+    "investigation": "ok",
+    "number_check": {
+      "status": "ok",
+      "continue": true,
+      "checked": 2,
+      "unsupported": [],
+      "messages": []
+    }
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "reasons_contain": [
+      "investigation is not an object or null"
+    ]
+  }
+}

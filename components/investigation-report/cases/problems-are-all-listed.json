@@ -1,0 +1,17 @@
+{
+  "about": "Every problem is listed at once.",
+  "input": {
+    "claim": {},
+    "gate": [],
+    "extra": 1
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "reasons_contain": [
+      "unknown field 'extra'",
+      "claim.status is None",
+      "gate is missing or not an object"
+    ]
+  }
+}

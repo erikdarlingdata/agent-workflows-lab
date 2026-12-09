@@ -1,0 +1,51 @@
+{
+  "about": "The gate stopped the run: no investigation, no check. needs_person and a fixed text that names the gate.",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "11111111-2222-3333-4444-555555555555",
+      "claim_id": "66666666-7777-8888-9999-000000000000",
+      "lease_until": "2026-01-01T10:15:00Z",
+      "claim_count": 1,
+      "brief_format": 1,
+      "report_formats": [
+        1
+      ]
+    },
+    "gate": {
+      "status": "not_collected",
+      "continue": false,
+      "result": "could not check",
+      "sources": [],
+      "unexpected_sources": [],
+      "messages": [
+        "blocked_process_report: no successful run in the window"
+      ]
+    },
+    "investigation": null,
+    "number_check": null
+  },
+  "expect": {
+    "verdict": "needs_person",
+    "agent_text": false,
+    "evidence": [
+      [
+        "collection-health-gate",
+        "status=not_collected",
+        "verified"
+      ]
+    ],
+    "reasons": [
+      "the gate did not pass: status not_collected",
+      "the investigation did not run"
+    ],
+    "summary_contains": [
+      "Could not check.",
+      "(status not_collected)",
+      "The investigation did not run.",
+      "None of the agent's text is sent."
+    ],
+    "status": "ok",
+    "continue": true
+  }
+}
