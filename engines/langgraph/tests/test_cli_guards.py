@@ -835,8 +835,7 @@ def new_file(d, port):
         rows = type(e).__name__
     files = sorted(p.name for p in d.glob("live.sqlite*"))
     if not (isinstance(got, mc.CheckpointRefused) and "could not be replaced by a new file" in str(got)
-            and "
-" not in str(got) and wrote is True and rows == [("before",), ("after",)] and files == ["live.sqlite"]):
+            and len(str(got).splitlines()) == 1 and wrote is True and rows == [("before",), ("after",)] and files == ["live.sqlite"]):
         bad.append(f"a connection open on the old file: got={got!r} wrote={wrote} rows={rows} files={files}")
     # A side file that is still there (the old -shm name is a folder with a file in it, standing for the file of another process
     # that has the old file open) and a move that fails: CheckpointRefused, the old file as it was, no new file left, and no
