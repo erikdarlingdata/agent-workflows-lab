@@ -31,11 +31,15 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
 - checkpoint-new-file: `run` on a checkpoint file that is there gives the night a new file, moved over the old name. A
   handle opened on the old file earlier (POSIX, mode 0644) does not see a made-up token that `resume` writes later, and the
   token is in the file; on Windows an open handle makes the replace fail, and `run` is refused and writes nothing. A
-  stopped night's -wal file is read into the copy, a connection still open on the old file does not share the new file's
-  -wal, and a delete or a move that fails is a refusal that leaves the old file and no stray file. The POSIX branch (run on
-  every system, with a wrapped os that answers name "posix"): a different file at the new file's name when the move comes (another account that can write the folder, played by the same user), and a
-  file at the checkpoint name that reads as owned by another account after the move, are each refused with the old file's
-  rows in place.
+  stopped night's -wal file is read into the copy, and a connection still open on the old file (its -wal name is still
+  there), a side file that is still there and a move that fails are each a refusal that leaves the old file, no stray file,
+  and a later write of the open connection at the name. The POSIX branch (run on every system, with a wrapped os that answers
+  name "posix"): a different file at the new file's name when the move comes (another account that can write the folder,
+  played by the same user), and a file at the checkpoint name that reads as owned by another account after the move, are
+  each refused with the old file's rows in place.
+- checkpoint-folder-posix: `run` and `resume` refuse a folder that its group or others can write (0775, 0777 and 1777) or
+  that another account owns, with one line and no file made, and go on in 0700, 0755 and 1755. `state` is not checked. Each
+  is run with a wrapped os that reads the mode and owner (every system) and, on POSIX, with the real mode.
 - replay-window: a --lite-replay answer that names another hours_back than the call asked for, and a call for a server that
   a tool's map of servers does not hold, are `error` answers.
 - lite-required: `run` and `resume` with neither --lite-url nor --lite-replay exit 2 with "give --lite-url or
@@ -583,16 +587,44 @@ class FailingMove:
         return getattr(os, attr)
 
 
-class SwapNewFile:
-    """The os module of morning_check, standing in for another account that can write the folder (CI has no second account, so
-    the same user plays it). At the first lstat or replace of a name that ends in .new, whichever the code under test calls
-    first (so the code before the check is hit too), the new file is moved aside and a different file is made at the name.
-    It answers name "posix" and the uid that the files here have (0 on Windows, where stat has no owner), so the POSIX
-    branch of new_night_file runs on every system."""
+class PosixOs:
+    """The os module of morning_check as a POSIX system answers it, on every system: name "posix", a geteuid (uid 0 on
+    Windows, where stat has no owner), and a folder that stat reads as `folder_mode` (0700 unless a case says other) owned by
+    `folder_uid` (this user unless a case says other), so the POSIX branches of checkpoint_file and new_night_file run where
+    the lab machine and the Windows job have no second account. All else is os."""
 
     name = "posix"
 
+    def __init__(self, folder_mode=0o700, folder_uid=None):
+        self.folder_mode = folder_mode
+        self.folder_uid = folder_uid
+
+    def own_uid(self):
+        return os.geteuid() if hasattr(os, "geteuid") else 0
+
+    def geteuid(self):
+        return self.own_uid()
+
+    def stat(self, path, *args, **kwargs):
+        info = os.stat(path, *args, **kwargs)
+        if not stat.S_ISDIR(info.st_mode):
+            return info
+        fields = list(info)
+        fields[0] = stat.S_IFDIR | self.folder_mode
+        fields[4] = self.own_uid() if self.folder_uid is None else self.folder_uid
+        return os.stat_result(fields)
+
+    def __getattr__(self, attr):
+        return getattr(os, attr)
+
+
+class SwapNewFile(PosixOs):
+    """Standing in for another account that can write the folder (CI has no second account, so the same user plays it). At
+    the first lstat or replace of a name that ends in .new, whichever the code under test calls first (so the code before
+    the check is hit too), the new file is moved aside and a different file is made at the name."""
+
     def __init__(self, aside):
+        super().__init__()
         self.aside = aside
         self.swapped = False
 
@@ -610,22 +642,13 @@ class SwapNewFile:
         self.swap(src)
         return os.replace(src, dst)
 
-    def geteuid(self):
-        return os.geteuid() if hasattr(os, "geteuid") else 0
 
-    def __getattr__(self, attr):
-        return getattr(os, attr)
-
-
-class OwnerChangesAfterMove:
-    """The os module of morning_check where, once replace has run, geteuid answers another uid: the file at the checkpoint
-    name then reads as owned by another account, as it does when a file of another account was moved in. It answers name
-    "posix", and uid 0 for this user on Windows (where stat has no owner), so the POSIX branch runs on every system. All
-    else is os."""
-
-    name = "posix"
+class OwnerChangesAfterMove(PosixOs):
+    """Once replace has run, geteuid answers another uid: the file at the checkpoint name then reads as owned by another
+    account, as it does when a file of another account was moved in."""
 
     def __init__(self):
+        super().__init__()
         self.moved = False
 
     def replace(self, *args):
@@ -634,11 +657,60 @@ class OwnerChangesAfterMove:
         return result
 
     def geteuid(self):
-        own = os.geteuid() if hasattr(os, "geteuid") else 0
-        return own + 1 if self.moved else own
+        return self.own_uid() + 1 if self.moved else self.own_uid()
 
-    def __getattr__(self, attr):
-        return getattr(os, attr)
+
+def posix_folder(d):
+    """#58 (M1): on Linux and macOS `run` and `resume` refuse a folder that its group or others can write (a sticky bit does
+    not stop a new name, so 0775, 0777 and 1777 are refused) or that another account owns, with one line that names a folder
+    under your own profile and no file made. 0700, 0755 and 1755 go on, and `state` (which writes nothing) is not checked.
+    Each folder is run with a wrapped os that reads its mode and owner (every system) and, on POSIX, again with the real mode
+    set by chmod."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    bad = []
+    tries = [(0o700, None, False), (0o755, None, False), (0o1755, None, False), (0o775, None, True), (0o777, None, True),
+             (0o1777, None, True), (0o700, "other", True)]
+    for how in ("fake", "real"):
+        for mode, owner, refused in tries:
+            if how == "real" and (os.name == "nt" or owner):
+                continue
+            sub = d / f"pf-{how}-{oct(mode)[2:]}-{owner or 'user'}"
+            sub.mkdir()
+            if how == "real":
+                sub.chmod(mode)
+            path = sub / "c.sqlite"
+            outcomes = {}
+            real_os = mc.os
+            for command in ("run", "resume", "state"):
+                if command != "run":
+                    path.write_bytes(b"")
+                if how == "fake":
+                    other = PosixOs().own_uid() + 1 if owner else None
+                    mc.os = PosixOs(mode, other)
+                try:
+                    try:
+                        mc.checkpoint_file(path, command).close()
+                        got = None
+                    except mc.CheckpointRefused as e:
+                        got = e
+                finally:
+                    mc.os = real_os
+                if command == "run":
+                    outcomes["file made"] = path.exists()
+                outcomes[command] = got
+            def line_ok(e):
+                return isinstance(e, mc.CheckpointRefused) and "your own profile" in str(e) and "\n" not in str(e)
+            if refused:
+                good = (line_ok(outcomes["run"]) and line_ok(outcomes["resume"]) and not outcomes["file made"]
+                        and outcomes["state"] is None)
+            else:
+                good = outcomes["run"] is None and outcomes["file made"] and outcomes["resume"] is None
+            if not good:
+                bad.append(f"{how} {oct(mode)} {owner or 'user'} refused={refused}: file_made={outcomes['file made']} "
+                           f"run={outcomes['run']!r:.60} resume={outcomes['resume']!r:.60} state={outcomes['state']!r:.60}")
+    print(f"FLAG checkpoint-folder-posix {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:600]}")
+    return not bad
 
 
 def new_file(d, port):
@@ -646,10 +718,10 @@ def new_file(d, port):
     was opened on the old file earlier never sees what is written later. On POSIX an early handle on a file at mode 0644 is
     kept open through `run` and a `resume` that writes a made-up token: it must not see the token, the token must be in the
     file, and the other night in the file must still be there. On Windows an open handle makes the replace fail, so `run` is
-    refused and writes nothing. A stopped night's -wal file is read into the copy (SQLite's backup, not the bytes), the old
-    -wal and -shm files are not left to be replayed onto the new file (POSIX: a connection still open on the old file writes
-    to its own files), and a copy, a delete or a move that fails is a refusal that leaves the old file as it was and no
-    stray file in the folder. On POSIX a different file at the new file's name before the move, and a file at the
+    refused and writes nothing. A stopped night's -wal file is read into the copy (SQLite's backup, not the bytes), a
+    connection still open on the old file (its -wal name is still there) is a refusal, so its later write is at the name and
+    not lost on a file with no name, and a copy, a side file that is still there or a move that fails is a refusal that
+    leaves the old file as it was and no stray file in the folder. On POSIX a different file at the new file's name before the move, and a file at the
     checkpoint name that reads as owned by another account after it, are refusals too (SwapNewFile, OwnerChangesAfterMove)."""
     sys.path.insert(0, str(t.ENGINE))
     import morning_check as mc
@@ -733,38 +805,43 @@ def new_file(d, port):
     conn.close()
     if rows != [("in-the-wal",)]:
         bad.append(f"stopped night's -wal: rows={rows}")
-    if os.name != "nt":
-        # A connection still open on the old file keeps its own -wal file, which the new file must not share: the file at the
-        # name of the old -wal is not that file (the same inode) after the move, and a later write through the old connection
-        # (which SQLite may refuse, as the database file has moved) is not seen through the connection on the new file.
-        live_path = d / "live.sqlite"
-        live = sqlite3.connect(str(live_path))
-        live.execute("PRAGMA journal_mode=WAL")
-        live.execute("PRAGMA wal_autocheckpoint=0")
-        live.execute("CREATE TABLE t (x)")
-        live.execute("INSERT INTO t VALUES ('before')")
+    # A connection still open on the old file (another process has it open, with its -wal file): the run is refused, with the
+    # new file gone, and the old file stays at its name, so a later write through that connection is at the name. Moving a
+    # new file over the name would leave that process on a file with no name, and its writes would be lost.
+    live_path = d / "live.sqlite"
+    live = sqlite3.connect(str(live_path))
+    live.execute("PRAGMA journal_mode=WAL")
+    live.execute("PRAGMA wal_autocheckpoint=0")
+    live.execute("CREATE TABLE t (x)")
+    live.execute("INSERT INTO t VALUES ('before')")
+    live.commit()
+    try:
+        mc.checkpoint_file(live_path, "run").close()
+        got = None
+    except mc.CheckpointRefused as e:
+        got = e
+    try:
+        live.execute("INSERT INTO t VALUES ('after')")
         live.commit()
-        live_wal = Path(f"{live_path}-wal")
-        old_inode = live_wal.stat().st_ino if live_wal.exists() else None
-        conn = mc.checkpoint_file(live_path, "run")
-        try:
-            conn.execute("SELECT count(*) FROM t").fetchall()
-            try:
-                live.execute("INSERT INTO t VALUES ('after')")
-                live.commit()
-            except sqlite3.Error:
-                pass
-            rows = conn.execute("SELECT x FROM t ORDER BY rowid").fetchall()
-            kept = old_inode is not None and live_wal.exists() and live_wal.stat().st_ino == old_inode
-        except sqlite3.Error as e:
-            rows, kept = type(e).__name__, None
-        conn.close()
-        live.close()
-        if old_inode is None or kept is not False or rows != [("before",)]:
-            bad.append(f"a connection open on the old file: rows={rows} old_wal_inode={old_inode} old_wal_kept={kept}")
-    # A delete that fails (the old -shm name is a folder with a file in it) and a move that fails: CheckpointRefused, the old
-    # file as it was, no new file left, and no connection to the old file given.
-    for label in ("delete", "move"):
+        wrote = True
+    except sqlite3.Error as e:
+        wrote = type(e).__name__
+    live.close()
+    try:
+        check = sqlite3.connect(str(live_path))
+        rows = check.execute("SELECT x FROM t ORDER BY rowid").fetchall()
+        check.close()
+    except sqlite3.Error as e:
+        rows = type(e).__name__
+    files = sorted(p.name for p in d.glob("live.sqlite*"))
+    if not (isinstance(got, mc.CheckpointRefused) and "could not be replaced by a new file" in str(got)
+            and "
+" not in str(got) and wrote is True and rows == [("before",), ("after",)] and files == ["live.sqlite"]):
+        bad.append(f"a connection open on the old file: got={got!r} wrote={wrote} rows={rows} files={files}")
+    # A side file that is still there (the old -shm name is a folder with a file in it, standing for the file of another process
+    # that has the old file open) and a move that fails: CheckpointRefused, the old file as it was, no new file left, and no
+    # connection to the old file given.
+    for label in ("side", "move"):
         keep = d / f"keep-{label}.sqlite"
         db = sqlite3.connect(str(keep))
         db.execute("CREATE TABLE t (x)")
@@ -772,8 +849,8 @@ def new_file(d, port):
         db.commit()
         db.close()
         expected = [keep.name]
-        if label == "delete":
-            # The database is not in WAL mode, so SQLite never touches the -shm name: only the delete of it fails.
+        if label == "side":
+            # The database is not in WAL mode, so SQLite never touches the -shm name: only the check of it refuses.
             Path(f"{keep}-shm").mkdir()
             (Path(f"{keep}-shm") / "x").write_text("x")
             expected.append(f"{keep.name}-shm")
@@ -794,7 +871,7 @@ def new_file(d, port):
         files = sorted(p.name for p in d.glob(f"keep-{label}.sqlite*"))
         if not (isinstance(got, mc.CheckpointRefused) and "could not be replaced by a new file" in str(got)
                 and rows == [("keep",)] and files == sorted(expected)):
-            bad.append(f"{label} fails: got={got!r} rows={rows} files={files}")
+            bad.append(f"{label} refused: got={got!r} rows={rows} files={files}")
     # A file of another account at the new file's name (POSIX, a folder it can write): a different file at the name
     # before the move is refused with the old file and its rows in place, and a file at the checkpoint name that reads
     # as owned by another account after the move is refused before any token is written. The wrappers answer name "posix",
@@ -1344,6 +1421,7 @@ def main():
         case("checkpoint-existing-file-fake", lambda: existing_file_fake(d))
         case("checkpoint-existing-file", lambda: existing_file_windows(d, port))
         case("checkpoint-new-file", lambda: new_file(d, port))
+        case("checkpoint-folder-posix", lambda: posix_folder(d))
         case("checkpoint-limit-failure", lambda: limit_failure(d))
         case("sddl-readers", sddl_readers)
         case("replay-window", lambda: replay_window(d))
@@ -1355,7 +1433,7 @@ def main():
     finally:
         runner.terminate()
         runner.wait(timeout=15)
-    return 0 if all(results.values()) and len(results) == 14 else 1
+    return 0 if all(results.values()) and len(results) == 15 else 1
 
 
 if __name__ == "__main__":

@@ -967,8 +967,10 @@ def windows_folder_reason(folder, of_file=False):
             # byte anywhere in an even length: the DACL line is ASCII, so each of its characters has a zero high byte), not
             # from the second byte: a leaf name that starts at U+0100 or above (Cyrillic, CJK, emoji) has no zero there (#58).
             # Split at "\n" only: str.splitlines also breaks at U+0085, U+2028 and U+2029, which a Windows name may hold.
+            # The mark branch changes only the name line, which is skipped by position: no icacls output tells it apart.
             if data[:2] == b"\xff\xfe":
                 text = data.decode("utf-16")
+            # The even-length test changes only an odd length with a zero byte, which icacls does not write: no output tells it apart.
             elif len(data) % 2 == 0 and b"\x00" in data:
                 text = data.decode("utf-16-le")
             else:
@@ -1002,6 +1004,8 @@ def checkpoint_file(path, command):
 
     The file holds the night's Lite answers and, after the approval, the approver's raw token. What is checked, before
     SQLite connects (CheckpointRefused is main's one `stopped` line):
+    - Linux and macOS, `run` and `resume`: the folder (posix_folder_reason), refused when its group or others can write, or
+      when an account other than this user or root owns it. `state` writes nothing and is not checked.
     - Linux and macOS, every command: a file that is there and owned by another account is refused, and one owned by this
       account that gives its group or others any right is set to 0600 with a warning on stderr. SQLite gives its journal
       and wal files the mode of the database file, so they follow.
@@ -1025,6 +1029,11 @@ def checkpoint_file(path, command):
             raise CheckpointRefused(f"Checkpoint file not opened: {target} is there and could not be limited to the current "
                                     "user")
     else:
+        if command != "state" and target.parent.is_dir():
+            reason = posix_folder_reason(target.parent)
+            if reason:
+                raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
+                                        f"({reason}). Give --checkpoints a file in a folder under your own profile")
         narrow_existing_file(target)
     if command == "run":
         if target.is_file():
@@ -1033,6 +1042,24 @@ def checkpoint_file(path, command):
             private_file(target)
     uri = f"{target.as_uri()}?mode={mode}"
     return sqlite3.connect(uri, uri=True, check_same_thread=False)
+
+
+def posix_folder_reason(folder):
+    """Why a folder cannot hold the checkpoint file on Linux and macOS, or None. SQLite makes the -wal, -shm and -journal
+    files by name, with the mode of the database file, so an account that can write the folder can make one of those names
+    first, as its own file, and read the night's pages and the approver's token from it. A folder that its group or others
+    can write (a sticky bit does not stop a new name) is refused, and so is one that an account other than this user or root
+    owns, as that account can change its mode. The mirror of windows_folder_reason. A folder that cannot be read is left to
+    SQLite. The cost: a folder at 0775 is refused even when only this user is in its group."""
+    try:
+        info = os.stat(folder)
+    except OSError:
+        return None
+    if info.st_mode & 0o022:
+        return f"its mode is {oct(info.st_mode & 0o7777)}, and its group or others can write"
+    if info.st_uid not in (os.geteuid(), 0):
+        return "another account owns it"
+    return None
 
 
 def narrow_existing_file(path):
@@ -1096,15 +1123,16 @@ def new_night_file(path):
     handle, and the narrowing or the limit of the old file does not stop it reading the approver's token that is written
     later. The new file is made in the same folder by private_file (so by this user, with the checks of a file `run` makes),
     the checkpoint is copied into it with SQLite's own backup (a copy of the bytes would leave out what a stopped night's
-    -wal file holds), the old -wal and -shm files are removed so that SQLite cannot replay them onto the new file, and the new
-    file is moved over the old name, so an early handle stays on the old file. checkpoint_file has checked the folder, and
+    -wal file holds), the run is refused while the old -wal or -shm name is still there after the copy (another process has
+    the old file open and would be left on a file with no name), and the new file is moved over the old name, so an early
+    handle stays on the old file. checkpoint_file has checked the folder, and
     the old file has been narrowed (POSIX) or limited to the user (Windows) first, which also refuses a file that another
     account owns, as the content of such a file is not copied forward.
-    Any failure (the copy, a delete, the move: on Windows another open handle makes the replace fail) is CheckpointRefused,
+    Any failure (the copy, a side file that is still there, the move: on Windows another open handle makes the replace fail) is CheckpointRefused,
     with the new file gone, before any token is written, and the run never goes on with the old file.
     Linux and macOS, in a folder that another account can write: SQLite opens the new file by name for the whole copy, and
     that account could put a file of its own at the name meanwhile, which the move would install as the checkpoint. So the
-    file at the name is compared (device, inode, owner) with the one private_file made, just before the move, and refused
+    file at the name is compared (device and inode) with the one private_file made, just before the move, and refused
     when it differs (the old file stays and no token is written), and after the move the file at the checkpoint name goes
     through narrow_existing_file again, which refuses one that another account owns, before the token is written. Windows
     skips both: checkpoint_file refuses a folder that other accounts can write there (windows_folder_reason), and the file
@@ -1121,11 +1149,16 @@ def new_night_file(path):
                 target.close()
         finally:
             source.close()
+        # SQLite deletes the -wal and -shm files when the last connection to the old file closes, so a name that is still
+        # there means another process has the old file open. Moving a new file over the name would leave that process on a
+        # file that has no name, and its later writes (an approval, say) would be lost: the run is refused, and the files are
+        # not deleted. A stopped night's -wal (no connection open) is gone once the copy's connection has closed.
         for side in ("-wal", "-shm"):
-            Path(f"{path}{side}").unlink(missing_ok=True)
+            if os.path.lexists(f"{path}{side}"):
+                raise FileExistsError(f"{path.name}{side} is still there: the old file is open in another process")
         if os.name != "nt":
             now = os.lstat(new)
-            if (made is None or (now.st_dev, now.st_ino) != (made.st_dev, made.st_ino) or now.st_uid != os.geteuid()):
+            if made is None or (now.st_dev, now.st_ino) != (made.st_dev, made.st_ino):
                 raise NewFileChanged("the new file is not the one that was made")
         os.replace(new, path)
     except (OSError, sqlite3.Error) as e:
