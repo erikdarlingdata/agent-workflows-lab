@@ -116,6 +116,10 @@ BEGIN
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_rolled;
 
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_nozone;
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_utcgain;
+
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_gone;
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_gone_rolled;
@@ -615,6 +619,82 @@ SELECT
     BEGIN
         SELECT
             @start_utc = @cand;
+    END;
+END;
+GO
+
+/*
+Writes events to the session named until the file it writes to now is 1 second or more
+after c, or until the cap, so that a rule that floors the start at that file can be told
+from the rule of the reader (#17). c is create_time plus the gain of the tick count over
+the clock, and the gain grows as an instance ages: at a gain of 12.5 s or more the first
+file of a session is made before c, so the checks that skip when c is within 250 ms of the
+current file all skipped, and plant 75 passed. Each new file made after c is later than the
+one before it. It stops at once where c is not read (no time zone name, or a gain of 0 or
+less), since no write moves the start then. @batches is the number of batches written, and
+the caller reads c and the file time again after the call, so a call that reached the cap
+leaves the skip of its own check in place.
+*/
+CREATE PROCEDURE
+    #oer_test_grow_current_file
+(
+    @session sysname,
+    @cap_seconds integer,
+    @batches integer OUTPUT
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE
+        @create_utc datetime2(3) = NULL,
+        @gain_ms bigint = NULL,
+        @c_utc datetime2(3) = NULL,
+        @file_utc datetime2(3) = NULL,
+        @start_utc datetime2(3) = NULL,
+        @written integer = 0,
+        @deadline datetime2(3) = DATEADD(SECOND, @cap_seconds, SYSUTCDATETIME()),
+        @msg nvarchar(2000) = REPLICATE(CONVERT(nvarchar(max), N'oer test: this error fills the files of oer_test_order. '), 30);
+
+    SELECT
+        @batches = 0;
+
+    WHILE 1 = 1
+    BEGIN
+        EXECUTE #oer_test_expected_start
+            @session = @session,
+            @create_utc = @create_utc OUTPUT,
+            @gain_ms = @gain_ms OUTPUT,
+            @c_utc = @c_utc OUTPUT,
+            @file_utc = @file_utc OUTPUT,
+            @start_utc = @start_utc OUTPUT;
+
+        IF @c_utc IS NULL
+        OR @file_utc IS NULL
+        OR @file_utc >= DATEADD(MILLISECOND, 1000, @c_utc)
+        OR SYSUTCDATETIME() >= @deadline
+        BEGIN
+            BREAK;
+        END;
+
+        SELECT
+            @written = 0;
+
+        WHILE @written < 500
+        BEGIN
+            BEGIN TRY
+                THROW 51998, @msg, 1;
+            END TRY
+            BEGIN CATCH
+                SELECT
+                    @written += 1;
+            END CATCH;
+        END;
+
+        SELECT
+            @batches += 1;
+
+        WAITFOR DELAY '00:00:01';
     END;
 END;
 GO
@@ -2125,7 +2205,7 @@ WITH
         @c13_late =
             CASE
                 WHEN @c13_start > DATEADD(MILLISECOND, 250, @t_before) THEN 1
-                WHEN @c13_start > @t_before THEN 2
+                WHEN @c13_start > DATEADD(MILLISECOND, -20, @t_before) THEN 2 /*the band is on both sides (#17): a start a few ms before the window can be after it by the reader's reading*/
                 ELSE 0
             END,
         @c13_info =
@@ -2342,7 +2422,7 @@ WITH
         @c13_late =
             CASE
                 WHEN @c13_start > DATEADD(MILLISECOND, 251, @rolled_oldest) THEN 1
-                WHEN @c13_start > DATEADD(MILLISECOND, 1, @rolled_oldest) THEN 2
+                WHEN @c13_start > DATEADD(MILLISECOND, -19, @rolled_oldest) THEN 2 /*both sides of the window (#17)*/
                 ELSE 0
             END,
         @c13_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.blocked_process_reports.covered_from'), ''), 23));
@@ -2367,10 +2447,19 @@ WITH
              ISNULL(JSON_VALUE(@r, '$.parts.blocked_process_reports.status'), '') <> 'not_collected'
           OR ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @c13_covered, @c13_start)), 2000) > 1000
         ))
+    /*
+    The reason of this window never holds the roll sentence (#17): the oldest kept event is
+    not after @since, so nothing rolled away inside the window. A start after the window
+    leaves the status and covered_from of the answer above unchanged by a reader that adds the
+    roll sentence to every window at the limit (plant 20), so only the reason shows it. It is
+    checked in every branch, the SKIP branch included, since neither start reading gives a
+    window that starts at the oldest kept event a roll.
+    */
+    OR ISNULL(JSON_VALUE(@r, '$.parts.blocked_process_reports.reason'), N'') LIKE N'%The files of session oer_test_rolled have rolled%'
     BEGIN
         SELECT
             @fail_message =
-                N'case 13: a window from just after the oldest kept event of files at their limit was not empty (or not_collected from the start when the start is after it, start ' + CONVERT(varchar(23), @c13_start, 121) + N' (status expected empty, got ' +
+                N'case 13: a window from just after the oldest kept event of files at their limit was not empty (or not_collected from the start when the start is after it, or its reason holds the roll sentence), start ' + CONVERT(varchar(23), @c13_start, 121) + N' (status expected empty, got ' +
                 ISNULL(JSON_VALUE(@r, '$.parts.blocked_process_reports.status'), N'missing') +
                 N'; covered_from expected ' +
                 ISNULL(REPLACE(CONVERT(varchar(23), DATEADD(MILLISECOND, 1, @rolled_oldest), 121), ' ', 'T') + '+00:00', N'missing') +
@@ -4873,6 +4962,7 @@ WITH
         @xo_run_oldest datetime2(3) = NULL,
         @xo_covered datetime2(3) = NULL,
         @xo_gain_ms bigint = NULL,
+        @xo_batches integer = 0,
         @xo_create datetime2(3) = NULL,
         @xo_c datetime2(3) = NULL,
         @xo_cur datetime2(3) = NULL,
@@ -5022,6 +5112,16 @@ WITH
     EXECUTE sys.sp_executesql
         @xo_sql_roll;
 
+    /*
+    More files until the file written to now is 1 second or more after c (#17), so that the
+    window at the oldest event of the first file below is checked at a large gain too, and a
+    start floored at the current file (plant 75) cannot pass as the rule. The cap is 60 seconds.
+    */
+    EXECUTE #oer_test_grow_current_file
+        @session = N'oer_test_order',
+        @cap_seconds = 60,
+        @batches = @xo_batches OUTPUT;
+
     SELECT
         @s = CONVERT(nvarchar(30), DATEADD(MINUTE, -1, @xo_true_oldest), 126) + N'Z';
 
@@ -5090,7 +5190,7 @@ WITH
                 OR (@xo_c IS NOT NULL AND @xo_c > DATEADD(MILLISECOND, -250, @xo_cur))
                 THEN 2
                 WHEN @xo_start > DATEADD(MILLISECOND, 250, @xo_first_oldest) THEN 1
-                WHEN @xo_start > @xo_first_oldest THEN 2
+                WHEN @xo_start > DATEADD(MILLISECOND, -20, @xo_first_oldest) THEN 2 /*both sides of the window (#17)*/
                 ELSE 0
             END,
         @xo_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
@@ -5138,6 +5238,188 @@ WITH
                 N', reason ' + ISNULL(CONVERT(nvarchar(600), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'missing') + N').';
 
         THROW 51257, @fail_message, 1;
+    END;
+
+    /*
+    The two readings of the start that no other check reaches (#17). Both use the window
+    of the check above (@since at the oldest event of the first file) and the files the
+    session wrote, and each runs a copy of the installed procedure.
+
+    First, the fallback with no time zone name (before SQL Server 2022 with no
+    @server_time_zone): the copy sets @time_zone to NULL, so the gain is not read, and the
+    start must be the later of create_time and the time in the name of the current file.
+    That file is seconds after @since, so the part must be not_collected from the file time.
+    A reader that reads no start without a gain takes create_time, which is not after @since,
+    and answers covered. Skipped, with a SKIP line, when the current file is 1 second or less
+    after @since, since the two starts are then too close to tell apart.
+
+    Second, the gain in UTC: the copy takes the instance start from a fixed local time in a
+    fixed zone (UTC+9, no daylight saving) and the tick count from the clock of the instance
+    plus a gain of its own, half the time from create_time to the current file. The
+    local time of the instance start is 9 hours ahead of the UTC time it names, so a reader
+    that takes it as UTC reads a gain 9 hours too large: c is after the current file, the
+    start is the current file, and the answer differs from the rule by the other half. A
+    reader that converts the wrong way reads no gain and starts at create_time. The rule
+    gives create_time plus the gain of the copy. The CI clock is UTC, where local time and
+    UTC are the same, so no other check can tell the two apart. It runs only where the clock
+    of the server is UTC now, so that create_time read as UTC is the start of the session,
+    and prints a SKIP line elsewhere, where the gain of the instance itself is already
+    read in both zones by the checks above and by case 13.
+    */
+    DECLARE
+        @xo_nz_z_marker nvarchar(100) = N'/* The problems as a JSON array of strings, or NULL when there is none */',
+        @xo_nz_t_marker nvarchar(100) = N'(i.ms_ticks - i.sqlserver_start_time_ms_ticks)',
+        @xo_nz_s_marker nvarchar(100) = N'i.sqlserver_start_time',
+        @xo_nz_create datetime2(3) = NULL,
+        @xo_nz_gain bigint = NULL,
+        @xo_nz_c datetime2(3) = NULL,
+        @xo_nz_cur datetime2(3) = NULL,
+        @xo_nz_start datetime2(3) = NULL,
+        @xo_nz_expected datetime2(3) = NULL,
+        @xo_nz_g bigint = NULL,
+        @xo_nz_fixed_utc datetime2(3) = DATEADD(DAY, -1, CONVERT(datetime2(3), SYSUTCDATETIME())),
+        @xo_nz_sql nvarchar(max) = NULL,
+        @xo_nz_covered datetime2(3) = NULL;
+
+    IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xo_nz_z_marker, N''))) / LEN(@xo_nz_z_marker) <> 1
+    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xo_nz_t_marker, N''))) / LEN(@xo_nz_t_marker) <> 2
+    OR (LEN(REPLACE(@xr_def, @xo_nz_t_marker, N'')) - LEN(REPLACE(REPLACE(@xr_def, @xo_nz_t_marker, N''), @xo_nz_s_marker, N''))) / LEN(@xo_nz_s_marker) < 6
+    BEGIN
+        THROW 51273, N'case 25: the installed procedure has not the one comment before the problems, the two tick count readings, or the instance start in the two gain readings that the test needs to make its copies of the time zone and the gain.', 1;
+    END;
+
+    EXECUTE #oer_test_expected_start
+        @session = N'oer_test_order',
+        @create_utc = @xo_nz_create OUTPUT,
+        @gain_ms = @xo_nz_gain OUTPUT,
+        @c_utc = @xo_nz_c OUTPUT,
+        @file_utc = @xo_nz_cur OUTPUT,
+        @start_utc = @xo_nz_start OUTPUT;
+
+    SELECT
+        @xo_nz_sql = REPLACE(@xo_sql, N'dbo.oer_test_reader_order', N'dbo.oer_test_reader_order_nozone');
+
+    SELECT
+        @xo_nz_sql = REPLACE(@xo_nz_sql, @xo_nz_z_marker, N'SELECT @time_zone = NULL; ' + @xo_nz_z_marker);
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_nozone;
+
+    EXECUTE sys.sp_executesql
+        @xo_nz_sql;
+
+    EXECUTE dbo.oer_test_reader_order_nozone
+        @since = @xo_since,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xo_nz_expected = CASE WHEN @xo_nz_cur > @xo_nz_create THEN @xo_nz_cur ELSE @xo_nz_create END,
+        @xo_nz_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
+
+    IF @xo_nz_cur IS NULL
+    OR @xo_nz_create IS NULL
+    OR @xo_nz_cur <= DATEADD(MILLISECOND, 1000, @xo_first_oldest)
+    BEGIN
+        SELECT
+            @skipped += 1;
+
+        RAISERROR(N'SKIP case 25: with no time zone name, a window at the oldest event of the first file, not checked: the current file is 1 second or less after @since, or has no time in its name, so the two starts cannot be told apart', 0, 1) WITH NOWAIT;
+    END;
+    ELSE
+    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+    OR ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_nz_covered, @xo_nz_expected)), 2000000) > 250
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 25: with no time zone name, a window at the oldest event of the first file was not not_collected from the later of create_time and the current file (create_time ' +
+                ISNULL(CONVERT(varchar(23), @xo_nz_create, 121), N'missing') + N', current file time ' + ISNULL(CONVERT(varchar(23), @xo_nz_cur, 121), N'missing') +
+                N', @since ' + CONVERT(varchar(23), @xo_first_oldest, 121) +
+                N'; status ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
+                N', covered_from expected ' + ISNULL(CONVERT(varchar(23), @xo_nz_expected, 121), N'missing') +
+                N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') +
+                N', reason ' + ISNULL(CONVERT(nvarchar(600), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'missing') + N').';
+
+        THROW 51271, @fail_message, 1;
+    END;
+
+    DROP PROCEDURE dbo.oer_test_reader_order_nozone;
+
+    /* Half the time from create_time to the current file is the gain of the copy */
+    SELECT
+        @xo_nz_g = DATEDIFF_BIG(MILLISECOND, @xo_nz_create, @xo_nz_cur) / 2;
+
+    SELECT
+        @xo_nz_expected = DATEADD(MILLISECOND, CONVERT(integer, ISNULL(@xo_nz_g, 0)), @xo_nz_create);
+
+    IF @xo_nz_cur IS NULL
+    OR @xo_nz_create IS NULL
+    OR @xo_nz_g < 1000
+    OR @xo_nz_expected <= DATEADD(MILLISECOND, 250, @xo_first_oldest)
+    OR DATEPART(TZOFFSET, SYSDATETIMEOFFSET()) <> 0
+    BEGIN
+        SELECT
+            @skipped += 1;
+
+        RAISERROR(N'SKIP case 25: the gain in UTC, not checked: the clock of the server is not UTC now, or the current file is less than 2 seconds after create_time, or the start by the rule is not after @since by more than 250 ms', 0, 1) WITH NOWAIT;
+    END;
+    ELSE
+    BEGIN
+        SELECT
+            @xo_nz_sql = REPLACE(@xo_sql, N'dbo.oer_test_reader_order', N'dbo.oer_test_reader_order_utcgain');
+
+        SELECT
+            @xo_nz_sql =
+                REPLACE
+                (
+                    @xo_nz_sql,
+                    @xo_nz_t_marker,
+                    N'(DATEDIFF_BIG(MILLISECOND, CONVERT(datetime2(3), N''' +
+                    REPLACE(CONVERT(varchar(23), @xo_nz_fixed_utc, 121), ' ', 'T') +
+                    N''', 126), SYSUTCDATETIME()) + ' + CONVERT(nvarchar(20), @xo_nz_g) + N')'
+                );
+
+        SELECT
+            @xo_nz_sql =
+                REPLACE
+                (
+                    @xo_nz_sql,
+                    @xo_nz_s_marker,
+                    N'CONVERT(datetime2(3), N''' +
+                    REPLACE(CONVERT(varchar(23), DATEADD(HOUR, 9, @xo_nz_fixed_utc), 121), ' ', 'T') +
+                    N''', 126)'
+                );
+
+        DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_utcgain;
+
+        EXECUTE sys.sp_executesql
+            @xo_nz_sql;
+
+        EXECUTE dbo.oer_test_reader_order_utcgain
+            @since = @xo_since,
+            @server_time_zone = N'Tokyo Standard Time',
+            @output = 'none',
+            @result_json = @r OUTPUT;
+
+        SELECT
+            @xo_nz_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
+
+        IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+        OR ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_nz_covered, @xo_nz_expected)), 2000000) > 250
+        BEGIN
+            SELECT
+                @fail_message =
+                    N'case 25: a gain read from an instance start at a fixed local time in a UTC+9 zone was not taken in UTC, so the start was not create_time plus the gain (create_time ' +
+                    ISNULL(CONVERT(varchar(23), @xo_nz_create, 121), N'missing') + N', current file time ' + ISNULL(CONVERT(varchar(23), @xo_nz_cur, 121), N'missing') +
+                    N', gain of the copy ' + ISNULL(CONVERT(varchar(20), @xo_nz_g), N'missing') + N' ms, @since ' + CONVERT(varchar(23), @xo_first_oldest, 121) +
+                    N'; status ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
+                    N', covered_from expected ' + ISNULL(CONVERT(varchar(23), @xo_nz_expected, 121), N'missing') +
+                    N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') +
+                    N', reason ' + ISNULL(CONVERT(nvarchar(600), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'missing') + N').';
+
+            THROW 51272, @fail_message, 1;
+        END;
+
+        DROP PROCEDURE dbo.oer_test_reader_order_utcgain;
     END;
 
     EXECUTE dbo.oer_test_reader_order_rolled
@@ -5217,6 +5499,12 @@ WITH
         THROW 51258, N'case 25: the instance, not the reader: the restarted session oer_test_order did not write 3 files that hold an event, so the test has no rolled run after a restart to read.', 1;
     END;
 
+    /* The restarted run too (#17): more files until the current one is 1 second or more after c */
+    EXECUTE #oer_test_grow_current_file
+        @session = N'oer_test_order',
+        @cap_seconds = 60,
+        @batches = @xo_batches OUTPUT;
+
     SELECT
         @xo_since = CONVERT(nvarchar(30), @xo_run_oldest, 126) + N'Z';
 
@@ -5242,7 +5530,7 @@ WITH
                 OR (@xo_c IS NOT NULL AND @xo_c > DATEADD(MILLISECOND, -250, @xo_cur))
                 THEN 2
                 WHEN @xo_start > DATEADD(MILLISECOND, 250, @xo_run_oldest) THEN 1
-                WHEN @xo_start > @xo_run_oldest THEN 2
+                WHEN @xo_start > DATEADD(MILLISECOND, -20, @xo_run_oldest) THEN 2 /*both sides of the window (#17)*/
                 ELSE 0
             END,
         @xo_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@xo_r, '$.parts.deadlocks.covered_from'), ''), 23));
@@ -5291,6 +5579,12 @@ WITH
 
         THROW 51259, @fail_message, 1;
     END;
+
+    /* c has moved on since the call above, so the margin is made again (#17) */
+    EXECUTE #oer_test_grow_current_file
+        @session = N'oer_test_order',
+        @cap_seconds = 60,
+        @batches = @xo_batches OUTPUT;
 
     SELECT
         @xo_since = CONVERT(nvarchar(30), DATEADD(SECOND, -1, @xo_issued), 126) + N'Z';
