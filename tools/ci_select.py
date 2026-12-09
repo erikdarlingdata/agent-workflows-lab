@@ -4,7 +4,7 @@
     python tools/ci_select.py run <test file> [<test file> ...]
 
 `plan` reads the changed paths (git diff from the merge base of the base and HEAD, none for scope full), picks the test files,
-packs them into at most 5 shards for each operating system by the seconds in tools/ci_weights.json, and writes the matrix to
+packs them into at most 8 shards (5 when the run has several Pythons) for each operating system by the seconds in tools/ci_weights.json, and writes the matrix to
 $GITHUB_OUTPUT. When the Linux files fit one shard on one Python and no Windows or SQL Server job is needed, the plan job runs
 them itself (the `inline` outputs). That holds for a draft pull request with no server file selected, and for a manual run with
 windows no and no server file: every code change selects the two server files, a pull request that is ready names Windows files
@@ -23,19 +23,30 @@ The plan names the Windows files of a ready pull request, a push, the schedule, 
 starts the Windows job only on a push to main, the weekly schedule and a manual run with windows yes (#554). A pull request and a
 push to a train/** branch never run it.
 
-Pythons (pythons_for, windows_pythons_for). The Actions budget is small, so four Pythons run only where they prove a merge or a
-release, and a pull request marked ready runs two (#739). Linux runs 3.10, 3.11, 3.12 and 3.13 as parallel jobs for a push (to
-main, so a break on 3.11 or 3.12 shows right after the merge, and to a train branch, which the rule does not tell apart), the weekly
-schedule and a manual run with scope full. The `ready_for_review` event of a pull request, the run every pull request waits on,
-runs 3.10 and 3.13. Every other event runs 3.10 only: a draft push, a push to a pull request that is already ready and a manual
-run with scope changed (the run of a plant). Windows runs on the merge run only: a push to main runs 3.13, the weekly schedule and a manual run
-with windows yes run 3.10 and 3.13. Each job is named for its shard and Python, and `check` requires each job the plan named to
-have succeeded. A job also gets EXPECTED_PYTHON, and `run` fails before any file when the Python it runs is another one (#554).
+Pythons (pythons_for, windows_pythons_for). The Actions budget is small, so four Pythons run only where they prove a release. Linux
+runs 3.10, 3.11, 3.12 and 3.13 as parallel jobs for the weekly schedule and a manual run with scope full. A push to main or to a
+train branch (the merge run) runs 3.13. Every pull request event, ready_for_review included, runs 3.10 only, except a pull request
+that changes engines/langgraph/requirements.txt or requirements-py310.txt, which runs 3.10 and 3.13 so each file is installed by a pull
+request. A manual run with scope changed runs 3.10 only (the run of a plant). Windows runs on the merge run only: a push to main runs 3.13, the weekly schedule and
+a manual run with windows yes run 3.10 and 3.13. Each job is named for its shard and Python, and `check` requires each job the plan
+named to have succeeded. A job also gets EXPECTED_PYTHON, and `run` fails before any file when the Python it runs is another one
+(#554). A run of one Python packs its Linux files into at most 8 shards, a run of several into at most 5 (shard_cap).
+
+What the pull request gate skips (gate_skips): the merge run (a push to main or to a train branch), a manual run and the schedule
+run all of it.
+- The three plant-only Windmill files run on a pull request only when it changes a path they read or import: a file under
+  engines/windmill or one of PLANT_INPUTS (the morning-check engine and the folders it imports, the step runner's files, the n8n
+  morning-check wiring).
+- Python 3.13 runs on a pull request only when it changes one of the two LangGraph requirements files (REQUIREMENTS_FILES).
+- components/overnight-events-reader/test-restart.sql runs on a pull request only when it changes a file under
+  components/overnight-events-reader or .github/workflows/ci.yml. The plan writes the `sql_restart` output for the step.
+- tools/test_ci_select.py is in no shard on any event (NOT_SHARDED): the plan job runs it first.
+The plan summary lists what the run skips and why.
 
 What runs (the rules the cases in tools/test_ci_select.py pin):
-- Scope full, and any change that is not documentation only, run every test file. The one rule has no map of dependents: a test
-  can read code through an import that no map of folders follows (#554). A rename counts as the delete of its old path and the
-  add of its new one, so a move out of a folder is a change to that folder.
+- Scope full, and any change that is not documentation only, run every test file, less what the pull request gate skips. The one
+  rule has no map of dependents: a test can read code through an import that no map of folders follows (#554). A rename counts as
+  the delete of its old path and the add of its new one, so a move out of a folder is a change to that folder.
 - Documentation only is a .md file in the top folder (README.md, CONTRIBUTING.md and their like), which no test reads. A change of
   such files alone runs no test file. A .md file in a component, engine or prompts/ folder is read by tests, so it runs every file.
 - A git error while reading the changes runs every file.
@@ -81,20 +92,25 @@ WEIGHTS_FILE = ROOT / "tools" / "ci_weights.json"
 FILE_TIMEOUT_SECONDS = 600
 # Runs a test file and counts the cases that passed from the test result itself (#572).
 CASE_RUNNER = pathlib.Path(__file__).resolve().parent / "ci_case_runner.py"
+# The most Linux shards of a run with more than one Python, and of a run with one (shard_cap). A free account runs 20 jobs at once:
+# four Pythons of 5 shards fill it, and four of 8 would not.
 MAX_SHARDS = 5
+MAX_SHARDS_ONE_PYTHON = 8
 SHARD_TARGET_SECONDS = 240
 # A Windows minute counts double, so the Windows files go into fewer, fuller shards.
 WINDOWS_SHARD_TARGET_SECONDS = 330
 
 # The Pythons a job runs (#554). The READMEs support 3.10 and later, and a result can differ by version (a regex, Unicode, sockets,
-# timing), and the Actions budget is small, so four Pythons run only where they prove a merge or a release (pythons_for), and a
-# pull request marked ready runs the oldest and the newest (#739). Every other run keeps the oldest. Windows runs the oldest and the
-# newest, and a push to main only the newest. The requirements file of 3.10 is the one pinned on 3.10, and the other file is for
+# timing), and the Actions budget is small, so four Pythons run only for a release (the schedule, pythons_for), the merge run (a push)
+# runs the newest, and every pull request event runs the oldest. Windows runs the oldest and the newest, and a push to main only
+# the newest. The requirements file of 3.10 is the one pinned on 3.10, and the other file is for
 # the rest.
 LINUX_PYTHONS = ("3.10", "3.11", "3.12", "3.13")
 OLDEST_PYTHONS = ("3.10",)
-# The oldest and the newest: the Pythons of a pull request marked ready (#739).
-READY_PYTHONS = ("3.10", "3.13")
+# The newest alone: the Python of a push to main or to a train branch (the merge run).
+NEWEST_PYTHONS = ("3.13",)
+# The Pythons of a pull request that changes a requirements file (REQUIREMENTS_FILES): each file is installed by one of them.
+REQUIREMENTS_PYTHONS = OLDEST_PYTHONS + NEWEST_PYTHONS
 WINDOWS_PYTHONS = ("3.10", "3.13")
 WINDOWS_PUSH_PYTHONS = ("3.13",)
 REQUIREMENTS_PY310 = "engines/langgraph/requirements-py310.txt"
@@ -104,6 +120,7 @@ REQUIREMENTS_OTHER = "engines/langgraph/requirements.txt"
 WINDOWS_SET = frozenset((
     "components/approval-gate/test_check_resume.py",
     "components/missed-run-alarm/test_alarm.py",
+    "engines/langgraph/tests/test_cli_guards.py",
     "engines/langgraph/tests/test_http_answers.py",
     "engines/langgraph/tests/test_listen_wake.py",
     "engines/langgraph/tests/test_wait.py",
@@ -126,6 +143,34 @@ WINDOWS_SET = frozenset((
 
 # These run their server cases against the SQL Server container of the sql job, so they are not in a shard.
 SQL_FILES = ("components/overnight-events-reader/test_events.py", "components/run-ledger/test_race.py")
+
+# What a pull request skips and the merge run does not (gate_skips). The plant-only files of the Windmill flow test plant a defect
+# in a copy of the flow and check that a case fails, so they test the test code and run on a pull request only when it changes
+# engines/windmill (planted_push asserts that its anchor appears once in push.py). The restart test of the events reader stops and
+# starts system_health, and runs on a pull request only when it changes the reader or the workflow (the image pin, the install
+# steps). A push to main, a push to a train branch, a manual run and the weekly schedule run both.
+WINDMILL_PLANT_FILES = tuple(f"engines/windmill/tests/test_morning_check_flow_push_plants_{n}.py" for n in (1, 2, 3))
+WINDMILL_FOLDER = "engines/windmill/"
+# What the plant files read or import from outside engines/windmill (a folder ends in a slash, a file does not). The Windmill flow tests
+# (engines/windmill/tests/flow_support.py) read engines/morning-check/config.json, engines/step-runner/steps.json and
+# engines/n8n/workflows/morning-check.json, and import clock_behind and mc_common from engines/morning-check, which import the step
+# files of that engine and, through them, components/approval-gate, components/fix-test, components/clean-result-control and the
+# agents of engines/step-runner. A change to any of them can break a plant, so it runs the plant files. Add a path here when
+# flow_support.py reads or imports one (a case runs flow_support in a child process and fails on an imported file this list misses).
+PLANT_INPUTS = ("engines/morning-check/", "engines/step-runner/", "engines/n8n/workflows/morning-check.json",
+                "components/approval-gate/", "components/fix-test/", "components/clean-result-control/")
+# A pull request that changes one of these also runs 3.13, so each file is installed by a pull request (a pull request runs 3.10 only
+# otherwise, and the 3.10 file is the only one of the two that installs).
+REQUIREMENTS_FILES = (REQUIREMENTS_PY310, REQUIREMENTS_OTHER)
+SQL_RESTART_FILE = "components/overnight-events-reader/test-restart.sql"
+SQL_RESTART_FOLDER = "components/overnight-events-reader/"
+SQL_RESTART_WORKFLOW = ".github/workflows/ci.yml"
+
+# Test files that are in no shard, with the reason. The plan job runs tools/test_ci_select.py first on every event, so a shard
+# would run it a second time (shardable_test_files).
+NOT_SHARDED = {
+    "tools/test_ci_select.py": "the plan job runs it first, on every event",
+}
 
 # Files that need more than a server. They print a SKIP line and the reason, and are not an error.
 SKIPPED = {
@@ -162,6 +207,13 @@ def needs_langgraph(path):
 def find_test_files(root=ROOT):
     """Every test_*.py in the repository outside .git, as posix paths from the root, as lab-suite.py found them."""
     return sorted(rel.as_posix() for rel in (p.relative_to(root) for p in pathlib.Path(root).rglob(TEST_NAME) if p.is_file()) if ".git" not in rel.parts)
+
+
+def shardable_test_files(tests):
+    """The test files the shards, the Windows job and the sql job can run: every test file but those in NOT_SHARDED. It is applied
+    by the plan and not inside find_test_files, which tools/mutate_changed.py also uses to find the cases that cover a changed file
+    (tools/test_ci_select.py covers tools/ci_select.py)."""
+    return [f for f in tests if f not in NOT_SHARDED]
 
 
 def looks_like_test(name):
@@ -208,17 +260,51 @@ def settings_for(event, scope, windows, draft=False):
     return scope or "changed", windows or "auto"
 
 
-def pythons_for(event, action="", scope=""):
-    """The Pythons of the Linux jobs (#739). All four where a run proves a release or the tree that was merged: a push (to main, and
-    to a train branch, which this rule does not tell apart), so a break on 3.11 or 3.12 shows on main right after the merge, the
-    weekly schedule and a manual run with scope full. The oldest and the newest (3.10 and 3.13) for a pull request marked ready
-    (action ready_for_review), the run every pull request waits on. The oldest alone for every other run: a draft push, a push to a
-    pull request that is already ready and a manual run with scope changed."""
-    if event in ("push", "schedule") or (event == "workflow_dispatch" and scope == "full"):
+def reads_plant_input(path):
+    """True for a path the plant files read or import: a file under engines/windmill or one of PLANT_INPUTS."""
+    return path.startswith(WINDMILL_FOLDER) or any(path.startswith(i) if i.endswith("/") else path == i for i in PLANT_INPUTS)
+
+
+def requirements_changed(changed):
+    """True when the changed paths include a LangGraph requirements file (None, a change that could not be read, is false)."""
+    return any(path in REQUIREMENTS_FILES for path in changed or ())
+
+
+def pythons_for(event, action="", scope="", changed=None):
+    """The Pythons of the Linux jobs (#739). All four where a run proves a release: the weekly schedule and a manual run with scope
+    full. The newest (3.13) for a push to main and to a train branch, the merge run. The oldest (3.10) alone for every pull request
+    event, ready_for_review included, and for a manual run with scope changed, except that a pull request that changes a requirements
+    file (`changed`) runs 3.10 and 3.13, so each file is installed by a pull request. The action no longer changes the Pythons: it
+    stays in the signature so the callers do not move."""
+    if event == "schedule" or (event == "workflow_dispatch" and scope == "full"):
         return LINUX_PYTHONS
-    if event == "pull_request" and action == "ready_for_review":
-        return READY_PYTHONS
+    if event == "push":
+        return NEWEST_PYTHONS
+    if event == "pull_request" and requirements_changed(changed):
+        return REQUIREMENTS_PYTHONS
     return OLDEST_PYTHONS
+
+
+def shard_cap(pythons):
+    """The most Linux shards of a run: 8 for one Python, 5 for more than one (four Pythons of 8 shards would pass the 20 jobs that a
+    free account runs at once)."""
+    return MAX_SHARDS_ONE_PYTHON if len(tuple(pythons)) == 1 else MAX_SHARDS
+
+
+def gate_skips(changed, scope, pull_request):
+    """What a pull request leaves out that the merge run runs: {"plants": the reason or None, "restart": the reason or None,
+    "newest_python": the reason or None}. A reason means skipped. Nothing is skipped for any event but a pull request, for scope full,
+    or when the changed paths could not be read, so the push to main and the schedule run every file."""
+    skips = {"plants": None, "restart": None, "newest_python": None}
+    if not pull_request or scope == "full" or changed is None:
+        return skips
+    if not any(reads_plant_input(path) for path in changed):
+        skips["plants"] = "no engines/windmill change and no change to what the plants read or import"
+    if not any(path.startswith(SQL_RESTART_FOLDER) or path == SQL_RESTART_WORKFLOW for path in changed):
+        skips["restart"] = "no components/overnight-events-reader or ci.yml change"
+    if not requirements_changed(changed):
+        skips["newest_python"] = "no engines/langgraph requirements change"
+    return skips
 
 
 def windows_pythons_for(event):
@@ -286,18 +372,31 @@ def matrix(prefix, shards, pythons):
                         for i, files in enumerate(shards, 1) for python in pythons]}
 
 
-def build_plan(changed, tests, scope, windows, weights, linux_pythons=LINUX_PYTHONS):
+def build_plan(changed, tests, scope, windows, weights, linux_pythons=LINUX_PYTHONS, pull_request=False):
     chosen, why = select(changed, tests, scope)
+    skips = gate_skips(changed, scope, pull_request)
+    left_out = []
+    if skips["plants"]:
+        left_out = [f for f in chosen if f in WINDMILL_PLANT_FILES]
+        chosen = [f for f in chosen if f not in WINDMILL_PLANT_FILES]
     sql = [f for f in SQL_FILES if f in chosen]
     linux = [f for f in chosen if f not in sql]
     on_windows = windows_files(chosen, windows)
-    linux_shards = pack(linux, weights)
+    linux_shards = pack(linux, weights, max_shards=shard_cap(linux_pythons))
     # One Linux shard on one Python (3.10, the one the plan job has) and no Windows or SQL Server job: the plan job runs it, so a
     # small run is one billed job. A run of four Pythons is never inline.
     inline = linux_shards[0] if len(linux_shards) == 1 and tuple(linux_pythons) == OLDEST_PYTHONS and not on_windows and not sql else []
+    # What this run leaves out and why, for the plan summary (a pull request only, see gate_skips).
+    skipped = []
+    if left_out:
+        skipped.append(f"plant files ({len(left_out)}): {skips['plants']}")
+    if skips["restart"] and sql:
+        skipped.append(f"{SQL_RESTART_FILE}: {skips['restart']}")
+    if skips["newest_python"] and NEWEST_PYTHONS[0] not in linux_pythons:
+        skipped.append(f"Python {NEWEST_PYTHONS[0]}: {skips['newest_python']}")
     return {"why": why, "linux": [] if inline else linux_shards, "inline": inline,
             "windows": pack(on_windows, weights, target=WINDOWS_SHARD_TARGET_SECONDS), "sql": sql, "selected": chosen,
-            "docs_only": only_documentation(changed, scope)}
+            "docs_only": only_documentation(changed, scope), "sql_restart": not skips["restart"], "skipped": skipped}
 
 
 def changed_paths(base, head="HEAD"):
@@ -365,10 +464,10 @@ def plan_command(args):
         return 1
     draft = args.draft == "true"
     scope, windows = settings_for(args.event, args.scope, args.windows, draft)
-    linux_pythons = pythons_for(args.event, args.action, args.scope)
     changed = None if scope == "full" else changed_paths(args.base or base_for(args.event, args.ref_name, args.before, args.base_ref))
-    tests = find_test_files()
-    plan = build_plan(changed, tests, scope, windows, weights, linux_pythons)
+    linux_pythons = pythons_for(args.event, args.action, args.scope, changed)
+    tests = shardable_test_files(find_test_files())
+    plan = build_plan(changed, tests, scope, windows, weights, linux_pythons, pull_request=args.event == "pull_request")
     pythons = {"linux": linux_pythons, "windows": windows_pythons_for(args.event)}
     for os_name in ("linux", "windows"):
         shards = plan[os_name]
@@ -382,6 +481,7 @@ def plan_command(args):
     write_output("inline_pip", "true" if any(needs_langgraph(f) for f in plan["inline"]) else "false")
     write_output("sql", " ".join(plan["sql"]))
     write_output("sql_run", "true" if plan["sql"] else "false")
+    write_output("sql_restart", "true" if plan["sql_restart"] else "false")
     write_output("selected", str(len(plan["selected"])))
     write_output("docs_only", "true" if plan["docs_only"] else "false")
     lines = [f"scope {scope}, windows {windows}: {plan['why']}", f"selected {len(plan['selected'])} of {len(tests)} test files"]
@@ -392,6 +492,8 @@ def plan_command(args):
         for i, files in enumerate(plan[os_name], 1):
             lines.append(f"{os_name}-{i}: {len(files)} files, about {sum(weights['seconds'].get(f, weights['default_seconds']) for f in files)} s")
     lines.append("sql: " + (" ".join(plan["sql"]) or "none"))
+    lines += ["skipped on this run: " + text for text in plan["skipped"]] or ["skipped on this run: nothing"]
+    lines.append("not in a shard: " + ", ".join(f"{name} ({why})" for name, why in NOT_SHARDED.items()))
     print("\n".join(lines))
     write_summary("### Plan\n\n" + "\n".join("- " + line for line in lines))
     return 0

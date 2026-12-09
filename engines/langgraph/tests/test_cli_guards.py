@@ -1,0 +1,490 @@
+"""Guards of the commands of morning_check.py: `python engines/langgraph/tests/test_cli_guards.py`.
+
+The checkpoint file holds the night's Lite answers and the approver's raw token, Lite's answers and the approval file are
+untrusted, and a command that fails ends in one `stopped` line, not a traceback. It starts the real step runner with the
+test steps file and nights of tests/test_checkpoints.py (a temporary folder of its own), runs each command of
+morning_check.py as a separate process, and prints one FLAG line for each case. It exits 1 if one fails:
+- checkpoint-private: `run` makes a checkpoint file that is not there with mode 0600, under a umask of 022, and its
+  journal files too when they are there; a file that is there and owned by this account is set to 0600 with one warning
+  on stderr, by `run` and by `state`, and a private one is left alone with no warning. Windows has no mode: there the case
+  reads what `icacls` lists for the file (no inherited entry, one entry, the user's).
+- checkpoint-folder (Windows): a folder that gives Authenticated Users read is refused for `run` and `resume` with one
+  `stopped` line that names a folder under your own profile, no file is made and no step runs; after the entry is removed
+  the same folder runs. checkpoint-limit-failure (Windows): a new file that icacls cannot limit (icacls missing, no SID)
+  is deleted and refused. sddl-readers: which entries of a folder's rights give its files to other readers (all systems).
+- lite-required: `run` and `resume` with neither --lite-url nor --lite-replay exit 2 with "give --lite-url or
+  --lite-replay", run no step (no ledger run is started), and make no checkpoint file; `state` needs no Lite.
+- approval-file-refused: `resume --approval` with a file that is not there, a folder, text that is not JSON, UTF-16 JSON,
+  and JSON that is not an object (null, a list, a string, nested 100000 deep) prints one `stopped` line that names
+  --approval and the error's type, exits 1, runs no step, prints no traceback and none of the file's text, and the
+  thread still waits for approval. The same for a JSON object over 65536 bytes and one with an integer past 64 bits.
+  lite-required also checks that a --lite-replay file that is not there is one `stopped` line.
+- request-file-refused: the same for `run --request`.
+- json-file-limits: a file of exactly 65536 bytes (LISTEN_BODY_MAX) is read, one byte more is refused, and UTF-8 with a
+  byte order mark is read.
+- answer-cap: Lite's answer of exactly LITE_ANSWER_MAX_BYTES bytes is read, and one byte more, or twice the cap, is an
+  `error` answer that names the cap and none of the answer; a chunked answer is held to the same cap; a body shorter than
+  its Content-Length is an `error` answer that says IncompleteRead; cap+1 bytes with no Content-Length and the connection
+  held open end at once (a whole read would wait out the 60 s timeout), and an endless stream is read only to near the cap
+  (a stub server on 127.0.0.1 sends each).
+"""
+
+import http.server
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_checkpoints as c  # noqa: E402
+import test_offline as t  # noqa: E402
+
+MARKER = "marker-secret-text"
+NO_LITE = "give --lite-url or --lite-replay"
+
+
+def engine(d, port, *args, checkpoints, lite=None):
+    """One command of morning_check.py. `lite` is the thread whose replay file is given, or None for no Lite flag.
+    Gives (exit code, the last stdout line as JSON or {}, stdout, stderr)."""
+    cmd = [sys.executable, str(t.ENGINE / "morning_check.py"), *args, "--checkpoints", str(checkpoints), "--runner",
+           f"http://127.0.0.1:{port}", "--key-file", str(d / "key"), "--steps", str(d / "steps.json")]
+    if lite:
+        cmd += ["--lite-replay", str(d / f"lite-{lite}.json")]
+    p = subprocess.run(cmd, cwd=t.ROOT, capture_output=True, text=True, timeout=180)
+    last = (p.stdout.strip().splitlines() or ["{}"])[-1]
+    try:
+        doc = json.loads(last)
+    except ValueError:
+        doc = {}
+    return p.returncode, doc, p.stdout, p.stderr
+
+
+def icacls_listing(path):
+    """What `icacls` prints for a file or folder, as the runner's key file test reads it."""
+    return subprocess.run(["icacls", str(path)], capture_output=True, text=True).stdout
+
+
+def private(d, port):
+    """L1: a new checkpoint file is private to the account, and one that is there is made so."""
+    path = d / "private.sqlite"
+    old = os.umask(0o022)
+    try:
+        rc, st, _, err = engine(d, port, "run", "--thread", "cpa", "--request", str(d / "request-cpa.json"),
+                                checkpoints=path, lite="cpa")
+    finally:
+        os.umask(old)
+    ran = rc == 0 and st.get("next") == ["wait_for_approval"]
+    # A file that cannot be made (its folder is not there) is the SQLite error it was before the file was made first.
+    rc0, st0, _, err0 = engine(d, port, "run", "--thread", "cpg", "--request", str(d / "request-cpa.json"),
+                               checkpoints=d / "no-folder" / "c.sqlite", lite="cpa")
+    said = st0.get("stopped", "")
+    cannot_make = (rc0 == 1 and said == "Checkpoint file not opened: OperationalError: unable to open database file"
+                   and "Traceback" not in err0)
+    if os.name == "nt":
+        # The file is limited to this account by SID: no inherited entry, and one entry in all. The folder check that
+        # covers the -wal and -shm files is the checkpoint-folder case.
+        listing = icacls_listing(path)
+        limited = listing.count("(I)") == 0 and listing.count(":(") == 1 and os.environ["USERNAME"] in listing
+        ok = ran and path.exists() and limited and cannot_make
+        print(f"FLAG checkpoint-private {'PASS' if ok else 'FAIL'}: run={ran} file={path.exists()} limited={limited} "
+              f"cannot_make={cannot_make} stderr={err[-120:]!r} (Windows has no mode, so the rights icacls lists are checked)")
+        return ok
+    modes = {p.name: stat.S_IMODE(p.stat().st_mode) for p in d.glob("private.sqlite*")}
+    new_private = ran and bool(modes) and all(m == 0o600 for m in modes.values())
+    # SQLite removes the -wal and -shm files when the engine closes the file, so the glob above sees only the main file.
+    # Here this process holds the connection in WAL mode, and the side files are there.
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    held = d / "held.sqlite"
+    old = os.umask(0o022)
+    try:
+        conn = mc.checkpoint_file(held, "run")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE t (x)")
+        conn.execute("INSERT INTO t VALUES (1)")
+        conn.commit()
+        side = {p.name: stat.S_IMODE(p.stat().st_mode) for p in d.glob("held.sqlite*")}
+        conn.close()
+    finally:
+        os.umask(old)
+    side_private = len(side) > 1 and all(m == 0o600 for m in side.values())
+    # A file that is there and owned by this account is set to 0600 with one warning on stderr, by `run` and by `state`.
+    kept = d / "kept.sqlite"
+    kept.write_bytes(b"")
+    kept.chmod(0o640)
+    old = os.umask(0o022)
+    try:
+        rc2, _, _, err2 = engine(d, port, "run", "--thread", "cpb", "--request", str(d / "request-cpb.json"),
+                                 checkpoints=kept, lite="cpb")
+    finally:
+        os.umask(old)
+    narrowed = (rc2 == 0 and stat.S_IMODE(kept.stat().st_mode) == 0o600 and err2.count("warning:") == 1
+                and "0600" in err2)
+    kept.chmod(0o644)
+    rc3, st3, _, err3 = engine(d, port, "state", "--thread", "cpb", checkpoints=kept)
+    narrowed_by_state = (rc3 == 0 and st3 != {} and stat.S_IMODE(kept.stat().st_mode) == 0o600
+                         and err3.count("warning:") == 1)
+    # A file that is private already is left alone, with no warning.
+    rc4, _, _, err4 = engine(d, port, "state", "--thread", "cpb", checkpoints=kept)
+    quiet = rc4 == 0 and "warning" not in err4
+    ok = new_private and side_private and narrowed and narrowed_by_state and quiet and cannot_make
+    print(f"FLAG checkpoint-private {'PASS' if ok else 'FAIL'}: run={ran} modes={ {k: oct(v) for k, v in modes.items()} } "
+          f"held_open={ {k: oct(v) for k, v in side.items()} } existing_narrowed_by_run={narrowed} "
+          f"existing_narrowed_by_state={narrowed_by_state} private_file_quiet={quiet} cannot_make={cannot_make}")
+    return ok
+
+
+def checkpoint_folder(d, port):
+    """L5 (Windows): a folder that gives read to an account other than the user, System and Administrators is refused for
+    `run` and `resume` with one `stopped` line before SQLite connects, and the same folder without the entry is not."""
+    if os.name != "nt":
+        print("FLAG checkpoint-folder PASS: skipped, the folder rule is Windows only (checkpoint-private has the mode check)")
+        return True
+    folder = d / "open-folder"
+    folder.mkdir()
+    # Authenticated Users, by SID, may read what is made in the folder: what a folder under a drive root hands out.
+    grant = subprocess.run(["icacls", str(folder), "/grant", "*S-1-5-11:(OI)(CI)(R)"], capture_output=True)
+    path = folder / "c.sqlite"
+    before = len(t.calls(d))
+    rc, st, out, err = engine(d, port, "run", "--thread", "cpf", "--request", str(d / "request-cpa.json"),
+                              checkpoints=path, lite="cpa")
+    said = st.get("stopped", "")
+    refused_run = (rc == 1 and said.startswith("Checkpoint file not opened") and "your own profile" in said
+                   and not path.exists() and "Traceback" not in err and len(out.strip().splitlines()) == 1)
+    path.write_bytes(b"")
+    rc2, st2, _, err2 = engine(d, port, "resume", "--thread", "cpa", checkpoints=path, lite="cpa")
+    refused_resume = (rc2 == 1 and st2.get("stopped", "").startswith("Checkpoint file not opened")
+                      and "your own profile" in st2.get("stopped", "") and "Traceback" not in err2)
+    steps = t.steps_of(t.calls(d)[before:])
+    path.unlink()
+    subprocess.run(["icacls", str(folder), "/remove", "*S-1-5-11"], capture_output=True)
+    rc3, st3, _, _ = engine(d, port, "run", "--thread", "cpf", "--request", str(d / "request-cpa.json"),
+                            checkpoints=path, lite="cpa")
+    control = rc3 == 0 and st3.get("next") == ["wait_for_approval"]
+    ok = grant.returncode == 0 and refused_run and refused_resume and steps == [] and control
+    print(f"FLAG checkpoint-folder {'PASS' if ok else 'FAIL'}: granted={grant.returncode == 0} run_refused={refused_run} "
+          f"resume_refused={refused_resume} steps={steps} after_removing_the_entry_runs={control} stopped={said[:140]!r}")
+    return ok
+
+
+def limit_failure(d):
+    """L5 (Windows): a new checkpoint file that icacls cannot limit to the user (icacls missing, or no SID) is deleted and
+    refused, and the run does not go on with inherited rights."""
+    if os.name != "nt":
+        print("FLAG checkpoint-limit-failure PASS: skipped, the icacls step is Windows only")
+        return True
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    real_tool, real_sid = mc.system_tool, mc.windows_user_sid
+    # icacls is not at its System32 path (a missing program is an OSError, not a warning that lets the run go on), and
+    # whoami gives no SID (nothing to grant by).
+    setups = {"no-icacls": (lambda name: str(d / "no-such-folder" / name) if name.startswith("icacls") else real_tool(name),
+                            lambda: "S-1-5-21-1-2-3-1001"),
+              "no-sid": (real_tool, lambda: None)}
+    bad = []
+    for label, (tool, sid) in setups.items():
+        path = d / f"limit-{label}.sqlite"
+        mc.system_tool, mc.windows_user_sid = tool, sid
+        try:
+            try:
+                mc.private_file(path)
+                bad.append(f"{label}: no refusal")
+            except mc.CheckpointRefused as e:
+                if path.exists() or "could not be limited" not in str(e):
+                    bad.append(f"{label}: file_left={path.exists()} said={str(e)[:80]!r}")
+        finally:
+            mc.system_tool, mc.windows_user_sid = real_tool, real_sid
+    print(f"FLAG checkpoint-limit-failure {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:400]}")
+    return not bad
+
+
+def sddl_readers():
+    """L5: which entries of a folder's DACL give a file made in it to a reader that is not the user, System or
+    Administrators (the parse behind checkpoint-folder, so Linux runs it too)."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    me = "S-1-5-21-1-2-3-1001"
+    cases = [
+        ("user, system, administrators", f"D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{me})", []),
+        ("owner rights and creator owner", "D:PAI(A;OICI;FA;;;S-1-3-4)(A;OICIIO;FA;;;CO)(A;OICI;FA;;;BA)", []),
+        ("authenticated users read", "D:AI(A;OICI;0x1200a9;;;AU)(A;OICI;FA;;;SY)", ["AU"]),
+        ("a group by SID modify", f"D:AI(A;OICI;0x1301bf;;;S-1-5-32-545)(A;OICI;FA;;;{me})", ["S-1-5-32-545"]),
+        ("this folder only", "D:(A;;FR;;;BU)", []),
+        ("subfolders only", "D:(A;CI;FR;;;BU)", []),
+        ("inherit-only, files inherit", "D:(A;OIIO;FR;;;BU)", ["BU"]),
+        ("write without read", "D:(A;OICI;FW;;;BU)", []),
+        ("deny does not hide a grant", "D:(D;OICI;FA;;;BU)(A;OICI;FR;;;BU)", ["BU"]),
+        ("generic read for everyone", "D:(A;OICI;GR;;;WD)", ["WD"]),
+        ("null DACL", "D:NO_ACCESS_CONTROL", ["Everyone"]),
+        ("a right it does not know", "D:(A;OICI;CCDC;;;BU)", ValueError),
+        ("no DACL", "O:BAG:BA", ValueError),
+    ]
+    bad = []
+    for label, sddl, want in cases:
+        try:
+            got = mc.readers_in_sddl(sddl, me)
+        except ValueError:
+            got = ValueError
+        if got != want:
+            bad.append(f"{label}: {got}")
+    print(f"FLAG sddl-readers {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad, default=str)[:400]}")
+    return not bad
+
+
+def lite_required(d, port):
+    """L3: no Lite flag is refused before anything starts."""
+    seen = {}
+    ok = True
+    fresh = d / "no-lite.sqlite"
+    before = len(t.calls(d))
+    for label, args, path in (("run", ("run", "--thread", "cpc"), fresh),
+                              ("resume", ("resume", "--thread", "cpa"), d / "private.sqlite")):
+        rc, _, out, err = engine(d, port, *args, checkpoints=path)
+        good = rc == 2 and NO_LITE in err and "Traceback" not in err and not out.strip()
+        seen[label] = (good, rc, err[-100:])
+        ok = ok and good
+    steps = t.steps_of(t.calls(d)[before:])
+    made = fresh.exists()
+    rc3, st3, _, _ = engine(d, port, "state", "--thread", "cpa", checkpoints=d / "private.sqlite")
+    state_ok = rc3 == 0 and st3.get("next") == ["wait_for_approval"]
+    ok = ok and steps == [] and not made and state_ok
+    # A --lite-replay file that is not there is one `stopped` line too, before any step and any checkpoint file.
+    gone = d / "gone.sqlite"
+    rc4, st4, out4, err4 = engine(d, port, "run", "--thread", "cpc", checkpoints=gone, lite="no-such-replay")
+    replay_refused = (rc4 == 1 and st4.get("stopped", "").startswith("--lite-replay not read: ")
+                      and "Traceback" not in err4 and len(out4.strip().splitlines()) == 1 and not gone.exists()
+                      and t.steps_of(t.calls(d)[before:]) == [])
+    ok = ok and replay_refused
+    print(f"FLAG lite-required {'PASS' if ok else 'FAIL'}: steps_run={steps} file_made={made} state_without_lite={state_ok} "
+          f"replay_file_missing_refused={replay_refused} cases={json.dumps(seen)[:400]}")
+    return ok
+
+
+def bad_files(d):
+    """The shapes of a file that is not a JSON object, by label: the path of each, made here."""
+    shapes = {"not-json": f"{MARKER} is not json".encode("utf-8"),
+              "utf16": json.dumps({"a": MARKER}).encode("utf-16"),
+              "null": b"null", "list": b"[]", "string": json.dumps(MARKER).encode("utf-8"),
+              "deep": b"[" * 100000 + b"]" * 100000,
+              # a JSON object over the 65536 bytes the listener allows for the same token
+              "oversize": json.dumps({"pad": MARKER + "a" * 70000}).encode("utf-8"),
+              # an object with an integer SQLite cannot store: the checkpoint write would raise past the stopped line
+              "int65": b'{"a": 18446744073709551616}'}
+    paths = {}
+    for label, body in shapes.items():
+        paths[label] = d / f"bad-{label}.json"
+        paths[label].write_bytes(body)
+    paths["missing"] = d / "bad-missing.json"
+    paths["folder"] = d
+    return paths
+
+
+def refused_by(d, port, flag, make_args, label, path, **kw):
+    """(passed, detail) for one bad file: one `stopped` line that names the flag, exit 1, no step, no traceback, no text."""
+    before = len(t.calls(d))
+    rc, st, out, err = engine(d, port, *make_args(path), **kw)
+    stopped = st.get("stopped", "")
+    new = t.steps_of(t.calls(d)[before:])
+    good = (rc == 1 and stopped.startswith(flag) and new == [] and "Traceback" not in err and MARKER not in out + err
+            and len(out.strip().splitlines()) == 1)
+    return good, f"{label}: rc={rc} stopped={stopped[:80]!r} steps={new} err={err[-60:]!r}"
+
+
+def approval_file_refused(d, port):
+    """L4: `resume --approval` with a file that is not an object stops with one line."""
+    bad = []
+    for label, path in bad_files(d).items():
+        good, detail = refused_by(d, port, "--approval",
+                                  lambda p: ("resume", "--thread", "cpa", "--approval", str(p)), label, path,
+                                  checkpoints=d / "private.sqlite", lite="cpa")
+        if not good:
+            bad.append(detail)
+    rc, st, _, _ = engine(d, port, "state", "--thread", "cpa", checkpoints=d / "private.sqlite")
+    waits = rc == 0 and st.get("next") == ["wait_for_approval"]
+    ok = not bad and waits
+    print(f"FLAG approval-file-refused {'PASS' if ok else 'FAIL'}: still_waiting={waits} failed={json.dumps(bad)[:600]}")
+    return ok
+
+
+def request_file_refused(d, port):
+    """L4: `run --request` with a file that is not an object stops with one line, and no ledger run starts."""
+    bad = []
+    for label, path in bad_files(d).items():
+        good, detail = refused_by(d, port, "--request",
+                                  lambda p: ("run", "--thread", "cpd", "--request", str(p)), label, path,
+                                  checkpoints=d / "request.sqlite", lite="cpd")
+        if not good:
+            bad.append(detail)
+    print(f"FLAG request-file-refused {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:600]}")
+    return not bad
+
+
+def json_file_limits(d):
+    """L4: json_object_file reads a file of exactly the listener's cap, refuses one byte more, and reads a UTF-8 file with
+    a byte order mark, which Windows PowerShell 5.1 writes."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    cap = mc.LISTEN_BODY_MAX
+    shell = len(json.dumps({"pad": ""}))
+    cases = {"at-cap": (json.dumps({"pad": "a" * (cap - shell)}).encode("utf-8"), True),
+             "over-cap": (json.dumps({"pad": "a" * (cap - shell + 1)}).encode("utf-8"), False),
+             "bom": (b"\xef\xbb\xbf" + json.dumps({"pad": "a"}).encode("utf-8"), True)}
+    bad = []
+    for label, (body, readable) in cases.items():
+        path = d / f"limit-{label}.json"
+        path.write_bytes(body)
+        doc, stopped = mc.json_object_file(path, "--approval")
+        if readable != (isinstance(doc, dict) and stopped is None) or (not readable and str(cap) not in stopped):
+            bad.append(f"{label}: size={len(body)} doc={type(doc).__name__} stopped={stopped!r}")
+    print(f"FLAG json-file-limits {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:400]}")
+    return not bad
+
+
+class StubLite(http.server.BaseHTTPRequestHandler):
+    """Answers every POST with the body in `server.body`, as `server.mode` says: plain (a Content-Length), short (a
+    Content-Length 10 bytes more than the body, then the connection closes) or chunked."""
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body, mode = self.server.body, getattr(self.server, "mode", "plain")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        if mode in ("held", "endless"):
+            # No Content-Length: the body ends when the connection closes. `held` sends the body and then keeps the
+            # connection open until the test releases it, so a read that waits for the end waits out the client's 60 s
+            # timeout. `endless` sends filler until the client stops reading, and counts what it sent.
+            self.end_headers()
+            if mode == "held":
+                self.wfile.write(body)
+                self.wfile.flush()
+                self.server.release.wait(120)
+                return
+            filler = b"a" * 65536
+            while self.server.sent < len(body) * 4:
+                self.wfile.write(filler)
+                self.server.sent += len(filler)
+            return
+        if mode == "chunked":
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for start in range(0, len(body), 65536):
+                chunk = body[start:start + 65536]
+                self.wfile.write(f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        self.send_header("Content-Length", str(len(body) + (10 if mode == "short" else 0)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class QuietServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass  # the client closes after the cap, so the server's last write can fail
+
+
+def answer_of_size(size):
+    """A good tools/call answer (list_servers with one server) of exactly `size` bytes."""
+    def build(pad):
+        text = json.dumps({"servers": [{"name": "test-a", "pad": "a" * pad}]})
+        return json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": text}]}}).encode("utf-8")
+    base = len(build(0))
+    body = build(size - base)
+    assert len(body) == size, (len(body), size)
+    return body
+
+
+def answer_cap():
+    """L2: a Lite answer is read up to LITE_ANSWER_MAX_BYTES."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    cap = mc.LITE_ANSWER_MAX_BYTES
+    server = QuietServer(("127.0.0.1", 0), StubLite)
+    server.release, server.sent = threading.Event(), 0
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        lite = mc.LiteMCP(f"http://127.0.0.1:{server.server_address[1]}/mcp", "test-token")
+
+        def ask(size, mode="plain"):
+            server.body, server.mode = answer_of_size(size), mode
+            return lite("list_servers", {})
+        at_cap = ask(cap)
+        over = ask(cap + 1)
+        far_over = ask(cap * 2)
+        short = ask(1000, "short")
+        chunked = ask(1000, "chunked")
+        chunked_at_cap = ask(cap, "chunked")
+        chunked_over = ask(cap + 1, "chunked")
+        # cap+1 bytes with no Content-Length and the connection held open: the capped read returns at once.
+        started = time.monotonic()
+        held = ask(cap + 1, "held")
+        held_seconds = time.monotonic() - started
+        server.release.set()
+        # An endless stream: the engine stops reading near the cap, so the server sends little more than the cap.
+        server.sent = 0
+        endless = ask(cap, "endless")
+    finally:
+        server.release.set()
+        server.shutdown()
+        server.server_close()
+
+    def refused_over(answer):
+        return answer.get("status") == "error" and str(cap) in answer.get("message", "") and "servers" not in answer
+    read = isinstance(at_cap.get("servers"), list)
+    refused = refused_over(over)
+    # An answer far over the cap is refused the same way, and a chunked answer is read to the cap as a sized one is.
+    far = refused_over(far_over)
+    chunked_read = isinstance(chunked.get("servers"), list) and isinstance(chunked_at_cap.get("servers"), list)
+    chunked_refused = refused_over(chunked_over)
+    # A body shorter than its Content-Length is a dropped call, not a half answer parsed as JSON.
+    cut = (short.get("status") == "error" and "IncompleteRead" in short.get("message", "") and "servers" not in short)
+    # The bound is on the read itself: a whole read waits for the end of the held connection (60 s), and reads an endless
+    # stream to the server's last byte.
+    bounded = (refused_over(held) and held_seconds < 20 and refused_over(endless) and server.sent < cap * 2)
+    ok = read and refused and far and chunked_read and chunked_refused and cut and bounded
+    print(f"FLAG answer-cap {'PASS' if ok else 'FAIL'}: at_cap_read={read} over_cap={json.dumps(over)[:160]} far_over={far} "
+          f"chunked_read={chunked_read} chunked_over={chunked_refused} short_body={json.dumps(short)[:120]} "
+          f"held_seconds={held_seconds:.1f} endless_sent={server.sent} (the server's limit is {cap * 4})")
+    return ok
+
+
+def main():
+    d = Path(tempfile.mkdtemp(prefix="lg-cli-guards-"))
+    runner, port = c.start(d)
+    if runner is None:
+        print("FLAG setup FAIL: the runner did not answer /health")
+        return 1
+    results = {}
+
+    def case(name, run):
+        # An engine that lacks what a case needs is a FAIL line of that case, and the cases after it still run.
+        try:
+            results[name] = run()
+        except Exception as e:
+            print(f"FLAG {name} FAIL: {type(e).__name__}: {str(e)[:160]}")
+            results[name] = False
+    try:
+        case("checkpoint-private", lambda: private(d, port))
+        case("checkpoint-folder", lambda: checkpoint_folder(d, port))
+        case("checkpoint-limit-failure", lambda: limit_failure(d))
+        case("sddl-readers", sddl_readers)
+        case("lite-required", lambda: lite_required(d, port))
+        case("approval-file-refused", lambda: approval_file_refused(d, port))
+        case("request-file-refused", lambda: request_file_refused(d, port))
+        case("json-file-limits", lambda: json_file_limits(d))
+        case("answer-cap", answer_cap)
+    finally:
+        runner.terminate()
+        runner.wait(timeout=15)
+    return 0 if all(results.values()) and len(results) == 9 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

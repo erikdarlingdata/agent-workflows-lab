@@ -231,7 +231,9 @@ def run_main(args, graph, cls=None, command="resume", runner=False, err=None, ke
         m.AnswerServer = cls
     try:
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err if err is not None else sys.stderr):
-            code = m.main([command, "--checkpoints", "night.sqlite", "--thread", THREAD, *args])
+            # run and resume need a Lite flag; build_graph is a stand-in, so no request goes to this address.
+            code = m.main([command, "--checkpoints", "night.sqlite", "--thread", THREAD, "--lite-url",
+                           "http://127.0.0.1:9/", *args])
     except BaseException as e:
         code = f"{type(e).__name__}: {e}"
     finally:
