@@ -375,7 +375,7 @@ def workflow_problems(text):
                            "  group: ${{ github.workflow }}-${{ github.run_id }}\n  cancel-in-progress: false")
     # A permission of write anywhere but the alarm job, which holds issues: write and nothing else of write (checked in
     # tools/test_ci_alarm.py), would let a run change the repository.
-    outside_alarm = text.replace(jobs.get("alarm", "\0"), "")
+    outside_alarm = text.replace(jobs.get("alarm", "\0").rstrip("\n"), "")
     problems += [f"a permission of write: {line.strip()}" for line in outside_alarm.split("\n")
                  if not line.strip().startswith("#") and re.search(r":\s*write\b", line)]
     # An action named by a tag or a branch can be moved to other code: each one is pinned to the 40 hex digits of a commit.
@@ -554,11 +554,11 @@ WORKFLOW_PLANTS = [
     ("the schedule is gone", '  schedule:\n    - cron: "30 6 * * *"\n', ""),
     ("the schedule is weekly", '"30 6 * * *"', '"30 6 * * 0"'),
     ("the manual run is gone", "  workflow_dispatch:\n", ""),
-    ("the permissions can write", "  contents: read\n", "  contents: write\n"),
+    ("the permissions can write", "\npermissions:\n  contents: read\n", "\npermissions:\n  contents: write\n"),
     ("the permissions have no block", "permissions:\n  contents: read\n\n", ""),
-    ("a permission of write is added", "  contents: read\n", "  contents: read\n  pull-requests: write\n"),
+    ("a permission of write is added", "\npermissions:\n  contents: read\n", "\npermissions:\n  contents: read\n  pull-requests: write\n"),
     ("one job can write", "    timeout-minutes: 15\n    steps:\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n    steps:\n"),
-    ("a manual run cancels the daily run", "cancel-in-progress: false", "cancel-in-progress: true"),
+    ("a manual run cancels the daily run", "github.run_id }}\n  cancel-in-progress: false", "github.run_id }}\n  cancel-in-progress: true"),
     ("the runs share a group", "group: ${{ github.workflow }}-${{ github.run_id }}", "group: ${{ github.workflow }}-${{ github.ref }}"),
     ("a checkout is a tag", "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0\n        with:\n          persist-credentials: false\n      # No pip install",
      "actions/checkout@v6 # v6.1.0\n        with:\n          persist-credentials: false\n      # No pip install"),

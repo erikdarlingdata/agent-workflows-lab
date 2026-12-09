@@ -114,7 +114,7 @@ def alarm_problems(text, needed, event_test):
     if "uses:" in job:
         problems.append("the alarm uses an action, and it needs none")
     # No other job of the workflow, and not the workflow itself, can write.
-    outside = text.replace(job, "")
+    outside = text.replace(job.rstrip("\n"), "")
     problems += [f"a permission of write outside the alarm: {line.strip()}" for line in outside.split("\n")
                  if not line.strip().startswith("#") and re.search(r":\s*write\b", line)]
     return problems
