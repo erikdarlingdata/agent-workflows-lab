@@ -362,10 +362,11 @@ def hold_self_check():
 # call-log-append: a child that runs record_step.py, with the append to calls.jsonl made as Windows makes it (a move to
 # the end, then the write) and held between the two until the test sends a byte. A file object keeps what it is given
 # and writes it when it closes, so the stand-in keeps the text in write() and moves to the end and writes in __exit__:
-# a lock given up before the file closes is given up before the write. It sends "s" when it holds there and "l" just
-# before it takes the call log's lock (call_log.lock, where the file has one).
+# a lock given up before the file closes is given up before the write. It sends "s" when it holds there. At the call
+# log's lock (call_log.lock, where the file has one) it first tries the lock without waiting: it sends "L" when it got
+# it at once, and "l" when another open holds it, and then waits for it.
 APPEND_CHILD = r"""
-import builtins, os, runpy, socket, sys
+import builtins, ctypes, os, runpy, socket, sys
 here, port, name = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 sys.path.insert(0, here)
 sig = socket.create_connection(("127.0.0.1", port))
@@ -405,9 +406,22 @@ except ImportError:
 if call_log is not None:
     real_lock = call_log.lock
 
+    def took(f):
+        if os.name == "nt":
+            return bool(call_log._kernel32.LockFileEx(call_log.msvcrt.get_osfhandle(f.fileno()), 0x3, 0, 1, 0,
+                                                      ctypes.byref(call_log._Overlapped())))
+        try:
+            call_log.fcntl.flock(f.fileno(), call_log.fcntl.LOCK_EX | call_log.fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
     def lock(f):
-        sig.sendall(b"l")
-        real_lock(f)
+        if took(f):
+            sig.sendall(b"L")
+        else:
+            sig.sendall(b"l")
+            real_lock(f)
 
     call_log.lock = lock
 sys.argv = [os.path.join(here, "record_step.py"), name, sys.executable, "-c", "print('{}')"]
@@ -421,8 +435,8 @@ except SystemExit as e:
 def call_log_self_check():
     """(good, text): two calls whose appends to calls.jsonl come at once, in the order that loses a line where the move
     to the end and the write are two steps (Windows, #719): A moves to the end and is held; B starts and either moves to
-    the same end ("s") or waits for the lock A holds ("l"); A writes; B writes. Both lines must be in the log, A's
-    first. With no lock B writes its longer line at A's offset, over A's: the log holds B's line only, as wait-end
+    the same end ("s"), or takes the lock at once ("L": A gave it up before its write) and is let move to the same end,
+    or waits for the lock A holds ("l"); A writes; B writes. Both lines must be in the log, A's first. With no lock B writes its longer line at A's offset, over A's: the log holds B's line only, as wait-end
     lost its fixes write (steps=[check-resume, decide] with rc 0 and next [])."""
     d = Path(tempfile.mkdtemp(prefix="lg-calllog-"))
     srv = socket.create_server(("127.0.0.1", 0))
@@ -452,6 +466,8 @@ def call_log_self_check():
         b, conn_b = start("call-b", {"run_key": "b", "pad": "b" * 400})
         first_b = conn_b.recv(1)
         seen.append(first_b.decode() or "closed")
+        if first_b == b"L":
+            until_held(conn_b)
         conn_a.sendall(b"g")
         a.wait(timeout=120)
         if first_b == b"l":
