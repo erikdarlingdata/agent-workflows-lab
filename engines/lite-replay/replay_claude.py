@@ -7,7 +7,9 @@ written for one night, so a seat with no model sign-in can run the whole check. 
 Give the full path of Python too: claude_cli.py starts the command as it is and does not map `python` to the runner's Python
 (the runner maps it only in the commands of steps.json), so a box with `python3` and no `python` gets the error "the CLI did
 not start: FileNotFoundError". The `model` key is the name that the runner records for the step, so its output says `replay`
-and does not read as a run of a model.
+and does not read as a run of a model. The stand-in ends in an error result, and answers nothing, unless `--model` is `replay`,
+so a config that sets `claude_command` to it and leaves `model` at the committed default fails at once and does not log a
+replayed answer as a run of that model at cost 0.
 
 The step runner (engines/step-runner/agents/claude_cli.py) starts it in place of the CLI, with the arguments it gives the
 CLI, the prompt on stdin and the Lite token in LITE_MCP_TOKEN. It prints the stream-json events that parse_stream and
@@ -245,8 +247,13 @@ def run(argv, prompt, environ, out, err):
         return 0 if answer is not None else 1
 
     night = environ.get(NIGHT_ENV) or DEFAULT_NIGHT
-    emit(out, {"type": "system", "subtype": "init", "session_id": SESSION, "model": args.model or "replay", "tools": []})
+    emit(out, {"type": "system", "subtype": "init", "session_id": SESSION, "model": args.model, "tools": []})
     try:
+        if args.model != "replay":
+            # The runner records config["model"] as the model of the step and logs a cost from the result event. A replayed
+            # answer under another name (the committed default is `sonnet`) would be logged as a run of that model, at cost 0.
+            raise Refused(f"--model is {str(args.model)[:40]!r}, not 'replay': set \"model\": \"replay\" in the runner's config "
+                          "so that a replayed answer is not recorded as a run of a model")
         component = Path(args.system_prompt_file).parent.name
         doc = input_doc(prompt)
         finding_id = finding_id_of(doc)

@@ -21,8 +21,10 @@ Output: status, continue, number_check_input, messages.
     ok            number_check_input is ready: {data, report, allow, numbers_required}, and `ignore` when a name was left
                   out of the data (the names that the number check blanks out of the write-up, never as support).
                   numbers_required is always true, so a write-up with no number in it stops at the number check.
-                  messages has one line for each tool call that was left out of the data because its input has no
-                  server_name or names another server.
+                  messages has one line for each tool call that was left out of the data because it gave an error
+                  result, its input has no server_name or names another server, or it read another window than the
+                  night (as_of is not the end of the window, hours_back is not its hours, or either is missing, on a
+                  tool that takes them).
     unavailable   the tool data of the run was cut (tool_data_truncated), so a check against it cannot be trusted.
                   continue is false, and the report must say the numbers were not verified.
     the word of the investigation (precondition, error, unavailable or not_collected)
@@ -275,6 +277,56 @@ def without_echoed_inputs(result, given):
     return {k: v for k, v in result.items() if not (k in given and same_input_value(given[k], v))}
 
 
+# The tools of the investigation step that take neither `as_of` nor `hours_back` (engines/lite-replay/tools.json mirrors the
+# input schemas of Lite). Every other tool of the step reads a window, so a call of it is kept as data only for the window of the
+# night. A tool that is not named here and takes no window is left out of the data with a message, which fails closed: the
+# message says which call, and adding the name here is the fix.
+TOOLS_WITHOUT_WINDOW = frozenset({"list_servers", "get_collection_health"})
+# A time of a call that has no seconds (`2026-01-15T06:00Z`) gets `:00`, so it is compared as the time it stands for.
+MINUTE_TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d)(?=Z|[+-]\d\d:\d\d|\Z)")
+
+
+def night_window(finding):
+    """(window_end as an aware UTC time, hours of the window), from the finding that the investigation was given
+    (`investigate.finding`), or None when the finding has no window that reads, so there is none to compare a call with."""
+    investigate = finding.get("investigate")
+    inner = investigate.get("finding") if isinstance(investigate, dict) else None
+    if not isinstance(inner, dict):
+        return None
+    try:
+        start = mc.parse_time(inner.get("window_start"), require_offset=True)
+        end = mc.parse_time(inner.get("window_end"), require_offset=True)
+    except ValueError:
+        return None
+    seconds = (end - start).total_seconds()
+    return end, (int(seconds // 3600) if seconds % 3600 == 0 else seconds / 3600)
+
+
+def window_mismatch(given, window):
+    """The reason that the call with this input did not read the window of the night, or None when it did. as_of is compared
+    as the time it stands for (`Z` and `+00:00`, a fraction of a second, no seconds, and no offset, which reads as UTC as
+    Lite reads it, are the same time), hours_back as a number (`12` and `"12"`). A missing argument is another window:
+    Lite reads a missing as_of as now, and a missing hours_back as its own default."""
+    end, hours = window
+    given = given if isinstance(given, dict) else {}
+    reasons = []
+    as_of = given.get("as_of")
+    if "as_of" not in given:
+        reasons.append("its input has no as_of, the end of the window")
+    else:
+        try:
+            same = isinstance(as_of, str) and mc.parse_time(MINUTE_TIME.sub(r"\1:00", as_of.strip(), count=1)) == end
+        except ValueError:
+            same = False
+        if not same:
+            reasons.append("its as_of is not the end of the window")
+    if "hours_back" not in given:
+        reasons.append("its input has no hours_back, the hours of the window")
+    elif not same_input_value(given["hours_back"], hours):
+        reasons.append("its hours_back is not the hours of the window")
+    return "; ".join(reasons) or None
+
+
 def step_output(value):
     """The output of a step from what the step runner answered: its `output`, or the body of one of its refusals."""
     if isinstance(value, dict) and "exit_code" in value:
@@ -336,18 +388,30 @@ def run(doc, config):
     # call that is left out for its server gets a message, so that a stop of the number check is explained.
     # Names are compared by controls.name_key, as same_server compares them (field-1, finding 4 on #92).
     server = controls.name_key(finding["server"])
+    window = night_window(finding)
     results, messages, names = [], [], []
     for t in inv["tool_data"]:
-        if not isinstance(t, dict) or t.get("is_error"):
+        if not isinstance(t, dict):
+            continue
+        tool = str(t.get("tool"))[:80]
+        if t.get("is_error"):
+            # An error result is no data. It gets a message too, so the report shows the failed call and not a clean list.
+            messages.append(f"the call to {tool} was left out of the data: it gave an error result")
             continue
         given = t.get("input")
         named = controls.name_key(given.get("server_name")) if isinstance(given, dict) else None
-        tool = str(t.get("tool"))[:80]
         if named is not None and named == server and is_text_answer(t.get("result")):
             # Text, a list or a number: the investigation step calls an answer that is not an object one that could not
             # be checked, so the write-up has no claim to support from it.
             messages.append(f"the call to {tool} was left out of the data: its answer is not a JSON object")
             continue
+        if named is not None and named == server and window is not None and t.get("tool") not in TOOLS_WITHOUT_WINDOW:
+            # A call for another window (or with no window given) says nothing of this night: a peak of days earlier could
+            # back a number about last night. The investigation step's prompt tells the agent to pass the window of the input.
+            wrong = window_mismatch(given, window)
+            if wrong:
+                messages.append(f"the call to {tool} was left out of the data: {wrong}")
+                continue
         if named is not None and named == server:
             results.append(without_collected_text(without_echoed_inputs(t.get("result"), given), names))
             continue

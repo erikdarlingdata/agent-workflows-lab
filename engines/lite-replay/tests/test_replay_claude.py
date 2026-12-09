@@ -66,7 +66,7 @@ def real_config(running):
     """The runner's config for a seat with the replay: the url and token command of the recorded Lite, and the recorded CLI."""
     return {**claude_cli.DEFAULT_CONFIG, "lite_mcp_url": running.url,
             "lite_token_command": [sys.executable, "-c", "print('replay-token')"],
-            "claude_command": [sys.executable, str(REPLAY_CLAUDE)]}
+            "claude_command": [sys.executable, str(REPLAY_CLAUDE)], "model": "replay"}
 
 
 def investigation_input(finding_id, kind, server):
@@ -353,6 +353,20 @@ class RulesOfTheReplay(unittest.TestCase):
         self.assertEqual((final["subtype"], final["is_error"], cli.reason(), cli.code, "structured_output" in final, "result" in final),
                          ("error_during_execution", True, "replay_claude: no recorded answer of investigation-step "
                           "for finding deadlock-lab-q in night lab-night-1", 1, False, False))
+
+    def test_a_config_that_leaves_the_model_at_the_default_gets_an_error_and_no_replayed_answer(self):
+        # claude_command set to the replay with the committed default `model` used to give an ok answer logged as a run of that
+        # model at cost 0. The stand-in answers only for --model replay.
+        cli = InProcess()
+        config = {**real_config(self.lite), "model": claude_cli.DEFAULT_CONFIG["model"]}
+        self.assertNotEqual(config["model"], "replay")
+        out = claude_cli.run(json.dumps(self.findings[ANSWER_A]["investigate"]), LAB / "components" / "investigation-step",
+                             config, get_token=lambda _c: base.TOKEN, run_cli=cli)
+        self.assertEqual((out["status"], out["continue"], out["result"], out["messages"]), ("error", False, None, [run_failed(cli)]))
+        final = cli.final()
+        self.assertEqual((final["subtype"], final["is_error"], cli.code, "structured_output" in final), ("error_during_execution", True, 1, False))
+        self.assertTrue(cli.reason().startswith("replay_claude: --model is 'sonnet', not 'replay'"), cli.reason())
+        self.assertNotIn('"tool_use"', cli.stream)  # nothing was replayed
 
     def test_the_night_comes_from_the_environment_and_a_night_with_no_answers_gives_the_error(self):
         cli = InProcess(environ={replay_claude.NIGHT_ENV: "lab-night-2"})

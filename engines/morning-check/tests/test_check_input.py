@@ -18,6 +18,8 @@ import mc_common  # noqa: E402
 import write_report  # noqa: E402
 
 CONFIG = mc_common.load_config()
+# The window of the findings of these cases is 2026-01-15T00:00:00Z to 2026-01-15T06:00:00Z. A call that reads the night gives it.
+NIGHT = {"as_of": "2026-01-15T06:00:00Z", "hours_back": 6}
 CHECK = cb.MC.parents[1] / "components" / "number-check" / "check.py"
 # Every name that check_input.COLLECTED_TEXT_KEY lists (round 1 of PR 501: 15 of them were the end of no key of any case).
 TEXT_KEY_NAMES = ["text", "sql", "statement", "batch", "command", "query", "xml", "plan", "message", "note", "notes", "error",
@@ -137,10 +139,11 @@ class CallsLeftOut(unittest.TestCase):
         case = cb.load(cb.MC / "cases" / "check_input" / "builds-data-from-the-slice-and-tool-results.json")
         out = check_input.run(case["input"], CONFIG)
         self.assertEqual(out["messages"], [
+            "the call to get_deadlocks was left out of the data: it gave an error result",
             "the call to get_deadlocks was left out of the data: its input names a different server_name",
             "the call to get_deadlocks was left out of the data: its input has no server_name"])
 
-    def test_a_call_with_an_empty_input_or_no_input_is_named_and_a_call_that_errored_is_not(self):
+    def test_a_call_with_an_empty_input_or_no_input_is_named_and_so_is_a_call_that_errored(self):
         case = cb.load(cb.MC / "cases" / "check_input" / "builds-data-from-the-slice-and-tool-results.json")
         doc = json.loads(json.dumps(case["input"]))
         doc["investigation"]["tool_data"] = [
@@ -150,8 +153,97 @@ class CallsLeftOut(unittest.TestCase):
         out = check_input.run(doc, CONFIG)
         self.assertEqual(out["messages"], [
             "the call to get_blocking_stats was left out of the data: its input has no server_name",
-            "the call to get_waits was left out of the data: its input has no server_name"])
+            "the call to get_waits was left out of the data: its input has no server_name",
+            "the call to get_deadlocks was left out of the data: it gave an error result"])
         self.assertEqual(out["number_check_input"]["data"]["tool_results"], [])
+
+
+class WindowOfTheNight(unittest.TestCase):
+    """A call is data behind a number only when it read the window of the night: as_of the end of the window and hours_back the
+    hours of it. A peak of days earlier must not back a claim about last night."""
+    SERVER = "test-server-1"
+
+    def run_calls(self, *calls, window=True):
+        """check_input on the case with these calls, each a (tool, input without server_name, result). Returns the output."""
+        case = cb.load(cb.MC / "cases" / "check_input" / "builds-data-from-the-slice-and-tool-results.json")
+        doc = json.loads(json.dumps(case["input"]))
+        if not window:
+            del doc["finding"]["investigate"]
+        doc["investigation"]["tool_data"] = [
+            {"tool": tool, "input": dict(given, server_name=self.SERVER), "result": result, "is_error": False}
+            for tool, given, result in calls]
+        return check_input.run(doc, CONFIG)
+
+    def kept(self, out):
+        return [r["n"] for r in out["number_check_input"]["data"]["tool_results"]]
+
+    def test_a_call_for_the_window_of_the_night_is_kept(self):
+        out = self.run_calls(("get_blocking_stats", NIGHT, {"n": 1}))
+        self.assertEqual((out["status"], out["messages"], self.kept(out)), ("ok", [], [1]))
+
+    def test_the_same_time_and_the_same_hours_written_another_way_are_the_window(self):
+        for as_of in ("2026-01-15T06:00:00+00:00", "2026-01-15T06:00:00.000Z", "2026-01-15T06:00:00.0000000Z", "2026-01-15T06:00Z",
+                      "2026-01-15T07:00:00+01:00", "2026-01-15T06:00:00", " 2026-01-15T06:00:00Z "):
+            for hours in (6, 6.0, "6"):
+                with self.subTest(as_of=as_of, hours=hours):
+                    out = self.run_calls(("get_blocking_stats", {"as_of": as_of, "hours_back": hours}, {"n": 1}))
+                    self.assertEqual((out["messages"], self.kept(out)), ([], [1]))
+
+    def test_a_wider_hours_back_is_left_out_and_named(self):
+        for hours in (24, 7, 5, 6.5, True, None, "six"):
+            with self.subTest(hours=hours):
+                out = self.run_calls(("get_blocking_stats", {"as_of": NIGHT["as_of"], "hours_back": hours}, {"n": 1}))
+                self.assertEqual((out["messages"], self.kept(out)), (
+                    ["the call to get_blocking_stats was left out of the data: its hours_back is not the hours of the window"], []))
+
+    def test_an_as_of_of_another_time_is_left_out_and_named(self):
+        for as_of in ("2026-01-14T06:00:00Z", "2026-01-15T06:00:01Z", "2026-01-15T06:00:00-01:00", "yesterday", "", None, 20260115):
+            with self.subTest(as_of=as_of):
+                out = self.run_calls(("get_blocking_stats", {"as_of": as_of, "hours_back": 6}, {"n": 1}))
+                self.assertEqual((out["messages"], self.kept(out)), (
+                    ["the call to get_blocking_stats was left out of the data: its as_of is not the end of the window"], []))
+
+    def test_a_call_that_leaves_the_window_out_of_a_tool_that_takes_it_is_left_out_and_named(self):
+        tool = "get_blocking_stats"
+        out = self.run_calls((tool, {}, {"n": 1}), (tool, {"hours_back": 6}, {"n": 2}), (tool, {"as_of": NIGHT["as_of"]}, {"n": 3}))
+        self.assertEqual((out["messages"], self.kept(out)), ([
+            f"the call to {tool} was left out of the data: its input has no as_of, the end of the window; "
+            "its input has no hours_back, the hours of the window",
+            f"the call to {tool} was left out of the data: its input has no as_of, the end of the window",
+            f"the call to {tool} was left out of the data: its input has no hours_back, the hours of the window"], []))
+
+    def test_both_wrong_is_one_message_with_both_reasons(self):
+        out = self.run_calls(("get_wait_stats", {"as_of": "2026-01-10T06:00:00Z", "hours_back": 48}, {"n": 1}))
+        self.assertEqual(out["messages"], ["the call to get_wait_stats was left out of the data: its as_of is not the end of the "
+                                           "window; its hours_back is not the hours of the window"])
+
+    def test_a_tool_that_takes_no_window_is_kept_as_it_is(self):
+        out = self.run_calls(("get_collection_health", {}, {"n": 1}))
+        self.assertEqual((out["messages"], self.kept(out)), ([], [1]))
+
+    def test_only_the_wrong_call_is_left_out_and_the_right_one_stays(self):
+        out = self.run_calls(("get_blocking_stats", {"as_of": NIGHT["as_of"], "hours_back": 72}, {"n": 1}),
+                             ("get_blocking_stats", NIGHT, {"n": 2}))
+        self.assertEqual(self.kept(out), [2])
+        self.assertEqual(len(out["messages"]), 1)
+
+    def test_a_number_that_only_a_wider_call_holds_is_not_supported(self):
+        # The end to end case: the peak of 4242 came from 3 days back. With the window kept out of the data the number check
+        # cannot find it, and with the call kept (the old behavior) it passes.
+        case = cb.load(cb.MC / "cases" / "check_input" / "builds-data-from-the-slice-and-tool-results.json")
+        for given, supported in ((dict(NIGHT, hours_back=72), False), (NIGHT, True)):
+            with self.subTest(given=given):
+                doc = json.loads(json.dumps(case["input"]))
+                doc["investigation"]["result"]["summary"] = "The peak was 4242 blocked sessions."
+                doc["investigation"]["result"]["proposed_fix"] = None
+                doc["investigation"]["tool_data"] = [{"tool": "get_blocking_stats", "input": dict(given, server_name=self.SERVER),
+                                                      "result": {"peak_blocked_sessions": 4242}, "is_error": False}]
+                _, out = number_check(doc)
+                self.assertEqual([u["number"] for u in out["unsupported"]], [] if supported else ["4242"])
+
+    def test_a_finding_with_no_window_in_its_investigate_block_has_nothing_to_compare_with(self):
+        out = self.run_calls(("get_blocking_stats", {"as_of": "2026-01-01T00:00:00Z", "hours_back": 999}, {"n": 1}), window=False)
+        self.assertEqual((out["messages"], self.kept(out)), ([], [1]))
 
 
 class ServerOfTheFinding(unittest.TestCase):
@@ -175,7 +267,7 @@ class ServerOfTheFinding(unittest.TestCase):
         doc = json.loads(json.dumps(case["input"]))
         doc["finding"]["server"] = "test-straße"
         doc["investigation"]["tool_data"] = [
-            {"tool": "get_deadlocks", "input": {"server_name": "TEST-STRASSE "}, "result": {"deadlocks": 7}, "is_error": False}]
+            {"tool": "get_deadlocks", "input": {"server_name": "TEST-STRASSE ", **NIGHT}, "result": {"deadlocks": 7}, "is_error": False}]
         out = check_input.run(doc, CONFIG)
         self.assertEqual((out["status"], out["messages"]), ("ok", []))
         self.assertEqual(out["number_check_input"]["data"]["tool_results"], [{"deadlocks": 7}])
@@ -187,7 +279,7 @@ class ServerOfTheFinding(unittest.TestCase):
         doc = json.loads(json.dumps(case["input"]))
         doc["finding"]["server"] = " TEST-STRASSE "
         doc["investigation"]["tool_data"] = [
-            {"tool": "get_deadlocks", "input": {"server_name": "test-straße"}, "result": {"deadlocks": 7}, "is_error": False}]
+            {"tool": "get_deadlocks", "input": {"server_name": "test-straße", **NIGHT}, "result": {"deadlocks": 7}, "is_error": False}]
         out = check_input.run(doc, CONFIG)
         self.assertEqual((out["status"], out["messages"]), ("ok", []))
         self.assertEqual(out["number_check_input"]["data"]["tool_results"], [{"deadlocks": 7}])
@@ -587,8 +679,15 @@ class SupportOfMeasuredData(unittest.TestCase):
         doc["investigation"]["result"]["summary"] = summary
         doc["investigation"]["result"]["proposed_fix"] = None
         server = doc["finding"]["server"]
-        doc["investigation"]["tool_data"] = [{"tool": "get_blocked_process_reports",
-                                              "input": dict(given or {}, server_name=server),
+        # The call reads the window of the night, as the prompt tells the agent. A case that gives a hours_back of its own tests
+        # the echo of an input, which is not about the window, so it leaves the window out of the finding: with none there is
+        # nothing to compare the call with (WindowOfTheNight covers the window).
+        if given and "hours_back" in given:
+            del doc["finding"]["investigate"]
+            call = dict(given, server_name=server)
+        else:
+            call = dict(NIGHT, **(given or {}), server_name=server)
+        doc["investigation"]["tool_data"] = [{"tool": "get_blocked_process_reports", "input": call,
                                               "result": result, "is_error": False}]
         if finding_data is not None:
             doc["finding"]["data"] = finding_data
