@@ -1204,6 +1204,8 @@ class RunWithFakes(unittest.TestCase):
 
 
 FIXTURE = HERE / "fixtures" / "stream_blocking.jsonl"
+UNREAD_DEADLOCKS = ("the agent called get_deadlocks for this server and every call failed, so that part was not read "
+                    "and the write-up does not say so")
 ALLOWED = json.loads((COMPONENT / "tools.json").read_text(encoding="utf-8"))["tools"]
 
 
@@ -1385,7 +1387,8 @@ class ToolData(unittest.TestCase):
         text = "\n".join(lines[:-1] + [bomb_event, json.dumps(cli_doc(structured_output=FIXTURE_RESULT))]) + "\n"
         with unittest.mock.patch.object(json, "loads", deep_loads(raise_recursion)):
             out = Run(text).out
-        self.assertEqual((out["status"], out["messages"], len(out["tool_data"])), ("ok", [], 3))
+        # The fixture's get_deadlocks call failed and the write-up does not cite it, so ok is unavailable (UNREAD_DEADLOCKS).
+        self.assertEqual((out["status"], out["messages"], len(out["tool_data"])), ("unavailable", [UNREAD_DEADLOCKS], 3))
 
     def test_a_result_that_is_nested_too_deep_stays_text_and_the_stream_is_still_read(self):
         # A deep text needs only an answer with no crash. Whether the parser raises RecursionError for 200000 open
@@ -1499,7 +1502,8 @@ class ToolData(unittest.TestCase):
 
     def test_run_returns_tool_data_next_to_the_result_and_keeps_cost_and_turns_from_the_final_event(self):
         r = Run(stream_with_final())
-        self.assertEqual(r.out["status"], "ok")
+        # The fixture's get_deadlocks call failed and the write-up does not cite it, so the status is not ok.
+        self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [UNREAD_DEADLOCKS]))
         self.assertTrue(r.out["continue"])
         self.assertEqual(r.out["result"], FIXTURE_RESULT)
         self.assertEqual(r.out["cost_usd"], 0.1234)
