@@ -224,8 +224,9 @@ def case_build_findings_null_log():
     log_record(recs, server, first)["log"] = None
     log_record(recs, server, second)["log"] = envelope({"status": "precondition", "continue": False, "messages": ["no server"]})
     today = entries()
-    for collector in (first, second):
-        today[2]["collection_logs"][collector] = {"status": "error", "message": step_records.NO_LOG}
+    # The step that stopped said why (#192), so its status and message are the read error. A null log has no message.
+    today[2]["collection_logs"][first] = {"status": "error", "message": step_records.NO_LOG}
+    today[2]["collection_logs"][second] = {"status": "precondition", "message": "no server"}
     problems = differences("a null log", build_of(today), build_findings.run(
         {"servers": recs, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG))
     got = step_records.normalize({"servers": recs})["servers"][2]["collection_logs"]
@@ -264,6 +265,39 @@ def case_logs_two_records_for_one_collector():
     if reported.get("status") != "precondition":
         problems.append(f"write-report gave {reported.get('status')} for two records of one collector")
     return problems
+
+
+def failed_logs_of(answers):
+    """The collection_logs that normalize makes for one server whose log answers are `answers` (one for each collector x0, x1, ...)."""
+    logs = [{"row": {"server": "lab-a", "display_name": None, "collector": f"x{n}"}, "log": answer}
+            for n, answer in enumerate(answers)]
+    got = step_records.normalize({"servers": [{"srv": {"server": "lab-a", "display_name": None}, "logs": logs}]})
+    return got["servers"][0]["collection_logs"]
+
+
+def case_logs_runner_refusal_says_why():
+    """A log answer that is the refusal of the runner (429: Lite was never called) gives its text as the message, and its word
+    as the status. A step answer with a status and messages gives both, and an `empty` with no collection_log is an error."""
+    said = "step morning-check-read-collection-log is already running, the most at once is 2. Try again later"
+    got = failed_logs_of([
+        {"status": "error", "continue": False, "error": said},
+        {"exit_code": 1, "status": "precondition", "continue": False,
+         "output": {"status": "precondition", "continue": False, "messages": ["no server", "again"]}},
+        {"exit_code": 1, "status": "empty", "continue": False, "output": {"status": "empty", "messages": ["none"]}},
+        {"exit_code": 1, "status": "error", "continue": False, "output": {"status": "error", "messages": ["a" + chr(0x202e) + "b"]}},
+    ])
+    want = {"x0": {"status": "error", "message": said}, "x1": {"status": "precondition", "message": "no server; again"},
+            "x2": {"status": "error", "message": "none"}, "x3": {"status": "error", "message": "a\\u202eb"}}
+    return differences("the reasons of the failed log reads", want, got)
+
+
+def case_logs_answer_with_no_message():
+    """A log answer that says nothing (null, an object with no messages, text that is not an object, a blank message) keeps the
+    fixed sentence and the word error."""
+    fixed = {"status": "error", "message": step_records.NO_LOG}
+    got = failed_logs_of([None, {"exit_code": 1, "status": "precondition", "continue": False, "output": {"messages": []}},
+                          "text", {"status": "error", "error": "  "}])
+    return differences("the answers with no message", {f"x{n}": fixed for n in range(4)}, got)
 
 
 def case_logs_cross_lite_to_gate_and_normalize():
@@ -545,10 +579,12 @@ def plant_logs_that_miss_the_error(logs, server):
     return {c: v for c, v in found.items() if v.get("status") != "error"} if isinstance(found, dict) else found
 
 
-def logs_read_wrongly(logs, server, same=None, key=None, refuse_duplicates=True):
-    """collection_logs_of with one rule broken: `same(row, server)` says whether a row is the server's, `key(row, place)` keys it."""
+def logs_read_wrongly(logs, server, same=None, key=None, refuse_duplicates=True, failed=None):
+    """collection_logs_of with one rule broken: `same(row, server)` says whether a row is the server's, `key(row, place)` keys it,
+    `failed(answer)` is the collection_log of an answer that gave none."""
     same = same or (lambda row, wanted: controls.name_key(row.get("server")) == controls.name_key(wanted))
     key = key or (lambda row, place: row.get("collector"))
+    failed = failed or step_records.failed_log
     found = {}
     for place, record in enumerate(logs):
         if not same(record["row"], server):
@@ -557,8 +593,16 @@ def logs_read_wrongly(logs, server, same=None, key=None, refuse_duplicates=True)
             raise step_records.DuplicateRecord("twice")
         out = step_records.step_output(record.get("log"))
         given = out.get("collection_log") if isinstance(out, dict) else None
-        found[key(record["row"], place)] = given or {"status": "error", "message": step_records.NO_LOG}
+        found[key(record["row"], place)] = given or failed(out)
     return found
+
+
+def plant_logs_with_the_fixed_sentence(logs, server):
+    return logs_read_wrongly(logs, server, failed=lambda answer: {"status": "error", "message": step_records.NO_LOG})
+
+
+def plant_logs_without_a_message_say_nothing(logs, server):
+    return logs_read_wrongly(logs, server, failed=lambda answer: {"status": "error", "message": ""})
 
 
 def plant_logs_of_every_server(logs, server):
@@ -665,6 +709,10 @@ PLANTS = [
      plant_entry_without_logs, "logs_cross_lite_to_gate_and_normalize"),
     ("null-log-is-an-error", "a log that gave no answer or no collection_log is left out", "collection_logs_of",
      plant_logs_that_miss_the_error, "build_findings_null_log"),
+    ("failed-log-says-why", "a runner refusal or a stopped step reads as the fixed sentence", "collection_logs_of",
+     plant_logs_with_the_fixed_sentence, "logs_runner_refusal_says_why"),
+    ("failed-log-no-message", "an answer with no message gets no sentence", "collection_logs_of",
+     plant_logs_without_a_message_say_nothing, "logs_answer_with_no_message"),
     ("no-servers-key-added", "normalize adds a null servers key to a document that has none", "normalize",
      plant_normalize_adds_a_servers_key, "stand_in_without_a_servers_key"),
     ("stand-in-without-key", "the stand-in is made only when the document has a servers key", "normalize",
@@ -709,7 +757,7 @@ class Cases(unittest.TestCase):
                 self.assertTrue(found, f"the planted defect '{description}' passed {case}")
         self.assertEqual(sorted({rule for rule, *_ in PLANTS}), sorted({
             "server-name", "null-read-is-missing", "display-name", "logs-read", "logs-server-filter", "logs-collector-key",
-            "logs-duplicate-is-a-precondition", "logs-cross-test", "null-log-is-an-error", "no-servers-key-added",
+            "logs-duplicate-is-a-precondition", "logs-cross-test", "null-log-is-an-error", "failed-log-says-why", "failed-log-no-message", "no-servers-key-added",
             "stand-in-without-key", "stand-in-server", "stand-in-only-when-stopped", "neither-shape-refused", "investigation-id", "fix-test-id",
             "fix-test-null", "today-shape-kept"}))
 

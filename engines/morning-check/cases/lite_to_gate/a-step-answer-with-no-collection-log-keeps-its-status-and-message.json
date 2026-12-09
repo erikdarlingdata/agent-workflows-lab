@@ -1,0 +1,29 @@
+{
+ "description": "A step that stopped before it read the log answers with a status and a message and no collection_log. The failed read carries that status word and that message, with the escapes written (#192). The status word of the step is the status of this step too.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": ["deadlocks"],
+  "schedules": {
+   "deadlocks": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}}
+  },
+  "logs": [
+   {
+    "row": {"server": "test-server-1", "display_name": null, "collector": "deadlocks"},
+    "log": {"exit_code": 1, "status": "precondition", "continue": false, "output": {"status": "precondition", "continue": false, "messages": ["server and collector are required", "second line"]}}
+   }
+  ]
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": true,
+  "gate_input": {
+   "runs": [],
+   "read_errors": [
+    {"source": "deadlocks", "message": "get_collection_log answered precondition: server and collector are required; second line"}
+   ]
+  }
+ }
+}

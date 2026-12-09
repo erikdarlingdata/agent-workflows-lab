@@ -1,5 +1,5 @@
 {
- "description": "A log answer that gave no collection_log (here the refusal of a step that did not run) reads as a failed read of that collector: an error word with the message of the step_records reader, and no run. The other collector's log is read as it is.",
+ "description": "A log answer that gave no collection_log and no message (a step that stopped without a line, and a null answer) reads as a failed read of that collector: an error word with the fixed message of the step_records reader, and no run (#192 keeps this sentence only for an answer with no message).",
  "input": {
   "server": "test-server-1",
   "window_end": "2026-01-15T06:00:00Z",
@@ -13,7 +13,7 @@
   "logs": [
    {
     "row": {"server": "test-server-1", "display_name": null, "collector": "deadlocks"},
-    "log": {"exit_code": 1, "status": "precondition", "continue": false, "output": {"status": "precondition", "continue": false, "messages": ["no server"]}}
+    "log": {"exit_code": 1, "status": "error", "continue": false, "output": {"status": "error", "continue": false, "messages": []}}
    },
    {
     "row": {"server": "test-server-1", "display_name": null, "collector": "query_store"},

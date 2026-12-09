@@ -763,8 +763,19 @@ class RecordLogs(unittest.TestCase):
          "logs-records-give-the-gate-input-of-collection-logs"),
         ("duplicate: two records for one server and collector are accepted", "if collector in found:", "if False:",
          "two-records-for-one-server-and-collector-are-a-precondition"),
-        ("no collection_log: a log with none reads as a clean empty log", 'given or {"status": "error", "message": NO_LOG}',
+        ("no collection_log: a log with none reads as a clean empty log", "given or failed_log(log)",
          'given or {"runs": []}', "a-record-with-no-collection-log-is-a-failed-read"),
+        # #192: the reason of a failed log read is carried, and the fixed sentence is for an answer with no message.
+        ("a runner refusal of the log read reads as no answer", "given or failed_log(log)",
+         'given or {"status": "error", "message": NO_LOG}', "a-runner-refusal-of-the-log-read-says-why"),
+        ("an answer with no message gets an empty message", 'return {"status": "error", "message": NO_LOG}',
+         'return {"status": "error", "message": ""}', "a-record-with-no-collection-log-is-a-failed-read"),
+        ("the status of the step answer is not carried", 'word = status if status in mc.NON_DATA and status != "empty" else "error"',
+         'word = "error"', "a-step-answer-with-no-collection-log-keeps-its-status-and-message"),
+        ("only the first message of the step answer is carried", '"; ".join(lines)', "lines[0]",
+         "a-step-answer-with-no-collection-log-keeps-its-status-and-message"),
+        ("an empty step answer with no collection_log reads as Lite's empty", 'status in mc.NON_DATA and status != "empty"',
+         "status in mc.NON_DATA", "an-empty-step-answer-with-no-collection-log-is-not-a-clean-log"),
         ("a list that is not records is accepted",
          'if not isinstance(logs, list) or not all(isinstance(r, dict) and isinstance(r.get("row"), dict) for r in logs):',
          "if not isinstance(logs, list):", "logs-that-are-not-records-are-a-precondition"),
@@ -782,6 +793,15 @@ class RecordLogs(unittest.TestCase):
                         return lite_to_gate.run(case["input"], CONFIG)
                 self.assertTrue(plant_caught(case, description, run_planted, name),
                                 f"the planted defect {description!r} passed {name}")
+
+    def test_the_refusal_text_of_the_log_read_shows_no_token(self):
+        """The reason of a failed log read comes from a step, so Lite's token is hidden in it as in every message of a read error (#192)."""
+        case = cb.load(cb.MC / "cases" / "lite_to_gate" / "a-runner-refusal-of-the-log-read-says-why.json")
+        doc = copy.deepcopy(case["input"])
+        doc["logs"][0]["log"]["error"] = "refused for the token tok-1234 here"
+        got = lite_to_gate.run(doc, CONFIG, token_reader=lambda: "tok-1234")
+        message = got["gate_input"]["read_errors"][0]["message"]
+        self.assertEqual(message, "get_collection_log answered error: refused for the token [hidden] here")
 
     def test_logs_and_collection_logs_together_fail_without_the_check(self):
         name = "logs-and-collection-logs-together-are-a-precondition"

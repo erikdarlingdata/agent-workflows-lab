@@ -11,7 +11,8 @@ left as it is, and a value that holds a record of another shape reaches the step
                     `[{"row": {server, display_name, collector}, "log": the answer of read-collection-log}]`, for every
                     server. `collection_logs_of` keeps the records whose row.server is the server of the record (by
                     controls.name_key) and keys them by row.collector. lite-to-gate reads its `logs` input through the same
-                    function. A `log` with no `collection_log` reads as a failed read. Two records for one server and
+                    function. A `log` with no `collection_log` reads as a failed read that says why when the answer says (#192: the status and
+                    messages of the step, or the `error` of a runner refusal), else with the fixed sentence NO_LOG. Two records for one server and
                     one collector are a precondition: the records are left as they are, so the step refuses them.
                     An answer that is null (the item was skipped or stopped, rule 4) is left out, so it reads as a missing
                     answer, as an entry with no such key does today. With no records at all (null, [] or {}) and a `listed`
@@ -31,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import controls  # noqa: E402
+import mc_common as mc  # noqa: E402
 from check_input import step_output  # noqa: E402
 
 STAND_IN = "(server list)"
@@ -69,8 +71,25 @@ def collection_logs_of(logs, server):
             raise DuplicateRecord("logs holds two records for one server and one collector")
         log = step_output(record.get("log"))
         given = log.get("collection_log") if isinstance(log, dict) else None
-        found[collector] = given or {"status": "error", "message": NO_LOG}
+        found[collector] = given or failed_log(log)
     return found
+
+
+def failed_log(log):
+    """The collection_log that stands for a log answer that gave none (#192). The answer of a step that stopped has a status and
+    its messages, and the refusal of the runner (429, say, where Lite was never called) has its `error` as the one message
+    (check_input.step_output). Their reason is carried: the status when it is one of Lite's words that is not `empty` (an
+    `empty` that carries no collection_log must never read as a clean log), else `error`, and the messages joined, with the
+    escapes written and the cut at 200 as lite_to_gate cuts Lite's message. lite_to_gate hides the token in it when it reads
+    the envelope (run_rows), as it does in every other message of a read error. An answer with no message, and an answer that
+    is not an object, give the fixed NO_LOG sentence."""
+    said = log.get("messages") if isinstance(log, dict) else None
+    lines = [m for m in said if isinstance(m, str) and m.strip()] if isinstance(said, list) else []
+    if not lines:
+        return {"status": "error", "message": NO_LOG}
+    status = log.get("status")
+    word = status if status in mc.NON_DATA and status != "empty" else "error"
+    return {"status": word, "message": mc.cut_whole_escapes(mc.shown("; ".join(lines)), 200)}
 
 
 def entry_of(record):
