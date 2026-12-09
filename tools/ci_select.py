@@ -18,16 +18,16 @@ What starts a run, and with which scope and windows input (settings_for), agains
 - A push to main: scope changed, windows auto, against the commit before the push, to catch what a merge did to the tests.
 - A push to a train/** branch: scope changed, windows auto, against main, so a merge train is one push.
 - workflow_dispatch: the inputs scope and windows (changed and auto when empty), against main.
-- The weekly schedule: scope full, windows yes.
+- The daily schedule: scope full, windows yes.
 The plan names the Windows files of a ready pull request, a push, the schedule, and a manual run with auto or yes, but the workflow
-starts the Windows job only on a push to main, the weekly schedule and a manual run with windows yes (#554). A pull request and a
+starts the Windows job only on a push to main, the daily schedule and a manual run with windows yes (#554). A pull request and a
 push to a train/** branch never run it.
 
 Pythons (pythons_for, windows_pythons_for). The Actions budget is small, so four Pythons run only where they prove a release. Linux
-runs 3.10, 3.11, 3.12 and 3.13 as parallel jobs for the weekly schedule and a manual run with scope full. A push to main or to a
+runs 3.10, 3.11, 3.12 and 3.13 as parallel jobs for the daily schedule and a manual run with scope full. A push to main or to a
 train branch (the merge run) runs 3.13. Every pull request event, ready_for_review included, runs 3.10 only, except a pull request
 that changes engines/langgraph/requirements.txt or requirements-py310.txt, which runs 3.10 and 3.13 so each file is installed by a pull
-request. A manual run with scope changed runs 3.10 only (the run of a plant). Windows runs on the merge run only: a push to main runs 3.13, the weekly schedule and
+request. A manual run with scope changed runs 3.10 only (the run of a plant). Windows runs on the merge run only: a push to main runs 3.13, the daily schedule and
 a manual run with windows yes run 3.10 and 3.13. Each job is named for its shard and Python, and `check` requires each job the plan
 named to have succeeded. A job also gets EXPECTED_PYTHON, and `run` fails before any file when the Python it runs is another one
 (#554). A run of one Python packs its Linux files into at most 8 shards, a run of several into at most 5 (shard_cap).
@@ -48,7 +48,7 @@ What runs (the rules the cases in tools/test_ci_select.py pin):
   rule has no map of dependents: a test can read code through an import that no map of folders follows (#554). A rename counts as
   the delete of its old path and the add of its new one, so a move out of a folder is a change to that folder.
 - Documentation only is a .md file in the top folder (README.md, CONTRIBUTING.md and their like), which no test reads. A change of
-  such files alone runs no test file. A .md file in a component, engine or prompts/ folder is read by tests, so it runs every file.
+  such files alone runs no test file. A .md file in a component or engine folder is read by tests, so it runs every file.
 - A git error while reading the changes runs every file.
 - Windows input no runs no Windows file. Inputs yes and auto run the whole Windows set (WINDOWS_SET) among the selected files, so
   a ready pull request and a push run every Windows file whenever a test file runs.
@@ -148,7 +148,7 @@ SQL_FILES = ("components/overnight-events-reader/test_events.py", "components/ru
 # in a copy of the flow and check that a case fails, so they test the test code and run on a pull request only when it changes
 # engines/windmill (planted_push asserts that its anchor appears once in push.py). The restart test of the events reader stops and
 # starts system_health, and runs on a pull request only when it changes the reader or the workflow (the image pin, the install
-# steps). A push to main, a push to a train branch, a manual run and the weekly schedule run both.
+# steps). A push to main, a push to a train branch, a manual run and the daily schedule run both.
 WINDMILL_PLANT_FILES = tuple(f"engines/windmill/tests/test_morning_check_flow_push_plants_{n}.py" for n in (1, 2, 3))
 WINDMILL_FOLDER = "engines/windmill/"
 # What the plant files read or import from outside engines/windmill (a folder ends in a slash, a file does not). The Windmill flow tests
@@ -242,13 +242,13 @@ def unpicked_test_files(root=ROOT):
 
 def is_documentation(path):
     """True for a .md file in the top folder (README.md, CONTRIBUTING.md and their like): no test reads one. A .md file in a
-    component, engine or prompts folder is read by tests, so it is not documentation here (#554). A name with a trailing space or a
+    component or engine folder is read by tests, so it is not documentation here (#554). A name with a trailing space or a
     control character such as a newline is not a plain .md file, so it runs every file (#558)."""
     return "/" not in path and path.endswith(".md") and path.isprintable() and path == path.strip()
 
 
 def settings_for(event, scope, windows, draft=False):
-    """(scope, windows) of a run: the weekly schedule runs full with Windows, a pull request runs the changed scope (Linux only
+    """(scope, windows) of a run: the daily schedule runs full with Windows, a pull request runs the changed scope (Linux only
     while it is a draft), a push to main or to a train branch runs the changed scope with auto, and a manual run takes its inputs
     (changed and auto when empty)."""
     if event == "schedule":
@@ -271,7 +271,7 @@ def requirements_changed(changed):
 
 
 def pythons_for(event, action="", scope="", changed=None):
-    """The Pythons of the Linux jobs (#739). All four where a run proves a release: the weekly schedule and a manual run with scope
+    """The Pythons of the Linux jobs (#739). All four where a run proves a release: the daily schedule and a manual run with scope
     full. The newest (3.13) for a push to main and to a train branch, the merge run. The oldest (3.10) alone for every pull request
     event, ready_for_review included, and for a manual run with scope changed, except that a pull request that changes a requirements
     file (`changed`) runs 3.10 and 3.13, so each file is installed by a pull request. The action no longer changes the Pythons: it
@@ -308,7 +308,7 @@ def gate_skips(changed, scope, pull_request):
 
 
 def windows_pythons_for(event):
-    """The Pythons of the Windows jobs, which run on the merge run only: a push to main runs the newest, the weekly schedule and a
+    """The Pythons of the Windows jobs, which run on the merge run only: a push to main runs the newest, the daily schedule and a
     manual run with windows yes run the oldest and the newest."""
     return WINDOWS_PUSH_PYTHONS if event == "push" else WINDOWS_PYTHONS
 

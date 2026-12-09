@@ -2,14 +2,14 @@
 # a .md file in the top folder runs every test file (#554), except what the pull request gate skips: the three plant-only Windmill
 # files unless the pull request changes engines/windmill or a path they read or import (PLANT_INPUTS), and the restart test of the events reader (test-restart.sql) unless it
 # changes components/overnight-events-reader or this file. A push to main or to a train branch (the merge run), a manual run and the
-# weekly schedule run every file. tools/test_ci_select.py is in no shard: the plan job runs it. A pull request runs on Linux only,
-# ready or draft, and its sql job also runs the T-SQL test files (#587). The Actions budget is small, so four Pythons run only for
-# a release. Linux runs each shard on Python 3.10, 3.11, 3.12 and 3.13 as parallel jobs for the weekly schedule and a manual run
+# daily schedule run every file. tools/test_ci_select.py is in no shard: the plan job runs it, on Python 3.10, on every event. A pull
+# request runs on Linux only, ready or draft, and its sql job also runs the T-SQL test files (#587). Four Pythons run only for
+# a release. Linux runs each shard on Python 3.10, 3.11, 3.12 and 3.13 as parallel jobs for the daily schedule and a manual run
 # with scope full, on 3.13 for a push to main or to a train branch, and on 3.10 only for every pull request event (3.10 and 3.13 when it changes a LangGraph requirements file) and for a manual
 # run with scope changed (#554, #739). A run of one Python has up to 8 shards, a run of several up to 5.
-# The Windows job runs on the merge run: a push to main on 3.13, the weekly schedule and a manual run with windows yes
+# The Windows job runs on the merge run: a push to main on 3.13, the daily schedule and a manual run with windows yes
 # (gh workflow run ci.yml --ref <branch> -f scope=changed -f windows=yes) on 3.10 and 3.13.
-# The schedule runs every file once a week. Only a draft pull request with no server file selected (or a manual run with windows no
+# The schedule runs every file once a day. Only a draft pull request with no server file selected (or a manual run with windows no
 # and none) has files few enough to run in the plan job itself: every code change selects the two server files, so the sql job
 # starts, and no other run is inline. The last job, ci-ok, fails when a job the plan asked for did
 # not succeed or when a change that is not documentation selected no file: it is the one check to read, and the one that can be
@@ -34,9 +34,9 @@ on:
         # Quoted: unquoted yes and no read as booleans, and a run started with windows=yes is refused.
         options: ["auto", "yes", "no"]
         default: auto
-  # Sunday 06:00 UTC: every file, with Windows.
+  # Every day at 06:00 UTC: every file, with Windows. The alarm job at the end opens or updates an issue when this run is not green.
   schedule:
-    - cron: "0 6 * * 0"
+    - cron: "0 6 * * *"
 
 # A new push to a pull request cancels the run it replaces. Every other run has a group of its own and is never cancelled.
 concurrency:
@@ -78,6 +78,11 @@ jobs:
       # stderr and the cases print to stdout, so the two go to files of their own and the rule reads the stderr file alone: the
       # order of two streams in one file never decides it, with or without python3 -u (#572). Each read ends in || true, so a file
       # with no such line reaches the if below and the ::error:: line prints (bash -e -o pipefail stops the step at the grep first).
+      # The cases run on Python 3.10, the lab minimum, on every event: this is their only run, and before it the runner's own
+      # python3 ran them, so a 3.10 break showed nowhere.
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.10"
       - name: Cases of the selector
         shell: bash
         run: |
@@ -155,7 +160,7 @@ jobs:
           EXPECTED_PYTHON: ${{ matrix.python }}
         run: python tools/ci_select.py run $FILES
 
-  # The merge run only (#554): a push to main, the weekly run, and a manual run with windows yes. A pull request and a push to
+  # The merge run only (#554): a push to main, the daily run, and a manual run with windows yes. A pull request and a push to
   # train/** never start it, because a Windows minute costs more than a Linux one (a train's Windows proof is a run on the lab test
   # machine). The same test is in the WINDOWS_RUN
   # line of ci-ok, so a skipped job is not read as one the plan asked for.
@@ -251,7 +256,7 @@ jobs:
       # the line it prints on success. A SKIP line (a case the instance cannot run) is shown and does not fail the file, as the
       # file's own last line says. test-restart.sql runs last: it stops and starts system_health, which no other file may see
       # half done. All four files run here, in the container, and none is left to a lab machine (a pull request skips test-restart.sql
-# unless it changes the reader or this workflow, see sql_restart). Runs also when the Python
+      # unless it changes the reader or this workflow, see sql_restart). Runs also when the Python
       # server cases failed, so one red job shows every file that is red.
       # The `|| true` is for a file whose output has no non-blank line: grep -v exits 1, and under the step's -e and pipefail that
       # would end the step with no ::error and skip the later files.
@@ -381,3 +386,49 @@ jobs:
           python3 tools/ci_select.py check --plan "$PLAN_RESULT" --linux "$LINUX_RESULT" --windows "$WINDOWS_RESULT" --sql "$SQL_RESULT"
           --linux-run "$LINUX_RUN" --windows-run "$WINDOWS_RUN" --sql-run "$SQL_RUN" --inline-run "$INLINE_RUN" --inline-ran "$INLINE_RAN"
           --selected "$SELECTED" --docs-only "$DOCS_ONLY" --linux-jobs "$LINUX_JOBS" --windows-jobs "$WINDOWS_JOBS" --jobs-file "$JOBS_FILE"
+
+  # The alarm. Nothing else flags a push to main or a daily run that is red or cancelled, so this job opens one issue with a fixed
+  # title, or adds a comment to it while it is open, when ci-ok did not succeed (failure, cancelled and skipped all count). It runs
+  # for the schedule and for a push to main only, never for a pull request (a fork can open one) and never for a manual run or a push
+  # to a train branch. workflow_run is not used: it fires for the runs of fork pull requests, and its branch filter matches a fork's
+  # branch named main. The only write is issues: write on this job, and the text it writes is the workflow name, the event name, the
+  # short commit, the result and the run address, each read from env and none from a commit message, a branch name or a pull request.
+  # The group serialises two alarms, so two reds that land together do not each open the issue.
+  alarm:
+    needs: [ci-ok]
+    if: >-
+      always() && needs.ci-ok.result != 'success'
+      && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: ci-alarm-issue
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open the alarm issue or comment on it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ALARM_TITLE: "CI: a main or nightly run is not green"
+          WORKFLOW: ${{ github.workflow }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          NEEDED: ci-ok
+          RESULT: ${{ needs.ci-ok.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="$(printf 'Workflow: %s\nEvent: %s\nCommit: %s\nResult of %s: %s\nRun: %s\n' "$WORKFLOW" "$EVENT" "${SHA:0:7}" "$NEEDED" "$RESULT" "$RUN_URL")"
+          # Only an issue this workflow's own token opened counts: gh prints that account as app/github-actions (an is_bot author,
+          # checked against a real list), so an issue with the same title from anyone else is not the alarm issue and a new one opens.
+          # --limit 500 reads the 500 newest open issues: with more than that open the alarm issue can be missed and a new one opened.
+          open="$(gh issue list --state open --limit 500 --json number,title,author --jq '.[] | select(.title == env.ALARM_TITLE and .author.login == "app/github-actions") | .number')"
+          number="${open%%$'\n'*}"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$ALARM_TITLE" --body "$body"
+          fi

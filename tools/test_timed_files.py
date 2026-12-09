@@ -382,39 +382,45 @@ def top_block(text, key):
 
 
 def workflow_problems(text):
-    """What is wrong with the text of repeat-timed.yml: the jobs it must have, the draft test and the timeout of each, the gate that
-    fails unless the repeat succeeded (and runs after a failed one), the Python, and a checkout that keeps no credential."""
+    """What is wrong with the text of repeat-timed.yml: the jobs it must have, the timeout of each, the gate that fails unless the
+    repeat succeeded (and runs after a failed one), no pull request in the triggers or in a job test (the draft test of the old
+    pull request trigger reads null for a daily run and would skip every job), the Python, and a checkout that keeps no credential.
+    The alarm job has its own cases in tools/test_ci_alarm.py."""
     problems = []
     jobs = jobs_of(text)
-    problems += is_exactly("the jobs", sorted(jobs), ["repeat", "repeat-ok"])
+    problems += is_exactly("the jobs", sorted(jobs), ["alarm", "repeat", "repeat-ok"])
     repeat, gate = jobs.get("repeat", ""), jobs.get("repeat-ok", "")
-    draft = "github.event.pull_request.draft == false"
     for name, job in (("repeat", repeat), ("repeat-ok", gate)):
         if not re.search(r"^    timeout-minutes: \d+$", job, re.MULTILINE):
             problems.append(f"{name} has no timeout")
-        if not re.search(r"^    if: .*" + re.escape(draft) + r"$", job, re.MULTILINE):
-            problems.append(f"{name} does not skip a draft")
+        if "pull_request" in job:
+            problems.append(f"{name} reads the pull request, which a daily run has none of")
+    if "    if:" in repeat:
+        problems.append("the repeat has a job test, so a daily run can skip it")
     for needle in ('python-version: "3.13"', 'EXPECTED_PYTHON: "3.13"', "run: python tools/timed_files.py run"):
         if needle not in repeat:
             problems.append(f"repeat has no line {needle!r}")
     if "    needs: repeat\n" not in gate:
         problems.append("repeat-ok does not need repeat")
-    if not re.search(r"^    if: always\(\) && ", gate, re.MULTILINE):
+    if not re.search(r"^    if: always\(\)$", gate, re.MULTILINE):
         problems.append("repeat-ok does not run after a repeat that failed")
     for needle in ("RESULT: ${{ needs.repeat.result }}", 'run: python3 tools/timed_files.py gate "$RESULT"'):
         if needle not in gate:
             problems.append(f"repeat-ok has no line {needle!r}")
     if text.count("uses: actions/checkout@") != text.count("persist-credentials: false"):
         problems.append("a checkout keeps its credential")
-    # The triggers are exactly the pull_request event with the four types: a pull_request_target would run with a write token and
-    # the secrets of the base, a missing synchronize or ready_for_review is a push or a ready event that runs no repeat, and any other
-    # trigger is a run nobody asked for.
-    problems += is_exactly("the triggers", top_block(text, "on"), "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]")
+    # The triggers are exactly the daily schedule and a manual run: no pull request event of any kind (a repeat on every push of a pull
+    # request billed minutes for nothing), no pull_request_target (a write token and the secrets of the base) and no workflow_run (it
+    # fires for the runs of fork pull requests).
+    triggers = "\n".join(line for line in (top_block(text, "on") or "").split("\n") if not line.strip().startswith("#"))
+    problems += is_exactly("the triggers", triggers, '  schedule:\n    - cron: "30 6 * * *"\n  workflow_dispatch:')
     problems += is_exactly("the permissions", top_block(text, "permissions"), "  contents: read")
     problems += is_exactly("the concurrency", top_block(text, "concurrency"),
-                           "  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}\n  cancel-in-progress: true")
-    # A permission of write anywhere, also on one job, lets a pull request change the repository or the pull request itself.
-    problems += [f"a permission of write: {line.strip()}" for line in text.split("\n")
+                           "  group: ${{ github.workflow }}-${{ github.run_id }}\n  cancel-in-progress: false")
+    # A permission of write anywhere but the alarm job, which holds issues: write and nothing else of write (checked in
+    # tools/test_ci_alarm.py), would let a run change the repository.
+    outside_alarm = text.replace(jobs.get("alarm", "\0").rstrip("\n"), "")
+    problems += [f"a permission of write: {line.strip()}" for line in outside_alarm.split("\n")
                  if not line.strip().startswith("#") and re.search(r":\s*write\b", line)]
     # An action named by a tag or a branch can be moved to other code: each one is pinned to the 40 hex digits of a commit.
     uses = re.findall(r"^\s*(?:- )?uses: (\S+)", text, re.MULTILINE)
@@ -579,13 +585,13 @@ PLANTS = [
 
 # (name, the exact text to replace once, its replacement): the workflow with one edit, and workflow_problems must report a problem.
 WORKFLOW_PLANTS = [
-    ("the gate does not run after a failed repeat", "if: always() && github.event.pull_request.draft == false", "if: github.event.pull_request.draft == false"),
-    ("the gate bills a draft", "if: always() && github.event.pull_request.draft == false", "if: always()"),
+    ("the gate does not run after a failed repeat", "    if: always()\n    runs-on: ubuntu-24.04\n    timeout-minutes: 2\n", "    if: github.event_name == 'schedule'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 2\n"),
+    ("the gate reads a pull request", "    if: always()\n    runs-on: ubuntu-24.04\n    timeout-minutes: 2\n", "    if: always() && github.event.pull_request.draft == false\n    runs-on: ubuntu-24.04\n    timeout-minutes: 2\n"),
     ("the gate does not need the repeat", "    needs: repeat\n", ""),
     ("the gate runs nothing", 'run: python3 tools/timed_files.py gate "$RESULT"', 'run: echo "$RESULT"'),
     ("the gate reads no result", "RESULT: ${{ needs.repeat.result }}", "RESULT: success"),
-    ("the repeat runs on a draft", "    if: github.event.pull_request.draft == false\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n",
-     "    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n"),
+    ("the repeat has a draft test", "  repeat:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n",
+     "  repeat:\n    if: github.event.pull_request.draft == false\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n"),
     ("the repeat has no timeout", "    timeout-minutes: 15\n", ""),
     ("the repeat runs another Python", 'python-version: "3.13"', 'python-version: "3.12"'),
     ("the repeat does not name its Python", 'EXPECTED_PYTHON: "3.13"', 'EXPECTED_PYTHON: "3.12"'),
@@ -594,16 +600,19 @@ WORKFLOW_PLANTS = [
      "      - env:\n          RESULT"),
     ("a run line reads an expression", 'run: python tools/timed_files.py run', 'run: python tools/timed_files.py run ${{ github.ref }}'),
     ("a job is added", "  repeat-ok:\n", "  extra:\n    runs-on: ubuntu-24.04\n  repeat-ok:\n"),
-    ("the trigger is pull_request_target", "  pull_request:\n", "  pull_request_target:\n"),
-    ("a workflow_run trigger is added", "  pull_request:\n", "  workflow_run:\n    workflows: [ci]\n    types: [completed]\n  pull_request:\n"),
-    ("a push does not run the repeat", "[opened, synchronize, reopened, ready_for_review]", "[opened, reopened, ready_for_review]"),
-    ("the ready event does not run the repeat", "[opened, synchronize, reopened, ready_for_review]", "[opened, synchronize, reopened]"),
-    ("another type runs the repeat", "[opened, synchronize, reopened, ready_for_review]", "[opened, synchronize, reopened, ready_for_review, labeled]"),
-    ("the permissions can write", "  contents: read\n", "  contents: write\n"),
+    ("the trigger is pull_request_target", "  workflow_dispatch:\n", "  pull_request_target:\n"),
+    ("a pull request trigger is added", "  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n    types: [opened]\n"),
+    ("a workflow_run trigger is added", "  workflow_dispatch:\n", "  workflow_dispatch:\n  workflow_run:\n    workflows: [ci]\n    types: [completed]\n"),
+    ("a push trigger is added", "  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n"),
+    ("the schedule is gone", '  schedule:\n    - cron: "30 6 * * *"\n', ""),
+    ("the schedule is weekly", '"30 6 * * *"', '"30 6 * * 0"'),
+    ("the manual run is gone", "  workflow_dispatch:\n", ""),
+    ("the permissions can write", "\npermissions:\n  contents: read\n", "\npermissions:\n  contents: write\n"),
     ("the permissions have no block", "permissions:\n  contents: read\n\n", ""),
-    ("a permission of write is added", "  contents: read\n", "  contents: read\n  pull-requests: write\n"),
+    ("a permission of write is added", "\npermissions:\n  contents: read\n", "\npermissions:\n  contents: read\n  pull-requests: write\n"),
     ("one job can write", "    timeout-minutes: 15\n    steps:\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n    steps:\n"),
-    ("a new push does not cancel the run", "cancel-in-progress: true", "cancel-in-progress: false"),
+    ("a manual run cancels the daily run", "github.run_id }}\n  cancel-in-progress: false", "github.run_id }}\n  cancel-in-progress: true"),
+    ("the runs share a group", "group: ${{ github.workflow }}-${{ github.run_id }}", "group: ${{ github.workflow }}-${{ github.ref }}"),
     ("a checkout is a tag", "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0\n        with:\n          persist-credentials: false\n      # No pip install",
      "actions/checkout@v6 # v6.1.0\n        with:\n          persist-credentials: false\n      # No pip install"),
     ("the setup is a tag", "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0", "actions/setup-python@v6 # v6.3.0"),
