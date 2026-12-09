@@ -44,7 +44,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import unittest.mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -671,8 +670,13 @@ def volatile_problems(fn, now):
         fraction = "." + micro[:digits] if digits else ""
         for label, moment, want in (("live", live, True), ("recorded", recorded, False)):
             text = moment.strftime("%Y-%m-%dT%H:%M:%S") + fraction + "Z"
-            with unittest.mock.patch.dict(globals(), {"datetime": shim}):
+            # By hand, not unittest.mock.patch.dict: the CI runner fails a file that imports unittest and prints no Ran line (#558).
+            original = globals()["datetime"]
+            globals()["datetime"] = shim
+            try:
                 got = fn(text, now)
+            finally:
+                globals()["datetime"] = original
             if got is not want:
                 wrong.append(f"{label} {digits}")
     return wrong
