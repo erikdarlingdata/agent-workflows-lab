@@ -25,7 +25,8 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
   and refused when the entry stays or the reset fails; a real icacls case on Windows), and a folder name with a line break
   of Unicode or no name (the DACL is the second line).
 - replay-window: a --lite-replay answer that names another hours_back than the call asked for, and a call for a server that
-  a tool's map of servers does not hold, are `error` answers, and so is an answer that names another server than the call's;
+  a tool's map of servers does not hold, are `error` answers, and so is an answer that names another server than the call's
+  (its server name or display name; a schedule answer names its server in `server_name`);
   no answer of the recorded night of engines/lite-replay is one (replay-recorded-night, a second FLAG line of this case).
 - lite-required: `run` and `resume` with neither --lite-url nor --lite-replay exit 2 with "give --lite-url or
   --lite-replay", run no step (no ledger run is started), and make no checkpoint file; `state` needs no Lite.
@@ -548,13 +549,13 @@ def sddl_readers():
         ("add file, this folder only", "D:(A;;0x2;;;BU)", ["BU"]),
         ("generic write, this folder only", "D:(A;;GW;;;BU)", ["BU"]),
         ("full control, this folder only", "D:(A;;FA;;;BU)", ["BU"]),
+        ("generic all, this folder only", "D:(A;;GA;;;BU)", ["BU"]),
         ("modify, this folder only", "D:(A;;0x1301bf;;;AU)", ["AU"]),
         ("list and read, this folder only", "D:(A;;0x1;;;BU)", []),
         ("delete child, this folder only", "D:(A;;0x40;;;BU)", []),
         ("change rights, inherit-only to subfolders", "D:(A;CIIO;WD;;;BU)", []),
         ("change rights on the folder for the user", f"D:(A;;WD;;;{me})", []),
         ("generic all for users", "D:(A;OICI;GA;;;BU)", ["BU"]),
-        ("generic all, this folder only", "D:(A;;GA;;;BU)", ["BU"]),
         # The ruling of #38 trusts the alias LA and no SID: the RID 500 account of another machine is another reader.
         ("RID 500 of another machine, by SID", "D:(A;OICI;FR;;;S-1-5-21-9-9-9-500)", ["S-1-5-21-9-9-9-500"]),
         ("change rights for the user", f"D:(A;OICI;WDWO;;;{me})", []),
@@ -615,8 +616,9 @@ def sddl_readers():
 def replay_window(d):
     """--lite-replay: an answer that names another hours_back than the call asked for is an `error` answer, and so is a call
     for a server that a tool's map of servers does not hold (never the whole map, also when the map holds a text beside its
-    objects), and so is an answer that names another server than the call's (compared exactly). The answers that fit are
-    given as they are."""
+    objects, but not when the objects and the other values tie), and so is an answer that names another server than the
+    call's (by its server name or display name, compared as the morning check compares them; the server of a schedule
+    answer is its `server_name`). The answers that fit are given as they are."""
     sys.path.insert(0, str(t.ENGINE))
     import morning_check as mc
     path = d / "replay-window.json"
@@ -625,7 +627,24 @@ def replay_window(d):
         "get_blocked_process_reports": {"lab-a": one},
         "get_deadlocks": {"lab-a": {"status": "empty", "hints": {}}},
         "get_server_config": {"server": "lab-a", "settings": []},
-        "list_servers": {"servers": [{"server_name": "lab-a"}]},
+        "list_servers": {"servers": [{"server_name": "lab-a", "display_name": "Lab Server A"},
+                                     {"server_name": "lab-b", "display_name": "Lab Server B"},
+                                     {"server_name": "lab-c", "display_name": None}, "not a row"]},
+        # An answer can name its server by the display name of list_servers (Lite does for two control reads), or by
+        # another server's name or display name, or by a text that is blank, or by what is not text.
+        "get_query_store_health": {"server": "Lab Server A", "rows": []},
+        "get_display_upper": {"server": "LAB SERVER A", "rows": []},
+        "get_display_spaced": {"server": " Lab Server A ", "rows": []},
+        "get_other_display": {"server": "Lab Server B", "rows": []},
+        "get_unlisted_own": {"server": "lab-q", "rows": []},
+        "get_blank_server": {"server": "  ", "rows": []},
+        "get_number_server": {"server": 7, "rows": []},
+        "get_list_server": {"server": ["lab-a"], "rows": []},
+        "get_object_server": {"server": {"server": "lab-a"}, "rows": []},
+        # An answer of get_collector_schedules names its server in server_name, not server.
+        "get_collector_schedules": {"server_name": "lab-a", "collector_name": "deadlocks", "overrides": []},
+        # A tie of objects and other values is not a map: the whole dict is given for a server it lacks.
+        "get_map_tie": {"lab-a": {"server": "lab-a", "rows": []}, "note": "x"},
         # A tool's one answer is given to every call of that tool: the one that names a server is for that server only.
         "get_cpu_utilization": {"server": "lab-a", "rows": [{"cpu": 7}]},
         "get_wait_stats": {"server": None, "rows": []},
@@ -653,13 +672,45 @@ def replay_window(d):
         bad.append("an answer of one server, with no map")
     if replay("list_servers", {}).get("servers", [{}])[0].get("server_name") != "lab-a":
         bad.append("a call with no server")
-    # An answer that names a server is not given for another one (compared exactly), and it is for its own server.
+    # An answer that names a server is not given for another one, and it is for its own server. Names are compared as the
+    # morning check compares them (no spaces at the ends, case folded), by the server name or the display name.
     if replay("get_cpu_utilization", {"server_name": "lab-a"}) != {"server": "lab-a", "rows": [{"cpu": 7}]}:
         bad.append("an answer of one server, for that server")
-    for asked in ("lab-z", "Lab-A", "lab-a "):
-        got = replay("get_cpu_utilization", {"server_name": asked})
-        if not (got.get("status") == "error" and "'lab-a'" in got.get("message", "") and repr(asked) in got["message"]):
-            bad.append(f"an answer of lab-a, a call for {asked!r}: {str(got)[:80]}")
+    got = replay("get_cpu_utilization", {"server_name": "lab-z"})
+    if not (got.get("status") == "error" and "'lab-a'" in got.get("message", "") and repr("lab-z") in got["message"]):
+        bad.append(f"an answer of lab-a, a call for lab-z: {str(got)[:80]}")
+    for asked in ("Lab-A", "lab-a "):
+        if replay("get_cpu_utilization", {"server_name": asked}) != {"server": "lab-a", "rows": [{"cpu": 7}]}:
+            bad.append(f"an answer of lab-a, a call for {asked!r}: not given")
+    for tool, asked in (("get_query_store_health", "lab-a"), ("get_display_upper", "lab-a"),
+                        ("get_display_spaced", "lab-a"), ("get_other_display", "lab-b"), ("get_unlisted_own", "lab-q"),
+                        ("get_unlisted_own", "LAB-Q ")):
+        got = replay(tool, {"server_name": asked})
+        if got.get("status") == "error" or got.get("server") is None:
+            bad.append(f"{tool} for {asked!r}: not given, {str(got)[:80]}")
+    for tool, asked in (("get_other_display", "lab-a"), ("get_query_store_health", "lab-b"),
+                        ("get_query_store_health", "lab-c"), ("get_unlisted_own", "lab-a"),
+                        ("get_blank_server", "lab-a"), ("get_number_server", "lab-a"), ("get_list_server", "lab-a"),
+                        ("get_object_server", "lab-a")):
+        got = replay(tool, {"server_name": asked})
+        if got.get("status") != "error":
+            bad.append(f"{tool} for {asked!r}: given, not an error")
+    # An answer of get_collector_schedules names its server in server_name: given for that server, an error for another.
+    if replay("get_collector_schedules", {"server_name": "lab-a", "collector_name": "deadlocks"}).get("status") == "error":
+        bad.append("a schedule of lab-a, for lab-a")
+    if replay("get_collector_schedules", {"server_name": "lab-z", "collector_name": "deadlocks"}).get("status") != "error":
+        bad.append("a schedule of lab-a, for lab-z")
+    # A tie of one object and one text is not a map: the whole dict is given for a server it lacks.
+    if replay("get_map_tie", {"server_name": "lab-z"}) != {"lab-a": {"server": "lab-a", "rows": []}, "note": "x"}:
+        bad.append("a map with as many objects as texts, a server that is not in it: not the whole dict")
+    # A file with no list_servers, or a servers that is not a list, names a server by its server name only.
+    for body in ({}, {"list_servers": {"servers": "lab-a"}}, {"list_servers": []}):
+        other = d / "replay-no-display.json"
+        other.write_text(json.dumps({**body, "get_cpu_utilization": {"server": "lab-a", "rows": []}}), encoding="utf-8")
+        plain = mc.LiteReplay(str(other))
+        if plain("get_cpu_utilization", {"server_name": "LAB-A"}).get("status") == "error" or \
+                plain("get_cpu_utilization", {"server_name": "lab-z"}).get("status") != "error":
+            bad.append(f"a file whose list_servers is {str(body)[:40]}: the server name only")
     # A null server, a fleet answer, a status answer with no server and a call with no server go on as they are.
     for tool, answer in (("get_wait_stats", {"server": None, "rows": []}),
                          ("get_fleet_overview", {"servers": [{"server": "lab-a"}, {"server": "lab-b"}], "hours_back": 12}),
@@ -706,9 +757,26 @@ def replay_recorded_night(d):
             got = replay(tool, {"server_name": key, "hours_back": window["hours_back"]})
             if got != value:
                 bad.append(f"{tool}/{key}: {str(got)[:80]}")
-    print(f"FLAG replay-recorded-night {'PASS' if calls and not bad else 'FAIL'}: tools={len(files)} server_calls={calls} "
-          f"answers_naming_a_server={named} keys_not_called={skipped} failed={json.dumps(bad)[:400]}")
-    return bool(calls) and not bad
+    # The collection log and the schedules are keyed `<server>/<collector>`: each schedule is given as that tool's one
+    # answer. It names its server in `server_name`, so it is given for its own server and is an `error` for another.
+    schedules = 0
+    for key, value in answers.get("get_collector_schedules", {}).items():
+        if not (isinstance(value, dict) and isinstance(value.get("server_name"), str)):
+            continue
+        schedules += 1
+        one = d / "recorded-schedule.json"
+        one.write_text(json.dumps({"get_collector_schedules": value}), encoding="utf-8")
+        alone = mc.LiteReplay(str(one))
+        call = {"server_name": value["server_name"], "collector_name": value.get("collector_name"),
+                "hours_back": window["hours_back"]}
+        if alone("get_collector_schedules", call) != value:
+            bad.append(f"schedule {key}: not given for its own server")
+        if alone("get_collector_schedules", {**call, "server_name": "lab-z"}).get("status") != "error":
+            bad.append(f"schedule {key}: given for lab-z")
+    print(f"FLAG replay-recorded-night {'PASS' if calls and schedules and not bad else 'FAIL'}: tools={len(files)} "
+          f"server_calls={calls} answers_naming_a_server={named} keys_not_called={skipped} schedules={schedules} "
+          f"failed={json.dumps(bad)[:400]}")
+    return bool(calls) and bool(schedules) and not bad
 
 
 def lite_required(d, port):
