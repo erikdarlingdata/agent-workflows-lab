@@ -626,9 +626,10 @@ def new_file(d, port):
             through_handle = early.read()
             wal = Path(f"{path}-wal")
             in_file = path.read_bytes() + (wal.read_bytes() if wal.exists() else b"")
-            if token.encode() in through_handle:
+            needle = token.split(" ")[-1].encode()
+            if needle in through_handle:
                 bad.append(f"the early handle read the token (resume rc={rc2})")
-            if token.encode() not in in_file:
+            if needle not in in_file:
                 bad.append(f"the token is not in the file, so the case proves nothing (resume rc={rc2} {json.dumps(st2)[:80]})")
             info = path.stat()
             if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
@@ -671,8 +672,9 @@ def new_file(d, port):
     if rows != [("in-the-wal",)]:
         bad.append(f"stopped night's -wal: rows={rows}")
     if os.name != "nt":
-        # A connection still open on the old file writes to the old file and its -wal and -shm files, which the new file must
-        # not share: its later write is not seen through the connection on the new file.
+        # A connection still open on the old file keeps its own -wal file, which the new file must not share: the file at the
+        # name of the old -wal is not that file (the same inode) after the move, and a later write through the old connection
+        # (which SQLite may refuse, as the database file has moved) is not seen through the connection on the new file.
         live_path = d / "live.sqlite"
         live = sqlite3.connect(str(live_path))
         live.execute("PRAGMA journal_mode=WAL")
@@ -680,19 +682,25 @@ def new_file(d, port):
         live.execute("CREATE TABLE t (x)")
         live.execute("INSERT INTO t VALUES ('before')")
         live.commit()
+        live_wal = Path(f"{live_path}-wal")
+        old_inode = live_wal.stat().st_ino if live_wal.exists() else None
         conn = mc.checkpoint_file(live_path, "run")
         try:
             conn.execute("SELECT count(*) FROM t").fetchall()
-            live.execute("INSERT INTO t VALUES ('after')")
-            live.commit()
+            try:
+                live.execute("INSERT INTO t VALUES ('after')")
+                live.commit()
+            except sqlite3.Error:
+                pass
             rows = conn.execute("SELECT x FROM t ORDER BY rowid").fetchall()
+            kept = old_inode is not None and live_wal.exists() and live_wal.stat().st_ino == old_inode
         except sqlite3.Error as e:
-            rows = type(e).__name__
+            rows, kept = type(e).__name__, None
         conn.close()
         live.close()
-        if rows != [("before",)]:
-            bad.append(f"a connection open on the old file: rows={rows}")
-    # A delete that fails (the old -wal name is a folder with a file in it) and a move that fails: CheckpointRefused, the old
+        if old_inode is None or kept is not False or rows != [("before",)]:
+            bad.append(f"a connection open on the old file: rows={rows} old_wal_inode={old_inode} old_wal_kept={kept}")
+    # A delete that fails (the old -shm name is a folder with a file in it) and a move that fails: CheckpointRefused, the old
     # file as it was, no new file left, and no connection to the old file given.
     for label in ("delete", "move"):
         keep = d / f"keep-{label}.sqlite"
@@ -703,9 +711,10 @@ def new_file(d, port):
         db.close()
         expected = [keep.name]
         if label == "delete":
-            Path(f"{keep}-wal").mkdir()
-            (Path(f"{keep}-wal") / "x").write_text("x")
-            expected.append(f"{keep.name}-wal")
+            # The database is not in WAL mode, so SQLite never touches the -shm name: only the delete of it fails.
+            Path(f"{keep}-shm").mkdir()
+            (Path(f"{keep}-shm") / "x").write_text("x")
+            expected.append(f"{keep.name}-shm")
         real_os = mc.os
         if label == "move":
             mc.os = FailingMove()
