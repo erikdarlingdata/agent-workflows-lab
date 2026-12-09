@@ -452,7 +452,7 @@ def run(doc, config):
             continue
         reason = "its input has no server_name" if named is None else "its input names a different server_name"
         messages.append(f"the call to {tool} was left out of the data: {reason}")
-    allow =[str(inner[k]) for k in ("window_start", "window_end") if inner.get(k)]
+    allow = [str(inner[k]) for k in ("window_start", "window_end") if inner.get(k)]
     finding_data = without_collected_text(finding["data"], names)
     # The names that were left out of the data. The number check blanks them out of the write-up when it reads numbers, so
     # a write-up that quotes a database with digits in its name is not stopped on them, and a name is never support.
