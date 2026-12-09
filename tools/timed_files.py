@@ -47,7 +47,7 @@ HOOKS = ("setUp", "tearDown", "setUpClass", "tearDownClass")
 MODULE_HOOKS = ("setUpModule", "tearDownModule")
 
 # Test files that read a clock and have no case to run alone, with the reason. Each is a script with one main() and no case ids,
-# so a timed point of it cannot be run by itself. ci.yml runs each of them in its shards (the repeat of repeat-timed.yml runs only the cases that have ids).
+# so a timed point of it cannot be run by itself. ci.yml runs the LangGraph scripts in its shards and the overnight events script in its sql job (the repeat of repeat-timed.yml runs only the cases that have ids).
 NOT_ALONE = {
     "engines/langgraph/tests/test_cli_guards.py": "a script with one main() and no case ids",
     "engines/langgraph/tests/test_http_answers.py": "a script with one main() and no case ids",

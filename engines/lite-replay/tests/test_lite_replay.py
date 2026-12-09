@@ -267,6 +267,12 @@ class Protocol(unittest.TestCase):
         status, data, _ = self.lite.raw("POST", "{not json", {"Authorization": "Bearer " + TOKEN})
         self.assertEqual((status, json.loads(data)["error"]["code"]), (400, -32700))
 
+    def test_a_body_nested_past_the_recursion_limit_is_refused_like_a_body_that_is_not_json(self):
+        # The JSON parser raises RecursionError for it, and a handler that only caught ValueError dropped the connection.
+        body = "[" * 100_000 + "]" * 100_000
+        status, data, _ = self.lite.raw("POST", body, {"Authorization": "Bearer " + TOKEN})
+        self.assertEqual((status, json.loads(data)["error"]["code"]), (400, -32700))
+
     def test_the_server_listens_on_127_0_0_1_only(self):
         self.assertEqual(self.lite.server.server_address[0], "127.0.0.1")
 

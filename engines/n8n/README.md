@@ -8,7 +8,7 @@ First install Docker: Docker Desktop on Windows and macOS, or the Docker Engine 
 
 The commands of this README that start Python write `python3` for Linux and macOS and `py -3.12` for Windows. See "Install" in `engines/langgraph/README.md` for how to get Python. The runner and the steps use the standard library only, so no virtual environment is needed here.
 
-If you want the first run with no SQL Server (see "First run"), read that section before you run the commands below, because on Linux the order of two of them matters.
+If you want the first run with no SQL Server (see "First run"), read that section before you run the commands below.
 
 n8n 2.50.7 needs Node.js 24 or later. Docker removes that requirement, so the lab runs n8n in a container. Run these commands one at a time. In Git Bash, put `MSYS_NO_PATHCONV=1` before each `docker` command that has a container path, so that Git Bash does not change the path.
 
@@ -62,7 +62,7 @@ The runner starts with `engines/step-runner/steps-no-server.json`, which is `eng
 
 The order below is the order of the sections that it names. Run each command from the root of the repository, in a terminal of its own where the text says so. The commands are for Linux and macOS, and Windows has its own lines.
 
-1. Start the recorded Lite in the first terminal. It stays running. On Linux it must run before the container starts (step 4). The port is `5151`, the port that the workflow calls through the relay, so the workflow needs no change. Lite itself must not be running, because it uses that port. (`engines/lite-replay/README.md` starts the replay on `5161` and changes the endpoints in a copy of the workflow. This README uses `5151` so that no file is copied or changed.)
+1. Start the recorded Lite in the first terminal. It stays running. The port is `5151`, the port that the workflow calls (through the relay on Docker Desktop, and directly on Linux), so the workflow needs no change. Lite itself must not be running, because it uses that port. (`engines/lite-replay/README.md` starts the replay on `5161` and changes the endpoints in a copy of the workflow. This README uses `5151` so that no file is copied or changed.)
 
    ```
    python3 engines/lite-replay/lite_replay.py --port 5151
