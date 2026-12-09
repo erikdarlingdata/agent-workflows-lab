@@ -1,11 +1,11 @@
 # Tests for the lab. tools/ci_select.py picks the test files from the changed paths and packs them into shards. Any change other than
 # a .md file in the top folder runs every test file (#554), except what the pull request gate skips: the three plant-only Windmill
-# files unless the pull request changes engines/windmill, and the restart test of the events reader (test-restart.sql) unless it
+# files unless the pull request changes engines/windmill or a path they read or import (PLANT_INPUTS), and the restart test of the events reader (test-restart.sql) unless it
 # changes components/overnight-events-reader or this file. A push to main or to a train branch (the merge run), a manual run and the
 # weekly schedule run every file. tools/test_ci_select.py is in no shard: the plan job runs it. A pull request runs on Linux only,
 # ready or draft, and its sql job also runs the T-SQL test files (#587). The Actions budget is small, so four Pythons run only for
 # a release. Linux runs each shard on Python 3.10, 3.11, 3.12 and 3.13 as parallel jobs for the weekly schedule and a manual run
-# with scope full, on 3.13 for a push to main or to a train branch, and on 3.10 only for every pull request event and for a manual
+# with scope full, on 3.13 for a push to main or to a train branch, and on 3.10 only for every pull request event (3.10 and 3.13 when it changes a LangGraph requirements file) and for a manual
 # run with scope changed (#554, #739). A run of one Python has up to 8 shards, a run of several up to 5.
 # The Windows job runs on the merge run: a push to main on 3.13, the weekly schedule and a manual run with windows yes
 # (gh workflow run ci.yml --ref <branch> -f scope=changed -f windows=yes) on 3.10 and 3.13.
@@ -284,8 +284,8 @@ jobs:
           run_sql_file components/run-ledger/test.sql '^ALL CASES PASSED$'
           run_sql_file components/overnight-events-reader/test.sql '^ALL CASES PASSED(, [0-9]+ SKIPPED)?$'
           # A pull request runs the restart test only when it changes the reader or this workflow (the plan decides, sql_restart).
-          # Every other event runs it.
-          if [ "$SQL_RESTART" = "true" ]; then
+          # Every other event runs it, and so does an empty or missing value: only the exact word false skips it.
+          if [ "$SQL_RESTART" != "false" ]; then
             run_sql_file components/overnight-events-reader/test-restart.sql '^RESTART TEST PASSED$'
           else
             echo "components/overnight-events-reader/test-restart.sql skipped: no change to the reader or to ci.yml"
