@@ -1,0 +1,12 @@
+{
+  "description": "An empty server_config answer whose effective_start is one second after the window start. There is no tolerance: one second of missing store is a window that is not covered, so the step stops with unavailable and not with no_change.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:01.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "unavailable", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1}
+}

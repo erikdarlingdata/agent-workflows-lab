@@ -1,0 +1,28 @@
+{
+  "description": "A database setting of StackOverflow2013 changed 17 hours before as_of, with a capture before it 30 minutes earlier. The set is ready, and a database row is placed by the same rule as a server row.",
+  "input": {
+    "server": "lab-g",
+    "as_of": "2026-03-10T12:00:00Z",
+    "window_hours": 48,
+    "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {
+        "server": "lab-g", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "database_name": null, "change_count": 1,
+        "changes": [
+          {"change_time": "2026-03-09T19:00:00.0000000", "database_name": "StackOverflow2013", "setting_name": "is_read_committed_snapshot_on", "old_value": "False", "new_value": "True", "previous_capture_time": "2026-03-09T18:30:00.0000000", "change_description": "changed"}
+        ],
+        "status_change_count": 0, "status_changes": []
+      },
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "outcome": "candidates",
+    "sets": [{"source": "database_config", "change_time": "2026-03-09T19:00:00Z", "state": "ready", "rows": 1}],
+    "skipped": [],
+    "reason_count": 0
+  }
+}

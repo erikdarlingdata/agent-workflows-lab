@@ -1,0 +1,13 @@
+{
+  "description": "A data answer with status ok and no window_truncated. The window floor of a data answer is at its top level, so the message names answers.server_config.window_truncated, not a path under hints.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "ok", "server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "truncation_note": null, "change_count": 0, "changes": []},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "precondition", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1,
+    "reasons_contain": ["answers.server_config.window_truncated must be true or false"]}
+}

@@ -1,0 +1,12 @@
+{
+  "description": "database_config answers not_collected (dropped) and trace_flags answers unavailable (not dropped). The unavailable read stops the run, and the stop takes the word unavailable. The dropped source does not give its word to the stop and has no reason line of its own here.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "not_collected", "message": "The database_config collector does not run on this engine."},
+      "trace_flags": {"status": "unavailable", "message": "The trace_flags collector has not run for this server."}
+    }
+  },
+  "expect": {"status": "unavailable", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1}
+}
