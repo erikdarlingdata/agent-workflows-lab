@@ -777,6 +777,36 @@ PLANTS = [
         "sql",
         (25, 51272),
     ),
+    (
+        78,
+        "the job history read keeps the rows that end no earlier than 11 hours before @since, not 26, so a run whose raw local time is 12 hours before @since (a zone 12 hours behind UTC) is lost (#4)",
+        "DATEADD(SECOND, x.duration_seconds, x.start_local) >= DATEADD(HOUR, -26, @since_utc)",
+        "DATEADD(SECOND, x.duration_seconds, x.start_local) >= DATEADD(HOUR, -11, @since_utc)",
+        1,
+        "sql",
+        # The run of job n is 12 hours before @since by the raw local time, so case 32 reports it lost
+        # in its second check. A margin of 1 hour is caught earlier, by case 15, whose Eastern runs end
+        # 4 hours before @since by the raw local time.
+        (32, 51291),
+    ),
+    (
+        79,
+        "the job history read drops the oldest row of each job, so a job that was made before @since and keeps rows only inside the window reads as one whose history was trimmed (#4)",
+        "OR CONVERT(bigint, h.run_date) * 1000000 + h.run_time = o.oldest_key",
+        "OR 1 = 0",
+        1,
+        "sql",
+        (32, 51290),
+    ),
+    (
+        80,
+        "the job history read keeps the oldest row of each job only when it is a step_id 0 row, so an oldest row of a step that ties with another oldest row is dropped (#4)",
+        "OR CONVERT(bigint, h.run_date) * 1000000 + h.run_time = o.oldest_key",
+        "OR (CONVERT(bigint, h.run_date) * 1000000 + h.run_time = o.oldest_key AND h.step_id = 0)",
+        1,
+        "sql",
+        (32, 51293),
+    ),
 ]
 
 
