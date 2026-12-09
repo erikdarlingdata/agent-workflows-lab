@@ -200,7 +200,8 @@ class DenyCheckTests(unittest.TestCase):
         self.assertIn("deny list entry 1", result.stdout)
 
     def test_name_after_one_byte_and_a_nul_run_is_found(self):
-        # One 0x01 byte then 199 NULs: the head read as UTF-16 little-endian.
+        # One 0x01 byte then 199 NULs: the head has a NUL on its text side, so it decides nothing,
+        # and the fallback drops the NULs and finds the name.
         self.write_deny("FabrikamSQL01\n")
         self.stage_bytes("blob.bin", b"\x01" + bytes(199) + b"runs on FabrikamSQL01\n")
         result = self.run_check()
@@ -208,12 +209,92 @@ class DenyCheckTests(unittest.TestCase):
         self.assertIn("deny list entry 1", result.stdout)
 
     def test_utf16_bom_file_of_odd_length_is_found_and_does_not_crash(self):
-        # A BOM then UTF-16LE text with one stray byte at the end used to raise UnicodeDecodeError.
+        # A BOM then UTF-16LE text with one stray byte at the end: the stray byte is replaced, not an
+        # error, so the name is found and the check prints no traceback.
         self.write_deny("FabrikamSQL01\n")
         self.stage_bytes("blob.bin", b"\xff\xfe" + "runs on FabrikamSQL01\r\n".encode("utf-16-le") + b"x")
         result = self.run_check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("deny list entry 1", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def check_shapes(self, deny, shapes):
+        """Stage each (label, bytes) shape alone and require the hit on its line, and no other."""
+        self.write_deny(deny + "\n")
+        for label, raw, line in shapes:
+            with self.subTest(label):
+                self.stage_bytes("blob.bin", raw)
+                result = self.run_check()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"blob.bin: line {line}: deny list entry 1", result.stdout)
+                self.assertEqual(result.stdout.count("deny list entry"), 1, result.stdout)
+
+    def test_utf16_bom_file_with_utf8_appended_is_found_at_its_line(self):
+        # Two tools appending to one file: UTF-16 text with a BOM, then UTF-8 text (#112).
+        # Even and odd total length. The UTF-8 text is read with the UTF-16 NULs dropped, so its line is 3.
+        head = b"\xff\xfe" + "one\r\ntwo\r\n".encode("utf-16-le")
+        self.check_shapes("FabrikamSQL01", [
+            ("even", head + b"runs on FabrikamSQL01\r\n", 3),
+            ("odd", head + b"runs on FabrikamSQL01\r\nx", 3),
+        ])
+
+    def test_greek_name_in_utf16_text_with_a_greek_letter_early_is_found(self):
+        # No BOM, and a character above U+00FF in the first hundred characters: the head is no longer
+        # UTF-16 by the NUL test, and dropping the NULs leaves the high byte of each Greek letter (#112).
+        text = "Ωμέγα\r\ntwo\r\nruns on Φαβρικάμ\r\n"
+        self.check_shapes("Φαβρικάμ", [
+            ("little-endian", text.encode("utf-16-le"), 3),
+            ("big-endian", text.encode("utf-16-be"), 3),
+        ])
+
+    def test_greek_name_in_utf16_text_after_a_nul_run_is_found_at_its_line(self):
+        # A NUL run of 200 bytes or more, then UTF-16 text with or without a BOM, and a name above U+00FF (#112).
+        # The NUL run is even or odd, which moves the UTF-16 pairs by one byte.
+        text = "one\r\ntwo\r\nruns on Φαβρικάμ\r\n"
+        shapes = []
+        for run in (200, 201):
+            shapes.append((f"{run} NUL, little-endian", bytes(run) + text.encode("utf-16-le"), 3))
+            shapes.append((f"{run} NUL, BOM, little-endian", bytes(run) + b"\xff\xfe" + text.encode("utf-16-le"), 3))
+            shapes.append((f"{run} NUL, big-endian", bytes(run) + text.encode("utf-16-be"), 3))
+        self.check_shapes("Φαβρικάμ", shapes)
+
+    def test_greek_name_in_utf8_text_with_a_stray_byte_is_found(self):
+        # One bad byte makes the UTF-8 decode fail, and the fallback reads the whole file as cp1252,
+        # which turns every Greek letter into two other characters (#112).
+        raw = b"stray \xff byte\n" + "runs on Φαβρικάμ\n".encode("utf-8")
+        self.check_shapes("Φαβρικάμ", [("stray byte", raw, 2)])
+
+    def test_name_in_the_utf8_part_of_a_file_that_starts_in_utf16_is_found_in_a_named_file(self):
+        # The same shape through a file named on the command line, which splits lines its own way.
+        self.write_deny("FabrikamSQL01\n")
+        self.stage("step.sql", "SELECT 1;\n")
+        body = os.path.join(self.temp.name, "body.md")
+        with open(body, "wb") as f:
+            f.write(b"\xff\xfe" + "one\r\n".encode("utf-16-le") + b"runs on FabrikamSQL01\r\n")
+        result = self.run_check(body)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("body.md: line 2: deny list entry 1", result.stdout)
+
+    def test_clean_files_of_every_shape_stay_clean(self):
+        # Scanning under more decodings must not turn text without a name into a hit.
+        self.write_deny("FabrikamSQL01\nΦαβρικάμ\n")
+        text = "one\r\ntwo\r\nSELECT 1 FROM sys.databases; -- Ωμέγα café\r\n"
+        shapes = {
+            "utf-8": text.encode("utf-8"),
+            "utf-8 with a stray byte": b"\xff" + text.encode("utf-8"),
+            "utf-16 BOM": b"\xff\xfe" + text.encode("utf-16-le"),
+            "utf-16 BOM then utf-8": b"\xff\xfe" + text.encode("utf-16-le") + text.encode("utf-8"),
+            "utf-16 little-endian": text.encode("utf-16-le"),
+            "utf-16 big-endian": text.encode("utf-16-be"),
+            "NUL run then utf-16": bytes(201) + text.encode("utf-16-le"),
+            "NUL run": bytes(500),
+        }
+        for label, raw in shapes.items():
+            with self.subTest(label):
+                self.stage_bytes("blob.bin", raw)
+                result = self.run_check()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("Clean", result.stdout)
 
     def test_blob_git_cannot_find_stops_the_check_with_its_id(self):
         # Never Clean: a staged blob that is gone from the object store stops the check with exit 2.
