@@ -45,6 +45,7 @@ from flow_support import (
     echo_problems,
     escape_run_problems,
     family_problems,
+    forms_684_problems,
     hide_problems,
     interrupted_read_problems,
     kinds_problems,
@@ -374,6 +375,9 @@ class Push(unittest.TestCase):
                 planted = planted_push('"CERTIFICATE_VERIFY_FAILED", ', "")
                 self.assertTrue(any("CERTIFICATE_VERIFY_FAILED" in problem
                                     for problem in certificate_problems(planted, chain, planted_folder)))
+
+    def test_hide_takes_out_the_four_shapes_of_684(self):
+        self.assertEqual(forms_684_problems(self.push), [])
 
 
 if __name__ == "__main__":

@@ -34,6 +34,8 @@ import argparse
 import base64
 import bisect
 import builtins
+import functools
+import gc
 import http.client
 import itertools
 import json
@@ -79,6 +81,11 @@ ESCAPE = re.compile("%[0-9a-f]{2}")
 HIDDEN = "[hidden]"
 # How much of a refused answer is printed, after the hidden texts are taken out.
 SHOWN = 300
+# The longest token or value that hide() also reads with the split finder (#620). The pattern of split_token_regex grows by
+# about 2,800 characters for each character of the text, and hide() compiles it for each answer. At 64 characters the
+# compile takes about 0.15 s, and at 160 it takes about 0.4 s, most of the time a hide() may take. A longer token or value
+# is read in the other forms only.
+SPLIT_MAX = 64
 # What an echo can put between two characters of a hidden text, in a run of any length: an LF, a CR, a space, a tab, a
 # NUL (an echo in UTF-16 or UTF-32 decodes with a NUL between characters), and the JSON escapes \n, \r and \t, each
 # written as two characters with a run of NULs between them.
@@ -169,6 +176,16 @@ def spellings(char, nuls, skip=None, plain=False, signs=None, both=False, listed
     if char == "\x00":
         # repr writes a NUL as \x00, and json.dumps as \u0000.
         forms.add("\\x00")
+    if char == "'" and not plain:
+        # repr writes an apostrophe as \' when the text holds both kinds of quote (#684). It writes a backslash as \\, so
+        # the form is in the patterns of a JSON echo only.
+        forms.add("\\'")
+    if ord(char) < 0x100 and not char.isprintable() and char not in SEPARATORS:
+        # repr writes such a character as \xHH, as \x7f for U+007F and \x85 for U+0085 (#684).
+        forms.add(f"\\x{ord(char):02x}")
+    if ord(char) > 0xFFFF:
+        # repr writes a character past U+FFFF that is not printable as \UXXXXXXXX, as \U000e0001 for U+E0001 (#684).
+        forms.add(f"\\U{ord(char):08x}")
     if char in ENTITIES:
         forms.add(ENTITIES[char])
     if char == "\\" and not both:
@@ -265,7 +282,7 @@ def split_signs(head):
     return chars, [sign for sign in SIGNS if sign in chars and inside]
 
 
-def echoes(secret, nuls):
+def echoes(secret, nuls, plains=None, encoded=True):
     """A pattern for an echo of a hidden text: its characters as spelled() reads them, and for a text of ENCODED_FROM bytes
     or more, the hex of its UTF-8 bytes and its base64, standard or URL-safe, after 0, 1 or 2 other bytes. Of the base64,
     the pattern holds the characters whose 6 bits all come from the text: from bit 8 * offset, rounded up to a whole
@@ -280,16 +297,18 @@ def echoes(secret, nuls):
     a character of the text as it is and the start of a form of a separator. A text with no separator inside it has no run
     to read, so it needs no such choice. With the rules of spelled() too, no character in a run of an echo can be read in
     two ways. So the time of a match that fails grows with the length of the run, and does not double with each character
-    of it. A text with a backslash is also read by read_both(), in hide()."""
+    of it. A text with a backslash is also read by read_both(), in hide(). plains, when given, are the readings of the
+    echo, False for a JSON echo and True for a plain one, and encoded False leaves out hex and base64, for a text of
+    escaped_texts() (#684)."""
     head = secret[:SHOWN]
     chars, split = split_signs(head)
-    plains = (False, True) if "\\" in chars else (False,)
+    plains = plains or ((False, True) if "\\" in chars else (False,))
     # The patterns that read a sign as never as it is come first. A pattern that reads it as it is can match a part of
     # an encoded echo, with a run read as none, and the first pattern that matches wins.
     families = [dict(zip(split, choice)) for choice in itertools.product((True, False), repeat=len(split))]
     forms = [spelled(head, nuls, plain, signs) for plain in plains for signs in families]
     data = head.encode("utf-8", "surrogatepass")
-    if len(data) >= ENCODED_FROM:
+    if encoded and len(data) >= ENCODED_FROM:
         forms.append(RUN.join(data.hex()))
         for offset in (0, 1, 2):
             core = base64.b64encode(bytes(offset) + data).decode()[(8 * offset + 5) // 6:8 * (offset + len(data)) // 6]
@@ -444,6 +463,225 @@ def read_both(reading, text, at, seen, runs):
     return seen[0, at]
 
 
+# The finder of a text split by a run of format characters or written as escapes: the functions of
+# engines/morning-check/mc_common.py from format_characters to split_token_regex, as they are there (#620). push.py
+# uses the standard library only, so the case split-same-as-mc-common of tests/flow_support.py checks that both give the
+# same patterns. test_morning_check_flow_split_token.py runs it.
+@functools.lru_cache(maxsize=None)
+def format_characters():
+    """The code points of Unicode category Cf in the Unicode data of this Python, as a tuple. Only the planes that hold any
+    (0, 1 and 14) are read, the first time it is asked, so a process that hides no token never reads them (#620)."""
+    return tuple(cp for plane in (0, 1, 14) for cp in range(plane << 16, (plane + 1) << 16)
+                 if unicodedata.category(chr(cp)) == "Cf")
+
+
+def hex_alternatives(codes):
+    """A pattern for exactly these strings of lower case hex digits, all of one length: strings that start alike share
+    their start, so at most one branch fits at each digit. The search runs with re.IGNORECASE, so it reads upper case too."""
+    if len(codes[0]) == 1:
+        return codes[0] if len(codes) == 1 else "[" + "".join(codes) + "]"
+    groups = {}
+    for code in codes:
+        groups.setdefault(code[0], []).append(code[1:])
+    parts = [digit + hex_alternatives(rest) for digit, rest in sorted(groups.items())]
+    return parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
+
+
+@functools.lru_cache(maxsize=None)
+def format_run_units():
+    """The patterns of one format character (Unicode category Cf) of a text, in the ways that a text can hold it, as a dict
+    from the number of characters of a way to its patterns: as itself (1), as shown() writes it (\\u200b, 6, and \\U000e0001,
+    10) and as JSON writes it (\\u200b, and a pair of surrogates above U+FFFF, \\udb40\\udc01, 12), the hex digits in either
+    letter case, and as %XX of each byte of its UTF-8 (6, 9 and 12 characters). No way is the start of another, so at most
+    one way fits at each place (#620)."""
+    chars = format_characters()
+    astral = [c for c in chars if c > 0xFFFF]
+    units = {1: ["[" + "".join(re.escape(chr(c)) for c in chars) + "]"],
+             6: [ESCAPE_U + hex_alternatives([f"{c:04x}" for c in chars if c <= 0xFFFF])],
+             10: [ESCAPE_BIG_U + hex_alternatives([f"{c:08x}" for c in chars])]}
+    if astral:
+        pairs = {}
+        for c in astral:
+            pairs.setdefault(0xD800 + ((c - 0x10000) >> 10), []).append(f"{0xDC00 + ((c - 0x10000) & 0x3FF):04x}")
+        units[12] = [ESCAPE_U + f"{high:04x}" + ESCAPE_U + hex_alternatives(lows) for high, lows in sorted(pairs.items())]
+    by_length = {}
+    for c in chars:
+        by_length.setdefault(len(chr(c).encode("utf-8")), []).append("".join(f"%{b:02x}" for b in chr(c).encode("utf-8")))
+    for size, codes in sorted(by_length.items()):
+        units.setdefault(3 * size, []).append(hex_alternatives(codes))
+    return units
+
+
+@functools.lru_cache(maxsize=None)
+def format_run_unit():
+    """The pattern of one format character of a text, in every way of format_run_units (#620)."""
+    units = format_run_units()
+    return "|".join(way for size in sorted(units) for way in units[size])
+
+
+@functools.lru_cache(maxsize=None)
+def inside_a_unit():
+    """A pattern with no characters (look-behinds and look-aheads) that fails at a place where a split match must not
+    start: the first character of the written form of a format character of 2 or more characters (\\u200b, \\U000e0001,
+    \\udb40\\udc01, %E2%80%8B), or any place after some of its characters and before its end. The look-behind of each
+    distance back, from 1 to one less than the longest form, holds a look-ahead that reads a whole form from there, so the
+    place after \\u20 stands guarded only when the next characters complete the form of a format character (\\u200b), and
+    not for \\u20 and 1.
+
+    Without it a run of escapes (\\u200b repeated) starts a match at each hex digit of each escape that the first characters
+    of the token end (the 0b of \\u200b), and each match reads the rest of the run and gives it back, so the search takes
+    the square of the length of the run (#620). With it a match starts at the first character of a form only when the token
+    starts with a backslash or a percent sign, and the look-ahead of distance 0 stops those too (#620)."""
+    units = format_run_units()
+
+    def longer_than(n):
+        return "|".join(way for size in sorted(units) if size > n for way in units[size])
+
+    return "(?!" + longer_than(1) + ")" + "".join(f"(?<!(?={longer_than(k)})[\\s\\S]{{{k}}})" for k in range(1, max(units)))
+
+
+# The u of an escape is read in this letter case only: \u has 4 hex digits and \U has 8, and the search runs with
+# re.IGNORECASE, which would read each as the other (#620).
+ESCAPE_U = r"(?-i:\\u)"
+ESCAPE_BIG_U = r"(?-i:\\U)"
+# The characters that the written form of a format character holds other than its first: a hex digit, the u of \u and \U, the
+# percent sign of a %XX in the middle of a form and the backslash of the second half of a pair. A token that starts with any
+# other character cannot start inside such a form, so its split match is not guarded (#620).
+INSIDE_A_UNIT = frozenset("0123456789abcdefABCDEFuU%\\")
+# A JSON encoder that escapes the slash (PHP's json_encode does by default) writes it as a backslash and a slash (#698). It is a
+# way of the slash in both families. It starts like the escapes of Unicode, but its second character is a slash, so it never fits
+# where one of them fits, and a run of format characters never holds it, so no match starts inside it that a run could feed.
+JSON_SLASH = r"\\/"
+
+
+def plain_way(c, first):
+    """The pattern of the character c of the token written as itself. The first character of the token, `first`, when it
+    is a character that a form of a format character holds (INSIDE_A_UNIT), gets inside_a_unit(), so that no split match
+    starts inside a form. The look-ahead for c stands in front of it, so that only a place that holds c pays for the
+    look-behinds (#620)."""
+    way = re.escape(c)
+    return ("(?=" + way + ")" + inside_a_unit() + way) if first and c in INSIDE_A_UNIT else way
+
+
+def case_forms(c):
+    """The characters that the search reads as c in an escape: c, and c in lower and in upper case when each is one character
+    (the plain character is read in either case by re.IGNORECASE, but \\u0054 and \\u0074 are different text)."""
+    return [x for x in dict.fromkeys((c, c.lower(), c.upper())) if len(x) == 1]
+
+
+def unicode_ways(c, first=False):
+    """The ways that a text can write the character c of the token in the family of escapes of Unicode: as itself, as
+    \\uXXXX, as \\UXXXXXXXX (8 digits, also below U+10000) and as a pair of surrogates, each in the letter cases of c. A
+    backslash has no escape, because it is the start of the others. For the first character of the token, `first`, the
+    plain way is the one that plain_way guards."""
+    ways = [plain_way(c, first)] + ([JSON_SLASH] if c == "/" else [])
+    if c != "\\":
+        for x in case_forms(c):
+            if ord(x) <= 0xFFFF:
+                ways += [rf"{ESCAPE_U}{ord(x):04x}", rf"{ESCAPE_BIG_U}{ord(x):08x}"]
+            else:
+                high, low = 0xD800 + ((ord(x) - 0x10000) >> 10), 0xDC00 + ((ord(x) - 0x10000) & 0x3FF)
+                ways += [rf"{ESCAPE_BIG_U}{ord(x):08x}", rf"{ESCAPE_U}{high:04x}{ESCAPE_U}{low:04x}"]
+    return ways
+
+
+def percent_ways(c, first=False):
+    """The ways that a text can write the character c of the token in the family of %-encoding: as %XX of each byte of its
+    UTF-8, in the letter cases of c, and as itself, except a percent sign, because %25, its own way, starts with it. `first`
+    is as for unicode_ways."""
+    ways = ["".join(f"%{b:02x}" for b in x.encode("utf-8")) for x in case_forms(c)]
+    return ways if c == "%" else [plain_way(c, first)] + ([JSON_SLASH] if c == "/" else []) + ways
+
+
+def split_token_regex(token):
+    """The regular expression that finds a token with no white space or hidden character when a run of format characters
+    (Unicode category Cf) stands between any two of its characters, and each character is written as itself, as an escape
+    of Unicode (\\u0074, \\U00000074) or as %XX (#620). The plain token is the first alternative, with no guard, so a token
+    inside a raw escape (the hex digits 1c of \\u0b1c) is found as before. The others are one pattern for each family of
+    ways, so that at most one way fits at each place, and the search takes time in step with the text for every text: the run
+    is a repeat of one alternative that no other alternative of the run starts like, no way to write a character starts like
+    another way of the same character, and no split match starts inside the written form of a format character
+    (inside_a_unit), where a run of escapes would start one match at each of its escapes. A split token whose first characters
+    stand inside such a form (\\u20, then 0b3 and a raw zero width space, then f9a2c7d, which reads as \\u200b, 3 and the space)
+    is not found. A text that mixes the families (a \\u0074 and a %74 in one
+    echo) is not found. A slash is also read as a backslash and a slash (\\/), as a JSON encoder that escapes it writes it
+    (#698), in either family. That way starts like the escapes but never fits where one of them fits, and no run of
+    format characters holds it, so it adds one failed step to a place and no start. The split token written twice (\\\\u200b
+    after a second JSON pass, with the slash as \\\\/ after a second pass of an encoder that leaves the slash alone or as
+    \\\\\\/ after a second pass of one that escapes it, and %25 for each percent sign) is not found here, because each form
+    of a run and of a character written twice would need its own look-behind distance in inside_a_unit. hidden_token of mc_common.py finds
+    it by searching the text again with one level undone, and this engine does not. A match is the span from the first
+    character to the last, so the text around it stays, and the span is hidden as it was written. The search runs with
+    re.IGNORECASE. Mirrors split_token_regex() of mc_common.py."""
+    run = "(?:" + format_run_unit() + ")*"
+    chains = [run.join("(?:" + "|".join(ways(c, i == 0)) + ")" for i, c in enumerate(token)) for ways in (unicode_ways, percent_ways)]
+    return re.escape(token) + "|" + "|".join(chains)
+
+
+# Two backslashes in a row, also with NULs between them as in UTF-16 or UTF-32. Each echo of an escaped text that
+# escaped_texts() reads holds them.
+TWO_BACKSLASHES = re.compile(r"\\\x00*\\")
+
+
+def escaped_texts(secret, text):
+    """The other texts that hide() takes out for the hidden text secret in the answer text, each with the readings of
+    echoes() that it gets, False for a JSON echo (#684). They are for an answer with TWO_BACKSLASHES. Then they are
+    secret as json.dumps escapes it, in a JSON echo, so that a JSON string inside a JSON answer is read. They are also
+    that text escaped once more, in a JSON echo, for JSON three times. A repr echo of a JSON string is read by these
+    too. Once is with and without ensure_ascii, and the rest is without it, since spelled() reads each character
+    outside ASCII as it is or as \\uXXXX. When the answer holds the text \\u0000 in any letter case, there is also secret
+    with a NUL between each two characters, in a JSON echo. A run of spelled() between two of them reads the \\u0000
+    that json.dumps writes for each NUL of an echo in UTF-16 or UTF-32. These texts get no hex, no base64 and no
+    read_both(): those read the hidden text itself."""
+    texts = {}
+    if TWO_BACKSLASHES.search(text):
+        for once in sorted({json.dumps(secret, ensure_ascii=ascii_only)[1:-1] for ascii_only in (True, False)} - {secret}):
+            texts[once] = (False,)
+            texts.setdefault(json.dumps(once, ensure_ascii=False)[1:-1], (False,))
+    if "\\u0000" in text.lower():
+        texts.setdefault("\x00".join(secret), (False,))
+    texts.pop(secret, None)
+    return texts
+
+
+def split_fits(secret):
+    """True when hide() also reads the hidden text secret with split_token_regex (#620): a text of KEY_SHAPE, the rule of a
+    key or a token, whose first SHOWN characters hold no written form of a format character, such as the text \\u200b or
+    %E2%80%8B, in any letter case. In a text that holds such a form, a run of the finder between two characters and the
+    characters of the text can read the same text, so a match that fails takes time that grows about 15 times with each
+    2 more such forms. The check reads the u of \\u and \\U in either letter case, as the finder reads the text, so the
+    text \\U200B counts too. The same rule is split_fits of f/lab/morning_check.flow/lite_call.py. Here the text also has
+    at most SPLIT_MAX characters, because hide() compiles the pattern for each answer."""
+    if len(secret) > SPLIT_MAX:
+        return False
+    return (bool(KEY_SHAPE.fullmatch(secret))
+            and re.search(format_run_unit().replace("(?-i:", "(?:"), secret[:SHOWN], re.IGNORECASE) is None)
+
+
+def split_pattern(secrets, text):
+    """The pattern of split_token_regex for each hidden text of secrets that split_fits, the longest first, or None (#620).
+    split_fits takes no text longer than SPLIT_MAX characters, so each text is read whole. It is None too for an answer with no backslash, no percent sign and no format character: there the
+    finder can match only a text as it is, which echoes() reads already, so the pattern is not built."""
+    fits = [secret for secret in secrets if split_fits(secret)]
+    if not fits or "\\" not in text and "%" not in text and not re.search(format_run_units()[1][0], text):
+        return None
+    return compiled("|".join("(?:" + split_token_regex(secret) + ")" for secret in fits), re.IGNORECASE)
+
+
+def compiled(*args):
+    """re.compile(*args) with the cycle collector of Python off while it runs. The parse of a long pattern makes many
+    objects, and each pass of the collector reads all of them again. For the cut echo of JSON three times of
+    family_problems in the tests, a value and its two texts of escaped_texts() took about 0.5 s to compile with the
+    collector on, and 0.3 s with it off. That is the pattern of the first hide() of a process."""
+    on = gc.isenabled()
+    gc.disable()
+    try:
+        return re.compile(*args)
+    finally:
+        if on:
+            gc.enable()
+
+
 class ApiError(Exception):
     pass
 
@@ -559,15 +797,24 @@ class Api:
         """The first SHOWN characters of the text, with each echo of a hidden text replaced by HIDDEN. An echo is in the
         forms of echoes(), with a letter or a hex digit in upper or lower case. That takes in the forms of json.dumps, of a
         JSON encoder that writes \\/ for a slash or \\u003c for <, of urllib.parse.quote and quote_plus, of html.escape,
-        of bytes.hex and of each encoder of the base64 module."""
+        of bytes.hex and of each encoder of the base64 module. Each hidden text is also read in the forms of
+        escaped_texts() (#684). Where neither echoes() nor read_both() matches, a token or a value of the rule of a key is
+        also read in the forms of split_token_regex, split by a run of format characters or written as escapes (#620)."""
         secrets = sorted({secret for secret in self.hidden if secret}, key=len, reverse=True)
         if not secrets:
             return text[:SHOWN]
+        split = split_pattern(secrets, text)
+        # The hidden texts get every reading of echoes(), and the escaped texts the readings that escaped_texts() names.
+        readers = {secret: (None, True) for secret in secrets}
+        for secret in secrets:
+            for form, plains in escaped_texts(secret, text).items():
+                readers.setdefault(form, (plains, False))
         # NULS can match only a NUL. So for an answer with no NUL, the forms have nothing between their characters: the
         # pattern then matches the same texts and compiles in about half the time.
         nuls = NULS if "\x00" in text else ""
         # One pass, the longest text first, so that a text inside a longer one leaves no part of the longer one.
-        pattern = re.compile("|".join(echoes(secret, nuls) for secret in secrets), re.IGNORECASE)
+        pattern = compiled("|".join(echoes(form, nuls, *readers[form]) for form in sorted(readers, key=len, reverse=True)),
+                           re.IGNORECASE)
         # Where the pattern matches nothing, each text with a backslash is read as hide() read it before #403 too.
         readings = [(reading, {}) for reading in (both_steps(secret, nuls) for secret in secrets) if reading]
         runs = Runs(text)
@@ -578,6 +825,9 @@ class Api:
             found = pattern.match(text, at)
             end = found.end() if found else max((read_both(reading, text, at, seen, runs) for reading, seen in readings),
                                                  default=-1)
+            if end <= at and split is not None:
+                found = split.match(text, at)
+                end = found.end() if found else end
             if end > at:
                 shown, at = shown + HIDDEN, end
             else:

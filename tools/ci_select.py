@@ -121,6 +121,7 @@ WINDOWS_SET = frozenset((
     "engines/windmill/tests/test_morning_check_flow_push_plants_1.py",
     "engines/windmill/tests/test_morning_check_flow_push_plants_2.py",
     "engines/windmill/tests/test_morning_check_flow_push_plants_3.py",
+    "engines/windmill/tests/test_morning_check_flow_split_token.py",
 ))
 
 # These run their server cases against the SQL Server container of the sql job, so they are not in a shard.

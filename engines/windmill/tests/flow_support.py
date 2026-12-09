@@ -2011,17 +2011,17 @@ def hide_problems(push):
       written by json.dumps with ensure_ascii off and by repr. In UTF-16 and UTF-32 of each byte order, each echo is shown
       as it is, because the JSON pattern leaves out the form of U+5C00 that holds a backslash. In UTF-8 each is hidden.
     - From field-1's review of PR 409 at 4e34e89: the token, a backslash, a space, a CR and L+UEk&#x20;sk, JSON-quoted twice,
-      in UTF-8 and in UTF-16 and UTF-32 of each byte order. It is hidden from the backslash of the \\\\r of its CR on, as
-      main hides it. Then a value with a backslash and a line break, echoed with the backslash as it is and the line break
-      as \\n, and the same value with a backslash after the line break: hidden.
+      in UTF-8 and in UTF-16 and UTF-32 of each byte order. It is hidden whole, between the \\" at its two ends (#684).
+      Before #684 it was hidden only from the backslash of the \\\\r of its CR on. Then a value with a backslash and a line
+      break, echoed with the backslash as it is and the line break as \\n, and the same value with a backslash after the
+      line break: hidden.
     - From field-1's review of PR 409 at f650023, values JSON-quoted twice, in UTF-8 and in UTF-16 of each byte order, and
-      the two short ones in UTF-32 of each byte order too. Each echo has its hidden part at its end, before the quote.
-      field-1's value, a backslash, a CR and an LF, a backslash and a CR, a backslash, a CR and an LF, a q and a space:
-      its last 10 characters are hidden, as main hides them. The same runs three times, with 9 backslashes: its last 25
-      characters, as main hides them. Ten backslashes in five pairs, each pair with a CR and an LF after it, and Kq: its
-      last 27 characters, as main hides them. A value of an r, two backslashes, a CR, a backslash and a B: its last 6
-      characters, as main hides them. read_both() hides each of these four, and only it hides the last. Then a value with
-      a NUL in a repr echo, which writes the NUL as \\x00: hidden. Main shows it.
+      the two short ones in UTF-32 of each byte order too. field-1's value, a backslash, a CR and an LF, a backslash and a
+      CR, a backslash, a CR and an LF, a q and a space. The same runs three times, with 9 backslashes. Ten backslashes in
+      five pairs, each pair with a CR and an LF after it, and Kq. A value of an r, two backslashes, a CR, a backslash and a
+      B. Each echo is hidden whole, between the \\" at its two ends, as the token above (#684). Before #684, only its last
+      10, 25, 27 and 6 characters were hidden, by read_both(). Then a value with a NUL in a repr echo, which writes the NUL
+      as \\x00: hidden. Main shows it.
     - From field-1's review of PR 409 at d2c4626, in UTF-8 and in UTF-16-LE: a value with one backslash, in an echo that
       writes it as it is and a line break in another run as \\n, and values with 2, 9, 12 and 16 backslashes, in a plain
       echo that writes every second one of them as \\\\. Each is hidden, as main hides it. At d2c4626 the first and the
@@ -2149,13 +2149,13 @@ def hide_problems(push):
            f"echo: {HIDDEN} end")
     expect("field-1's token URL-encoded with + safe", shown("echo: kRz%20%0A%20%09%20EF+HL%27 end", "kRz \n \t EF+HL'"),
            f"echo: {HIDDEN} end")
-    # field-1's token of PR 409 at 4e34e89. The pattern of a plain echo reads its echo JSON-quoted twice from the \\r of
-    # its CR on, as a backslash as it is and the escape \r, as main does. What comes before the \\r stays.
+    # field-1's token of PR 409 at 4e34e89. An answer with two backslashes in a row gets the secret JSON-quoted once read
+    # as a secret of its own, so its echo JSON-quoted twice is hidden whole, between the \" at its ends (#684). Before
+    # #684, the echo was hidden only from the \\r of its CR on.
     secret = "\\ \rL+UEk&#x20;sk"
     twice = json.dumps(json.dumps(secret))[1:-1]
-    cut = twice.index("\\\\r")
     for code in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
-        text, want = wide(code, "bad value " + twice[:cut], twice[cut:-2], twice[-2:] + " end")
+        text, want = wide(code, "bad value " + twice[:2], twice[2:-2], twice[-2:] + " end")
         expect(f"field-1's token with a backslash, a space and a CR, JSON-quoted twice, in {code.upper()}", shown(text, secret),
                want)
     for name, value in (("a backslash and a line break", "test\\\nvalue"),
@@ -2163,17 +2163,18 @@ def hide_problems(push):
         for code in ("utf-8", "utf-16-le"):
             text, hidden = wide(code, "echo: ", value.replace("\n", "\\n"), " end")
             expect(f"a value with {name}, the line break as \\n, in {code.upper()}", shown(text, token, value), hidden)
-    # field-1's values of PR 409 at f650023, JSON-quoted twice. Each has its hidden part just before the closing \".
+    # field-1's values of PR 409 at f650023, JSON-quoted twice. Each is hidden whole, from the \" at its start to its end
+    # before the closing \", as above (#684). Before #684, only a part just before the closing \" was hidden.
     runs = "\\\r\n\\\r\\\r\n"
-    for name, value, hidden in (("field-1's value with three backslashes", runs + "q ", 10),
-                                ("field-1's value three times, with 9 backslashes", runs * 3 + "q ", 25),
-                                ("ten backslashes in pairs, each with a CR and an LF", "\\\\\r\n" * 5 + "Kq", 27),
-                                ("an r, two backslashes, a CR, a backslash and a B", "r\\\\\r\\B", 6)):
+    for name, value in (("field-1's value with three backslashes", runs + "q "),
+                        ("field-1's value three times, with 9 backslashes", runs * 3 + "q "),
+                        ("ten backslashes in pairs, each with a CR and an LF", "\\\\\r\n" * 5 + "Kq"),
+                        ("an r, two backslashes, a CR, a backslash and a B", "r\\\\\r\\B")):
         twice = json.dumps(json.dumps(value))[1:-1]
         end = len(twice) - (3 if value.endswith(" ") else 2)
         # In UTF-32, an echo of 70 characters or more passes the SHOWN characters that hide() gives.
         for code in ("utf-8", "utf-16-le", "utf-16-be", *(("utf-32-le", "utf-32-be") if len(twice) < 70 else ())):
-            text, want = wide(code, "got " + twice[:end - hidden], twice[end - hidden:end], twice[end:] + " end")
+            text, want = wide(code, "got " + twice[:2], twice[2:end], twice[end:] + " end")
             expect(f"{name}, JSON-quoted twice, in {code.upper()}", shown(text, token, value), want)
     text = repr("test\x00value")[1:-1]
     expect("a value with a NUL in a repr echo", shown(f"echo: {text} end", token, "test\x00value"), f"echo: {HIDDEN} end")
@@ -3702,6 +3703,378 @@ REFUSAL_READ_BEFORE = "            try:\n                refused_body = refused.
 REFUSAL_KEPT = "            refused = error\n"
 
 
+def forms_684_cases():
+    """The four shapes of #684, each an echo that hide() of main left shown, with test values. Each case: (its name, the
+    hidden text, the answer, what hide() must give). A JSON string inside a JSON answer, with a quote or with a backslash.
+    A token in UTF-16 of each byte order read as UTF-8 and written by json.dumps, so each NUL is \\u0000. A repr echo of
+    a text with both kinds of quote, which writes the apostrophe as \\'. And repr echoes of U+007F, U+0085 and U+E0001,
+    which it writes as \\x7f, \\x85 and \\U000e0001. Then a JSON string written by three JSON passes, and the repr of a
+    JSON string, which hide() reads with the other two texts of escaped_texts."""
+    quote, backslash, token, both = 'test-key"684-value', "test-key\\684-value", "test-lite-token-684", "test'key\"684"
+    cases = [
+        ("a key with a quote, JSON-quoted twice", quote, json.dumps({"msg": json.dumps(quote)[1:-1]}), '{"msg": "[hidden]"}'),
+        ("a key with a backslash, JSON-quoted twice", backslash, json.dumps({"msg": json.dumps(backslash)[1:-1]}),
+         '{"msg": "[hidden]"}'),
+        ("a token in UTF-16-LE read as UTF-8, in JSON", token, json.dumps({"out": token.encode("utf-16-le").decode("utf-8")}),
+         '{"out": "[hidden]\\u0000"}'),
+        ("a token in UTF-16-BE read as UTF-8, in JSON", token, json.dumps({"out": token.encode("utf-16-be").decode("utf-8")}),
+         '{"out": "\\u0000[hidden]"}'),
+        ("a key with an apostrophe and a quote, in a repr echo", both, "bad value " + repr(both), "bad value '[hidden]'"),
+        # The other two texts that hide() reads for an answer with two backslashes in a row.
+        ("a key with a quote, JSON-quoted three times", quote,
+         "bad " + json.dumps(json.dumps(json.dumps(quote)[1:-1])[1:-1])[1:-1] + " given", "bad [hidden] given"),
+        ("a key with a quote, in a repr echo of its JSON", quote, "bad " + repr(json.dumps(quote))[1:-1] + " given",
+         'bad "[hidden]" given'),
+    ]
+    for code, name in ((0x7F, "U+007F"), (0x85, "U+0085"), (0xE0001, "U+E0001")):
+        value = "test-key" + chr(code) + "684"
+        cases.append((f"a key with {name}, in a repr echo", value, "bad value " + repr(value), "bad value '[hidden]'"))
+    return cases
+
+
+def forms_684_problems(push):
+    """What goes wrong when Api.hide reads the answer of each case of forms_684_cases (#684)."""
+    problems = []
+    for name, secret, answer, want in forms_684_cases():
+        api = push.Api("http://127.0.0.1:1", "lab", "wm_test-push-key")
+        api.hidden.append(secret)
+        got = api.hide(answer)
+        if got != want:
+            problems.append(f"{name}: shows {ascii(got)[:200]}, and must show {ascii(want)}")
+    return problems
+
+
+# A token of 1,024 characters, the cap of the token rule (#547). It passes the rest of the rule.
+CAP_TOKEN = "Ab/9" * 256
+
+
+# ---- a token split by format characters or written as escapes (#620, #698) ----
+
+# The cases of #620 for the split finder that lite_call.py and push.py copy from mc_common.py: the shapes of the cases of
+# PR 634 in engines/morning-check/tests/test_mc_common.py, as engines/langgraph/tests/test_token_shape.py has them for
+# LangGraph (PR 693). The finder is the one of PR 714, which also reads a slash as \/ (#698). Each case takes the module,
+# the kind of file ("lite_call" or "push"), the path of its file and `only` (the time cases whose text starts with it),
+# and gives (ok, detail).
+SPLIT_TOKEN = "f1Tok/en+Q7x9"
+ZWSP = chr(0x200B)
+SPLIT_KINDS = ("lite_call", "push")
+SPLIT_FILES = {"lite_call": FLOW_DIR / "lite_call.py", "push": WINDMILL / "push.py"}
+
+
+def split_shapes(t):
+    """The echoes of the token t that the split finder hides: split by format characters, raw or written, and written as
+    escapes or %XX, in either letter case, and a slash as \\/ inside such an echo."""
+    escaped = [f"\\u{ord(c):04x}" for c in t]
+    return {
+        "a raw zero width space in the middle": t[:5] + ZWSP + t[5:],
+        "a raw zero width space between every two characters": ZWSP.join(t),
+        "raw U+200D, U+FEFF and U+2060 in a run": (chr(0x200D) + chr(0xFEFF) + chr(0x2060)).join(t),
+        "a literal \\u200b in the middle": t[:5] + "\\u200b" + t[5:],
+        "a literal \\u200b between every two characters": "\\u200b".join(t),
+        "a literal \\u200B in capital letters": "\\u200B".join(t),
+        "the escapes of U+2060 and U+FEFF in a run": "\\u2060\\ufeff".join(t),
+        "the escape of U+E0001 that one_line writes": "\\U000e0001".join(t),
+        "the escape of U+E0001 in capital letters": "\\U000E0001".join(t),
+        "the surrogates that JSON writes for U+E0001": "\\udb40\\udc01".join(t),
+        "a raw character and each escape in one run": (ZWSP + "\\u200b\\udb40\\udc01\\U000e0001").join(t),
+        "every character as \\u00XX": "".join(escaped),
+        "every character as \\u00XX in capital letters": "".join(f"\\u{ord(c):04X}" for c in t),
+        "some characters as \\u00XX": t[:3] + escaped[3] + t[4:7] + escaped[7] + t[8:],
+        "\\u00XX with the escape of a format character between": "\\u200b".join(escaped),
+        "URL-escaped as urllib.parse.quote writes it": urllib.parse.quote(t, safe=""),
+        "every character as %XX": "".join(f"%{ord(c):02X}" for c in t),
+        "every character as %xx in lower case": "".join(f"%{ord(c):02x}" for c in t),
+        "%XX with a raw zero width space between": ZWSP.join(f"%{ord(c):02x}" for c in t),
+        "split by a zero width space and URL-escaped": urllib.parse.quote(t[:5] + ZWSP + t[5:], safe=""),
+        "%XX bytes of a zero width space between every two characters": "%E2%80%8B".join(t),
+        "%XX bytes of U+E0001 and of U+00AD in a run": "%F3%A0%80%81%C2%AD".join(t),
+        "the escape \\U0000200b in the middle": t[:5] + "\\U0000200b" + t[5:],
+        "the escape \\U0000200B in capital letters between every two characters": "\\U0000200B".join(t),
+        "every character as \\U000000XX": "".join(f"\\U{ord(c):08x}" for c in t),
+        "\\U000000XX with the escape of a format character between": "\\U0000feff".join(f"\\U{ord(c):08x}" for c in t),
+        "a character as the escape of its other letter case": t[:2] + "\\u0074" + t[3] + "\\u004b" + t[5:],
+        "a character as the %XX of its other letter case": t[:2] + "%74" + t[3] + "%4B" + t[5:],
+        "a character as the escape \\U00000074 of its other letter case": t[:2] + "\\U00000074" + t[3:],
+        **slash_shapes(t),
+    }
+
+
+# Tokens with a slash at the start and with two slashes, for the shapes of slash_shapes (#698).
+SLASH_TOKENS = ("/en+Q7x9Tok", "f1/Tok/en")
+
+
+def slash_shapes(t):
+    """The echoes of the token t, which holds a slash, with each slash as \\/, as a JSON encoder that escapes the slash
+    writes it, in each family of the finder (#698)."""
+    def slashed(ways):
+        return ["\\/" if c == "/" else way for c, way in zip(t, ways)]
+    return {
+        "the slash as \\/ with a raw zero width space between every two characters": ZWSP.join(slashed(t)),
+        "the slash as \\/ with a literal \\u200b after the first character": slashed(t)[0] + "\\u200b" + "".join(slashed(t)[1:]),
+        "the slash as \\/ with %E2%80%8B between every two characters": "%E2%80%8B".join(slashed(t)),
+        "the slash as \\/, every other character as \\u00XX with a literal \\u200b between":
+            "\\u200b".join(slashed([f"\\u{ord(c):04x}" for c in t])),
+        "the slash as \\/ and every other character as \\U000000XX": "".join(slashed([f"\\U{ord(c):08x}" for c in t])),
+        "the slash as \\/ and every other character as %XX": "".join(slashed([f"%{ord(c):02X}" for c in t])),
+    }
+
+
+def split_hides(mod, kind, text, token, hidden):
+    """The names of the finders of the file whose answer for `text` is not the one with `hidden` in its place. For
+    lite_call: without_token, the step of every Lite call, hidden_as_langgraph, the step of List servers, and
+    token_hidden, its step of a result read as data. For push: Api.hide."""
+    if kind == "push":
+        api = mod.Api("http://127.0.0.1:1", "lab", "wm_test-push-key")
+        api.hidden.append(token)
+        return [] if api.hide(text) == hidden else ["hide"]
+    bad = [name for name, step in (("without_token", mod.without_token), ("hidden_as_langgraph", mod.hidden_as_langgraph))
+           if step(text, token) != hidden]
+    return bad + ([] if mod.token_hidden({"m": [text]}, token) == {"m": [hidden]} else ["token_hidden"])
+
+
+def split_shapes_hidden(mod, kind, path, only):
+    echoes = [(SPLIT_TOKEN, shape, echo) for shape, echo in split_shapes(SPLIT_TOKEN).items()]
+    echoes += [(t, shape, echo) for t in SLASH_TOKENS for shape, echo in slash_shapes(t).items()]
+    missed = [f"{t} {shape} ({'/'.join(bad)})" for t, shape, echo in echoes
+              if (bad := split_hides(mod, kind, f"bad {echo} given", t, "bad [hidden] given"))]
+    return not missed, f"{len(echoes) - len(missed)} of {len(echoes)} shapes hidden; missed={missed}"
+
+
+def split_backslash_at_end(mod, kind, path, only):
+    # A token that ends in a backslash, echoed as JSON and as repr write it, ends in two backslashes. The forms of the
+    # engine come before the split finder, which reads one backslash, so the echo is hidden whole.
+    t = SPLIT_TOKEN + "\\"
+    echoes = {"json.dumps": json.dumps(t)[1:-1], "repr": repr(t)[1:-1], "as it is": t}
+    missed = [f"{name} ({'/'.join(bad)})" for name, echo in echoes.items()
+              if (bad := split_hides(mod, kind, f"bad {echo} given", t, "bad [hidden] given"))]
+    return not missed, f"{len(echoes) - len(missed)} of {len(echoes)} echoes hidden whole; missed={missed}"
+
+
+def split_look_alike_kept(mod, kind, path, only):
+    # An escape of a character that is not a format character, a character left out, a broken escape and a %XX of another
+    # character stand where the token has its next character. A \u of 8 digits and a \U of 4 are no escape, and neither
+    # is a \/ that stands for no slash of the token.
+    texts = ("f1Tok\\u0041/en+Q7x9", "f1To" + ZWSP + "/en+Q7x9", "f1Tok\\u200/en+Q7x9", "f1Tok%41/en+Q7x9",
+             "f1Tok\\u000e0001/en+Q7x9", "f1Tok\\u0000200b/en+Q7x9", "f1Tok\\U200b/en+Q7x9", "f1Tok\\U0001/en+Q7x9",
+             "f1Tok\\/\\/en+Q7x9", "f1Tok" + ZWSP + "\\\\/en+Q7x9")
+    changed = [ascii(x) for x in texts if split_hides(mod, kind, x, SPLIT_TOKEN, x)]
+    return not changed, f"{len(texts) - len(changed)} of {len(texts)} texts kept; changed={changed}"
+
+
+def split_next_to_kept(mod, kind, path, only):
+    # A run of format characters before or after the token is not a part of it, whatever the form of each.
+    t, changed, n = SPLIT_TOKEN, [], 0
+    echoes = {"split": t[:5] + ZWSP + t[5:], "u-escaped": "".join(f"\\u{ord(c):04x}" for c in t),
+              "percent": "".join(f"%{ord(c):02x}" for c in t), "plain": t}
+    for next_to in (ZWSP, ZWSP + chr(0xFEFF), "\\u200b", "\\U000e0001", "\\U0000200b", "\\udb40\\udc01", "%E2%80%8B"):
+        for shape, echo in echoes.items():
+            n += 1
+            if split_hides(mod, kind, f"bad {next_to}{echo}{next_to} given", t, f"bad {next_to}[hidden]{next_to} given"):
+                changed.append(f"{ascii(next_to)}/{shape}")
+    return not changed, f"{n - len(changed)} of {n} kept the text next to the token; changed={changed}"
+
+
+def inside_a_form_echoes():
+    """(name, token, echo): a split token whose first characters stand inside the written form of a format character, so
+    a reader reads the form and not the token. The six of PR 634, then one for each distance back from the first
+    character of the token to the start of the form, 1 to 11, each guarded only by the look-behind of that distance:
+    \\u200b (6 characters) for 1 to 5, \\U000e0001 (10) for 6 to 9, the JSON surrogates of U+E0001 and its %XX bytes
+    (12) for 10 and 11."""
+    rows = [("634-u20", "0b3f9a2c7d", "\\u20" + "0b3" + ZWSP + "f9a2c7d"),
+            ("634-U000e00", "01a2b3c4d5", "\\U000e00" + "01a2" + ZWSP + "b3c4d5"),
+            ("634-percent", "8b3f9a2c7d", "%E2%80%" + "8b3f9" + ZWSP + "a2c7d"),
+            ("634-backslash", "u200b3f9a2c", "\\" + "u200b3f" + ZWSP + "9a2c"),
+            ("634-percent-lead", "%80%8b3f9a", "%E2" + "%80%8b3f" + ZWSP + "9a"),
+            ("634-pair", "udc01b3f9a", "\\udb40\\" + "udc01b3" + ZWSP + "f9a")]
+    forms = [(k, "\\u200b") for k in range(1, 6)] + [(k, "\\U000e0001") for k in range(6, 10)]
+    forms += [(k, f) for k in (10, 11) for f in ("\\udb40\\udc01", "%F3%A0%80%81")]
+    for k, form in forms:
+        rows.append((f"distance-{k}-{form}", form[k:] + "Q1x9z", form + "Q1" + ZWSP + "x9z"))
+    return rows
+
+
+def split_start_inside_a_form_kept(mod, kind, path, only):
+    changed = [name for name, token, echo in inside_a_form_echoes()
+               if split_hides(mod, kind, f"bad {echo} given", token, f"bad {echo} given")]
+    n = len(inside_a_form_echoes())
+    return not changed, f"{n - len(changed)} of {n} texts kept; changed={changed}"
+
+
+def mc_common_of_checkout():
+    """mc_common.py of the checkout. It holds the finder of PR 714, which also reads a slash as \\/ (#698)."""
+    return load(ROOT / "engines" / "morning-check" / "mc_common.py", "mc_common_of_checkout")
+
+
+def split_same_as_mc_common(mod, kind, path, only):
+    """split_token_regex of the file builds the pattern of split_token_regex of mc_common.py, for 8 shapes
+    of PR 634, the two of SLASH_TOKENS, the cap and one token for each character of the token rule as its first character
+    (c + "Q1x"), since
+    INSIDE_A_UNIT acts on the first character only. The units of a run, inside_a_unit and the constants INSIDE_A_UNIT,
+    ESCAPE_U, ESCAPE_BIG_U and JSON_SLASH are compared as they are. lite_call's token_pattern ends with that pattern, and
+    push's split_pattern is it."""
+    mcc = mc_common_of_checkout()
+    tokens = [SPLIT_TOKEN, *SLASH_TOKENS, "%80%8BQ1x", "0b3f9a2c7d", "u200b3f9a2c", "U000e0001Q1x", "a/b+c=d%e", "Z", CAP_TOKEN]
+    tokens += [chr(n) + "Q1x" for n in range(0x21, 0x7F)]
+    differ = [tok[:12] for tok in tokens if mod.split_token_regex(tok) != mcc.split_token_regex(tok)]
+    if kind == "lite_call":
+        differ += [f"token_pattern {tok[:12]}" for tok in tokens
+                   if not mod.token_pattern(tok).endswith("|" + mcc.split_token_regex(tok))]
+    elif mod.split_pattern([SPLIT_TOKEN], "\\").pattern != "(?:" + mcc.split_token_regex(SPLIT_TOKEN) + ")":
+        differ.append("split_pattern")
+    same_units = mod.format_run_units() == mcc.format_run_units() and mod.inside_a_unit() == mcc.inside_a_unit()
+    constants = ("INSIDE_A_UNIT", "ESCAPE_U", "ESCAPE_BIG_U", "JSON_SLASH")
+    differ_constants = [name for name in constants if getattr(mod, name) != getattr(mcc, name)]
+    ok = not differ and same_units and not differ_constants
+    return ok, (f"{len(tokens) - len(differ)} of {len(tokens)} tokens the same; differ={differ} units_same={same_units}"
+                f" constants_differ={differ_constants}")
+
+
+# A token that holds 12 written zero width spaces. In it, a run of the finder and the characters of the token read the
+# same text, so a search that fails takes about 15 s of CPU time on the text of 146 characters below. split_fits keeps
+# the finder off such a token, so it is found as it is (Windmill's own rule).
+SPLIT_WRITTEN_RUN_TOKEN = "a" + "\\u200b" * 12 + "z"
+
+
+def split_time_cases():
+    """(what, token, unit, characters, end): the time shapes of PR 634, two of \\/ (#698) and two of a token that holds
+    the written forms of a run, the second with the u of each in upper case. The text is the unit repeated to the count of characters, then the end. Only a text
+    that holds the token as it is holds it. The case of one run of 200,000 backslashes is the one of the review of PR
+    714: with many short runs, a slash read as one or more backslashes and a slash passed."""
+    t, miss = SPLIT_TOKEN, SPLIT_TOKEN[:-1]
+    return [
+        ("one run of 200,000 backslashes and a q, and a token that starts with a slash", SLASH_TOKENS[0], "\\", 200_000, "q"),
+        ("each copy of a token prefix followed by 400 raw zero width spaces", t, miss + ZWSP * 400, 200_000, ""),
+        ("each copy of a token prefix followed by 60 escapes", t, miss + "\\u200b" * 60, 200_000, ""),
+        ("each copy of a token prefix followed by a mixed run", t,
+         miss + (ZWSP + "\\u200b" + chr(0x2060) + "\\ufeff\\udb40\\udc01\\U000e0001") * 25, 200_000, ""),
+        ("each copy of a token prefix, its slash as \\/, followed by 60 escapes", t,
+         miss.replace("/", "\\/") + "\\u200b" * 60, 200_000, ""),
+        ("a run of \\ufeff escapes and a token that starts with f", t, "\\ufeff" * 33_333, 200_000, ""),
+        ("a run of \\u200b escapes and a token that starts with b", "b1Tok/en+Q7x9", "\\u200b" * 33_333, 200_000, ""),
+        ("a run of \\U000e0001 escapes and a token that starts with 1", "1Tok/en+Q7x9", "\\U000e0001" * 20_000, 200_000, ""),
+        ("a run of surrogate pairs and a token that starts with 1", "1Tok/en+Q7x9", "\\udb40\\udc01" * 16_666, 200_000, ""),
+        ("a run of %E2%80%8B and a token that starts with b", "b1Tok/en+Q7x9", "%E2%80%8B" * 22_222, 200_000, ""),
+        ("the near miss of the token repeated", t, miss, 200_000, ""),
+        ("plain text", t, "lorem ipsum dolor sit amet. ", 200_000, ""),
+        ("400,000 characters of \\ufeff escapes", t, "\\ufeff" * 66_666, 400_000, ""),
+        ("400,000 characters of the near miss repeated", t, miss, 400_000, ""),
+        ("400,000 characters of \\u0066 escapes", t, "\\u0066" * 66_666, 400_000, ""),
+        ("400,000 characters of %2566", t, "%2566" * 80_000, 400_000, ""),
+        ("a run of \\u200b escapes and a token that starts with 0b", "0b3f9a2c7d", "\\u200b" * 33_333, 200_000, ""),
+        ("a run of \\ufeff escapes and a token that starts with ff", "ff3a9c2d7b", "\\ufeff" * 33_333, 200_000, ""),
+        ("a run of \\U0000200b escapes and a token that starts with 0b", "0b3f9a2c7d", "\\U0000200b" * 20_000, 200_000, ""),
+        ("a run of \\U000e0001 escapes and a token that starts with 01", "01a2b3c4d5", "\\U000e0001" * 20_000, 200_000, ""),
+        ("a run of %E2%80%8B and a token that starts with 8b", "8b3f9a2c7d", "%E2%80%8B" * 22_222, 200_000, ""),
+        ("a run of surrogate pairs and a token that starts with 01", "01a2b3c4d5", "\\udb40\\udc01" * 16_666, 200_000, ""),
+        ("a run of %F3%A0%80%81 and a token that starts with 81", "81a2b3c4d5", "%F3%A0%80%81" * 16_666, 200_000, ""),
+        ("a run of \\U000e0001 escapes, a Q and the token 01Q", "01Q", "\\U000e0001" * 20_000, 200_000, "Q"),
+        ("a run of \\u200b escapes and a token that starts with u200b", "u200b3f9a2c", "\\u200b" * 33_333, 200_000, ""),
+        ("a run of \\u200b escapes and a token that starts with a backslash", "\\u200bQ1x", "\\u200b" * 33_333, 200_000, ""),
+        # split_fits keeps the finder off the token above, which holds the text of an escape of U+200B. It keeps it off
+        # the token here too, which writes the u in upper case: the finder reads the token in either letter case, so the
+        # token reads the same text (erik-session's review of PR 18).
+        ("a run of \\u200b escapes and the token \\U200BQ1x", "\\U200BQ1x", "\\u200b" * 33_333, 200_000, ""),
+        ("a run of %E2%80%8B and a token that starts with %80%8B", "%80%8BQ1x", "%E2%80%8B" * 22_222, 200_000, ""),
+        ("a token that holds 12 written zero width spaces", SPLIT_WRITTEN_RUN_TOKEN, "a" + "\\u200b" * 24 + "y", 146, ""),
+        ("a token that writes U+200B 12 times as \\U200B", SPLIT_WRITTEN_RUN_TOKEN.replace("\\u200b", "\\U200B"),
+         "a" + "\\u200b" * 24 + "y", 146, ""),
+    ]
+
+
+# The child of split_time: it loads the file of argv[1] as the kind of argv[2], reads the cases on stdin and prints the
+# CPU seconds of each search over each text. For lite_call: a search of token_regex and one of wide_token_regex, each
+# pattern compiled first. For push: Api.hide, which builds its patterns for each text.
+SPLIT_TIME_CHILD = """
+import importlib.util, json, sys, time
+spec = importlib.util.spec_from_file_location("split_timed", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+out = []
+for token, unit, size, end in json.loads(sys.stdin.read()):
+    text = (unit * (size // len(unit) + 1))[:size] + end
+    if sys.argv[2] == "push":
+        api = mod.Api("http://127.0.0.1:1", "lab", "wm_test-push-key")
+        api.hidden.append(token)
+        start = time.process_time()
+        found = "[hidden]" in api.hide(text)
+    else:
+        patterns = [mod.token_regex(token), mod.wide_token_regex(token)]
+        start = time.process_time()
+        found = any([p.search(text) is not None for p in patterns])
+    out.append([time.process_time() - start, found])
+print(json.dumps(out))
+"""
+
+
+def split_time(mod, kind, path, only):
+    """A search that finds nothing takes CPU time in step with the text: under 2 s for each time case at 200,000 and
+    400,000 characters, and the child that runs them all ends within 10 s for each case."""
+    cases = [c for c in split_time_cases() if c[0].startswith(only)]
+    try:
+        r = subprocess.run([sys.executable, "-I", "-c", SPLIT_TIME_CHILD, str(path), kind], capture_output=True,
+                           input=json.dumps([c[1:] for c in cases]).encode("utf-8"), timeout=10 * len(cases))
+    except subprocess.TimeoutExpired:
+        return False, f"the child took over {10 * len(cases)} s for {len(cases)} cases"
+    if r.returncode != 0:
+        return False, "the child failed: " + r.stderr.decode("utf-8", "replace")[-200:]
+    times = json.loads(r.stdout)
+    slow = [f"{c[0]}: {s:.3f} s" for c, (s, _) in zip(cases, times) if s >= 2]
+    # The plain token 01Q stands at the end of the last \\U000e0001 and the Q. No other text holds its token. hide() of
+    # push reads only the first SHOWN characters, so for push that token is past what it reads.
+    read = mod.SHOWN if kind == "push" else None
+    found = [what for (what, token, unit, size, end), (_, f) in zip(cases, times)
+             if f != (token in ((unit * (size // len(unit) + 1))[:size] + end)[:read])]
+    worst = max(times)[0] if times else 0.0
+    return bool(cases) and not slow and not found, (f"{len(cases) - len(slow)} of {len(cases)} under 2 s CPU, the most "
+                                                    f"{worst:.3f} s; slow={slow} found_not_as_expected={found}")
+
+
+def split_cap(mod, kind, path, only):
+    """push.py reads a token or a value of at most SPLIT_MAX characters, and SPLIT_MAX is 64 or less, with the split
+    finder. A longer one gets no split pattern, so a hide() of the cut echo of 160 backslashes of time_problems compiles
+    none. A short text that holds a written form of a format character does not fit either, also with the u of the
+    escape in upper case (erik-session's review of PR 18). The tokens of the time cases of 12 such forms are past the
+    cap, so in push.py only this check keeps that rule. lite_call.py builds its patterns once for each call and has no
+    such cap."""
+    if kind != "push":
+        return True, "no cap in lite_call.py"
+    cap = mod.SPLIT_MAX
+    got = (cap <= 64, mod.split_fits("a" * cap), mod.split_fits("a" * (cap + 1)),
+           mod.split_pattern(["\\" * 160 + "q"], "\\" * 100) is None, mod.split_fits("a\\u200bz"), mod.split_fits("a\\U200Bz"))
+    return got == (True, True, False, True, False, False), (
+        f"SPLIT_MAX {cap}; 64 or less, a text at the cap fits, one past it fits, no pattern for 160 backslashes, a written "
+        f"form fits, a written form with a capital U fits: {got}")
+
+
+SPLIT_CASES = {"split-shapes-hidden": split_shapes_hidden, "split-backslash-at-end": split_backslash_at_end,
+               "split-look-alike-kept": split_look_alike_kept, "split-next-to-kept": split_next_to_kept,
+               "split-start-inside-a-form-kept": split_start_inside_a_form_kept,
+               "split-same-as-mc-common": split_same_as_mc_common, "split-time": split_time, "split-cap": split_cap}
+
+
+def split_problems(mod, kind, path, only=""):
+    """What goes wrong in the cases of SPLIT_CASES for the module `mod` of the file `path`, one line each, as "case:
+    detail". With `only` as "case:what", only that case runs, and a time case runs only the texts that start with what."""
+    name, _, what = only.partition(":")
+    problems = []
+    for case_name, case in SPLIT_CASES.items():
+        if name and case_name != name:
+            continue
+        ok, detail = case(mod, kind, path, what)
+        problems += [] if ok else [f"{case_name}{':' + what if what else ''}: {detail}"]
+    return problems
+
+
+def push_split_problems(push):
+    """split_problems for push.py or a planted copy, which keeps its text as planted_text: the case named by the
+    planted_case of the copy, or all of them."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "push.py"
+        text = getattr(push, "planted_text", None)
+        path.write_text(text if text is not None else SPLIT_FILES["push"].read_text(encoding="utf-8"), encoding="utf-8")
+        return split_problems(push, "push", path, getattr(push, "planted_case", None) or "")
+
+
 def planted_push(old, new):
     """A copy of push.py with one guard taken out, loaded as a module. The module keeps its text as planted_text, for
     time_problems, which runs it in a process of its own."""
@@ -3807,18 +4180,19 @@ PUSH_PLANTS = [(secret_problems, "if holds_a_key(path) and not secret:", "if Fal
                (echo_problems, 'shown = self.hide(refused_body.decode("utf-8", "replace"))',
                 'shown = self.hide(refused_body.decode("utf-8", "replace")[:300])', "push with an echo cut at 300"),
                (echo_problems, ', "".join(f"%{byte:02x}" for byte in char.encode("utf-8", "surrogatepass"))', "",
-                "push with an echo URL-encoded"),
+                "variable with an echo URL-encoded"),
                (echo_problems, 'forms.add("+")', "pass", "variable with an echo URL-encoded"),
                (echo_problems, "json.dumps(char)[1:-1], ", "", "variable with an echo JSON-escaped"),
                # The forms of field-1's review of PR 316: the match in one letter case, no line break between two
                # characters, a line break with no spaces after it, and no \/ or \uXXXX.
-               (echo_problems, 'pattern = re.compile("|".join(echoes(secret, nuls) for secret in secrets), re.IGNORECASE)',
-                'pattern = re.compile("|".join(echoes(secret, nuls) for secret in secrets))', "push with an echo in another case"),
+               (echo_problems, "for form in sorted(readers, key=len, reverse=True)),\n                           re.IGNORECASE)",
+                "for form in sorted(readers, key=len, reverse=True)))", "variable with an echo in another case"),
                (echo_problems, RUN_LINE, 'RUN = ""', "push with an echo split by a newline"),
                (echo_problems, GAP_LINE, GAP_LINE.replace("\\t\\n\\r ", "\\n\\r"), "push with an echo split by a CRLF and a space"),
-               (echo_problems, 'forms.add("\\\\/")', "pass", "push with an echo JSON with \\/ for a slash"),
+               (echo_problems, 'forms.add("\\\\/")', "pass", "variable with an echo JSON with \\/ for a slash"),
                (echo_problems, 'forms.add(f"\\\\u{ord(char):04x}")', "pass", "variable with an echo JSON with \\u003c for <"),
-               (echo_problems, 'forms.add(f"\\\\u{ord(char):04x}")', "pass", "push with an echo JSON with \\uXXXX"),
+               (echo_problems, 'forms.add(f"\\\\u{ord(char):04x}")', "pass",
+                "variable with an echo JSON with \\uXXXX for each other character"),
                (echo_problems, "api.hidden.append(value)", "pass", "variable with an echo as sent"),
                # The forms of field-1's merge review of PR 341: no bare CR, no run, no space or tab, no NUL and no JSON
                # escape between two characters, no named or numeric HTML entity or no zeros in front of a number, no
@@ -3882,7 +4256,7 @@ PUSH_PLANTS = [(secret_problems, "if holds_a_key(path) and not secret:", "if Fal
                 "a cut echo of 40 backslashes JSON-quoted in UTF-8"),
                (time_problems, 'forms.discard("\\\\\\\\" if plain else "\\\\")', 'forms.discard("\\\\\\\\") if plain else None',
                 "a cut echo of 40 backslashes JSON-quoted in UTF-8"),
-               (hide_problems, 'plains = (False, True) if "\\\\" in chars else (False,)', "plains = (False,)",
+               (hide_problems, 'plains = plains or ((False, True) if "\\\\" in chars else (False,))', "plains = plains or (False,)",
                 "hide() builds 8 patterns for it, and must build 16"),
                (time_problems, 'PLAIN_GAP = GAP.split("|")[0]', "PLAIN_GAP = GAP", "a cut echo of x and 40 times \\n"),
                (time_problems, "elif plain and apart(char):", "elif False:", "a cut echo of x and 40 times \\t and a tab"),
@@ -3973,7 +4347,7 @@ PUSH_PLANTS = [(secret_problems, "if holds_a_key(path) and not secret:", "if Fal
                 "the pattern of a plain echo of a backslash and an a, with a line break as \\n between them"),
                (hide_problems, "for reading in (both_steps(secret, nuls) for secret in secrets) if reading]",
                 "for reading in (both_steps(secret, nuls) for secret in secrets) if reading and False]",
-                "an r, two backslashes, a CR, a backslash and a B, JSON-quoted twice, in UTF-8"),
+                "a value with 2 backslashes, every second one as \\\\, in UTF-8"),
                (hide_problems, '    if "\\\\" not in inner:', '    if inner.count("\\\\") < 2:',
                 "a value with one backslash, as it is, and a line break as \\n, in UTF-8"),
                (hide_problems, '    if "\\\\" not in inner:', '    if not 2 <= inner.count("\\\\") <= 8:',
@@ -4175,7 +4549,49 @@ PUSH_PLANTS = [(secret_problems, "if holds_a_key(path) and not secret:", "if Fal
                # field-1's plant of PR 306: the scheme check takes any scheme that starts with http.
                (answer_problems, 'if urllib.parse.urlsplit(self.base).scheme not in ("http", "https"):',
                 'if not urllib.parse.urlsplit(self.base).scheme.startswith("http"):',
-                "with an address with no scheme whose user begins with http")]
+                "with an address with no scheme whose user begins with http"),
+               # #684: each form of the four shapes, and the texts that hide() reads besides the hidden text.
+               (forms_684_problems, "    if char == \"'\" and not plain:\n", "    if False:\n",
+                "a key with an apostrophe and a quote, in a repr echo"),
+               (forms_684_problems, "    if ord(char) < 0x100 and not char.isprintable() and char not in SEPARATORS:\n",
+                "    if False:\n", "a key with U+007F, in a repr echo"),
+               (forms_684_problems, "    if ord(char) > 0xFFFF:\n", "    if False:\n", "a key with U+E0001, in a repr echo"),
+               (forms_684_problems, "            texts[once] = (False,)\n", "            pass\n",
+                "a key with a backslash, JSON-quoted twice"),
+               (forms_684_problems, "            texts[once] = (False,)\n", "            pass\n",
+                "a key with a quote, in a repr echo of its JSON"),
+               (forms_684_problems, "            texts.setdefault(json.dumps(once, ensure_ascii=False)[1:-1], (False,))\n",
+                "            pass\n", "a key with a quote, JSON-quoted three times"),
+               (forms_684_problems, '        texts.setdefault("\\x00".join(secret), (False,))\n', "        pass\n",
+                "a token in UTF-16-LE read as UTF-8, in JSON"),
+               (forms_684_problems, "    if TWO_BACKSLASHES.search(text):\n", "    if False:\n",
+                "a key with a quote, JSON-quoted twice"),
+               # #620: the split finder of hide(), its gate, its place after the forms of echoes(), the rule that keeps
+               # it off a text that holds written format characters, \\/ of #698 and the mirror of mc_common.py.
+               (push_split_problems, "    fits = [secret for secret in secrets if split_fits(secret)]\n", "    fits = []\n",
+                "split-shapes-hidden"),
+               (push_split_problems,
+                '    if not fits or "\\\\" not in text and "%" not in text and not re.search(format_run_units()[1][0], text):\n',
+                '    if not fits or "\\\\" not in text and "%" not in text:\n', "split-shapes-hidden"),
+               (push_split_problems, "            if end <= at and split is not None:\n", "            if False:\n",
+                "split-shapes-hidden"),
+               (push_split_problems, "            if end <= at and split is not None:\n",
+                "            if split is not None:\n", "split-backslash-at-end"),
+               (push_split_problems, '    ways = [plain_way(c, first)] + ([JSON_SLASH] if c == "/" else [])\n',
+                "    ways = [plain_way(c, first)]\n", "split-shapes-hidden"),
+               (push_split_problems, 'INSIDE_A_UNIT = frozenset("0123456789abcdefABCDEFuU%\\\\")',
+                'INSIDE_A_UNIT = frozenset("0123456789abdefABCDEFuU%\\\\")', "split-same-as-mc-common"),
+               (push_split_problems,
+                '            and re.search(format_run_unit().replace("(?-i:", "(?:"), secret[:SHOWN], re.IGNORECASE) is None)\n',
+                "            )\n", "split-cap"),
+               # The cap of the split finder in hide(): taken out, one character short, and raised past 64.
+               (push_split_problems, "    if len(secret) > SPLIT_MAX:\n", "    if False:\n", "split-cap"),
+               (push_split_problems, "    if len(secret) > SPLIT_MAX:\n", "    if len(secret) >= SPLIT_MAX:\n",
+                "split-cap"),
+               (push_split_problems, "SPLIT_MAX = 64\n", "SPLIT_MAX = 160\n", "split-cap"),
+               # split_fits with the u of an escape read in one letter case: a text that holds \\U200B fits.
+               (push_split_problems, 'format_run_unit().replace("(?-i:", "(?:"), secret[:SHOWN]',
+                "format_run_unit(), secret[:SHOWN]", "split-cap")]
 
 
 def check_push_plants(test, plants):
