@@ -1030,10 +1030,10 @@ def answer_read(content, given=None):
         doc = json.loads(_result_text(content), object_pairs_hook=note_repeats)
     except (ValueError, RecursionError):
         return False
-    if not isinstance(doc, dict):
-        return False
     # The hook runs for an object after its inner objects, so the last call is the top level.
-    if repeats and repeats[-1]:
+    if isinstance(doc, dict) and repeats[-1]:
+        return False
+    if not isinstance(doc, dict):
         return False
     statuses = [v for k, v in doc.items() if _key(k) == "status"] or ["ok"]
     if any(status not in ("ok", "empty") for status in statuses):

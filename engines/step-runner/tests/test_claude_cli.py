@@ -3655,8 +3655,8 @@ NO_DATA_KEY_LIST = ["status", "server", "server_name", "hours_back", "error", "m
 NO_DATA_KEYS = "ANSWER_NO_DATA_KEYS = (" + ", ".join(f'"{k}"' for k in NO_DATA_KEY_LIST) + ")"
 EMPTY_BLOCK = ('    if "ok" not in statuses:\n        hints = doc.get("hints")\n'
                '        return not (isinstance(hints, dict) and hints.get("window_truncated") is True)\n')
-REPEAT_BLOCK = "    if repeats and repeats[-1]:\n        return False\n"
-ERROR_FLAG_BLOCK ='    if any(_key(k) in ("iserror", "is_error") and v is True for k, v in doc.items()):\n        return False\n'
+REPEAT_BLOCK = "    if isinstance(doc, dict) and repeats[-1]:\n        return False\n"
+ERROR_FLAG_BLOCK = '    if any(_key(k) in ("iserror", "is_error") and v is True for k, v in doc.items()):\n        return False\n'
 DATA_RETURN = ("    return any(_key(k) not in ANSWER_NO_DATA_KEYS and not (k in given and given[k] == v) and _holds_data(v)\n"
                "               for k, v in doc.items())")
 
@@ -3860,7 +3860,7 @@ RUNNER_PLANTS = [
     # Round 2 of PR 23: a key that the top level repeats.
     ("a repeated top-level key is an answer that read", REPEAT_BLOCK, "", CASE),
     ("a key that a row repeats is a repeated top-level key", REPEAT_BLOCK,
-     "    if repeats and any(repeats):\n        return False\n", CASE),
+     "    if isinstance(doc, dict) and any(repeats):\n        return False\n", CASE),
     ("a repeated key is looked for in its exact case", '        keys = [_key(k) for k, _ in pairs]\n', '        keys = [k for k, _ in pairs]\n', CASE),
     ("JSON that is not an object is an answer that read", '    if not isinstance(doc, dict):\n        return False\n    statuses = ',
      '    if not isinstance(doc, dict):\n        return True\n    statuses = ', CASE),
