@@ -137,15 +137,17 @@ CELL_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\\": "\\\\", "|": "\\|"
                 "[": "\\[", "]": "\\]", "\r": " ", "\n": " "}
 
 
-# `www.` starts an autolink in GitHub's Markdown, and `www\.` does not.
+# `www.` starts an autolink in GitHub's Markdown, in any letter case and after most characters, and a link shows its text as written,
+# so that the entity escapes of the other characters would show. `www\.` does not start one.
 WWW = re.compile(r"www\.", re.IGNORECASE)
 
 
 def cell(text):
-    """A table cell that shows the text as it is: the HTML and Markdown markup of the text does not render, a `www.` is escaped so
-    that it does not become a link, and the text cannot end the cell. Still passing through: an address with an `@` is linked by
-    the renderer whatever is put before it, and right-to-left (bidi) and zero-width characters arrive raw, so a name that uses them
-    shows reversed or with nothing between its letters. The link text is its own target and nothing else renders."""
+    """A table cell that shows the text as it is: the HTML and Markdown markup of the text does not render, the dot right after a
+    `www` (in any letter case) is escaped so that the name does not become a link, and the text cannot end the cell. Still passing
+    through, because no escape stops them: an address with an `@` is linked by the renderer, a `:name:` code shows as an emoji, a
+    pair of dollar signs shows as inline math, and right-to-left (bidi) and zero-width characters arrive raw, so a name that uses
+    them shows reversed or with nothing between its letters. The link text is its own target and nothing else renders."""
     escaped = "".join(CELL_ESCAPES.get(char, char) for char in text)
     return WWW.sub(lambda found: found.group()[:-1] + "\\.", escaped)
 

@@ -290,10 +290,10 @@ def case_the_fetch_keeps_the_token_off_its_command_line_and_in_its_environment(m
 def case_markup_in_a_file_name_is_shown_as_text_in_both_tables(m):
     """A conflicted file name comes from a fork head. HTML and Markdown characters in it (angle brackets, an ampersand, emphasis,
     code, strike, a link) are escaped so that none renders, and the line keeps its three cells."""
-    names = ["<b>a</b>.txt", "x&y.txt", "*s*_u_`c`~t~[l](m).txt", "a\\b.txt", "p\\|q.txt", "l1\nl2\rl3.txt"]
+    names = ["<b>a</b>.txt", "x&y.txt", "*s*_u_`c`~t~[l](m).txt", "a\\b.txt", "p\\|q.txt", "l1\nl2\rl3.txt", "e\r\nf.txt"]
     # A backslash is escaped, so that the one in front of an escaped pipe does not escape that backslash, and a line break is a space.
     escaped = ("&lt;b&gt;a&lt;/b&gt;.txt, x&amp;y.txt, \\*s\\*\\_u\\_\\`c\\`\\~t\\~\\[l\\](m).txt, a\\\\b.txt, p\\\\\\|q.txt, "
-               "l1 l2 l3.txt")
+               "l1 l2 l3.txt, e  f.txt")
     report = m.render("main", {7: names, 8: ["c.txt"]}, {(7, 8): names}, [])
     problems = []
     for want in (f"| #7 | conflicts | {escaped} |", f"| #7 | #8 | {escaped} |"):
@@ -306,8 +306,10 @@ def case_markup_in_a_file_name_is_shown_as_text_in_both_tables(m):
 def case_a_www_in_a_file_name_is_escaped_so_that_it_is_no_link(m):
     """GitHub's Markdown makes a link of `www.` followed by a host, in any letter case. The escape `www\\.` stops it, and the text of
     the name stays the same when read as text."""
-    names = ["www.example.com/a.txt", "WWW.b.txt", "dir/www.c.txt", "wwww.d.txt", "www\\.e.txt"]
-    want = ["www\\.example.com/a.txt", "WWW\\.b.txt", "dir/www\\.c.txt", "wwww\\.d.txt", "www\\\\.e.txt"]
+    names = ["www.example.com/a.txt", "WWW.b.txt", "dir/www.c.txt", "wwww.d.txt", "www\\.e.txt", "Www.f.txt", "d_www.g.txt", "(www.h.txt",
+             "www..i.txt", "www.a.www.b&c.txt", "www.a<b>.txt"]
+    want = ["www\\.example.com/a.txt", "WWW\\.b.txt", "dir/www\\.c.txt", "wwww\\.d.txt", "www\\\\.e.txt", "Www\\.f.txt", "d\\_www\\.g.txt",
+            "(www\\.h.txt", "www\\..i.txt", "www\\.a.www\\.b&amp;c.txt", "www\\.a&lt;b&gt;.txt"]
     problems = is_exactly("the cells", [m.cell(name) for name in names], want)
     report = m.render("main", {7: names, 8: []}, {(7, 8): names}, [])
     for line in (f"| #7 | conflicts | {', '.join(want)} |", f"| #7 | #8 | {', '.join(want)} |"):
@@ -463,6 +465,12 @@ def case_a_run_exits_1_when_no_head_was_fetched_and_a_failed_fetch_among_fetched
     problems += [] if "| #2 | not fetched |  |" in lines and "| #1 | clean |  |" in lines else ["two failed fetches: the summary has no table of both"]
     code, lines = run({1, 2, 3, 4, 5, 6}, {5})
     problems += is_exactly("the exit code of one failed fetch among others fetched", code, 0)
+    # The fetch of 5 fails and the rest work: the row of 5, the pairs of the others and the line that names 5 are all in the summary,
+    # and the check of the others does not stop on the ref that 5 does not have.
+    for want in ("| #5 | not fetched |  |", "| #1 | #2 | a.txt |", "| #3 | #6 | b.txt |",
+                 "Not checked at all, because the head fetch failed or ran out of time: #5."):
+        if want not in lines:
+            problems.append(f"one failed fetch: the summary has no line {want!r}")
     code, lines = run({1, 2, 3}, {1, 2, 3})
     problems += is_exactly("the exit code of every fetch failed", code, 1)
     problems += [] if all(f"| #{n} | not fetched |  |" in lines for n in (1, 2, 3)) else ["every fetch failed: the summary lacks the rows not fetched"]
@@ -597,6 +605,9 @@ PLANTS = [
     ("a run exits 1 for any head not fetched", "    if opened and not heads:\n", "    if not_fetched:\n", EXIT),
     ("a run with no open pull request exits 1", "    if opened and not heads:\n", "    if not heads:\n", EXIT),
     ("a run writes no report when no head was fetched", "    print(report)\n    if args.summary:\n", "    if not heads:\n        return 1\n    print(report)\n    if args.summary:\n", EXIT),
+    ("main leaves the heads not fetched out of the report", "render(args.base, against_main, pairs, left_out, cut, not_fetched)",
+     "render(args.base, against_main, pairs, left_out, cut)", EXIT),
+    ("main reads the ref of a head that was not fetched", "for n in opened if n not in not_fetched}", "for n in opened}", EXIT),
     ("a www in a name is not escaped", '    return WWW.sub(lambda found: found.group()[:-1] + "\\\\.", escaped)\n', "    return escaped\n", WWW),
     ("a www in capitals is not escaped", "re.compile(r\"www\\.\", re.IGNORECASE)", "re.compile(r\"www\\.\")", WWW),
     ("a backslash in a name is not escaped", r'"\\": "\\\\", ', "", MARKUP),
