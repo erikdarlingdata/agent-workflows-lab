@@ -692,6 +692,18 @@ class SupportOfMeasuredData(unittest.TestCase):
         self.assertEqual(check_input.run(doc, CONFIG)["number_check_input"]["ignore"], ["e 5"])
         self.assertEqual(self.stopped_on(doc), ["5"])
 
+    # Round 3 of PR 23: a dot or a comma inside a number is not the edge of a word.
+    def test_a_name_does_not_cut_the_end_of_a_decimal_number_of_a_claim(self):
+        # The name `5M` is in the data and handed over. In `2.5M` the dot is a decimal point, so the name is not blanked
+        # there, and the claim is 2,500,000 and not the 2 of the data.
+        result = {"reports_returned": 2, "reports": [{"object_name": "5M"}]}
+        doc = self.doc(result, summary="There were 2.5M blocked process reports.")
+        self.assertEqual(check_input.run(doc, CONFIG)["number_check_input"]["ignore"], ["5M"])
+        self.assertEqual(self.stopped_on(doc), ["2.5M"])
+        # The same name quoted on its own is still blanked.
+        quoted = self.doc(result, summary="There were 2 blocked process reports on 5M.")
+        self.assertEqual(self.stopped_on(quoted), [])
+
     def test_a_name_over_the_length_cap_is_not_handed_over(self):
         # A name of SQL Server is at most 128 characters, so a longer text is not a name, and it is not blanked out of
         # the write-up: the digits of the quoted text stop it. A name of exactly the cap is handed over.

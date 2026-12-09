@@ -1,0 +1,20 @@
+{
+  "description": "A comma with a digit after it is a thousands separator, so the hit is not at the edge of a word on that side either. The name 'a 1' starts the number 1,500, so it is not blanked, the claim stays 1,500, and the data holds 500 only. Blanking it would leave the 500 of ',500'.",
+  "input": {
+    "data": {
+      "waits": 500
+    },
+    "ignore": [
+      "a 1"
+    ],
+    "report": "It was a 1,500 ms wait."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "1,500"
+    ]
+  }
+}
