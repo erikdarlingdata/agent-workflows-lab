@@ -1,5 +1,5 @@
 {
-  "description": "A brief composed ten minutes after midnight gives a window that starts the evening before, and a time with an offset is turned to UTC.",
+  "description": "A brief composed ten minutes after midnight gives a window that starts the evening before, and the end is copied as Lite wrote it, and the start is written in UTC.",
   "step": "to-finding",
   "input": {
     "claim": {
@@ -14,5 +14,5 @@
       }
     }
   },
-  "expect": {"status": "ok", "finding": {"window_start": "2026-01-15T23:10:05Z", "window_end": "2026-01-16T00:10:05Z"}}
+  "expect": {"status": "ok", "finding": {"window_start": "2026-01-15T23:10:05Z", "window_end": "2026-01-16T01:10:05+01:00"}}
 }
