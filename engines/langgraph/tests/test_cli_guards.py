@@ -41,7 +41,9 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
   each refused with the old file's rows in place.
 - checkpoint-folder-posix: `run` and `resume` refuse a folder that its group or others can write (0775, 0777 and 1777) or
   that another account owns, with one line and no file made, and go on in 0700, 0755 and 1755. `state` is not checked. Each
-  is run with a wrapped os that reads the mode and owner (every system) and, on POSIX, with the real mode.
+  is run with a wrapped os that reads the mode and owner (every system) and, on POSIX, with the real mode. The line names
+  the step "set the folder to 0700" only for a folder that this user owns: not for another account's 0700 folder, and not
+  for another account's 0775 folder (whose mode is the reason, as the mode is checked first).
 - replay-window: a --lite-replay answer that names another hours_back than the call asked for, and a call for a server that
   a tool's map of servers does not hold, are `error` answers, and so is an answer that names another server than the call's
   (its server name or display name; a schedule answer names its server in `server_name`); a map of servers is a dict with a
@@ -618,14 +620,18 @@ class FailingMove:
 
 # What the line of a side file that stays says (SideFileStays.HINT): the other process and where it usually comes from, the
 # step while it runs, a -shm that can go when no process has the file open, a -wal that never goes (it can hold the last rows
-# of a stopped night, #103), and the file this account cannot write, set to 0600 so the next run folds the -wal in.
+# of a stopped night, #103), and the file this account cannot write, given write for the owner (chmod u+w) so the next run
+# folds the -wal in. Not 0600 (N1 of the review of #97): that narrows a file that others can read in place, where the
+# engine moves such a night to a new file instead.
 SIDE_STEP_WORDS = ("Another process has the old file open", "`resume --listen`",
                    "stop that process and run again", "do not delete the side file while it runs",
                    "no process has the file open, a -shm can be deleted", "a -wal is never deleted",
-                   "last rows of a stopped night", "mode 0400", "set the file to 0600 so the next run folds it in")
+                   "last rows of a stopped night", "mode 0400",
+                   "give this account write on it (chmod u+w, not chmod 0600) so the next run folds it in")
 # The old wording, which told the user to delete any side file when no process had the file open: it loses a stopped
-# night's rows when the side file is a -wal (#103).
-SIDE_OLD_WORDS = ("the side file is left over from an earlier run and can be deleted",)
+# night's rows when the side file is a -wal (#103), and the step that sets a readable file to 0600 in place (N1 of the
+# review of #97).
+SIDE_OLD_WORDS = ("the side file is left over from an earlier run and can be deleted", "set the file to 0600")
 
 
 class WalNameStays:
@@ -758,7 +764,7 @@ def posix_folder(d):
     import morning_check as mc
     bad = []
     tries = [(0o700, None, False), (0o755, None, False), (0o1755, None, False), (0o775, None, True), (0o777, None, True),
-             (0o1777, None, True), (0o700, "other", True)]
+             (0o1777, None, True), (0o700, "other", True), (0o775, "other", True)]
     for how in ("fake", "real"):
         for mode, owner, refused in tries:
             if how == "real" and (os.name == "nt" or owner):
@@ -788,11 +794,14 @@ def posix_folder(d):
                     outcomes["file made"] = path.exists()
                 outcomes[command] = got
             def line_ok(e):
-                # #103: "set the folder to 0700" only when the mode is the reason. Another account's folder is not the
-                # user's to chmod, so its line names the reason and the profile folder, and not that step.
-                say = "its mode" in str(e) and "set the folder to 0700" in str(e)
-                if owner:
-                    say = "another account owns it" in str(e) and "set the folder to 0700" not in str(e)
+                # #103, N2 of the review of #97: "set the folder to 0700" only when this user owns the folder. Another
+                # account's folder is not the user's to chmod, so its line names the reason and the profile folder, and
+                # not that step: for a 0700 folder the reason is the owner, for a 0775 folder of another account it is
+                # the mode (checked first), and neither line has the step.
+                wide = bool(mode & 0o022)
+                say = ("its mode" in str(e) if wide else "another account owns it" in str(e))
+                has_step = "set the folder to 0700" in str(e)
+                say = say and has_step == (wide and not owner)
                 return (isinstance(e, mc.CheckpointRefused) and "your own profile" in str(e) and "\n" not in str(e)
                         and say)
             if refused:
@@ -972,7 +981,7 @@ def new_file(d, port):
         said = str(got)
         if label == "side":
             # The line names the side file and the step (stop the other process, delete the file only when none has it
-            # open, set a file this account cannot write to 0600), not the bare type name, on one line.
+            # open, give a file this account cannot write the owner's write, never 0600), not the bare type name, on one line.
             if not (f"{keep.name}-shm is still there" in said and "\n" not in said
                     and all(w in said for w in SIDE_STEP_WORDS) and not any(w in said for w in SIDE_OLD_WORDS)
                     and "FileExistsError" not in said):
@@ -1880,7 +1889,9 @@ def resume_new_file(d, port):
       narrowing, so the second resume moves the night; a file of another owner is refused first. Shape A (`state`, then
       `resume`) and shape B (a `run` refused by a side file, then `resume`) of the review move the night, as the Windows
       branch does too, and a `run` of a readable file moves it with no reset or limit before. A move over the name between
-      the connect and the first read is one refusal (M1).
+      the connect and the first read is one refusal (M1). A file in WAL mode has its -shm name once checkpoint_file returns,
+      on `run` of a file that is there, `resume` in place, `resume` of a readable file and `state` (the read after the
+      connect, which a later move by another process looks for).
     - Windows branch on every system (FakeWindows): rights that give Users read move the night, and the file's rights are read
       before any reset; rights that could not be told move it too; private rights stay; a side file refuses the move with the
       old file's rights untouched, so the second resume moves it; an owner that is another account or not readable is refused
@@ -2121,6 +2132,35 @@ def resume_new_file(d, port):
     if not (isinstance(got, mc.CheckpointRefused) and "replaced by another process" in str(got)
             and len(str(got).splitlines()) == 1):
         bad.append(f"file moved between the connect and the first read: got={got!r}")
+    # N3 of the second review of #97: the read after the connect is the half of M1 that makes the -shm name, and another
+    # process's move looks for that name. The fake row above checks the compare only, so without this row a checkpoint_file
+    # that compares and does not read fails no case. A file in WAL mode has its -shm name once checkpoint_file returns, on
+    # each path that opens one: `run` of a file that is there (moved), `resume` in place, `resume` of a readable file (moved)
+    # and `state`. The -shm name is looked at before the connection is closed.
+    def wal_made(name):
+        path = make(name)
+        db = sqlite3.connect(str(path))
+        db.execute("PRAGMA journal_mode=WAL")
+        db.close()
+        return path
+
+    for label, command, mode in (("run", "run", 0o644), ("resume in place", "resume", 0o600),
+                                 ("resume of a readable file", "resume", 0o644), ("state", "state", 0o644)):
+        wal = wal_made(f"rn-shm-{label.split()[0]}-{mode:o}.sqlite")
+        fake = WideFileOs(mode, identity(wal))
+        real = mc.os
+        mc.os = fake
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                conn = mc.checkpoint_file(wal, command)
+            there = os.path.lexists(f"{wal}-shm")
+            conn.close()
+        except mc.CheckpointRefused as e:
+            there = f"refused: {e}"
+        finally:
+            mc.os = real
+        if there is not True:
+            bad.append(f"-shm name after the open, {label}: {there!r}")
     # Windows branch on every system.
     readable = f"D:PAI(A;;FA;;;{FAKE_SID})(A;;0x1200a9;;;BU)"
     for label, command, win, want in (("rights give Users read", "resume", FakeWindows(file_sddl=readable), True),
