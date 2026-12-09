@@ -808,6 +808,39 @@ PRINT N'PASS case 6: a schema that is not there gives precondition.';
 GO
 
 /*
+Case 6b: the name of the database goes into HAS_PERMS_BY_NAME quoted. HAS_PERMS_BY_NAME reads the
+name as an object name that can have parts, so the name of a database with a dot in it, passed bare,
+is read as two parts and the call gives NULL: the check would say precondition, with the reason that
+the caller lacks VIEW DEFINITION, for a caller who has it. This reads the text of the procedure,
+because a database with a dot in its name is not created by this test, so no case here runs the
+check in one. That one is not run live.
+*/
+DECLARE
+    @definition nvarchar(max) =
+    (
+        SELECT
+            m.definition
+        FROM sys.sql_modules AS m
+        WHERE m.object_id = OBJECT_ID(N'dbo.quoted_identifier_check')
+    ),
+    @bare integer = 0,
+    @quoted integer = 0;
+
+SELECT
+    @bare = (LEN(@definition) - LEN(REPLACE(@definition, N'HAS_PERMS_BY_NAME(DB_NAME()', N''))) / LEN(N'HAS_PERMS_BY_NAME(DB_NAME()'),
+    @quoted = (LEN(@definition) - LEN(REPLACE(@definition, N'HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME())', N''))) / LEN(N'HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME())');
+
+IF @definition IS NULL
+OR @bare <> 0
+OR @quoted <> 1
+BEGIN
+    THROW 51042, N'case 6b: the name of the database is not quoted exactly once in HAS_PERMS_BY_NAME, or the procedure has no readable text.', 1;
+END;
+
+PRINT N'PASS case 6b: the name of the database is quoted in the permission check.';
+GO
+
+/*
 Case 7: a caller without VIEW DEFINITION sees no module text, so the check says
 precondition and never ok. With VIEW DEFINITION on the database the same caller
 gets ok. An error between EXECUTE AS and REVERT is caught, so the REVERT runs.
