@@ -3077,6 +3077,14 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
             except ValueError:
                 return write_report.hidden_gate_text(value, token)
             return value
+        def time_searched_only_if(wanted):
+            """#12, field-2 on PR 101 (Low 1): a window time that parse_time reads is searched for the token only when `wanted` says so,
+            the way a fix that was cut to the one shape of its first rows would do it."""
+            def hidden(value, token):
+                if value is not None and token is not None and wanted(value):
+                    return write_report.hidden_gate_text(value, token)
+                return time_kept_as_given(value, token)
+            return hidden
         without_the_second_search = cb.planted(
             "mc_common.py", "        return hidden_with_one_level_undone(text, pattern)\n",
             "        return re.sub(pattern, \"[hidden]\", text, flags=re.IGNORECASE)\n")
@@ -3110,6 +3118,10 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
              ["window_problems"]),
             ("a window time that parse_time reads is not searched for the token (#12)", write_report, "hidden_gate_window",
              time_kept_as_given, ["window_problems"]),
+            ("only a time with a fraction of exactly 7 digits is searched for the token (#12)", write_report, "hidden_gate_window",
+             time_searched_only_if(lambda v: re.search(r"\.\d{7}(?!\d)", v) is not None), ["window_problems"]),
+            ("only a time that ends in Z or +00:00 is searched for the token (#12)", write_report, "hidden_gate_window",
+             time_searched_only_if(lambda v: v.endswith(("Z", "+00:00"))), ["window_problems"]),
             ("the pattern of the token is built again for each string (#705)", mc_common, "split_token_regex",
              mc_common.split_token_regex.__wrapped__, ["time_problems"]),
             ("the token command may wait as long as the step", mc_common, "TOKEN_SECONDS", 25, ["hang_problems"]),
