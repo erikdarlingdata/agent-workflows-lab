@@ -24,6 +24,7 @@ import os
 import re
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -778,18 +779,24 @@ def goes_on(answer):
             and o.get("continue") is True)
 
 
-# Rights on a Windows folder that a file made in it inherits and that read the file: read data (0x1), generic read and
-# generic all. The rights words that icacls /save writes in place of a number, as SDDL names them, are those of
-# engines/sql-agent/run_alarm.py (SDDL_RIGHTS).
-WINDOWS_READ_BITS = 0x1 | 0x80000000 | 0x10000000
+# Rights on a Windows folder that a file made in it inherits and that let an account read the file, rewrite it (the
+# checkpoint holds the pending approval state) or give itself either: read data (0x1), write data (0x2), append data
+# (0x4), change the rights (0x40000), take ownership (0x80000), and generic all, write and read. Linux narrows any group
+# or other bit, write included. The rights words that icacls /save writes in place of a number, as SDDL names them, are
+# those of engines/sql-agent/run_alarm.py (SDDL_RIGHTS).
+WINDOWS_REFUSED_BITS = 0x1 | 0x2 | 0x4 | 0x40000 | 0x80000 | 0x80000000 | 0x40000000 | 0x10000000
 SDDL_RIGHTS = {
     "GA": 0x10000000, "GR": 0x80000000, "GW": 0x40000000, "GX": 0x20000000,
     "FA": 0x1F01FF, "FR": 0x120089, "FW": 0x120116, "FX": 0x1200A0,
     "SD": 0x10000, "RC": 0x20000, "WD": 0x40000, "WO": 0x80000,
 }
 # System, Administrators, Creator Owner (an entry that gives rights to the account that makes a file in the folder, which is
-# the current user) and Owner Rights, by name and by SID. The current user is trusted by its own SID.
-READERS_TRUSTED = ("SY", "BA", "CO", "OW", "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4")
+# the current user) and Owner Rights, by name and by SID, and the built-in Administrator account (LA: RID 500 of the machine,
+# which icacls /save writes by that alias and not by its SID, and which is always a member of Administrators, so it already
+# owns the machine). A hosted CI runner runs as that account, and the rights of the folders under its profile name it, so
+# without it its own folder was refused as open to other accounts (#38). The current user is trusted by its own SID. No other
+# alias is trusted: Guest (LG) and every other account are other readers.
+READERS_TRUSTED = ("SY", "BA", "CO", "OW", "LA", "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4")
 ACE_TEXT = re.compile(r"\(([^()]*)\)")
 ACL_LIMIT_SECONDS = 30
 
@@ -813,8 +820,9 @@ def windows_user_sid():
 
 
 def readers_in_sddl(sddl, user_sid):
-    """The trustees of the DACL in sddl (as icacls /save writes it) that a file made in the folder inherits a right to read
-    from, and that are not the user_sid account, System or Administrators, in the order they are listed. Only an allow entry
+    """The trustees of the DACL in sddl (as icacls /save writes it) that a file made in the folder inherits a right to read,
+    to write or to change the rights of (WINDOWS_REFUSED_BITS) from, and that are not the user_sid account or one of
+    READERS_TRUSTED (System, Administrators, the built-in Administrator account), in the order they are listed. Only an allow entry
     that files inherit (OI) counts, and one that is inherit-only still does. A deny entry is ignored, so a deny that hides a
     grant still refuses: the safe side. An object allow entry (OA) counts. A null DACL gives every account the file.
     Raises ValueError for a form it does not read."""
@@ -831,7 +839,7 @@ def readers_in_sddl(sddl, user_sid):
         if kind not in ("A", "OA") or "OI" not in [flags[i:i + 2] for i in range(0, len(flags), 2)]:
             continue
         if kind == "OA":
-            mask = WINDOWS_READ_BITS
+            mask = WINDOWS_REFUSED_BITS
         elif rights.lower().startswith("0x"):
             mask = int(rights, 16)
         else:
@@ -840,7 +848,7 @@ def readers_in_sddl(sddl, user_sid):
                 if rights[i:i + 2] not in SDDL_RIGHTS:
                     raise ValueError(f"the right {rights[i:i + 2]} is not known")
                 mask |= SDDL_RIGHTS[rights[i:i + 2]]
-        if mask & WINDOWS_READ_BITS and trustee not in READERS_TRUSTED and trustee != user_sid:
+        if mask & WINDOWS_REFUSED_BITS and trustee not in READERS_TRUSTED and trustee != user_sid:
             found.append(trustee)
     return found
 
@@ -865,14 +873,16 @@ def windows_folder_reason(folder):
             lines = (data.decode("utf-16-le") if data[1:2] == b"\x00" else data.decode("utf-8-sig")).splitlines()
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             return f"its rights could not be read: {type(e).__name__}"
-    sddl = next((line.strip() for line in lines if line.startswith("D:")), None)
+    # icacls /save writes the name of the folder, then its DACL. The name line is skipped by position: a folder on drive D
+    # has a name that itself starts with "D:", and a search for the first such line would read the name as the DACL.
+    sddl = lines[1].strip() if len(lines) > 1 and lines[1].startswith("D:") else None
     if sddl is None:
         return "its rights could not be read: icacls wrote no DACL"
     try:
         readers = readers_in_sddl(sddl, user_sid)
     except ValueError as e:
         return f"its rights could not be read: {e}"
-    return f"{', '.join(readers)} can read what is made in it" if readers else None
+    return f"{', '.join(readers)} can read or change what is made in it" if readers else None
 
 
 def checkpoint_file(path, command):
@@ -884,10 +894,12 @@ def checkpoint_file(path, command):
     - Linux and macOS, every command: a file that is there and owned by another account is refused, and one owned by this
       account that gives its group or others any right is set to 0600 with a warning on stderr. SQLite gives its journal
       and wal files the mode of the database file, so they follow.
-    - Windows, `run` and `resume` (the commands that write): the folder, not the file. SQLite makes the -wal, -shm and
-      -journal files with the rights of the folder, and a file that is there keeps its own rights, so a folder that gives
-      read to an account other than this user, System and Administrators is refused. `run` also limits a file it makes to
-      this user (private_file). `state` writes nothing and is not checked."""
+    - Windows, `run` and `resume` (the commands that write): the folder, and the file when it is there. SQLite makes the
+      -wal, -shm and -journal files with the rights of the folder, so a folder that gives read, write or the change of rights to an account other than
+      this user, System and Administrators is refused. A file that is there keeps the rights it had where it was made (a
+      file moved from an open folder into a private one still has them), so it is limited to this user by SID, as a file
+      `run` makes is (private_file), and refused when that fails. `state` writes nothing and is not checked.
+    Anything that is not a regular file (a folder given by a slip) is left to SQLite, which fails with its own line."""
     mode = "rwc" if command == "run" else "rw"
     target = Path(path).expanduser().resolve()
     if os.name == "nt":
@@ -896,6 +908,9 @@ def checkpoint_file(path, command):
             if reason:
                 raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
                                         f"({reason}). Give --checkpoints a file in a folder under your own profile")
+        if command != "state" and target.is_file() and not limit_to_user(target):
+            raise CheckpointRefused(f"Checkpoint file not opened: {target} is there and could not be limited to the current "
+                                    "user")
     else:
         narrow_existing_file(target)
     if command == "run":
@@ -907,10 +922,14 @@ def checkpoint_file(path, command):
 def narrow_existing_file(path):
     """A checkpoint file that is there keeps the rights it was made with, so a file made earlier under a wide umask stays
     readable by its group or others. One owned by this account is set to 0600 with one warning on stderr, and one owned by
-    another account is refused: its owner can read it and change its rights. A file that is not there is left to SQLite."""
+    another account is refused: its owner can read it and change its rights. A file that is not there is left to SQLite,
+    and so is a path that is not a regular file (a folder given by a slip such as `--checkpoints ~`): its mode is not the
+    engine's to change, and SQLite fails on it with its own line."""
     try:
         info = os.stat(path)
     except OSError:
+        return
+    if not stat.S_ISREG(info.st_mode):
         return
     if info.st_uid != os.geteuid():
         raise CheckpointRefused(f"Checkpoint file not opened: {path} is owned by another account")
@@ -939,26 +958,31 @@ def private_file(path):
     except OSError:
         raise sqlite3.OperationalError("unable to open database file") from None
     os.close(fd)
-    if os.name == "nt":
-        # Windows ignores the mode above. Drop the inherited permissions and keep only the current user, by SID: a bare
-        # user name can be a local account of that name, or the machine account when the task runs as SYSTEM.
-        sid = windows_user_sid()
+    if os.name == "nt" and not limit_to_user(path):
         try:
-            done = sid and subprocess.run([system_tool("icacls.exe"), str(path), "/inheritance:r", "/grant:r", f"*{sid}:(F)"],
-                                          capture_output=True, timeout=ACL_LIMIT_SECONDS).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            done = False
-        if not done:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-            raise CheckpointRefused(f"Checkpoint file not made: {path} could not be limited to the current user")
+            os.unlink(path)
+        except OSError:
+            pass
+        raise CheckpointRefused(f"Checkpoint file not made: {path} could not be limited to the current user")
+
+
+def limit_to_user(path):
+    """Drops the inherited rights of a file on Windows and keeps only the current user's, by SID: a bare user name can be a
+    local account of that name, or the machine account when the task runs as SYSTEM. True when icacls did it, False when
+    whoami gave no SID, icacls is not there or icacls failed (an account that does not own the file cannot change its
+    rights, so a file of another account is a False too)."""
+    sid = windows_user_sid()
+    try:
+        return bool(sid) and subprocess.run([system_tool("icacls.exe"), str(path), "/inheritance:r", "/grant:r", f"*{sid}:(F)"],
+                                            capture_output=True, timeout=ACL_LIMIT_SECONDS).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def int64(text):
     """An integer of a JSON file, refused (ValueError) past 64 bits: SQLite cannot store a larger one, so the checkpoint
-    write would raise a TypeError with a traceback, after the approval had been taken for good."""
+    write would raise a TypeError with a traceback, after the approval had been taken for good. The serializer check of
+    json_object_file refuses what the checkpoint cannot write; this keeps the bound round 1 set on the integer itself."""
     value = int(text)
     if not -2**63 <= value < 2**63:
         raise ValueError("an integer past 64 bits")
@@ -971,7 +995,12 @@ def json_object_file(path, flag):
     approver's token. A null, a list or a bare value is refused here, since Command(resume=None) raises inside LangGraph
     and a request that is not an object fails in the first node. RecursionError is JSON nested past the recursion limit.
     At most LISTEN_BODY_MAX bytes are read, the cap the listener puts on the same token, and a larger file is refused. A
-    byte order mark is read through (Windows PowerShell 5.1 writes one)."""
+    byte order mark is read through (Windows PowerShell 5.1 writes one).
+
+    The object is serialized once here with the serializer of the checkpointer, set three levels down as it is in a
+    checkpoint (the checkpoint, its channel values, the channel), and an object that serializer cannot write is refused
+    with one line. Without this the checkpoint write raises a traceback after the approval has been taken for good, for
+    an object nested about 250 levels, and so for any shape the serializer refuses."""
     try:
         with open(path, "rb") as f:
             raw = f.read(LISTEN_BODY_MAX + 1)
@@ -982,6 +1011,10 @@ def json_object_file(path, flag):
         return None, f"{flag} not read: {type(e).__name__}"
     if not isinstance(doc, dict):
         return None, f"{flag} is not a JSON object"
+    try:
+        SqliteSaver.serde.dumps_typed({"checkpoint": {"channel_values": {"value": doc}}})
+    except Exception as e:  # the serializers raise their own types (TypeError, a msgpack error, RecursionError)
+        return None, f"{flag} cannot be saved in the checkpoint: {type(e).__name__}"
     return doc, None
 
 
