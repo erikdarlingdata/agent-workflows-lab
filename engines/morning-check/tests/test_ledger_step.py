@@ -1177,6 +1177,34 @@ def check_finish_run_old_form_still_takes_the_word_of_the_caller_as_given():
     return problems
 
 
+def check_the_effect_key_calls_of_an_engine():
+    """begin_step and finish_step for a key that the engine names (the on-call submit, #133): only `go` goes on, the attempt is
+    handed back, a bad field sends nothing, and a refused finish_step is an error."""
+    problems = []
+    key = "submit:req-1"
+    begin = {"call": "begin_step", "run_key": RUN, "step_name": "oncall-submit", "effect_key": key, "stale_after_seconds": 900,
+             "take_over_stale": 1}
+    with fake_ledger() as folder:
+        out = ledger(begin)
+        problems += is_exactly("go", (out["status"], out["continue"], out["decision"], out["attempts"]), ("ok", True, "go", 1))
+        out = ledger(begin)
+        problems += is_exactly("second begin", (out["status"], out["continue"], out["decision"]), ("ok", False, "in_progress"))
+        out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": 1, "step_status": "finished"})
+        problems += is_exactly("finish", (out["status"], out["continue"]), ("ok", True))
+        out = ledger(begin)
+        problems += is_exactly("done", (out["status"], out["continue"], out["decision"]), ("ok", False, "already_done"))
+        out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": 2, "step_status": "failed"})
+        problems += is_exactly("refused finish", (out["status"], out["continue"]), ("error", False))
+        sent = len(calls(folder))
+        for label, change in (("stale 0", {"stale_after_seconds": 0}), ("take over 2", {"take_over_stale": 2}),
+                              ("key with a quote", {"effect_key": "submit:'x"}), ("no step name", {"step_name": None})):
+            out = ledger({**begin, **change})
+            problems += is_exactly(label, (out["status"], out["continue"], len(calls(folder))), ("precondition", False, sent))
+        out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": 1, "step_status": "done"})
+        problems += is_exactly("bad step_status", (out["status"], len(calls(folder))), ("precondition", sent))
+    return problems
+
+
 CHECKS = {name: fn for name, fn in globals().items() if name.startswith("check_")}
 
 

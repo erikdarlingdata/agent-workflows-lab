@@ -311,13 +311,53 @@ def pick_run_status(doc, workflow):
     return "failed", "nothing_ran"
 
 
+def whole_number(name, value, low, high):
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ValueError(f"{name} must be a whole number from {low} to {high}")
+    return value
+
+
+def effect_call(doc, call, run_key, settings):
+    """begin_step and finish_step for an effect key that the engine names (the on-call submit, #133). begin_step: step_name,
+    effect_key, stale_after_seconds (1 to 86400) and take_over_stale (0 or 1). It goes on (continue true) only for the decision `go`,
+    with `attempts` for finish_step; any other decision is status ok, continue false, and the engine reads `decision`. finish_step:
+    effect_key, attempt (from begin_step) and step_status (finished or failed)."""
+    try:
+        effect_key = check_value("effect_key", doc.get("effect_key"))
+        if call == "begin_step":
+            step_name = check_value("step_name", doc.get("step_name"))
+            stale = whole_number("stale_after_seconds", doc.get("stale_after_seconds"), 1, 86400)
+            take_over = whole_number("take_over_stale", doc.get("take_over_stale"), 0, 1)
+            tsql = (f"EXECUTE dbo.run_ledger_begin_step @run_key = {n(run_key)}, @step_name = {n(step_name)}, "
+                    f"@effect_key = {n(effect_key)}, @stale_after_seconds = {stale}, @take_over_stale = {take_over};")
+        else:
+            attempt = whole_number("attempt", doc.get("attempt"), 1, 1000000)
+            if doc.get("step_status") not in ("finished", "failed"):
+                raise ValueError("step_status must be finished or failed")
+            tsql = finish_tsql(run_key, effect_key, attempt, doc["step_status"])
+    except ValueError as e:
+        return stop("precondition", str(e))
+    try:
+        fields = sqlcmd_call(call, tsql, settings)
+    except LedgerFailure as e:
+        return stop(e.word, e.message, call=call)
+    if call == "finish_step":
+        return {"status": "ok", "continue": True, "call": call, "run_key": run_key, "effect_key": effect_key, "messages": []}
+    decision, attempts = fields[0], fields[6]
+    attempts = int(attempts) if attempts.isdigit() else None
+    return {"status": "ok", "continue": action_of(decision, attempts) == "write", "call": call, "decision": decision,
+            "attempts": attempts, "run_key": run_key, "effect_key": effect_key, "messages": []}
+
+
 def run_ledger(doc, config, settings=None):
     settings = settings if settings is not None else mc.load_runner_config()
     call = doc.get("call")
     try:
-        if call not in ("start_run", "finish_run"):
-            raise ValueError("call must be start_run or finish_run")
+        if call not in ("start_run", "finish_run", "begin_step", "finish_step"):
+            raise ValueError("call must be start_run, finish_run, begin_step or finish_step")
         run_key = check_value("run_key", doc.get("run_key"))
+        if call in ("begin_step", "finish_step"):
+            return effect_call(doc, call, run_key, settings)
         workflow = check_value("workflow_name", doc.get("workflow_name", "morning-check"))
         if call == "start_run":
             scheduled_for = doc.get("scheduled_for")
