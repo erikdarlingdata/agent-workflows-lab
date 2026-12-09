@@ -15,6 +15,7 @@ Run it from the root of the repository:
 import argparse
 import contextvars
 import datetime
+import errno
 import functools
 import http.client
 import http.server
@@ -33,7 +34,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -1071,6 +1072,90 @@ def windows_folder_reason(folder, of_file=False):
     return owner_reason(windows_owner(str(folder)), user_sid)
 
 
+# #107: the lock of the folder of the checkpoint file (checkpoint_lock). On Windows it is a byte-range lock on this file in the
+# folder. A file that is left there means nothing: the lock dies with its process, and the file holds no data.
+CHECKPOINT_LOCK_NAME = ".checkpoint-folder.lock"
+# How long a command waits for another command's lock, and how often it asks again. The lock is held for the open of the
+# checkpoint file only (the checks, the copy of a night's file, one read), a second or two, so a wait of this length means
+# the other process is stuck, and the wait ends with a `stopped` line and never goes on forever.
+CHECKPOINT_LOCK_WAIT_SECONDS = 30.0
+CHECKPOINT_LOCK_POLL_SECONDS = 0.05
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+try:
+    import msvcrt
+except ImportError:  # Linux and macOS
+    msvcrt = None
+
+
+@contextmanager
+def checkpoint_lock(folder):
+    """Holds the lock of the folder of the checkpoint file for the length of the with block (#107, fix x3 of the review of
+    #97). Two commands on one folder take turns, so another command's move of the night (new_night_file) cannot come
+    between this command's connect and its first read.
+    Linux and macOS: an flock on the folder itself (a descriptor opened on it), so no file is made. Windows: msvcrt.locking
+    on the first byte of CHECKPOINT_LOCK_NAME in the folder (made if it is missing, with the rights the folder gives, and
+    the folder was checked first). Either lock dies with its process, so a lock file left by a process that was killed is
+    harmless. The lock is asked for without waiting, again every CHECKPOINT_LOCK_POLL_SECONDS, until
+    CHECKPOINT_LOCK_WAIT_SECONDS have passed, and then the command stops: CheckpointRefused. A lock that cannot be made or
+    taken for another reason is refused too (the line shows the error's type name), as a command that goes on without the
+    lock would leave the gap open without saying so."""
+    on_windows = fcntl is None
+    where = os.path.join(folder, CHECKPOINT_LOCK_NAME) if on_windows else folder
+    fd = None
+    try:
+        try:
+            if on_windows:
+                fd = os.open(where, os.O_RDWR | os.O_CREAT, 0o600)
+            else:
+                # Low 3 of the review of #107: only a directory, and not through a link or a FIFO. A FIFO at the name
+                # blocks a plain open for ever, and a link swapped in after the folder checks would take the lock on its
+                # target. With these flags either one is refused at once (the line below). A flag a platform lacks is left out.
+                flags = os.O_RDONLY
+                for flag in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"):
+                    flags |= getattr(os, flag, 0)
+                fd = os.open(where, flags)
+        except OSError as e:
+            raise CheckpointRefused(f"Checkpoint file not opened: its folder {folder} could not be locked: "
+                                    f"{type(e).__name__}") from None
+        deadline = time.monotonic() + CHECKPOINT_LOCK_WAIT_SECONDS
+        while True:
+            try:
+                if on_windows:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as e:
+                # flock says BlockingIOError when another descriptor holds the lock. msvcrt.locking says EACCES (or
+                # EDEADLOCK) when another handle holds the byte.
+                if not (isinstance(e, BlockingIOError) or e.errno in (errno.EACCES, errno.EDEADLOCK)):
+                    raise CheckpointRefused(f"Checkpoint file not opened: its folder {folder} could not be locked: "
+                                            f"{type(e).__name__}") from None
+                if time.monotonic() >= deadline:
+                    raise CheckpointRefused(
+                        f"Checkpoint file not opened: another command has held the lock on its folder {folder} for "
+                        f"{CHECKPOINT_LOCK_WAIT_SECONDS:g} seconds. It is most likely a `run` or `resume` that is stuck while "
+                        "it opens its own checkpoint file (a process that was stopped, or a call to icacls that does not "
+                        "return). Stop it, then run the command again") from None
+                time.sleep(CHECKPOINT_LOCK_POLL_SECONDS)
+        try:
+            yield
+        finally:
+            if on_windows:
+                # Closing the handle releases the byte as well, but Windows may take its time over that, so it is released now.
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def checkpoint_file(path, command):
     """The SQLite connection to the checkpoint file. `run` makes the file when it is missing; `resume` and `state` open
     only a file that is there (mode=rw), so a typo in --checkpoints makes no new empty file and runs nothing.
@@ -1104,16 +1189,57 @@ def checkpoint_file(path, command):
     - Every command, after the connect: one read, and the file at the name is compared (device and inode) with the one seen
       before the connect. A move by another process between the two is one `stopped` line, as that connection would be on a
       file with no name.
+    - `run` and `resume`, from after the folder checks to the return (#107): the lock of the folder (checkpoint_lock), so
+      that another command's move cannot fall between this connect and its first read, the one gap the compare above
+      cannot see (the -shm name is made by the first read). Linux and macOS: an flock on the folder. Windows: a byte-range
+      lock (msvcrt.locking) on a file in the folder (CHECKPOINT_LOCK_NAME). The wait ends at a deadline with one `stopped`
+      line. `state` writes nothing and does not take it.
     Anything that is not a regular file (a folder given by a slip) is left to SQLite, which fails with its own line."""
     mode = "rwc" if command == "run" else "rw"
     target = Path(path).expanduser().resolve()
-    readable = False
+    folder_refused(target, command)
+    # #107: from here to the return, a command that writes holds the lock of the folder (checkpoint_lock), so that the move
+    # of another command (new_night_file) cannot fall between this one's connect and its first read. `state` writes nothing,
+    # so it loses nothing to a move and does not take the lock: its read of a file that was moved is still stopped by the
+    # compare below. It also takes no lock because on Windows the lock is a file made in the folder, and the folder of a
+    # `state` is not checked, so `state` would make a file in a folder that may be open to other accounts. A folder that is
+    # not there is left to SQLite, as before.
+    if command == "state" or not target.parent.is_dir():
+        return open_checkpoint(target, command, mode)
+    with checkpoint_lock(target.parent):
+        return open_checkpoint(target, command, mode)
+
+
+def folder_refused(target, command):
+    """The checks of the folder of the checkpoint file, before anything is locked or made in it (the Windows lock is a file
+    made in the folder, so the folder is checked first). CheckpointRefused when it is open to other accounts."""
     if os.name == "nt":
         if command != "state" and target.parent.is_dir():
             reason = windows_folder_reason(target.parent)
             if reason:
                 raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
                                         f"({reason}). Give --checkpoints a file in a folder under your own profile")
+    else:
+        if command != "state" and target.parent.is_dir():
+            reason = posix_folder_reason(target.parent)
+            if reason:
+                # The 0700 hint only for a folder that this user owns (#103, N2 of the review of #97): the mode of a folder
+                # that another account owns (/tmp, or a 0775 folder of someone else) is not the user's to change, so the
+                # hint there would name a step that cannot be done, and the mode reason is checked before the owner.
+                try:
+                    mine = os.stat(target.parent).st_uid == os.geteuid()
+                except OSError:
+                    mine = False
+                fix = ", or set the folder to 0700" if reason.startswith("its mode") and mine else ""
+                raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
+                                        f"({reason}). Give --checkpoints a file in a folder under your own profile{fix}")
+
+
+def open_checkpoint(target, command, mode):
+    """The rest of checkpoint_file once the folder is checked (and locked, for a command that writes): the checks of the
+    file, the new file of a night, the connect, the first read and the compare."""
+    readable = False
+    if os.name == "nt":
         if command != "state" and target.is_file():
             # #87: what other accounts can read is read before anything changes the file's rights. A reason of any kind
             # counts, the one for rights that could not be read too: the safe side is a new file. A readable file of a
@@ -1131,24 +1257,12 @@ def checkpoint_file(path, command):
                 raise CheckpointRefused(f"Checkpoint file not opened: {target} is there and could not be limited to the current "
                                         "user")
     else:
-        if command != "state" and target.parent.is_dir():
-            reason = posix_folder_reason(target.parent)
-            if reason:
-                # The 0700 hint only for a folder that this user owns (#103, N2 of the review of #97): the mode of a folder
-                # that another account owns (/tmp, or a 0775 folder of someone else) is not the user's to change, so the
-                # hint there would name a step that cannot be done, and the mode reason is checked before the owner.
-                try:
-                    mine = os.stat(target.parent).st_uid == os.geteuid()
-                except OSError:
-                    mine = False
-                fix = ", or set the folder to 0700" if reason.startswith("its mode") and mine else ""
-                raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
-                                        f"({reason}). Give --checkpoints a file in a folder under your own profile{fix}")
         # No command narrows a readable file in place (keep_wide, #87): the move below is its fix for `run` and `resume`,
         # and a narrowing first (by `state`, or by a `run` whose move is then refused) would make the next resume see a
         # private file and write the token in place, where a handle that another account opened earlier reads it.
         readable = narrow_existing_file(target, keep_wide=True)
-    if command == "run" and not target.is_file():
+    made = command == "run" and not target.is_file()
+    if made:
         private_file(target)
     elif command != "state" and target.is_file() and (command == "run" or readable):
         new_night_file(target)
@@ -1183,6 +1297,17 @@ def checkpoint_file(path, command):
             conn.close()
             raise CheckpointRefused(f"Checkpoint file not opened: {target} was replaced by another process while it was being "
                                     "opened. Run the command again")
+        if made:
+            # M1 of the review of #107: a file that this `run` made is in rollback mode and has no -shm name until the saver
+            # turns on WAL, after the lock is let go, so a second `run` of the same path would find no side file and move
+            # the night over the name. WAL mode and one read here, after the compare and under the lock, give the file its
+            # -wal and -shm names before the lock is let go, and the second `run` is refused by new_night_file as for any
+            # file that is open in another process. A failure is left to the saver, as above.
+            try:
+                conn.execute("PRAGMA journal_mode=WAL").fetchall()
+                conn.execute("SELECT name FROM sqlite_master").fetchall()
+            except sqlite3.Error:
+                pass
     return conn
 
 
