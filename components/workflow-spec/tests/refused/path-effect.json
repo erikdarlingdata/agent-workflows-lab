@@ -1,0 +1,17 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "a", "step": "number-check"},
+  {"id": "b", "step": "number-check"},
+  {"id": "c", "step": "number-check"},
+  {"id": "gap", "step": "morning-check-write-report", "effect": {"key": "window.output.key", "around": ["a", "c"]}},
+  {"id": "late_key", "step": "morning-check-write-report", "effect": {"key": "b.output.key", "around": ["b"]}},
+  {"id": "ahead", "step": "morning-check-write-report", "effect": {"key": "window.output.key", "around": ["later"]}},
+  {"id": "later", "step": "number-check"}
+ ],
+ "report": []
+}

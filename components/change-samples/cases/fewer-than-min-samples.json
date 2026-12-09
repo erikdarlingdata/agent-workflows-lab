@@ -1,0 +1,104 @@
+{
+  "why": "Windows with a few samples are not empty. The metric goes to change-significance, which answers not_collected and undecided with the counts.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T08:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T08:00:00Z"},
+      "confirm": {"start": "2026-03-10T08:00:00Z", "end": "2026-03-10T13:00:00Z"}
+    },
+    "answers": {
+      "wait_stats": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "wait_types_returned": 1,
+        "truncated": false,
+        "order": "total_wait_time_ms_desc",
+        "waits": [
+          {"wait_type": "CXPACKET", "total_wait_time_ms": 100, "waiting_tasks": 10}
+        ]
+      },
+      "wait_trend": {
+        "CXPACKET": {
+          "server": "lab-f",
+          "wait_type": "CXPACKET",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 100, "signal_wait_time_ms_per_second": 10.0, "peak_wait_time_ms_per_second": 110},
+            {"time": "2026-03-09T03:30:00.0000000", "wait_time_ms_per_second": 101, "signal_wait_time_ms_per_second": 10.1, "peak_wait_time_ms_per_second": 111},
+            {"time": "2026-03-09T04:00:00.0000000", "wait_time_ms_per_second": 99, "signal_wait_time_ms_per_second": 9.9, "peak_wait_time_ms_per_second": 109},
+            {"time": "2026-03-09T04:30:00.0000000", "wait_time_ms_per_second": 100, "signal_wait_time_ms_per_second": 10.0, "peak_wait_time_ms_per_second": 110},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 160, "signal_wait_time_ms_per_second": 16.0, "peak_wait_time_ms_per_second": 170},
+            {"time": "2026-03-10T03:30:00.0000000", "wait_time_ms_per_second": 158, "signal_wait_time_ms_per_second": 15.8, "peak_wait_time_ms_per_second": 168},
+            {"time": "2026-03-10T04:00:00.0000000", "wait_time_ms_per_second": 162, "signal_wait_time_ms_per_second": 16.2, "peak_wait_time_ms_per_second": 172},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 161, "signal_wait_time_ms_per_second": 16.1, "peak_wait_time_ms_per_second": 171},
+            {"time": "2026-03-10T08:30:00.0000000", "wait_time_ms_per_second": 159, "signal_wait_time_ms_per_second": 15.9, "peak_wait_time_ms_per_second": 169}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        }
+      },
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {"time": "2026-03-09T03:00:00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-09T04:00:00Z", "value": 205, "elapsed_ms_per_second": 205, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 210},
+          {"time": "2026-03-09T05:00:00Z", "value": 215, "elapsed_ms_per_second": 215, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 220},
+          {"time": "2026-03-09T06:00:00Z", "value": 208, "elapsed_ms_per_second": 208, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 213},
+          {"time": "2026-03-09T07:00:00Z", "value": 212, "elapsed_ms_per_second": 212, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 217},
+          {"time": "2026-03-10T03:00:00Z", "value": 300, "elapsed_ms_per_second": 300, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 305},
+          {"time": "2026-03-10T04:00:00Z", "value": 305, "elapsed_ms_per_second": 305, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 310},
+          {"time": "2026-03-10T08:00:00Z", "value": 301, "elapsed_ms_per_second": 301, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 306},
+          {"time": "2026-03-10T09:00:00Z", "value": 303, "elapsed_ms_per_second": 303, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 308},
+          {"time": "2026-03-10T10:00:00Z", "value": 300, "elapsed_ms_per_second": 300, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 305},
+          {"time": "2026-03-10T11:00:00Z", "value": 304, "elapsed_ms_per_second": 304, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 309},
+          {"time": "2026-03-10T12:00:00Z", "value": 302, "elapsed_ms_per_second": 302, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 307}
+        ],
+        "effective_start": "2026-03-09T03:00:00.0000000",
+        "window_truncated": false
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "outcomes": [
+      {
+        "name": "wait_time_ms_per_second:CXPACKET",
+        "status": "ok",
+        "windows": {
+          "baseline": {"samples": 4, "dropped_partial": 0, "dropped_null": 0},
+          "current": {"samples": 3, "dropped_partial": 0, "dropped_null": 0},
+          "confirm": {"samples": 2, "dropped_partial": 0, "dropped_null": 0}
+        }
+      },
+      {
+        "name": "query_store_elapsed_ms_per_second",
+        "status": "ok",
+        "windows": {
+          "baseline": {"samples": 5, "dropped_partial": 0, "dropped_null": 0},
+          "current": {"samples": 2, "dropped_partial": 0, "dropped_null": 0},
+          "confirm": {"samples": 5, "dropped_partial": 0, "dropped_null": 0}
+        }
+      }
+    ],
+    "metrics": [
+      {
+        "metric": {"name": "wait_time_ms_per_second:CXPACKET", "unit": "ms"},
+        "baseline": [100, 101, 99, 100],
+        "current": [160, 158, 162],
+        "confirm": [161, 159],
+        "thresholds": {"min_absolute": 50, "min_relative": 0.2, "min_samples": 10}
+      },
+      {
+        "metric": {"name": "query_store_elapsed_ms_per_second", "unit": "ms"},
+        "baseline": [210, 205, 215, 208, 212],
+        "current": [300, 305],
+        "confirm": [301, 303, 300, 304, 302],
+        "thresholds": {"min_absolute": 50, "min_samples": 5}
+      }
+    ]
+  }
+}

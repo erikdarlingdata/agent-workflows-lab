@@ -1,0 +1,12 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "no-such-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "no-such-step"},
+  {"id": "approvals", "step": "morning-check-build-approvals"}
+ ],
+ "report": [],
+ "approval": {"after": "approvals", "check": "approval-check-resume", "decide": "no-such-decide", "then": []}
+}

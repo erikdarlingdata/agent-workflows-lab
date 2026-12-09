@@ -1,0 +1,103 @@
+{
+  "why": "A Query Store series of daily points, two in each 48-hour window. The span is 1440 minutes and min_samples is 3, which would need 72 hours in each window. The metric is not_collected and the check is not called.",
+  "input": {
+    "windows": {
+      "baseline": {
+        "start": "2026-03-05T00:00:00Z",
+        "end": "2026-03-07T00:00:00Z"
+      },
+      "current": {
+        "start": "2026-03-09T00:00:00Z",
+        "end": "2026-03-11T00:00:00Z"
+      },
+      "confirm": {
+        "start": "2026-03-11T00:00:00Z",
+        "end": "2026-03-13T00:00:00Z"
+      }
+    },
+    "answers": {
+      "wait_stats": {
+        "waits": []
+      },
+      "wait_trend": {},
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {
+            "time": "2026-03-05T00:00:00Z",
+            "value": 215,
+            "elapsed_ms_per_second": 215,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 220
+          },
+          {
+            "time": "2026-03-06T00:00:00Z",
+            "value": 216,
+            "elapsed_ms_per_second": 216,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 221
+          },
+          {
+            "time": "2026-03-09T00:00:00Z",
+            "value": 219,
+            "elapsed_ms_per_second": 219,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 224
+          },
+          {
+            "time": "2026-03-10T00:00:00Z",
+            "value": 220,
+            "elapsed_ms_per_second": 220,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 225
+          },
+          {
+            "time": "2026-03-11T00:00:00Z",
+            "value": 221,
+            "elapsed_ms_per_second": 221,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 226
+          },
+          {
+            "time": "2026-03-12T00:00:00Z",
+            "value": 222,
+            "elapsed_ms_per_second": 222,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 227
+          }
+        ],
+        "effective_start": "2026-03-09T03:00:00.0000000",
+        "window_truncated": false
+      }
+    }
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": true,
+    "outcomes": [
+      {
+        "name": "wait_time_ms_per_second",
+        "status": "not_collected",
+        "reasons_mention": [
+          "lists no wait type"
+        ]
+      },
+      {
+        "name": "query_store_elapsed_ms_per_second",
+        "status": "not_collected",
+        "reasons_mention": [
+          "the Query Store interval is too long for the window"
+        ]
+      }
+    ],
+    "metrics": []
+  }
+}

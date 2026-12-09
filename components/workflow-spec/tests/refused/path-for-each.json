@@ -1,0 +1,13 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "early", "for_each": "late.output.items", "as": "a", "do": [{"id": "gate", "step": "collection-health-gate", "in": "a"}]},
+  {"id": "late", "step": "number-check"},
+  {"id": "unknown", "for_each": "nothing.output.items", "as": "b", "do": [{"id": "check", "step": "number-check", "in": "b"}]}
+ ],
+ "report": []
+}
