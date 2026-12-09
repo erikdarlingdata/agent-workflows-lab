@@ -80,6 +80,9 @@ GAIN_READ_TAIL = (
 )
 GAIN_READ_ROW_1 = "                                                    (DATEPART(TZOFFSET, i.sqlserver_start_time AT TIME ZONE @time_zone))"
 GAIN_READ_ROW_2 = "                                                    (DATEPART(TZOFFSET, DATEADD(HOUR, 1, i.sqlserver_start_time) AT TIME ZONE @time_zone))"
+# The comment keeps one mention of i.sqlserver_start_time: case 25 counts them (error 51273) to know the
+# gain reads are there, and two rows fewer than the real text would stop it before it reaches its copies.
+GAIN_READ_ROW_NOW = "                                                    (DATEPART(TZOFFSET, SYSDATETIMEOFFSET() AT TIME ZONE @time_zone)) /* not read at i.sqlserver_start_time */"
 
 # number, the defect, the text in install.sql, the planted text, how often the text must
 # occur, the test that must catch it, and how: (case, error number) for test.sql, or the
@@ -869,6 +872,34 @@ PLANTS = [
         # saving, so it gives both readers the same gain and cannot catch this plant.
         (25, 51275),
     ),
+    (
+        84,
+        "the gain read of the deadlock part takes the offset an hour after the instance start alone, not the smaller of the offsets at the start and an hour after it: the first row of the first gain read is taken out (#176)",
+        GAIN_READ_ROW_1 + ",\n" + GAIN_READ_ROW_2 + "\n" + GAIN_READ_TAIL,
+        GAIN_READ_ROW_2 + "\n" + GAIN_READ_TAIL,
+        1,
+        "sql",
+        # Case 25 runs a copy at a fixed instance start an hour before daylight saving starts, where the offset
+        # at the start is the smaller one. The other two copies start where the offset an hour later is the
+        # smaller one, so this reader reads the right gain there and cannot be caught by them.
+        (25, 51277),
+    ),
+    (
+        85,
+        "the gain read of the deadlock part takes the offset of now in the zone, not the smaller of the offsets at the instance start and an hour after it: the two rows of the first gain read are replaced by one row that reads the offset of the clock now (#176)",
+        GAIN_READ_ROW_1 + ",\n" + GAIN_READ_ROW_2 + "\n" + GAIN_READ_TAIL,
+        GAIN_READ_ROW_NOW + "\n" + GAIN_READ_TAIL,
+        1,
+        "sql",
+        # Case 25 runs three copies, and which one catches this reader depends on the season of the server's
+        # clock: in northern winter the W. Europe copies read the right offset (60), so the AUS Eastern copy
+        # (offset of now 660, right offset 600) catches it, error 51278. In northern summer the offset of now
+        # in W. Europe is 120 and the first copy catches it, error 51275 (the AUS Eastern copy would read
+        # 600, the right offset, and pass). A change of offset in either zone would move these dates, and
+        # case 25 reads the zones for a fixed January and July date and stops with error 51279 if a season
+        # has no copy that catches this reader.
+        ((25, 51275), (25, 51278)),
+    ),
 ]
 
 
@@ -1083,6 +1114,11 @@ def self_test():
         ("a sql plant whose test.sql fails in another case with its NOTE is not caught", 64, (1, case_note + "\nFAILED in case 27: error 51262: x"), (0, ""), [], "NOT CAUGHT "),
         ("a sql plant is not made not applicable by a NOTE of test_events.py", 64, (0, "ALL CASES PASSED"), (0, ""), [case_note], "NOT CAUGHT "),
         ("a sql plant failing in its own case and number is caught on a server with the NOTE too", 64, (1, case_note + "\nFAILED in case 29: error 51267: x"), (0, ""), [], "CAUGHT "),
+        ("plant 85 is caught by the AUS Eastern copy, which catches it in northern winter", 85, (1, "FAILED in case 25: error 51278: x"), (0, ""), [], "CAUGHT "),
+        ("plant 85 is caught by the first W. Europe copy, which catches it in northern summer", 85, (1, "FAILED in case 25: error 51275: x"), (0, ""), [], "CAUGHT "),
+        ("plant 85 is not caught by the copy that only plant 84 is meant for", 85, (1, "FAILED in case 25: error 51277: x"), (0, ""), [], "NOT CAUGHT "),
+        ("plant 84 is caught by the spring copy and not by the autumn copy", 84, (1, "FAILED in case 25: error 51275: x"), (0, ""), [], "NOT CAUGHT "),
+        ("plant 84 failing in the spring copy is caught", 84, (1, "FAILED in case 25: error 51277: x"), (0, ""), [], "CAUGHT "),
     ]
     folder = tempfile.mkdtemp(prefix="oer-self-test-")
     failures = 0

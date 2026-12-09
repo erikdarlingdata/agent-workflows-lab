@@ -5500,124 +5500,233 @@ WITH
     DROP PROCEDURE dbo.oer_test_reader_order_utcgain;
 
     /*
-    The gain at an instance start where the offset changes within the hour after it (#157).
+    The gain at an instance start where the offset changes within the hour after it (#157, #176).
     The copy above has a zone with no daylight saving, so the offset at the instance start
-    and the offset an hour later are the same, and a reader that takes only the offset at
-    the instance start gives the same gain as the reader that takes the smaller of the two.
-    This copy puts the instance start in the first pass of the hour that daylight saving
-    repeats in autumn: a fixed local time in a fixed zone of a fixed past year, where
-    AT TIME ZONE reads the earlier, larger offset at the start and the later, smaller one
-    an hour after it. The reader takes the smaller, so its start is the local time less
-    the smaller offset, and the copy puts the tick count at the clock from that start plus
-    the same gain of its own as above. A reader that takes the offset at the start alone
-    converts the local time an hour early, reads a gain an hour smaller than the gain of the
-    copy, which is below zero, and so reads no gain: its start is the current file, at least
-    1 second from the start by the rule. The two offsets are read from the server first, and
-    a server where they do not differ stops the case, since the copy would then check
-    nothing (the instance, not the reader).
-    The zone is east of UTC at every date, on purpose: the reader takes the later of
+    and the offset an hour later are the same, and a reader that takes only one of them gives
+    the same gain as the reader that takes the smaller of the two. These three copies put the
+    instance start at a fixed local time in a fixed zone of a fixed past year, where AT TIME
+    ZONE reads one offset at the start and another an hour after it. The reader takes the
+    smaller, so its start is the local time less the smaller offset, and each copy puts the
+    tick count at the clock from that start plus the same gain of its own as above. A reader
+    that takes the larger offset converts the local time an hour early, and reads a gain an
+    hour smaller than the gain of the copy, which is below zero, so the reader reads no gain.
+    With a zone name and no gain its start is create_time, which is the gain of the copy
+    (5000 ms) before the start by the rule, more than the tolerance of 250 ms.
+      1. 02:30 on 2023-10-29 in W. Europe Standard Time, the first pass of the hour that
+         daylight saving repeats: 120 minutes at the start, 60 an hour later. Catches a reader
+         that takes only the offset at the start (plant 83).
+      2. 01:30 on 2023-03-26 in W. Europe Standard Time, an hour before daylight saving
+         starts: 60 minutes at the start, 120 an hour later. Catches a reader that takes only
+         the offset an hour later (plant 84), which copy 1 cannot, since there the offset an
+         hour later is the smaller one.
+      3. 02:30 on 2023-04-02 in AUS Eastern Standard Time, the same change as copy 1 in the
+         southern hemisphere, in April: 660 minutes at the start, 600 an hour later.
+    A reader that takes the offset of now in the zone (plant 85) is caught by a copy whose
+    smaller offset is not the one in force now: in W. Europe the offset of now is 60 in
+    northern winter (the right one for both copies 1 and 2) and 120 in northern summer, so
+    copies 1 and 2 catch it only in summer; in AUS Eastern it is 660 in northern winter and
+    600 in northern summer, so copy 3 catches it only in winter. Copies 1 and 2 with copy 3
+    catch it in every season. The check reads the offset in the zone for a fixed January and
+    a fixed July date (not the clock of the server, which is one season only), prints for
+    each copy which of the two it catches, and stops the case if a season has no copy.
+    The two offsets of each copy are read from the server first, and a server where they do
+    not differ, or differ the other way round, stops the case, since the copy would then check
+    something else than it says (the instance, not the reader).
+    The zones are east of UTC at every date, on purpose: the reader takes the later of
     create_time converted from local time and create_time as it stands, and east of UTC the
     second is the later, so the fixed create_time of the copy is the start it names on any
     server clock, as in the copy above. A zone west of UTC would convert it forward by its
     offset.
     */
     DECLARE
-        @xo_nz_dst_zone sysname = N'W. Europe Standard Time',
-        @xo_nz_dst_local datetime2(3) = CONVERT(datetime2(3), N'2023-10-29T02:30:00', 126),
-        @xo_nz_dst_at_start integer = NULL,
-        @xo_nz_dst_later integer = NULL,
-        @xo_nz_dst_utc datetime2(3) = NULL;
+        @xo_dst table
+        (
+            id integer NOT NULL PRIMARY KEY,
+            what nvarchar(100) NOT NULL,
+            zone sysname NOT NULL,
+            local_start datetime2(3) NOT NULL,
+            smaller_at_start bit NOT NULL,
+            error_number integer NOT NULL,
+            at_start integer NULL,
+            later integer NULL,
+            smaller integer NULL,
+            winter_now integer NULL,
+            summer_now integer NULL
+        );
 
-    SELECT
-        @xo_nz_dst_at_start = DATEPART(TZOFFSET, @xo_nz_dst_local AT TIME ZONE @xo_nz_dst_zone),
-        @xo_nz_dst_later = DATEPART(TZOFFSET, DATEADD(HOUR, 1, @xo_nz_dst_local) AT TIME ZONE @xo_nz_dst_zone);
+    INSERT
+        @xo_dst (id, what, zone, local_start, smaller_at_start, error_number)
+    VALUES
+        (1, N'the autumn change in W. Europe', N'W. Europe Standard Time', CONVERT(datetime2(3), N'2023-10-29T02:30:00', 126), 0, 51275),
+        (2, N'the spring change in W. Europe', N'W. Europe Standard Time', CONVERT(datetime2(3), N'2023-03-26T01:30:00', 126), 1, 51277),
+        (3, N'the autumn change in AUS Eastern, in April', N'AUS Eastern Standard Time', CONVERT(datetime2(3), N'2023-04-02T02:30:00', 126), 0, 51278);
 
-    IF @xo_nz_dst_at_start IS NULL
-    OR @xo_nz_dst_later IS NULL
-    OR @xo_nz_dst_later >= @xo_nz_dst_at_start
+    UPDATE
+        d
+    SET
+        d.at_start = DATEPART(TZOFFSET, d.local_start AT TIME ZONE d.zone),
+        d.later = DATEPART(TZOFFSET, DATEADD(HOUR, 1, d.local_start) AT TIME ZONE d.zone),
+        d.winter_now = DATEPART(TZOFFSET, CONVERT(datetimeoffset(0), N'2024-01-15T12:00:00+00:00') AT TIME ZONE d.zone),
+        d.summer_now = DATEPART(TZOFFSET, CONVERT(datetimeoffset(0), N'2024-07-15T12:00:00+00:00') AT TIME ZONE d.zone)
+    FROM @xo_dst AS d;
+
+    UPDATE
+        d
+    SET
+        d.smaller = CASE WHEN d.at_start < d.later THEN d.at_start ELSE d.later END
+    FROM @xo_dst AS d;
+
+    IF EXISTS
+    (
+        SELECT
+            1
+        FROM @xo_dst AS d
+        WHERE d.at_start IS NULL
+        OR    d.later IS NULL
+        OR    (d.smaller_at_start = 1 AND d.at_start >= d.later)
+        OR    (d.smaller_at_start = 0 AND d.at_start <= d.later)
+    )
     BEGIN
         SELECT
             @fail_message =
-                N'case 25: the instance, not the reader: in ' + @xo_nz_dst_zone + N' the offset at ' + CONVERT(varchar(23), @xo_nz_dst_local, 121) +
-                N' (' + ISNULL(CONVERT(varchar(11), @xo_nz_dst_at_start), N'missing') + N' minutes) is not larger than the offset an hour later (' +
-                ISNULL(CONVERT(varchar(11), @xo_nz_dst_later), N'missing') + N' minutes), so the test has no instance start where the two readings of the offset differ.';
+                N'case 25: the instance, not the reader: in ' + d.zone + N' the offset at ' + CONVERT(varchar(23), d.local_start, 121) +
+                N' (' + ISNULL(CONVERT(varchar(11), d.at_start), N'missing') + N' minutes) is not ' +
+                CASE WHEN d.smaller_at_start = 1 THEN N'smaller' ELSE N'larger' END +
+                N' than the offset an hour later (' + ISNULL(CONVERT(varchar(11), d.later), N'missing') +
+                N' minutes), so the test has no instance start where the two readings of the offset differ the way ' + d.what + N' needs.'
+        FROM @xo_dst AS d
+        WHERE d.at_start IS NULL
+        OR    d.later IS NULL
+        OR    (d.smaller_at_start = 1 AND d.at_start >= d.later)
+        OR    (d.smaller_at_start = 0 AND d.at_start <= d.later);
 
         THROW 51276, @fail_message, 1;
     END;
 
-    SELECT
-        @xo_nz_dst_utc = DATEADD(MINUTE, 0 - @xo_nz_dst_later, @xo_nz_dst_local);
-
-    SELECT
-        @xo_nz_sql = REPLACE(@xo_sql, N'dbo.oer_test_reader_order', N'dbo.oer_test_reader_order_dstgain');
-
-    SELECT
-        @xo_nz_sql =
-            REPLACE
-            (
-                @xo_nz_sql,
-                @xo_nz_t_marker,
-                N'(DATEDIFF_BIG(MILLISECOND, CONVERT(datetime2(3), N''' +
-                REPLACE(CONVERT(varchar(23), @xo_nz_dst_utc, 121), ' ', 'T') +
-                N''', 126), SYSUTCDATETIME()) + ' + CONVERT(nvarchar(20), @xo_nz_g) + N')'
-            );
-
-    SELECT
-        @xo_nz_sql =
-            REPLACE
-            (
-                @xo_nz_sql,
-                @xo_nz_s_marker,
-                N'CONVERT(datetime2(3), N''' +
-                REPLACE(CONVERT(varchar(23), @xo_nz_dst_local, 121), ' ', 'T') +
-                N''', 126)'
-            );
-
-    SELECT
-        @xo_nz_sql =
-            REPLACE
-            (
-                @xo_nz_sql,
-                @xo_nz_c_marker,
-                N'@sh_session_time = CONVERT(datetime2(3), N''' +
-                REPLACE(CONVERT(varchar(23), DATEADD(MILLISECOND, CONVERT(integer, 0 - @xo_nz_g), @xo_nz_target), 121), ' ', 'T') +
-                N''', 126),'
-            );
-
-    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_dstgain;
-
-    EXECUTE sys.sp_executesql
-        @xo_nz_sql;
-
-    EXECUTE dbo.oer_test_reader_order_dstgain
-        @since = @xo_since,
-        @server_time_zone = @xo_nz_dst_zone,
-        @output = 'none',
-        @result_json = @r OUTPUT;
-
-    SELECT
-        @xo_nz_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
-
-    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
-    OR ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_nz_covered, @xo_nz_expected)), 2000000) > 250
+    IF NOT EXISTS (SELECT 1 FROM @xo_dst AS d WHERE d.winter_now <> d.smaller)
+    OR NOT EXISTS (SELECT 1 FROM @xo_dst AS d WHERE d.summer_now <> d.smaller)
     BEGIN
-        SELECT
-            @fail_message =
-                N'case 25: a gain read from an instance start where the offset falls within the next hour (' + ISNULL(CONVERT(varchar(11), @xo_nz_dst_at_start), N'missing') +
-                N' minutes at ' + CONVERT(varchar(23), @xo_nz_dst_local, 121) + N', ' + ISNULL(CONVERT(varchar(11), @xo_nz_dst_later), N'missing') +
-                N' minutes an hour later) did not use the smaller offset, so the start was not create_time plus the gain (create_time of the copy ' +
-                CONVERT(varchar(23), DATEADD(MILLISECOND, CONVERT(integer, 0 - @xo_nz_g), @xo_nz_target), 121) +
-                N', current file time ' + ISNULL(CONVERT(varchar(23), @xo_nz_cur, 121), N'missing') +
-                N', gain of the copy ' + CONVERT(varchar(20), @xo_nz_g) + N' ms, @since ' + CONVERT(varchar(23), @xo_first_oldest, 121) +
-                N'; status ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
-                N', covered_from expected ' + ISNULL(CONVERT(varchar(23), @xo_nz_expected, 121), N'missing') +
-                N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') +
-                N', reason ' + ISNULL(CONVERT(nvarchar(600), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'missing') + N').';
-
-        THROW 51275, @fail_message, 1;
+        THROW 51279, N'case 25: the instance, not the reader: no copy of the gain at a change of offset catches a reader that takes the offset of now in the zone in northern winter, or none in northern summer, so a reader of that kind would pass in one season.', 1;
     END;
 
-    DROP PROCEDURE dbo.oer_test_reader_order_dstgain;
+    DECLARE
+        @xo_dst_i integer = 1,
+        @xo_dst_n integer = (SELECT COUNT_BIG(*) FROM @xo_dst),
+        @xo_dst_what nvarchar(100) = NULL,
+        @xo_dst_zone sysname = NULL,
+        @xo_dst_local datetime2(3) = NULL,
+        @xo_dst_at_start integer = NULL,
+        @xo_dst_later integer = NULL,
+        @xo_dst_smaller integer = NULL,
+        @xo_dst_winter integer = NULL,
+        @xo_dst_summer integer = NULL,
+        @xo_dst_error integer = NULL,
+        @xo_dst_utc datetime2(3) = NULL;
+
+    WHILE @xo_dst_i <= @xo_dst_n
+    BEGIN
+        SELECT
+            @xo_dst_what = d.what,
+            @xo_dst_zone = d.zone,
+            @xo_dst_local = d.local_start,
+            @xo_dst_at_start = d.at_start,
+            @xo_dst_later = d.later,
+            @xo_dst_smaller = d.smaller,
+            @xo_dst_winter = d.winter_now,
+            @xo_dst_summer = d.summer_now,
+            @xo_dst_error = d.error_number
+        FROM @xo_dst AS d
+        WHERE d.id = @xo_dst_i;
+
+        SELECT
+            @xo_note =
+                N'INFO case 25 (gain at ' + @xo_dst_what + N', ' + @xo_dst_zone + N' ' + CONVERT(varchar(23), @xo_dst_local, 121) +
+                N'): offset at the start ' + CONVERT(varchar(11), @xo_dst_at_start) + N', an hour later ' + CONVERT(varchar(11), @xo_dst_later) +
+                N', right reader ' + CONVERT(varchar(11), @xo_dst_smaller) +
+                N'. A reader that takes the offset of now catches in northern winter (' + CONVERT(varchar(11), @xo_dst_winter) + N'): ' +
+                CASE WHEN @xo_dst_winter <> @xo_dst_smaller THEN N'yes' ELSE N'no' END +
+                N', in northern summer (' + CONVERT(varchar(11), @xo_dst_summer) + N'): ' +
+                CASE WHEN @xo_dst_summer <> @xo_dst_smaller THEN N'yes' ELSE N'no' END;
+
+        RAISERROR(N'%s', 0, 1, @xo_note) WITH NOWAIT;
+
+        SELECT
+            @xo_dst_utc = DATEADD(MINUTE, 0 - @xo_dst_smaller, @xo_dst_local);
+
+        SELECT
+            @xo_nz_sql = REPLACE(@xo_sql, N'dbo.oer_test_reader_order', N'dbo.oer_test_reader_order_dstgain');
+
+        SELECT
+            @xo_nz_sql =
+                REPLACE
+                (
+                    @xo_nz_sql,
+                    @xo_nz_t_marker,
+                    N'(DATEDIFF_BIG(MILLISECOND, CONVERT(datetime2(3), N''' +
+                    REPLACE(CONVERT(varchar(23), @xo_dst_utc, 121), ' ', 'T') +
+                    N''', 126), SYSUTCDATETIME()) + ' + CONVERT(nvarchar(20), @xo_nz_g) + N')'
+                );
+
+        SELECT
+            @xo_nz_sql =
+                REPLACE
+                (
+                    @xo_nz_sql,
+                    @xo_nz_s_marker,
+                    N'CONVERT(datetime2(3), N''' +
+                    REPLACE(CONVERT(varchar(23), @xo_dst_local, 121), ' ', 'T') +
+                    N''', 126)'
+                );
+
+        SELECT
+            @xo_nz_sql =
+                REPLACE
+                (
+                    @xo_nz_sql,
+                    @xo_nz_c_marker,
+                    N'@sh_session_time = CONVERT(datetime2(3), N''' +
+                    REPLACE(CONVERT(varchar(23), DATEADD(MILLISECOND, CONVERT(integer, 0 - @xo_nz_g), @xo_nz_target), 121), ' ', 'T') +
+                    N''', 126),'
+                );
+
+        DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_dstgain;
+
+        EXECUTE sys.sp_executesql
+            @xo_nz_sql;
+
+        EXECUTE dbo.oer_test_reader_order_dstgain
+            @since = @xo_since,
+            @server_time_zone = @xo_dst_zone,
+            @output = 'none',
+            @result_json = @r OUTPUT;
+
+        SELECT
+            @xo_nz_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
+
+        IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+        OR ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_nz_covered, @xo_nz_expected)), 2000000) > 250
+        BEGIN
+            SELECT
+                @fail_message =
+                    N'case 25: a gain read from an instance start at ' + @xo_dst_what + N' (' + @xo_dst_zone + N', ' +
+                    CONVERT(varchar(11), @xo_dst_at_start) + N' minutes at ' + CONVERT(varchar(23), @xo_dst_local, 121) + N', ' +
+                    CONVERT(varchar(11), @xo_dst_later) + N' minutes an hour later) did not use the smaller offset, so the start was not create_time plus the gain (create_time of the copy ' +
+                    CONVERT(varchar(23), DATEADD(MILLISECOND, CONVERT(integer, 0 - @xo_nz_g), @xo_nz_target), 121) +
+                    N', current file time ' + ISNULL(CONVERT(varchar(23), @xo_nz_cur, 121), N'missing') +
+                    N', gain of the copy ' + CONVERT(varchar(20), @xo_nz_g) + N' ms, @since ' + CONVERT(varchar(23), @xo_first_oldest, 121) +
+                    N'; status ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
+                    N', covered_from expected ' + ISNULL(CONVERT(varchar(23), @xo_nz_expected, 121), N'missing') +
+                    N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') +
+                    N', reason ' + ISNULL(CONVERT(nvarchar(600), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'missing') + N').';
+
+            THROW @xo_dst_error, @fail_message, 1;
+        END;
+
+        DROP PROCEDURE dbo.oer_test_reader_order_dstgain;
+
+        SELECT
+            @xo_dst_i += 1;
+    END;
 
     EXECUTE dbo.oer_test_reader_order_rolled
         @since = @s,
