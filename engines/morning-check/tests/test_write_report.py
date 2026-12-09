@@ -2929,6 +2929,26 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
         got = json.loads(js)["collection_health"][0]["window_end"] if js else None
         if got != f'["{mc_common.NOT_SHOWN}"]':
             found.append(f"a list with a token that could not be read: {got!r}")
+        # #12: a digits-only stand-in token that is the fraction of a time that parse_time reads is hidden there too. A time with no
+        # token in it, and a time when the token could not be read, are as given.
+        digits = "4815162"
+        for field in ("window_start", "window_end"):
+            for given, wanted in ((f"2026-01-15T03:00:00.{digits}Z", "2026-01-15T03:00:00.[hidden]Z"),
+                                  (f"2026-01-15T03:00:00.{digits}+00:00", "2026-01-15T03:00:00.[hidden]+00:00"),
+                                  (f"2026-01-15T03:00:00.{digits}-05:00", "2026-01-15T03:00:00.[hidden]-05:00"),
+                                  (f"2026-01-15T03:00:00.{digits}", "2026-01-15T03:00:00.[hidden]"),
+                                  (f"2026-01-15T03:00:00.0{digits}35Z", "2026-01-15T03:00:00.0[hidden]35Z"),
+                                  ("2026-01-15T03:00:00.1234567Z","2026-01-15T03:00:00.1234567Z"),
+                                  ("2026-01-15T03:00:00Z", "2026-01-15T03:00:00Z")):
+                _, _, js = self.report({"status": "error", "continue": False, field: given}, lambda: digits)
+                got = json.loads(js)["collection_health"][0][field] if js else None
+                if got != wanted or (wanted != given and digits in js):
+                    found.append(f"a time in {field} with the token {digits} in its fraction: {given!r} gave {got!r}")
+            gate = {"status": "error", "continue": False, field: f"2026-01-15T03:00:00.{digits}Z"}
+            _, _, js = self.report(gate, unreadable)
+            got = json.loads(js)["collection_health"][0][field] if js else None
+            if got != f"2026-01-15T03:00:00.{digits}Z":
+                found.append(f"a time in {field} with a token that could not be read: {got!r}")
         return found
 
     def time_problems(self):
@@ -3048,6 +3068,27 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
                 g["result"] = write_report.hidden_gate_result(g["result"], token)
                 g["messages"] = write_report.hidden_gate_messages(g["messages"], token)
             return r
+        def time_kept_as_given(value, token):
+            """#12: the window of the old code, where a text that parse_time reads as a time is not searched for the token."""
+            if value is None:
+                return None
+            try:
+                mc_common.parse_time(value)
+            except ValueError:
+                return write_report.hidden_gate_text(value, token)
+            return value
+        def time_searched_only_if(wanted):
+            """#12, field-2 on PR 101 (Low 1): a window time that parse_time reads is searched for the token only when `wanted` says so,
+            the way a fix that was cut to the one shape of its first rows would do it."""
+            def hidden(value, token):
+                if value is None:
+                    return None
+                try:
+                    mc_common.parse_time(value)
+                except ValueError:
+                    return write_report.hidden_gate_text(value, token)
+                return write_report.hidden_gate_text(value, token) if token is not None and wanted(value) else value
+            return hidden
         without_the_second_search = cb.planted(
             "mc_common.py", "        return hidden_with_one_level_undone(text, pattern)\n",
             "        return re.sub(pattern, \"[hidden]\", text, flags=re.IGNORECASE)\n")
@@ -3079,6 +3120,12 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
             ("a number, a bool or null is not searched (#705)", write_report, "hidden_in", never_searches_a_scalar, ["number_problems"]),
             ("the window fields of a gate are copied as given (#705)", write_report, "hidden_gates", gates_without_the_windows,
              ["window_problems"]),
+            ("a window time that parse_time reads is not searched for the token (#12)", write_report, "hidden_gate_window",
+             time_kept_as_given, ["window_problems"]),
+            ("only a time with a fraction of exactly 7 digits is searched for the token (#12)", write_report, "hidden_gate_window",
+             time_searched_only_if(lambda v: re.search(r"\.\d{7}(?!\d)", v) is not None), ["window_problems"]),
+            ("only a time that ends in Z or +00:00 is searched for the token (#12)", write_report, "hidden_gate_window",
+             time_searched_only_if(lambda v: v.endswith(("Z", "+00:00"))), ["window_problems"]),
             ("the pattern of the token is built again for each string (#705)", mc_common, "split_token_regex",
              mc_common.split_token_regex.__wrapped__, ["time_problems"]),
             ("the token command may wait as long as the step", mc_common, "TOKEN_SECONDS", 25, ["hang_problems"]),
@@ -3115,6 +3162,49 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
                          ("precondition", False, ["investigations must be a list", reason]))
         self.assertEqual(read["messages"], [], "a token that was read adds no message")
         self.assertEqual(cb.leaks(out), [], "the answer holds the token")
+
+    DIGITS = "4815162"
+
+    def another_window_servers(self, fraction_in):
+        """One server whose gate is the pass shape, for the window of 2026-01-15 06:00 UTC, with the digits of the token in the fraction
+        of the gate's window_end or window_start (#12). The time reads with an offset, and its fraction makes it another window."""
+        gate = {"status": "ok", "continue": True, "result": "collection healthy", "window_start": "2026-01-15T00:00:00Z",
+                "window_end": "2026-01-15T06:00:00Z", "sources": [{"source": "blocked_process_report", "status": "ok"}]}
+        gate[fraction_in] = f"2026-01-15T0{'6' if fraction_in == 'window_end' else '0'}:00:00.{self.DIGITS}-05:00"
+        return [{"server": "test-server-1", "gate": gate}]
+
+    def test_a_digits_only_token_in_the_window_of_a_gate_reaches_neither_file_through_its_reason(self):
+        """#12, field-2 on PR 101 (High 1): a gate of the pass shape whose window is not the window of the reads gets a could_not_check
+        reason from build_findings that quotes both times, and write_report copies that reason into the json and the Markdown."""
+        for field in ("window_end", "window_start"):
+            servers = self.another_window_servers(field)
+            build = build_findings.run({"window_end": "2026-01-15T06:00:00Z", "window_hours": 6, "servers": servers}, CONFIG,
+                                       token_reader=lambda: self.DIGITS)
+            reasons = [c["reason"] for c in build["could_not_check"]]
+            self.assertTrue(reasons and all("the gate judged the window" in r for r in reasons), (field, reasons))
+            doc = copy.deepcopy(FULL)
+            doc["servers"], doc["build"], doc["investigations"] = servers, build, []
+            with tempfile.TemporaryDirectory() as tmp:
+                out = write_report.run(doc, CONFIG, report_dir=tmp, token_reader=lambda: self.DIGITS)
+                self.assertEqual(out.get("status"), "ok", (field, out))
+                md = Path(out["md_path"]).read_text(encoding="utf-8")
+                js = Path(out["json_path"]).read_text(encoding="utf-8")
+            self.assertIn("[hidden]", js, field)
+            self.assertEqual([self.DIGITS in text for text in (js, md, json.dumps(build))], [False] * 3, field)
+
+    def test_the_reason_of_another_window_is_as_given_when_there_is_no_token_to_hide(self):
+        """#12: a window with no token in it, a token that is None (it could not be read) and an empty token give the reason that was
+        written before, and a token that is not in the window changes nothing."""
+        window = (mc_common.parse_time("2026-01-15T00:00:00Z"), mc_common.parse_time("2026-01-15T06:00:00Z"))
+        gate = self.another_window_servers("window_end")[0]["gate"]
+        for token in (None, "", "999999999"):
+            for given in ("2025-12-01T06:00:00Z", f"2026-01-15T06:00:00.{self.DIGITS}-05:00"):
+                gate["window_end"] = given
+                want = f"the gate judged the window {gate['window_start']} to {given}, not the window of the reads"
+                self.assertEqual(build_findings.gate_problem(gate, window, token), ("precondition", want), (token, given))
+        gate["window_end"] = f"2026-01-15T06:00:00.{self.DIGITS}-05:00"
+        self.assertIn(self.DIGITS, build_findings.gate_problem(gate, window, None)[1], "a token that could not be read keeps the time")
+        self.assertNotIn(self.DIGITS, build_findings.gate_problem(gate, window, self.DIGITS)[1])
 
 
 class CallsLeftOutOfTheData(unittest.TestCase):

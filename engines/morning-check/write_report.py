@@ -67,7 +67,8 @@ status, the result and each message of every gate, in the Markdown and in the js
 Windmill and n8n make from a list_servers answer is such a gate, and no step before this one can see the token. The command line
 reads the token with the runner's token command as build_findings does, for at most mc_common.TOKEN_SECONDS. A token command that
 fails never stops the step, but the status words of the gates stay, so do the results `collection healthy` and `could not check`, and every other gate text becomes mc_common.NOT_SHOWN. With no
-token_reader (`run` called by a test), nothing is hidden.
+token_reader (`run` called by a test), nothing is hidden. A window_start or window_end that reads as a time has the token hidden too (#12), also in
+the reason of build_findings that quotes the two times of a gate for another window. With no token (the token command failed), a time that reads stays as given.
 """
 import json
 import math
@@ -389,15 +390,17 @@ def hidden_gate_result(result, token):
 
 def hidden_gate_window(value, token):
     """window_start or window_end of a gate with the token hidden (#705). None stays None, and a text that mc_common.parse_time reads as a
-    time stays as it is, so a token that could not be read does not turn a good window into NOT_SHOWN. Anything else is hidden as the
-    status is, so a string, a list or an object that holds the token is not copied as given."""
+    time stays as it is when the token could not be read (None), so that does not turn a good window into NOT_SHOWN. A time is searched
+    for the token like any other text (#12): a token made only of digits can sit in the fraction of a time that a hand-written gate
+    holds, and a time with no token in it comes back as given. Anything else is hidden as the status is, so a string, a list or an
+    object that holds the token is not copied as given."""
     if value is None:
         return None
     try:
         mc.parse_time(value)
     except ValueError:
         return hidden_gate_text(value, token)
-    return value
+    return value if token is None else hidden_gate_text(value, token)
 
 
 def hidden_gates(r, token):
