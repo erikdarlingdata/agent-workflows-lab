@@ -32,7 +32,9 @@ SCHEDULES_TOOL = "get_collector_schedules"
 # after the claim and before the submit) and `failed` (an error). A clean stop (ok or empty, continue false) is a success (R1).
 def ledger_end(status, outcome, claimed):
     """The ledger end of a run that a step stopped, from the status and outcome of that step. `claimed` is true once the
-    claim answered claimed. A precondition before the claim is a failure: nothing was held, and the input or the setup is wrong."""
+    claim answered claimed. A precondition before the claim is a failure: nothing was held, and the input or the setup is wrong.
+    The run row starts only after the claim answers claimed (#131), so an engine never ends a run with `claimed` false: a stop
+    before the claim makes no ledger call."""
     if outcome in ("submitted", "already_submitted") or status in ("ok", "empty"):
         return "succeeded"
     if status == "error":

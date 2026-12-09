@@ -92,12 +92,12 @@ class TheFlow(unittest.TestCase):
         self.assertFalse(gate["continue"])
         self.assertEqual((row["submit_file"]["verdict"], row["outcome"], row["run_status"]), ("needs_person", "submitted", "succeeded"))
 
-    def test_an_already_claimed_request_stops_cleanly_and_no_model_call_is_made(self):
+    def test_an_already_claimed_request_stops_cleanly_with_no_ledger_call_and_no_model_call(self):
         row = self.rows["already-claimed"]
-        self.assertEqual((row["outcome"], row["run_status"]), ("claim_refused", "succeeded"))
+        self.assertEqual((row["outcome"], row["run_status"]), ("claim_refused", None))
         self.assertEqual(names(row)[-1], "oncall-claim")
         self.assertFalse(set(names(row)) & {"investigation-step", "oncall-submit", "oncall-write-report"})
-        self.assertEqual(ledger_calls(row), ["start_run", "finish_run"])
+        self.assertEqual(row["ledger"], [])
         self.assertEqual((row["submit_file"], row["report_md"], row["report_json"]), (None, None, None))
 
     def test_a_tool_that_is_not_read_only_in_the_allow_list_stops_the_run_before_any_report(self):
@@ -120,11 +120,11 @@ class TheFlow(unittest.TestCase):
         self.assertEqual({u["number"] for u in number_check["unsupported"]}, {"88888"})
         self.assertNotIn("head blocker", json.dumps(row["submit_file"]))
 
-    def test_a_second_run_with_no_open_request_is_a_clean_stop_and_a_success(self):
+    def test_a_second_run_with_no_open_request_is_a_clean_stop_with_no_ledger_call(self):
         row = self.rows["second-run-no-open-request"]
         self.assertEqual(names(row), ["lite:list_investigation_requests", "investigation-request-pick"])
-        self.assertEqual((row["outcome"], row["run_status"]), ("no_request", "succeeded"))
-        self.assertEqual(ledger_calls(row), ["start_run", "finish_run"])
+        self.assertEqual((row["outcome"], row["run_status"]), ("no_request", None))
+        self.assertEqual(row["ledger"], [])
         self.assertEqual(row["submit_file"]["verdict"], "real")  # the report of the run before it is still the only one
 
 
@@ -141,13 +141,13 @@ def takeover(plants=()):
 
 
 class TheLedger(unittest.TestCase):
-    def test_already_succeeded_from_start_run_is_a_clean_end_with_no_step_and_no_finish_run(self):
+    def test_already_succeeded_from_start_run_is_a_clean_end_after_the_claim_with_no_window_and_no_finish_run(self):
         ledger = d.LedgerStub()
         ledger.runs["step-runner:run-7"] = "succeeded"
         row = d.play(d.CASES[0], ledger=ledger, execution_id="run-7")
-        self.assertEqual((row["outcome"], row["calls"], row["run_status"]), ("already_succeeded", [], None))
+        self.assertEqual((row["outcome"], row["run_status"]), ("already_succeeded", None))
+        self.assertEqual(names(row), ["lite:list_investigation_requests", "investigation-request-pick", "oncall-claim"])
         self.assertEqual([c["answer"]["decision"] for c in ledger.calls], ["already_succeeded"])
-
     def test_a_failed_submit_ends_the_run_failed_and_leaves_the_key_begun_until_a_later_run_takes_it_over(self):
         ends, decisions, finished, third = takeover()
         self.assertEqual(ends, [("submit_failed", "failed"), ("submit_in_progress", "incomplete"), ("submitted", "succeeded")])

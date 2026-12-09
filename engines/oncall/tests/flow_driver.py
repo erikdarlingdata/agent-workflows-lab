@@ -10,7 +10,8 @@ finish_run. Every step is the real step. What the driver stands in for:
   engines/morning-check/ledger_step.py takes (start_run, finish_run) and the calls of the stored procedures that no step
   carries yet (begin_step, finish_step), and records each call and its answer. #155 moves the run_status choice into the ledger step.
 
-The ledger run starts first, so a run that stops because nothing is open is a run that ended as a success (R1). Where R1 and R5
+The ledger run starts right after the claim answers claimed (Lite's claim is the lock, R2), so a poll with no open request and a
+refused claim, and any error before the claim, make no ledger call and end clean with no finish_run (R1). Where R1 and R5
 have no word, the driver names its own outcome: `investigation_failed` (the investigation step could not run), `ledger_failed`,
 `submit_in_progress` (begin_step answered in_progress or stale) and `step_failed` (a step gave no output).
 
@@ -231,7 +232,7 @@ def run_flow(env, ledger, execution_id, plants=()):
     run_key = execution_id if "bare_run_key" in plants else f"{ENGINE}:{execution_id}"
     config = oc.load_config()
     run = {"calls": [], "outcome": None, "run_status": None, "run_key": run_key}
-    state = {"claimed": False}
+    state = {"started": False}
 
     def step(name, body):
         http_status, doc = step_runner.run_step(env["steps"][name], name, json.dumps(body).encode("utf-8"), ROOT,
@@ -251,23 +252,15 @@ def run_flow(env, ledger, execution_id, plants=()):
         if "success_end_always" in plants:
             run_status = "succeeded"
         run["outcome"] = outcome
+        if not state["started"]:
+            return run  # a stop before the claim answered claimed: there is no run row to end
         if ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": run_status}) is not None:
             run["run_status"] = run_status
         return run
 
     def stop(out):
         out = out or {"status": "error", "outcome": "step_failed"}
-        return finish(oc.ledger_end(out["status"], out.get("outcome"), state["claimed"]), out.get("outcome"))
-
-    started = ledger_call({"call": "start_run", "workflow_name": WORKFLOW})
-    if started is None:
-        run["outcome"] = "ledger_failed"
-        return run
-    if started["decision"] == "already_succeeded":
-        run["outcome"] = "already_succeeded"
-        if "already_succeeded_fails" in plants:
-            return finish("failed", "already_succeeded")
-        return run
+        return finish(oc.ledger_end(out["status"], out.get("outcome"), state["started"]), out.get("outcome"))
 
     lists = []
     for family in config["families"]:
@@ -284,8 +277,20 @@ def run_flow(env, ledger, execution_id, plants=()):
     claim_out = step("oncall-claim", {"request_id": request_id})
     if not (claim_out or {}).get("continue"):
         return stop(claim_out)
-    state["claimed"] = True
     claim = claim_out["claim"]
+
+    # Lite's claim is the lock (R2), so the run row starts only now: a poll with no open request and a refused claim make no ledger
+    # call at all (#131).
+    started = ledger_call({"call": "start_run", "workflow_name": WORKFLOW})
+    if started is None:
+        run["outcome"] = "ledger_failed"
+        return run
+    state["started"] = True
+    if started["decision"] == "already_succeeded":
+        run["outcome"] = "already_succeeded"
+        if "already_succeeded_fails" in plants:
+            return finish("failed", "already_succeeded")
+        return run
 
     window = step("oncall-window", {"claim": claim})
     if not (window or {}).get("continue"):
