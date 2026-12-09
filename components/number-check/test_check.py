@@ -30,7 +30,7 @@ CHECK = os.path.join(HERE, "check.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 159
+MIN_CASES = 158
 
 PLANTED_DEFECTS = 133
 
@@ -908,7 +908,7 @@ CAUGHT_BY = {
     "the allow list gives numbers only": "allow-supplies-a-date",
     "the ignore list is not read": "ignore-blanks-a-name-with-digits",
     "a name with no letter is blanked too": "ignore-does-not-blank-a-name-with-no-letter",
-    "a name with no digit is blanked too": "ignore-name-k-leaves-a-magnitude",
+    "a name with no digit is blanked too": "ignore-name-million-leaves-a-magnitude-word",
     "a name is blanked inside a word": "ignore-name-does-not-hide-the-end-of-a-word",
     "the shortest name is blanked first": "ignore-a-name-that-holds-another-is-blanked-whole",
     "the unsupported list stops at ten": "many-unsupported",

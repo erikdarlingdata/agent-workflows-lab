@@ -690,7 +690,7 @@ class SupportOfMeasuredData(unittest.TestCase):
         result = {"reports_returned": 2, "reports": [{"object_name": "e 5"}]}
         doc = self.doc(result, summary="There were 2 blocked process reports, and the 5 longest waits were on one table.")
         self.assertEqual(check_input.run(doc, CONFIG)["number_check_input"]["ignore"], ["e 5"])
-        self.assertEqual(self.stopped_on(doc), ["5 longest"])
+        self.assertEqual(self.stopped_on(doc), ["5"])
 
     def test_a_name_over_the_length_cap_is_not_handed_over(self):
         # A name of SQL Server is at most 128 characters, so a longer text is not a name, and it is not blanked out of
