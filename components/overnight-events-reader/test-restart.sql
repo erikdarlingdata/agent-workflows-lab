@@ -3,7 +3,7 @@ Restart test for overnight-events-reader. Run it after install.sql, in the
 database named AgentWorkflowsLab, as a sysadmin of a throwaway test instance,
 and run it last: it stops and starts system_health, so the deadlocks from
 before the restart are no longer covered for any window that starts before it.
-It refuses any other database name. plant_defects.py does not run it.
+It refuses any other database name. plant_defects.py runs it only for a plant of its restart kind (plant 86), last in a full run.
 
 A restart of system_health keeps its old event files, so the oldest event they
 hold is from before the restart, and only the start of the session shows the
@@ -17,7 +17,10 @@ hole. The test checks:
                                              @since
 The windows are placed from the start of the restarted session, not from a second
 reading of the clock (#680), except that where the start is create_time on a build whose
-tick count gains they are placed from the first file of the new run (#17). That start is the later of create_time and the smaller
+tick count gains they are placed from the first file of the new run (#17). Windows 1 and 1b
+run twice, the second time with the start read 900 ms or more late and the bound at 1500 ms (the
+PASS lines say "forced"), so that branch runs on every build that does not reach it by itself.
+That start is the later of create_time and the smaller
 of c and the time in the name of the file the session writes to now, read by this
 test by the rule of the reader, which is the start the reader states. c is
 create_time plus the gain of the tick count over the clock since the instance
@@ -104,6 +107,11 @@ DECLARE
     @zone sysname = NULL,
     @bound_ms integer = 250,
     @window_base datetime2(3) = NULL,
+    @pass integer = 1,
+    @passes integer = 1,
+    @late_ms integer = NULL,
+    @pass_label nvarchar(80) = N'',
+    @real_started_utc datetime2(3) = NULL,
     @sql nvarchar(max) = N'',
     @fail_message nvarchar(2048) = NULL;
 
@@ -481,47 +489,25 @@ SELECT
     END;
 
     /*
-    Restart 2 below reads a window that starts 1 second before its call, and the reader
-    answers not_collected for it when that @since is before the start (the session did not
-    run then). So the clock has to be at least 1 second plus the bound past the start
-    read here (the reader's start can differ from this one by the bound), with 100 ms to
-    spare, before that call. The wait here was a 2 second WAITFOR, a timer wait that can
-    end early by the clock where the tick count gains on it (#17): with it at 0 a correct
-    reader failed restart 2 with 51207, not_collected. The loop reads SYSUTCDATETIME(), the
-    clock the reader takes its now from, so a wait that ends early only goes round again.
-    The calls of restart 1 and 1b after it only add time.
-    */
-    WHILE SYSUTCDATETIME() < DATEADD(MILLISECOND, 1100 + @bound_ms, @started_utc)
-    BEGIN
-        WAITFOR DELAY '00:00:00.020';
-    END;
-
-    /*
-    Windows that start before the restart: the files reach back past @since, the
-    session does not: the start of the second of the restart (850 ms or more before
-    it), 400 ms before it, and 1 second before it. The 400 ms window shows a
-    reader that compares its start with @since 400 ms or more early while stating
-    the right covered_from, which the cut to the second does not reach. Each case is
-    not_collected from the restart, never ok or empty.
-
-    Where the start is create_time on a build whose tick count gains (the bound is above
-    250 ms), create_time moves in steps and read up to 946 ms after the first file of the
-    new run (#730), so a window placed from the start read here can sit after the start
-    the reader reads, and a good reader answers it covered. The windows are placed from the
-    first file of the new run there, which does not move and is not after the start the
-    reader reads by more than the 50 ms slack of the check on covered_from. Where the start
-    is the time of a file, or on Windows, the start is steady, and the windows stay placed
-    from it (#17). The placement from the first file runs only on such a build: create_time is
-    read from sys.dm_xe_sessions, which the test cannot move, so no run forces it and a
-    log shows it only in the INFO line (bound 1500 ms, start from create_time).
+    Restart 1 and 1b run once with the start as read above, and once more with the start
+    read 900 to 1001 ms late and the bound at 1500 ms (#17). The second pass is the branch of a
+    build whose tick count gains on the clock and whose start is create_time, where create_time
+    moves in steps and the start read here can be late by up to 946 ms against the first file
+    of the new run (#730). create_time is read from sys.dm_xe_sessions, which the test cannot
+    move, so no run on a build where the start is the time of a file, or on Windows, reaches
+    that branch by itself: the second pass moves the start read here instead, and the reader
+    reads the real one. It runs where the first pass has the bound of 250 ms. Where the first
+    pass has the bound of 1500 ms, the branch has run and a shift of 900 ms or more on top of a start
+    that is already late would pass the bound of 1500 ms for no reason of the reader.
     */
     SELECT
-        @window_base =
-            CASE
-                WHEN @bound_ms > 250 AND @first_utc < @started_utc
-                THEN @first_utc
-                ELSE @started_utc
-            END;
+        @real_started_utc = @started_utc;
+
+    IF @bound_ms = 250
+    BEGIN
+        SELECT
+            @passes = 2;
+    END;
 
     DECLARE @cases TABLE
     (
@@ -529,33 +515,197 @@ SELECT
         since_utc datetime2(3) NOT NULL
     );
 
-    INSERT
-        @cases
-    (
-        case_name,
-        since_utc
-    )
-    VALUES
-        (N'the start of the second of the restart', DATEADD(MILLISECOND, 0 - DATEPART(MILLISECOND, @window_base), @window_base)),
-        (N'400 milliseconds before the restart', DATEADD(MILLISECOND, -400, @window_base)),
-        (N'1 second before the restart', DATEADD(SECOND, -1, @window_base));
-
-    DECLARE before_cases CURSOR LOCAL FAST_FORWARD FOR
-        SELECT
-            c.case_name,
-            c.since_utc
-        FROM @cases AS c
-        ORDER BY
-            c.since_utc;
-
-    OPEN before_cases;
-
-    FETCH NEXT FROM before_cases INTO @case_name, @since_case;
-
-    WHILE @@FETCH_STATUS = 0
+    WHILE @pass <= @passes
     BEGIN
+        DELETE @cases;
+
+        IF @pass = 2
+        BEGIN
+            /*
+            The lag is 900 ms, the late read of create_time in the repro of #17, or up to 1001 ms
+            where 900 ms would leave the start in the same second as the real one. It puts the
+            start into the next second, so a window "at the start of the second of the restart"
+            placed from this start is after the start the reader reads on every run, and the
+            placement from the first file is what keeps it before.
+            */
+            SELECT
+                @late_ms = CASE WHEN DATEPART(MILLISECOND, @real_started_utc) < 100 THEN 1001 - DATEPART(MILLISECOND, @real_started_utc) ELSE 900 END;
+
+            SELECT
+                @started_utc = DATEADD(MILLISECOND, @late_ms, @real_started_utc),
+                @bound_ms = 1500,
+                @pass_label = N' (forced: the start read ' + CONVERT(nvarchar(10), @late_ms) + N' ms late, bound 1500 ms)';
+
+            SELECT
+                @info =
+                    N'INFO restart: second pass of restart 1 and 1b with the start read ' + CONVERT(varchar(10), @late_ms) +
+                    N' ms late (start used ' + CONVERT(varchar(23), @started_utc, 121) +
+                    N', first file of the new run ' + ISNULL(CONVERT(varchar(23), @first_utc, 121), N'(none)') +
+                    N'), the branch of create_time as the start on a build whose tick count gains';
+
+            RAISERROR(N'%s', 0, 1, @info) WITH NOWAIT;
+        END;
+
+        /*
+        Restart 2 below reads a window that starts 1 second before its call, and the reader
+        answers not_collected for it when that @since is before the start (the session did not
+        run then). So the clock has to be at least 1 second plus the bound past the start
+        read here (the reader's start can differ from this one by the bound), with 100 ms to
+        spare, before that call. The wait here was a 2 second WAITFOR, a timer wait that can
+        end early by the clock where the tick count gains on it (#17): with it at 0 a correct
+        reader failed restart 2 with 51207, not_collected. The loop reads SYSUTCDATETIME(), the
+        clock the reader takes its now from, so a wait that ends early only goes round again.
+        The calls of restart 1 and 1b after it only add time.
+        */
+        WHILE SYSUTCDATETIME() < DATEADD(MILLISECOND, 1100 + @bound_ms, @started_utc)
+        BEGIN
+            WAITFOR DELAY '00:00:00.020';
+        END;
+
+        /*
+        Windows that start before the restart: the files reach back past @since, the
+        session does not: the start of the second of the restart (850 ms or more before
+        it), 400 ms before it, and 1 second before it. The 400 ms window shows a
+        reader that compares its start with @since 400 ms or more early while stating
+        the right covered_from, which the cut to the second does not reach. Each case is
+        not_collected from the restart, never ok or empty.
+
+        Where the start is create_time on a build whose tick count gains (the bound is above
+        250 ms), create_time moves in steps and read up to 946 ms after the first file of the
+        new run (#730), so a window placed from the start read here can sit after the start
+        the reader reads, and a good reader answers it covered. The windows are placed from the
+        first file of the new run there, less 50 ms, which does not move. The reader's start is
+        create_time, which is 0 to 24 ms before the time of that file, and the check on
+        covered_from takes a start down to 50 ms before it, so a window cut to the second or
+        placed before the base, from the file time itself, can be 24 ms after the start of the
+        reader, and a good reader answers it covered (#17). Where the start is the time of a
+        file, or on Windows, the start is steady, and the windows stay placed from it. On a build
+        where that start is not reached by itself, the second pass (the start read late, bound
+        1500 ms) places them from the first file, so every run shows the placement: the PASS
+        lines of that pass say "forced".
+        */
+        SELECT
+            @window_base =
+                CASE
+                    WHEN @bound_ms > 250 AND @first_utc < @started_utc
+                    THEN DATEADD(MILLISECOND, -50, @first_utc)
+                    ELSE @started_utc
+                END;
+
+        INSERT
+            @cases
+        (
+            case_name,
+            since_utc
+        )
+        VALUES
+            (N'the start of the second of the restart', DATEADD(MILLISECOND, 0 - DATEPART(MILLISECOND, @window_base), @window_base)),
+            (N'400 milliseconds before the restart', DATEADD(MILLISECOND, -400, @window_base)),
+            (N'1 second before the restart', DATEADD(SECOND, -1, @window_base));
+
+        DECLARE before_cases CURSOR LOCAL FAST_FORWARD FOR
+            SELECT
+                c.case_name,
+                c.since_utc
+            FROM @cases AS c
+            ORDER BY
+                c.since_utc;
+
+        OPEN before_cases;
+
+        FETCH NEXT FROM before_cases INTO @case_name, @since_case;
+
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            SELECT
+                @s = CONVERT(nvarchar(30), @since_case, 126) + N'Z';
+
+            EXECUTE dbo.overnight_events_reader
+                @since = @s,
+                @output = 'none',
+                @result_json = @r OUTPUT;
+
+            SELECT
+                @covered_from = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
+
+            IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+            OR @covered_from IS NULL
+            OR ABS(DATEDIFF_BIG(MILLISECOND, @covered_from, @started_utc)) > @bound_ms
+            OR @covered_from < DATEADD(MILLISECOND, -50, @issued_utc)
+            OR @covered_from < DATEADD(MILLISECOND, -50, @first_utc)
+            OR ISNULL(JSON_VALUE(@r, '$.status'), '') IN ('ok', 'empty')
+            BEGIN
+                SELECT
+                    @fail_message =
+                        N'restart' + @pass_label + N': a window that starts ' + @case_name + N' of system_health was not not_collected from the restart. status ' +
+                        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
+                        N', covered_from ' +
+                        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
+                        N', restart ' +
+                        REPLACE(CONVERT(varchar(23), @started_utc, 121), ' ', 'T') +
+                        N'+00:00, issued ' +
+                        REPLACE(CONVERT(varchar(23), @issued_utc, 121), ' ', 'T') +
+                        N'+00:00, first file of the new run ' +
+                        REPLACE(CONVERT(varchar(23), @first_utc, 121), ' ', 'T') +
+                        N'+00:00, current file time ' +
+                        REPLACE(CONVERT(varchar(23), @cur_utc, 121), ' ', 'T') +
+                        N'+00:00, c ' +
+                        ISNULL(CONVERT(varchar(23), @c_utc, 121), N'(none)') +
+                        N', gain ' +
+                        ISNULL(CONVERT(varchar(20), @gain_ms), N'(none)') +
+                        N' ms, create_time then ' +
+                        ISNULL(CONVERT(varchar(23), @create_time, 121), N'(none)') +
+                        N', create_time now ' +
+                        ISNULL(CONVERT(varchar(23), (SELECT s.create_time FROM sys.dm_xe_sessions AS s WHERE s.name = N'system_health'), 121), N'(none)') +
+                        N', reason ' +
+                        ISNULL(CONVERT(nvarchar(500), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'(none)') +
+                        N'.';
+
+                THROW 51206, @fail_message, 1;
+            END;
+
+            FETCH NEXT FROM before_cases INTO @case_name, @since_case;
+        END;
+
+        CLOSE before_cases;
+
+        DEALLOCATE before_cases;
+
+        RAISERROR(N'PASS restart 1%s: a window that starts before a restart of system_health, from the start of its second to 1 second before it, is not_collected from the restart', 0, 1, @pass_label) WITH NOWAIT;
+
+        /*
+        A window that starts just after the restart is covered from @since. It is placed from
+        @window_base, the first file of the new run where the start can read late, so that it is
+        in the past for any lag of create_time that the bound allows (#17): from the start read
+        here it was 1650 ms after a start that can be 946 ms late, and the clock was not past it
+        until the loop below had waited for it.
+        */
+        SELECT
+            @since_case = DATEADD(MILLISECOND, 400 + (@bound_ms - 250), @window_base);
+
         SELECT
             @s = CONVERT(nvarchar(30), @since_case, 126) + N'Z';
+
+        /*
+        The reader answers precondition for a @since after its own clock ("@since is in the
+        future"), and this @since is 400 ms (1650 ms where the bound is 1500) after the
+        start, so the clock has to be past it before the call. The wait before restart 1 (1100 ms
+        plus the bound past the start) already covers it, and this loop is the guard that stays if
+        either offset changes. Before that wait existed, the only time spent was the 2 second
+        WAITFOR, a timer wait, and the three calls of restart 1. On the Linux build of the CI
+        container the tick count can run ahead of the clock (the gain of the INFO line), and in
+        a CI run with a gain of about 55 s the window started 1650 ms after the start and this call
+        read precondition, so it came before the clock was past @since_case (run 48332404806).
+        The window is placed from @window_base (#17), so where the start read here is late
+        (900 ms or more late in the second pass, and in a repro of #17), the window is still no later than
+        the first file of the new run plus 1600 ms, which is past the start the reader reads and
+        before now with no wait at all: the clock wait before restart 1 already put the clock 2600 ms
+        past the start read here. The wait is on SYSUTCDATETIME(), the clock the reader reads.
+        */
+        WHILE SYSUTCDATETIME() <= DATEADD(MILLISECOND, 100, @since_case)
+        BEGIN
+            WAITFOR DELAY '00:00:00.020';
+        END;
 
         EXECUTE dbo.overnight_events_reader
             @since = @s,
@@ -565,104 +715,28 @@ SELECT
         SELECT
             @covered_from = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
 
-        IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+        IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') NOT IN ('ok', 'empty')
         OR @covered_from IS NULL
-        OR ABS(DATEDIFF_BIG(MILLISECOND, @covered_from, @started_utc)) > @bound_ms
-        OR @covered_from < DATEADD(MILLISECOND, -50, @issued_utc)
-        OR @covered_from < DATEADD(MILLISECOND, -50, @first_utc)
-        OR ISNULL(JSON_VALUE(@r, '$.status'), '') IN ('ok', 'empty')
+        OR @covered_from <> @since_case
         BEGIN
             SELECT
                 @fail_message =
-                    N'restart: a window that starts ' + @case_name + N' of system_health was not not_collected from the restart. status ' +
+                    N'restart' + @pass_label + N': a window that starts 400 ms after a restart of system_health was not ok or empty from @since. status ' +
                     ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
                     N', covered_from ' +
                     ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
                     N', restart ' +
                     REPLACE(CONVERT(varchar(23), @started_utc, 121), ' ', 'T') +
-                    N'+00:00, issued ' +
-                    REPLACE(CONVERT(varchar(23), @issued_utc, 121), ' ', 'T') +
-                    N'+00:00, first file of the new run ' +
-                    REPLACE(CONVERT(varchar(23), @first_utc, 121), ' ', 'T') +
-                    N'+00:00, current file time ' +
-                    REPLACE(CONVERT(varchar(23), @cur_utc, 121), ' ', 'T') +
-                    N'+00:00, c ' +
-                    ISNULL(CONVERT(varchar(23), @c_utc, 121), N'(none)') +
-                    N', gain ' +
-                    ISNULL(CONVERT(varchar(20), @gain_ms), N'(none)') +
-                    N' ms, create_time then ' +
-                    ISNULL(CONVERT(varchar(23), @create_time, 121), N'(none)') +
-                    N', create_time now ' +
-                    ISNULL(CONVERT(varchar(23), (SELECT s.create_time FROM sys.dm_xe_sessions AS s WHERE s.name = N'system_health'), 121), N'(none)') +
-                    N', reason ' +
-                    ISNULL(CONVERT(nvarchar(500), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'(none)') +
-                    N'.';
+                    N'+00:00.';
 
-            THROW 51206, @fail_message, 1;
+            THROW 51209, @fail_message, 1;
         END;
 
-        FETCH NEXT FROM before_cases INTO @case_name, @since_case;
-    END;
+        RAISERROR(N'PASS restart 1b%s: a window that starts 400 ms after a restart of system_health is covered from @since', 0, 1, @pass_label) WITH NOWAIT;
 
-    CLOSE before_cases;
-
-    DEALLOCATE before_cases;
-
-    RAISERROR(N'PASS restart 1: a window that starts before a restart of system_health, from the start of its second to 1 second before it, is not_collected from the restart', 0, 1) WITH NOWAIT;
-
-    /* A window that starts just after the restart is covered from @since */
-    SELECT
-        @since_case = DATEADD(MILLISECOND, 400 + (@bound_ms - 250), @started_utc);
-
-    SELECT
-        @s = CONVERT(nvarchar(30), @since_case, 126) + N'Z';
-
-    /*
-    The reader answers precondition for a @since after its own clock ("@since is in the
-    future"), and this @since is 400 ms (1650 ms where the bound is 1500) after the
-    start, so the clock has to be past it before the call. The wait before restart 1 (1100 ms
-    plus the bound past the start) already covers it, and this loop is the guard that stays if
-    either offset changes. Before that wait existed, the only time spent was the 2 second
-    WAITFOR, a timer wait, and the three calls of restart 1. On the Linux build of the CI
-    container the tick count can run ahead of the clock (the gain of the INFO line), and in
-    a CI run with a gain of about 55 s the window started 1650 ms after the start and this call
-    read precondition, so it came before the clock was past @since_case (run 48332404806).
-    The window is placed from the start read here, which can read late where create_time is
-    the start (900 ms late in a repro of #17): the window then sits further after the true start,
-    never before the start the reader reads, and the clock wait above keeps it in the past (#17).
-    The wait is on SYSUTCDATETIME(), the clock the reader reads.
-    */
-    WHILE SYSUTCDATETIME() <= DATEADD(MILLISECOND, 100, @since_case)
-    BEGIN
-        WAITFOR DELAY '00:00:00.020';
-    END;
-
-    EXECUTE dbo.overnight_events_reader
-        @since = @s,
-        @output = 'none',
-        @result_json = @r OUTPUT;
-
-    SELECT
-        @covered_from = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
-
-    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') NOT IN ('ok', 'empty')
-    OR @covered_from IS NULL
-    OR @covered_from <> @since_case
-    BEGIN
         SELECT
-            @fail_message =
-                N'restart: a window that starts 400 ms after a restart of system_health was not ok or empty from @since. status ' +
-                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
-                N', covered_from ' +
-                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
-                N', restart ' +
-                REPLACE(CONVERT(varchar(23), @started_utc, 121), ' ', 'T') +
-                N'+00:00.';
-
-        THROW 51209, @fail_message, 1;
+            @pass += 1;
     END;
-
-    RAISERROR(N'PASS restart 1b: a window that starts 400 ms after a restart of system_health is covered from @since', 0, 1) WITH NOWAIT;
 
     /* A window that starts after the restart is covered */
     SELECT

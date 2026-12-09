@@ -55,6 +55,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL = os.path.join(HERE, "install.sql")
 TEST = os.path.join(HERE, "test.sql")
 EVENTS = os.path.join(HERE, "test_events.py")
+RESTART = os.path.join(HERE, "test-restart.sql")
 
 # The text that follows the VALUES rows of the gain read of the deadlock part in install.sql, as far as
 # the line that names @sh_cand_utc. The gain read of the blocked process part is the same text up to
@@ -869,6 +870,20 @@ PLANTS = [
         # saving, so it gives both readers the same gain and cannot catch this plant.
         (25, 51275),
     ),
+    (
+        # Number 86: 84 and 85 are the plants of #176 (PR 187), which this change does not wait for.
+        86,
+        "the deadlock part reads a window that starts less than 1 second after the start of the session as before the start: it compares @since with the start plus 1 second, so a window 400 ms after a restart reads not_collected instead of covered from @since (#17)",
+        "IF @sh_started_utc > @since_utc\n",
+        "IF DATEADD(SECOND, 1, @sh_started_utc) > @since_utc\n",
+        1,
+        "restart",
+        # test-restart.sql, restart 1b, which comes before restart 2 (that one would fail too). The windows of
+        # restart 1 start before the start, so they read not_collected from this reader as they should. The first
+        # pass puts the window of 1b 400 ms after the start, so it fails there. The forced pass puts it 1600 ms after
+        # the first file and reads covered from this reader, which is why plant 86 does not show that pass.
+        51209,
+    ),
 ]
 
 
@@ -1012,6 +1027,19 @@ def run_plant(args, runner, folder, source, plant, notes):
             else:
                 detail = "case %d, error %d, expected %s" % (got + (sql_expected_text(expected),))
             return False, "NOT CAUGHT %s: %s" % (label, detail)
+        if kind == "restart":
+            # test-restart.sql stops and starts system_health, so a plant of this kind runs last in a full run, and
+            # it is caught by the error number of its check: sqlcmd -b prints "Msg <number>, Level 16" for a THROW.
+            code, out = run_sql(runner, [RESTART])
+            match = re.search(r"^Msg (\d+), Level \d+", out, re.M)
+            got = int(match.group(1)) if match else None
+            if code != 0 and "RESTART TEST PASSED" not in out and got == expected:
+                return True, "CAUGHT %s: test-restart.sql error %d" % (label, got)
+            if got is None:
+                detail = "the test passed" if "RESTART TEST PASSED" in out else "exit %d, no error number: %s" % (code, out.strip()[-300:])
+            else:
+                detail = "error %d, expected %d" % (got, expected)
+            return False, "NOT CAUGHT %s: test-restart.sql %s" % (label, detail)
         code, out = run_events(args)
         fails = [line for line in out.splitlines() if line.startswith("FAIL ")]
         sql_code, sql_out = run_sql(runner, [TEST])
@@ -1083,6 +1111,11 @@ def self_test():
         ("a sql plant whose test.sql fails in another case with its NOTE is not caught", 64, (1, case_note + "\nFAILED in case 27: error 51262: x"), (0, ""), [], "NOT CAUGHT "),
         ("a sql plant is not made not applicable by a NOTE of test_events.py", 64, (0, "ALL CASES PASSED"), (0, ""), [case_note], "NOT CAUGHT "),
         ("a sql plant failing in its own case and number is caught on a server with the NOTE too", 64, (1, case_note + "\nFAILED in case 29: error 51267: x"), (0, ""), [], "CAUGHT "),
+        ("a restart plant failing with the error of its own check is caught", 86, (1, "Msg 51209, Level 16, State 1, Server x, Line 650\nrestart: x"), (0, ""), [], "CAUGHT "),
+        ("a restart plant failing with the error of another check is not caught", 86, (1, "Msg 51207, Level 16, State 1, Server x, Line 700\nrestart: x"), (0, ""), [], "NOT CAUGHT "),
+        ("a restart plant whose test passes is not caught", 86, (0, "RESTART TEST PASSED"), (0, ""), [], "NOT CAUGHT "),
+        ("a restart plant whose test crashes with no error number is not caught", 86, (1, "Sqlcmd: Error: lost connection"), (0, ""), [], "NOT CAUGHT "),
+        ("a restart plant with its error number but exit 0 is not caught", 86, (0, "Msg 51209, Level 16, State 1, Server x, Line 650"), (0, ""), [], "NOT CAUGHT "),
     ]
     folder = tempfile.mkdtemp(prefix="oer-self-test-")
     failures = 0
@@ -1251,7 +1284,12 @@ def main():
         return self_test()
     if args.list:
         for number, defect, _, _, _, kind, expected in PLANTS:
-            how = "test.sql " + sql_expected_text(expected) if kind == "sql" else "test_events.py: " + expected
+            if kind == "sql":
+                how = "test.sql " + sql_expected_text(expected)
+            elif kind == "restart":
+                how = "test-restart.sql error %d" % expected
+            else:
+                how = "test_events.py: " + expected
             if number in NOT_APPLICABLE:
                 how += " (not applicable on a build that " + NOT_APPLICABLE[number] + ")"
             print("%d. %s | caught by %s" % (number, defect, how))
