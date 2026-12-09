@@ -1428,6 +1428,11 @@ def variant_problems(variant, original_sql, max_chars, earlier_names):
     return problems
 
 
+def _result(status, passed=(), reasons=(), messages=()):
+    return {"status": status, "continue": bool(passed), "variants": list(passed),
+            "reasons": list(reasons), "messages": list(messages)}
+
+
 def original_problems(sql):
     """The reasons that the original query text meets a rule that a variant is refused for whatever the original holds. The
     original runs first, as variant 1, in the same session as the variants, and its text comes from the copied database, so it
@@ -1438,11 +1443,6 @@ def original_problems(sql):
     variant = {"variant_name": "name", "variant_sql": sql}
     return [p for p in variant_problems(variant, sql, max(len(sql), 1), set())
             if not p.startswith("the text is the original after")]
-
-
-def _result(status, passed=(), reasons=(), messages=()):
-    return {"status": status, "continue": bool(passed), "variants": list(passed),
-            "reasons": list(reasons), "messages": list(messages)}
 
 
 def _load(name, problems, folder=None):
