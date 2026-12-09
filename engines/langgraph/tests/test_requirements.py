@@ -220,7 +220,7 @@ def main():
 
     failed = [k for k, v in results.items() if not v]
     print(f"FLAG requirements PASS {len(results) - len(failed)}, FAIL {len(failed)}")
-    return 1 if failed else 0
+    return 1 if failed or not results else 0
 
 
 if __name__ == "__main__":

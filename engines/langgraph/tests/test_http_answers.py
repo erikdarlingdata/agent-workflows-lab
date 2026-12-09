@@ -1130,9 +1130,9 @@ def main():
             importlib.reload(mc)
 
     failed = [k for k, v in results.items() if not v]
-    print(f"FLAG http-answers {'PASS' if not failed else 'FAIL'}: {len(results) - len(failed)} of {len(results)} "
+    print(f"FLAG http-answers {'PASS' if results and not failed else 'FAIL'}: {len(results) - len(failed)} of {len(results)} "
           f"points pass{'; failed: ' + ', '.join(failed) if failed else ''}")
-    return 1 if failed else 0
+    return 1 if failed or not results else 0
 
 
 if __name__ == "__main__":

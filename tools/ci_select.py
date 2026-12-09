@@ -659,7 +659,7 @@ def stale_weight_line(rel, seconds, weights):
 
 FILES_ENV = "CI_TEST_FILES"
 COUNT_ENV = "CI_TEST_COUNT"
-WHOLE_NUMBER = re.compile(r"[0-9]+")
+WHOLE_NUMBER = re.compile(r"[0-9]{1,9}")
 
 
 def given_files(positional):
