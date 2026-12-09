@@ -73,6 +73,12 @@ def run_rows(source, page, window_start, token=""):
     if status in mc.NON_DATA:
         if status == "empty":
             # Lite's empty here means no runs in the window. It is never "clean", and the gate stops on it.
+            hints = doc.get("hints")
+            if isinstance(hints, dict) and hints.get("window_truncated") is True:
+                # Lite held only part of the window, so no runs says nothing of the part it did not hold. This is the
+                # word of the cut log below, as it is for answer_read of the step runner, which does not count such an
+                # empty answer as read.
+                return [], ("unavailable", "the run log was cut (window_truncated), so the oldest runs are missing")
             return [], None
         # Lite's message with each hidden character written as an escape, and cut at 200 after the escapes, so a line
         # break or a bidi override cannot reach the gate, the reason or the report raw (#405). The envelope of a failed

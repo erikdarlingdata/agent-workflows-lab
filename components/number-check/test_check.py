@@ -30,9 +30,9 @@ CHECK = os.path.join(HERE, "check.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 149
+MIN_CASES = 153
 
-PLANTED_DEFECTS = 128
+PLANTED_DEFECTS = 130
 
 
 def load_cases():
@@ -277,6 +277,12 @@ def allow_numbers_only(support, allow_texts):
         for token in check.find_tokens(entry):
             if token.kind == "number":
                 support.numbers.add(token.value)
+
+
+def blank_every_ignored_text(report, ignore_texts):
+    for text in sorted(set(ignore_texts), key=len, reverse=True):
+        report = report.replace(text, " " * len(text))
+    return report
 
 
 def decode_without_a_byte_order_mark(data):
@@ -741,6 +747,8 @@ DEFECTS = [
     ("a time matches the tail of a longer one after a colon", "text_found", text_found_after_a_colon),
     ("a version matches the start of a longer one", "text_found", text_found_before_a_longer_one),
     ("the allow list gives numbers only", "add_allowed", allow_numbers_only),
+    ("the ignore list is not read", "blank_ignored", lambda report, ignore_texts: report),
+    ("a name with no letter is blanked too", "blank_ignored", blank_every_ignored_text),
     ("the unsupported list stops at ten", "unsupported_entries", lambda report, missing: REAL_ENTRIES(report, missing[:10])),
     ("a UTF-8 file with a byte order mark is refused", "decode", decode_without_a_byte_order_mark),
     ("a time after T in a time stamp is read as numbers", "TOKEN_PATTERN", NO_TIME_AFTER_T),
@@ -877,6 +885,8 @@ CAUGHT_BY = {
     "a time matches the tail of a longer one after a colon": "text-found-needs-a-clean-start",
     "a version matches the start of a longer one": "version-must-match-whole",
     "the allow list gives numbers only": "allow-supplies-a-date",
+    "the ignore list is not read": "ignore-blanks-a-name-with-digits",
+    "a name with no letter is blanked too": "ignore-does-not-blank-a-name-with-no-letter",
     "the unsupported list stops at ten": "many-unsupported",
     "a UTF-8 file with a byte order mark is refused": BOM_RULE,
     "a time after T in a time stamp is read as numbers": "timestamp-in-report",

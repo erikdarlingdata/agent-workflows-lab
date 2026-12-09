@@ -909,6 +909,25 @@ class RunWithFakes(unittest.TestCase):
             "a status that is not text": json.dumps({"status": ["ok"], "blocked_sessions": 4}),
             "status ok and no data": json.dumps({"status": "ok", "server": mine}),
             "a word of Lite with data": json.dumps({"status": "unavailable", "blocked_sessions": 4}),
+            # The name that Lite resolved is not the one in the call (a partial name), so it is not an echo of the input.
+            "the resolved name of the server beside an empty list": json.dumps({"server_name": "test-server-1.resolved", "rows": []}),
+            "an object of empty lists": json.dumps({"data": {"rows": []}}),
+            "empty lists and objects, two levels down": json.dumps({"result": {"rows": [], "meta": {}}}),
+            "a list that holds only an empty object": json.dumps({"rows": [{}]}),
+            "a list that holds only null": json.dumps({"rows": [None]}),
+            "a list that holds only an empty list": json.dumps({"rows": [[]]}),
+            "a string of spaces": json.dumps({"rows": "   "}),
+            "a list of blank strings": json.dumps({"rows": ["", " \t"]}),
+            "blank strings and nulls in an object": json.dumps({"rows": [{"a": None, "b": "  "}]}),
+            "a status in capitals": json.dumps({"STATUS": "error", "message": "x"}),
+            "a status with a capital letter": json.dumps({"Status": "unavailable"}),
+            "a status with a capital letter and data": json.dumps({"Status": "unavailable", "blocked_sessions": 4}),
+            "an error with a capital letter": json.dumps({"Error": "timeout"}),
+            "an error flag that is true": json.dumps({"isError": True}),
+            "an error flag that is true, beside data": json.dumps({"isError": True, "blocked_sessions": 4}),
+            "an error flag that is false, beside an empty list": json.dumps({"isError": False, "rows": []}),
+            "an empty answer for a window that Lite held in part": json.dumps(
+                {"status": "empty", "message": "none", "hints": {"window_truncated": True, "truncation_note": "part"}}),
         }
         for label, text in failed.items():
             with self.subTest(label):
@@ -925,11 +944,49 @@ class RunWithFakes(unittest.TestCase):
             "a status inside a row": json.dumps({"runs": [{"status": "error"}]}),
             "empty with a message": json.dumps({"status": "empty", "message": "no blocking in the window"}),
             "empty with nothing else": json.dumps({"status": "empty"}),
+            "empty for a window that Lite held in full": json.dumps(
+                {"status": "empty", "message": "none", "hints": {"window_truncated": False, "truncation_note": None}}),
+            "a number three levels down": json.dumps({"data": {"result": {"rows": [{"n": 0}]}}}),
+            "a flag in a row": json.dumps({"rows": [{"on": False}]}),
+            "a string in a list": json.dumps({"names": ["", "a"]}),
+            "an error flag that is false, beside data": json.dumps({"isError": False, "blocked_sessions": 4}),
+            "a key with a capital letter": json.dumps({"Rows": [1]}),
         }
         for label, text in worked.items():
             with self.subTest(label):
                 r = run_with_results(("get_blocking_stats", mine, False, text))
                 self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+
+    def test_an_echo_of_the_inputs_of_the_call_is_no_data(self):
+        # Lite answers with the inputs it was given, so a query_id or a collector_name beside an empty list is a call that
+        # found nothing, and a write-up that cites it is not checked. The call is known, so the answer is compared with it.
+        given = {"server_name": "test-server-1", "query_id": 7, "collector_name": "deadlocks", "limit": 10}
+
+        def failed(text, tool_input=given):
+            events = [{"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "c0", "name": "mcp__lite__get_query_duration_trend", "input": tool_input}]}},
+                {"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "c0", "content": [{"type": "text", "text": json.dumps(text)}]}]}}]
+            [(_, _, was_failed)] = claude_cli.read_calls("\n".join(json.dumps(e) for e in events), "mcp__lite__")
+            return was_failed
+        for label, answer in {
+            "a query_id beside an empty list": {"query_id": 7, "buckets": []},
+            "each input beside an empty list": {"server_name": "test-server-1", "query_id": 7, "collector_name": "deadlocks", "rows": []},
+            "an input beside a list of blanks": {"collector_name": "deadlocks", "rows": [{}, None, ""]},
+            "an input and the keys that are not data": {"query_id": 7, "server": "x", "hours_back": 6, "status": "ok", "error": "boom"},
+        }.items():
+            with self.subTest(label):
+                self.assertTrue(failed(answer))
+        for label, answer in {
+            "data beside the echo": {"query_id": 7, "buckets": [1]},
+            "a field that has the name of an input and another value": {"query_id": 8, "buckets": []},
+            "a field that has the value of an input and another name": {"id": 7, "buckets": []},
+            "a count of the same name as an input": {"limit": 10.5, "rows": []},
+        }.items():
+            with self.subTest(label):
+                self.assertFalse(failed(answer))
+        # A call that is not known (no input) has nothing to compare with, so its query_id is data.
+        self.assertFalse(failed({"query_id": 7, "buckets": []}, tool_input={}))
 
     def test_a_call_whose_result_comes_after_the_answer_did_not_work(self):
         # #479: the answer could not have read a result that comes after it, or one made in the same message.
@@ -3110,6 +3167,31 @@ class LiteAnswerCap(unittest.TestCase):
         self.assertEqual(str(caught.exception), f"Lite's answer is over {claude_cli.MAX_ANSWER_BYTES} bytes, so it is not read")
         self.assertNotIsInstance(caught.exception, claude_cli.LiteCallError)
 
+    def test_an_endless_body_is_read_to_one_byte_over_the_cap_and_no_further(self):
+        # The README says the runner reads at most the cap (and the one byte that shows the answer is over it). A chunk of
+        # 64 KiB asked for at the cap would read that much more before the error.
+        taken = []
+
+        class Endless:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read1(self, size):
+                taken.append(size)
+                return b"x" * size
+
+        class Opener:
+            def open(self, request, timeout=None):
+                return Endless()
+        with unittest.mock.patch.object(urllib.request, "build_opener", lambda *args: Opener()):
+            with self.assertRaises(RuntimeError) as caught:
+                claude_cli._mcp_post_once("http://127.0.0.1:9/", SECRET, "tools/list", {}, 5)
+        self.assertEqual(str(caught.exception), f"Lite's answer is over {claude_cli.MAX_ANSWER_BYTES} bytes, so it is not read")
+        self.assertEqual(sum(taken), claude_cli.MAX_ANSWER_BYTES + 1)
+
     def test_an_answer_well_under_the_cap_is_read(self):
         lite, size = self.served(1000)
         self.assertLess(size, 2 * 1000 * 1000)
@@ -3561,6 +3643,18 @@ TOOL_CHECK = "            if not all(isinstance(n, str) and TOOL_NAME.fullmatch(
 NAME_CASE = "ToolNamesOnTheCommandLine.test_a_name_with_a_character_that_a_command_line_could_read_is_refused_and_the_cli_does_not_run"
 TOKEN_CASE = "TokenCommandShape.test_a_token_with_more_than_one_line_is_refused_with_no_part_of_it"
 CASE = "RunWithFakes.test_a_result_that_is_not_an_answer_with_data_is_a_failed_call"
+# The lines of answer_read and of its keys that the plants of the answer rules change.
+NO_DATA_KEY_LIST = ["status", "server", "server_name", "hours_back", "error", "message", "detail", "iserror", "is_error"]
+NO_DATA_KEYS = "ANSWER_NO_DATA_KEYS = (" + ", ".join(f'"{k}"' for k in NO_DATA_KEY_LIST) + ")"
+EMPTY_BLOCK = ('    if "ok" not in statuses:\n        hints = doc.get("hints")\n'
+               '        return not (isinstance(hints, dict) and hints.get("window_truncated") is True)\n')
+ERROR_FLAG_BLOCK = '    if any(_key(k) in ("iserror", "is_error") and v is True for k, v in doc.items()):\n        return False\n'
+DATA_RETURN = ("    return any(_key(k) not in ANSWER_NO_DATA_KEYS and not (k in given and given[k] == v) and _holds_data(v)\n"
+               "               for k, v in doc.items())")
+
+
+def no_data_keys_without(*names):
+    return "ANSWER_NO_DATA_KEYS = (" + ", ".join(f'"{k}"' for k in NO_DATA_KEY_LIST if k not in names) + ")"
 SHAPE_CASE = "TokenCommandShape.test_a_token_with_a_quote_an_apostrophe_a_backslash_or_a_letter_outside_ascii_is_refused"
 CAP_CASE = "TokenCommandShape.test_a_token_of_1025_characters_is_refused_with_no_part_of_it_and_no_request_goes_out"
 CAP_TAKEN_CASE = "TokenCommandShape.test_a_token_of_1024_characters_is_taken_and_goes_to_lite"
@@ -3755,29 +3849,34 @@ RUNNER_PLANTS = [
      '    bad = bool(block.get("is_error"))', CASE),
     ("text that is not JSON is an answer that read", '        doc = json.loads(_result_text(content))\n    except (ValueError, RecursionError):\n        return False\n',
      '        doc = json.loads(_result_text(content))\n    except (ValueError, RecursionError):\n        return True\n', CASE),
-    ("JSON that is not an object is an answer that read", '    if not isinstance(doc, dict):\n        return False\n    status = doc.get("status", "ok")',
-     '    if not isinstance(doc, dict):\n        return True\n    status = doc.get("status", "ok")', CASE),
-    ("an unknown status is an answer that read", '    if status != "ok":\n        return False\n',
-     '    if status in ("error", "refused", "invalid", "unavailable", "not_collected", "precondition"):\n        return False\n', CASE),
-    ("a status of Lite with data is an answer that read", '    if status != "ok":\n        return False\n',
-     '    if status != "ok":\n        return bool(doc)\n', CASE),
-    ("empty is not an answer that read", '    if status == "empty":\n        return True\n', "", CASE),
-    ("an object with no data is an answer that read", '    return any(k not in ANSWER_NO_DATA_KEYS and v not in (None, "", [], {}) for k, v in doc.items())',
-     "    return True", CASE),
-    ("the server and the window are data", 'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")',
-     'ANSWER_NO_DATA_KEYS = ("status", "error", "message", "detail")', CASE),
-    ("an error is data", 'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")',
-     'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "message", "detail")', CASE),
-    ("a message is data", 'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")',
-     'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "detail")', CASE),
-    ("a detail is data", 'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")',
-     'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message")', CASE),
-    ("a status is data", 'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")',
-     'ANSWER_NO_DATA_KEYS = ("server", "hours_back", "error", "message", "detail")', CASE),
-    ("an empty list, text, object or null is data", '    return any(k not in ANSWER_NO_DATA_KEYS and v not in (None, "", [], {}) for k, v in doc.items())',
-     "    return any(k not in ANSWER_NO_DATA_KEYS and v is not None for k, v in doc.items())", CASE),
-    ("a count of zero is not data", '    return any(k not in ANSWER_NO_DATA_KEYS and v not in (None, "", [], {}) for k, v in doc.items())',
-     "    return any(k not in ANSWER_NO_DATA_KEYS and bool(v) for k, v in doc.items())", CASE),
+    ("JSON that is not an object is an answer that read", '    if not isinstance(doc, dict):\n        return False\n    statuses = ',
+     '    if not isinstance(doc, dict):\n        return True\n    statuses = ', CASE),
+    ("an unknown status is an answer that read", '    if any(status not in ("ok", "empty") for status in statuses):\n        return False\n',
+     '    if any(status in ("error", "refused", "invalid", "unavailable", "not_collected", "precondition") for status in statuses):\n        return False\n', CASE),
+    ("a status of Lite with data is an answer that read", '    if any(status not in ("ok", "empty") for status in statuses):\n        return False\n',
+     '    if any(status not in ("ok", "empty") for status in statuses):\n        return bool(doc)\n', CASE),
+    ("empty is not an answer that read", EMPTY_BLOCK, "", CASE),
+    ("an empty answer for a window that Lite held in part is an answer that read",
+     '        return not (isinstance(hints, dict) and hints.get("window_truncated") is True)\n', "        return True\n", CASE),
+    ("a status in another case is a status of no word", '_key(k) == "status"] or ["ok"]', 'k == "status"] or ["ok"]', CASE),
+    ("an error flag that is true is data", ERROR_FLAG_BLOCK, "", CASE),
+    ("an echo of an input of the call is data", " and not (k in given and given[k] == v)", "", CASE),
+    ("an empty value one level down is data", " and _holds_data(v)\n", ' and v not in (None, "", [], {})\n', CASE),
+    ("a blank string is data", "(isinstance(item, str) and item.strip())", "isinstance(item, str)", CASE),
+    ("an object with no data is an answer that read", DATA_RETURN, "    return True", CASE),
+    ("the server and the window are data", NO_DATA_KEYS, no_data_keys_without("server", "hours_back"), CASE),
+    ("the name of the server that Lite resolved is data", NO_DATA_KEYS, no_data_keys_without("server_name"), CASE),
+    ("an error flag that is false is data", NO_DATA_KEYS, no_data_keys_without("iserror", "is_error"), CASE),
+    ("an error is data", NO_DATA_KEYS, no_data_keys_without("error"), CASE),
+    ("a message is data", NO_DATA_KEYS, no_data_keys_without("message"), CASE),
+    ("a detail is data", NO_DATA_KEYS, no_data_keys_without("detail"), CASE),
+    ("a status is data", NO_DATA_KEYS, no_data_keys_without("status"), CASE),
+    ("an empty list, text, object or null is data", DATA_RETURN,
+     "    return any(_key(k) not in ANSWER_NO_DATA_KEYS and v is not None for k, v in doc.items())", CASE),
+    ("a count of zero is not data", DATA_RETURN,
+     "    return any(_key(k) not in ANSWER_NO_DATA_KEYS and bool(v) for k, v in doc.items())", CASE),
+    ("the answer is read a chunk of 64 KiB past the cap", "r.read1(min(65536, MAX_ANSWER_BYTES + 1 - read))", "r.read1(65536)",
+     "LiteAnswerCap.test_an_endless_body_is_read_to_one_byte_over_the_cap_and_no_further"),
     ("a result that comes after the answer call counts", '        return bad or (answer_at is not None and position > answer_at)',
      '        return bad', "RunWithFakes.test_a_call_whose_result_comes_after_the_answer_did_not_work"),
     ("a name that ends with the answer name is the answer call", '        tool_calls -= sum(1 for n in tool_names if n == ANSWER_TOOL)',

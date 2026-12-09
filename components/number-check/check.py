@@ -25,7 +25,7 @@ MAX_MESSAGES = 50
 # The characters of text kept on each side of an unsupported number.
 CONTEXT_SIDE = 20
 
-FIELDS = ("data", "report", "allow", "numbers_required")
+FIELDS = ("data", "report", "allow", "numbers_required", "ignore")
 
 # A number followed by letters only, as in 5ms, 64GiB, 4am or 17deadlocks, is a number
 # with a unit, and it is checked. Letters mixed with digits or an underscore, as in
@@ -622,7 +622,7 @@ def report_problem(doc):
 
 
 def read_input(doc, problems):
-    """Check the input document. Return (data, report, allow_texts, numbers_required) or None."""
+    """Check the input document. Return (data, report, allow_texts, numbers_required, ignore_texts) or None."""
     if not isinstance(doc, dict):
         problems.append("the input is not a JSON object")
         return None
@@ -645,11 +645,29 @@ def read_input(doc, problems):
                 problems.append(f"allow[{index}]: holds no number, date or time")
             else:
                 allow_texts.append(entry)
+    ignore = doc.get("ignore", [])
+    if not isinstance(ignore, list):
+        problems.append("ignore: must be a list of strings")
+    else:
+        problems += [f"ignore[{i}]: must be a string" for i, entry in enumerate(ignore) if not isinstance(entry, str)]
     if "numbers_required" in doc and not isinstance(doc["numbers_required"], bool):
         problems.append("numbers_required: must be true or false")
     if problems:
         return None
-    return doc["data"], doc["report"], allow_texts, doc.get("numbers_required", False)
+    return doc["data"], doc["report"], allow_texts, doc.get("numbers_required", False), ignore
+
+
+def blank_ignored(report, ignore_texts):
+    """The report with each exact string of `ignore` replaced by spaces of the same length, so that no number inside a name
+    is read, and every place in the text stays where it was. An ignored string is a name from the data (a database, an
+    object, a login) that the workflow left out of the data because a person on the monitored server chose it, so its digits
+    must not support a number. It is never used as support, and it only keeps a write-up that quotes the name from stopping
+    on the digits of the name. A string with no letter in it (a database named `96`) is not ignored: it would hide that
+    number wherever the report writes it. The longest string goes first, so a name that holds another is blanked whole."""
+    for text in sorted(set(ignore_texts), key=len, reverse=True):
+        if text in report and any(c.isalpha() for c in text):
+            report = report.replace(text, " " * len(text))
+    return report
 
 
 def add_allowed(support, allow_texts):
@@ -675,13 +693,13 @@ def evaluate(doc):
     parts = read_input(doc, problems)
     if parts is None:
         return failure_document("precondition", problems)
-    data, report, allow_texts, numbers_required = parts
+    data, report, allow_texts, numbers_required, ignore_texts = parts
 
     support = Support()
     collect_data(data, support)
     add_allowed(support, allow_texts)
 
-    tokens = find_tokens(report)
+    tokens = find_tokens(blank_ignored(report, ignore_texts))
     missing = unsupported_tokens(tokens, support)
     status = status_for(len(tokens), missing)
     go = continues(status, missing, numbers_required)

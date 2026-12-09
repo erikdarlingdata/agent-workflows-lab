@@ -1,0 +1,18 @@
+{
+  "description": "The workflow left the name 'Sales 2024' out of the data, and lists it in ignore. A report that quotes the name is not stopped on the digits of the name, and the 7 is still checked.",
+  "input": {
+    "data": {
+      "scans": 7
+    },
+    "ignore": [
+      "Sales 2024"
+    ],
+    "report": "Sales 2024 had 7 scans."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 1,
+    "unsupported": []
+  }
+}

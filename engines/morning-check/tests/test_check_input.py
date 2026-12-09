@@ -22,7 +22,7 @@ CHECK = cb.MC.parents[1] / "components" / "number-check" / "check.py"
 # Every name that check_input.COLLECTED_TEXT_KEY lists (round 1 of PR 501: 15 of them were the end of no key of any case).
 TEXT_KEY_NAMES = ["text", "sql", "statement", "batch", "command", "query", "xml", "plan", "message", "note", "notes", "error",
                   "hint", "detail", "reason", "description", "application", "app", "program", "host", "hostname", "login",
-                  "user", "username", "transaction_name", "input_buffer"]
+                  "user", "username", "name", "transaction_name", "input_buffer"]
 
 
 class Cases(unittest.TestCase):
@@ -660,6 +660,42 @@ class SupportOfMeasuredData(unittest.TestCase):
         doc = self.doc({"object_name": 4711, "reports_returned": 2}, summary="There were 2 blocked process reports and 4711 in the name.")
         self.assertEqual(self.stopped_on(doc), [])
 
+    def test_a_write_up_that_quotes_a_name_with_digits_is_not_stopped_on_them_and_the_name_is_still_no_support(self):
+        # The name is left out of the data, and handed to the number check as a text to blank out of the write-up. So a
+        # correct write-up that names the database does not stop at the number of its name, and the same digits written
+        # as a claim of their own still stop it: the name is never support.
+        result = {"reports_returned": 2, "reports": [{"database_name": "Sales 2024 archive"}]}
+        quoted = self.doc(result, summary="There were 2 blocked process reports in the Sales 2024 archive database.")
+        self.assertEqual(self.stopped_on(quoted), [])
+        self.assertEqual(check_input.run(quoted, CONFIG)["number_check_input"]["ignore"], ["Sales 2024 archive"])
+        claimed = self.doc(result, summary="There were 2 blocked process reports in the Sales 2024 archive database and 2024 sessions waited.")
+        self.assertEqual(self.stopped_on(claimed), ["2024"])
+        # The same holds for a name of the finding data and for a name in a list.
+        data = {"reports_returned": 2, "top_blocker": {"spid": 55, "object_names": ["Sales 2024 archive", "Orders 2025"]}}
+        both = self.doc({"reports_returned": 2}, summary="There were 2 blocked process reports on Sales 2024 archive and Orders 2025.",
+                        finding_data=data)
+        self.assertEqual(self.stopped_on(both), [])
+        self.assertEqual(check_input.run(both, CONFIG)["number_check_input"]["ignore"], ["Sales 2024 archive", "Orders 2025"])
+
+    def test_only_a_name_is_handed_over_to_be_ignored_and_a_name_with_no_letter_hides_nothing(self):
+        text = self.doc({"reports_returned": 2, "reports": [{"query_text": "SELECT 4711 FROM Sales 2024", "database_name": "96"}]},
+                        summary="There were 2 blocked process reports and 96 percent CPU.")
+        out = check_input.run(text, CONFIG)["number_check_input"]
+        self.assertEqual(out["ignore"], ["96"])  # a query text is dropped from the data, and is not a name
+        self.assertEqual(self.stopped_on(text), ["96"])  # and a name that is a number does not hide it
+        no_name = check_input.run(self.doc({"reports_returned": 2, "reports": [{"query_text": "SELECT 4711"}]}), CONFIG)
+        self.assertNotIn("ignore", no_name["number_check_input"])
+
+    def test_a_list_of_names_keeps_its_count_as_support(self):
+        # A list of five names is five databases. The names are left out and a null stays for each, so the count is data.
+        result = {"reports_returned": 2, "database_names": ["a", "b", "c", "d", "e"]}
+        doc = self.doc(result, summary="There were 2 blocked process reports across 5 databases.")
+        self.assertEqual(self.stopped_on(doc), [])
+        out = check_input.run(doc, CONFIG)["number_check_input"]["data"]
+        self.assertEqual(out["tool_results"], [{"reports_returned": 2, "database_names": [None] * 5}])
+        short = self.doc(result, summary="There were 2 blocked process reports across 6 databases.")
+        self.assertEqual(self.stopped_on(short), ["6"])
+
     def test_a_key_that_only_ends_in_the_letters_of_name_is_not_a_name(self):
         # `rename` is not a name: only a key whose last word is `name` or `names` is.
         doc = self.doc({"rename": "Sales 4711 archive", "reports_returned": 2},
@@ -1095,11 +1131,11 @@ def repeated_input_compared_with_python_equality(result, given):
     return {k: v for k, v in result.items() if not (k in given and given[k] == v)}
 
 
-def collected_text_kept(value):
+def collected_text_kept(value, names=None):
     return value
 
 
-def only_query_text_taken_out(value):
+def only_query_text_taken_out(value, names=None):
     if isinstance(value, dict):
         return {k: only_query_text_taken_out(v) for k, v in value.items() if k != "query_text"}
     if isinstance(value, list):
@@ -1107,7 +1143,7 @@ def only_query_text_taken_out(value):
     return value
 
 
-def every_string_taken_out(value):
+def every_string_taken_out(value, names=None):
     if isinstance(value, dict):
         return {k: every_string_taken_out(v) for k, v in value.items() if not isinstance(v, str)}
     if isinstance(value, list):
@@ -1115,7 +1151,7 @@ def every_string_taken_out(value):
     return value
 
 
-def text_key_taken_out_with_any_value(value):
+def text_key_taken_out_with_any_value(value, names=None):
     if isinstance(value, dict):
         return {k: text_key_taken_out_with_any_value(v) for k, v in value.items() if not check_input.is_collected_text_key(k)}
     if isinstance(value, list):
@@ -1131,12 +1167,13 @@ def text_taken_out_of_the_results_only(doc, config):
 
 REAL_IS_KEY = check_input.is_collected_text_key
 REAL_SAME = check_input.same_input_value
+REAL_WITHOUT_TEXT = check_input.without_collected_text
 REAL_KEPT_STRING = check_input._kept_string
 
 
 def _collected_text_with(strip_value):
     """A copy of without_collected_text that takes the strings out of the value of a text key by `strip_value`."""
-    def plant(value):
+    def plant(value, names=None):
         if isinstance(value, dict):
             return {k: strip_value(v) if REAL_IS_KEY(k) else plant(v) for k, v in value.items()
                     if not (REAL_IS_KEY(k) and isinstance(v, str))}
@@ -1176,6 +1213,22 @@ def _repeated_input_kept_for(kind):
                 if not (k in given and check_input.same_input_value(given[k], v) and not isinstance(v, kind))}
     plant.__name__ = f"repeated_{kind.__name__}_input_kept"
     return plant
+
+
+def names_not_handed_over(value, names=None):
+    return REAL_WITHOUT_TEXT(value)
+
+
+def _without_nulls(value):
+    if isinstance(value, dict):
+        return {k: _without_nulls(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_without_nulls(v) for v in value if v is not None]
+    return value
+
+
+def list_strings_leave_no_null(value, names=None):
+    return _without_nulls(REAL_WITHOUT_TEXT(value, names))
 
 
 def _name_off_the_list(name):
@@ -1419,7 +1472,7 @@ def application_lock_name_kept_when_the_bracket_is_not_closed(text):
     return REAL_KEPT_STRING(text) if "]" in text else text
 
 
-def text_walk_by_recursion(value):
+def text_walk_by_recursion(value, names=None):
     """The walk of the first round: it recurses, with a frame for each call and one more for the helper, so that every
     Python stops at 500 levels."""
     if isinstance(value, dict):
@@ -1502,6 +1555,11 @@ MEASURED_PLANTS = [
     ("same_input_value", same_input_value_with_the_flag_checked_on_the_input_only,
      "test_a_number_zero_in_the_input_is_not_the_flag_false_in_the_result"),
     ("without_collected_text", text_walk_by_recursion, "test_data_nested_900_levels_deep_gives_the_same_answer_on_every_python"),
+    # Round 1 of PR 23: a name is handed to the number check, a text that is not a name is not, and a list keeps its count.
+    ("without_collected_text", names_not_handed_over,
+     "test_a_write_up_that_quotes_a_name_with_digits_is_not_stopped_on_them_and_the_name_is_still_no_support"),
+    ("_is_name_key", REAL_IS_KEY, "test_only_a_name_is_handed_over_to_be_ignored_and_a_name_with_no_letter_hides_nothing"),
+    ("without_collected_text", list_strings_leave_no_null, "test_a_list_of_names_keeps_its_count_as_support"),
     ("is_collected_text_key", lambda key: REAL_IS_KEY(key) and key.strip().lower() != "detail",
      "test_a_number_in_the_detail_of_a_status_envelope_is_stopped"),
     ("is_collected_text_key", lambda key: REAL_IS_KEY(key) and key.strip().lower() != "error",

@@ -227,7 +227,7 @@ def _mcp_post_once(url, token, method, params, timeout, deadline=None, clock=tim
             chunks = []
             read = 0
             while True:
-                chunk = r.read1(65536)
+                chunk = r.read1(min(65536, MAX_ANSWER_BYTES + 1 - read))
                 if not chunk:
                     break
                 read += len(chunk)
@@ -940,6 +940,7 @@ def read_calls(text, prefix):
     calls = []
     seen = set()
     results = {}
+    inputs = {}
     answer_at = None
     for position, line in enumerate(text.splitlines()):
         line = line.strip()
@@ -956,7 +957,7 @@ def read_calls(text, prefix):
                 continue
             if block.get("type") == "tool_result" and event.get("type") == "user":
                 if block.get("tool_use_id") not in results:
-                    bad = bool(block.get("is_error")) or not answer_read(block.get("content"))
+                    bad = bool(block.get("is_error")) or not answer_read(block.get("content"), inputs.get(block.get("tool_use_id")))
                     results[block.get("tool_use_id")] = (position, bad)
             elif block.get("type") == "tool_use" and event.get("type") == "assistant":
                 name = block.get("name")
@@ -965,6 +966,7 @@ def read_calls(text, prefix):
                 if not isinstance(name, str) or not name.startswith(prefix):
                     continue
                 tool_input = block.get("input")
+                inputs.setdefault(block.get("id"), tool_input)
                 server = tool_input.get("server_name") if isinstance(tool_input, dict) else None
                 if block.get("id") is None or block["id"] not in seen:
                     seen.add(block.get("id"))
@@ -978,28 +980,60 @@ def read_calls(text, prefix):
     return [(name, server, failed(call_id)) for name, server, call_id in calls]
 
 
-ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")
+# The keys that are not data, compared in lower case with the spaces at the ends cut off (Lite writes lower case, and a
+# result that spells one otherwise is no more data for that). server_name is the name that Lite resolved, which a partial
+# name in the call makes differ from the one it was given, so it is not left to the echo test below. iserror and is_error
+# are the error flag, so a false one is no data.
+ANSWER_NO_DATA_KEYS = ("status", "server", "server_name", "hours_back", "error", "message", "detail", "iserror", "is_error")
 
 
-def answer_read(content):
+def _key(name):
+    return name.strip().lower() if isinstance(name, str) else name
+
+
+def _holds_data(value):
+    """True when the value is, or holds somewhere inside it, a number, a flag or a string that is not blank. The walk uses a
+    stack and not recursion, so that an answer nested as deep as json.loads reads is not a RecursionError here."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (bool, int, float)) or (isinstance(item, str) and item.strip()):
+            return True
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+    return False
+
+
+def answer_read(content, given=None):
     """True when the text of a tool result is an answer that the agent read something from: a JSON object whose status is
     missing, `ok` or `empty`, and, unless the status is `empty` (the tool looked and found nothing), that holds data. Data is
-    a field other than status, server, hours_back, error, message and detail whose value is not null, "", [] or {}. Any other
-    text, an empty object, an object that holds no data and an object with another status, a word of Lite or not, is an
-    answer that read nothing. Lite's answer is untrusted, so a status that is not text is another status. A `status` inside a
-    row is data and is not looked at."""
+    a field whose value holds a number, a flag or a string that is not blank somewhere inside it, and that is not status,
+    server, server_name, hours_back, error, message, detail or an error flag, and does not repeat an input of the call by
+    name and value (`given` is the input of the call, or None when it is not known): Lite answers with the inputs it was given,
+    so `query_id` beside an empty list is no data. Any other text, an empty object, an object that holds no data and an object
+    with another status, a word of Lite or not, is an answer that read nothing, and so is one with an error flag that is true.
+    An `empty` answer whose hints say window_truncated is not a read either: Lite held only part of the window, so nothing
+    found says nothing of the part it did not hold (lite_to_gate does the same with the run log). Lite's answer is untrusted,
+    so a status that is not text is another status. A `status` inside a row is data and is not looked at."""
     try:
         doc = json.loads(_result_text(content))
     except (ValueError, RecursionError):
         return False
     if not isinstance(doc, dict):
         return False
-    status = doc.get("status", "ok")
-    if status == "empty":
-        return True
-    if status != "ok":
+    statuses = [v for k, v in doc.items() if _key(k) == "status"] or ["ok"]
+    if any(status not in ("ok", "empty") for status in statuses):
         return False
-    return any(k not in ANSWER_NO_DATA_KEYS and v not in (None, "", [], {}) for k, v in doc.items())
+    if any(_key(k) in ("iserror", "is_error") and v is True for k, v in doc.items()):
+        return False
+    if "ok" not in statuses:
+        hints = doc.get("hints")
+        return not (isinstance(hints, dict) and hints.get("window_truncated") is True)
+    given = given if isinstance(given, dict) else {}
+    return any(_key(k) not in ANSWER_NO_DATA_KEYS and not (k in given and given[k] == v) and _holds_data(v)
+               for k, v in doc.items())
 
 
 def cited_with_only_failed_calls(result, calls, server):

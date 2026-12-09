@@ -1,0 +1,20 @@
+{
+  "description": "A name with no letter in it (a database named 96) is not blanked, because it would hide that number wherever the report writes it. The 96 stays unsupported.",
+  "input": {
+    "data": {
+      "cpu": 41
+    },
+    "ignore": [
+      "96"
+    ],
+    "report": "CPU was 96 percent."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "96"
+    ]
+  }
+}
