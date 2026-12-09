@@ -210,6 +210,13 @@ class WindowOfTheNight(unittest.TestCase):
                                      ("get_blocking_stats", NIGHT, {"n": 2}))
                 self.assertEqual((out["status"], out["messages"], self.kept(out)), ("ok", [message], [2]))
 
+    def test_a_hours_back_of_4299_zeros_and_a_6_is_the_window_and_is_kept(self):
+        # PR 90 review. The 4300-digit row above is a 1 and zeros, a number that is not 6, so that call is left out whether hours_of
+        # reads the string or refuses it. This one is 4300 digits that read as 6, the hours of the window: it is data, and only
+        # a reader that refuses a string it can convert would leave it out.
+        out = self.run_calls(("get_blocking_stats", {"as_of": NIGHT["as_of"], "hours_back": "0" * 4299 + "6"}, {"n": 1}))
+        self.assertEqual((out["status"], out["messages"], self.kept(out)), ("ok", [], [1]))
+
     def test_true_is_not_one_hour_and_digits_outside_ascii_are_not_hours(self):
         # PR 77 review, L2. True == 1 in Python, so on a window of 1 hour a flag would read as the window without the guard on bool.
         # The two digits are written with chr(): int() and a \d match read both as 6, and this check takes ASCII digits only.
