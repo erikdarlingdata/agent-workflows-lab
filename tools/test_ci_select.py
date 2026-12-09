@@ -606,9 +606,17 @@ def case_run_refuses_a_list_that_is_missing_malformed_empty_repeating_or_given_t
             ("a number in the list", {"CI_TEST_FILES": '["ok.py", 3]'}, []), ("an empty name", {"CI_TEST_FILES": '["ok.py", ""]'}, []),
             ("a name twice", {"CI_TEST_FILES": '["ok.py", "ok.py"]'}, []),
             ("the list and a command line", {"CI_TEST_FILES": '["ok.py"]'}, ["ok.py"])):
+        if environ.get("CI_TEST_FILES"):
+            # A count that matches the list, so the refusal is the list's own and not the count's.
+            try:
+                listed = json.loads(environ["CI_TEST_FILES"])
+            except ValueError:
+                listed = [environ["CI_TEST_FILES"]]
+            environ = {**environ, "CI_TEST_COUNT": str(len(listed) if isinstance(listed, list) else 1)}
         code, text, _ = run_files(m, one, environ=environ, positional=positional)
         problems += is_exactly(what + ": exit code", code, 1)
-        problems += [] if text.startswith("ci run error: ") and "no file ran" in text and "OK   " not in text else [what + ": output " + repr(text)]
+        problems += [] if text.startswith("ci run error: ") and "no file ran" in text and "OK   " not in text and "CI_TEST_COUNT" not in text else [
+            what + ": output " + repr(text)]
     return problems
 
 
@@ -2349,7 +2357,7 @@ def case_a_file_in_which_a_case_passed_passes_whatever_else_skipped(m):
                           ("an expected failure only", EXPECTED_FAILURE_ONLY)):
         code, text, _ = run_files(m, {"kept.py": script})
         problems += is_exactly(label + ": exit code", code, 0) + is_exactly(label + ": first line", text.splitlines()[0].split(" rc=0 ")[0], "OK   kept.py")
-    code, text, _ = run_files(m, {"script.py": RUNS_AS_A_SCRIPT, "helper.py": "VALUE = 1\n"})
+    code, text, _ = run_files(m, {"script.py": RUNS_AS_A_SCRIPT, "helper.py": "VALUE = 1\n"}, positional=["script.py"])
     return problems + is_exactly("a file that runs as a script: exit code", code, 0) + is_exactly(
         "a file that runs as a script: first line", text.splitlines()[0].split(" rc=0 ")[0], "OK   script.py")
 
