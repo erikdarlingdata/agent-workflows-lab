@@ -1,5 +1,5 @@
 """Test of list_servers.py (morning-check-list-servers, #168): every case in cases/list_servers, the rules a case cannot show,
-the parity rows against the three wirings on the nights of engines/lite-replay, and a planted defect for each rule.
+the parity rows against the wirings (n8n and Windmill on the nights of engines/lite-replay, LangGraph on lab-night-1 in test_offline.py), and a planted defect for each rule.
 
     python engines/morning-check/tests/test_list_servers.py
 
@@ -8,9 +8,11 @@ run under node (a test that finds no node skips, and prints the skip), and LangG
 engines/langgraph/tests/test_offline.py, where the graph reads the same night over MCP.
 """
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -43,9 +45,25 @@ def problem_of(module, stem):
         return f"raised {e.__class__.__name__}"
 
 
+def list_servers_path():
+    return cb.MC / "list_servers.py"
+
+
+def command_line_with_token(script):
+    """(exit code, output) of `script` (list_servers.py or a copy of it) as the runner starts it, with a token command that gives
+    TOKEN and a Lite message that holds it. A copy in another folder finds the steps through PYTHONPATH."""
+    doc = {"list": {"status": "error", "message": f"bad key {TOKEN}"}, "collectors": ["deadlocks"]}
+    with tempfile.TemporaryDirectory() as tmp:
+        config = cb.runner_config(tmp, [sys.executable, "-c", f"print({TOKEN!r})"])
+        env = dict(os.environ, STEP_RUNNER_CONFIG=str(config), PYTHONPATH=str(cb.MC))
+        r = subprocess.run([sys.executable, str(script)], input=json.dumps(doc).encode("utf-8"), capture_output=True,
+                           cwd=str(ROOT), env=env)
+    return r.returncode, json.loads(r.stdout.decode("utf-8"))
+
+
 class Cases(unittest.TestCase):
     def test_the_folder_holds_the_cases(self):
-        self.assertGreaterEqual(len(cb.cases("list_servers")), 13)
+        self.assertGreaterEqual(len(cb.cases("list_servers")), 15)
 
     def test_each_case_gets_its_result(self):
         for path in cb.cases("list_servers"):
@@ -97,6 +115,28 @@ class Rules(unittest.TestCase):
         self.assertEqual(out["status"], "error")
         self.assertIn(mc_common.NOT_SHOWN, out["messages"][0])
         self.assertEqual(len(out["messages"]), 2)
+
+    def test_a_message_of_lite_is_cut_at_200_characters(self):
+        out = list_servers.run({"list": {"status": "error", "message": "x" * 300}, "collectors": ["deadlocks"]}, CONFIG)
+        self.assertEqual(out["messages"], ["list_servers answered error: " + "x" * 200])
+
+    def test_the_command_line_hides_the_token_of_the_token_command(self):
+        code, out = command_line_with_token(list_servers_path())
+        self.assertEqual((code, out["status"]), (1, "error"))
+        self.assertEqual(out["messages"], ["list_servers answered error: bad key [hidden]"])
+        self.assertEqual(cb.leaks(out, TOKEN), [])
+
+    def test_a_command_line_that_reads_no_token_would_leak_it(self):
+        # The command line passes lite_to_gate.runner_token as the token reader. A copy of the file without it shows the token,
+        # so the test above is the one that catches the line being dropped.
+        source = list_servers_path().read_text(encoding="utf-8")
+        old = "token_reader=lite_to_gate.runner_token"
+        self.assertEqual(source.count(old), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "list_servers.py"
+            copy.write_text(source.replace(old, "token_reader=None"), encoding="utf-8")
+            code, out = command_line_with_token(copy)
+        self.assertNotEqual(cb.leaks(out, TOKEN), [])
 
     def test_the_command_line_exits_1_on_a_stop_and_0_otherwise(self):
         code, out = cb.run_command_line("list_servers.py", {"list": {"servers": []}})
@@ -213,6 +253,11 @@ def token_problem(module):
     return cb.leaks(out, TOKEN) or None
 
 
+def cut_problem(module):
+    out = module.run({"list": {"status": "error", "message": "x" * 300}, "collectors": ["deadlocks"]}, CONFIG)
+    return None if out["messages"] == ["list_servers answered error: " + "x" * 200] else out["messages"]
+
+
 PLANTS = [
     ("the servers come in reverse", "for row in payload[\"servers\"]:", "for row in reversed(payload[\"servers\"]):",
      "a-list-gives-the-servers-in-lites-order"),
@@ -239,6 +284,12 @@ PLANTS = [
     ("a missing list is not refused", "if \"list\" not in doc:", "if False:", "no-list-is-a-precondition"),
     ("empty collectors pass", "or not collectors or", "or", "collectors-that-are-not-names-are-a-precondition"),
     ("the token is not hidden", "limit=200, token=token)", "limit=200, token=\"\")", token_problem),
+    ("the message of Lite is not cut", "limit=200, token=token)", "limit=None, token=token)", cut_problem),
+    ("a server name that is not text passes", "not isinstance(name, str) or not name.strip()", "not str(name).strip()",
+     "a-server-name-that-is-not-text-stops-the-whole-list"),
+    ("collectors given as one string pass", "not isinstance(collectors, list) or", "", "collectors-given-as-one-string-are-a-precondition"),
+    ("a precondition holds no servers key", "return stop(\"precondition\", [\"list is required\"])",
+     "return {\"status\": \"precondition\", \"continue\": False, \"messages\": [\"list is required\"]}", "no-list-is-a-precondition"),
 ]
 
 

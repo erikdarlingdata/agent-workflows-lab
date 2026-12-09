@@ -581,6 +581,32 @@ def check_the_investigations_of_the_night_reach_the_report():
     return problems
 
 
+def records_of_full():
+    """FULL with its servers and investigations as the records of a for_each (#170): `{srv, ...}` and `{f, investigation, ...}`."""
+    doc = copy.deepcopy(FULL)
+    doc["servers"] = [{"srv": {"server": s["server"], "display_name": s.get("display_name")},
+                       **{k: v for k, v in s.items() if k not in ("server", "display_name")}} for s in doc["servers"]]
+    by_id = {f["id"]: f for f in doc["build"]["findings"]}
+    doc["investigations"] = [{"f": by_id[i["finding_id"]], **{k: v for k, v in i.items() if k != "finding_id"}}
+                             for i in doc["investigations"]]
+    return doc
+
+
+def check_write_report_with_ledger_takes_the_records_of_a_for_each():
+    """The same night as records writes the same report, with the same claim, as the entries of today (L1 of PR 172)."""
+    problems = []
+    written = []
+    for label, doc in (("entries", copy.deepcopy(FULL)), ("records", records_of_full())):
+        with fake_ledger() as folder:
+            out = ledger_step.write_report_with_ledger(dict(doc, ledger_run_key=RUN), CONFIG, SETTINGS,
+                                                       report_dir=str(folder / "reports"))
+            problems += is_exactly(f"{label}: go", (out["status"], out["continue"], out["written"]), ("ok", True, True))
+            files = [(folder / "reports" / n).read_text(encoding="utf-8").replace(str(folder), "<dir>").replace(
+                str(folder).replace("\\", "\\\\"), "<dir>") for n in reports(folder)] if out.get("written") else []
+            written.append((files, procedures(folder)))
+    return problems + is_exactly("the files and the calls of records and of entries", written[1], written[0])
+
+
 def check_the_key_of_the_window_comes_from_window_end():
     with fake_ledger() as folder:
         doc = {k: v for k, v in copy.deepcopy(FULL).items() if k != "run_key"}

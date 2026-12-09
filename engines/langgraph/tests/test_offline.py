@@ -357,7 +357,7 @@ def night_case(results):
         gate_order = [(c["body"] or {}).get("server") for c in cs if c["step"] == "morning-check-lite-to-gate"]
         results["night list_servers"] = bool(listed) and gate_order == listed
         print(f"FLAG night list_servers {'PASS' if results['night list_servers'] else 'FAIL'}: step={listed} graph={gate_order}")
-        window_call =next((c for c in cs if c["step"] == "morning-check-run-window"), None) or {}
+        window_call = next((c for c in cs if c["step"] == "morning-check-run-window"), None) or {}
         window_out = window_call.get("answer") or {}  # record_step.py records the step's own output
         ledger_key = window_out.get("ledger_run_key") or ""
         # #321: the ledger run key starts with the engine's name, so a ledger run of the graph does not read as n8n's.

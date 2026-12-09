@@ -20,13 +20,14 @@ Output: status, continue, servers, rows, messages.
                   one documents are `error`.
     error         also when a row is not an object or names no server (no text with a character that is not white space),
                   as the Windmill flow reads such a list. No server is read then, so no server is skipped without a word.
-    precondition  the input is not valid (no list, or collectors that are not a list of names).
+    precondition  the input is not valid (no list, or collectors that are not a list of names). servers and rows are empty.
 
 The reading of the answer is mc_common.classify, which build_findings reads Lite's answers with, so Lite's token is hidden in
 Lite's text in the messages (#457) and the text is cut after its escapes. The same three wirings read the list today: the
 LangGraph read_servers, the n8n nodes "Servers listed?", "Servers" and "Server rows", and the Windmill modules
 "servers_listed" and "server_rows". Their server lists equal this one on a list of well formed rows (the parity rows of
-engines/morning-check/tests/test_list_servers.py, on the nights of engines/lite-replay).
+engines/morning-check/tests/test_list_servers.py, on the nights of engines/lite-replay for n8n and Windmill, and on
+lab-night-1 for LangGraph, whose test reads that night only).
 """
 import sys
 from pathlib import Path
@@ -49,10 +50,10 @@ def run(doc, config, token_reader=None):
     """token_reader takes no argument and gives Lite's token, or raises. The command line passes lite_to_gate.runner_token.
     Without one, no token is hidden, as for a test that calls run."""
     if "list" not in doc:
-        return {"status": "precondition", "continue": False, "messages": ["list is required"]}
+        return stop("precondition", ["list is required"])
     collectors = doc.get("collectors", config["expected_collectors"])
     if not isinstance(collectors, list) or not collectors or not all(isinstance(c, str) and c for c in collectors):
-        return {"status": "precondition", "continue": False, "messages": ["collectors must be a list of names"]}
+        return stop("precondition", ["collectors must be a list of names"])
 
     token, token_messages = mc.lite_token(token_reader)
     word, payload = mc.classify(doc["list"], "servers", limit=200, token=token)

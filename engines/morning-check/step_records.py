@@ -7,11 +7,17 @@ left as it is, and a value that holds a record of another shape reaches the step
 
     servers         records `{srv: {server, display_name}, logs, gate, blocking, deadlocks, query_store, server_config,
                     query_store_health}` become the entries `{server, display_name, gate, <the five reads>, collection_logs}`.
-                    `logs` is the records of the collector loop, keyed by collector (or a list of `{c, log}`), and each `log` is
-                    the answer of read-collection-log. An answer that is null (the item was skipped or stopped, rule 4) is left
-                    out, so it reads as a missing answer, as an entry with no such key does today. With no records at all (null,
-                    [] or {}) and a `listed` answer that did not go on, the list has the stand-in server `(server list)` whose
-                    gate says what the list-servers step said, as each wiring makes it today.
+                    `logs` is the list that the loop over the flat rows of list-servers leaves, as it leaves it (GW17 on #148):
+                    `[{"row": {server, display_name, collector}, "log": the answer of read-collection-log}]`, for every
+                    server. `collection_logs_of` keeps the records whose row.server is the server of the record (by
+                    controls.name_key) and keys them by row.collector. lite-to-gate reads its `logs` input through the same
+                    function. A `log` with no `collection_log` reads as a failed read. Two records for one server and
+                    one collector are a precondition: the records are left as they are, so the step refuses them.
+                    An answer that is null (the item was skipped or stopped, rule 4) is left out, so it reads as a missing
+                    answer, as an entry with no such key does today. With no records at all (null, [] or {}) and a `listed`
+                    answer that did not go on, the list has the stand-in server `(server list)` whose gate says what the
+                    list-servers step said, as each wiring makes it today. This is the one input whose answer changed (#170): the
+                    steps refused it before, and a document with no `servers` key and a `listed` that went on gets no `servers` key.
     investigations  records `{f: finding, investigation, check_input, number_check}` become `{finding_id, investigation,
                     check_input, number_check}`, with the id of the finding. A null answer stays null.
     fix_tests       records `{a: approved item, fix_test}` become `{request_id, fix_test}`, with the request_id of the item.
@@ -24,6 +30,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import controls  # noqa: E402
 from check_input import step_output  # noqa: E402
 
 STAND_IN = "(server list)"
@@ -38,20 +45,29 @@ def is_record(value, name):
     return isinstance(value, dict) and isinstance(value.get(name), dict)
 
 
-def collection_logs_of(logs):
-    """{collector: collection_log} from the records of the collector loop. A log read that gave no answer is the error that
-    lite_to_gate and build_findings read as a failed read."""
-    if isinstance(logs, dict):
-        pairs = list(logs.items())
-    elif isinstance(logs, list):
-        pairs = [(r.get("c"), r) for r in logs if isinstance(r, dict)]
-    else:
+class DuplicateRecord(ValueError):
+    """Two records of the log loop for one server and one collector."""
+
+
+def collection_logs_of(logs, server):
+    """{collector: collection_log} of one server, from the records that a `for_each` over the flat rows of list_servers leaves
+    (GW17 on #148): `[{"row": {server, display_name, collector}, "log": the answer of read-collection-log}]`, for every server.
+    The records whose row.server is `server` (compared by controls.name_key) are kept, keyed by row.collector. A log answer
+    that gave no collection_log is the error that lite_to_gate and build_findings read as a failed read. None when `logs` is
+    not a list of such records. Two records for one server and one collector raise DuplicateRecord. lite_to_gate and
+    normalize both read the records through this one function."""
+    if not isinstance(logs, list) or not all(isinstance(r, dict) and isinstance(r.get("row"), dict) for r in logs):
         return None
+    key = controls.name_key(server)
     found = {}
-    for collector, record in pairs:
-        if not isinstance(collector, str):
+    for record in logs:
+        row = record["row"]
+        collector = row.get("collector")
+        if key is None or controls.name_key(row.get("server")) != key or not isinstance(collector, str):
             continue
-        log = step_output(record.get("log")) if isinstance(record, dict) else None
+        if collector in found:
+            raise DuplicateRecord("logs holds two records for one server and one collector")
+        log = step_output(record.get("log"))
         given = log.get("collection_log") if isinstance(log, dict) else None
         found[collector] = given or {"status": "error", "message": NO_LOG}
     return found
@@ -68,7 +84,7 @@ def entry_of(record):
     for key in READS:
         if record.get(key) is not None:
             entry[key] = record[key]
-    logs = collection_logs_of(record.get("logs"))
+    logs = collection_logs_of(record.get("logs"), item.get("server"))
     if logs is not None:
         entry["collection_logs"] = logs
     return entry
@@ -92,7 +108,11 @@ def servers_of(doc):
         return [stand_in] if stand_in else servers
     if not isinstance(servers, list):
         return servers
-    return [entry_of(r) if is_record(r, "srv") and "server" not in r else r for r in servers]
+    try:
+        return [entry_of(r) if is_record(r, "srv") and "server" not in r else r for r in servers]
+    except DuplicateRecord:
+        # The records stay as they are, so the step refuses them as a precondition, as it refuses a record of another shape.
+        return servers
 
 
 def investigations_of(doc):
@@ -123,6 +143,8 @@ def normalize(doc):
         return doc
     out = dict(doc)
     for key, convert in (("servers", servers_of), ("investigations", investigations_of), ("fix_tests", fix_tests_of)):
-        if key in doc or (key == "servers" and "listed" in doc):
-            out[key] = convert(doc)
+        value = convert(doc)
+        # A document with no such key gets one only for the stand-in, never a null (M2 of PR 172).
+        if key in doc or value is not None:
+            out[key] = value
     return out
