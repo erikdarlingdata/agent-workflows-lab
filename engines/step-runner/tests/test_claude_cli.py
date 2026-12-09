@@ -2801,7 +2801,16 @@ class ScriptedServer:
             def log_message(self, fmt, *args):
                 pass
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class QuietServer(http.server.ThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                # A client that gave up before the answer was written (a timeout, a stop at the deadline) is what several
+                # cases test. Windows reports the write to its closed socket as ConnectionAbortedError, which the base class
+                # prints as a traceback in the log of a run that passed. Any other error still prints.
+                if isinstance(sys.exc_info()[1], ConnectionError):
+                    return
+                super().handle_error(request, client_address)
+
+        self.server = QuietServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
 
@@ -3005,10 +3014,18 @@ class ListWithinTheTime(unittest.TestCase):
 
     def test_a_socket_timeout_that_was_the_time_left_ends_as_the_time_of_the_step(self):
         # The call gets the 0.3 s that are left, so the socket times out inside urllib, and that is the end of the step's time.
+        # The clock stands still, as time.monotonic does within one 15.6 ms tick on Windows before Python 3.13, so it never
+        # reaches the deadline, and only the rule "the timeout was the time left" can end this as the time of the step. The
+        # timeout is taken from the deadline the way list_lite_tools takes it: a 0.3 beside clock() + 0.3 can differ by a
+        # rounding error (at 3600.5 the time left is 0.3000000000001819), which made the first read of the time left longer
+        # than the timeout and this a raw TimeoutError on Python 3.10 on Windows.
+        clock = FakeClock(3600.5)
+        deadline = clock() + 0.3
+        timeout = deadline - clock()
         lite = ScriptedServer(lambda body, n: (time.sleep(3), page_answer(body, n))[1])
         self.addCleanup(lite.close)
         with self.assertRaises(RuntimeError) as caught:
-            claude_cli._mcp_post_once(lite.url, SECRET, "tools/list", {}, 0.3, time.monotonic() + 0.3)
+            claude_cli._mcp_post_once(lite.url, SECRET, "tools/list", {}, timeout, deadline, clock)
         self.assertEqual(str(caught.exception), "the time of the step ran out while Lite answered")
 
     def test_a_socket_timeout_with_time_to_spare_is_Lites_silence_and_not_the_end_of_the_time(self):
