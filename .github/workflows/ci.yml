@@ -17,14 +17,16 @@
 name: ci
 
 on:
+  # Only a pull request into main or a train branch: the same head opened against another branch would add a second ci-ok.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main, "train/**"]
   push:
     branches: [main, "train/**"]
   workflow_dispatch:
     inputs:
       scope:
-        description: "changed: every file, unless only .md files in the top folder differ from main at the merge base. full: every file."
+        description: "changed: every file, unless only .md files in the top folder differ from main at the merge base. A run that finds no changed path (on main) runs as full. full: every file."
         type: choice
         options: [changed, full]
         default: changed
@@ -122,9 +124,9 @@ jobs:
         run: pip install --disable-pip-version-check -r engines/langgraph/requirements-py310.txt
       - if: steps.plan.outputs.inline_run == 'true'
         env:
-          INLINE_FILES: ${{ steps.plan.outputs.inline_files }}
+          CI_TEST_FILES: ${{ steps.plan.outputs.inline_files }}
           EXPECTED_PYTHON: "3.10"
-        run: python tools/ci_select.py run $INLINE_FILES
+        run: python tools/ci_select.py run
       # Reached only when the inline run passed, so ci-ok can tell a run that was asked for and never happened.
       - id: inline_done
         if: steps.plan.outputs.inline_run == 'true'
@@ -156,9 +158,9 @@ jobs:
         run: pip install --disable-pip-version-check -r "$REQUIREMENTS"
       # The run fails when the Python it runs is not the one in the job's name (#554).
       - env:
-          FILES: ${{ matrix.files }}
+          CI_TEST_FILES: ${{ matrix.files }}
           EXPECTED_PYTHON: ${{ matrix.python }}
-        run: python tools/ci_select.py run $FILES
+        run: python tools/ci_select.py run
 
   # The merge run only (#554): a push to main, the daily run, and a manual run with windows yes. A pull request and a push to
   # train/** never start it, because a Windows minute costs more than a Linux one (a train's Windows proof is a run on the lab test
@@ -192,9 +194,9 @@ jobs:
         run: pip install --disable-pip-version-check -r "$REQUIREMENTS"
       - shell: bash
         env:
-          FILES: ${{ matrix.files }}
+          CI_TEST_FILES: ${{ matrix.files }}
           EXPECTED_PYTHON: ${{ matrix.python }}
-        run: python tools/ci_select.py run $FILES
+        run: python tools/ci_select.py run
 
   # The two files that run their server cases on a real SQL Server, with SQL Agent on, in a container with a password made for
   # this run. The container is started here and not as a service so that the password can be made in a step, masked, and
@@ -248,9 +250,9 @@ jobs:
         env:
           OVERNIGHT_EVENTS_RUNNER: sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -h -1 -W -Q {query}
           RUN_LEDGER_RUNNER: sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -h -1 -W -s | -Q {query}
-          SQL_TESTS: ${{ needs.plan.outputs.sql }}
+          CI_TEST_FILES: ${{ needs.plan.outputs.sql }}
           EXPECTED_PYTHON: "3.10"
-        run: python tools/ci_select.py run $SQL_TESTS
+        run: python tools/ci_select.py run
       # The five T-SQL test files (#587, and the proxy rights check of engines/sql-agent). Each runs with sqlcmd -b from the root of the repository (run-ledger's test.sql reads
       # install.sql with :r, a path from the folder sqlcmd runs in) and fails on a non-zero exit or when its last line is not
       # the line it prints on success. A SKIP line (a case the instance cannot run) is shown and does not fail the file, as the

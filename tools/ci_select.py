@@ -1,7 +1,7 @@
 """CI helper for .github/workflows/ci.yml: which test files a change needs, how to pack them into shards, and how to run them.
 
     python tools/ci_select.py plan --event pull_request --draft true --base-ref main
-    python tools/ci_select.py run <test file> [<test file> ...]
+    CI_TEST_FILES='["<test file>", "<test file>"]' python tools/ci_select.py run
 
 `plan` reads the changed paths (git diff from the merge base of the base and HEAD, none for scope full), picks the test files,
 packs them into at most 8 shards (5 when the run has several Pythons) for each operating system by the seconds in tools/ci_weights.json, and writes the matrix to
@@ -17,7 +17,8 @@ What starts a run, and with which scope and windows input (settings_for), agains
   has windows no, so Linux only. A pull request that is not a draft has windows auto. Which Pythons run is in the next section.
 - A push to main: scope changed, windows auto, against the commit before the push, to catch what a merge did to the tests.
 - A push to a train/** branch: scope changed, windows auto, against main, so a merge train is one push.
-- workflow_dispatch: the inputs scope and windows (changed and auto when empty), against main.
+- workflow_dispatch: the inputs scope and windows (changed and auto when empty), against main. A manual run that finds no changed
+  path (a run on main) runs as scope full, so it never reads the empty list as documentation only (scope_for_changes).
 - The daily schedule: scope full, windows yes.
 The plan names the Windows files of a ready pull request, a push, the schedule, and a manual run with auto or yes, but the workflow
 starts the Windows job only on a push to main, the daily schedule and a manual run with windows yes (#554). A pull request and a
@@ -61,6 +62,9 @@ What runs (the rules the cases in tools/test_ci_select.py pin):
 - `run` fails a file that exits 0 and prints a FAILED summary, and a file that imports unittest and prints no `Ran N tests` line
   (no unittest.main(), or a __main__ guard that never holds), as well as one that ran no case (#558).
 - A weight in tools/ci_weights.json that is not a positive number is a plan error that names the key (#558).
+- `run` takes its files from CI_TEST_FILES, a JSON list that the plan writes (matrix `files`, `inline_files` and `sql`), so no shell
+  splits a path. It fails on a missing, empty, malformed or repeating list, and when the files it handled are not exactly the files
+  it was given. The plan fails on a test path that holds white space, a glob character (* ? [ ]) or a part that starts with -.
 - A test file is a file named test_*.py, and that is the one rule. A file of the tree that looks like a test by another name
   (test.py, tests.py, x_test.py, x-tests.py, tests_x.py, Test_x.py, test-x.py, test_x.PY, test_x.pyw, test_x.py.bak, a name with
   trailing white space, or a broken link named test_*.py) is a plan error that names it, unless it is in NOT_TESTS. testing_utils.py,
@@ -364,10 +368,16 @@ def pack(files, weights, max_shards=MAX_SHARDS, target=SHARD_TARGET_SECONDS):
     return [sorted(s[1]) for s in shards if s[1]]
 
 
+def file_list_json(files):
+    """The list of test files as one line of JSON, the form `run` reads from CI_TEST_FILES: a job hands it over in an environment
+    variable, so no shell splits a path."""
+    return json.dumps(list(files), separators=(",", ":"))
+
+
 def matrix(prefix, shards, pythons):
     """One job for each shard and each Python (a `python` axis on the shard matrix). The name shows the Python, and ci-ok looks
     each name up in the finished jobs of the run."""
-    return {"include": [{"name": f"{prefix}-{i} py{python}", "files": " ".join(files), "pip": any(needs_langgraph(f) for f in files),
+    return {"include": [{"name": f"{prefix}-{i} py{python}", "files": file_list_json(files), "pip": any(needs_langgraph(f) for f in files),
                          "python": python, "requirements": requirements_for(python)}
                         for i, files in enumerate(shards, 1) for python in pythons]}
 
@@ -417,6 +427,32 @@ def changed_paths(base, head="HEAD"):
     return [path for path in out.stdout.decode("utf-8", "replace").split("\0") if path]
 
 
+def scope_for_changes(event, scope, changed):
+    """(the scope the run uses, whether it was widened). A manual run that finds no changed path (a run on main, which is counted
+    from main itself) would read the empty list as documentation only and run no file with a green ci-ok, so it runs as scope full."""
+    if event == "workflow_dispatch" and scope != "full" and changed == []:
+        return "full", True
+    return scope, False
+
+
+def unsafe_path_reason(rel):
+    """Why a test path is refused, or ''. A path with white space or a glob character (*?[]) is split or expanded by a shell that
+    is handed the list as words, and a path part that starts with - can be read as an option. The workflow passes the list as JSON in
+    an environment variable, so no shell reads it, and the plan still refuses such a name so that no path depends on that."""
+    if any(c.isspace() for c in rel):
+        return "white space"
+    if any(c in "*?[]" for c in rel):
+        return "a glob character (* ? [ or ])"
+    if any(part.startswith("-") for part in rel.split("/")):
+        return "a part that starts with -"
+    return ""
+
+
+def unsafe_test_files(tests):
+    """[(path, reason)] for each test path that unsafe_path_reason refuses."""
+    return [(rel, why) for rel, why in ((rel, unsafe_path_reason(rel)) for rel in tests) if why]
+
+
 def write_output(name, value):
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
@@ -462,12 +498,21 @@ def plan_command(args):
             print(f"ci plan error: {rel} looks like a test file but only {TEST_NAME} runs, so it never runs: rename it to {TEST_NAME}", file=sys.stderr)
     if unpicked:
         return 1
+    found = find_test_files()
+    unsafe = unsafe_test_files(found)
+    for rel, why in unsafe:
+        print(f"ci plan error: the test path {rel!r} holds {why}, so a shell could split or read it wrongly: rename it", file=sys.stderr)
+    if unsafe:
+        return 1
     draft = args.draft == "true"
     scope, windows = settings_for(args.event, args.scope, args.windows, draft)
     changed = None if scope == "full" else changed_paths(args.base or base_for(args.event, args.ref_name, args.before, args.base_ref))
-    linux_pythons = pythons_for(args.event, args.action, args.scope, changed)
-    tests = shardable_test_files(find_test_files())
+    scope, widened = scope_for_changes(args.event, scope, changed)
+    linux_pythons = pythons_for(args.event, args.action, scope if widened else args.scope, changed)
+    tests = shardable_test_files(found)
     plan = build_plan(changed, tests, scope, windows, weights, linux_pythons, pull_request=args.event == "pull_request")
+    if widened:
+        plan["why"] = "every file: a manual run found no changed path, so it runs as scope full"
     pythons = {"linux": linux_pythons, "windows": windows_pythons_for(args.event)}
     for os_name in ("linux", "windows"):
         shards = plan[os_name]
@@ -477,9 +522,9 @@ def plan_command(args):
         # The names of the jobs the plan asks for, one for each shard and Python: ci-ok requires each of them to have succeeded.
         write_output(os_name + "_jobs", json.dumps([job["name"] for job in jobs["include"]], separators=(",", ":")))
     write_output("inline_run", "true" if plan["inline"] else "false")
-    write_output("inline_files", " ".join(plan["inline"]))
+    write_output("inline_files", file_list_json(plan["inline"]))
     write_output("inline_pip", "true" if any(needs_langgraph(f) for f in plan["inline"]) else "false")
-    write_output("sql", " ".join(plan["sql"]))
+    write_output("sql", file_list_json(plan["sql"]))
     write_output("sql_run", "true" if plan["sql"] else "false")
     write_output("sql_restart", "true" if plan["sql_restart"] else "false")
     write_output("selected", str(len(plan["selected"])))
@@ -600,6 +645,29 @@ def stale_weight_line(rel, seconds, weights):
     return f"#### Stale weight: {rel} took {seconds:.0f} s and its weight in tools/ci_weights.json is {weight:g} s"
 
 
+FILES_ENV = "CI_TEST_FILES"
+
+
+def given_files(positional):
+    """(the files to run, the problem or ''). The workflow gives the list as JSON in CI_TEST_FILES, which no shell splits. Files
+    named on the command line (a local run) are taken as they are, and naming both is refused. The list must be a non-empty JSON
+    list of non-empty strings with no name twice, so a file the plan chose cannot be dropped or run twice without a problem."""
+    text = os.environ.get(FILES_ENV)
+    if text is None or text == "":
+        return (list(positional), "") if positional else ([], f"no file was given: set {FILES_ENV} to a JSON list of test files")
+    if positional:
+        return [], f"files were given on the command line and in {FILES_ENV}: give one"
+    try:
+        files = json.loads(text)
+    except ValueError:
+        return [], f"{FILES_ENV} is not valid JSON"
+    if not isinstance(files, list) or not files or not all(isinstance(f, str) and f for f in files):
+        return [], f"{FILES_ENV} is not a non-empty JSON list of file names"
+    if len(set(files)) != len(files):
+        return [], f"{FILES_ENV} names a file twice"
+    return files, ""
+
+
 def run_command(args):
     # A failing file's log can hold a character that cp1252 cannot encode (a Windows runner's console), and the print of it then
     # ended the run on a traceback that hid the log (#558).
@@ -610,6 +678,10 @@ def run_command(args):
     expected = os.environ.get("EXPECTED_PYTHON", "")
     if expected and f"{sys.version_info[0]}.{sys.version_info[1]}" != expected:
         print(f"ci run error: this job is named for Python {expected} and runs Python {platform.python_version()}: no file ran", flush=True)
+        return 1
+    files, problem = given_files(args.files)
+    if problem:
+        print(f"ci run error: {problem}: no file ran", flush=True)
         return 1
     env = dict(os.environ)
     env.pop("ANTHROPIC_API_KEY", None)
@@ -626,7 +698,8 @@ def run_command(args):
     except (OSError, ValueError):
         weights = None
     started = time.time()
-    for rel in args.files:
+    given = list(files)
+    for rel in files:
         if rel in SKIPPED:
             skipped += 1
             print(f"SKIP {rel} ({SKIPPED[rel]})", flush=True)
@@ -660,8 +733,14 @@ def run_command(args):
     table = ["#### Test files", "", "| file | Python | system | result | run | skipped |", "|---|---|---|---|---|---|"]
     table += [f"| {rel} | {version} | {system} | {result} | {run} | {skips} |" for rel, result, run, skips in rows]
     write_summary("\n".join(table))
-    print(f"TOTAL files={len(args.files)} skipped_files={skipped} failed={failed} cases={cases} skipped_cases={case_skips} "
+    print(f"TOTAL files={len(files)} skipped_files={skipped} failed={failed} cases={cases} skipped_cases={case_skips} "
           f"seconds={time.time() - started:.0f}")
+    # The files that ran or were skipped are exactly the files given, in order: a file the loop passed over is a failed run.
+    handled = [row[0] for row in rows]
+    if handled != given:
+        print(f"ci run error: the run handled {handled!r} and was given {given!r}", flush=True)
+        write_summary(f"#### The run handled {len(handled)} of the {len(given)} files it was given")
+        return 1
     return 1 if failed else 0
 
 
@@ -789,7 +868,7 @@ def main(argv=None):
     plan.add_argument("--base-ref", default="")
     plan.add_argument("--base", default="")
     run = commands.add_parser("run")
-    run.add_argument("files", nargs="+")
+    run.add_argument("files", nargs="*")
     check = commands.add_parser("check")
     for name in ("plan", "linux", "windows", "sql"):
         check.add_argument("--" + name, default="")

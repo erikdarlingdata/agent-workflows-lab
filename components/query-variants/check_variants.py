@@ -399,6 +399,7 @@ CALL_START = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*)?[^\s;,()=@][^\s;,()=]
 # which is no valid call, so no case reads it (#187, field-1 review of PR 186, round 3, plant G7).
 CALL_START_TAIL = re.compile(r"[^\s;,()=]*" + CALL_NAME_JOIN + "*")
 MONEY_VALUE = r"[$\u00a2-\u00a5\u09f2\u09f3\u0e3f\u17db\u20a0-\u20b1\ufdfc\ufe69\uff04\uffe0\uffe1\uffe5\uffe6]"
+MONEY_SYMBOL = re.compile(MONEY_VALUE)
 CALL_ARGUMENTS = re.compile(r"(?:\s|,|=|@\w" + NAME_CHAR + "*" + WORD_END
                             + r"|N?''|\"\"|\[\]|\.?\d[\w.]*(?![\w.])|[-+]|" + MONEY_VALUE
                             + r"|\b(?:out|output|default|null)\b)*", re.IGNORECASE)
@@ -433,14 +434,22 @@ EQUALS_AFTER = re.compile(SPACE + "*=")
 # SQL Server ends a number at the first character that cannot continue it, so 1SET, 0x1SET, $1BEGIN, 1USE master and
 # 1e1WAITFOR each run as a number and then the keyword, and Python's \b sees no word boundary between a digit and a letter
 # (#119, field-2 finding 1). _scan puts one space where a number ends, so every word rule below reads the keyword. A number is
-# digits with an optional decimal point and exponent, 0x and hex digits, or $ (and - or + after it) and digits with a
-# decimal point. The exponent takes no digits too: SQL Server reads 1e, 1.e, .5e and 1e+ as numbers, so 1ePRINT, 1.ePRINT and
+# digits with an optional decimal point and exponent, or 0x and hex digits. The exponent takes no digits too: SQL Server reads 1e,
+# 1.e, .5e and 1e+ as numbers, so 1ePRINT, 1.ePRINT and
 # 1e+PRINT run PRINT (run on SQL Server 2025, #134, #136). The sign of an exponent can be the first - of --: on SQL Server
 # 2025, DECLARE @x float = 1e--1; PRINT 'a'; prints a, so the server reads 1e- and then a minus, and the second - starts no comment
 # (#162, field-2 review of PR 144). The lookbehind keeps a digit inside a name (t1, #t2, @p1, a$1) in
 # its name.
-NUMBER = re.compile(r"(?<![\w$#@])(?:0x[0-9a-f]*|\$[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[-+]?[0-9]*)?)",
-                    re.IGNORECASE)
+NUMBER = re.compile(r"(?<![\w$#@])(?:0x[0-9a-f]*|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[-+]?[0-9]*)?)", re.IGNORECASE)
+# A money constant is a currency symbol (MONEY_VALUE), an optional sign and digits with an optional decimal point, and it takes no
+# exponent, with any of the symbols. Run on SQL Server 2025: SELECT $1e1, SELECT £1e1 and SELECT €1e1 each return the column e
+# with the value 1, so the server reads the money $1, a word e and a number 1, and SELECT $1e--1 AS a SELECT 2 AS b, and the same with
+# £, return one row and no second statement, so the two minus signs after the e are a comment. The text has read an exponent after a
+# symbol other than $ before this rule: the digits after it were read as a number alone, with an exponent.
+MONEY_NUMBER = re.compile(MONEY_VALUE + r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
+# A character that a name goes on over, for the test of a $ that is part of a name: a word character, $, # or @, or a combining
+# mark that follows a letter or another mark, as the server reads it in a name (#209, #226). Python's \w does not match a mark.
+NAME_BEFORE = re.compile(r"[\w$#@]|" + NAME_MARK)
 
 
 def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names=False, at=None):
@@ -459,6 +468,7 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
     out, shape = _Pieces(), ""
     calls = _CallReader()
     i, n = 0, len(sql)
+    number_end = -1  # where the last number or money constant ended, for the $ that follows it right away
     while i < n:
         if sql.startswith("--", i):
             end = LINE_END.search(sql, i)
@@ -532,13 +542,37 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
             shape += "''"
             i = word.end()
         else:
-            number = NUMBER.match(sql, i) if sql[i] in "0123456789.$" else None
+            # A currency symbol starts a money constant wherever it stands, except a $ that is part of a name: the character before
+            # it goes on a name (NAME_BEFORE), and it did not end a number. On SQL Server 2025, SELECT TOP 1$--1 AS a SELECT 2 AS b
+            # runs both statements and returns -1, and SELECT 1$--1 AS a and SELECT 0x1$--1 AS a and SELECT 1e$--1 AS a each fail
+            # with Msg 102 near $-: the server ends the number at the $ and reads a money constant with a sign. A digit that is inside
+            # a name (a1$--1) ended no number, so that $ is part of the name. A pound sign or another symbol is never part of a
+            # name: SELECT 1 AS a£--1 AS x fails near £- as well.
+            symbol = (sql[i] == "$" or sql[i] > "\x7f") and MONEY_SYMBOL.match(sql[i]) is not None
+            if symbol and sql[i] == "$" and i > 0 and i != number_end and NAME_BEFORE.match(sql, i - 1):
+                symbol = False
+            if symbol:
+                number = MONEY_NUMBER.match(sql, i)
+            elif sql[i] in "0123456789.":
+                number = NUMBER.match(sql, i)
+            else:
+                number = None
             if number:
                 # A letter or _ right after the number starts the next word, so a space stands where the number ends (#119).
                 tail = " " if number.end() < n and re.match(r"\w", sql[number.end()]) else ""
                 out.append(number.group(0) + tail)
                 shape += number.group(0) + tail
                 i = number.end()
+                number_end = i
+            elif symbol and sql.startswith("-", i + 1):
+                # A currency symbol takes a minus sign after it, with no digit needed, as the exponent of a number does, so the two
+                # hyphens of $--1 are a sign and a minus, not a comment: on SQL Server 2025, SELECT $--1 AS a SELECT 2 AS b runs
+                # both statements, with $ and with a pound sign. A plus sign is no case here: $+ takes its sign too, but the two
+                # hyphens after it are a comment whether or not the symbol takes it, so no text reads differently. A $ inside a
+                # name (a$--1) is part of the name, so the hyphens there still start a comment.
+                out.append(sql[i:i + 2])
+                shape += sql[i:i + 2]
+                i += 2
             else:
                 # SQL Server reads U+200B as white space, so the cleaned text and the shape text hold a space for it (#209).
                 char = " " if sql[i] in SERVER_SPACES else sql[i]
@@ -1033,12 +1067,12 @@ def visible_regions(scopes, where):
         where, i = scopes[parent][0] + at, parent
 
 
-def made_before(text, names, where, scopes, written):
+def made_before(text, names, where, scopes, written, makes, drops):
     """True when, for every one of the #temp tables in `names`, the text made it (CREATE TABLE or SELECT INTO, not a load) in a stretch
     of visible_regions before the offset `where` and did not drop it since, or the original writes that name (`written`). A made table
     ends at its DROP, so a second DROP or a later INSERT of it is refused, and the batch's own #variants and #results are never
-    made for this purpose (#493)."""
-    makes, drops = made_temp_tables(text), dropped_temp_tables(text)
+    made for this purpose (#493). `makes` and `drops` are made_temp_tables(text) and dropped_temp_tables(text), which the caller reads
+    once for the text: a read for every INSERT and DROP made the check take time in the square of the length of the text."""
     regions = visible_regions(scopes or [(0, len(text), None, 0)], where)
 
     def live(name):
@@ -1090,7 +1124,7 @@ def write_words(text, original=False, sql=None, written=frozenset()):
     original holds does not excuse a write of another table in the variant (#43). With original true, a word counts only
     when held_word() says that SQL Server reads it as that word (#210). A variant's INSERT and DROP TABLE of a #temp table pass only
     for a table that the variant made before (see made_before) or that the original writes (#493)."""
-    words, scopes = set(), None
+    words, scopes, tables = set(), None, None
     for m in WRITE_WORD.finditer(text):
         if original and not held_word(m, text):
             continue
@@ -1101,7 +1135,8 @@ def write_words(text, original=False, sql=None, written=frozenset()):
         if excused and word in ("INSERT", "DROP") and not original:
             if scopes is None:  # read once, for the first such write: `sql` is the text that `text` was expanded from
                 scopes = expanded_scopes(sql)[1] if sql is not None else None
-            if not made_before(text, temp_tables_of(word, excused), m.start(), scopes, written):
+                tables = (made_temp_tables(text), dropped_temp_tables(text))
+            if not made_before(text, temp_tables_of(word, excused), m.start(), scopes, written, *tables):
                 excused = None
         if not excused and not (word == "CREATE" and index_on_a_made_temp_table(text, m)):
             words.add(word)
@@ -1406,7 +1441,8 @@ def variant_problems(variant, original_sql, max_chars, earlier_names):
                         "so the check refuses it also when the original holds the same write")
     # A read of such a table is refused too when the original does not name it: a read of #original_results or #variant_results lets
     # a variant copy the rows that the harness compares it against (#611, the decision on PR 625). A table that the original names
-    # stays readable, as a user's own #results does. A table that the text writes has its reason above already.
+    # stays readable, as a user's own #results does. A table that the text writes has its reason above already. The original is
+    # read by the always-rules too (original_problems), so a table that it names is one that it does not write.
     if not too_long:
         original_names = harness_names(original_sql)
         read = [t for t in harness_names(sql) if t not in batch and t not in original_names]
@@ -1420,6 +1456,18 @@ def variant_problems(variant, original_sql, max_chars, earlier_names):
 def _result(status, passed=(), reasons=(), messages=()):
     return {"status": status, "continue": bool(passed), "variants": list(passed),
             "reasons": list(reasons), "messages": list(messages)}
+
+
+def original_problems(sql):
+    """The reasons that the original query text meets a rule that a variant is refused for whatever the original holds. The
+    original runs first, as variant 1, in the same session as the variants, and its text comes from the copied database, so it
+    is read by the same rules as a variant is, from the same function, and the two lists cannot drift apart. The text stands in
+    for the original and for the limit here, so every rule that compares a variant with the original passes, and the rules that
+    read the text alone are the ones that can answer. Only "the text is the original" is left out: it is true of this text by
+    construction."""
+    variant = {"variant_name": "name", "variant_sql": sql}
+    return [p for p in variant_problems(variant, sql, max(len(sql), 1), set())
+            if not p.startswith("the text is the original after")]
 
 
 def _load(name, problems, folder=None):

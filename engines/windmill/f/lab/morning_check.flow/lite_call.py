@@ -11,7 +11,8 @@ string or not JSON (see failed_text). Only "List servers" sets it. With it, the 
 result: in the message of a refusal and in each string of a result read as data too, with the token step of failed_text
 (#696). It uses no proxy and follows no redirect, so the token
 goes to lite_url only (#485). A token that is not printable ASCII with no space, on one line, is refused before any
-request (#525). So is a token of more than 1,024 characters (#547). It decides nothing about the morning check.
+request (#525). So is a token of more than 1,024 characters (#547). An answer of more than LITE_ANSWER_MAX_BYTES is a
+failed call, with none of its text (#34). It decides nothing about the morning check.
 
 The script is inline in the flow and uses the standard library only, as every script of the flow does, so it cannot
 import the hide step of engines/morning-check/mc_common.py: the workers have no copy of the repository, and a workspace
@@ -40,6 +41,11 @@ HIDDEN = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
 # 30 s. A longer token gets TOKEN_REFUSED too.
 TOKEN_SHAPE = re.compile(r"[\x21-\x7e]{1,1024}")
 TOKEN_REFUSED = "the Lite token is not printable ASCII with no space, on one line"
+# The most bytes of one Lite answer that the step reads, and the most bytes of one read (#34). These are
+# LITE_ANSWER_MAX_BYTES and the block of LangGraph's LiteMCP. The largest page of the recorded nights in
+# `engines/lite-replay` is under 200 KB, so 8 MiB is far above a page that Lite gives.
+LITE_ANSWER_MAX_BYTES = 8 * 1024 * 1024
+READ_BLOCK_BYTES = 64 * 1024
 
 
 class FollowNoRedirect(urllib.request.HTTPRedirectHandler):
@@ -494,7 +500,24 @@ def main(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_sec
         # The empty ProxyHandler keeps the token off any proxy that the environment of the job names (#485).
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), FollowNoRedirect)
         with opener.open(urllib.request.Request(lite_url, body, headers), timeout=timeout_seconds) as answer:
-            text = answer.read().decode("utf-8")
+            # One byte past the cap is read, so an answer over it is told from one that ends at it (#34). The worker is a
+            # long-lived process, so the size of the answer is bounded here. The reads are of 64 KiB at most. A single read
+            # of a chunked answer makes a bytes object for each chunk before it joins them.
+            blocks, got = [], 0
+            while got <= LITE_ANSWER_MAX_BYTES:
+                block = answer.read(min(READ_BLOCK_BYTES, LITE_ANSWER_MAX_BYTES + 1 - got))
+                if not block:
+                    break
+                blocks.append(block)
+                got += len(block)
+            if got > LITE_ANSWER_MAX_BYTES:
+                return {"error": {"message": f"Lite's answer to {tool} is over {LITE_ANSWER_MAX_BYTES} bytes"}}
+            raw = b"".join(blocks)
+            # A read with no size raises IncompleteRead for a body shorter than its Content-Length. A read of n bytes does
+            # not. The bytes still owed are left in `length`, so the same error is raised here.
+            if getattr(answer, "length", None):
+                raise http.client.IncompleteRead(raw, answer.length)
+            text = raw.decode("utf-8")
     except urllib.error.HTTPError as refused:
         refused.close()
         if 300 <= refused.code < 400:
