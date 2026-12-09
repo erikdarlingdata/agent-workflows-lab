@@ -1,0 +1,24 @@
+{
+  "description": "Every problem is listed at once.",
+  "input": {
+    "claim": {
+      "brief": {
+        "composed_at": "2026-01-01T10:00:00Z",
+        "request": {
+          "server": "test-server"
+        }
+      }
+    },
+    "gate": [],
+    "extra": 1
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "reasons_contain": [
+      "unknown field 'extra'",
+      "claim.status is None",
+      "gate is missing or not an object"
+    ]
+  }
+}

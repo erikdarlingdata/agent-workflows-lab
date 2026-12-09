@@ -1,0 +1,29 @@
+{
+ "lab-f/blocked_process_report": {
+  "server_name": "lab-f",
+  "collector_name": "blocked_process_report",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-f/dmv_blocking_snapshot": {
+  "server_name": "lab-f",
+  "collector_name": "dmv_blocking_snapshot",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ },
+ "lab-f/deadlocks": {
+  "server_name": "lab-f",
+  "collector_name": "deadlocks",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 10,
+   "enabled": true
+  }
+ }
+}

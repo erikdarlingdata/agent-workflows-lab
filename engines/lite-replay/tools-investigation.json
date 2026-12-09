@@ -1,0 +1,50 @@
+{
+ "tools": [
+  {
+   "name": "list_investigation_requests",
+   "description": "Lists the investigation requests that alerts opened, newest first, with state, lease and expiry. Writes nothing. status ok or empty.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "state": {"type": "string", "description": "open, claimed, reported, closed or expired. Omit for all."},
+     "server_name": {"type": "string", "description": "Server name. Omit for all."},
+     "family": {"type": "string", "description": "Alert family: blocking, query_performance, resources, availability, jobs, self_monitor or other. Omit for all."},
+     "limit": {"type": "integer", "description": "1-100. Default 20."}
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "claim_investigation_request",
+   "description": "Claims an investigation request and returns its brief, claim_id and lease_until. Writes only investigation state. status claimed, already_claimed, not_found, invalid or unsupported_format.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {"type": "string", "description": "From list_investigation_requests."},
+     "agent_id": {"type": "string", "description": "Your agent name: 1-64 of A-Za-z0-9._:-"},
+     "brief_format": {"type": "integer", "description": "Omit, or 1."}
+    },
+    "required": ["request_id", "agent_id"]
+   }
+  },
+  {
+   "name": "submit_investigation_report",
+   "description": "Returns your report on a request you claimed. Writes only investigation state. status reported, invalid, unsupported_format, lease_lost, already_reported or not_found.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {"type": "string", "description": "The request you claimed."},
+     "claim_id": {"type": "string", "description": "From claim_investigation_request."},
+     "report_format": {"type": "integer", "description": "1."},
+     "verdict": {"type": "string", "description": "real, false_positive or needs_person."},
+     "root_cause": {"type": "string", "description": "What caused the alert, or that you could not tell."},
+     "evidence": {"type": "string", "description": "JSON array of {tool, arguments, key_numbers, basis}; basis is verified or inferred and is required on each item."},
+     "summary": {"type": "string", "description": "At most 4,000 characters."},
+     "proposed_note": {"type": "string", "description": "Optional note for a person to approve, at most 2,000 characters."},
+     "action_proposals": {"type": "string", "description": "Refused at Level 1. Omit."}
+    },
+    "required": ["request_id", "claim_id", "report_format", "verdict", "root_cause", "evidence", "summary"]
+   }
+  }
+ ]
+}

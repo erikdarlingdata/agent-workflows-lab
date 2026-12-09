@@ -777,6 +777,61 @@ PLANTS = [
         "sql",
         (25, 51272),
     ),
+    (
+        78,
+        "the job history read keeps the rows that end no earlier than 11 hours before @since, not 26, so a run whose raw local time is 12 hours before @since (a zone 12 hours behind UTC) is lost (#4)",
+        "DATEADD(SECOND, x.duration_seconds, x.start_local) >= DATEADD(HOUR, -26, @since_utc)",
+        "DATEADD(SECOND, x.duration_seconds, x.start_local) >= DATEADD(HOUR, -11, @since_utc)",
+        1,
+        "sql",
+        # The run of job n is 12 hours before @since by the raw local time, so case 32 reports it lost
+        # in its second check. A margin of 1 hour is caught earlier, by case 15, whose Eastern runs end
+        # 4 hours before @since by the raw local time.
+        (32, 51291),
+    ),
+    (
+        79,
+        "the job history read drops the oldest row of each job, so a job that was made before @since and keeps rows only inside the window reads as one whose history was trimmed (#4)",
+        "OR CONVERT(bigint, h.run_date) * 1000000 + h.run_time = o.oldest_key",
+        "OR 1 = 0",
+        1,
+        "sql",
+        (32, 51290),
+    ),
+    (
+        80,
+        "the job history read keeps the oldest row of each job only when it is a step_id 0 row, so an oldest row of a step that ties with another oldest row is dropped (#4)",
+        "OR CONVERT(bigint, h.run_date) * 1000000 + h.run_time = o.oldest_key",
+        "OR (CONVERT(bigint, h.run_date) * 1000000 + h.run_time = o.oldest_key AND h.step_id = 0)",
+        1,
+        "sql",
+        (32, 51293),
+    ),
+    (
+        81,
+        "the pushed bound of the oldest-time read of a session of more than one partition is turned to >= (plant P3 of the review of PR 111): the read keeps the rows at or after the first row, not at or before it, so it keeps another count or none and the whole-file fallback runs (#11)",
+        "WHERE f.timestamp_utc <= @sh_first_time;",
+        "WHERE f.timestamp_utc >= @sh_first_time;",
+        2,
+        "sql",
+        # Case 31 reads the filtered read through a copy that counts its rows, and expects the count of the rows
+        # at or before the first row. On a build that ignores both <= and >= the count is the same, so the plant
+        # would pass there and be reported NOT CAUGHT: none of the builds measured does (the 2022 build keeps
+        # no row for >=).
+        (31, 51287),
+    ),
+    (
+        82,
+        "the pushed bound of the oldest-time read of a session of more than one partition is taken out (plant P11out): the read keeps every row, which is what a build that ignores the bound keeps with it, so only a build where the bound filters can tell the two apart (#11)",
+        "WHERE f.timestamp_utc <= @sh_first_time;",
+        "WHERE 1 = 1;",
+        2,
+        "sql",
+        # Where the build filters the bound, the copy of case 31 counts all rows, not the rows at or before
+        # the first row, and fails with error 51287. Where the build ignores the bound, both reads keep every
+        # row and the plant passes: NOT APPLICABLE ON THIS BUILD, by the NOTE that case 31 prints.
+        (31, 51287),
+    ),
 ]
 
 
@@ -792,6 +847,7 @@ NOT_APPLICABLE = {
     14: "writes the deadlock on the & tables as valid XML",
     15: "writes the deadlock on the & tables as valid XML",
     24: "writes the deadlock on the & tables as valid XML",
+    82: "ignores a pushed timestamp_utc bound",
     64: "compares f.file_name without case",
     65: "compares f.file_name without case",
 }

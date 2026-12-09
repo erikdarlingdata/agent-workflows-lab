@@ -6,8 +6,11 @@ running. It refuses any other database name.
 It changes the test instance while it runs, and puts every change back at the
 end, also when a case fails:
     jobs named oer-test-...           made, run and deleted with their history
-                                      (three of them get history rows that the
-                                      test writes into msdb.dbo.sysjobhistory)
+                                      (five of them get history rows that the
+                                      test writes into msdb.dbo.sysjobhistory,
+                                      and case 32 keeps a scratch table
+                                      dbo.oer_test_history_kept, dropped at the
+                                      end)
     sessions oer_test_dropped_events  made, started, dropped (case 17), and
     and oer_test_dropped_buffers      their small event files stay in the log
                                       folder as well
@@ -131,6 +134,10 @@ BEGIN
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_gone;
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_gone_rolled;
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_history;
+
+    DROP TABLE IF EXISTS dbo.oer_test_history_kept;
 
     IF EXISTS
     (
@@ -5300,22 +5307,31 @@ WITH
     after @since, since the two starts are then too close to tell apart.
 
     Second, the gain in UTC: the copy takes the instance start from a fixed local time in a
-    fixed zone (UTC+9, no daylight saving) and the tick count from the clock of the instance
-    plus a gain of its own, half the time from create_time to the current file. The
-    local time of the instance start is 9 hours ahead of the UTC time it names, so a reader
-    that takes it as UTC reads a gain 9 hours too large: c is after the current file, the
-    start is the current file, and the answer differs from the rule by the other half. A
-    reader that converts the wrong way reads no gain and starts at create_time. The rule
-    gives create_time plus the gain of the copy. The CI clock is UTC, where local time and
-    UTC are the same, so no other check can tell the two apart. It runs only where the clock
-    of the server is UTC now, so that create_time read as UTC is the start of the session,
-    and prints a SKIP line elsewhere, where the gain of the instance itself is already
-    read in both zones by the checks above and by case 13.
+    fixed zone (UTC+9, no daylight saving), the tick count from the clock of the instance
+    plus a gain of its own, and create_time from a fixed time of its own (#144). The local
+    time of the instance start is 9 hours ahead of the UTC time it names, so a reader that
+    takes it as UTC reads a gain 9 hours too large, and a reader that converts the wrong way
+    reads no gain. In both the start is the time in the name of the current file, and the
+    rule gives create_time plus the gain of the copy, which the test puts halfway from the
+    oldest event of the first file to the current file, so it is at least 1 second from
+    both. The CI clock is UTC, where local time and UTC are the same, so no other check can
+    tell the two apart.
+    create_time is fixed because the copy is checked against create_time plus a gain that
+    it makes up, and a create_time read from the server is not steady: on the Linux build of
+    the CI container the server derives it from the tick count and the clock each time it is
+    read, and a read seconds later was hundreds of milliseconds earlier in a run whose gain
+    had grown to tens of seconds (#144). The real gain moves with it, so the start of the
+    real reader stays put, but a gain that the copy makes up does not, and an expected start
+    from an earlier read of create_time failed a reader that was right. A fixed create_time,
+    read as UTC by the reader as it is on a clock that is UTC, also needs no UTC clock on
+    the server, so the check runs on every server and prints no SKIP line.
     */
     DECLARE
         @xo_nz_z_marker nvarchar(100) = N'/* The problems as a JSON array of strings, or NULL when there is none */',
         @xo_nz_t_marker nvarchar(100) = N'(i.ms_ticks - i.sqlserver_start_time_ms_ticks)',
         @xo_nz_s_marker nvarchar(100) = N'i.sqlserver_start_time',
+        @xo_nz_c_marker nvarchar(100) = N'@sh_session_time = s.create_time,',
+        @xo_nz_target datetime2(3) = NULL,
         @xo_nz_create datetime2(3) = NULL,
         @xo_nz_gain bigint = NULL,
         @xo_nz_c datetime2(3) = NULL,
@@ -5330,8 +5346,9 @@ WITH
     IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xo_nz_z_marker, N''))) / LEN(@xo_nz_z_marker) <> 1
     OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xo_nz_t_marker, N''))) / LEN(@xo_nz_t_marker) <> 2
     OR (LEN(REPLACE(@xr_def, @xo_nz_t_marker, N'')) - LEN(REPLACE(REPLACE(@xr_def, @xo_nz_t_marker, N''), @xo_nz_s_marker, N''))) / LEN(@xo_nz_s_marker) < 6
+    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xo_nz_c_marker, N''))) / LEN(@xo_nz_c_marker) <> 1
     BEGIN
-        THROW 51273, N'case 25: the installed procedure has not the one comment before the problems, the two tick count readings, or the instance start in the two gain readings that the test needs to make its copies of the time zone and the gain.', 1;
+        THROW 51273, N'case 25: the installed procedure has not the one comment before the problems, the two tick count readings, the instance start in the two gain readings, or the one read of create_time for system_health that the test needs to make its copies of the time zone and the gain.', 1;
     END;
 
     EXECUTE #oer_test_expected_start
@@ -5390,83 +5407,95 @@ WITH
 
     DROP PROCEDURE dbo.oer_test_reader_order_nozone;
 
-    /* Half the time from create_time to the current file is the gain of the copy */
-    SELECT
-        @xo_nz_g = DATEDIFF_BIG(MILLISECOND, @xo_nz_create, @xo_nz_cur) / 2;
-
-    SELECT
-        @xo_nz_expected = DATEADD(MILLISECOND, CONVERT(integer, ISNULL(@xo_nz_g, 0)), @xo_nz_create);
-
+    /*
+    The start of the copy, put halfway from the oldest event of the first file (@since) to the
+    file the session writes to now, so that it is at least 1 second after @since and at least
+    1 second before that file. The case writes events in batches a second apart until 3 files
+    hold one, so the two are seconds apart on every build: a gap under 2 seconds is the
+    instance, not the reader, and stops the case rather than skipping the check (#144).
+    create_time of the copy is that start less the gain of the copy.
+    */
     IF @xo_nz_cur IS NULL
-    OR @xo_nz_create IS NULL
-    OR @xo_nz_g < 1000
-    OR @xo_nz_expected <= DATEADD(MILLISECOND, 250, @xo_first_oldest)
-    OR DATEPART(TZOFFSET, SYSDATETIMEOFFSET()) <> 0
+    OR DATEDIFF_BIG(MILLISECOND, @xo_first_oldest, @xo_nz_cur) < 2000
+    BEGIN
+        THROW 51274, N'case 25: the instance, not the reader: the file the session oer_test_order writes to now has no time in its name, or is less than 2 seconds after the oldest event of the first file, so the test has no start to put between the two for the copy of the gain in UTC.', 1;
+    END;
+
+    SELECT
+        @xo_nz_g = 5000,
+        @xo_nz_target = DATEADD(MILLISECOND, CONVERT(integer, DATEDIFF_BIG(MILLISECOND, @xo_first_oldest, @xo_nz_cur) / 2), @xo_first_oldest);
+
+    SELECT
+        @xo_nz_expected = @xo_nz_target;
+
+    SELECT
+        @xo_nz_sql = REPLACE(@xo_sql, N'dbo.oer_test_reader_order', N'dbo.oer_test_reader_order_utcgain');
+
+    SELECT
+        @xo_nz_sql =
+            REPLACE
+            (
+                @xo_nz_sql,
+                @xo_nz_t_marker,
+                N'(DATEDIFF_BIG(MILLISECOND, CONVERT(datetime2(3), N''' +
+                REPLACE(CONVERT(varchar(23), @xo_nz_fixed_utc, 121), ' ', 'T') +
+                N''', 126), SYSUTCDATETIME()) + ' + CONVERT(nvarchar(20), @xo_nz_g) + N')'
+            );
+
+    SELECT
+        @xo_nz_sql =
+            REPLACE
+            (
+                @xo_nz_sql,
+                @xo_nz_s_marker,
+                N'CONVERT(datetime2(3), N''' +
+                REPLACE(CONVERT(varchar(23), DATEADD(HOUR, 9, @xo_nz_fixed_utc), 121), ' ', 'T') +
+                N''', 126)'
+            );
+
+    SELECT
+        @xo_nz_sql =
+            REPLACE
+            (
+                @xo_nz_sql,
+                @xo_nz_c_marker,
+                N'@sh_session_time = CONVERT(datetime2(3), N''' +
+                REPLACE(CONVERT(varchar(23), DATEADD(MILLISECOND, CONVERT(integer, 0 - @xo_nz_g), @xo_nz_target), 121), ' ', 'T') +
+                N''', 126),'
+            );
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_utcgain;
+
+    EXECUTE sys.sp_executesql
+        @xo_nz_sql;
+
+    EXECUTE dbo.oer_test_reader_order_utcgain
+        @since = @xo_since,
+        @server_time_zone = N'Tokyo Standard Time',
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xo_nz_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
+
+    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+    OR ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_nz_covered, @xo_nz_expected)), 2000000) > 250
     BEGIN
         SELECT
-            @skipped += 1;
+            @fail_message =
+                N'case 25: a gain read from an instance start at a fixed local time in a UTC+9 zone was not taken in UTC, so the start was not create_time plus the gain (create_time of the copy ' +
+                CONVERT(varchar(23), DATEADD(MILLISECOND, CONVERT(integer, 0 - @xo_nz_g), @xo_nz_target), 121) +
+                N', current file time ' + ISNULL(CONVERT(varchar(23), @xo_nz_cur, 121), N'missing') +
+                N', gain of the copy ' + CONVERT(varchar(20), @xo_nz_g) + N' ms, @since ' + CONVERT(varchar(23), @xo_first_oldest, 121) +
+                N'; status ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
+                N', covered_from expected ' + ISNULL(CONVERT(varchar(23), @xo_nz_expected, 121), N'missing') +
+                N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') +
+                N', reason ' + ISNULL(CONVERT(nvarchar(600), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'missing') + N').';
 
-        RAISERROR(N'SKIP case 25: the gain in UTC, not checked: the clock of the server is not UTC now, or the current file is less than 2 seconds after create_time, or the start by the rule is not after @since by more than 250 ms', 0, 1) WITH NOWAIT;
+        THROW 51272, @fail_message, 1;
     END;
-    ELSE
-    BEGIN
-        SELECT
-            @xo_nz_sql = REPLACE(@xo_sql, N'dbo.oer_test_reader_order', N'dbo.oer_test_reader_order_utcgain');
 
-        SELECT
-            @xo_nz_sql =
-                REPLACE
-                (
-                    @xo_nz_sql,
-                    @xo_nz_t_marker,
-                    N'(DATEDIFF_BIG(MILLISECOND, CONVERT(datetime2(3), N''' +
-                    REPLACE(CONVERT(varchar(23), @xo_nz_fixed_utc, 121), ' ', 'T') +
-                    N''', 126), SYSUTCDATETIME()) + ' + CONVERT(nvarchar(20), @xo_nz_g) + N')'
-                );
-
-        SELECT
-            @xo_nz_sql =
-                REPLACE
-                (
-                    @xo_nz_sql,
-                    @xo_nz_s_marker,
-                    N'CONVERT(datetime2(3), N''' +
-                    REPLACE(CONVERT(varchar(23), DATEADD(HOUR, 9, @xo_nz_fixed_utc), 121), ' ', 'T') +
-                    N''', 126)'
-                );
-
-        DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_utcgain;
-
-        EXECUTE sys.sp_executesql
-            @xo_nz_sql;
-
-        EXECUTE dbo.oer_test_reader_order_utcgain
-            @since = @xo_since,
-            @server_time_zone = N'Tokyo Standard Time',
-            @output = 'none',
-            @result_json = @r OUTPUT;
-
-        SELECT
-            @xo_nz_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
-
-        IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
-        OR ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_nz_covered, @xo_nz_expected)), 2000000) > 250
-        BEGIN
-            SELECT
-                @fail_message =
-                    N'case 25: a gain read from an instance start at a fixed local time in a UTC+9 zone was not taken in UTC, so the start was not create_time plus the gain (create_time ' +
-                    ISNULL(CONVERT(varchar(23), @xo_nz_create, 121), N'missing') + N', current file time ' + ISNULL(CONVERT(varchar(23), @xo_nz_cur, 121), N'missing') +
-                    N', gain of the copy ' + ISNULL(CONVERT(varchar(20), @xo_nz_g), N'missing') + N' ms, @since ' + CONVERT(varchar(23), @xo_first_oldest, 121) +
-                    N'; status ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
-                    N', covered_from expected ' + ISNULL(CONVERT(varchar(23), @xo_nz_expected, 121), N'missing') +
-                    N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') +
-                    N', reason ' + ISNULL(CONVERT(nvarchar(600), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'missing') + N').';
-
-            THROW 51272, @fail_message, 1;
-        END;
-
-        DROP PROCEDURE dbo.oer_test_reader_order_utcgain;
-    END;
+    DROP PROCEDURE dbo.oer_test_reader_order_utcgain;
 
     EXECUTE dbo.oer_test_reader_order_rolled
         @since = @s,
@@ -6802,6 +6831,9 @@ WITH
             @skipped += 1;
 
         RAISERROR(N'SKIP case 31 (#11): the pushed timestamp_utc filter was not checked: on this build a bound 100 ns below the oldest event gives %I64d rows and a bound at it gives %I64d, so the bound is ignored or reads wrong, and no filtered read is judged here', 0, 1, @xn_below, @xn_at) WITH NOWAIT;
+
+        /* The line plant_defects.py reads (plant 82): on this build the bound taken out reads what the bound reads */
+        RAISERROR(N'NOTE case 31 (#11): this build ignores a pushed timestamp_utc bound, so a read with the bound taken out cannot be told from the read with it', 0, 1) WITH NOWAIT;
     END;
     ELSE
     BEGIN
@@ -6824,6 +6856,299 @@ WITH
 
         RAISERROR(N'PASS case 31 (#11): the pushed timestamp_utc bound filters on this build, and the filtered read keeps the oldest event', 0, 1) WITH NOWAIT;
     END;
+
+    /*
+    Case 32 (#4): the job history read keeps only the rows that can reach the
+    window and the oldest row of each job, and the output is what it was when
+    it kept every row. The test writes the history of two jobs itself, in the
+    order of instance_id that an out-of-order history has: the oldest rows of a
+    job (two of them, at the same second) are written last, with the highest
+    instance_id. Times are labels: an old row is placed from @since as it is, the
+    way the read tests it (its raw local end against @since less 26 hours), so
+    that the case does not depend on the clock of the server.
+    Job oer-test-order-k: three old rows that the window cannot reach (60, 40
+    and 28 hours before @since), a failed step with its failed outcome row one
+    second after @since, and the two oldest rows (100 hours before @since).
+    The job is made before @since, so it is checked for coverage: without its
+    oldest row it would keep no row from before @since and the jobs part would
+    name it as a job whose history was trimmed.
+    Job oer-test-order-n: its failed step and outcome row are at one second
+    after @since in a zone 12 hours behind UTC (Dateline Standard Time), so
+    their raw local time is 12 hours before @since, and a window that read
+    only an hour back would lose them. Its oldest row is 50 hours back.
+    Three checks, in this order, each one the output of the installed
+    procedure against the output as it was before the read kept fewer rows
+    (the values below were taken from the read without the filter), then the
+    rows the read keeps, counted by a copy of the reader that writes the rows
+    of #job_history of the two jobs to a table just after the insert:
+    1. the events of job k and its coverage;
+    2. the events of job n with the zone 12 hours behind UTC;
+    3. the rows kept: the failed step and outcome rows of both jobs, the two
+       oldest rows of k and the oldest row of n, and none of the others.
+    A history in which a row with a later instance_id than a window row is
+    older than the window by more than 26 hours has a different chain than it
+    had (that row is no longer in the table), and the test does not cover it.
+    */
+    SELECT
+        @case = 32;
+
+    DECLARE
+        @xh_job_k uniqueidentifier = NULL,
+        @xh_job_n uniqueidentifier = NULL,
+        @xh_since datetime2(3) = NULL,
+        @xh_base datetime2(0) = NULL,
+        @xh_u datetime2(0) = NULL,
+        @xh_u_local datetime2(0) = NULL,
+        @xh_u_zone datetime2(0) = NULL,
+        @xh_marker nvarchar(200) = N'msdb times are server local time: convert them to UTC here, and only here,',
+        @xh_sql nvarchar(max) = NULL,
+        @xh_got nvarchar(max) = NULL,
+        @xh_expected nvarchar(max) = NULL;
+
+    EXECUTE msdb.dbo.sp_add_job
+        @job_name = N'oer-test-order-k',
+        @description = N'overnight-events-reader test: history written by test.sql',
+        @job_id = @xh_job_k OUTPUT;
+
+    EXECUTE msdb.dbo.sp_add_job
+        @job_name = N'oer-test-order-n',
+        @description = N'overnight-events-reader test: history written by test.sql',
+        @job_id = @xh_job_n OUTPUT;
+
+    /* @since is after the jobs were made, so they count as existing before it */
+    WAITFOR DELAY '00:00:05';
+
+    SELECT
+        @xh_since = DATEADD(SECOND, -3, SYSUTCDATETIME());
+
+    SELECT
+        @xh_base = CONVERT(datetime2(0), @xh_since);
+
+    SELECT
+        @xh_u = DATEADD(SECOND, 1, @xh_base);
+
+    SELECT
+        @xh_u_local = DATEADD(MINUTE, DATEPART(TZOFFSET, SYSDATETIMEOFFSET()), @xh_u),
+        @xh_u_zone = DATEADD(HOUR, -12, @xh_u);
+
+    INSERT INTO
+        msdb.dbo.sysjobhistory
+    (
+        job_id,
+        step_id,
+        step_name,
+        sql_message_id,
+        sql_severity,
+        message,
+        run_status,
+        run_date,
+        run_time,
+        run_duration,
+        operator_id_emailed,
+        operator_id_netsent,
+        operator_id_paged,
+        retries_attempted,
+        server
+    )
+    SELECT
+        job_id = v.job_id,
+        step_id = v.step_id,
+        step_name = v.step_name,
+        sql_message_id = 0,
+        sql_severity = 0,
+        message = N'oer test: history written by test.sql',
+        run_status = v.run_status,
+        run_date = CONVERT(integer, CONVERT(char(8), v.start_label, 112)),
+        run_time = DATEPART(HOUR, v.start_label) * 10000 + DATEPART(MINUTE, v.start_label) * 100 + DATEPART(SECOND, v.start_label),
+        run_duration = v.run_duration,
+        operator_id_emailed = 0,
+        operator_id_netsent = 0,
+        operator_id_paged = 0,
+        retries_attempted = 0,
+        server = N'oer-test'
+    FROM
+    (
+        VALUES
+            (1, @xh_job_k, 0, N'k-b', 1, DATEADD(HOUR, -60, @xh_base), 100),
+            (2, @xh_job_k, 0, N'k-c', 1, DATEADD(HOUR, -40, @xh_base), 100),
+            (3, @xh_job_k, 0, N'k-e', 1, DATEADD(HOUR, -28, @xh_base), 100),
+            (4, @xh_job_k, 1, N'k-fail', 0, @xh_u_local, 0),
+            (5, @xh_job_k, 0, N'k-outcome', 0, @xh_u_local, 0),
+            (6, @xh_job_k, 2, N'k-tie', 1, DATEADD(HOUR, -100, @xh_base), 100),
+            (7, @xh_job_k, 0, N'k-oldest', 1, DATEADD(HOUR, -100, @xh_base), 100),
+            (8, @xh_job_n, 1, N'n-fail', 0, @xh_u_zone, 0),
+            (9, @xh_job_n, 0, N'n-outcome', 0, @xh_u_zone, 0),
+            (10, @xh_job_n, 0, N'n-old', 1, DATEADD(HOUR, -50, @xh_base), 100)
+    ) AS v (n, job_id, step_id, step_name, run_status, start_label, run_duration)
+    ORDER BY
+        v.n;
+
+    SELECT
+        @s = CONVERT(nvarchar(30), @xh_since, 126) + N'Z';
+
+    /* 1: the events of job k, and its coverage */
+    EXECUTE dbo.overnight_events_reader
+        @blocked_process_session = N'oer_test_blocked_process',
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xh_got =
+            STRING_AGG
+            (
+                CONVERT(nvarchar(max), e.kind + N':' + e.step_name + N':' + CONVERT(nvarchar(11), e.step_id) + N':' + ISNULL(e.job_outcome, N'null') + N':' + ISNULL(e.started, N'null')),
+                N'|'
+            )
+            WITHIN GROUP
+            (
+                ORDER BY
+                    e.step_id,
+                    e.kind
+            )
+    FROM OPENJSON(@r, '$.parts.failed_jobs.events')
+    WITH
+    (
+        kind varchar(20) '$.kind',
+        job_name sysname '$.job_name',
+        step_id integer '$.step_id',
+        step_name nvarchar(200) '$.step_name',
+        job_outcome varchar(20) '$.job_outcome',
+        started varchar(40) '$.started'
+    ) AS e
+    WHERE e.job_name = N'oer-test-order-k';
+
+    SELECT
+        @xh_expected =
+            N'job_failed:k-outcome:0:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00' +
+            N'|step_failed:k-fail:1:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00';
+
+    IF ISNULL(@xh_got, N'') <> @xh_expected
+    OR ISNULL(JSON_VALUE(@r, '$.parts.failed_jobs.reason'), N'') LIKE N'%oer-test-order-k%'
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 32: the events of the job whose oldest rows have the highest instance_id are not what the read of every row gave, or the job is named as one whose history was trimmed (got ' +
+                ISNULL(@xh_got, N'no events') + N', expected ' + @xh_expected + N', reason names the job ' +
+                CASE WHEN ISNULL(JSON_VALUE(@r, '$.parts.failed_jobs.reason'), N'') LIKE N'%oer-test-order-k%' THEN N'yes' ELSE N'no' END + N').';
+
+        THROW 51290, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 32 (#4): an out-of-order history gives the events of the read of every row, and its oldest row keeps the job covered', 0, 1) WITH NOWAIT;
+
+    /* 2: the events of job n, whose raw local time is 12 hours before @since */
+    EXECUTE dbo.overnight_events_reader
+        @blocked_process_session = N'oer_test_blocked_process',
+        @server_time_zone = N'Dateline Standard Time',
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xh_got =
+            STRING_AGG
+            (
+                CONVERT(nvarchar(max), e.kind + N':' + e.step_name + N':' + CONVERT(nvarchar(11), e.step_id) + N':' + ISNULL(e.job_outcome, N'null') + N':' + ISNULL(e.started, N'null')),
+                N'|'
+            )
+            WITHIN GROUP
+            (
+                ORDER BY
+                    e.step_id,
+                    e.kind
+            )
+    FROM OPENJSON(@r, '$.parts.failed_jobs.events')
+    WITH
+    (
+        kind varchar(20) '$.kind',
+        job_name sysname '$.job_name',
+        step_id integer '$.step_id',
+        step_name nvarchar(200) '$.step_name',
+        job_outcome varchar(20) '$.job_outcome',
+        started varchar(40) '$.started'
+    ) AS e
+    WHERE e.job_name = N'oer-test-order-n';
+
+    SELECT
+        @xh_expected =
+            N'job_failed:n-outcome:0:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00' +
+            N'|step_failed:n-fail:1:failed:' + REPLACE(CONVERT(varchar(23), @xh_u, 121), ' ', 'T') + N'.000+00:00';
+
+    IF ISNULL(@xh_got, N'') <> @xh_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 32: the events of a job whose raw local time is 12 hours before @since (a zone 12 hours behind UTC) are not what the read of every row gave (got ' +
+                ISNULL(@xh_got, N'no events') + N', expected ' + @xh_expected + N').';
+
+        THROW 51291, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 32 (#4): a run whose raw local time is 12 hours before @since is read, in a zone 12 hours behind UTC', 0, 1) WITH NOWAIT;
+
+    /* 3: the rows of #job_history of the two jobs, counted by a copy of the reader */
+    IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xh_marker, N''))) / LEN(@xh_marker) <> 1
+    BEGIN
+        THROW 51292, N'case 32: the installed procedure has no single comment that follows the insert of #job_history, so the test cannot make its copy.', 1;
+    END;
+
+    DROP TABLE IF EXISTS dbo.oer_test_history_kept;
+
+    CREATE TABLE
+        dbo.oer_test_history_kept
+    (
+        job_id uniqueidentifier NOT NULL,
+        step_name nvarchar(128) NOT NULL
+    );
+
+    /* the marker is inside a comment: the copy closes it, writes the rows, and opens another */
+    SELECT
+        @xh_sql = STUFF(@xr_def, @xr_head, LEN(N'dbo.overnight_events_reader'), N'dbo.oer_test_reader_history');
+
+    SELECT
+        @xh_sql = REPLACE(@xh_sql, @xh_marker, @xh_marker + N' */ INSERT dbo.oer_test_history_kept (job_id, step_name) SELECT h.job_id, h.step_name FROM #job_history AS h; /*');
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_history;
+
+    EXECUTE sys.sp_executesql
+        @xh_sql;
+
+    EXECUTE dbo.oer_test_reader_history
+        @blocked_process_session = N'oer_test_blocked_process',
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xh_got =
+            STRING_AGG(CONVERT(nvarchar(max), k.step_name), N',')
+            WITHIN GROUP
+            (
+                ORDER BY
+                    k.step_name
+            )
+    FROM dbo.oer_test_history_kept AS k
+    WHERE k.job_id IN (@xh_job_k, @xh_job_n);
+
+    SELECT
+        @xh_expected = N'k-fail,k-oldest,k-outcome,k-tie,n-fail,n-old,n-outcome';
+
+    IF ISNULL(@xh_got, N'') <> @xh_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 32: the history read did not keep exactly the rows that can reach the window and the oldest rows of each job (kept ' +
+                ISNULL(@xh_got, N'none') + N', expected ' + @xh_expected + N').';
+
+        THROW 51293, @fail_message, 1;
+    END;
+
+    DROP TABLE dbo.oer_test_history_kept;
+
+    DROP PROCEDURE dbo.oer_test_reader_history;
+
+    RAISERROR(N'PASS case 32 (#4): the history read keeps the rows that can reach the window, and the oldest rows of each job, and no others', 0, 1) WITH NOWAIT;
 END TRY
 BEGIN CATCH
     IF @impersonating = 1

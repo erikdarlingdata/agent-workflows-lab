@@ -1,0 +1,30 @@
+{
+ "_": {
+  "status": "ok",
+  "message": null,
+  "requests_returned": 1,
+  "truncated": false,
+  "requests": [
+   {
+    "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+    "route_id": 3,
+    "server_id": 7,
+    "server_name": "lab-f",
+    "family": "blocking",
+    "first_metric": "Blocking Detected",
+    "first_alert_at": "2026-02-03T14:10:20Z",
+    "last_alert_at": "2026-02-03T14:10:20Z",
+    "alert_count": 1,
+    "state": "open",
+    "opened_at": "2026-02-03T14:10:20Z",
+    "expires_at": "2026-02-03T18:10:20Z",
+    "claimed_by": null,
+    "lease_until": null,
+    "claim_count": 0,
+    "reported_at": null,
+    "display_name": "Lab F",
+    "instance_name": "lab-f"
+   }
+  ]
+ }
+}
