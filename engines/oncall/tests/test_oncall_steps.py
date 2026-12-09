@@ -1,0 +1,494 @@
+"""Test of the host steps of the on-call flow (#126, part 4, #131): oncall_claim, oncall_window, oncall_submit and
+oncall_write_report, against the incident night lab-incident-1 of lite-replay.
+
+    python -B engines/oncall/tests/test_oncall_steps.py
+
+Every replay is on 127.0.0.1 with port 0 and every file is in a temporary folder. No case calls a model, a SQL Server, Lite or a
+port of the lab's other services. Each case that needs a clean claim and a clean submit starts a fresh replay. A plant is a
+defective copy of one rule, made by patching the step: the case of that rule must fail on it (see Plants).
+"""
+import http.client
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ONCALL = HERE.parent
+ROOT = ONCALL.parent.parent
+sys.path.insert(0, str(ONCALL))
+sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
+sys.path.insert(0, str(ROOT / "engines" / "step-runner"))
+import oc_common as oc  # noqa: E402
+import oncall_claim  # noqa: E402
+import oncall_window  # noqa: E402
+import oncall_submit  # noqa: E402
+import oncall_write_report  # noqa: E402
+import mc_common as mc  # noqa: E402
+import claude_cli  # noqa: E402
+import lite_replay  # noqa: E402
+import lite_to_gate  # noqa: E402
+import read_collection_log  # noqa: E402
+import step_runner  # noqa: E402
+
+NIGHT = "lab-incident-1"
+NIGHT_DIR = ROOT / "engines" / "lite-replay" / "nights" / NIGHT
+TOKEN = "oncall-test-token"
+REQUEST_ID = json.loads((NIGHT_DIR / "investigation.json").read_text(encoding="utf-8"))["request_id"]
+CLAIM_ID = json.loads((NIGHT_DIR / "claim_investigation_request.json").read_text(encoding="utf-8"))["_"]["claim_id"]
+COMPOSED_AT = "2026-02-03T14:21:00.000000Z"
+CONFIG = oc.load_config()
+EVIDENCE = [{"tool": "get_blocked_process_reports", "arguments": {"server_name": "lab-f", "hours_back": 1, "as_of": COMPOSED_AT},
+             "key_numbers": "4 reports, longest wait 67300 ms", "basis": "verified"}]
+
+
+def submit_args(**changes):
+    """The arguments of a valid submit_investigation_report call, with `changes` on top."""
+    arguments = {"request_id": REQUEST_ID, "claim_id": CLAIM_ID, "report_format": 1, "verdict": "real",
+                 "root_cause": "Session 57 held a row lock on dbo.Users in an open transaction.",
+                 "evidence": json.dumps(EVIDENCE), "summary": "Four sessions waited on session 57."}
+    arguments.update(changes)
+    return arguments
+
+
+def load_request_component():
+    """components/investigation-request/request.py, loaded by path: its folder name has a hyphen and `request` is too plain a name to import."""
+    spec = importlib.util.spec_from_file_location("investigation_request", ROOT / "components" / "investigation-request" / "request.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Running:
+    """A replay on a free port, served from a thread, and the Lite client of the runner pointed at it."""
+
+    def __init__(self, replay):
+        self.server = lite_replay.make_server(replay, 0)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.calls = []
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def call(self, name, arguments):
+        self.calls.append((name, arguments))
+        return claude_cli.call_lite_tool(self.url, TOKEN, name, arguments)
+
+    def list_tools(self):
+        return claude_cli.list_lite_tools(self.url, TOKEN)
+
+    def lite_config(self):
+        return {"lite_mcp_url": self.url}
+
+
+class ReplayCase(unittest.TestCase):
+    """A fresh replay of the incident night for each case, with a submit file in a folder of its own."""
+
+    night = NIGHT
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.submit_file = self.tmp / "submitted.json"
+        self.lite = self.start()
+
+    def start(self, night=None):
+        kwargs = {"submit_file": self.submit_file} if (night or self.night) == NIGHT else {}
+        running = Running(lite_replay.Replay(night or self.night, **kwargs))
+        self.addCleanup(running.close)
+        return running
+
+    def claim(self, lite=None, **changes):
+        lite = lite or self.lite
+        return oncall_claim.run({"request_id": REQUEST_ID, **changes}, CONFIG, call=lite.call, list_tools=lite.list_tools)
+
+    def claimed(self, lite=None):
+        out = self.claim(lite)
+        self.assertEqual((out["status"], out["lite_status"]), ("ok", "claimed"))
+        return out["claim"]
+
+    def submit(self, lite=None, **changes):
+        lite = lite or self.lite
+        return oncall_submit.run({"submit": submit_args(**changes)}, CONFIG, call=lite.call, list_tools=lite.list_tools)
+
+
+class TheClaim(ReplayCase):
+    def test_a_served_claim_answers_ok_with_lites_claim_and_sends_the_agent_id_of_the_config(self):
+        out = self.claim()
+        self.assertEqual((out["status"], out["lite_status"], out["continue"], out["outcome"]), ("ok", "claimed", True, None))
+        self.assertEqual(out["claim"]["claim_id"], CLAIM_ID)
+        self.assertEqual(out["claim"]["brief"]["composed_at"], COMPOSED_AT)
+        listed = self.lite.call("list_investigation_requests", {"state": "claimed"})
+        self.assertEqual(listed["requests"][0]["claimed_by"], CONFIG["agent_id"])
+
+    def test_the_second_claim_is_refused_cleanly_with_only_lites_word_and_message(self):
+        self.claimed()
+        out = self.claim()
+        self.assertEqual((out["status"], out["lite_status"], out["continue"], out["outcome"]), ("empty", "already_claimed", False, "claim_refused"))
+        self.assertEqual(sorted(out["claim"]), ["message", "status"])
+
+    def test_a_request_that_is_reported_is_not_open_and_the_claim_is_refused(self):
+        self.claimed()
+        self.assertEqual(self.submit()["outcome"], "submitted")
+        out = self.claim()
+        self.assertEqual((out["status"], out["lite_status"], out["continue"], out["outcome"]), ("empty", "not_open", False, "claim_refused"))
+
+    def test_a_refusal_never_carries_the_rest_of_the_answer_and_the_token_is_hidden_in_its_message(self):
+        answer = {"status": "not_open", "message": "held by " + TOKEN, "brief": {"secret": "text"}}
+        with mock.patch.object(oc, "client", return_value=(lambda n, a: answer, lambda: [oc.CLAIM_TOOL], TOKEN)):
+            out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG)
+        self.assertEqual(out["claim"], {"status": "not_open", "message": "held by [hidden]"})
+
+    def test_a_tool_that_lite_does_not_serve_is_a_precondition_and_is_never_called(self):
+        lite = self.start("lab-night-1")  # the morning check's night has no investigation tools
+        out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG, call=lite.call, list_tools=lite.list_tools)
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["claim"]), ("precondition", False, "claim_not_served", None))
+        self.assertIn("turn writes off", out["reasons"][0])
+        self.assertEqual(lite.calls, [])
+
+    def test_a_call_that_failed_is_an_error_with_the_token_hidden(self):
+        def failing(name, arguments):
+            raise RuntimeError("down: " + TOKEN)
+        with mock.patch.object(oc, "client", return_value=(failing, lambda: [oc.CLAIM_TOOL], TOKEN)):
+            out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG)
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("error", False, "claim_failed"))
+        self.assertNotIn(TOKEN, json.dumps(out))
+
+    def test_a_claimed_answer_for_another_request_is_an_error(self):
+        answer = {"status": "claimed", "request_id": "00000000-0000-0000-0000-000000000000", "claim_id": "c"}
+        out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG, call=lambda n, a: answer, list_tools=lambda: [oc.CLAIM_TOOL])
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("error", False, "claim_failed"))
+
+    def test_the_client_of_the_runner_reaches_the_replay_and_claims(self):
+        out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG, get_token=lambda c: TOKEN, lite_config=self.lite.lite_config())
+        self.assertEqual((out["status"], out["lite_status"]), ("ok", "claimed"))
+
+    def test_input_that_is_not_valid_is_a_precondition_and_makes_no_call(self):
+        for doc in ({}, {"request_id": "../x"}, {"request_id": REQUEST_ID, "extra": 1}, {"request_id": 7}):
+            with self.subTest(doc=doc):
+                out = oncall_claim.run(doc, CONFIG, call=self.lite.call, list_tools=self.lite.list_tools)
+                self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"))
+        bad = oncall_claim.run({"request_id": REQUEST_ID}, {**CONFIG, "agent_id": "has space"}, call=self.lite.call, list_tools=self.lite.list_tools)
+        self.assertEqual(bad["outcome"], "bad_input")
+        self.assertEqual(self.lite.calls, [])
+
+
+class TheWindow(ReplayCase):
+    def window(self, claim=None, config=None, call=None):
+        claim = claim if claim is not None else self.claimed()
+        self.lite.calls.clear()  # the calls of the window only, not the claim before it
+        return oncall_window.run({"claim": claim}, config or CONFIG, call=call or self.lite.call)
+
+    def test_the_window_ends_at_composed_at_as_lite_wrote_it_and_the_schedules_are_read_per_collector(self):
+        out = self.window()
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, None))
+        self.assertEqual((out["window_end"], out["window_start"], out["window_hours"]), (COMPOSED_AT, "2026-02-03T13:21:00Z", 1))
+        collectors = CONFIG["collectors"]["blocking"]
+        self.assertEqual(out["collectors"], collectors)
+        self.assertEqual(self.lite.calls, [("get_collector_schedules", {"server_name": "lab-f", "collector_name": c}) for c in collectors])
+        self.assertEqual(sorted(out["entry"]["schedules"]), sorted(collectors))
+        self.assertEqual(out["entry"]["schedules"]["deadlocks"]["code_default"]["frequency_minutes"], 10)
+        self.assertEqual(out["log_reads"], [{"server": "lab-f", "collector": c, "window_end": COMPOSED_AT, "window_hours": 1} for c in collectors])
+
+    def test_the_entry_is_what_lite_to_gate_reads(self):
+        out = self.window()
+        entry = out["entry"]
+        self.assertEqual((entry["window_end"], entry["as_of"], entry["collection_logs"]), (COMPOSED_AT, COMPOSED_AT, {}))
+        mc_config = mc.load_config()
+        for read in out["log_reads"]:
+            log = read_collection_log.run(read, mc_config, call=self.lite.call)
+            self.assertEqual(log["status"], "ok", log)
+            entry["collection_logs"][read["collector"]] = log["collection_log"]
+        mapped = lite_to_gate.run(entry, mc_config)
+        self.assertEqual((mapped["status"], mapped["continue"]), ("ok", True), mapped)
+        self.assertIn("gate_input", mapped)
+
+    def test_the_window_is_the_one_that_to_finding_gives_for_the_same_claim(self):
+        claim = self.claimed()
+        found = load_request_component().to_finding({"claim": claim})
+        out = oncall_window.run({"claim": claim}, CONFIG, call=self.lite.call)
+        self.assertEqual((out["window_start"], out["window_end"]), (found["window_start"], found["window_end"]))
+
+    def test_a_schedule_read_that_failed_is_a_read_error_for_the_gate_and_never_a_stop(self):
+        claim = self.claimed()
+
+        def call(name, arguments):
+            if arguments["collector_name"] == "deadlocks":
+                raise RuntimeError("down")
+            return self.lite.call(name, arguments)
+        out = oncall_window.run({"claim": claim}, CONFIG, call=call)
+        self.assertEqual((out["status"], out["continue"]), ("ok", True))
+        self.assertEqual(out["entry"]["schedules"]["deadlocks"]["status"], "error")
+        self.assertIn("frequency_minutes", json.dumps(out["entry"]["schedules"]["dmv_blocking_snapshot"]))
+        self.assertIn("deadlocks", out["reasons"][0])
+
+    def test_a_claim_that_cannot_give_a_window_is_a_precondition_and_makes_no_call(self):
+        claim = self.claimed()
+        broken = [{}, {"brief": {}}, {**claim, "brief": {**claim["brief"], "composed_at": "2026-02-03T14:21:00"}},
+                  {**claim, "brief": {**claim["brief"], "composed_at": None}},
+                  {**claim, "brief": {**claim["brief"], "request": {**claim["brief"]["request"], "family": "resources"}}}]
+        self.lite.calls.clear()
+        for case in broken:
+            with self.subTest(case=str(case)[:60]):
+                out = oncall_window.run({"claim": case}, CONFIG, call=self.lite.call)
+                self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"))
+        self.assertEqual(self.lite.calls, [])
+
+
+class TheSubmit(ReplayCase):
+    def test_a_report_is_submitted_once_and_lite_gets_the_arguments_unchanged(self):
+        self.claimed()
+        out = self.submit()
+        self.assertEqual((out["status"], out["lite_status"], out["continue"], out["outcome"]), ("ok", "reported", True, "submitted"))
+        self.assertEqual(json.loads(self.submit_file.read_text(encoding="utf-8")), submit_args())
+
+    def test_a_second_submit_is_already_submitted_and_still_goes_on(self):
+        self.claimed()
+        self.submit()
+        out = self.submit(summary="a second text")
+        self.assertEqual((out["status"], out["lite_status"], out["continue"], out["outcome"]), ("ok", "already_reported", True, "already_submitted"))
+        self.assertEqual(json.loads(self.submit_file.read_text(encoding="utf-8"))["summary"], submit_args()["summary"])
+
+    def test_each_refusal_of_lite_is_submit_refused_and_keeps_its_hints(self):
+        self.claimed()
+        for changes, word in (({"root_cause": "x" * 8001}, "refused"), ({"verdict": "maybe"}, "invalid"),
+                              ({"claim_id": "11111111-1111-1111-1111-111111111111"}, "lease_lost"),
+                              ({"report_format": 2}, "unsupported_format")):
+            with self.subTest(word=word):
+                out = self.submit(**changes)
+                self.assertEqual((out["status"], out["lite_status"], out["continue"], out["outcome"]), ("error", word, False, "submit_refused"))
+                self.assertEqual(out["answer"]["status"], word)
+        self.assertFalse(self.submit_file.exists())
+
+    def test_a_tool_that_lite_does_not_serve_is_a_precondition_and_is_never_called(self):
+        lite = self.start("lab-night-1")
+        out = oncall_submit.run({"submit": submit_args()}, CONFIG, call=lite.call, list_tools=lite.list_tools)
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "submit_not_served"))
+        self.assertEqual(lite.calls, [])
+
+    def test_a_call_that_failed_is_an_error_with_the_token_hidden(self):
+        def failing(name, arguments):
+            raise RuntimeError("down: " + TOKEN)
+        with mock.patch.object(oc, "client", return_value=(failing, lambda: [oc.SUBMIT_TOOL], TOKEN)):
+            out = oncall_submit.run({"submit": submit_args()}, CONFIG)
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("error", False, "submit_failed"))
+        self.assertNotIn(TOKEN, json.dumps(out))
+
+    def test_input_that_is_not_valid_is_a_precondition_and_makes_no_call(self):
+        for doc in ({}, {"submit": []}, {"submit": {"request_id": "x", "claim_id": "c"}}, {"submit": submit_args(claim_id="")},
+                    {"submit": submit_args(), "extra": 1}):
+            with self.subTest(doc=str(doc)[:60]):
+                out = oncall_submit.run(doc, CONFIG, call=self.lite.call, list_tools=self.lite.list_tools)
+                self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"))
+        self.assertEqual(self.lite.calls, [])
+
+
+class TheReport(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.folder = Path(self._tmp.name) / "reports" / "oncall"
+        self.md, self.js = self.folder / f"{REQUEST_ID}.md", self.folder / f"{REQUEST_ID}.json"
+
+    def write(self, report=None, **fields):
+        doc = {"request_id": REQUEST_ID, "report": report or submit_args(), **fields}
+        return oncall_write_report.run(doc, CONFIG, report_dir=self.folder)
+
+    def test_the_two_files_are_written_with_the_report_and_a_fix_marked_for_a_person(self):
+        fix = {"what": "Shorten the transaction", "why": "Session 57 held it open", "how_to_test": "Run it on a copy"}
+        out = self.write(request={"server": "lab-f", "family": "blocking", "first_metric": "Blocking Detected"}, proposed_fix=fix)
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["kept"]), ("ok", True, None, []))
+        self.assertEqual(out["written"], [self.md.name, self.js.name])
+        saved = json.loads(self.js.read_text(encoding="utf-8"))
+        self.assertEqual(saved["report"], submit_args())  # what Lite gets, and nothing of the fix in it
+        self.assertEqual(saved["proposed_fix"]["note"], "for a person, not sent")
+        text = self.md.read_text(encoding="utf-8")
+        for part in (REQUEST_ID, "Verdict: real", "Session 57 held a row lock", "lab-f", "Shorten the transaction", "for a person, not sent"):
+            self.assertIn(part, text)
+
+    def test_a_file_that_is_there_is_never_replaced(self):
+        self.write()
+        before = (self.md.read_bytes(), self.js.read_bytes())
+        out = self.write(submit_args(summary="a second run says something else", verdict="needs_person"))
+        self.assertEqual((out["status"], out["continue"], out["written"], sorted(out["kept"])), ("ok", True, [], sorted([self.md.name, self.js.name])))
+        self.assertEqual((self.md.read_bytes(), self.js.read_bytes()), before)
+
+    def test_a_lone_file_means_nothing_is_written_so_no_pair_is_made_of_two_runs(self):
+        self.folder.mkdir(parents=True)
+        self.md.write_text("an earlier run", encoding="utf-8")
+        out = self.write()
+        self.assertEqual((out["status"], out["written"], out["kept"]), ("ok", [], [self.md.name]))
+        self.assertFalse(self.js.exists())
+        self.assertEqual(self.md.read_text(encoding="utf-8"), "an earlier run")
+
+    def test_a_request_id_that_is_not_a_guid_names_no_file(self):
+        for bad in ("../outside", "NUL", REQUEST_ID + "/x", ""):
+            with self.subTest(request_id=bad):
+                out = oncall_write_report.run({"request_id": bad, "report": submit_args(request_id=bad)}, CONFIG, report_dir=self.folder)
+                self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"))
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(list(self.folder.parent.parent.iterdir()), [])  # nothing was made, in or beside the folder
+
+    def test_a_report_for_another_request_is_refused(self):
+        out = self.write(submit_args(request_id="00000000-0000-0000-0000-000000000000"))
+        self.assertEqual((out["status"], out["outcome"]), ("precondition", "bad_input"))
+
+    def test_the_text_of_the_agent_never_starts_a_heading_or_carries_a_control_character(self):
+        flip = chr(0x202e)  # a right-to-left override, written as chr() so the source holds no hidden character
+        self.write(submit_args(root_cause=f"line one\n# A heading\n{flip}flipped", summary="s"))
+        text = self.md.read_text(encoding="utf-8")
+        self.assertNotIn("\n# A heading", text)
+        self.assertIn("> # A heading", text)
+        self.assertNotIn(flip, text)
+
+    def test_a_folder_that_cannot_be_made_is_an_error_that_stops(self):
+        blocker = Path(self._tmp.name) / "file"
+        blocker.write_text("x", encoding="utf-8")
+        out = oncall_write_report.run({"request_id": REQUEST_ID, "report": submit_args()}, CONFIG, report_dir=blocker / "sub")
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("error", False, "write_failed", []))
+
+    def test_the_reports_folder_is_ignored_by_git(self):
+        done = subprocess.run(["git", "check-ignore", "-q", "reports/oncall/" + REQUEST_ID + ".md"], cwd=ROOT)
+        self.assertEqual(done.returncode, 0)
+
+
+class TheEnds(unittest.TestCase):
+    def test_each_stop_has_the_ledger_end_of_r5(self):
+        table = [(("ok", "submitted", True), "succeeded"), (("ok", "already_submitted", True), "succeeded"),
+                 (("empty", "no_request", False), "succeeded"), (("empty", "claim_refused", False), "succeeded"),
+                 (("ok", "already_succeeded", False), "succeeded"),
+                 (("error", "submit_refused", True), "failed"), (("error", "submit_failed", True), "failed"),
+                 (("error", "claim_failed", False), "failed"), (("precondition", "claim_not_served", False), "failed"),
+                 (("precondition", "submit_not_served", True), "incomplete"), (("error", "window_failed", True), "failed"),
+                 (("precondition", "bad_input", True), "incomplete")]
+        for args, end in table:
+            with self.subTest(args=args):
+                self.assertEqual(oc.ledger_end(*args), end)
+
+
+class TheRunner(unittest.TestCase):
+    """The entries of steps.json and steps-no-server.json, run as the runner runs them: a step that is not valid must stop, with
+    the six words and a boolean continue that the runner reads."""
+
+    def test_each_step_runs_through_the_runner_and_stops_on_an_input_that_is_not_valid(self):
+        for steps_file in ("steps.json", "steps-no-server.json"):
+            steps = step_runner.load_steps(ROOT / "engines" / "step-runner" / steps_file)
+            for name in ("oncall-claim", "oncall-window", "oncall-submit", "oncall-write-report"):
+                with self.subTest(file=steps_file, step=name):
+                    http_status, doc = step_runner.run_step(steps[name], name, b"{}", ROOT)
+                    self.assertEqual((http_status, doc["status"], doc["continue"], doc["exit_code"]), (200, "precondition", False, 1), doc)
+                    self.assertEqual(doc["output"]["outcome"], "bad_input")
+
+
+class Plants(unittest.TestCase):
+    """Each rule has a defective copy here, made by patching the step. The case that guards the rule must fail on it, and the same
+    case passes on the unchanged step in the classes above."""
+
+    @staticmethod
+    def skips_the_tool_list():
+        def ask(name, arguments, call, list_tools, token):
+            return "answer", call(name, arguments)
+        return mock.patch.object(oc, "ask", ask)
+
+    @staticmethod
+    def refusal_keeps_everything():
+        return mock.patch.object(oncall_claim, "refusal", lambda answer, word, token: answer)
+
+    @staticmethod
+    def window_is_two_hours():
+        return mock.patch.object(oncall_window, "WINDOW_HOURS", 2)
+
+    @staticmethod
+    def window_end_is_rewritten():
+        original = oncall_window.read_claim
+        def read_claim(claim):
+            server, family, composed = original(claim)
+            return server, family, mc.iso_z(mc.parse_time(composed))
+        return mock.patch.object(oncall_window, "read_claim", read_claim)
+
+    @staticmethod
+    def a_schedule_failure_stops():
+        def failed_text(e, token):
+            raise e
+        return mock.patch.object(oc, "failed_text", failed_text)
+
+    @staticmethod
+    def a_refusal_goes_on():
+        return mock.patch.object(oncall_submit, "ANSWERED", {**oncall_submit.ANSWERED, "refused": ("ok", True, "submitted")})
+
+    @staticmethod
+    def already_reported_is_a_refusal():
+        return mock.patch.object(oncall_submit, "ANSWERED", {"reported": oncall_submit.ANSWERED["reported"]})
+
+    @staticmethod
+    def an_existing_file_is_not_seen():
+        real = Path.exists
+        return mock.patch.object(Path, "exists", lambda self: False if self.suffix in (".md", ".json") and self.stem == REQUEST_ID else real(self))
+
+    @staticmethod
+    def the_fix_is_dropped():
+        return mock.patch.object(oncall_write_report, "read_fix", lambda fix: None)
+
+    @staticmethod
+    def any_request_id_names_a_file():
+        class Anything:
+            @staticmethod
+            def fullmatch(text):
+                return isinstance(text, str) and bool(text)
+        return mock.patch.object(oc, "REQUEST_ID", Anything)
+
+    @staticmethod
+    def a_refused_submit_ends_the_run_as_succeeded():
+        return mock.patch.object(oc, "ledger_end", lambda status, outcome, claimed: "succeeded")
+
+    @staticmethod
+    def the_claim_word_is_not_read():
+        real = oc.ask
+        def ask(name, arguments, call, list_tools, token):
+            kind, payload = real(name, arguments, call, list_tools, token)
+            if kind == "answer" and payload.get("status") == "already_claimed":
+                payload = {**payload, "status": "claimed", "request_id": arguments["request_id"], "claim_id": "x"}
+            return kind, payload
+        return mock.patch.object(oc, "ask", ask)
+
+    @staticmethod
+    def caught(case_class, method, patch):
+        """True when the case fails or errors with the plant applied."""
+        result = unittest.TestResult()
+        with patch:
+            case_class(method).run(result)
+        return not result.wasSuccessful()
+
+    def test_each_plant_fails_its_case(self):
+        plants = [
+            ("the claim does not ask tools/list first", self.skips_the_tool_list(), TheClaim, "test_a_tool_that_lite_does_not_serve_is_a_precondition_and_is_never_called"),
+            ("the submit does not ask tools/list first", self.skips_the_tool_list(), TheSubmit, "test_a_tool_that_lite_does_not_serve_is_a_precondition_and_is_never_called"),
+            ("the word of the claim is not read", self.the_claim_word_is_not_read(), TheClaim, "test_the_second_claim_is_refused_cleanly_with_only_lites_word_and_message"),
+            ("a refusal keeps the whole answer", self.refusal_keeps_everything(), TheClaim, "test_a_refusal_never_carries_the_rest_of_the_answer_and_the_token_is_hidden_in_its_message"),
+            ("the window lasts two hours", self.window_is_two_hours(), TheWindow, "test_the_window_ends_at_composed_at_as_lite_wrote_it_and_the_schedules_are_read_per_collector"),
+            ("the window end is rewritten, not copied", self.window_end_is_rewritten(), TheWindow, "test_the_window_ends_at_composed_at_as_lite_wrote_it_and_the_schedules_are_read_per_collector"),
+            ("a failed schedule read stops the step", self.a_schedule_failure_stops(), TheWindow, "test_a_schedule_read_that_failed_is_a_read_error_for_the_gate_and_never_a_stop"),
+            ("a refusal of Lite goes on as submitted", self.a_refusal_goes_on(), TheSubmit, "test_each_refusal_of_lite_is_submit_refused_and_keeps_its_hints"),
+            ("already_reported is a refusal", self.already_reported_is_a_refusal(), TheSubmit, "test_a_second_submit_is_already_submitted_and_still_goes_on"),
+            ("an existing report is replaced", self.an_existing_file_is_not_seen(), TheReport, "test_a_file_that_is_there_is_never_replaced"),
+            ("the proposed fix is not written", self.the_fix_is_dropped(), TheReport, "test_the_two_files_are_written_with_the_report_and_a_fix_marked_for_a_person"),
+            ("any text names a file", self.any_request_id_names_a_file(), TheReport, "test_a_request_id_that_is_not_a_guid_names_no_file"),
+            ("a refused submit ends the run as a success", self.a_refused_submit_ends_the_run_as_succeeded(), TheEnds, "test_each_stop_has_the_ledger_end_of_r5"),
+        ]
+        self.assertEqual(len(plants), 13)
+        for description, patch, case_class, method in plants:
+            with self.subTest(plant=description):
+                self.assertTrue(self.caught(case_class, method, patch), f"the planted defect '{description}' passed its case")
+
+
+if __name__ == "__main__":
+    unittest.main()

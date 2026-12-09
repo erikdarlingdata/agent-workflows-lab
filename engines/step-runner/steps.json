@@ -94,6 +94,26 @@
       "name": "morning-check-write-report-with-ledger",
       "command": ["python", "engines/morning-check/ledger_step.py", "write-report-with-ledger"],
       "timeout_seconds": 180
+    },
+    {
+      "name": "oncall-claim",
+      "command": ["python", "engines/oncall/oncall_claim.py"],
+      "timeout_seconds": 90
+    },
+    {
+      "name": "oncall-window",
+      "command": ["python", "engines/oncall/oncall_window.py"],
+      "timeout_seconds": 120
+    },
+    {
+      "name": "oncall-submit",
+      "command": ["python", "engines/oncall/oncall_submit.py"],
+      "timeout_seconds": 90
+    },
+    {
+      "name": "oncall-write-report",
+      "command": ["python", "engines/oncall/oncall_write_report.py"],
+      "timeout_seconds": 30
     }
   ]
 }
