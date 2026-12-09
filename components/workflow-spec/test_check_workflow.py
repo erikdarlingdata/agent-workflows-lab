@@ -16,6 +16,7 @@ Three kinds of test:
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -88,6 +89,36 @@ FIXTURES = {
     "ledger-start-after": ("ledger-start-after", ["ledger-start-after: ledger.start_after: write is not an entry of parts"]),
     "ledger-start-after--tool": ("ledger-start-after", ["ledger-start-after: ledger.start_after: requests is a tool"]),
     "approval-after": ("approval-after", ["approval-after: approval.after: list is a tool"]),
+    "file-shape--schema-float": ("file-shape", ["schema: must be 1, got 1.0"]),
+    "file-shape--schema-bool": ("file-shape", ["schema: must be 1, got True"]),
+    "file-shape--workflow-empty": ("file-shape", ["workflow: must be a non-empty string, got ''"]),
+    "file-shape--workflow-blank": ("file-shape", ["workflow: must be a non-empty string, got '  '"]),
+    "file-shape--input-twice": ("file-shape", ["input: names a key twice"]),
+    "file-shape--input-nested": ("file-shape", ["input: must be a list of key names, got [['a'], {'b': 1}]"]),
+    "file-shape--input-newline": ("file-shape", ["input: must be a list of key names, got ['k\\n']"]),
+    "file-shape--ledger-text": ("file-shape", ["ledger.step: must be a non-empty string, got 5", "ledger.start_after: must be a non-empty string, got 5"]),
+    "file-shape--approval-text": ("file-shape", ["approval.after: must be a non-empty string, got 5", "approval.check: must be a non-empty string, got 5", "approval.decide: must be a non-empty string, got 5"]),
+    "file-shape--approval-then": ("file-shape", ["approval.then: must be a list of entries, got 'later'"]),
+    "file-shape--deep": ("file-shape", ["file: lists and objects nest deeper than 32 levels"]),
+    "trigger--cron-count": ("trigger", ["trigger.schedule: must be a cron line of five fields, got '0 7 * *'"]),
+    "trigger--cron-chars": ("trigger", ["trigger.schedule: must be a cron line of five fields, got '0 7 * * M;N'"]),
+    "trigger--cron-space": ("trigger", ["trigger.schedule: must be a cron line of five fields, got '0\\xa07 * * *'"]),
+    "trigger--cron-newline": ("trigger", ["trigger.schedule: must be a cron line of five fields, got '0 7 * * *\\n'"]),
+    "trigger--poll-low": ("trigger", ["trigger.poll_minutes: must be a whole number of 1 or more, got 0"]),
+    "trigger--poll-bool": ("trigger", ["trigger.poll_minutes: must be a whole number of 1 or more, got True"]),
+    "trigger--not-object": ("trigger", ["trigger: trigger: must be an object, got 'daily'"]),
+    "trigger--key": ("trigger", ["trigger: trigger.colour: is not a key of a trigger"]),
+    "entry-kind--empty-names": (("entry-kind", "step-name", "tool-name",), ["entry-kind: parts[1] (a): step must be a name", "entry-kind: parts[2] (b): tool must be a name", "step-name: parts[1] (a): step ''", "tool-name: parts[2] (b): tool ''"]),
+    "entry-kind--newline-id": ("entry-kind", ["entry-kind: parts[1] (a\n): id must be letters, digits and _ and not start with a digit, got 'a\\n'"]),
+    "unique-id--decide": ("unique-id", ["unique-id: parts[1] (decide): id decide is already used by the approval step"]),
+    "path-in--empty-key": ("path-in", ["path-in: parts[1] (a): in has an empty key"]),
+    "path-in--newline": ("path-in", ["path-in: parts[1] (a) in: 'window.output\\n' is not a path"]),
+    "path-when--not-id": ("path-when", ["path-when: parts[1] (a): when must be an id, got 5", "path-when: parts[2] (b): when must be an id, got 'window\\n'"]),
+    "path-effect--shape": ("path-effect", ["parts[2] (x): effect is {key, around}, got {'key': '$now', 'around': ['a'], 'colour': 1}", "parts[3] (y): effect is {key, around}, got {'key': '$now'}"]),
+    "path-effect--around-empty": ("path-effect", ["path-effect: parts[1] (a): effect.around must be a list of ids, got []"]),
+    "path-effect--around-self": ("path-effect", ["path-effect: parts[1] (me): effect.around ['me'] must name entries of this list that run earlier"]),
+    "ledger-start-after--loop": ("ledger-start-after", ["ledger-start-after: ledger.start_after: inner is not an entry of parts: in report, in approval.then or inside a loop"]),
+    "ledger-start-after--unknown": ("ledger-start-after", ["ledger-start-after: ledger.start_after: nothing is not an entry of parts: not an id of this file"]),
 }
 
 
@@ -109,10 +140,84 @@ def check(doc):
     return cw.evaluate(doc, steps, tools)
 
 
+def rules_of(rule):
+    """The rule of a FIXTURES entry as a tuple: a file may hold reasons of more than one rule, as an empty step name does."""
+    return (rule,) if isinstance(rule, str) else tuple(rule)
+
+
+def run_main(argv, names=(STEPS, TOOLS)):
+    """The command line in this process: the exit code and the answer."""
+    out = io.StringIO()
+    code = cw.main(["check_workflow.py", *argv], out, names=names)
+    return code, json.loads(out.getvalue())
+
+
+def cli_two_arguments():
+    path = os.path.join(TESTS, "valid", "trigger.json")
+    code, answer = run_main([path, path])
+    if (code, answer["status"], answer["continue"]) != (1, "precondition", False):
+        return [f"two arguments gave {code} {answer}"]
+    return []
+
+
+def cli_names_file_of_the_wrong_shape():
+    problems = []
+    path = os.path.join(TESTS, "valid", "trigger.json")
+    with tempfile.TemporaryDirectory() as folder:
+        for text in ("[]", "{}", '{"steps": 5}', '{"steps": [5]}', '{"steps": [{"title": "x"}]}'):
+            names_file = os.path.join(folder, "steps.json")
+            with open(names_file, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            with mock.patch.object(cw, "STEPS_FILE", names_file):
+                code, answer = run_main([path], names=None)
+            if (code, answer["status"]) != (1, "precondition"):
+                problems.append(f"a names file {text} gave {code} {answer['status']}")
+    return problems
+
+
+def cli_nesting_too_deep():
+    """JSON too deep for the parser, and a parsed file with 3000 loops in loops: a reason of file-shape, not status error."""
+    problems = []
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "deep.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("[" * 100000 + "]" * 100000)
+        code, answer = run_main([path])
+    reasons = answer["reasons"]
+    if (code, answer["status"], answer["continue"], len(reasons)) != (1, "ok", False, 1) or not reasons[0].startswith("file-shape: file: "):
+        problems.append(f"JSON 100000 deep gave {code} {answer['status']} {reasons}")
+    doc = {"schema": 1, "workflow": "w", "trigger": {"manual": True}, "ledger": {}, "report": [], "parts": []}
+    inner = doc["parts"]
+    for level in range(3000):
+        loop = {"id": f"l{level}", "for_each": "$run_at", "as": f"i{level}", "do": []}
+        inner.append(loop)
+        inner = loop["do"]
+    reasons = check(doc)
+    if len(reasons) != 1 or not reasons[0].startswith("file-shape: file: "):
+        problems.append(f"3000 loops in loops gave {len(reasons)} reasons")
+    return problems
+
+
+CLI_CASES = {
+    "two-arguments": cli_two_arguments,
+    "names-file-of-the-wrong-shape": cli_names_file_of_the_wrong_shape,
+    "nesting-too-deep": cli_nesting_too_deep,
+}
+
+
 def case_problems(case):
-    """Why one case fails: a valid file that is refused, or a refused file whose reasons are not the listed ones. Empty when it holds."""
+    """Why one case fails: a valid file that is refused, a refused file whose reasons are not the listed ones, or a command line
+    case that does not hold. A case that raises fails. Empty when it holds."""
     kind, name = case.split("/")
-    reasons = check(load(kind, name))
+    if kind == "cli":
+        try:
+            return CLI_CASES[name]()
+        except Exception as error:
+            return [f"raised {type(error).__name__}: {error}"]
+    try:
+        reasons = check(load(kind, name))
+    except Exception as error:
+        return [f"raised {type(error).__name__}: {error}"]
     if kind == "valid":
         return list(reasons)
     rule, texts = FIXTURES[name]
@@ -124,13 +229,14 @@ def case_problems(case):
     if len(reasons) != len(texts):
         problems.append(f"{len(reasons)} reasons, expected {len(texts)}: {reasons}")
     for r in reasons:
-        if not r.startswith(rule + ": "):
+        if not any(r.startswith(each + ": ") for each in rules_of(rule)):
             problems.append(f"a reason of another rule than {rule}: {r}")
     return problems
 
 
 def all_cases():
-    return [f"valid/{name}" for name in names_in("valid")] + [f"refused/{name}" for name in names_in("refused")]
+    return ([f"valid/{name}" for name in names_in("valid")] + [f"refused/{name}" for name in names_in("refused")]
+            + [f"cli/{name}" for name in CLI_CASES])
 
 
 def all_problems():
@@ -168,6 +274,63 @@ def loop_ids_exported(entry):
 
 
 NO_PROBLEMS = lambda *args, **kwargs: []  # noqa: E731
+
+
+class AnchoredMatch:
+    """The id and cron patterns as they were: `^...$` with match, which accepts one trailing newline."""
+
+    def __init__(self, pattern):
+        self.pattern = re.compile(pattern)
+
+    def fullmatch(self, text):
+        return self.pattern.match(text)
+
+
+OLD_IDENT = AnchoredMatch(r"^[A-Za-z_][A-Za-z0-9_]*$")
+OLD_CRON_FIELD = AnchoredMatch(r"^[0-9A-Za-z*/,-]+$")
+
+
+class UnfilteredContext(cw.Context):
+    """The Context that did set() of the whole input list, so that a list or an object in it is a crash."""
+
+    def __init__(self, doc):
+        super().__init__({key: value for key, value in doc.items() if key != "input"})
+        keys = doc.get("input")
+        self.input_keys = set(keys) if isinstance(keys, list) else set()
+
+
+def without_text_keys(label):
+    """object_keys_problems that does not test the text keys of one object."""
+    real = cw.object_keys_problems
+
+    def planted(rule, found_label, value, keys, text_keys):
+        return real(rule, found_label, value, keys, () if found_label == label else text_keys)
+
+    return planted
+
+
+def decide_not_reserved(doc):
+    """check_unique_ids on a file without its approval, so that `decide` is not taken."""
+    return REAL_CHECK_UNIQUE_IDS({key: value for key, value in doc.items() if key != "approval"})
+
+
+def effect_extra_keys_ignored(entry, *rest):
+    effect = entry.get("effect")
+    if isinstance(effect, dict):
+        entry = {**entry, "effect": {key: value for key, value in effect.items() if key in cw.EFFECT_KEYS}}
+    return REAL_CHECK_EFFECT(entry, *rest)
+
+
+def effect_may_name_the_carrier(entry, index, *rest):
+    return REAL_CHECK_EFFECT(entry, index + 1, *rest)
+
+
+def old_cron_fields(value):
+    return value.split() if isinstance(value, str) else []
+
+
+REAL_CHECK_UNIQUE_IDS = cw.check_unique_ids
+REAL_CHECK_EFFECT = cw.check_effect
 
 # (rule, what went wrong, target in check_workflow, replacement, the case that must catch it)
 PLANTS = [
@@ -211,6 +374,45 @@ PLANTS = [
     ("ledger-start-after", "start_after may be an id of report", "check_start_after", NO_PROBLEMS, "refused/ledger-start-after"),
     ("ledger-start-after", "start_after may be a tool", "check_start_after", dropping("check_start_after", "waits for the continue"), "refused/ledger-start-after--tool"),
     ("approval-after", "approval.after may be a tool", "check_approval_after", NO_PROBLEMS, "refused/approval-after"),
+    # The lines of #164 that no case caught.
+    ("file-shape", "a schema of 1.0 is accepted", "is_int", lambda v: isinstance(v, (int, float)) and not isinstance(v, bool), "refused/file-shape--schema-float"),
+    ("file-shape", "a schema of true is accepted", "is_int", lambda v: isinstance(v, int), "refused/file-shape--schema-bool"),
+    ("file-shape", "an empty workflow name is accepted", "is_name", lambda v: isinstance(v, str), "refused/file-shape--workflow-empty"),
+    ("file-shape", "a workflow name of spaces is accepted", "is_name", lambda v: isinstance(v, str) and bool(v), "refused/file-shape--workflow-blank"),
+    ("file-shape", "a key named twice in input is accepted", "check_file_shape", dropping("check_file_shape", "names a key twice"), "refused/file-shape--input-twice"),
+    ("file-shape", "an input list holding a list or an object crashes the Context", "Context", UnfilteredContext, "refused/file-shape--input-nested"),
+    ("file-shape", "an input key with a trailing newline is accepted", "IDENT", OLD_IDENT, "refused/file-shape--input-newline"),
+    ("file-shape", "ledger text keys are not tested", "object_keys_problems", without_text_keys("ledger"), "refused/file-shape--ledger-text"),
+    ("file-shape", "approval text keys are not tested", "object_keys_problems", without_text_keys("approval"), "refused/file-shape--approval-text"),
+    ("file-shape", "approval.then that is not a list is accepted", "check_file_shape", dropping("check_file_shape", "approval.then"), "refused/file-shape--approval-then"),
+    ("file-shape", "a file nested too deep is read", "check_depth", NO_PROBLEMS, "refused/file-shape--deep"),
+    ("file-shape", "the nesting limit is far too high", "MAX_DEPTH", 100, "refused/file-shape--deep"),
+    ("file-shape", "the nesting limit is too low for a real file", "MAX_DEPTH", 16, "valid/file-shape--depth-limit"),
+    ("file-shape", "JSON too deep to parse gives no reason", "too_deep_to_read", NO_PROBLEMS, "cli/nesting-too-deep"),
+    ("file-shape", "a file nested too deep gives no reason", "check_depth", NO_PROBLEMS, "cli/nesting-too-deep"),
+    ("trigger", "a cron line of four fields is accepted", "CRON_FIELD_COUNT", 4, "refused/trigger--cron-count"),
+    ("trigger", "any character is accepted in a cron field", "CRON_FIELD", re.compile(r".*"), "refused/trigger--cron-chars"),
+    ("trigger", "a no-break space separates cron fields", "cron_fields", old_cron_fields, "refused/trigger--cron-space"),
+    ("trigger", "a cron field with a trailing newline is accepted", "CRON_FIELD", OLD_CRON_FIELD, "refused/trigger--cron-newline"),
+    ("trigger", "poll_minutes of 0 is accepted", "POLL_MINUTES_LEAST", 0, "refused/trigger--poll-low"),
+    ("trigger", "poll_minutes of true is accepted", "is_int", lambda v: isinstance(v, int), "refused/trigger--poll-bool"),
+    ("trigger", "a trigger that is not an object is accepted", "check_trigger", dropping("check_trigger", "must be an object"), "refused/trigger--not-object"),
+    ("trigger", "an unknown key of a trigger is accepted", "check_trigger", dropping("check_trigger", "is not a key of a trigger"), "refused/trigger--key"),
+    ("entry-kind", "an empty step name is not refused by the entry", "check_entry_kind", dropping("check_entry_kind", "step must be a name"), "refused/entry-kind--empty-names"),
+    ("entry-kind", "an empty tool name is not refused by the entry", "check_entry_kind", dropping("check_entry_kind", "tool must be a name"), "refused/entry-kind--empty-names"),
+    ("entry-kind", "an id with a trailing newline is accepted", "IDENT", OLD_IDENT, "refused/entry-kind--newline-id"),
+    ("unique-id", "an entry may be named decide", "check_unique_ids", decide_not_reserved, "refused/unique-id--decide"),
+    ("path-in", "an empty key of in is accepted", "check_in", dropping("check_in", "empty key"), "refused/path-in--empty-key"),
+    ("path-in", "a path with a trailing newline is accepted", "IDENT", OLD_IDENT, "refused/path-in--newline"),
+    ("path-when", "a when that is not text is accepted", "check_when", dropping("check_when", "must be an id"), "refused/path-when--not-id"),
+    ("path-when", "a when with a trailing newline is an id", "IDENT", OLD_IDENT, "refused/path-when--not-id"),
+    ("path-effect", "an effect with other keys is accepted", "check_effect", effect_extra_keys_ignored, "refused/path-effect--shape"),
+    ("path-effect", "an empty around is accepted", "check_effect", dropping("check_effect", "must be a list of ids"), "refused/path-effect--around-empty"),
+    ("path-effect", "around may name the entry itself", "check_effect", effect_may_name_the_carrier, "refused/path-effect--around-self"),
+    ("ledger-start-after", "an entry inside a loop is not told apart from an unknown id", "is_id_of_file", lambda doc, name: False, "refused/ledger-start-after--loop"),
+    ("ledger-start-after", "an unknown id is told as one found elsewhere", "is_id_of_file", lambda doc, name: True, "refused/ledger-start-after--unknown"),
+    ("file-shape", "two arguments are read as one", "check_arguments", lambda argv: [], "cli/two-arguments"),
+    ("file-shape", "a names file of the wrong shape is a crash of the checker", "NAMES_ERRORS", (OSError,), "cli/names-file-of-the-wrong-shape"),
 ]
 
 
@@ -231,7 +433,7 @@ class FixtureTests(unittest.TestCase):
 
     def test_each_rule_has_a_valid_file_and_a_refused_file(self):
         valid = set(names_in("valid"))
-        refused = {rule for rule, _ in FIXTURES.values()}
+        refused = {each for rule, _ in FIXTURES.values() for each in rules_of(rule)}
         for rule in RULES:
             with self.subTest(rule=rule):
                 self.assertIn(rule, valid)
@@ -293,7 +495,9 @@ class CommandLineTests(unittest.TestCase):
         self.assertTrue(output["reasons"][0].startswith("file-shape: file: "))
 
     def test_no_argument_and_two_arguments_are_a_precondition(self):
-        for args in ((), ("a.json", "b.json")):
+        # The two arguments hold a file that exists: a checker that reads the first one and ignores the rest would answer ok.
+        real = os.path.join(TESTS, "valid", "trigger.json")
+        for args in ((), (real, "b.json"), (real, real)):
             with self.subTest(args=args):
                 code, output = self.run_checker(*args)
                 self.assertEqual((code, output["status"]), (1, "precondition"))
