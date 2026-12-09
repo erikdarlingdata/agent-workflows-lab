@@ -320,7 +320,12 @@ def hours_of(value):
     if isinstance(value, float):
         return int(value) if value.is_integer() else None
     if isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
-        return int(value.strip())
+        try:
+            return int(value.strip())
+        except ValueError:
+            # Python refuses to convert a string of more than 4300 digits. Such a string is no window of the night, so it reads
+            # as unreadable like the other forms above, and the call is left out instead of the whole step failing (PR 77 review).
+            return None
     return None
 
 
