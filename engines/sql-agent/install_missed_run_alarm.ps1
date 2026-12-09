@@ -89,6 +89,11 @@ if ($needsPassword) {
     }
 }
 
+# Windows PowerShell 5.1 puts a value with a space in double quotes and leaves a trailing backslash as it is, so
+# "alarm_folder=C:\Alarm Host\" ends in \" and sqlcmd reads the quote as part of the value, glued to the next
+# argument (proxy_account then goes missing). The script adds its own backslash after the folder, so none is lost.
+$AlarmFolder = $AlarmFolder.TrimEnd('\')
+
 $sqlFile = Join-Path -Path $PSScriptRoot -ChildPath 'install_missed_run_alarm.sql'
 $before = $env:proxy_password
 $exitCode = 1

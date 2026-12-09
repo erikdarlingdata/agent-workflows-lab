@@ -3345,7 +3345,7 @@ TEST_PASSWORD = "Test-pw 123"
 POWERSHELL_COMMAND = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 
 
-def run_wrapper(wrapper, account, given=None, stub_exit=0, input_text=""):
+def run_wrapper(wrapper, account, given=None, stub_exit=0, input_text="", alarm_folder="C:\\ProgramData\\AlarmHost"):
     """Run the wrapper in Windows PowerShell with a stub sqlcmd first on the PATH. Returns the exit code, the stderr text and the calls that the
     stub recorded. password is the value of proxy_password in the environment, or None for a variable that is not set. The child runs
     with -NonInteractive, so an unset password is a refusal here. The path where a person types the answer is not run: a try with a piped answer
@@ -3367,7 +3367,7 @@ def run_wrapper(wrapper, account, given=None, stub_exit=0, input_text=""):
             env["proxy_password"] = given
         done = subprocess.run(
             POWERSHELL_COMMAND + [wrapper, "-Server", "testserver", "-PythonPath", "C:\\Program Files\\Python312\\python.exe",
-                                  "-AlarmFolder", "C:\\ProgramData\\AlarmHost", "-ProxyAccount", account],
+                                  "-AlarmFolder", alarm_folder, "-ProxyAccount", account],
             input=input_text, capture_output=True, text=True, env=env, timeout=120)
         calls = []
         if os.path.exists(log):
@@ -3405,6 +3405,17 @@ def wrapper_problems(wrapper):
         for wanted in ("python_path=C:\\Program Files\\Python312\\python.exe", "alarm_folder=C:\\ProgramData\\AlarmHost", f"proxy_account={account}", "testserver"):
             if wanted not in args:
                 problems.append(f"password set: sqlcmd got no {wanted}")
+    # A folder with a trailing backslash reaches sqlcmd without it. With a space in the folder, Windows PowerShell 5.1 sent the quote that
+    # closes the argument as part of the value, so the next argument (proxy_account) arrived glued to it and went missing (PR 31, round 2).
+    for folder in ("C:\\ProgramData\\Alarm Host\\", "C:\\ProgramData\\AlarmHost\\", "C:\\ProgramData\\Alarm Host\\\\"):
+        code, stderr, calls = run_wrapper(wrapper, account, given=TEST_PASSWORD, alarm_folder=folder)
+        if code != 0 or len(calls) != 1:
+            problems.append(f"folder {folder!r}: exit {code}, {len(calls)} calls, wanted exit 0 and one call")
+            continue
+        args = calls[0]["args"]
+        for wanted in (f"alarm_folder={folder.rstrip(chr(92))}", f"proxy_account={account}"):
+            if wanted not in args:
+                problems.append(f"folder {folder!r}: sqlcmd got no argument {wanted!r}, it got {args[-3:]!r}")
     # The exit code of sqlcmd comes back.
     code, stderr, calls = run_wrapper(wrapper, account, given=TEST_PASSWORD, stub_exit=3)
     if code != 3:
@@ -3423,6 +3434,7 @@ WRAPPER_PLANTS = [
     ("a single quote does not stop", "Stop-Install 'The password of the proxy account holds", "Write-Host 'The password of the proxy account holds"),
     ("the password goes to sqlcmd on the command line", '"proxy_account=$ProxyAccount"', '"proxy_account=$ProxyAccount" "proxy_pass' + 'word=$password"'),
     ("-b is not passed", "-E -b -i", "-E -i"),
+    ("a trailing backslash of the folder is kept", "$AlarmFolder = $AlarmFolder.TrimEnd('\\')", "$AlarmFolder = $AlarmFolder"),
     ("the exit code of sqlcmd is lost", "exit $exitCode", "exit 0"),
     ("none asks for a password", "($ProxyAccount -ne 'none') -and ($ProxyAccount -ne 'remove')", "$true"),
 ]
