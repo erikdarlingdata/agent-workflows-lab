@@ -1,0 +1,10 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 1},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "requests", "run_key": "$run_key"},
+ "parts": [
+  {"id": "requests", "tool": "list_investigation_requests"}
+ ],
+ "report": []
+}

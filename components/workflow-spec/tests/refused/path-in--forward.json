@@ -1,0 +1,11 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window", "in": "gate.output"},
+  {"id": "gate", "step": "collection-health-gate"}
+ ],
+ "report": []
+}
