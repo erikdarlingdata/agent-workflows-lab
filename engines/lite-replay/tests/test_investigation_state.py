@@ -539,6 +539,12 @@ class Plants(unittest.TestCase):
         def submit(self, arguments, state):
             return super().submit(arguments, {**state, "claim": {"agent_id": "x", "claim_id": arguments["claim_id"]}})
 
+    class LeaseLostBeforeReported(lite_replay.Replay):
+        def submit(self, arguments, state):
+            if state["report"] is not None and arguments.get("claim_id") != state["report"]["claim_id"]:
+                return lite_replay.status_text("lease_lost", "This claim_id no longer holds the request.")
+            return super().submit(arguments, state)
+
     @staticmethod
     def caught(case_class, method, replay_class):
         """True when the case fails or errors with `replay_class` in place of the real replay."""
@@ -557,6 +563,8 @@ class Plants(unittest.TestCase):
              "test_two_replays_do_not_share_state_unless_they_are_given_one_state_file"),
             ("any claim_id holds the request", self.TakesAnyClaimId, TheReport,
              "test_a_report_that_is_not_taken_changes_nothing_and_writes_no_file"),
+            ("the claim_id is checked before the report", self.LeaseLostBeforeReported, TheReport,
+             "test_a_second_report_with_another_claim_id_after_the_report_is_already_reported"),
         ]
         for what, replay_class, case_class, method in plants:
             with self.subTest(plant=what):
