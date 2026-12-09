@@ -791,8 +791,12 @@ SDDL_RIGHTS = {
     "SD": 0x10000, "RC": 0x20000, "WD": 0x40000, "WO": 0x80000,
 }
 # System, Administrators, Creator Owner (an entry that gives rights to the account that makes a file in the folder, which is
-# the current user) and Owner Rights, by name and by SID. The current user is trusted by its own SID.
-READERS_TRUSTED = ("SY", "BA", "CO", "OW", "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4")
+# the current user) and Owner Rights, by name and by SID, and the built-in Administrator account (LA: RID 500 of the machine,
+# which icacls /save writes by that alias and not by its SID, and which is always a member of Administrators, so it already
+# owns the machine). A hosted CI runner runs as that account, and the rights of the folders under its profile name it, so
+# without it its own folder was refused as open to other accounts (#38). The current user is trusted by its own SID. No other
+# alias is trusted: Guest (LG) and every other account are other readers.
+READERS_TRUSTED = ("SY", "BA", "CO", "OW", "LA", "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4")
 ACE_TEXT = re.compile(r"\(([^()]*)\)")
 ACL_LIMIT_SECONDS = 30
 
@@ -817,7 +821,8 @@ def windows_user_sid():
 
 def readers_in_sddl(sddl, user_sid):
     """The trustees of the DACL in sddl (as icacls /save writes it) that a file made in the folder inherits a right to read,
-    to write or to change the rights of (WINDOWS_REFUSED_BITS) from, and that are not the user_sid account, System or Administrators, in the order they are listed. Only an allow entry
+    to write or to change the rights of (WINDOWS_REFUSED_BITS) from, and that are not the user_sid account or one of
+    READERS_TRUSTED (System, Administrators, the built-in Administrator account), in the order they are listed. Only an allow entry
     that files inherit (OI) counts, and one that is inherit-only still does. A deny entry is ignored, so a deny that hides a
     grant still refuses: the safe side. An object allow entry (OA) counts. A null DACL gives every account the file.
     Raises ValueError for a form it does not read."""
