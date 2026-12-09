@@ -3103,9 +3103,9 @@ LOG_STOP_CASES = [
     ("a stop with a long path in the messages of its output",
      {"status": "error", "continue": False, "exit_code": 1, "output": {"messages": [LOG_PATH_LINE]}, "stderr_tail": "no\n", "error": "no"},
      LOG_NO_ANSWER + LOG_PATH_LINE[:200]),
-    ("two messages and a blank one", {"output": {"messages": ["one", " 　", 3, "two"]}}, LOG_NO_ANSWER + "one; two"),
+    ("two messages and a blank one", {"output": {"messages": ["one", " \u3000", 3, "two"]}}, LOG_NO_ANSWER + "one; two"),
     ("no messages and a stderr tail", {"output": None, "error": "the step wrote no JSON object",
-                                      "stderr_tail": "Traceback (most recent call last):\n  File \"x\"\nValueError: why \n\n"},
+                                      "stderr_tail": "Traceback (most recent call last):\n  File \"x\"\nValueError: why\u2028\n\n"},
      LOG_NO_ANSWER + "ValueError: why"),
     ("no messages, no tail and an error", {"output": {"messages": []}, "stderr_tail": " \n", "error": "runner error"},
      LOG_NO_ANSWER + "runner error"),

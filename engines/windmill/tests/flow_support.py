@@ -272,13 +272,19 @@ BRANCH_OWN_TESTS = {
 # The text is the step's own stop line, as LangGraph's step_stop_line gives it (#10): the non-blank messages of the step's output
 # joined with "; ", else the last non-blank line of stderr_tail, else the runner's error, else a fixed text. No semicolon of
 # code (#606), so the whole of it is one expression, with its helpers as default parameters. n8n has the same text with $json
-# for the answer. The blank test and the line breaks are Python's str.strip and str.splitlines, and an error that is an object with a message gives that message, as the n8n step has it when it fails.
+# for the answer. The blank test and the line breaks are Python's str.strip and str.splitlines, and an error that is an object
+# with a message gives that message, as the n8n step has it when it fails. The backslash-u escapes are written with chr(92)
+# because they must reach the JavaScript as the six characters, not as the character.
+_U = chr(92) + "u"
+STOP_BLANK = r"\t-\r\x1c-\x20\x85\xa0" + "".join(_U + h if "-" not in h else _U + h.split("-")[0] + "-" + _U + h.split("-")[1] for h in (
+    "1680", "2000-200a", "2028", "2029", "202f", "205f", "3000"))
+STOP_BREAKS = r"\r\n|[\n\r\v\f\x1c-\x1e\x85" + _U + "2028" + _U + "2029]"
 STOP_LINE = (r"((answer, none = 'the step stopped and gave no line that says why', "
              r"object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v), "
-             r"blank = (s) => /^[\t-\r\x1c-\x20\x85\xa0  -     　]*$/.test(s), "
+             "blank = (s) => /^[" + STOP_BLANK + "]*$/.test(s), "
              r"said = object(answer?.output) ? answer.output.messages : null, "
              r"lines = Array.isArray(said) ? said.filter((m) => typeof m === 'string' && !blank(m)) : [], "
-             r"tail = typeof answer?.stderr_tail === 'string' ? answer.stderr_tail.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85  ]/)"
+             "tail = typeof answer?.stderr_tail === 'string' ? answer.stderr_tail.split(/" + STOP_BREAKS + "/)"
              r".filter((l) => !blank(l)) : [], "
              r"error = answer?.error?.message ?? answer?.error) => !object(answer) ? none : lines.length ? lines.join('; ') "
              r": tail.length ? tail[tail.length - 1] : typeof error === 'string' && !blank(error) ? error : none)(<answer>)")
