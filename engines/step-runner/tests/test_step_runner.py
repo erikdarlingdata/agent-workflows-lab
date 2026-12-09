@@ -201,6 +201,68 @@ class RunnerServer(unittest.TestCase):
                 self.assertNotIn(b"<", body)
                 assert_stop(self, json.loads(body))
 
+    def exchange(self, data):
+        """(bytes the runner sent, whether it then closed the connection) for bytes written as they are. A runner that keeps the
+        connection open for the next request is read for 5 seconds, and `closed` is then False."""
+        with socket.create_connection(("127.0.0.1", self.server.server_address[1]), timeout=5) as conn:
+            conn.sendall(data)
+            chunks = []
+            try:
+                while True:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        return b"".join(chunks), True
+                    chunks.append(chunk)
+            except socket.timeout:
+                return b"".join(chunks), False
+
+    def requests_the_base_server_refuses(self):
+        """(name, status, request bytes). The 414 line and the 431 header are exactly one byte over the 65536 the base server reads,
+        with nothing after them, so the runner closes with nothing unread and the answer is not lost to a reset."""
+        port = self.server.server_address[1]
+        head = f"Host: 127.0.0.1:{port}\r\n{KEY_HEADER}: {KEY}\r\n"
+        many = "".join(f"X-{i}: 1\r\n" for i in range(99))  # with Host and the key header the 101st header line is the one too many
+        return [("a method with no do_ method, on HTTP/1.1", 501, f"PUT /health HTTP/1.1\r\n{head}\r\n".encode()),
+                ("HEAD", 501, f"HEAD /health HTTP/1.1\r\n{head}\r\n".encode()),
+                ("a version that cannot be read", 400, b"GET /health HTTP/x.y\r\n\r\n"),
+                ("four words", 400, b"GET /a b HTTP/1.1 extra\r\n\r\n"),
+                ("a request line of 65537 bytes", 414, b"GET /" + b"a" * 65532),
+                ("a header line of 65537 bytes", 431, f"GET /health HTTP/1.1\r\n{head}".encode() + b"X: " + b"a" * 65534),
+                ("101 header lines", 431, f"GET /health HTTP/1.1\r\n{head}{many}".encode()),
+                ("HTTP/2.0", 505, f"GET /health HTTP/2.0\r\n{head}\r\n".encode())]
+
+    def test_an_answer_of_the_base_server_is_json_and_the_connection_is_closed_after_it(self):
+        # PR 53 review, L3. Each of these is answered from send_error. Without `close_connection = True` a request on HTTP/1.1
+        # keeps the connection open for the next request, so the caller reads nothing more until the runner times it out.
+        for name, expected, request in self.requests_the_base_server_refuses():
+            with self.subTest(name):
+                raw, closed = self.exchange(request)
+                self.assertTrue(closed, "the runner kept the connection open after its answer")
+                head, _, body = raw.partition(b"\r\n\r\n")
+                self.assertEqual(int(head.split(b" ", 2)[1]), expected)
+                self.assertEqual(raw.count(b"HTTP/1.0 "), 1)
+                assert_stop(self, json.loads(body))
+
+    def test_an_answer_of_the_base_server_always_has_an_error_text(self):
+        # PR 53 review, L3. The base server calls send_error(414) with no message, and the text then comes from the code's name.
+        # Without that fallback `error` is null, which a step set to "Never Error" reads as a stop with nothing to say.
+        for name, expected, request in self.requests_the_base_server_refuses():
+            with self.subTest(name):
+                raw, _ = self.exchange(request)
+                doc = json.loads(raw.partition(b"\r\n\r\n")[2])
+                self.assertIsInstance(doc["error"], str)
+                self.assertTrue(doc["error"].strip())
+
+    def test_an_answer_of_the_base_server_is_written_to_the_log_with_its_code(self):
+        # PR 53 review, L3. send_error does not call the base server's own, so the log call is made by the runner: with none the
+        # operator sees no line for a request that was refused before any route was chosen.
+        for name, expected, request in self.requests_the_base_server_refuses():
+            with self.subTest(name):
+                log = io.StringIO()
+                with unittest.mock.patch.object(sys, "stderr", log):
+                    self.exchange(request)
+                self.assertIn(f"code {expected}, message ", log.getvalue())
+
     def test_no_answer_names_the_python_that_runs_the_runner(self):
         port = self.server.server_address[1]
         requests = [f"GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{KEY_HEADER}: {KEY}\r\n\r\n",

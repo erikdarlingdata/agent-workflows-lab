@@ -273,6 +273,26 @@ class Protocol(unittest.TestCase):
         status, data, _ = self.lite.raw("POST", body, {"Authorization": "Bearer " + TOKEN})
         self.assertEqual((status, json.loads(data)["error"]["code"]), (400, -32700))
 
+    def test_an_id_that_parses_but_is_too_deep_to_echo_is_answered_with_400_and_the_connection_is_not_dropped(self):
+        # PR 53 review, L1. The answer echoes the id one level deeper than the request nests it. On Python 3.10 and 3.11 the
+        # parser takes an id a few levels under the recursion limit and json.dumps of the answer then raises RecursionError, so the
+        # connection dropped. This reproduces only on 3.10 and 3.11 (3.12 and 3.13 have no such depth), and passes on all four.
+        # The depth where it breaks depends on the stack under the handler thread, so a run of depths is sent, not one.
+        def nested(shape, depth):
+            return ("[" * depth + "]" * depth) if shape == "list" else ('{"a":' * depth + "1" + "}" * depth)
+
+        for shape in ("list", "dict"):
+            for answer, template in (("a result", '{"jsonrpc":"2.0","method":"ping","id":%s}'),
+                                     ("a -32600", '{"method":"ping","id":%s}')):
+                for depth in range(900, 1000):
+                    status, data, _ = self.lite.raw("POST", template % nested(shape, depth),
+                                                    {"Authorization": "Bearer " + TOKEN})
+                    doc = json.loads(data)
+                    if status == 200:
+                        self.assertTrue("result" in doc or doc["error"]["code"] == -32600, (shape, answer, depth, doc))
+                    else:
+                        self.assertEqual((status, doc["error"]["code"]), (400, -32700), (shape, answer, depth))
+
     def test_the_server_listens_on_127_0_0_1_only(self):
         self.assertEqual(self.lite.server.server_address[0], "127.0.0.1")
 
