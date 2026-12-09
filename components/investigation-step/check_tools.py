@@ -48,7 +48,7 @@ NOT_READ_WORDS = ("unavailable", "not_collected", "precondition")
 # A part whose tool failed, or that was never called, has no word of its own at the top. The status is unavailable.
 # The top-level status error is kept for "there is no write-up".
 PART_TO_STATUS = {"error": "unavailable", "invalid": "unavailable", "refused": "unavailable", "not_called": "unavailable"}
-# #128: the verdict an alert finding can carry. The morning check never sets finding.source, so it never gets one.
+# #128: the verdict an alert finding can carry. check_echo refuses a verdict when finding.source is not exactly alert.
 VERDICT_WORDS = ["real", "false_positive", "needs_person"]
 SCHEMA_REQUIRED = ["finding_id", "server", "window_start", "window_end", "status", "summary", "evidence"]
 # The output copies these from the input, and check_echo compares them. Output name, then input name.
@@ -78,8 +78,8 @@ PROMPT_PHRASES = (
     # error text would count as data and read as ok.
     "a field other than `server`, `hours_back`, `error`, `message` and `detail` that holds a value",
     # #128: the verdict of an alert finding, and the sentence that keeps it out of the morning check's output.
-    "Give a verdict when `finding.source` is `alert`",
-    "leave `verdict` out",
+    "Give a verdict when `finding.source` is `alert`:",
+    "When `finding.source` is missing or is any other word, leave `verdict` out.",
 )
 # #451: the wordings below, with an optional article. Another wording of the old rule can still pass.
 _NO_WORD = (r"(?:with no|without|lacking|having no|missing|absent|devoid of|free of|bereft of|short of|"
@@ -337,6 +337,7 @@ def check_echo(output, doc):
     """Returns a list of problems when the output does not repeat the id, server and window of the input.
 
     The step chooses none of these. A different server or window means the agent read something it was not asked to.
+    A verdict is refused too, unless finding.source is exactly alert (#128).
     """
     finding = doc.get("finding") if isinstance(doc, dict) else None
     if not isinstance(finding, dict) or not isinstance(output, dict):
@@ -345,6 +346,9 @@ def check_echo(output, doc):
     for out_key, in_key in ECHO_FIELDS:
         if output.get(out_key) != finding.get(in_key):
             problems.append(f"output {out_key} is {output.get(out_key)!r}, the input has {finding.get(in_key)!r}")
+    # #128: only an alert finding asks for a verdict. The source must be exactly the string alert.
+    if "verdict" in output and finding.get("source") != "alert":
+        problems.append(f"output has a verdict, and finding.source is {finding.get('source')!r}, not 'alert'")
     return problems
 
 

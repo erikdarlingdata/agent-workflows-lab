@@ -46,8 +46,8 @@ REQUIRED_PROMPT_PHRASES = [
     "an `error`, `message` or `detail` key and no data",
     "List a part that rule 5 calls could not check for another reason with `error`",
     "a field other than `server`, `hours_back`, `error`, `message` and `detail` that holds a value",
-    "Give a verdict when `finding.source` is `alert`",
-    "leave `verdict` out",
+    "Give a verdict when `finding.source` is `alert`:",
+    "When `finding.source` is missing or is any other word, leave `verdict` out.",
 ]
 
 # #419: the sentence that says a data answer counts as read.
@@ -59,6 +59,7 @@ LEAD = "An answer that is "
 # #415: the sentence the old prompt held, which read a data answer with no status key as could not check.
 OLD_NO_STATUS_SENTENCE = "an answer with no status word"
 
+PINNED_VERDICT_WORDS = ["real", "false_positive", "needs_person"]
 PINNED_FORBIDDEN_WORDS = set("""
     add set create update delete remove edit assign unassign mute unmute claim submit post reset rotate mint revoke
     declare clear purge write new enable disable kill execute run drop insert truncate grant acknowledge ack dismiss
@@ -377,6 +378,21 @@ class CheckEcho(unittest.TestCase):
         self.assertTrue(check_tools.check_echo([], GOOD_INPUT))
         self.assertTrue(check_tools.check_echo(GOOD_OUTPUT, []))
 
+    def test_a_verdict_passes_only_for_the_source_alert(self):
+        # #128: a stray verdict on a morning finding is refused again, as before the verdict existed.
+        def doc_with(**finding):
+            return {"finding": {**GOOD_INPUT["finding"], **finding}}
+
+        with_verdict = with_changes(GOOD_OUTPUT, verdict="real")
+        self.assertEqual(check_tools.check_echo(with_verdict, doc_with(source="alert")), [])
+        for source in (None, 1, True, "", "Alert", "alerts", " alert", "alert\n", "morning", ["alert"]):
+            with self.subTest(source=source):
+                self.assertEqual(len(check_tools.check_echo(with_verdict, doc_with(source=source))), 1)
+                self.assertEqual(check_tools.check_echo(GOOD_OUTPUT, doc_with(source=source)), [])
+        self.assertEqual(len(check_tools.check_echo(with_verdict, GOOD_INPUT)), 1)
+        self.assertEqual(check_tools.check_echo(GOOD_OUTPUT, GOOD_INPUT), [])
+        self.assertEqual(check_tools.check_echo(GOOD_OUTPUT, doc_with(source="alert")), [])
+
 
 class OutputValidator(unittest.TestCase):
     def check(self, doc):
@@ -393,7 +409,9 @@ class OutputValidator(unittest.TestCase):
         # #128: the verdict is optional, so the output of the morning check (no verdict) is valid as before.
         self.assertNotIn("verdict", GOOD_OUTPUT)
         self.assertEqual(self.check(GOOD_OUTPUT), [])
-        for word in ("real", "false_positive", "needs_person"):
+        # A literal copy, so a fourth word added to schema.json and VERDICT_WORDS together fails here.
+        self.assertEqual(sorted(check_tools.VERDICT_WORDS), sorted(PINNED_VERDICT_WORDS))
+        for word in PINNED_VERDICT_WORDS:
             with self.subTest(verdict=word):
                 self.assertEqual(self.check(with_changes(GOOD_OUTPUT, verdict=word)), [])
 
