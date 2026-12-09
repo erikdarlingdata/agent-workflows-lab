@@ -50,12 +50,6 @@ ROOT = Path(__file__).resolve().parents[2]
 RESUME_BASE = "http://127.0.0.1:5170/langgraph/morning-check/resume"
 # The largest body `resume --listen` reads. A signed answer is a few kilobytes.
 LISTEN_BODY_MAX = 65536
-# The longest Authorization header the listener passes on, a quarter of the body cap: a longer one is refused (431) before
-# the graph sees it.
-LISTEN_AUTH_MAX = 16384
-# How many answers of one wait may be refused by approval-check-resume (403). Each one resumes the graph and writes
-# checkpoints, so past this number the listener answers 429 and runs nothing until the wait ends.
-LISTEN_REFUSED_MAX = 10
 # How long the listener reads one request, its head and its body, as one deadline for the whole request, not a
 # timeout of each read; the deadline ends at wait_until at the latest (see AnswerHandler).
 LISTEN_REQUEST_SECONDS = 10.0
@@ -482,13 +476,7 @@ class Runner:
 
 class LiteReplay:
     """Lite's MCP answers read from a file: {"<tool>": answer} or {"<tool>": {"<server>": answer}}.
-    The file has no window of its own, so two checks keep an old recording from being reported under last night's window
-    (the replay server of engines/lite-replay refuses a call that asks for another window, wrong_window): an answer that
-    names its `hours_back` must name the one the call asked for, and a call for one server whose tool has a map of
-    servers and no entry for that server is an error answer, never the whole map. Both are `error` answers of that call."""
-
-    # The keys of an answer that is one server's own, or the fleet's: a dict with one of them is not a map of servers.
-    OWN_ANSWER_KEYS = ("status", "server", "servers", "hours_back")
+    The live MCP client is not wired yet (see README)."""
 
     def __init__(self, path):
         self.answers = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -498,13 +486,6 @@ class LiteReplay:
         server = args.get("server_name")
         if isinstance(a, dict) and server in a:
             a = a[server]
-        elif (isinstance(a, dict) and isinstance(server, str) and a and not any(k in a for k in self.OWN_ANSWER_KEYS)
-              and all(isinstance(v, dict) or v is None for v in a.values())):
-            return {"status": "error", "message": f"no replay answer for {tool} for server {server}"}
-        asked = args.get("hours_back")
-        if isinstance(a, dict) and "hours_back" in a and asked is not None and a["hours_back"] != asked:
-            return {"status": "error", "message": f"the replay answer of {tool} holds a window of hours_back "
-                                                  f"{a['hours_back']}, not the {asked} that the call asked for"}
         return a
 
 
@@ -804,9 +785,6 @@ def goes_on(answer):
 # or other bit, write included. The rights words that icacls /save writes in place of a number, as SDDL names them, are
 # those of engines/sql-agent/run_alarm.py (SDDL_RIGHTS).
 WINDOWS_REFUSED_BITS = 0x1 | 0x2 | 0x4 | 0x40000 | 0x80000 | 0x80000000 | 0x40000000 | 0x10000000
-# What an entry that applies to the folder itself (and not to the files made in it) can give that still lets an account read
-# the checkpoint's files: add file (0x2), the change of rights, ownership, generic write and generic all.
-FOLDER_REFUSED_BITS = 0x2 | 0x40000 | 0x80000 | 0x40000000 | 0x10000000
 SDDL_RIGHTS = {
     "GA": 0x10000000, "GR": 0x80000000, "GW": 0x40000000, "GX": 0x20000000,
     "FA": 0x1F01FF, "FR": 0x120089, "FW": 0x120116, "FX": 0x1200A0,
@@ -841,16 +819,12 @@ def windows_user_sid():
     return fields[-1] if done.returncode == 0 and len(fields) == 2 and fields[-1].startswith("S-1-") else None
 
 
-def readers_in_sddl(sddl, user_sid, of_file=False):
+def readers_in_sddl(sddl, user_sid):
     """The trustees of the DACL in sddl (as icacls /save writes it) that a file made in the folder inherits a right to read,
     to write or to change the rights of (WINDOWS_REFUSED_BITS) from, and that are not the user_sid account or one of
-    READERS_TRUSTED (System, Administrators, the built-in Administrator account), in the order they are listed. An allow
-    entry that files inherit (OI) counts, and one that is inherit-only still does. An entry that applies to the folder
-    itself counts when it gives add file (0x2), the change of rights, ownership, or generic write or all
-    (FOLDER_REFUSED_BITS): that account can add an entry that files inherit, or make the -wal file first as its own; read
-    and list rights on the folder itself do not count. A deny entry is ignored, so a deny that hides a grant still
-    refuses: the safe side. An object allow entry (OA) counts. A null DACL gives every account the file.
-    With of_file the DACL is a file's own, and every allow entry counts, whatever its flags.
+    READERS_TRUSTED (System, Administrators, the built-in Administrator account), in the order they are listed. Only an allow entry
+    that files inherit (OI) counts, and one that is inherit-only still does. A deny entry is ignored, so a deny that hides a
+    grant still refuses: the safe side. An object allow entry (OA) counts. A null DACL gives every account the file.
     Raises ValueError for a form it does not read."""
     if "D:" not in sddl:
         raise ValueError("no DACL")
@@ -862,14 +836,7 @@ def readers_in_sddl(sddl, user_sid, of_file=False):
         if len(parts) != 6:
             raise ValueError(f"an entry with {len(parts)} parts")
         kind, flags, rights, _, _, trustee = parts
-        flag_list = [flags[i:i + 2] for i in range(0, len(flags), 2)]
-        if kind not in ("A", "OA"):
-            continue
-        if of_file or "OI" in flag_list:
-            refused = WINDOWS_REFUSED_BITS
-        elif "IO" not in flag_list:
-            refused = FOLDER_REFUSED_BITS
-        else:
+        if kind not in ("A", "OA") or "OI" not in [flags[i:i + 2] for i in range(0, len(flags), 2)]:
             continue
         if kind == "OA":
             mask = WINDOWS_REFUSED_BITS
@@ -881,15 +848,14 @@ def readers_in_sddl(sddl, user_sid, of_file=False):
                 if rights[i:i + 2] not in SDDL_RIGHTS:
                     raise ValueError(f"the right {rights[i:i + 2]} is not known")
                 mask |= SDDL_RIGHTS[rights[i:i + 2]]
-        if mask & refused and trustee not in READERS_TRUSTED and trustee != user_sid:
+        if mask & WINDOWS_REFUSED_BITS and trustee not in READERS_TRUSTED and trustee != user_sid:
             found.append(trustee)
     return found
 
 
-def windows_folder_reason(folder, of_file=False):
+def windows_folder_reason(folder):
     """Why an account other than the current user, System and Administrators can read a file made in folder, or why that
-    could not be told, or None. With of_file the path is the checkpoint file itself, and the rights read are the file's
-    own (readers_in_sddl counts every allow entry of a file). SQLite makes the -wal, -shm and -journal files of the checkpoint file with the rights the
+    could not be told, or None. SQLite makes the -wal, -shm and -journal files of the checkpoint file with the rights the
     folder gives (they do not copy the file's own), so the folder decides who reads the night's answers and the approver's
     token while the engine runs. icacls /save writes SIDs, so the answer does not depend on the language of Windows."""
     user_sid = windows_user_sid()
@@ -904,22 +870,18 @@ def windows_folder_reason(folder, of_file=False):
                 return f"its rights could not be read: icacls exit code {done.returncode}"
             data = Path(saved).read_bytes()
             # icacls /save writes UTF-16 with no byte order mark.
-            # Split at "\n" only: str.splitlines also breaks at U+0085, U+2028 and U+2029, which a Windows name may hold.
-            lines = (data.decode("utf-16-le") if data[1:2] == b"\x00" else data.decode("utf-8-sig")).split("\n")
+            lines = (data.decode("utf-16-le") if data[1:2] == b"\x00" else data.decode("utf-8-sig")).splitlines()
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             return f"its rights could not be read: {type(e).__name__}"
-    # icacls /save writes the name of the object (its leaf name, and an empty line for a drive root), then its DACL. The name
-    # line is skipped by position, so a name line that starts with "D:" is never read as the DACL. Real icacls output does
-    # not write such a name for a folder on drive D, so this is a guard and not the second cause of #38.
+    # icacls /save writes the name of the folder, then its DACL. The name line is skipped by position: a folder on drive D
+    # has a name that itself starts with "D:", and a search for the first such line would read the name as the DACL.
     sddl = lines[1].strip() if len(lines) > 1 and lines[1].startswith("D:") else None
     if sddl is None:
         return "its rights could not be read: icacls wrote no DACL"
     try:
-        readers = readers_in_sddl(sddl, user_sid, of_file)
+        readers = readers_in_sddl(sddl, user_sid)
     except ValueError as e:
         return f"its rights could not be read: {e}"
-    if of_file:
-        return f"{', '.join(readers)} can still read or change it" if readers else None
     return f"{', '.join(readers)} can read or change what is made in it" if readers else None
 
 
@@ -1005,24 +967,16 @@ def private_file(path):
 
 
 def limit_to_user(path):
-    """Leaves a file on Windows readable by the current user only, by SID (a bare user name can be a local account of that
-    name, or the machine account when the task runs as SYSTEM), and System, Administrators and Owner Rights as in
-    READERS_TRUSTED. `/inheritance:r /grant:r` alone drops the inherited entries and keeps the file's own entries for other
-    accounts, so the file's rights are first reset (every entry becomes inherited, from a folder that checkpoint_file has
-    checked), then limited, and then read back: the file is refused when any other account still holds an allow entry.
-    True when all of it held, False when whoami gave no SID, icacls is not there or failed in any step, or another account
-    still has a right (an account that cannot change the file's rights gets a False too)."""
+    """Drops the inherited rights of a file on Windows and keeps only the current user's, by SID: a bare user name can be a
+    local account of that name, or the machine account when the task runs as SYSTEM. True when icacls did it, False when
+    whoami gave no SID, icacls is not there or icacls failed (an account that does not own the file cannot change its
+    rights, so a file of another account is a False too)."""
     sid = windows_user_sid()
-    if not sid:
-        return False
-    icacls = system_tool("icacls.exe")
     try:
-        for args in (["/reset"], ["/inheritance:r", "/grant:r", f"*{sid}:(F)"]):
-            if subprocess.run([icacls, str(path), *args], capture_output=True, timeout=ACL_LIMIT_SECONDS).returncode != 0:
-                return False
+        return bool(sid) and subprocess.run([system_tool("icacls.exe"), str(path), "/inheritance:r", "/grant:r", f"*{sid}:(F)"],
+                                            capture_output=True, timeout=ACL_LIMIT_SECONDS).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
-    return windows_folder_reason(path, of_file=True) is None
 
 
 def int64(text):
@@ -1411,8 +1365,6 @@ class AnswerHandler(http.server.BaseHTTPRequestHandler):
             return self.refuse(413)
         if len(self.headers.get_all("Authorization") or []) > 1:
             return self.refuse(400)
-        if len(self.headers.get("Authorization") or "") > LISTEN_AUTH_MAX:
-            return self.refuse(431)
         # The step runner's two checks, before the body is read and before approval-check-resume runs or a checkpoint is
         # written: a browser sends Origin on every cross-origin POST, and the signer and curl send none; the Host check
         # stops a DNS rebinding page, which reaches 127.0.0.1 under its own name. A request with no Host or two is refused.
@@ -1439,7 +1391,6 @@ class AnswerServer(http.server.HTTPServer):
     def __init__(self, port, path, resume):
         # until: wait_until as a time.monotonic() value, which `listen` sets before each request; None is no end.
         self.answer_path, self.resume, self.result, self.until = path, resume, None, None
-        self.refused = 0  # the answers of this wait that approval-check-resume refused
         super().__init__(("127.0.0.1", port), AnswerHandler)
 
     # link_host: the host of the wait's link, which `listen` sets. handler: the request whose status is not sent yet.
@@ -1476,13 +1427,6 @@ class AnswerServer(http.server.HTTPServer):
         # stopped before the verdict. A stop after the verdict ends the listener with the same `stopped` line and exit 1
         # as before the verdict, and sends no second status.
         self.handler = handler
-        if self.refused >= LISTEN_REFUSED_MAX:
-            # Every refused answer resumed the graph and wrote checkpoints; past the cap none does, valid or not.
-            if self.refused == LISTEN_REFUSED_MAX:
-                self.refused += 1
-                print(json.dumps({"listener": f"{LISTEN_REFUSED_MAX} answers were refused: the listener answers 429 "
-                                  "and runs nothing until the wait ends"}), file=sys.stderr)
-            return self.verdict(429)
         try:
             st, ended, ok = self.resume(answer)
         except StepStopped as e:
@@ -1493,8 +1437,6 @@ class AnswerServer(http.server.HTTPServer):
             return self.verdict(500)
         if ended:
             self.result = (st, 0)
-        elif not ok:
-            self.refused += 1
         self.verdict(self.status(ended, ok))
 
     def handle_error(self, request, client_address):
