@@ -341,6 +341,16 @@ def case_an_original_that_meets_a_rule_that_is_always_applied_gets_no_request(mo
         assert out["variants_inputs"] == [] and out["continue"] is False, (label, out)
 
 
+def case_build_makes_no_request_for_an_original_that_meets_a_rule_that_is_always_applied(mod, env):
+    # PR 32, round 1: `build` reads the findings of its input through the same function as `prepare`, so an input of `build` that
+    # holds a refused original, with a check output that passed, makes no request. The check output is not read for it.
+    text = SQL + " AND 1 = $--1; USE master;"
+    out = run_build(mod, env, {FID: passed_check("x")}, findings=[finding(rows=[row(query_text=text)])], invs=[inv_entry()])
+    assert out["requests"] == [] and out["continue"] is False, out
+    assert [s["finding_id"] for s in out["no_request"]] == [FID], out["no_request"]
+    assert "the text holds USE" in out["no_request"][0]["reason"], out["no_request"]
+
+
 def case_another_database_gets_no_request(mod, env):
     for name in ("OtherDb", "sourcedb", None):
         one_reason(mod, env, "the query is not in the database that the copy was made from",
@@ -2530,6 +2540,8 @@ PLANTS = [
     ("a preview is not checked", 'if row.get("query_text_truncated") is not False:', "if False:", "a_query_text_preview_gets_no_request"),
     ("the original is not read by the rules that always apply", "    held = check_variants.original_problems(sql)\n", "    held = []\n",
      "an_original_that_meets_a_rule_that_is_always_applied_gets_no_request"),
+    ("build does not read the original by the rules that always apply", "    held = check_variants.original_problems(sql)\n",
+     "    held = []\n", "build_makes_no_request_for_an_original_that_meets_a_rule_that_is_always_applied"),
     ("any database gets a request", 'if row.get("database_name") != settings["copy_of"]:', "if False:",
      "another_database_gets_no_request"),
     ("the database is compared in any case", 'row.get("database_name") != settings["copy_of"]',

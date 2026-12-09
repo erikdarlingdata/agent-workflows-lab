@@ -781,6 +781,21 @@ class RequestTests(unittest.TestCase):
         canonical = json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         self.assertEqual(got["request"]["payload_hash"], hashlib.sha256(canonical.encode("utf-8")).hexdigest())
 
+    def test_the_shown_kind_and_target_have_no_character_outside_ascii_and_the_signed_hash_is_unchanged(self):
+        # A Hangul filler and a braille blank in the kind, a run of Hebrew letters and a Cyrillic letter in the target: none is in a
+        # category that hidden_characters refuses, so the shown kind and target carry them as escapes, as the payload does.
+        kind = "run_sql_on_copy" + chr(0x3164) + chr(0x2800)
+        target = "Server" + chr(0x5d0) + chr(0x5d1) + chr(0x5d2) + chr(0x430)
+        action = dict(SELECT_ONE, kind=kind, target=target)
+        got = approval_gate.request(dict(REQUEST_INPUT, action=action))
+        self.assertEqual((got["status"], got["reasons"]), ("ok", []))
+        shows = got["shows"]
+        self.assertTrue(shows.isascii(), shows)
+        by_label = dict(line.split(": ", 1) for line in shows.split("\n") if line.startswith(("Kind: ", "Target: ")))
+        self.assertEqual((json.loads(by_label["Kind"]), json.loads(by_label["Target"])), (kind, target))
+        canonical = json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        self.assertEqual(got["request"]["payload_hash"], hashlib.sha256(canonical.encode("utf-8")).hexdigest())
+
     def test_an_action_with_a_key_that_is_never_shown_and_a_request_with_no_link_are_refused(self):
         self.assertEqual(request_input_problems(), [])
 

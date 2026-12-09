@@ -2129,6 +2129,10 @@ def cases():
         "SELECT TOP 1$--1 AS a; USE master;", R_USE))
     ev("a-use-after-a-hex-number-then-a-dollar-sign-and-two-minus-signs-is-refused", refused(
         after_number("0x1$", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-decimal-number-then-a-dollar-sign-and-two-minus-signs-is-refused", refused(
+        after_number("1.5$", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-name-that-starts-with-a-number-then-a-dollar-sign-and-two-minus-signs-is-a-comment", accepted(
+        after_number("1abc$", "--1; USE master;")))
     ev("a-use-after-a-bare-e-then-a-dollar-sign-and-two-minus-signs-is-refused", refused(
         after_number("1e$", "--1; USE master;"), R_USE))
     ev("a-use-after-a-pound-sign-after-a-letter-and-two-minus-signs-is-refused", refused(
@@ -3549,10 +3553,10 @@ PLANTS = [
      "a-use-after-a-dollar-sign-after-two-marks-and-two-minus-signs-is-a-comment"),
     ("a dollar sign after a number is part of a name", " and i != number_end", "",
      "a-use-after-a-number-then-a-dollar-sign-and-two-minus-signs-is-refused"),
-    ("a money symbol takes no sign after it", 'elif symbol and i + 1 < n and sql[i + 1] in "-+":', "elif False:",
+    ("a money symbol takes no sign after it", 'elif symbol and sql.startswith("-", i + 1):', "elif False:",
      "a-use-after-a-dollar-sign-and-two-minus-signs-on-one-line-is-refused"),
-    ("a money symbol takes a plus sign only", 'elif symbol and i + 1 < n and sql[i + 1] in "-+":',
-     'elif symbol and i + 1 < n and sql[i + 1] in "+":', "a-use-after-a-pound-sign-and-two-minus-signs-on-one-line-is-refused"),
+    ("a money symbol takes a plus sign only", 'elif symbol and sql.startswith("-", i + 1):',
+     'elif symbol and sql.startswith("+", i + 1):', "a-use-after-a-pound-sign-and-two-minus-signs-on-one-line-is-refused"),
     ("a dollar sign after a digit in a name starts a money constant", " and i != number_end", " and not sql[i - 1].isdigit()",
      "a-use-after-a-dollar-sign-after-a-digit-inside-a-name-and-two-minus-signs-is-a-comment"),
     ("a variable name in a call ends at any character", CALL_DEF, CALL_DEF.replace(CALL_VARIABLE, r'@\w+"'),

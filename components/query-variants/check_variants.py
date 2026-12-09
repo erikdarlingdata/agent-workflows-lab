@@ -564,11 +564,12 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
                 shape += number.group(0) + tail
                 i = number.end()
                 number_end = i
-            elif symbol and i + 1 < n and sql[i + 1] in "-+":
-                # A currency symbol takes the sign after it, with no digit needed, as the exponent of a number does, so the two
+            elif symbol and sql.startswith("-", i + 1):
+                # A currency symbol takes a minus sign after it, with no digit needed, as the exponent of a number does, so the two
                 # hyphens of $--1 are a sign and a minus, not a comment: on SQL Server 2025, SELECT $--1 AS a SELECT 2 AS b runs
-                # both statements, with $ and with a pound sign, and $+ takes its sign too. A $ inside a name (a$--1) is part
-                # of the name, so the hyphens there still start a comment.
+                # both statements, with $ and with a pound sign. A plus sign is no case here: $+ takes its sign too, but the two
+                # hyphens after it are a comment whether or not the symbol takes it, so no text reads differently. A $ inside a
+                # name (a$--1) is part of the name, so the hyphens there still start a comment.
                 out.append(sql[i:i + 2])
                 shape += sql[i:i + 2]
                 i += 2
