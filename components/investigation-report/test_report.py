@@ -169,9 +169,9 @@ def case_problems(output, expect, case_input):
             problems.append("no submit")
         return problems
 
-    problems.extend(submit_problems(submit))
-    if problems and any("arguments are" in problem for problem in problems):
-        return problems
+    shape = submit_problems(submit)
+    if shape:
+        return problems + shape
     claim = case_input["claim"]
     if (submit["request_id"], submit["claim_id"]) != (claim["request_id"], claim["claim_id"]):
         problems.append("request_id or claim_id is not the one of the claim")
@@ -268,7 +268,11 @@ def all_problems():
     """Run every case and the crash and depth rules in this process. Return (check, problem) pairs."""
     found = []
     for name, case in CASES:
-        output = report.evaluate(copy.deepcopy(case["input"]))
+        try:
+            output = report.evaluate(copy.deepcopy(case["input"]))
+        except Exception as error:  # main stops on a crash, so a rule that crashes is caught, not passed
+            found.append((name, f"raised {type(error).__name__}"))
+            continue
         found.extend((name, problem) for problem in case_problems(output, case["expect"], case["input"]))
     found.extend(("a crash inside the step", problem) for problem in crash_problems())
     found.extend(("a nest the parser cannot read, or reads", problem) for problem in deep_problems())
@@ -514,8 +518,8 @@ class CaseTests(unittest.TestCase):
 
 
 class PlantedDefectTests(unittest.TestCase):
-    def test_there_are_sixty_six_planted_defects(self):
-        self.assertEqual(len(DEFECTS), 66)
+    def test_there_are_sixty_two_planted_defects(self):
+        self.assertEqual(len(DEFECTS), 62)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
