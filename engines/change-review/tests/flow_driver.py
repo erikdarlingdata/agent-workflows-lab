@@ -247,8 +247,9 @@ def environment(case, tmp, kind="note", reports=None):
     steps = step_runner.load_steps(STEPS_FILE)
     for name, command in LOCAL_STEPS.items():
         steps[name] = {"name": name, "command": command, "timeout_seconds": 60}
-    for name, mode in (("change-review-write-note", kind), ("change-review-write-run-report", "report")):
-        steps[name] = {**steps[name], "command": ["python", "engines/change-review/tests/write_to.py", mode]}
+    for name, script in (("change-review-write-note", "write_note_dies.py" if kind == "note-dies" else "write_note_to.py"),
+                         ("change-review-write-run-report", "write_run_report_to.py")):
+        steps[name] = {**steps[name], "command": ["python", "engines/change-review/tests/" + script]}
     reports = Path(reports) if reports else tmp / "reports"
     env = {"CR_NOTE_DIR": str(reports / "notes"), "CR_RUN_REPORT_DIR": str(reports / "runs")}
     try:
@@ -340,7 +341,15 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         return True
 
     def gate_entry(entry):
-        mapped = step("morning-check-lite-to-gate", entry)
+        # The replay holds one window (as_of and hours_back of the night), so it refuses the log reads of cr_read_samples for the two
+        # gate windows, which end earlier. The driver reads each log for the night's window and gives it to the gate, which judges the
+        # gate's own window (window_end and window_hours of the entry) from it, as it does a log that Lite gives for that window.
+        logs = {}
+        for collector in entry["collectors"]:
+            read = step("morning-check-read-collection-log", {"server": entry["server"], "collector": collector,
+                                                              "window_end": state["as_of"], "window_hours": hours})
+            logs[collector] = (read or {}).get("collection_log") or {"status": "error", "message": "the log read gave no answer"}
+        mapped = step("morning-check-lite-to-gate", {**entry, "collection_logs": logs})
         if not (mapped or {}).get("gate_input"):
             return {"status": "error", "continue": False}
         return gate_of(step("collection-health-gate", mapped["gate_input"]))
