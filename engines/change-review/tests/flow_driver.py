@@ -197,13 +197,16 @@ def with_log_gap(collector, first, last):
     return mutate
 
 
-def with_trace_flag(night_dir):
-    """A trace flag set at the time of the change: a second set that cannot be placed, because a trace flag row has no earlier capture."""
-    def change(doc):
-        doc["lab-f"] = {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z",
-                        "window_truncated": False, "truncation_note": None, "change_count": 1,
-                        "changes": [{"change_time": "2026-03-09T20:00:00.0000000Z", "trace_flag": 1117, "enabled": True}]}
-    edit_json(night_dir / "get_trace_flag_changes.json", change)
+def with_trace_flag(change_time):
+    """A trace flag set at `change_time`, beside the set of the change. At the time of the change it cannot be placed, because a trace
+    flag row has no earlier capture. Later than 12 hours 15 minutes before the end of the window it is too recent."""
+    def mutate(night_dir):
+        def change(doc):
+            doc["lab-f"] = {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z",
+                            "window_truncated": False, "truncation_note": None, "change_count": 1,
+                            "changes": [{"change_time": change_time, "trace_flag": 1117, "enabled": True}]}
+        edit_json(night_dir / "get_trace_flag_changes.json", change)
+    return mutate
 
 
 class Case:
@@ -223,7 +226,8 @@ CASES = [
     Case("no-change", mutate=with_no_change),
     Case("too-recent", mutate=with_change_at("2026-03-10T02:00:00.0000000Z", "2026-03-10T01:00:00.0000000Z")),
     Case("too-old", mutate=with_change_at("2026-03-09T08:00:00.0000000Z", "2026-03-09T07:00:00.0000000Z")),
-    Case("cannot-place", mutate=with_trace_flag),
+    Case("cannot-place", mutate=with_trace_flag("2026-03-09T20:00:00.0000000Z")),
+    Case("ready-beside-too-recent", mutate=with_trace_flag("2026-03-10T02:00:00.0000000Z")),
     Case("current-gate-fails", mutate=with_log_gap("wait_stats", "2026-03-09T22:00:00", "2026-03-10T03:00:00")),
 ]
 
@@ -465,7 +469,7 @@ def normalized(value, execution_id, tmp):
 
     def walk(item):
         if isinstance(item, dict):
-            return {k: ("<normalized>" if k in ("cost_usd", "duration_ms") and isinstance(v, (int, float)) else walk(v))
+            return {walk(k): ("<normalized>" if k in ("cost_usd", "duration_ms") and isinstance(v, (int, float)) else walk(v))
                     for k, v in item.items()}
         if isinstance(item, list):
             return [walk(v) for v in item]
@@ -493,11 +497,11 @@ def play(case, plants=(), ledger=None, execution_id=None, after=None, reports=No
     with tempfile.TemporaryDirectory() as folder, environment(case, Path(folder), "note-dies" if dying_note else "note", reports) as env:
         if after:
             after(env, ledger)
-            ledger.calls.clear()
+        seen = len(ledger.calls)  # a ledger that outlives the run (a takeover) holds the calls of the runs before it
         run = run_flow(env, ledger, execution_id, plants, engine)
         saved = env["reports"]
         row = {"calls": run["calls"], "outcome": run["outcome"], "run_status": run["run_status"], "run_key": run["run_key"],
-               "ledger": ledger.calls, "notes": read_files(saved / "notes") if (saved / "notes").is_dir() else {},
+               "ledger": ledger.calls[seen:], "notes": read_files(saved / "notes") if (saved / "notes").is_dir() else {},
                "run_report": read_files(saved / "runs") if (saved / "runs").is_dir() else {}}
         if "message" in run:
             row["message"] = run["message"]  # only a run that ends on a refused finish_step has one, so no row of the fixture changes

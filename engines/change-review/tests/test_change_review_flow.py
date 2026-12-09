@@ -22,7 +22,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import flow_driver as d  # noqa: E402
 
-NOTED, RESTART, BEFORE, NO_SERVER, READ_FAILS, GATE_FAILS, NO_CHANGE, TOO_RECENT, TOO_OLD, CANNOT_PLACE, CURRENT_GATE = d.CASES
+(NOTED, RESTART, BEFORE, NO_SERVER, READ_FAILS, GATE_FAILS, NO_CHANGE, TOO_RECENT, TOO_OLD, CANNOT_PLACE, BESIDE_RECENT,
+ CURRENT_GATE) = d.CASES
 STALE = 1801  # seconds: past the 1800 of config.json effect_stale_after_seconds
 
 
@@ -130,12 +131,23 @@ def scenario_no_change(plants=()):
     return problems
 
 
-def scenario_too_recent(plants=()):
+def scenario_only_too_recent(plants=()):
     row = d.play(TOO_RECENT, plants)
     problems = []
     expect(problems, (row["outcome"], row["run_status"]) == ("too_recent", "succeeded"), f"end {row['outcome']} {row['run_status']}")
     expect(problems, ledger_calls(row) == ["start_run", "finish_run"], f"ledger {ledger_calls(row)}")
     expect(problems, "change-review-read-samples" not in names(row) and not row["notes"], "a too recent set was reviewed")
+    return problems
+
+
+def scenario_too_recent_beside_a_ready_set(plants=()):
+    row = d.play(BESIDE_RECENT, plants)
+    problems = []
+    expect(problems, ledger_calls(row) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(row)}")
+    expect(problems, len(answers_of(row, "change-verdict")) == 1 and len(row["notes"]) == 2, "the too recent set was worked")
+    sets = [(s["state"], s["outcome"]) for s in json.loads(next(v for k, v in row["run_report"].items() if k.endswith(".json")))["sets"]]
+    expect(problems, sets == [("ready", "noted"), ("too_recent", "too_recent")], f"run report sets {sets}")
+    expect(problems, row["run_status"] == "succeeded", f"run status {row['run_status']}")
     return problems
 
 
@@ -254,7 +266,7 @@ def scenario_already_succeeded(plants=()):
 # plant name -> (scenario that must catch it)
 PLANTS = {
     "bare_run_key": scenario_noted,
-    "begin_step_for_too_recent": scenario_too_recent,
+    "begin_step_for_too_recent": scenario_too_recent_beside_a_ready_set,
     "held_goes_on": scenario_held,
     "already_done_writes": scenario_already_reviewed,
     "gate_ignored": scenario_gate_of_step_8_fails,
@@ -288,8 +300,11 @@ class TheEnds(unittest.TestCase):
     def test_no_row_is_no_change_and_a_clean_stop(self):
         self.check(scenario_no_change)
 
-    def test_only_a_too_recent_set_waits_with_no_begin_step(self):
-        self.check(scenario_too_recent)
+    def test_only_a_too_recent_set_waits_and_the_run_is_a_clean_stop(self):
+        self.check(scenario_only_too_recent)
+
+    def test_a_too_recent_set_beside_a_ready_one_waits_with_no_begin_step(self):
+        self.check(scenario_too_recent_beside_a_ready_set)
 
     def test_a_step_that_the_ledger_holds_as_finished_is_already_reviewed_and_not_written_again(self):
         self.check(scenario_already_reviewed)
