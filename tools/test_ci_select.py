@@ -70,12 +70,13 @@ REQUIREMENTS_OF = {"3.10": "engines/langgraph/requirements-py310.txt", "3.11": "
                    "3.12": "engines/langgraph/requirements.txt", "3.13": "engines/langgraph/requirements.txt"}
 DRAFT = ("3.10",)
 WINDOWS_PY = ["3.10", "3.13"]
-WINDOWS_TESTS = sorted([CHECK_RESUME, CLAUDE_CLI, STEP_RUNNER, WINDMILL])
+WINDOWS_TESTS = sorted([CHECK_RESUME, CLAUDE_CLI, STEP_RUNNER, WINDMILL, LEDGER_STEP])
 # The Windows set of the whole tree, written out: sockets, resets, file permissions, paths and processes.
 WINDOWS_ALL = sorted([
     "components/approval-gate/test_check_resume.py", "components/missed-run-alarm/test_alarm.py",
     "engines/langgraph/tests/test_cli_guards.py", "engines/langgraph/tests/test_http_answers.py",
-    "engines/langgraph/tests/test_listen_wake.py", "engines/langgraph/tests/test_wait.py", "engines/sql-agent/tests/test_run_alarm.py", "engines/step-runner/tests/test_claude_cli.py",
+    "engines/langgraph/tests/test_listen_wake.py", "engines/langgraph/tests/test_wait.py", "engines/morning-check/tests/test_ledger_step.py",
+    "engines/sql-agent/tests/test_run_alarm.py", "engines/step-runner/tests/test_claude_cli.py",
     "engines/step-runner/tests/test_step_runner.py", "engines/windmill/tests/test_morning_check_flow.py",
     # The Windmill flow test runs in these files, so that none of them nears the cap of a file on Windows (#720).
     *[f"engines/windmill/tests/test_morning_check_flow_{part}.py" for part in (
@@ -250,6 +251,61 @@ def case_every_file_of_the_windmill_flow_test_is_in_the_windows_set(m):
     files = [f for f in m.find_test_files() if f.startswith("engines/windmill/tests/test_morning_check_flow")]
     problems = [] if files else ["the tree has no test_morning_check_flow file"]
     return problems + [f"{f} is not in WINDOWS_SET" for f in files if f not in m.WINDOWS_SET]
+
+
+def windows_only_skip_files():
+    """The test files of the tree with a unittest skip that holds on Linux and not on Windows, a skipUnless or a skipIf on os.name
+    or sys.platform. Each decorator condition is run once with the values of each system, so skipUnless(os.name == "nt"),
+    skipIf(os.name != "nt") and skipUnless(sys.platform.startswith("win")) all count, and skipIf(os.name == "nt") does not."""
+    systems = {"Windows": ("nt", "win32"), "Linux": ("posix", "linux")}
+    found = {}
+    for rel in tree_test_files():
+        for node in ast.walk(ast.parse((TREE / rel).read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            kind = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if kind not in ("skipUnless", "skipIf"):
+                continue
+            source = ast.unparse(node.args[0])
+            if "os.name" not in source and "sys.platform" not in source:
+                continue
+            skipped = {}
+            for system, (os_name, platform_name) in systems.items():
+                scope = {"__builtins__": {}, "os": types.SimpleNamespace(name=os_name), "sys": types.SimpleNamespace(platform=platform_name)}
+                try:
+                    holds = bool(eval(source, scope))
+                except Exception:
+                    break
+                skipped[system] = holds if kind == "skipIf" else not holds
+            else:
+                if skipped["Linux"] and not skipped["Windows"]:
+                    found.setdefault(rel, []).append(node.lineno)
+    return found
+
+
+def case_every_test_file_with_a_windows_only_skip_is_in_the_windows_set(m):
+    """A file whose cases run only on Windows (a skipUnless on os.name or sys.platform) is skipped on Linux, and a file with skips
+    passes, so a file left out of WINDOWS_SET is green and has never run those cases in CI (#63: test_ledger_step.py). Each such
+    file of the tree is in the set, and the tree has some."""
+    files = windows_only_skip_files()
+    problems = [] if files else ["the tree has no test file with a Windows-only skip, so the case checks nothing"]
+    return problems + [f"{f} has a Windows-only skip at line {lines[0]} and is not in WINDOWS_SET" for f, lines in sorted(files.items()) if f not in m.WINDOWS_SET]
+
+
+def case_the_windows_only_skip_finder_counts_a_skip_unless_and_not_a_skip_if_on_windows(m):
+    """The finder is what the case above stands on: a skip that holds on Linux only is found, and a skip of Windows is not."""
+    problems = []
+    for decorator, want in (('unittest.skipUnless(os.name == "nt", "x")', True), ('unittest.skipIf(os.name != "nt", "x")', True),
+                            ('unittest.skipUnless(sys.platform.startswith("win"), "x")', True), ('unittest.skipIf(os.name == "nt", "x")', False),
+                            ('unittest.skipUnless(sys.platform.startswith("linux"), "x")', False), ('unittest.skipIf(sys.platform == "win32", "x")', False),
+                            ('unittest.skipIf(not HAVE_TOOL, "x")', False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            (folder / "test_x.py").write_text(f"import os, sys, unittest\n@{decorator}\nclass T(unittest.TestCase):\n    pass\n", encoding="utf-8")
+            with mock.patch.object(sys.modules[__name__], "TREE", folder), mock.patch.object(sys.modules[__name__], "tree_test_files", lambda: ["test_x.py"]):
+                got = bool(windows_only_skip_files())
+        problems += [] if got == want else [f"{decorator}: found {got}, wanted {want}"]
+    return problems
 
 
 # ---- one job for a small run
@@ -2656,6 +2712,11 @@ PLANTS = [
     ("a documentation-only change runs the Windows set", WINDOWS_RETURN, "return [f for f in WINDOWS_SET]", "case_windows_runs_no_file_for_documentation_only"),
     ("WINDOWS_SET loses test_wait.py", '    "engines/langgraph/tests/test_wait.py",\n', "", WINDOWS_PIN),
     ("WINDOWS_SET loses test_run_alarm.py", '    "engines/sql-agent/tests/test_run_alarm.py",\n', "", WINDOWS_PIN),
+    ("WINDOWS_SET loses test_ledger_step.py", '    "engines/morning-check/tests/test_ledger_step.py",\n', "", WINDOWS_PIN),
+    ("WINDOWS_SET loses test_ledger_step.py, a file with a Windows-only skip", '    "engines/morning-check/tests/test_ledger_step.py",\n', "",
+     "case_every_test_file_with_a_windows_only_skip_is_in_the_windows_set"),
+    ("WINDOWS_SET loses test_run_alarm.py, a file with a Windows-only skip", '    "engines/sql-agent/tests/test_run_alarm.py",\n', "",
+     "case_every_test_file_with_a_windows_only_skip_is_in_the_windows_set"),
     ("WINDOWS_SET loses the third plants file of the flow test", '    "engines/windmill/tests/test_morning_check_flow_push_plants_3.py",\n', "",
      "case_every_file_of_the_windmill_flow_test_is_in_the_windows_set"),
     ("the packer puts every file into one shard", "    shards = [[0, []] for _ in range(count)]\n", "    shards = [[0, []]]\n",
