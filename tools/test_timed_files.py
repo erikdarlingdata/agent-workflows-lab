@@ -86,6 +86,9 @@ FIXTURE = [
     ("a/test_n.py", "import time\nstart = time.perf_counter_ns()\n", True),
     ("a/test_o.py", "from time import monotonic_ns as ns\nstart = ns()\n", True),
     ("a/test_p.py", "from time import perf_counter_ns\nstart = perf_counter_ns()\n", True),
+    ("a/test_q.py", "from time import *\nstart = monotonic()\n", True),
+    ("a/test_r.py", "import asyncio\nstart = asyncio.new_event_loop().time()\n", True),
+    ("b/test_s.py", "import datetime\nstart = datetime.datetime.now().time()\n", False),
     ("a/test_l.py", "import subprocess\nCHILD = 'import time\\nprint(time.perf_counter())'\nsubprocess.run(['python', '-c', CHILD])\n", True),
     ("b/test_g.py", "import time\nstart = time.time()\nprint('time.monotonic()')\n# time.perf_counter()\n", False),
     ("b/test_h.py", "import time\nstart = time.sleep(1)\n", False),
@@ -167,6 +170,36 @@ CASE_FIXTURE = [
      ["A.test_a"]),
     ("a tuple of names of methods that read no clock", HEAD + "class T(unittest.TestCase):\n    def fast_problems(self):\n        return []\n    NAMES = (\"fast_problems\", \"no_such_method\")\n    def test_a(self):\n        for name in self.NAMES:\n            getattr(self, name)()\n",
      []),
+    # #13: a name in the tuple that is a string constant of the module (a child script) is no method that the test runs.
+    ("a tuple of names that lists a string constant of the module", HEAD + "CHILD = 'import time\\nprint(time.monotonic())'\nclass T(unittest.TestCase):\n    NAMES = (\"CHILD\",)\n    def test_a(self):\n        for name in self.NAMES:\n            getattr(self, name)\n",
+     []),
+    # #9: a clock reached through an assignment, a lambda, a partial, a star import, a loop, or a method of an object of a class of the file.
+    ("a clock kept under a name in the class", HEAD + "class T(unittest.TestCase):\n    clock = time.perf_counter\n    def test_a(self):\n        self.clock()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock kept under a name in the module", HEAD + "now = time.monotonic\nclass T(unittest.TestCase):\n    def test_a(self):\n        now()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a lambda around a clock kept in the module", HEAD + "tick = lambda: time.monotonic()\nclass T(unittest.TestCase):\n    def test_a(self):\n        tick()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a partial around a clock kept in the class", "import functools\n" + HEAD + "class T(unittest.TestCase):\n    tick = functools.partial(time.monotonic)\n    def test_a(self):\n        self.tick()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a name that holds no clock", HEAD + "now = time.sleep\nclass T(unittest.TestCase):\n    def test_a(self):\n        now()\n",
+     []),
+    ("a clock from a star import", "from time import *\nimport unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        monotonic()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock of an event loop", "import asyncio\nimport unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        loop = asyncio.new_event_loop()\n        loop.time()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock of the running loop", "import asyncio\nimport unittest\nclass T(unittest.TestCase):\n    async def test_a(self):\n        asyncio.get_running_loop().time()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a time method of an object that is no loop", "import datetime\nimport unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        datetime.datetime.now().time()\n",
+     []),
+    ("a method of an object of a class of the file", HEAD + "class Helper:\n    def wait(self):\n        return time.monotonic()\nclass T(unittest.TestCase):\n    def test_a(self):\n        helper = Helper()\n        helper.wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a method of an object made in the call", HEAD + "class Helper:\n    def wait(self):\n        return time.monotonic()\nclass T(unittest.TestCase):\n    def test_a(self):\n        Helper().wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a method named through its class", HEAD + "class Helper:\n    @staticmethod\n    def wait():\n        return time.monotonic()\nclass T(unittest.TestCase):\n    def test_a(self):\n        Helper.wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a method of an object that is no class of the file", HEAD + "class Helper:\n    def run(self):\n        return time.monotonic()\nclass T(unittest.TestCase):\n    def test_a(self):\n        other = make()\n        other.run()\n",
+     []),
 ]
 
 
@@ -175,7 +208,9 @@ def case_the_cases_are_the_test_methods_whose_bound_a_clock_reads_through_helper
     self, in setUp, setUpClass or tearDownClass (every test of the class), in setUpModule or tearDownModule (every test of the module), in a child script (inline, in an f-string, in a constant of the module) and as a
     reference are timed. A string that names a clock and is no script, a clock that no test names, a class with no TestCase base,
     a method not named test, a setUpModule that is a method of a class and a test that loops over planted defects are not. A
-    timed test that loops over anything but plants (shapes) is."""
+    timed test that loops over anything but plants (shapes) is. A clock kept under a name (an assignment, a lambda, a partial, in the
+    class or the module), from a star import, or an event loop's loop.time(), and a method of an object of a class of the file, are
+    followed (#9). A string constant that a tuple of names lists is no method (#13)."""
     problems = []
     for what, source, want in CASE_FIXTURE:
         problems += is_exactly(what, m.timed_cases(source), want)
@@ -488,6 +523,10 @@ CASES_BY_NAME = {case.__name__: case for case in CASES}
 (NOT_ALONE_CASE, TREE_CASE, FINDER, CASE_LIST, PROBLEM, HANGS, PYTHON, EVERY_PASS, REPEAT, GATE, WORKFLOW_CASE, SIBLING_CASE,
  SPEED) = (case.__name__ for case in CASES)
 
+# The statement of timed_cases that follows the names in a tuple of the class, which several plants edit.
+LISTED = ("                found.update(text for text in listed.get(node, {}).get(sub.attr, ())\n"
+          "                             if any(isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef)) for d in defs.get(text, ())))\n")
+
 # (name, the exact text to replace once, its replacement, the case that must fail on it)
 PLANTS = [
     ("NOT_ALONE names a file that has timed cases", '    "engines/langgraph/tests/test_wait.py": "a script with one main() and no case ids",\n',
@@ -498,7 +537,7 @@ PLANTS = [
      NOT_ALONE_CASE),
     ("NOT_ALONE drops a script that reads a clock", '    "engines/langgraph/tests/test_wait.py": "a script with one main() and no case ids",\n', "", TREE_CASE),
     ("NOT_ALONE drops the events script that needs a SQL Server", '    "components/overnight-events-reader/test_events.py": "a script with one main() that needs a SQL Server",\n', "", TREE_CASE),
-    ("a method named in a tuple of the class is not followed, in the tree", "                found.update(text for text in listed.get(node, {}).get(sub.attr, ()) if text in defs)\n", "", TREE_CASE),
+    ("a method named in a tuple of the class is not followed, in the tree", LISTED, "", TREE_CASE),
     ("the tree gives no case","        if ids:\n            found[rel] = ids\n", "        if False:\n            found[rel] = ids\n", TREE_CASE),
     ("the finder misses process_time", 'CLOCKS = ("monotonic", "monotonic_ns", "perf_counter", "perf_counter_ns", "process_time")', 'CLOCKS = ("monotonic", "monotonic_ns", "perf_counter", "perf_counter_ns")', FINDER),
     ("the finder misses perf_counter", 'CLOCKS = ("monotonic", "monotonic_ns", "perf_counter", "perf_counter_ns", "process_time")', 'CLOCKS = ("monotonic", "monotonic_ns", "perf_counter_ns", "process_time")', FINDER),
@@ -517,12 +556,33 @@ PLANTS = [
     ("the finder walks into .git", 'dirs[:] = [d for d in dirs if d != ".git"]', "pass", FINDER),
     ("no helper is followed", "    reaching = {name for name, nodes in defs.items() if any(direct(n) for n in nodes)}\n", "    reaching = set()\n", CASE_LIST),
     ("a helper of a helper is not followed", "            if name not in reaching and named & reaching:", "            if False:", CASE_LIST),
-    ("a method of self is not followed",
-     'isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name) and sub.value.id in ("self", "cls", *imported)', "False", CASE_LIST),
-    ("a function named through an imported module is not followed", 'sub.value.id in ("self", "cls", *imported)', 'sub.value.id in ("self", "cls")', SIBLING_CASE),
-    ("a method named in a tuple of the class is not followed", "                found.update(text for text in listed.get(node, {}).get(sub.attr, ()) if text in defs)\n", "", CASE_LIST),
-    ("a tuple of names is read for any attribute and any string", "                found.update(text for text in listed.get(node, {}).get(sub.attr, ()) if text in defs)\n",
+    ("a method of self is not followed", 'sub.value.id in ("self", "cls", *imported, *classes, *objects)', 'sub.value.id in ("cls", *imported, *classes, *objects)', CASE_LIST),
+    ("a function named through an imported module is not followed", 'sub.value.id in ("self", "cls", *imported, *classes, *objects)',
+     'sub.value.id in ("self", "cls", *classes, *objects)', SIBLING_CASE),
+    ("a method named in a tuple of the class is not followed", LISTED, "", CASE_LIST),
+    ("a tuple of names is read for any attribute and any string", LISTED,
      "                found.update(text for items in listed.get(node, {}).values() for text in items)\n", CASE_LIST),
+    # #13
+    ("a string constant in a tuple of names is followed as a method", LISTED,
+     "                found.update(text for text in listed.get(node, {}).get(sub.attr, ()) if text in defs)\n", CASE_LIST),
+    # #9
+    ("a clock kept under a name is not a function that reads one", "                if isinstance(node, ast.Assign) and reads_a_clock(node.value, modules, names):\n",
+     "                if False:\n", CASE_LIST),
+    ("a clock kept under a name in a class is not read", "        for holder in [each] + [n for n in each.body if isinstance(n, ast.ClassDef)]:\n",
+     "        for holder in [each]:\n", CASE_LIST),
+    ("a clock kept under a name in the module is not read", "        for holder in [each] + [n for n in each.body if isinstance(n, ast.ClassDef)]:\n",
+     "        for holder in [n for n in each.body if isinstance(n, ast.ClassDef)]:\n", CASE_LIST),
+    ("a name that holds no clock is read as one", "reads_a_clock(node.value, modules, names):\n                    for target", "True:\n                    for target", CASE_LIST),
+    ("a star import brings in no clock", '            if any(a.name == "*" for a in node.names):\n', "            if False:\n", CASE_LIST),
+    ("a star import brings in no clock, in the finder", '            if any(a.name == "*" for a in node.names):\n', "            if False:\n", FINDER),
+    ("the clock of a loop is not read", '"loop" in ast.unparse(sub.value).lower()', "False", CASE_LIST),
+    ("the clock of a loop is not read, in the finder", '"loop" in ast.unparse(sub.value).lower()', "False", FINDER),
+    ("a time method of any object is a clock", '"loop" in ast.unparse(sub.value).lower()', "True", CASE_LIST),
+    ("a method of an instance of a class is not followed", "isinstance(n, ast.Assign) and made_by_a_class(n.value)", "isinstance(n, ast.Assign) and False", CASE_LIST),
+    ("a method of an object made in the call is not followed", "elif isinstance(sub, ast.Attribute) and (made_by_a_class(sub.value)", "elif isinstance(sub, ast.Attribute) and (False", CASE_LIST),
+    ("a method named through its class is not followed", "*imported, *classes, *objects)", "*imported, *objects)", CASE_LIST),
+    ("a method is followed through any object", 'isinstance(sub.value, ast.Name) and sub.value.id in ("self", "cls", *imported, *classes, *objects)',
+     "isinstance(sub.value, ast.Name)", CASE_LIST),
     ("the tuples of names of every class are one", "        kept = {}\n", "        kept = listed.setdefault(None, {})\n", CASE_LIST),
     ("setUp is not counted for the class", "        hooked = module_hooked or any(timed(n) for n in body if n.name in HOOKS)\n", "        hooked = module_hooked\n", CASE_LIST),
     ("setUpClass is not counted for the class", '"setUpClass", ', "", CASE_LIST),
