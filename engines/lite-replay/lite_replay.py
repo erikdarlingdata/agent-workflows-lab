@@ -265,6 +265,10 @@ class Replay:
         return json.dumps({**doc, "captured_at": self.window["captured_at_text"]})
 
     def handle(self, request):
+        if isinstance(request, dict) and isinstance(request.get("id"), (list, dict)):
+            # JSON-RPC 2.0 allows an id of text, a number or null. The answer echoes the id, and on Python 3.10 and 3.11 an id that
+            # nests just under the recursion limit parses and then cannot be written back, which dropped the connection.
+            return rpc_error(None, -32600, "the id must be text, a number or null")
         if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
             return rpc_error(request.get("id") if isinstance(request, dict) else None, -32600, "not a JSON-RPC 2.0 request")
         method, request_id = request["method"], request.get("id")
@@ -348,16 +352,11 @@ class ReplayHandler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):  # a body nested past the recursion limit is refused like any other bad JSON
             self._send(400, rpc_error(None, -32700, "the request is not JSON"))
             return
-        try:
-            response = self.replay.handle(request)
-            if response is None:
-                self._send(202)
-            else:
-                self._send(200, response)
-        except RecursionError:
-            # On Python 3.10 and 3.11 an `id` that nests just under the limit parses, and the answer that echoes it is nested one
-            # level deeper, so json.dumps in _send hits the limit and nothing has been written yet. The same 400 as the parse gives.
-            self._send(400, rpc_error(None, -32700, "the request is not JSON"))
+        response = self.replay.handle(request)
+        if response is None:
+            self._send(202)
+        else:
+            self._send(200, response)
 
     def log_message(self, fmt, *args):
         pass  # the log would hold the paths of calls, and nothing reads it
