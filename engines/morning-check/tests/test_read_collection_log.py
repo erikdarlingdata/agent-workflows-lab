@@ -864,11 +864,11 @@ class TokenWithALineBreak(unittest.TestCase):
         with unittest.mock.patch.object(read_collection_log, "mc", mc):
             for token in self.SHAPES:
                 # A refusal of http.client for the header of the call, as the real client words it.
-                def quoted(url, token_given, name, arguments, timeout=60, token=token):
+                def quoted(url, token_given, name, arguments, timeout=60, deadline=None, token=token):
                     raise ValueError(f"Invalid header value {('Bearer ' + token).encode()!r}")
 
                 # A LiteCallError of call_lite_tool, whose text an earlier step already wrote with escapes.
-                def escaped(url, token_given, name, arguments, timeout=60, token=token):
+                def escaped(url, token_given, name, arguments, timeout=60, deadline=None, token=token):
                     raise claude_cli.LiteCallError("bad " + mc_common.shown(token) + " given")
 
                 for failing in (quoted, escaped):
