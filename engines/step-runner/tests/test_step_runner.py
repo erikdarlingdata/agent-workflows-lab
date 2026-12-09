@@ -240,6 +240,7 @@ class RunnerServer(unittest.TestCase):
                 head, _, body = raw.partition(b"\r\n\r\n")
                 self.assertEqual(int(head.split(b" ", 2)[1]), expected)
                 self.assertEqual(raw.count(b"HTTP/1.0 "), 1)
+                self.assertNotIn(b"<", body)  # not the HTML page of the base server
                 assert_stop(self, json.loads(body))
 
     def test_an_answer_of_the_base_server_closes_the_connection_even_when_the_runner_keeps_connections_alive(self):
