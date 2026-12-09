@@ -14,7 +14,9 @@ A head that cannot be fetched (it fails, or takes over FETCH_SECONDS) gets the r
 pairs are merged in one run, and the report says so when that cuts.
 
 The report is a table for the job summary and never a failure by itself. The exit code is 1 only when the check could not run: a
-list or a merge-tree that did not answer, so a table is never written for a check that did not happen.
+list or a merge-tree that did not answer, or no head fetched at all (an expired token fails every fetch), so a green job is never
+shown for a check that did not happen. One failed fetch among fetched heads is a row and exit 0. When a head was not fetched or
+MAX_PAIRS cut the pairs, the line under the pairs table says it covers only the pairs that were checked.
 Python 3.10 or later, standard library only.
 """
 
@@ -135,9 +137,17 @@ CELL_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\\": "\\\\", "|": "\\|"
                 "[": "\\[", "]": "\\]", "\r": " ", "\n": " "}
 
 
+# `www.` starts an autolink in GitHub's Markdown, and `www\.` does not.
+WWW = re.compile(r"www\.", re.IGNORECASE)
+
+
 def cell(text):
-    """A table cell that shows the text as it is: no markup of the text renders, and it cannot end the cell."""
-    return "".join(CELL_ESCAPES.get(char, char) for char in text)
+    """A table cell that shows the text as it is: the HTML and Markdown markup of the text does not render, a `www.` is escaped so
+    that it does not become a link, and the text cannot end the cell. Still passing through: an address with an `@` is linked by
+    the renderer whatever is put before it, and right-to-left (bidi) and zero-width characters arrive raw, so a name that uses them
+    shows reversed or with nothing between its letters. The link text is its own target and nothing else renders."""
+    escaped = "".join(CELL_ESCAPES.get(char, char) for char in text)
+    return WWW.sub(lambda found: found.group()[:-1] + "\\.", escaped)
 
 
 def render(base, against_main, pairs, left_out, cut=None, not_fetched=()):
@@ -160,6 +170,8 @@ def render(base, against_main, pairs, left_out, cut=None, not_fetched=()):
         lines += ["| PR | PR | conflicted files |", "|---|---|---|"]
         for (a, b), files in sorted(pairs.items()):
             lines.append(f"| #{a} | #{b} | {cell(', '.join(files))} |")
+    elif not_fetched or cut:
+        lines.append("No pair that was checked conflicts. This covers only the pairs that were checked, and the lines below say what was not.")
     else:
         lines.append("No pair of pull requests conflicts.")
     if cut:
@@ -233,6 +245,10 @@ def main(argv=None):
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as f:
             f.write(report)
+    # The report is written first, so it names every head. With none fetched nothing was checked, and a green job would say it was.
+    if opened and not heads:
+        print("no head was fetched, so nothing was checked", file=sys.stderr)
+        return 1
     return 0
 
 
