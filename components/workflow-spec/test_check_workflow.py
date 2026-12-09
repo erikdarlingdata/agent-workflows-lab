@@ -157,10 +157,13 @@ def every_sibling_readable(entries, index):
     return {e["id"]: cw.kind_of(e) for e in entries if isinstance(e, dict) and isinstance(e.get("id"), str)}
 
 
+REAL_EXPORTS_OF = cw.exports_of
+
+
 def loop_ids_exported(entry):
-    names = cw.exports_of(entry)
+    names = REAL_EXPORTS_OF(entry)
     for inner in cw.entries_of(entry.get("do")):
-        names += cw.exports_of(inner)
+        names += REAL_EXPORTS_OF(inner)
     return names
 
 
