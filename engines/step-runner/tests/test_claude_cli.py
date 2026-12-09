@@ -1146,6 +1146,23 @@ class RunWithFakes(unittest.TestCase):
                                                                  ("get_w", 5, True)], server),
                                  {"get_y": [True], "get_z": [True], "get_w": [True]})
 
+    def test_a_blank_or_non_text_server_name_is_another_server_for_the_not_called_for_this_server_line(self):
+        # Only a missing name is this server's here. A blank or non-text name names no server, so a cited tool whose only
+        # call gave one was not called for this server, and the line names it (a tool read for no usable server does not
+        # keep an ok status).
+        cites = {"evidence": [{"tool": t} for t in ("get_x", "get_y", "get_z", "get_w", "get_q")]}
+        calls = [("get_x", "", False), ("get_y", 5, False), ("get_z", "  ", False), ("get_w", None, False),
+                 ("get_q", ["a"], False)]
+        self.assertEqual(claude_cli.cited_for_other_servers_only(cites, calls, "test-server-1"),
+                         ["get_x", "get_y", "get_z", "get_q"])
+        # The same name spelled with other case and spaces at the ends is this server, a missing name is too.
+        self.assertEqual(claude_cli.cited_for_other_servers_only(
+            {"evidence": [{"tool": "get_x"}]}, [("get_x", "test-server-1", True)], " TEST-SERVER-1"), [])
+        self.assertEqual(claude_cli.cited_for_other_servers_only(
+            {"evidence": [{"tool": "get_x"}]}, [("get_x", " Test-Server-1\t", True)], "test-server-1"), [])
+        self.assertEqual(claude_cli.cited_for_other_servers_only(
+            {"evidence": [{"tool": "get_x"}]}, [("get_x", None, True)], "test-server-1"), [])
+
     def test_a_cited_tool_called_only_for_another_server_is_not_checked(self):
         # #479: the finding is for one server and the tool answered well, but for another one, so the write-up has
         # nothing that this tool read for this server.
