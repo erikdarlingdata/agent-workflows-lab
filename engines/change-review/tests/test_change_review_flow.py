@@ -22,10 +22,17 @@ def ledger_calls(row):
     return [c["call"]["call"] for c in row["ledger"]]
 
 
+def trail(row):
+    """The steps of a row with their words, for the message of a failed assertion."""
+    return "\n".join(f"{c['step']}: {(c['answer'] or {}).get('status')} {(c['answer'] or {}).get('outcome')} "
+                     f"{json.dumps((c['answer'] or {}).get('reasons') or (c['answer'] or {}).get('message'))[:300]}"
+                     for c in row["calls"])
+
+
 class TheFirstCase(unittest.TestCase):
     def test_a_ready_change_is_noted_and_the_run_succeeds(self):
         row = d.play(d.CASES[0])
-        self.assertEqual((row["outcome"], row["run_status"]), ("noted", "succeeded"))
+        self.assertEqual((row["outcome"], row["run_status"]), ("noted", "succeeded"), trail(row))
         self.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_step", "finish_run"])
 
 
