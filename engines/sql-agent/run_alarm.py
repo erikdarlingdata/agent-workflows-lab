@@ -375,9 +375,19 @@ def windows_reason(path):
                 return f"its rights could not be read: icacls exit code {code}"
             with open(saved, "rb") as handle:
                 data = handle.read()
-            # icacls /save writes UTF-16 with no byte order mark, which decode() takes for UTF-8. The text is split at the line feed only:
-            # splitlines() also breaks at U+0085, U+2028 and U+2029, which a Windows name may hold, and that moves the DACL line (#65).
-            lines = (data.decode("utf-16-le") if data[1:2] == b"\x00" else decode(data)).split("\n")
+            # icacls /save writes UTF-16-LE with no byte order mark, which decode() takes for UTF-8. It is told from the bytes as a
+            # whole (a mark, or a zero byte anywhere: the DACL line is ASCII, so each of its characters has a zero high byte, and
+            # UTF-8 text holds none), not from the second byte: a leaf name that starts at U+0100 or above (Cyrillic, CJK, emoji)
+            # has no zero there, and the text would be read as UTF-8 and refused as "icacls wrote no DACL". An odd length is
+            # still refused as undecodable, as it was. The text is split at the line feed only: splitlines() also breaks at
+            # U+0085, U+2028 and U+2029, which a Windows name may hold, and that moves the DACL line (#65).
+            if data[:2] == b"\xff\xfe":
+                text = data.decode("utf-16")
+            elif b"\x00" in data:
+                text = data.decode("utf-16-le")
+            else:
+                text = decode(data)
+            lines = text.split("\n")
         except UnicodeDecodeError:
             return "its rights could not be read: icacls wrote text that cannot be decoded"
         except (CommandMissing, CommandTimeout, OSError) as error:

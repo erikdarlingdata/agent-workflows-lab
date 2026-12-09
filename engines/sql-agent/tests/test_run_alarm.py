@@ -1699,6 +1699,11 @@ def case_windows_rights_are_read_with_icacls():
         # A name that holds U+0085, U+2028 or U+2029 is still one name line (#65): the DACL is the line after it.
         *[(f"a default folder whose name holds U+{mark:04X}", acl_tools(DEFAULT_FOLDER_SDDL, name_line=f"C:\\Alarm{chr(mark)}Host"), "it can be changed by AU")
           for mark in (0x85, 0x2028, 0x2029)],
+        # icacls /save writes UTF-16-LE with no byte order mark. A name that starts at U+0100 or above has no zero byte in its
+        # first character, so the text is told as UTF-16 from the bytes as a whole, and the DACL line is still read (PR 82 review).
+        *[(f"a default folder whose name starts with {label}", acl_tools(DEFAULT_FOLDER_SDDL, name_line=first + "AlarmHost"), "it can be changed by AU")
+          for label, first in (("a Cyrillic letter", chr(0x0416)), ("a CJK character", chr(0x4E2D)), ("an emoji", chr(0x1F600)),
+                               ("U+0100", chr(0x0100)), ("a control character", chr(0x01)))],
         ("a name line and no DACL line", acl_tools(None, raw="D:\\AlarmHost\r\n\r\n".encode("utf-16-le")), "its rights could not be read: icacls wrote no DACL"),
         ("whoami fails", acl_tools(MODIFY_FOLDER_SDDL, whoami=None), f"it can be changed by {JOB_SID}"),
         ("whoami is missing", acl_tools(MODIFY_FOLDER_SDDL, missing=("whoami",)), f"it can be changed by {JOB_SID}"),
