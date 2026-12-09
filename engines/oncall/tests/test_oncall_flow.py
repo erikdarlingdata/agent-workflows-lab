@@ -44,7 +44,7 @@ def unread_as(word):
             "finding_id": finding["id"], "server": finding["server"], "window_start": finding["window_start"],
             "window_end": finding["window_end"], "status": word, "verdict": "needs_person",
             "summary": "No tool was called, so the blocking could not be checked.", "evidence": [],
-            "could_not_check": [{"part": "blocking", "tool_status": "not_called"}]}}
+            "could_not_check": [{"part": "blocking", "tool_status": word if word == "not_collected" else "not_called"}]}}
     return unread
 
 
