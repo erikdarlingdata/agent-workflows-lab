@@ -64,7 +64,7 @@ Never run lab code on the server of a client. Test on your own test instance. If
 
 ### Pull request reviews
 
-Three contributors build the lab: `field-1`, `field-2` and `erik-session`. Nobody owns an area. The owner gives each field contributor a brief. Each contributor reviews every pull request that another contributor wrote.
+Three contributors build the lab: `field-1`, `field-2` and `erik-session`. Nobody owns an area. The owner gives each field contributor a brief. One field contributor who did not write a pull request reviews it. A pull request of a kind that "Branches and pull requests" lists gets a second reviewer as well.
 
 Read the diff and run the test of the component. Then post one review:
 
@@ -74,17 +74,18 @@ gh pr review <number> -R erikdarlingdata/agent-workflows-lab --comment --body-fi
 
 GitHub does not let an account approve its own pull request, so every review is a comment review, and each review carries a signature.
 
-Start the review with one of these verdict lines: `Verdict: merge`, `Verdict: fix first`, or `Verdict: do not merge`. On the second line, sign the review with your contributor name, for example `Reviewer: field-1`. On a line of its own (the third line by habit, and the filter below accepts it on any line), name the commit that you reviewed, in full: `Head reviewed: <the 40 characters of the head commit>`. Get it with `gh pr view <number> -R erikdarlingdata/agent-workflows-lab --json headRefOid --jq .headRefOid`. Then list the findings. For each finding, give the file, the line, the problem and the fix.
+Start the review with one of these verdict lines: `Verdict: merge`, `Verdict: fix first`, or `Verdict: do not merge`. Give `Verdict: fix first` when the review finds a Blocker or a High. Give `Verdict: do not merge` only when the approach is wrong. Otherwise give `Verdict: merge`, and list each Medium and Low for the author to fix in the pull request or in an issue. A later review of a new head reads only the new commits and the earlier findings. There too, only a Blocker or a High holds the merge. On the second line, sign the review with your contributor name, for example `Reviewer: field-1`. On a line of its own (the third line by habit, and the filter below accepts it on any line), name the commit that you reviewed, in full: `Head reviewed: <the 40 characters of the head commit>`. Get it with `gh pr view <number> -R erikdarlingdata/agent-workflows-lab --json headRefOid --jq .headRefOid`. Then list the findings. For each finding, give the file, the line, the problem and the fix.
 
-A review counts only when both of these are true:
+A review counts only when all of these are true:
 
 - Its author has write access to the repository. A review from any other account is read as no review.
 - Its `Head reviewed:` line names the current head commit of the pull request. A review of an older head, and a review with no such line, is read as no review. When the author pushes again, the pull request needs a new review.
+- Its `Reviewer:` line names a field contributor (`field-1` or `field-2`) who did not write the pull request. Every contributor posts from the same account, so the account check above cannot tell a reviewer from the writer of the pull request.
 
 To see the reviews that count for a pull request, run this command. It lists each review that counts, with its verdict line:
 
 ```
-gh pr view <number> -R erikdarlingdata/agent-workflows-lab --json headRefOid,reviews --jq '.headRefOid as $head | [.reviews[] | select(.author.login | IN("erikdarlingdata")) | select(.body | split("\n") | map(rtrimstr("\r")) | any(. == "Head reviewed: " + $head)) | {author: .author.login, submitted: .submittedAt, verdict: (.body | split("\n")[0])}]'
+gh pr view <number> -R erikdarlingdata/agent-workflows-lab --json headRefOid,reviews --jq '.headRefOid as $head | [.reviews[] | select(.author.login | IN("erikdarlingdata")) | select(.body | split("\n") | map(rtrimstr("\r")) | any(. == "Head reviewed: " + $head)) | {author: .author.login, reviewer: ([.body | split("\n")[] | rtrimstr("\r") | select(startswith("Reviewer: "))][0]), submitted: .submittedAt, verdict: (.body | split("\n")[0] | rtrimstr("\r"))}]'
 ```
 
 The list in `IN(...)` holds the logins that have write access. Today that is `erikdarlingdata`, the owner of the repository (`gh api repos/erikdarlingdata/agent-workflows-lab --jq .owner.login` prints it). List the other logins that have write access with `gh api repos/erikdarlingdata/agent-workflows-lab/collaborators --jq '.[] | select(.permissions.push) | .login'`, and add each one to the list. An empty result means that the pull request has no review that counts.
@@ -110,6 +111,15 @@ If you know a way that the design of the lab breaks in practice, open an issue w
 - Open the pull request as a draft. Add the label `component` and the label of your contributor name (`field-1`, `field-2` or `erik-session`).
 - Mark the pull request ready when the test passes and the deny list check is clean.
 - Write no attribution trailer in a commit message, a pull request body, a review, an issue or a comment: no `Co-Authored-By` line, no session link and no "Generated with" line. Start each pull request body, issue and comment with a `Contributor:` line that names the author instead (a review starts with its verdict line and is signed by its `Reviewer:` line). GitHub's default squash message copies the trailers of the branch's commits, so whoever merges writes the squash message without them.
-- Never push to `main` and never force-push. A pull request merges when its own CI is green, it has at least one review that counts, and the latest verdict of every reviewer who reviewed it says merge and names its current head. Erik, his session for this repository, or a field contributor he has asked to merge it may merge it.
+- Never push to `main` and never force-push. A pull request merges only when all of these are true:
+  - Its own CI is green.
+  - It has a review that counts (see "Pull request reviews").
+  - It has a second reviewer as well when it does one of these things:
+    - It changes code that handles a secret, a token or a key.
+    - It writes to the ledger or to SQL Server.
+    - It changes what a report says is true.
+  - The latest verdict of each reviewer is `Verdict: merge`, in a review whose `Head reviewed:` line names the current head.
+
+  The owner, erik-session, or a field contributor whom the owner has asked to merge it may merge it.
 - Never print, log or commit the GitHub token.
 - If you cannot push to GitHub, make a patch with `git format-patch origin/main --stdout > <name>.patch` and give the patch to Erik.
