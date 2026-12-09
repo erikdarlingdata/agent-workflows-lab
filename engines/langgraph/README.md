@@ -93,7 +93,7 @@ Run every command from the root of the repository, in a terminal of its own wher
    STUB_DIR=~/first-run-out .venv/bin/python engines/step-runner/step_runner.py --config ~/first-run-config.json --steps engines/step-runner/steps-no-server.json
    ```
 
-   On Windows, `~` is not your user folder in the options of the runner: a Command Prompt passes it on unchanged, the runner finds no file of that name, and it starts on its default config with no message. So write `%USERPROFILE%` in a Command Prompt, as below. First put the folder of `openssl` on the PATH of this terminal (the Install section names it). In a Command Prompt, run:
+   On Windows, `~` is not your user folder in the options of the runner: a Command Prompt passes it on unchanged, the runner finds no file of that name, and it stops at start with one line that names the path and a non-zero exit. So write `%USERPROFILE%` in a Command Prompt, as below. First put the folder of `openssl` on the PATH of this terminal (the Install section names it). In a Command Prompt, run:
 
    `set PATH=C:\Program Files\Git\mingw64\bin;%PATH%`
 
@@ -187,7 +187,7 @@ For a real night, run Lite itself, which listens on port 5151, in place of the r
 
 ## Run
 
-Start the step runner as its README says, then run each command from the root of the repository. The calls to the runner and to Lite carry the runner key and the Lite token, so they never use a proxy, whatever `http_proxy` or the system settings say, and no check of the host is made: every address goes direct, because the lab runs on one computer:
+Start the step runner as its README says, on a machine where no other account can run programs, then run each command from the root of the repository. The calls to the runner and to Lite carry the runner key and the Lite token, so they never use a proxy, whatever `http_proxy` or the system settings say, and no check of the host is made: every address goes direct, because the lab runs on one computer:
 
 ```
 .venv/bin/python engines/langgraph/morning_check.py run --checkpoints <file> --thread <id> [--request <file>] --lite-url http://127.0.0.1:5161/
