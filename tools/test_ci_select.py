@@ -308,8 +308,9 @@ def windows_only_skip_files():
     """The test files of the tree with a unittest skip that holds on Linux and not on Windows: a skipUnless or a skipIf on os.name
     or sys.platform, or an `if` on one that raises SkipTest or calls skipTest. Each condition is run once with the values of each
     system, so skipUnless(os.name == "nt"), skipIf(os.name != "nt") and skipUnless(sys.platform.startswith("win")) all count, and
-    skipIf(os.name == "nt") does not. A name other than os and sys is taken to hold (Holds), so a second part of a condition is not
-    the reason a skip is missed."""
+    skipIf(os.name == "nt") does not. A name other than os and sys is taken to hold (Holds) when it stands alone, as an attribute or
+    as a call (X, X.y, shutil.which("cmd")), so a second part of that kind is not the reason a skip is missed. A second part that
+    compares one (X == "a", platform.system() == "Linux", X in (...)) or negates one (not X) is False, and a skip behind it is missed."""
     systems = {"Windows": ("nt", "win32"), "Linux": ("posix", "linux")}
     found = {}
     for rel in tree_test_files():
@@ -344,9 +345,10 @@ def case_every_test_file_with_a_windows_only_skip_is_in_the_windows_set(m):
 
 def case_the_windows_only_skip_finder_counts_a_skip_unless_and_not_a_skip_if_on_windows(m):
     """The finder is what the case above stands on: a skip that holds on Linux only is found, and a skip of Windows is not. The decorators
-    come first. After them a condition with a second part the finder cannot evaluate (a name other than os and sys), and the skips that
+    come first. After them a condition with a second part that is an attribute or a call of a name other than os and sys, and the skips that
     are no decorator: an `if` on os.name or sys.platform that raises SkipTest or calls skipTest, at module level, in setUpClass and in a
-    case (a skip of Windows, or an `if` with no skip in it, is not found)."""
+    case, in the body or the else branch, also as `return self.skipTest(...)` (a skip of Windows, or an `if` with no skip in it, is not
+    found). Last the condition itself: one with a lambda or a comprehension in it reads os and sys from the globals."""
     problems = []
     on_class = "import os, sys, unittest\n@{}\nclass T(unittest.TestCase):\n    pass\n"
     in_class = "import os, sys, unittest\nclass T(unittest.TestCase):\n{}"
