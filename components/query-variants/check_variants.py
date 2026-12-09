@@ -399,6 +399,7 @@ CALL_START = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*)?[^\s;,()=@][^\s;,()=]
 # which is no valid call, so no case reads it (#187, field-1 review of PR 186, round 3, plant G7).
 CALL_START_TAIL = re.compile(r"[^\s;,()=]*" + CALL_NAME_JOIN + "*")
 MONEY_VALUE = r"[$\u00a2-\u00a5\u09f2\u09f3\u0e3f\u17db\u20a0-\u20b1\ufdfc\ufe69\uff04\uffe0\uffe1\uffe5\uffe6]"
+MONEY_SYMBOL = re.compile(MONEY_VALUE)
 CALL_ARGUMENTS = re.compile(r"(?:\s|,|=|@\w" + NAME_CHAR + "*" + WORD_END
                             + r"|N?''|\"\"|\[\]|\.?\d[\w.]*(?![\w.])|[-+]|" + MONEY_VALUE
                             + r"|\b(?:out|output|default|null)\b)*", re.IGNORECASE)
@@ -539,6 +540,15 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
                 out.append(number.group(0) + tail)
                 shape += number.group(0) + tail
                 i = number.end()
+            elif (i + 1 < n and sql[i + 1] in "-+" and MONEY_SYMBOL.match(sql[i])
+                  and (sql[i] != "$" or i == 0 or not re.match(r"[\w$#@]", sql[i - 1]))):
+                # A currency symbol takes the sign after it, with no digit needed, as the exponent of a number does, so the two
+                # hyphens of $--1 are a sign and a minus, not a comment: on SQL Server 2025, SELECT $--1 AS a SELECT 2 AS b runs
+                # both statements, with $ and with a pound sign, and $+ takes its sign too. A $ inside a name (a$--1) is part
+                # of the name, so the hyphens there still start a comment.
+                out.append(sql[i:i + 2])
+                shape += sql[i:i + 2]
+                i += 2
             else:
                 # SQL Server reads U+200B as white space, so the cleaned text and the shape text hold a space for it (#209).
                 char = " " if sql[i] in SERVER_SPACES else sql[i]
@@ -1406,7 +1416,8 @@ def variant_problems(variant, original_sql, max_chars, earlier_names):
                         "so the check refuses it also when the original holds the same write")
     # A read of such a table is refused too when the original does not name it: a read of #original_results or #variant_results lets
     # a variant copy the rows that the harness compares it against (#611, the decision on PR 625). A table that the original names
-    # stays readable, as a user's own #results does. A table that the text writes has its reason above already.
+    # stays readable, as a user's own #results does. A table that the text writes has its reason above already. The original is
+    # read by the always-rules too (original_problems), so a table that it names is one that it does not write.
     if not too_long:
         original_names = harness_names(original_sql)
         read = [t for t in harness_names(sql) if t not in batch and t not in original_names]
@@ -1415,6 +1426,18 @@ def variant_problems(variant, original_sql, max_chars, earlier_names):
                             "and the original does not name it, so a variant could read the rows that the harness compares it "
                             "against, and the check refuses it")
     return problems
+
+
+def original_problems(sql):
+    """The reasons that the original query text meets a rule that a variant is refused for whatever the original holds. The
+    original runs first, as variant 1, in the same session as the variants, and its text comes from the copied database, so it
+    is read by the same rules as a variant is, from the same function, and the two lists cannot drift apart. The text stands in
+    for the original and for the limit here, so every rule that compares a variant with the original passes, and the rules that
+    read the text alone are the ones that can answer. Only "the text is the original" is left out: it is true of this text by
+    construction."""
+    variant = {"variant_name": "name", "variant_sql": sql}
+    return [p for p in variant_problems(variant, sql, max(len(sql), 1), set())
+            if not p.startswith("the text is the original after")]
 
 
 def _result(status, passed=(), reasons=(), messages=()):

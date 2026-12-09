@@ -464,6 +464,11 @@ def no_request_for(finding, investigations, settings, words):
         return "the query text in the data is a preview, not the whole text", None, None
     if row.get("database_name") != settings["copy_of"]:
         return "the query is not in the database that the copy was made from", None, None
+    # The original runs first, as variant 1, in the session of the variants, and its text is in the copied database, so the rules that a
+    # variant is refused for whatever the original holds apply to it too. The same function lists them, so the two cannot drift.
+    held = check_variants.original_problems(sql)
+    if held:
+        return "the original query text meets a rule that the variants check always applies: " + " | ".join(held), None, None
     source = {"server": server, "database": row["database_name"], "query_id": query_id}
     try:
         split = split_parameters(sql)

@@ -21,6 +21,7 @@ input the gate cannot read or that is incomplete.
 """
 import copy
 import glob
+import hashlib
 import io
 import json
 import os
@@ -757,6 +758,22 @@ class RequestTests(unittest.TestCase):
 
     def test_an_action_that_could_print_as_another_action_is_refused(self):
         self.assertEqual(hidden_problems(), [])
+
+    def test_the_shown_payload_has_no_character_outside_ascii_and_the_signed_hash_is_unchanged(self):
+        # Hebrew letters (a right-to-left run), a Hangul filler, a braille blank and a Khmer vowel sign are in no category that
+        # hidden_characters refuses, so the shown text had to carry them as escapes for the approver to see them.
+        statement = "SELECT N'אבג' AS a; -- ㅤᅟ⠀឴ DROP TABLE dbo.Posts;"
+        action = dict(SELECT_ONE, payload={"statement": statement, "note": "café"})
+        got = approval_gate.request(dict(REQUEST_INPUT, action=action))
+        self.assertEqual((got["status"], got["reasons"]), ("ok", []))
+        shows = got["request"]["shows"]
+        self.assertTrue(shows.isascii(), shows)
+        lines = shows.split("\n")
+        start = lines.index("Exactly this payload:") + 1
+        end = next(k for k, line in enumerate(lines) if line.startswith("Payload hash: "))
+        self.assertEqual(json.loads("\n".join(lines[start:end])), action["payload"])
+        canonical = json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        self.assertEqual(got["request"]["payload_hash"], hashlib.sha256(canonical.encode("utf-8")).hexdigest())
 
     def test_an_action_with_a_key_that_is_never_shown_and_a_request_with_no_link_are_refused(self):
         self.assertEqual(request_input_problems(), [])

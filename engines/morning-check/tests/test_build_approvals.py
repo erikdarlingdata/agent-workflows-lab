@@ -324,6 +324,23 @@ def case_a_query_text_preview_gets_no_request(mod, env):
     one_reason(mod, env, preview, findings=[finding(rows=[r])])
 
 
+def case_an_original_that_meets_a_rule_that_is_always_applied_gets_no_request(mod, env):
+    # The original runs first, as variant 1, in the session of the variants, so a rule that refuses a variant whatever the original
+    # holds refuses the original too, and the finding gets no request with the reasons of the variants check.
+    prefix = "the original query text meets a rule that the variants check always applies: "
+    for label, text, wanted in (
+            ("a USE after a dollar sign and two minus signs on one line", SQL + " AND 1 = $--1; USE master;", "the text holds USE"),
+            ("a BEGIN TRANSACTION", SQL + ";\nBEGIN TRANSACTION;", "the text opens a transaction"),
+            ("a write to the table of the harness", "UPDATE #original_results SET x = 1;", "#original_results"),
+            ("a zero-width space", SQL + "​", "zero-width or format character"),
+            ("a procedure named by a variable", "EXEC @p;", "procedure that is named by a variable")):
+        skipped, out = reasons_of(mod, env, findings=[finding(rows=[row(query_text=text)])])
+        assert [s["finding_id"] for s in skipped] == ["cpu_regression-test-server-1"], (label, skipped)
+        reason = skipped[0]["reason"]
+        assert reason.startswith(prefix) and wanted in reason, (label, reason)
+        assert out["variants_inputs"] == [] and out["continue"] is False, (label, out)
+
+
 def case_another_database_gets_no_request(mod, env):
     for name in ("OtherDb", "sourcedb", None):
         one_reason(mod, env, "the query is not in the database that the copy was made from",
@@ -2508,6 +2525,8 @@ PLANTS = [
     ("a preview of the text passes", 'if row.get("query_text_truncated") is not False:', 'if row.get("query_text_truncated") is True:',
      "a_query_text_preview_gets_no_request"),
     ("a preview is not checked", 'if row.get("query_text_truncated") is not False:', "if False:", "a_query_text_preview_gets_no_request"),
+    ("the original is not read by the rules that always apply", "    held = check_variants.original_problems(sql)\n", "    held = []\n",
+     "an_original_that_meets_a_rule_that_is_always_applied_gets_no_request"),
     ("any database gets a request", 'if row.get("database_name") != settings["copy_of"]:', "if False:",
      "another_database_gets_no_request"),
     ("the database is compared in any case", 'row.get("database_name") != settings["copy_of"]',

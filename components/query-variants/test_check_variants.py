@@ -2100,6 +2100,17 @@ def cases():
     # first --' and runs USE on its middle line.
     ev("a-use-after-a-bare-e-and-two-minus-signs-on-one-line-is-refused", refused(after_number("1e", "--1; USE master;"), R_USE))
     ev("a-quote-after-a-bare-e-and-two-minus-signs-opens-quoted-text", accepted(after_number("1e", "--'\nUSE master;\n--'")))
+    # A currency symbol takes the sign after it with no digit, as the exponent does. On SQL Server 2025, SELECT $--1 AS a SELECT 2
+    # AS b runs both statements, with a dollar sign and with a pound sign, so the two minus signs are a sign and a minus and the
+    # rest of the line is code. $+--1 reads $+ and then a comment, so the second statement of that text does not run. A $ that ends
+    # a name (a$--1) is part of the name, and the minus signs after it are a comment.
+    ev("a-use-after-a-dollar-sign-and-two-minus-signs-on-one-line-is-refused", refused(after_number("$", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-pound-sign-and-two-minus-signs-on-one-line-is-refused", refused(after_number("£", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-euro-sign-and-two-minus-signs-on-one-line-is-refused", refused(after_number("€", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-dollar-sign-and-a-plus-sign-and-two-minus-signs-is-a-comment", accepted(after_number("$+", "--1; USE master;")))
+    ev("a-use-after-a-pound-sign-and-a-plus-sign-and-two-minus-signs-is-a-comment", accepted(after_number("£+", "--1; USE master;")))
+    ev("a-use-after-a-dollar-sign-in-a-name-and-two-minus-signs-is-a-comment", accepted(
+        "SELECT p.Id AS a$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
 
     # #134 finding 4 (field-2): digits and exponents of two characters, a letter that is not ASCII, a longer sequence name of
     # one part and a line break that does not end an OUTPUT clause.
