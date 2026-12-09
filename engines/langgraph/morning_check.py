@@ -24,6 +24,7 @@ import os
 import re
 import socket
 import sqlite3
+import subprocess
 import sys
 import time
 import unicodedata
@@ -545,6 +546,11 @@ def token_walked(value, token):
         return TEXT_TOO_BIG
 
 
+# The most bytes of one Lite answer the engine reads. The largest page of the recorded nights in engines/lite-replay is
+# under 200 KB, so 8 MiB is far above a page that Lite gives.
+LITE_ANSWER_MAX_BYTES = 8 * 1024 * 1024
+
+
 class LiteMCP:
     """Lite's tools over MCP: one JSON-RPC tools/call POST to the Streamable HTTP address with a bearer token, read as a JSON
     answer or as the first data line of an event stream. It gives back the tool's text parsed as JSON, which is what the
@@ -561,7 +567,12 @@ class LiteMCP:
                    "Accept": "application/json, text/event-stream"}
         try:
             with OPENER.open(urllib.request.Request(self.url, body, headers), timeout=60) as resp:
-                text = resp.read().decode("utf-8")
+                # One byte past the cap is read, so an answer over it is told from one that ends at it. The engine is a
+                # long-running process and no step kill reaches this read, so the answer's size is bounded here.
+                raw = resp.read(LITE_ANSWER_MAX_BYTES + 1)
+            if len(raw) > LITE_ANSWER_MAX_BYTES:
+                return {"status": "error", "message": f"Lite's answer to {tool} is over {LITE_ANSWER_MAX_BYTES} bytes"}
+            text = raw.decode("utf-8")
         except urllib.error.HTTPError as e:
             return {"status": "error", "message": f"Lite answered {e.code} to {tool}"}
         except (OSError, ValueError, http.client.HTTPException) as e:
@@ -752,8 +763,47 @@ def checkpoint_file(path, command):
     """The SQLite connection to the checkpoint file. `run` makes the file when it is missing; `resume` and `state` open
     only a file that is there (mode=rw), so a typo in --checkpoints makes no new empty file and runs nothing."""
     mode = "rwc" if command == "run" else "rw"
-    uri = f"{Path(path).expanduser().resolve().as_uri()}?mode={mode}"
+    target = Path(path).expanduser().resolve()
+    if command == "run":
+        private_file(target)
+    uri = f"{target.as_uri()}?mode={mode}"
     return sqlite3.connect(uri, uri=True, check_same_thread=False)
+
+
+def private_file(path):
+    """Makes the checkpoint file when it is missing, readable by this user only, as the runner makes its key file
+    (load_or_create_key of step_runner.py). The file holds the night's Lite answers and the approver's raw token, and
+    SQLite would make it with the default mode of the umask. O_EXCL leaves a file that is there as it is. SQLite gives its
+    journal and wal files the mode of the database file, so they are private too. A file that cannot be made is the same
+    error as SQLite's own, so main prints the line it printed before."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    except OSError:
+        raise sqlite3.OperationalError("unable to open database file") from None
+    os.close(fd)
+    if os.name == "nt":
+        # Windows ignores the mode above. Drop the inherited permissions and keep only the current user.
+        user = os.environ.get("USERNAME")
+        done = user and subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(F)"],
+                                       capture_output=True).returncode == 0
+        if not done:
+            sys.stderr.write(f"warning: could not limit {path} to the current user, check its permissions\n")
+
+
+def json_object_file(path, flag):
+    """(the JSON object in the file, None), or (None, the `stopped` text) for a file that is not read or does not hold an
+    object. The text names the flag and the error's type only, never the file's text or path: the approval file holds the
+    approver's token. A null, a list or a bare value is refused here, since Command(resume=None) raises inside LangGraph
+    and a request that is not an object fails in the first node. RecursionError is JSON nested past the recursion limit."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as e:
+        return None, f"{flag} not read: {type(e).__name__}"
+    if not isinstance(doc, dict):
+        return None, f"{flag} is not a JSON object"
+    return doc, None
 
 
 def build_graph(step, lite, thread_id, resume_base=None):
@@ -1333,6 +1383,10 @@ def main(argv=None):
     config = {"configurable": {"thread_id": a.thread}}
     if a.lite_url and a.lite_replay:
         p.error("give --lite-url or --lite-replay, not both")
+    # With neither, `lite` is None and the first read of the servers fails after the run window and the ledger start ran,
+    # which leaves a started ledger run. `state` runs no node, so it needs no Lite.
+    if a.command != "state" and not (a.lite_url or a.lite_replay):
+        p.error("give --lite-url or --lite-replay")
     # Every command (run, resume, resume --listen, state) checks the token here, before any request and before the
     # checkpoint file is opened.
     refused = lite_token_refused(os.environ.get("LITE_MCP_TOKEN", "")) if a.lite_url else None
@@ -1380,7 +1434,10 @@ def main(argv=None):
                 return 1
             # No file sends an empty answer, which LangGraph 1.2.25 reads as an empty resume map: the run keeps waiting
             # and no node runs. Command(resume=None) fails inside LangGraph 1.2.25 with UnboundLocalError.
-            answer = json.loads(Path(a.approval).read_text(encoding="utf-8")) if a.approval else {}
+            answer, bad = json_object_file(a.approval, "--approval") if a.approval else ({}, None)
+            if bad:
+                print(json.dumps({"stopped": bad}))
+                return 1
             arg = Command(resume=answer)
         elif graph.get_state(config).next:
             # A pick-up from the checkpoint. A run past the wait ends with the fixes write, which refuses a link that is
@@ -1402,7 +1459,11 @@ def main(argv=None):
             print(json.dumps({"stopped": "Not run: the thread finished; a new run needs a new --thread"}))
             return 1
         else:
-            arg = {"request": json.loads(Path(a.request).read_text(encoding="utf-8")) if a.request else {}}
+            request, bad = json_object_file(a.request, "--request") if a.request else ({}, None)
+            if bad:
+                print(json.dumps({"stopped": bad}))
+                return 1
+            arg = {"request": request}
         try:
             # Each checkpoint is on disk before the next node starts, so a file that cannot be written stops the run at
             # the node whose checkpoint is the last one saved.
