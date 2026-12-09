@@ -126,9 +126,11 @@ class TheNight(unittest.TestCase):
         text, is_error = self.lite.call("get_wait_trend", {**WINDOW, "wait_type": "CXPACKET", "server_name": "lab-z"})
         self.assertTrue(is_error)
         self.assertIn("no recording of get_wait_trend for server lab-z", text)
-        got, is_error = self.lite.call("get_wait_trend", WINDOW)
-        self.assertFalse(is_error)
+        text, is_error = self.lite.call("get_wait_trend", WINDOW)  # Lite's argument filter, isError true (#197)
+        self.assertTrue(is_error)
+        got = json.loads(text)
         self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "wait_type"}))
+        self.assertIn("Missing required argument 'wait_type' for tool 'get_wait_trend'.", got["message"])
 
     def test_each_wait_type_of_the_night_answers_its_own_trend(self):
         seen = set()
