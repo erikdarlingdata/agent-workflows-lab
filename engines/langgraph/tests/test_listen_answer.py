@@ -94,14 +94,14 @@ def free_port():
 class Night:
     """A night at its wait, and `listen` on it in a thread, as `resume --listen` runs it."""
 
-    def __init__(self, d, name, steps, host="127.0.0.1"):
+    def __init__(self, d, name, steps, host="127.0.0.1", wait_seconds=90):
         self.steps, self.port, self.cp = steps, free_port(), str(Path(d) / f"cp-{name}.sqlite")
         self.base = f"http://{host}:{self.port}/w"
         conn = sqlite3.connect(self.cp, check_same_thread=False)
         self.graph = mc.build_graph(steps, lambda tool, args: {}, "t", self.base).compile(
             checkpointer=mc.WrittenLastSaver(conn))
         self.config = {"configurable": {"thread_id": "t"}}
-        end = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=90)
+        end = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=wait_seconds)
         approvals = {"exit_code": 0, "continue": True,
                      "output": {"status": "ok", "continue": True, "requests": [{"request_id": "r1"}],
                                 "wait_until": end.strftime("%Y-%m-%dT%H:%M:%SZ")}}
@@ -347,6 +347,38 @@ def main():
                 post(n.port, signer_headers(n.port, GOOD), signer_body(GOOD), timeout=40.0)
         n.ended.wait(30)
         flag(name, ok, f"status={got} check_resume_ran={ran} checkpoints_written={wrote} listener_lines={lines}")
+
+    # Refused answers are counted for each wait: every one resumes the graph and writes checkpoints, so after
+    # LISTEN_REFUSED_MAX of them the listener answers 429 and runs nothing, a signed answer included, until the wait ends.
+    cap = getattr(mc, "LISTEN_REFUSED_MAX", 10)
+    steps = Steps(fix_seconds=0.0)
+    n = Night(d, "refused-cap", steps, wait_seconds=25)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        refused = [post(n.port, signer_headers(n.port, "x"), signer_body("x"), timeout=20.0)[0] for _ in range(cap)]
+        ran, cps = steps.count("approval-check-resume"), n.checkpoints()
+        over = [post(n.port, signer_headers(n.port, "x"), signer_body("x"), timeout=20.0)[0] for _ in range(3)]
+        signed = post(n.port, signer_headers(n.port, GOOD), signer_body(GOOD), timeout=20.0)[0]
+        after_ran, after_cps, still_waiting = steps.count("approval-check-resume"), n.checkpoints(), n.next()
+    n.ended.wait(60)
+    lines = listener_lines(err)
+    flag("listen-refused-cap", refused == [403] * cap and over == [429] * 3 and signed == 429 and ran == cap
+         and after_ran == cap and after_cps == cps and still_waiting == ["wait_for_approval"] and len(lines) == 1,
+         f"refused={set(refused)} over={over} signed={signed} checks={ran}->{after_ran} checkpoints={cps}->{after_cps} "
+         f"listener_lines={len(lines)}")
+
+    # An Authorization header past LISTEN_AUTH_MAX is refused (431) before the graph sees it; one at the cap goes on.
+    auth_max = getattr(mc, "LISTEN_AUTH_MAX", 16384)
+    steps = Steps(fix_seconds=0.0)
+    n = Night(d, "auth-cap", steps)
+    cps = n.checkpoints()
+    long_value = GOOD + "a" * (auth_max - len("Bearer ") - len(GOOD) + 1)
+    over, _ = post(n.port, signer_headers(n.port, long_value), signer_body(GOOD), timeout=20.0)
+    ran, wrote = steps.count("approval-check-resume"), n.checkpoints() - cps
+    at_cap, _ = post(n.port, signer_headers(n.port, long_value[:-1]), signer_body(GOOD), timeout=40.0)
+    n.ended.wait(30)
+    flag("listen-auth-cap", over == 431 and ran == 0 and wrote == 0 and at_cap == 200,
+         f"over={over} check_resume_ran={ran} checkpoints_written={wrote} at_cap={at_cap}")
 
     def hosts(port, link_host):
         return mc.AnswerServer.hosts(types.SimpleNamespace(server_address=("127.0.0.1", port), link_host=link_host))

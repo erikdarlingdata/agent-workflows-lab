@@ -21,6 +21,11 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
   file moved from an open folder into a private one loses the entries it brought (Windows only, real icacls), and the same
   branch with a fake icacls and whoami and os.name set to nt on every system (the limit call, a refusal when it fails, no
   call for `state` or a folder, and a folder on drive D, whose name line starts with `D:`, read by its DACL line).
+  The same branch also covers a file that is there with an entry of its own for another account (reset, limited, read back,
+  and refused when the entry stays or the reset fails; a real icacls case on Windows), and a folder name with a line break
+  of Unicode or no name (the DACL is the second line).
+- replay-window: a --lite-replay answer that names another hours_back than the call asked for, and a call for a server that
+  a tool's map of servers does not hold, are `error` answers.
 - lite-required: `run` and `resume` with neither --lite-url nor --lite-replay exit 2 with "give --lite-url or
   --lite-replay", run no step (no ledger run is started), and make no checkpoint file; `state` needs no Lite.
 - approval-file-refused: `resume --approval` with a file that is not there, a folder, text that is not JSON, UTF-16 JSON,
@@ -290,8 +295,13 @@ class FakeWindows:
     writes `name` and then `sddl` for icacls /save, answers `limit_code` to the call that limits a file, and records each
     call as [program, argument, ...]."""
 
-    def __init__(self, name="C:\\folder", sddl=FAKE_PRIVATE, limit_code=0):
+    def __init__(self, name="folder", sddl=FAKE_PRIVATE, limit_code=0, file_sddl=None, reset_works=True, reset_code=0):
+        """icacls /save writes the leaf name of the object, as the real one does (an empty line for a drive root).
+        `file_sddl` is the rights of a file that is there: an `icacls /save` of a path that is not a folder writes them until
+        `icacls /reset` runs, which gives the file the folder's rights (`sddl`) when `reset_works`, and leaves them as they
+        are when it does not. `reset_code` is what the reset answers."""
         self.name, self.sddl, self.limit_code, self.calls = name, sddl, limit_code, []
+        self.file_sddl, self.reset_works, self.reset_code = file_sddl, reset_works, reset_code
 
     def run(self, args, **kw):
         program = os.path.basename(str(args[0]).replace("\\", "/")).lower()
@@ -299,9 +309,18 @@ class FakeWindows:
         if program == "whoami.exe":
             return subprocess.CompletedProcess(args, 0, f'"host\\user","{FAKE_SID}"\r\n', "")
         if args[2] == "/save":
-            Path(args[3]).write_bytes(f"{self.name}\r\n{self.sddl}\r\n\r\n".encode("utf-16-le"))
+            sddl = self.file_sddl if self.file_sddl is not None and not os.path.isdir(str(args[1])) else self.sddl
+            Path(args[3]).write_bytes(f"{self.name}\r\n{sddl}\r\n\r\n".encode("utf-16-le"))
             return subprocess.CompletedProcess(args, 0, b"", b"")
+        if args[2] == "/reset":
+            if self.reset_code == 0 and self.reset_works:
+                self.file_sddl = None
+            return subprocess.CompletedProcess(args, self.reset_code, b"", b"")
         return subprocess.CompletedProcess(args, self.limit_code, b"", b"")
+
+    def resets(self, path):
+        """The calls that reset the rights of `path`."""
+        return [c for c in self.calls if c[:3] == ["icacls.exe", str(path), "/reset"]]
 
     def limits(self, path):
         """The calls that limit `path` to the user."""
@@ -387,6 +406,32 @@ def existing_file_fake(d):
     got = open_with(fake, mine, "run")
     if not (isinstance(got, mc.CheckpointRefused) and "BU can read or change" in str(got)):
         bad.append(f"folder of the built-in administrator that also lists users: got={got!r}")
+    # A file that is there with an entry of its own for another account (not an inherited one): the limit alone keeps it, so
+    # the file's rights are reset first and read back after. Cleaned by the reset: opened, and the reset comes before the
+    # limit. A reset that changes nothing: refused, with the account named. A reset that fails: refused, nothing limited.
+    explicit = f"D:PAI(A;;FA;;;{FAKE_SID})(A;;0x1200a9;;;AU)"
+    for command in ("run", "resume"):
+        fake = FakeWindows(file_sddl=explicit)
+        got = open_with(fake, there, command)
+        order = [c[2] for c in fake.calls if c[:2] == ["icacls.exe", str(resolved)] and c[2] in ("/reset", "/inheritance:r")]
+        if got is not None or order != ["/reset", "/inheritance:r"]:
+            bad.append(f"{command}, an entry of its own for another account, reset cleans it: got={got!r} order={order}")
+        fake = FakeWindows(file_sddl=explicit, reset_works=False)
+        got = open_with(fake, there, command)
+        if not (isinstance(got, mc.CheckpointRefused) and "could not be limited to the current user" in str(got)):
+            bad.append(f"{command}, an entry of its own for another account stays: got={got!r}")
+        fake = FakeWindows(file_sddl=explicit, reset_code=5)
+        got = open_with(fake, there, command)
+        if not (isinstance(got, mc.CheckpointRefused) and not fake.limits(resolved)):
+            bad.append(f"{command}, the reset fails: got={got!r} limit_calls={len(fake.limits(resolved))}")
+    # A folder whose name holds a line break of Unicode (U+0085, U+2028) or no name at all (a drive root) is read: the DACL is
+    # the second line, and only "\n" ends a line.
+    for label, name in (("U+2028", "fo lder"), ("U+0085", "fo\u0085lder"), ("drive root", "")):
+        fake = FakeWindows(name=name)
+        got = open_with(fake, fresh, "run")
+        if got is not None:
+            bad.append(f"folder name {label}: got={got!r}")
+        fresh.unlink(missing_ok=True)
     print(f"FLAG checkpoint-existing-file-fake {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:500]}")
     return not bad
 
@@ -419,6 +464,16 @@ def existing_file_windows(d, port):
             went = rc == 1 and st.get("stopped", "").startswith("Not resumed") and "Traceback" not in err
         if not (brought and limited and went):
             bad.append(f"{command}: brought_entries={brought} limited={limited} went={went} stopped={st.get('stopped', '')[:80]!r}")
+    # An entry of the file's own for Authenticated Users (not inherited): `run` leaves the file with no such entry.
+    explicit = private_folder / "explicit.sqlite"
+    explicit.write_bytes(b"")
+    own = subprocess.run(["icacls", str(explicit), "/grant", "*S-1-5-11:(R)"], capture_output=True)
+    rc, st, _, err = engine(d, port, "run", "--thread", "cpx", "--request", str(d / "request-cpa.json"),
+                            checkpoints=explicit, lite="cpa")
+    if not (own.returncode == 0 and limited_to_user(explicit) and rc == 0 and st.get("next") == ["wait_for_approval"]):
+        bad.append(f"own entry: granted={own.returncode == 0} limited={limited_to_user(explicit)} rc={rc} "
+                   f"stopped={st.get('stopped', '')[:80]!r}")
+        moved = explicit
     ok = grant.returncode == 0 and not bad
     print(f"FLAG checkpoint-existing-file {'PASS' if ok else 'FAIL'}: granted={grant.returncode == 0} failed={json.dumps(bad)[:400]}")
     if not ok:
@@ -484,7 +539,22 @@ def sddl_readers():
         ("take ownership only", "D:(A;OICI;WO;;;BU)", ["BU"]),
         ("change rights by number", "D:(A;OICI;0x40000;;;BU)", ["BU"]),
         ("take ownership by number", "D:(A;OICI;0x80000;;;BU)", ["BU"]),
-        ("change rights, this folder only", "D:(A;;WD;;;BU)", []),
+        # An entry that applies to the folder itself counts when it gives add file, the change of rights, ownership or generic
+        # write or all: that account can add an entry that files inherit, or make the -wal file first as its own.
+        ("change rights, this folder only", "D:(A;;WD;;;BU)", ["BU"]),
+        ("change rights, folder and subfolders", "D:(A;CI;WD;;;BU)", ["BU"]),
+        ("take ownership, this folder only", "D:(A;;WO;;;BU)", ["BU"]),
+        ("add file, this folder only", "D:(A;;0x2;;;BU)", ["BU"]),
+        ("generic write, this folder only", "D:(A;;GW;;;BU)", ["BU"]),
+        ("full control, this folder only", "D:(A;;FA;;;BU)", ["BU"]),
+        ("modify, this folder only", "D:(A;;0x1301bf;;;AU)", ["AU"]),
+        ("list and read, this folder only", "D:(A;;0x1;;;BU)", []),
+        ("delete child, this folder only", "D:(A;;0x40;;;BU)", []),
+        ("change rights, inherit-only to subfolders", "D:(A;CIIO;WD;;;BU)", []),
+        ("change rights on the folder for the user", f"D:(A;;WD;;;{me})", []),
+        ("generic all for users", "D:(A;OICI;GA;;;BU)", ["BU"]),
+        # The ruling of #38 trusts the alias LA and no SID: the RID 500 account of another machine is another reader.
+        ("RID 500 of another machine, by SID", "D:(A;OICI;FR;;;S-1-5-21-9-9-9-500)", ["S-1-5-21-9-9-9-500"]),
         ("change rights for the user", f"D:(A;OICI;WDWO;;;{me})", []),
         # #38: the built-in Administrator account (RID 500) is written LA, by alias and not by SID, in the rights of every folder
         # under its own profile. It is always in Administrators, so it is trusted; no other alias and no other account is.
@@ -522,7 +592,56 @@ def sddl_readers():
     for label, sddl, user, want in limited_cases:
         if file_limited(sddl, user) != want:
             bad.append(f"file_limited, {label}: want {want}")
+    # The rights of the checkpoint file itself, read back after the limit: every allow entry counts, whatever its flags.
+    file_cases = [
+        ("file: user, system, administrators, owner", f"D:PAI(A;;FA;;;{me})(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)", []),
+        ("file: an entry of its own for authenticated users", f"D:PAI(A;;FA;;;{me})(A;;0x1200a9;;;AU)", ["AU"]),
+        ("file: write only for users", f"D:PAI(A;;FA;;;{me})(A;;0x2;;;BU)", ["BU"]),
+        ("file: an entry that only subfolders inherit", f"D:PAI(A;;FA;;;{me})(A;CI;FR;;;BU)", ["BU"]),
+        ("file: an inherited entry", f"D:AI(A;ID;FR;;;BU)(A;;FA;;;{me})", ["BU"]),
+        ("file: a deny entry is not a reader", f"D:PAI(D;;FR;;;BU)(A;;FA;;;{me})", []),
+        ("file: null DACL", "D:NO_ACCESS_CONTROL", ["Everyone"]),
+    ]
+    for label, sddl, want in file_cases:
+        got = mc.readers_in_sddl(sddl, me, of_file=True)
+        if got != want:
+            bad.append(f"{label}: {got}")
     print(f"FLAG sddl-readers {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad, default=str)[:400]}")
+    return not bad
+
+
+def replay_window(d):
+    """--lite-replay: an answer that names another hours_back than the call asked for is an `error` answer, and so is a call
+    for a server that a tool's map of servers does not hold (never the whole map). The answers that fit are given as they are."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    path = d / "replay-window.json"
+    one = {"server": "lab-a", "hours_back": 12, "reports": []}
+    path.write_text(json.dumps({
+        "get_blocked_process_reports": {"lab-a": one},
+        "get_deadlocks": {"lab-a": {"status": "empty", "hints": {}}},
+        "get_server_config": {"server": "lab-a", "settings": []},
+        "list_servers": {"servers": [{"server_name": "lab-a"}]},
+    }), encoding="utf-8")
+    replay = mc.LiteReplay(str(path))
+    window = {"server_name": "lab-a", "hours_back": 12, "as_of": "2026-01-15T06:00:00Z"}
+    bad = []
+    if replay("get_blocked_process_reports", window) != one:
+        bad.append("the recorded window and server")
+    got = replay("get_blocked_process_reports", {**window, "hours_back": 24})
+    if not (got.get("status") == "error" and "hours_back 12" in got.get("message", "")):
+        bad.append(f"another hours_back: {got}")
+    for tool in ("get_blocked_process_reports", "get_deadlocks"):
+        got = replay(tool, {**window, "server_name": "lab-z"})
+        if not (got.get("status") == "error" and "lab-z" in got.get("message", "")):
+            bad.append(f"{tool}, a server that is not in the map: {str(got)[:80]}")
+    if replay("get_deadlocks", window) != {"status": "empty", "hints": {}}:
+        bad.append("a server that is in the map")
+    if replay("get_server_config", {"server_name": "lab-a"}).get("settings") != []:
+        bad.append("an answer of one server, with no map")
+    if replay("list_servers", {}).get("servers", [{}])[0].get("server_name") != "lab-a":
+        bad.append("a call with no server")
+    print(f"FLAG replay-window {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad, default=str)[:400]}")
     return not bad
 
 
@@ -842,6 +961,7 @@ def main():
         case("checkpoint-existing-file", lambda: existing_file_windows(d, port))
         case("checkpoint-limit-failure", lambda: limit_failure(d))
         case("sddl-readers", sddl_readers)
+        case("replay-window", lambda: replay_window(d))
         case("lite-required", lambda: lite_required(d, port))
         case("approval-file-refused", lambda: approval_file_refused(d, port))
         case("request-file-refused", lambda: request_file_refused(d, port))
@@ -850,7 +970,7 @@ def main():
     finally:
         runner.terminate()
         runner.wait(timeout=15)
-    return 0 if all(results.values()) and len(results) == 12 else 1
+    return 0 if all(results.values()) and len(results) == 13 else 1
 
 
 if __name__ == "__main__":
