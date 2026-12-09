@@ -66,7 +66,7 @@ def investigation(b):
                        "proposed_fix": {"what": "Add an index for the test scan.", "why": "The waits came from one scan.",
                                         "how_to_test": "Compare waits on a copy."}},
             "cost_usd": 0, "tool_data_truncated": False,
-            "tool_data": [{"tool": "get_blocked_process_reports", "input": {"server_name": server, "hours_back": 12},
+            "tool_data": [{"tool": "get_blocked_process_reports", "input": {"server_name": server, "hours_back": 12, "as_of": finding.get("window_end")},
                            "result": {"reports_returned": 2}, "is_error": False}]}
 
 
