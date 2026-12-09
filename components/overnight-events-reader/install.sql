@@ -1035,13 +1035,13 @@ SELECT
                         IF @sh_one_partition = 1
                         BEGIN
                             SELECT
-                                @sh_oldest_again = CONVERT(datetime2(3), MIN(p.timestamp_utc))
+                                @sh_oldest_again = CONVERT(datetime2(3), MIN(f.timestamp_utc))
                             FROM
                             (
                                 SELECT TOP (1000)
-                                    f.timestamp_utc
-                                FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f
-                            ) AS p;
+                                    x.timestamp_utc
+                                FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS x
+                            ) AS f;
                         END;
 
                         IF @sh_one_partition = 0

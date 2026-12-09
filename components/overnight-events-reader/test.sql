@@ -4191,7 +4191,7 @@ WITH
 
     IF @xr_head = 0
     OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_name_marker, N''))) / LEN(@xr_name_marker) <> 1
-    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_time_marker, N''))) / LEN(@xr_time_marker) <> 2
+    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_time_marker, N''))) / LEN(@xr_time_marker) <> 3
     OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_first_marker, N''))) / LEN(@xr_first_marker) <> 1
     BEGIN
         THROW 51223, N'case 22: the installed procedure has no single place that notes the file name before the oldest read, no single second read of the oldest event for the deadlock part, and not exactly one whole-file fallback after the filtered first read of the oldest event (#716), so the test cannot make its copy.', 1;
@@ -4907,7 +4907,7 @@ WITH
     IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xo_marker_name, N''))) / LEN(@xo_marker_name) < 1
     OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xo_marker_event, N''))) / LEN(@xo_marker_event) < 1
     OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_name_marker, N''))) / LEN(@xr_name_marker) <> 1
-    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_time_marker, N''))) / LEN(@xr_time_marker) <> 2
+    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_time_marker, N''))) / LEN(@xr_time_marker) <> 3
     BEGIN
         THROW 51250, N'case 25: the installed procedure does not name system_health and xml_deadlock_report, or has no single roll check and second oldest read, so the test cannot make its copies.', 1;
     END;
