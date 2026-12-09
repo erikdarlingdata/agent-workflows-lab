@@ -1,0 +1,17 @@
+{
+  "description": "The database_config read answers not_collected (the collector does not run on this server) while server_config holds a ready change. That source is dropped with one reason line and the review goes on with the server rows: ok, candidates. It does not stop the run.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 1,
+        "changes": [
+          {"change_time": "2026-03-09T20:00:00.0000000", "configuration_name": "cost threshold for parallelism", "new_value_in_use": 5, "old_value_in_use": 50, "previous_capture_time": "2026-03-09T19:00:00.0000000"}
+        ]},
+      "database_config": {"status": "not_collected", "message": "The database_config collector does not run on this engine."},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
+    "sets": [{"source": "server_config", "change_time": "2026-03-09T20:00:00Z", "state": "ready", "rows": 1}],
+    "reason_count": 1, "reasons_contain": ["get_database_config_changes is not collected"]}
+}

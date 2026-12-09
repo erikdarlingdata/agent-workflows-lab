@@ -1,0 +1,25 @@
+{
+  "description": "Four changes on the edges of the states, each with the capture before it an hour earlier. 12 hours 15 minutes before as_of is ready, and one second later is too_recent. Exactly 24 hours before as_of is ready, and one second earlier is too_old.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 4,
+        "changes": [
+          {"change_time": "2026-03-09T23:45:01.0000000", "configuration_name": "max degree of parallelism", "new_value_in_use": 4, "old_value_in_use": 8, "previous_capture_time": "2026-03-09T22:45:01.0000000"},
+          {"change_time": "2026-03-09T23:45:00.0000000", "configuration_name": "cost threshold for parallelism", "new_value_in_use": 5, "old_value_in_use": 50, "previous_capture_time": "2026-03-09T22:45:00.0000000"},
+          {"change_time": "2026-03-09T12:00:00.0000000", "configuration_name": "backup compression default", "new_value_in_use": 1, "old_value_in_use": 0, "previous_capture_time": "2026-03-09T11:00:00.0000000"},
+          {"change_time": "2026-03-09T11:59:59.0000000", "configuration_name": "optimize for ad hoc workloads", "new_value_in_use": 1, "old_value_in_use": 0, "previous_capture_time": "2026-03-09T10:59:59.0000000"}
+        ]},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
+    "sets": [
+      {"source": "server_config", "change_time": "2026-03-09T11:59:59Z", "state": "too_old", "rows": 1},
+      {"source": "server_config", "change_time": "2026-03-09T12:00:00Z", "state": "ready", "rows": 1},
+      {"source": "server_config", "change_time": "2026-03-09T23:45:00Z", "state": "ready", "rows": 1},
+      {"source": "server_config", "change_time": "2026-03-09T23:45:01Z", "state": "too_recent", "rows": 1}
+    ],
+    "counts": {"ready": 2, "too_recent": 1, "too_old": 1, "cannot_place": 0}, "reason_count": 2}
+}

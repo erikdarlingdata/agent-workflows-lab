@@ -1,0 +1,13 @@
+{
+  "description": "The trace_flags read answers not_collected while server_config and database_config answer empty. That source is dropped, and the run says no_change from the two reads that were read: two reason lines, the dropped source and the no-change line, and the no-change line names server_config and database_config, not three reads.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "not_collected", "message": "The trace_flags collector does not run on this engine."}
+    }
+  },
+  "expect": {"status": "empty", "continue": false, "outcome": "no_change", "sets": [],
+    "reason_count": 2, "reasons_contain": ["get_trace_flag_changes is not collected", "no change row in the reads that were read: get_server_config_changes, get_database_config_changes"]}
+}

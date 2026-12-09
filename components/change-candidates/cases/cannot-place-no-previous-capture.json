@@ -1,0 +1,13 @@
+{
+  "description": "A database row with no previous_capture_time (the first capture of a setting) at a time that is otherwise ready. The change cannot be placed between two captures, so the set is cannot_place and the run goes on.",
+  "input": {
+    "server": "lab-g", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"server": "lab-g", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "database_name": null, "change_count": 1,
+        "changes": [{"change_time": "2026-03-09T19:00:00.0000000", "database_name": "StackOverflow2013", "setting_name": "compatibility_level", "old_value": "140", "new_value": "150", "previous_capture_time": null}]},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates", "sets": [{"source": "database_config", "change_time": "2026-03-09T19:00:00Z", "state": "cannot_place", "rows": 1}], "reason_count": 1}
+}

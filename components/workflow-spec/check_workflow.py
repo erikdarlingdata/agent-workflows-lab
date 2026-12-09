@@ -29,8 +29,15 @@ TOOLS_FILES = (
     os.path.join(ROOT, "engines", "lite-replay", "tools-investigation.json"),
 )
 
-IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-CRON_FIELD = re.compile(r"^[0-9A-Za-z*/,-]+$")
+# Both are used with fullmatch: `$` also matches before a trailing newline, so an anchored `match` would accept "gate\n" (#164).
+IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+CRON_FIELD = re.compile(r"[0-9A-Za-z*/,-]+")
+CRON_FIELD_COUNT = 5
+POLL_MINUTES_LEAST = 1
+
+# The deepest nesting of lists and objects the checker reads. A real file is about 8 deep (a loop adds 2). The limit keeps
+# a file shaped to overflow the stack (3000 loops in loops, or JSON 100000 deep) from ending as status error (#164).
+MAX_DEPTH = 32
 
 # The built-in values of a path. $run.<key> is the other one: a key of `input`.
 # $run_key is GW3 of #148: <engine>:<execution_id>.
@@ -65,6 +72,37 @@ def reason(rule, where, text):
 
 def is_int(value):
     return type(value) is int
+
+
+def is_name(value):
+    """Text with something in it besides white space."""
+    return isinstance(value, str) and bool(value.strip())
+
+
+def too_deep_text():
+    return f"lists and objects nest deeper than {MAX_DEPTH} levels, which the checker does not read"
+
+
+def check_depth(doc):
+    """A file nested deeper than MAX_DEPTH is refused whole, before any rule recurses into it. The walk keeps its own stack."""
+    stack = [(doc, 1)]
+    while stack:
+        value, depth = stack.pop()
+        if isinstance(value, dict):
+            inner = value.values()
+        elif isinstance(value, list):
+            inner = value
+        else:
+            continue
+        if depth > MAX_DEPTH:
+            return [reason("file-shape", "file", too_deep_text())]
+        stack.extend((item, depth + 1) for item in inner)
+    return []
+
+
+def too_deep_to_read():
+    """The reason for a file that json cannot read at all because of its depth: the parser's own limit is far above MAX_DEPTH."""
+    return [reason("file-shape", "file", too_deep_text())]
 
 
 def describe(label, index, entry):
@@ -137,14 +175,14 @@ def check_file_shape(doc):
             problems.append(reason(rule, key, "is required and missing"))
     if "schema" in doc and not (is_int(doc["schema"]) and doc["schema"] == 1):
         problems.append(reason(rule, "schema", f"must be 1, got {shown(doc['schema'])}"))
-    if "workflow" in doc and not (isinstance(doc["workflow"], str) and doc["workflow"].strip()):
+    if "workflow" in doc and not is_name(doc["workflow"]):
         problems.append(reason(rule, "workflow", f"must be a non-empty string, got {shown(doc['workflow'])}"))
     for key in ("parts", "report"):
         if key in doc and not isinstance(doc[key], list):
             problems.append(reason(rule, key, f"must be a list of entries, got {shown(doc[key])}"))
     if "input" in doc:
         keys = doc["input"]
-        if not isinstance(keys, list) or not all(isinstance(k, str) and IDENT.match(k) for k in keys):
+        if not isinstance(keys, list) or not all(isinstance(k, str) and IDENT.fullmatch(k) for k in keys):
             problems.append(reason(rule, "input", f"must be a list of key names, got {shown(keys)}"))
         elif len(set(keys)) != len(keys):
             problems.append(reason(rule, "input", "names a key twice"))
@@ -174,6 +212,11 @@ def object_keys_problems(rule, label, value, keys, text_keys):
     return problems
 
 
+def cron_fields(value):
+    """The fields of a cron line: the text split on a plain space, so a no-break or other Unicode space is not a separator (#164)."""
+    return value.split(" ") if isinstance(value, str) else []
+
+
 def check_trigger(trigger):
     """A trigger is a cron schedule (UTC, five fields) or poll_minutes, and may allow a manual run."""
     rule = "trigger"
@@ -188,12 +231,12 @@ def check_trigger(trigger):
         problems.append(reason(rule, "trigger", f"needs exactly one of schedule and poll_minutes, has {len(given)}"))
     if "schedule" in trigger:
         value = trigger["schedule"]
-        fields = value.split() if isinstance(value, str) else []
-        if len(fields) != 5 or not all(CRON_FIELD.match(field) for field in fields):
+        fields = cron_fields(value)
+        if len(fields) != CRON_FIELD_COUNT or not all(CRON_FIELD.fullmatch(field) for field in fields):
             problems.append(reason(rule, "trigger.schedule", f"must be a cron line of five fields, got {shown(value)}"))
     if "poll_minutes" in trigger:
         value = trigger["poll_minutes"]
-        if not (is_int(value) and value >= 1):
+        if not (is_int(value) and value >= POLL_MINUTES_LEAST):
             problems.append(reason(rule, "trigger.poll_minutes", f"must be a whole number of 1 or more, got {shown(value)}"))
     if "manual" in trigger and not isinstance(trigger["manual"], bool):
         problems.append(reason(rule, "trigger.manual", f"must be true or false, got {shown(trigger['manual'])}"))
@@ -210,7 +253,7 @@ def check_entry_kind(entry, where):
         return [reason(rule, where, f"an entry is an object, got {shown(entry)}")]
     problems = []
     name = entry.get("id")
-    if not (isinstance(name, str) and IDENT.match(name)):
+    if not (isinstance(name, str) and IDENT.fullmatch(name)):
         problems.append(reason(rule, where, f"id must be letters, digits and _ and not start with a digit, got {shown(name)}"))
     kinds = [kind for kind in KINDS if kind in entry]
     if len(kinds) != 1:
@@ -282,7 +325,7 @@ def check_for_each_shape(entry, where, used_ids):
         return [reason(rule, where, f"{key} is only for a for_each entry") for key in ("as", "do", "key", "collect") if key in entry]
     problems = []
     name = entry.get("as")
-    if not (isinstance(name, str) and IDENT.match(name)):
+    if not (isinstance(name, str) and IDENT.fullmatch(name)):
         problems.append(reason(rule, where, f"as must name the item, got {shown(name)}"))
     elif name in used_ids:
         problems.append(reason(rule, where, f"as {name} is also an id of this file"))
@@ -307,13 +350,14 @@ def check_nested_for_each(entry, where):
 
 def dollar_value_problem(path, input_keys):
     """None for an allowed $ value, else why not. $run needs a key of `input`, a built-in value has no fields."""
-    root, _, rest = path.partition(".")
+    root, dot, rest = path.partition(".")
     if root == "$run":
         if rest in input_keys:
             return None
         return f"{path} needs $run.<key> with a key of input"
     if root in DOLLAR_VALUES:
-        return None if not rest else f"{root} has no fields"
+        # The dot decides, not the text after it: `$now.` has an empty field (#164).
+        return None if not dot else f"{root} has no fields"
     return f"{root} is not a value of the file: the values are {', '.join(DOLLAR_VALUES)} and $run.<key>"
 
 
@@ -390,7 +434,7 @@ def resolve_path(path, scope, ctx, where, role):
     if path.startswith("$"):
         why = dollar_value_problem(path, ctx.input_keys)
         return [] if why is None else [reason("dollar-values", where, why)]
-    if not all(IDENT.match(part) for part in path.split(".")):
+    if not all(IDENT.fullmatch(part) for part in path.split(".")):
         return [reason(role, where, f"{shown(path)} is not a path: name.field, $run.<key> or a $ value")]
     root = path.split(".")[0]
     if root in scope:
@@ -421,7 +465,8 @@ class Context:
             self.everywhere[DECIDE_ID] = "decide"
             self.section_of[DECIDE_ID] = "then"
         keys = doc.get("input")
-        self.input_keys = set(keys) if isinstance(keys, list) else set()
+        # Only the text keys: file-shape refuses a list that holds a list or an object, and set() of one would crash first (#164).
+        self.input_keys = set(k for k in keys if isinstance(k, str)) if isinstance(keys, list) else set()
 
 
 def check_in(entry, where, scope, ctx):
@@ -453,7 +498,7 @@ def check_when(entry, where, scope, ctx):
     if "when" not in entry:
         return []
     target = entry["when"]
-    if not (isinstance(target, str) and IDENT.match(target)):
+    if not (isinstance(target, str) and IDENT.fullmatch(target)):
         return [reason(role, where, f"when must be an id, got {shown(target)}")]
     if target not in scope:
         if target in ctx.everywhere:
@@ -507,6 +552,9 @@ def check_effect(entry, index, entries, outer, where, ctx):
         return [reason(role, where, f"effect.around {around} must name entries of this list that run earlier")]
     if positions != list(range(positions[0], positions[0] + len(positions))):
         return [reason(role, where, f"effect.around {around} must be one run of entries, in list order, with none between")]
+    if positions[-1] != index - 1:
+        # The finish of the key is at the carrier, so the run ends just before it and every interpreter has one place for it (#164).
+        return [reason(role, where, f"effect.around {around} must end at the entry just before this one")]
     scope = scope_at(entries, positions[0], outer)
     return resolve_path(effect["key"], scope, ctx, f"{where} effect.key", role)
 
@@ -583,6 +631,11 @@ def check_paths(doc, ctx):
     return problems
 
 
+def is_id_of_file(doc, name):
+    """Whether any entry of the file, in any section or loop, has this id."""
+    return any(isinstance(e, dict) and e.get("id") == name for _, e in all_entries(doc))
+
+
 def check_start_after(doc):
     """ledger.start_after is the id of a step in parts, not inside a loop: start_run runs after it continues."""
     ledger = doc.get("ledger")
@@ -595,8 +648,7 @@ def check_start_after(doc):
             if "step" in entry:
                 return []
             return [reason(rule, "ledger.start_after", f"{name} is a {kind_of(entry)}, and start_run waits for the continue of a step")]
-    found_elsewhere = any(isinstance(e, dict) and e.get("id") == name for _, e in all_entries(doc))
-    where = "in report, in approval.then or inside a loop, where it runs after start_run" if found_elsewhere else "not an id of this file"
+    where = "in report, in approval.then or inside a loop, where it runs after start_run" if is_id_of_file(doc, name) else "not an id of this file"
     return [reason(rule, "ledger.start_after", f"{name} is not an entry of parts: {where}")]
 
 
@@ -633,6 +685,9 @@ def check_approval_after(doc):
 
 def evaluate(doc, steps, tools):
     """The reasons that a workflow file is refused, in the order of the rules. An empty list is a valid file."""
+    too_deep = check_depth(doc)
+    if too_deep:
+        return too_deep
     problems = check_file_shape(doc)
     if not isinstance(doc, dict):
         return problems
@@ -663,12 +718,22 @@ def decode(data):
     return data.decode("utf-8-sig")
 
 
+# What a names file gives when it is not the shape the checker reads: a precondition, not a failure of the checker.
+NAMES_ERRORS = (OSError, ValueError, KeyError, TypeError)
+
+
+def check_arguments(argv):
+    """The usage reason unless the checker got exactly one argument, the workflow file."""
+    return [] if len(argv) == 2 else ["usage: python check_workflow.py <workflow file>"]
+
+
 def main(argv=None, stdout=None, names=None):
     argv = sys.argv if argv is None else argv
     stdout = sys.stdout if stdout is None else stdout
     try:
-        if len(argv) != 2:
-            output = answer("precondition", ["usage: python check_workflow.py <workflow file>"])
+        usage = check_arguments(argv)
+        if usage:
+            output = answer("precondition", usage)
         else:
             try:
                 with open(argv[1], "rb") as handle:
@@ -678,10 +743,12 @@ def main(argv=None, stdout=None, names=None):
                 output = answer("precondition", [f"cannot read the file: {error.strerror}"])
             except ValueError as error:
                 output = answer("precondition", [f"the file is not JSON: {error}"])
+            except RecursionError:
+                output = answer("ok", too_deep_to_read())
             else:
                 try:
                     steps, tools = names if names is not None else load_names()
-                except (OSError, ValueError, KeyError, TypeError) as error:
+                except NAMES_ERRORS as error:
                     output = answer("precondition", [f"cannot read the names of steps and tools: {type(error).__name__}"])
                 else:
                     output = answer("ok", evaluate(doc, steps, tools))

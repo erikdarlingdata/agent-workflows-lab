@@ -56,6 +56,31 @@ INSTALL = os.path.join(HERE, "install.sql")
 TEST = os.path.join(HERE, "test.sql")
 EVENTS = os.path.join(HERE, "test_events.py")
 
+# The text that follows the VALUES rows of the gain read of the deadlock part in install.sql, as far as
+# the line that names @sh_cand_utc. The gain read of the blocked process part is the same text up to
+# there and then names @bp_cand_utc, so this tail tells the two apart (plant 83).
+GAIN_READ_TAIL = (
+    "                                            ) AS o (offset_minutes)\n"
+    "                                        ),\n"
+    "                                        i.sqlserver_start_time\n"
+    "                                    ),\n"
+    "                                SYSUTCDATETIME()\n"
+    "                            )\n"
+    "                    FROM sys.dm_os_sys_info AS i;\n"
+    "                END;\n"
+    "\n"
+    "                IF @time_zone IS NULL\n"
+    "                OR (@tick_gain_ms > 0 AND @tick_gain_ms < 2000000000)\n"
+    "                BEGIN\n"
+    "                    IF @tick_gain_ms > 0\n"
+    "                    AND @tick_gain_ms < 2000000000\n"
+    "                    BEGIN\n"
+    "                        SELECT\n"
+    "                            @sh_cand_utc = "
+)
+GAIN_READ_ROW_1 = "                                                    (DATEPART(TZOFFSET, i.sqlserver_start_time AT TIME ZONE @time_zone))"
+GAIN_READ_ROW_2 = "                                                    (DATEPART(TZOFFSET, DATEADD(HOUR, 1, i.sqlserver_start_time) AT TIME ZONE @time_zone))"
+
 # number, the defect, the text in install.sql, the planted text, how often the text must
 # occur, the test that must catch it, and how: (case, error number) for test.sql, or the
 # start of the FAIL line for test_events.py
@@ -832,6 +857,18 @@ PLANTS = [
         # row and the plant passes: NOT APPLICABLE ON THIS BUILD, by the NOTE that case 31 prints.
         (31, 51287),
     ),
+    (
+        83,
+        "the gain read of the deadlock part takes the offset at the instance start alone, not the smaller of the offsets at the start and an hour after it: the second row of the first gain read is taken out (#157)",
+        GAIN_READ_ROW_1 + ",\n" + GAIN_READ_ROW_2 + "\n" + GAIN_READ_TAIL,
+        GAIN_READ_ROW_1 + "\n" + GAIN_READ_TAIL,
+        1,
+        "sql",
+        # Case 25 runs a copy at a fixed instance start in the first pass of the hour that daylight saving
+        # repeats, where the offset an hour later is smaller. The zone of the other copy has no daylight
+        # saving, so it gives both readers the same gain and cannot catch this plant.
+        (25, 51275),
+    ),
 ]
 
 
@@ -847,7 +884,7 @@ NOT_APPLICABLE = {
     14: "writes the deadlock on the & tables as valid XML",
     15: "writes the deadlock on the & tables as valid XML",
     24: "writes the deadlock on the & tables as valid XML",
-    82: "ignores a pushed timestamp_utc bound",
+    82: "ignores or misreads a pushed timestamp_utc bound",
     64: "compares f.file_name without case",
     65: "compares f.file_name without case",
 }
@@ -1075,6 +1112,14 @@ def self_test():
         if not wrong:
             print("PASS every plant's text occurs in install.sql as often as its entry says")
         failures += len(wrong)
+        # The NOT APPLICABLE logic of plant 82 reads a NOTE line of test.sql by its text: a change to that line
+        # that the plant table does not follow would make the plant fail on a build that ignores or misreads the bound
+        with open(TEST) as handle:
+            test_lines = handle.read().splitlines()
+        marker_lines = [line for line in test_lines if "NOTE case 31" in line and NOT_APPLICABLE[82] in line]
+        held = len(marker_lines) == 1
+        failures += 0 if held else 1
+        print(("PASS " if held else "FAIL ") + "the NOTE line of case 31 in test.sql holds the text plant 82 reads as not applicable | lines with the text %d" % len(marker_lines))
         left = os.listdir(folder)
         if left:
             failures += 1

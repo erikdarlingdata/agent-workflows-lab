@@ -1,0 +1,12 @@
+{
+  "description": "The gate says not_collected, one read says unavailable and one says error. The status of the stop is the worst word, in the order precondition, error, unavailable, not_collected. Every failure has its own reason line.",
+  "input": {
+    "server": "lab-g", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "not_collected", "continue": false},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "unavailable", "message": "none yet"},
+      "trace_flags": {"status": "error", "message": "Error during get_trace_flag_changes: the store was busy"}
+    }
+  },
+  "expect": {"status": "error", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 3}
+}

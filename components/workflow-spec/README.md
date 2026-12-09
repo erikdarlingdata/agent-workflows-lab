@@ -27,7 +27,7 @@ One table of the keys. An entry is an item of `parts`, `report`, `approval.then`
 |---|---|---|---|
 | file | `schema` | yes | The number 1. |
 | file | `workflow` | yes | The ledger `workflow_name`, a non-empty string. |
-| file | `trigger` | yes | An object: exactly one of `schedule` (a cron line of five fields, UTC) and `poll_minutes` (a whole number of 1 or more), and `manual` (true or false) if wanted. |
+| file | `trigger` | yes | An object: exactly one of `schedule` (a cron line of five fields, UTC, split on a plain space: a tab, a no-break space or two spaces in a row does not separate fields) and `poll_minutes` (a whole number of 1 or more), and `manual` (true or false) if wanted. |
 | file | `input` | no | The keys of a manual run, as a list of names: `$run.<key>` reads one of them. |
 | file | `parts`, `report` | yes | Lists of entries. They run in this order, then `finish_run`, then `approval`. |
 | file | `ledger` | yes | An object with `step` (a `steps.json` name), `start_after` (the id of a step in `parts`, not inside a loop: `start_run` runs after it continues) and `run_key` (a path that can be read at that point). |
@@ -51,8 +51,8 @@ Each rule has one valid and one refused file under `tests/`, and the test plants
 
 | Rule | Refuses |
 |---|---|
-| `file-shape` | A file that is not an object, a key that is not in the table, a missing required key, a `schema` other than 1, a bad `workflow`, `input`, `ledger` or `approval` object. |
-| `trigger` | A trigger with both or neither of `schedule` and `poll_minutes`, a cron line that is not five fields, a `poll_minutes` below 1, a `manual` that is not true or false. |
+| `file-shape` | A file that is not an object, a key that is not in the table, a missing required key, a `schema` other than 1, a bad `workflow`, `input`, `ledger` or `approval` object, and lists and objects nested deeper than 32 levels (see "Limits"). |
+| `trigger` | A trigger with both or neither of `schedule` and `poll_minutes`, a cron line that is not five fields separated by plain spaces, a key that a trigger does not have, a `poll_minutes` below 1, a `manual` that is not true or false. |
 | `entry-kind` | An entry that is not an object, a bad `id`, none or more than one of `step`, `tool` and `for_each`, a key that an entry does not have. |
 | `unique-id` | An id used twice, in any section or inside a loop. |
 | `step-name` | A `step`, `ledger.step`, `approval.check` or `approval.decide` that is not in `steps.json`. |
@@ -67,11 +67,17 @@ Each rule has one valid and one refused file under `tests/`, and the test plants
 | `path-key` | A `key` that does not point back. |
 | `path-collect` | A `collect` that is not an id in the loop's own `do` list. |
 | `path-run-key` | A `ledger.run_key` that reads anything that runs after `start_after`. |
-| `path-effect` | An `effect` that is not `{key, around}`, an `around` that is not a run of earlier entries of the list, or a `key` that reads what runs after the first of them. |
-| `dollar-values` | A `$` value other than the ones above, a `$run.<key>` whose key is not in `input`, and a `$` value with fields. |
+| `path-effect` | An `effect` that is not `{key, around}`, an `around` that is not a run of earlier entries of the list ending at the entry just before the carrier, or a `key` that reads what runs after the first of them. |
+| `dollar-values` | A `$` value other than the ones above, a `$run.<key>` whose key is not in `input`, and a `$` value with a field, or with a dot and no field (`$now.`). |
 | `section-order` | A path in a section that reads an id of a later section (`parts` reads `report`, `report` reads `approval.then`), and a `ledger.run_key` that reads one. |
 | `ledger-start-after` | A `start_after` that is not a step of `parts`, or is inside a loop, in `report` or in `approval.then`. |
 | `approval-after` | An `approval.after` that is not a step in `parts` or `report`. |
+
+## Limits
+
+Lists and objects may nest 32 levels deep (a real file is about 8: a loop adds 2). A file nested deeper is refused whole with one `file-shape` reason and no other, because the rules recurse into a file and a file shaped to overflow the stack would otherwise end as status `error`. JSON that the parser itself cannot read for its depth is judged the same way: status `ok`, one `file-shape` reason. The limit costs no valid file anything, since a loop in a loop is refused already (GW15) and a file needs one level of loop. It does change the reasons of a file with loops 16 deep or more: it gets the depth reason and not the `nested-for-each` ones.
+
+Time grows with the square of the length of one list of entries, because each entry rebuilds the names it can read from the entries before it. A list of tens of entries, which is what a workflow is, takes no time. Thousands of entries in one list take seconds. The checker keeps the simple scope walk and does not speed it up.
 
 ## Use
 
