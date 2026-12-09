@@ -20,18 +20,21 @@ import sys
 
 def decode_text(raw):
     # UTF-16 with no BOM: text whose first hundred characters are all Latin-1 (ASCII included) has
-    # a NUL in every second byte, which UTF-8 text never has. Text that opens with a character
-    # above U+00FF has no such NULs, so a file like that is read as UTF-8 or cp1252 unless it has a BOM.
-    # The other half of each pair must hold a byte that is not NUL (#27): a head that is all NUL
-    # says nothing about the encoding, and it used to decode as UTF-16 and hide the text after it.
+    # a NUL in every second byte, which UTF-8 text never has. Text with a character above U+00FF
+    # in its first hundred characters has no such NULs, so it is not read as UTF-16 unless it has a BOM.
+    # The text side must hold no NUL (#27): a head that is all NUL, or mostly NUL, says nothing
+    # about the encoding. Such a file goes to the fallback, which drops every NUL byte before it
+    # decodes, so UTF-8 or UTF-16 text after a NUL run is found. A NUL is never a newline,
+    # so the line numbers stay.
     head = raw[:200]
     head = head[: len(head) // 2 * 2]
-    if any(head[0::2]) and not any(head[1::2]):
+    if head and all(head[0::2]) and not any(head[1::2]):
         return raw.decode("utf-16-le", errors="replace")
-    if any(head[1::2]) and not any(head[0::2]):
+    if head and all(head[1::2]) and not any(head[0::2]):
         return raw.decode("utf-16-be", errors="replace")
     if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
-        return raw.decode("utf-16")
+        return raw.decode("utf-16", errors="replace")
+    raw = raw.replace(b"\0", b"")
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -79,7 +82,7 @@ def read_blobs(ids):
 
 
 def staged_files():
-    """Each staged path (deleted files skipped, a rename or copy gives the new path) with its staged content.
+    """Each staged path (deleted files skipped) with its staged content. With --no-renames a rename is a delete plus an add.
 
     The diff text is no use for this: git prints a UTF-16 or other binary file as one
     "Binary files differ" line, and it quotes a path that holds a non-ASCII character.
