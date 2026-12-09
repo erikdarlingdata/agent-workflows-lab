@@ -258,6 +258,7 @@ class RunnerServer(unittest.TestCase):
                     raw, closed = self.exchange(request, port)
                     self.assertTrue(closed, "the runner kept the connection open after its answer")
                     self.assertEqual(int(raw.split(b" ", 2)[1]), expected)
+                    self.assertEqual(raw.count(b"HTTP/1.1 "), 1)
         finally:
             server.shutdown()
             server.server_close()
