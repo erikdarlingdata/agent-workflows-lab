@@ -1898,7 +1898,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 106)
+        self.assertEqual(len(DEFECTS), 107)
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:
