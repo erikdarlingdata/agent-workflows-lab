@@ -812,7 +812,7 @@ class RunWithFakes(unittest.TestCase):
         # str.splitlines() splits at these three too, so a tool_use line that held one raw was cut in two, neither half
         # parsed, and the call was not counted against max_tool_calls: 7 calls read as 6 and passed a limit of 6.
         lite = "mcp__lite__get_blocking_stats"
-        for char in ("\x85", " ", " "):
+        for char in ("\x85", "\u2028", "\u2029"):
             events = [{"type": "system", "subtype": "init"}]
             for i in range(7):
                 events.append({"type": "assistant", "message": {"content": [
@@ -829,10 +829,10 @@ class RunWithFakes(unittest.TestCase):
                                      ("error", False, ["the agent made 7 tool calls, the limit is 6"]))
         # The line is read whole by the other two readers too: its input is what parse_stream keeps.
         line = json.dumps({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "id": "x", "name": lite, "input": {"note": "a b"}}]}}, ensure_ascii=False)
+            {"type": "tool_use", "id": "x", "name": lite, "input": {"note": "a\u2028b"}}]}}, ensure_ascii=False)
         done = json.dumps(result_event("x"))
         data = claude_cli.parse_stream(line + "\n" + done + "\n", "mcp__lite__", {"get_blocking_stats"}, 10000)[1]
-        self.assertEqual([(d["tool"], d["input"]) for d in data], [("get_blocking_stats", {"note": "a b"})])
+        self.assertEqual([(d["tool"], d["input"]) for d in data], [("get_blocking_stats", {"note": "a\u2028b"})])
         self.assertEqual([c[0] for c in claude_cli.read_calls(line + "\n" + done + "\n", "mcp__lite__")], ["get_blocking_stats"])
 
     def test_a_write_up_that_cites_a_tool_with_no_call_is_not_checked(self):
@@ -1100,6 +1100,51 @@ class RunWithFakes(unittest.TestCase):
         r = run_with_results(("get_blocking_stats", other, False), ("get_blocking_stats", mine, True))
         self.assertEqual((r.out["status"], r.out["messages"]),
                          ("unavailable", ["the write-up cites get_blocking_stats, whose call failed, so that part is not checked"]))
+
+    def test_a_failed_call_counts_for_its_server_whatever_the_case_or_the_spaces_at_the_ends_of_the_name(self):
+        # Lite reads TEST-SERVER-1 and "test-server-1 " as the one server, and so does the check of the input (name_key), so a
+        # call that spells the server so is a call for it. An exact compare took it for a call for another server.
+        stats = ("get_blocking_stats", "test-server-1", False)
+        unread = ["the agent called get_query_store_regressions for this server and every call failed, so that part was not read "
+                  "and the write-up does not say so"]
+        # Not cited: the read that worked is cited and says ok, and a failed read of another tool is spelled another way.
+        for spelling in ("TEST-SERVER-1", "test-server-1 ", "\tTest-Server-1\n", " "):
+            with self.subTest(uncited=spelling):
+                r = run_with_results(stats, ("get_query_store_regressions", spelling, True))
+                self.assertEqual((r.out["status"], r.out["continue"], r.out["messages"]), ("unavailable", True, unread))
+        # Another server stays another server, and so does a name that only holds this one.
+        for other in ("test-server-2", "test-server-10", "test-server", "xtest-server-1"):
+            with self.subTest(other=other):
+                r = run_with_results(stats, ("get_query_store_regressions", other, True))
+                self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+        # Cited: the only call of the cited tool failed, spelled another way. It is named as a failed call and not as a
+        # call for another server.
+        failed = ["the write-up cites get_blocking_stats, whose call failed, so that part is not checked"]
+        for spelling in ("TEST-SERVER-1", "test-server-1 "):
+            with self.subTest(cited=spelling):
+                r = run_with_results(("get_blocking_stats", spelling, True))
+                self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", failed))
+        # The same spelling that read is a read of this server, and one that failed beside it does not undo it.
+        for calls in ([("get_blocking_stats", "TEST-SERVER-1", False)],
+                      [("get_blocking_stats", "TEST-SERVER-1", True), ("get_blocking_stats", "test-server-1 ", False)]):
+            with self.subTest(calls=calls):
+                r = run_with_results(*calls)
+                self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+        # A good call for another server is still no read of this one, however the other name is spelled.
+        r = run_with_results(("get_blocking_stats", "TEST-SERVER-2", False), ("get_blocking_stats", "TEST-SERVER-1", True))
+        self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", failed))
+
+    def test_a_server_name_is_compared_as_a_stripped_and_case_folded_text(self):
+        # str.lower() leaves U+00DF as it is and casefold() makes it ss, which is what name_key does.
+        sharp = chr(0x00DF)
+        calls = [("get_x", "STRASSE-1", True), ("get_y", f"Stra{sharp}e-1 ", True), ("get_z", "strasse-10", True)]
+        self.assertEqual(claude_cli.failures_for_server(calls, f"stra{sharp}e-1"), {"get_x": [True], "get_y": [True]})
+        # A finding with no usable server gets only the calls that gave none.
+        for server in (None, "", "  ", 7):
+            with self.subTest(server=server):
+                self.assertEqual(claude_cli.failures_for_server([("get_x", "a", True), ("get_y", None, True), ("get_z", " ", True),
+                                                                 ("get_w", 5, True)], server),
+                                 {"get_y": [True], "get_z": [True], "get_w": [True]})
 
     def test_a_cited_tool_called_only_for_another_server_is_not_checked(self):
         # #479: the finding is for one server and the tool answered well, but for another one, so the write-up has
@@ -3009,12 +3054,52 @@ def page_answer(body, n, cursor=None, names=("a",)):
     return 200, {"Content-Type": "application/json"}, json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result}).encode()
 
 
+class ScriptedServerQuiet(unittest.TestCase):
+    """The test server prints nothing when a client left before the answer was written (the QuietServer of ScriptedServer)."""
+
+    def test_a_client_that_left_first_leaves_nothing_on_stderr(self):
+        left = threading.Event()
+        handled = threading.Event()
+        raised = []
+
+        def late(wfile):
+            # The head is out and the body waits for the client to give up, then the writes go to a closed socket until one fails.
+            left.wait(10)
+            try:
+                for _ in range(200):
+                    wfile.write(b"x" * 65536)
+            except OSError as e:
+                raised.append(e)
+                raise
+
+        real_shutdown_request = http.server.ThreadingHTTPServer.shutdown_request
+
+        def shutdown_request(server, request):
+            # The last thing that the thread of a request does, after the error handler has run.
+            try:
+                real_shutdown_request(server, request)
+            finally:
+                handled.set()
+
+        server = ScriptedServer(lambda _body, _n: (200, {"Content-Type": "application/json"}, late))
+        self.addCleanup(server.close)
+        buffer = io.StringIO()
+        with unittest.mock.patch.object(http.server.ThreadingHTTPServer, "shutdown_request", shutdown_request), \
+                unittest.mock.patch.object(sys, "stderr", buffer):
+            with self.assertRaises((TimeoutError, urllib.error.URLError)):
+                claude_cli._mcp_post_once(server.url, SECRET, "tools/list", {}, 0.3)
+            left.set()
+            self.assertTrue(handled.wait(15), "the thread of the request did not end")
+        self.assertTrue(raised and isinstance(raised[0], ConnectionError), f"the write did not fail as a connection error: {raised}")
+        self.assertEqual(buffer.getvalue(), "")
+
+
 class ServerSentEventWithLineSeparators(unittest.TestCase):
-    """A data: line of a server-sent answer is split at "\\n" only, so a JSON string that holds U+0085, U+2028 or U+2029 raw
-    does not end the line."""
+    """A data: line of a server-sent answer ends at CRLF, CR or LF and nowhere else, so a JSON string that holds U+0085, U+2028
+    or U+2029 raw does not end the line."""
 
     def test_the_answer_is_read_whole(self):
-        for char in ("\x85", " ", " "):
+        for char in ("\x85", "\u2028", "\u2029"):
             with self.subTest(char=hex(ord(char))):
                 reply = {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "a", "description": f"x{char}y"}]}}
                 body = b"event: message\r\ndata: " + json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\r\n\r\n"
@@ -3022,6 +3107,18 @@ class ServerSentEventWithLineSeparators(unittest.TestCase):
                 self.addCleanup(server.close)
                 got = claude_cli._mcp_post_once(server.url, SECRET, "tools/list", {}, 10)
                 self.assertEqual(got, reply)
+
+    def test_a_line_ends_at_lf_crlf_or_cr_alone(self):
+        # The server-sent event format ends a line with any of the three, so an event with CR alone has its data line cut
+        # there, and the U+2028 inside the JSON still does not end it.
+        reply = {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "a", "description": "x\u2028y"}]}}
+        data = json.dumps(reply, ensure_ascii=False).encode("utf-8")
+        for label, end in (("LF", b"\n"), ("CRLF", b"\r\n"), ("CR", b"\r")):
+            with self.subTest(end=label):
+                body = b"event: message" + end + b"data: " + data + end + end
+                server = ScriptedServer(lambda _body, _n: (200, {"Content-Type": "text/event-stream"}, body))
+                self.addCleanup(server.close)
+                self.assertEqual(claude_cli._mcp_post_once(server.url, SECRET, "tools/list", {}, 10), reply)
 
 
 class LiteRedirect(unittest.TestCase):
@@ -3930,6 +4027,9 @@ RUNNER_PLANTS = [
      "        if isinstance(reason, TimeoutError) and deadline is not None and (limited or clock() >= deadline):",
      "        if False:",
      "ListWithinTheTime.test_a_socket_timeout_that_was_the_time_left_ends_as_the_time_of_the_step"),
+    ("a socket timeout that was the time left is not said to be the end of the time of the step", "(limited or clock() >= deadline)",
+     "(clock() >= deadline)",
+     "ListWithinTheTime.test_a_socket_timeout_that_was_the_time_left_ends_as_the_time_of_the_step"),
     ("every socket timeout is said to be the end of the time of the step", "(limited or clock() >= deadline)", "True",
      "ListWithinTheTime.test_a_socket_timeout_with_time_to_spare_is_Lites_silence_and_not_the_end_of_the_time"),
     ("a runner limit that is not finite is taken", "    if not math.isfinite(seconds):", "    if False:",
@@ -4025,10 +4125,12 @@ RUNNER_PLANTS = [
     ("one failed call is enough though a later call worked", '    return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in mine and all(mine[t])))',
      '    return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in mine and any(mine[t])))',
      "RunWithFakes.test_a_cited_tool_with_a_failed_call_and_then_a_good_one_stays_ok"),
-    ("a call on another server counts as a call for the finding's server", '        if called_server is None or called_server == server:',
-     '        if True:', "RunWithFakes.test_a_call_on_another_server_is_not_a_call_for_the_finding_s_server"),
-    ("a call with no server_name is not for the finding's server", '        if called_server is None or called_server == server:',
-     '        if called_server == server:', "RunWithFakes.test_a_call_with_no_server_name_is_for_the_finding_s_server"),
+    ("a call on another server counts as a call for the finding's server", '    return called_key is None or called_key == key\n',
+     '    return True\n', "RunWithFakes.test_a_call_on_another_server_is_not_a_call_for_the_finding_s_server"),
+    ("a call with no server_name is not for the finding's server", '    return called_key is None or called_key == key\n',
+     '    return called_key == key\n', "RunWithFakes.test_a_call_with_no_server_name_is_for_the_finding_s_server"),
+    ("a server name is compared as it is written", '    called_key = _server_key(called_server)\n', '    called_key = called_server\n',
+     "RunWithFakes.test_a_failed_call_counts_for_its_server_whatever_the_case_or_the_spaces_at_the_ends_of_the_name"),
     ("a tool called only for another server counts as read", '    return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in called and t not in mine))',
      '    return []', "RunWithFakes.test_a_cited_tool_called_only_for_another_server_is_not_checked"),
     ("the exit code is 0 only for status ok", EXIT_LINE, '    return 0 if out["status"] == "ok" else 1',

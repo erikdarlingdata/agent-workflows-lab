@@ -250,7 +250,9 @@ def _mcp_post_once(url, token, method, params, timeout, deadline=None, clock=tim
             raise RuntimeError(ran_out) from None
         raise
     text = b"".join(chunks).decode("utf-8")
-    data_lines = [line[5:].strip() for line in split_lines(text) if line.startswith("data:")]
+    # A server-sent event ends a line with CRLF, CR or LF, and JSON cannot hold a raw CR, so the data lines are cut at all
+    # three. split_lines, which cuts at LF only, stays for the readers of the stream of the CLI.
+    data_lines = [line[5:].strip() for line in re.split(r"\r\n|\r|\n", text) if line.startswith("data:")]
     return json.loads(data_lines[0] if data_lines else text)
 
 
@@ -1055,12 +1057,29 @@ def answer_read(content, given=None):
                for k, v in doc.items())
 
 
+def _server_key(name):
+    """The name of a server as Lite and the check of the input read it (controls.name_key): the text with the white space at
+    both ends cut off and the case folded, or None for a name that is not text or is blank."""
+    return name.strip().casefold() if isinstance(name, str) and name.strip() else None
+
+
+def _is_this_server(called_server, key):
+    """True when a call that gave this server_name is a call for the server whose _server_key is key: a call that gave no
+    usable name (missing, blank or not text) is for this server, the safe side, and any other call is when its name is the
+    same server after the strip and the case fold. Lite reads `TEST-SERVER-1` and `test-server-1 ` as the one server, so an
+    exact compare of the text took a failed call for it as a call for another server, and an ok status stood."""
+    called_key = _server_key(called_server)
+    return called_key is None or called_key == key
+
+
 def failures_for_server(calls, server):
     """{bare tool name: [failed, ...]} for the calls of read_calls that are for this server, in the order of the first call of
-    each tool. A call is for this server when its server_name is the server, or when it gave no server_name."""
+    each tool. A call is for this server when its server_name is the server (after a strip and a case fold, see
+    _server_key), or when it gave no usable server_name."""
     mine = {}
+    key = _server_key(server)
     for name, called_server, failed in calls:
-        if called_server is None or called_server == server:
+        if _is_this_server(called_server, key):
             mine.setdefault(name, []).append(failed)
     return mine
 
@@ -1099,9 +1118,10 @@ def cited_for_other_servers_only(result, calls, server):
     cited = [e.get("tool") for e in evidence if isinstance(e, dict)] if isinstance(evidence, list) else []
     called = set()
     mine = set()
+    key = _server_key(server)
     for name, called_server, _ in calls:
         called.add(name)
-        if called_server in (None, server):
+        if _is_this_server(called_server, key):
             mine.add(name)
     return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in called and t not in mine))
 
