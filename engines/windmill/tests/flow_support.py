@@ -268,8 +268,23 @@ BRANCH_OWN_TESTS = {
 # The error text of the log read in "Log record", and the words of the flow that write it: each character of a hidden
 # category (Cc, Cf, Cs, Co, Cn, Zl and Zp, the HIDDEN of lite_call.py) as \uXXXX, or \U00XXXXXX past U+FFFF, then a cut to
 # 200 characters that leaves out an escape that does not fit, whole. A character past U+FFFF counts as one, as in Python.
-LOG_READ_TEXT = ("String(results.read_collection_log.error?.message ?? results.read_collection_log.error ?? "
-                 "JSON.stringify(results.read_collection_log))")
+#
+# The text is the step's own stop line, as LangGraph's step_stop_line gives it (#10): the non-blank messages of the step's output
+# joined with "; ", else the last non-blank line of stderr_tail, else the runner's error, else a fixed text. No semicolon of
+# code (#606), so the whole of it is one expression, with its helpers as default parameters. n8n has the same text with $json
+# for the answer. The blank test and the line breaks are Python's str.strip and str.splitlines, and an error that is an object with a message gives that message, as the n8n step has it when it fails.
+STOP_LINE = (r"((answer, none = 'the step stopped and gave no line that says why', "
+             r"object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v), "
+             r"blank = (s) => /^[\t-\r\x1c-\x20\x85\xa0  -     　]*$/.test(s), "
+             r"said = object(answer?.output) ? answer.output.messages : null, "
+             r"lines = Array.isArray(said) ? said.filter((m) => typeof m === 'string' && !blank(m)) : [], "
+             r"tail = typeof answer?.stderr_tail === 'string' ? answer.stderr_tail.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85  ]/)"
+             r".filter((l) => !blank(l)) : [], "
+             r"error = answer?.error?.message ?? answer?.error) => !object(answer) ? none : lines.length ? lines.join('; ') "
+             r": tail.length ? tail[tail.length - 1] : typeof error === 'string' && !blank(error) ? error : none)(<answer>)")
+
+
+LOG_READ_TEXT = STOP_LINE.replace("<answer>", "results.read_collection_log")
 
 
 LOG_TEXT = ("((text, size = 0) => Array.from(text).slice(0, 200).map((c) => /[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Cn}\\p{Zl}\\p{Zp}]/u.test(c) "
@@ -281,7 +296,7 @@ LOG_TEXT = ("((text, size = 0) => Array.from(text).slice(0, 200).map((c) => /[\\
 # The values of a Set step that the flow writes in other words than n8n: (a pattern of the n8n value in the words of the
 # flow, the words of the flow with <text> for the group `text` of the pattern, why). The rest of the value is checked.
 SET_VALUE_REWRITES = {
-    ("Log record", "log"): (r"(?P<text>String\(.*\))\.slice\(0, 200\)", LOG_TEXT,
+    ("Log record", "log"): (r"(?P<text>\(\(answer, none = .*\(results\.read_collection_log\))\.slice\(0, 200\)", LOG_TEXT,
                             "the error text shows each hidden character as an escape, and the cut after the escapes keeps no part "
                             "of one, as in LangGraph's log read (#378). n8n cuts the text only"),
 }

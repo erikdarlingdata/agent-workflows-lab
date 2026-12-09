@@ -15,14 +15,17 @@ import unittest
 from pathlib import Path
 
 from flow_support import (
+    CONFIG,
     FLOW,
     JS_EVAL,
     LOG_READ_TEXT,
     LOG_TEXT,
     LOOP_END,
     WAIT_RETRY_IF,
+    ROOT,
     WINDMILL,
     expressions,
+    load,
     module,
     plant,
     set_expr,
@@ -32,6 +35,12 @@ from flow_support import (
 # ---- "Log record", run in Node.js ----
 
 NO_ANSWER = "the log read gave no answer: "
+
+# What the flow writes for a stop that names no cause (NO_STOP_LINE of LangGraph's morning_check.py).
+NO_STOP_LINE = "the step stopped and gave no line that says why"
+
+# A stop line of the log read with a long path: the config file that is not there. The path is 238 characters, so the end of the line is past 200.
+LONG_PATH_LINE = 'the step failed: config file "' + "/test/long/folder" * 14 + '/config.json" is not there'
 
 
 # Each case: (its name, the answer of the runner to the log read, the log that "Log record" must give).
@@ -56,9 +65,23 @@ LOG_CASES = [
      {"status": "error", "message": NO_ANSWER + "x" * 198 + "\\u"}),
     ("an error that is an object with a message", {"status": "error", "continue": False, "error": {"message": "m\u202e"}},
      {"status": "error", "message": NO_ANSWER + "m\\u202e"}),
-    # No error: the whole answer as JSON, where JSON.stringify writes U+202E as it is and a line feed as an escape of JSON.
-    ("an answer with no error and no collection log", {"status": "error", "continue": False, "output": {"message": "m\u202e\n"}},
-     {"status": "error", "message": NO_ANSWER + '{"status":"error","continue":false,"output":{"message":"m\\u202e\\n"}}'}),
+    # #10: no error and no collection log gave the whole answer as JSON, cut at 200, so the step's own line, which starts late
+    # in it, was lost. Now it is the step's line, as step_stop_line of LangGraph gives it: the output's messages, then the
+    # last line of stderr_tail, then the error, then a fixed text.
+    ("an answer with no line that says why", {"status": "error", "continue": False, "output": {"message": "m\u202e\n"}},
+     {"status": "error", "message": NO_ANSWER + NO_STOP_LINE}),
+    ("a step line with a long path in its messages",
+     {"status": "error", "continue": False, "exit_code": 1, "output": {"status": "error", "continue": False, "messages": [LONG_PATH_LINE]},
+      "stderr_tail": "ignored\n", "error": "ignored too"},
+     {"status": "error", "message": NO_ANSWER + LONG_PATH_LINE[:200]}),
+    ("two messages and a blank one", {"status": "error", "continue": False, "output": {"messages": ["one", " \u3000", 3, "two\n"]}},
+     {"status": "error", "message": NO_ANSWER + "one; two\\u000a"}),
+    ("no messages and a stderr tail", {"status": "error", "continue": False, "output": None, "error": "the step wrote no JSON object",
+                                      "stderr_tail": "Traceback (most recent call last):\n  File \"x\"\nValueError: why\u2028\n\n"},
+     {"status": "error", "message": NO_ANSWER + "ValueError: why"}),
+    ("no messages and no tail", {"status": "error", "continue": False, "output": {"messages": []}, "stderr_tail": " \n",
+                                 "error": "runner error"}, {"status": "error", "message": NO_ANSWER + "runner error"}),
+    ("an answer that is not an object", ["a list"], {"status": "error", "message": NO_ANSWER + NO_STOP_LINE}),
     ("a collection log", {"status": "ok", "continue": True, "output": {"collection_log": {"status": "empty", "note": "m\u202e"}}},
      {"status": "empty", "note": "m\u202e"}),
 ]
@@ -100,6 +123,18 @@ LOG_PLANTS = [
     ("a cut that counts UTF-16 units", [("(size += Array.from(piece).length)", "(size += piece.length)")],
      "visible characters past U+FFFF"),
     ("Co and Cn left out", [("\\p{Co}\\p{Cn}", "")], "a line feed, U+202E"),
+    # #10: the parts of the step's own stop line.
+    ("the messages of the step left out", [("lines = Array.isArray(said) ? said.filter((m) => typeof m === 'string' && !blank(m)) : []",
+                                            "lines = []")], "a step line with a long path"),
+    ("a blank message kept", [("(m) => typeof m === 'string' && !blank(m)", "(m) => typeof m === 'string'")],
+     "two messages and a blank one"),
+    ("the messages joined with a comma", [("lines.join('; ')", "lines.join(', ')")], "two messages and a blank one"),
+    ("the first line of the stderr tail", [("tail[tail.length - 1]", "tail[0]")], "no messages and a stderr tail"),
+    ("the error before the stderr tail", [("lines.length ? lines.join('; ') : tail.length ? tail[tail.length - 1] : "
+                                           "typeof error === 'string' && !blank(error) ? error : none",
+                                           "lines.length ? lines.join('; ') : typeof error === 'string' && !blank(error) ? error : "
+                                           "tail.length ? tail[tail.length - 1] : none")], "no messages and a stderr tail"),
+    ("no fixed text", [("error : none)(", "error : '')(")], "an answer with no line that says why"),
 ]
 
 
@@ -125,6 +160,29 @@ class LogRecord(unittest.TestCase):
         # not fit, whole, as LangGraph's one_line does for the same field.
         expr = transforms(module(FLOW, "log_record"))["value"]["expr"]
         self.assertEqual(log_record_problems(self.node, expr), [])
+
+    def test_a_token_in_the_stop_line_is_hidden_by_the_step_that_maps_the_log_to_the_gate(self):
+        # #10: "Log record" has no token step of its own, the token of Lite is not in scope there. The log goes to
+        # lite_to_gate, which holds the token, and that step hides it in the message of the log. So the line that the
+        # flow writes must reach that step whole, and the check runs the two together.
+        token = "test-token-A1b2C3d4E5f6G7h8"
+        expr = transforms(module(FLOW, "log_record"))["value"]["expr"]
+        answer = {"status": "error", "continue": False, "exit_code": 1,
+                  "output": {"status": "error", "continue": False, "messages": [f"the step failed: could not use {token} for Lite"]}}
+        self.node.stdin.write(json.dumps({"expr": expr, "results": {"read_collection_log": answer, "read_schedules": {}},
+                                          "flow_input": {"iter": {"value": LOG_ITEM}}}) + "\n")
+        self.node.stdin.flush()
+        log = json.loads(self.node.stdout.readline())["value"]["log"]
+        self.assertIn(token, log["message"])  # the flow itself holds no token, so the line still has it here
+        schedule = {"overrides": [], "code_default": {"enabled": True, "frequency_minutes": 2, "retention_days": 30}}
+        lite_to_gate = load(ROOT / "engines" / "morning-check" / "lite_to_gate.py", "lite_to_gate_for_the_log_line")
+        out = lite_to_gate.run({"server": "test-server-1", "window_end": "2026-12-05T06:00:00Z", "window_hours": 6,
+                                "as_of": "2026-12-05T06:30:00Z", "collectors": [LOG_ITEM["collector"]], "collection_logs": {LOG_ITEM["collector"]: log},
+                                "schedules": {LOG_ITEM["collector"]: schedule}}, CONFIG, token_reader=lambda: token)
+        shown = [e["message"] for e in out["gate_input"]["read_errors"]]
+        self.assertEqual(shown, ["get_collection_log answered error: the log read gave no answer: "
+                                 "the step failed: could not use [hidden] for Lite"])
+        self.assertNotIn(token, json.dumps(out))
 
     def test_each_log_case_finds_a_log_record_with_one_part_of_its_text_changed(self):
         expr = transforms(module(FLOW, "log_record"))["value"]["expr"]

@@ -3094,6 +3094,70 @@ class ListServersStatus(unittest.TestCase):
                 self.assertTrue(any(problem.startswith(case + ":") for problem in problems), problems)
 
 
+NO_STOP_LINE = "the step stopped and gave no line that says why"
+LOG_NO_ANSWER = "the log read gave no answer: "
+LOG_PATH_LINE = 'the step failed: config file "' + "/test/long/folder" * 14 + '/config.json" is not there'
+LOG_TOKEN = "test-token-A1b2C3d4E5f6G7h8"
+# Each case: (name, the answer of the runner to the log read, the message of the log that "Log record" gives).
+LOG_STOP_CASES = [
+    ("a stop with a long path in the messages of its output",
+     {"status": "error", "continue": False, "exit_code": 1, "output": {"messages": [LOG_PATH_LINE]}, "stderr_tail": "no\n", "error": "no"},
+     LOG_NO_ANSWER + LOG_PATH_LINE[:200]),
+    ("two messages and a blank one", {"output": {"messages": ["one", " 　", 3, "two"]}}, LOG_NO_ANSWER + "one; two"),
+    ("no messages and a stderr tail", {"output": None, "error": "the step wrote no JSON object",
+                                      "stderr_tail": "Traceback (most recent call last):\n  File \"x\"\nValueError: why \n\n"},
+     LOG_NO_ANSWER + "ValueError: why"),
+    ("no messages, no tail and an error", {"output": {"messages": []}, "stderr_tail": " \n", "error": "runner error"},
+     LOG_NO_ANSWER + "runner error"),
+    ("an error that is an object with a message, as a call that threw gives it", {"error": {"message": "the call threw"}},
+     LOG_NO_ANSWER + "the call threw"),
+    ("no line at all", {"status": "error", "continue": False, "output": {"message": "not a messages list"}},
+     LOG_NO_ANSWER + NO_STOP_LINE),
+    ("an answer that is not an object", ["a list"], LOG_NO_ANSWER + NO_STOP_LINE),
+]
+
+
+@unittest.skipUnless(NODE, "node is not on PATH, so the expressions of the export are not run")
+class LogReadStopLine(unittest.TestCase):
+    """#10: a log read that gave no collection_log and no error gave the whole answer as JSON cut at 200, so the step's own line,
+    which starts late in it, was cut or lost. Now the line is the step's own, as step_stop_line of LangGraph gives it."""
+
+    def logs(self, answers):
+        log = [a["value"] for a in NODES["Log record"]["parameters"]["assignments"]["assignments"] if a["name"] == "log"][0]
+        assert log.startswith("={{ ") and log.endswith(" }}"), log
+        done = subprocess.run([NODE, "-e", LIST_JS_EVAL], input=json.dumps({"expr": log[4:-3], "items": answers}),
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr.strip()[-200:])
+        return json.loads(done.stdout)
+
+    def test_the_log_of_a_stop_is_the_step_line_and_never_the_json_of_the_answer(self):
+        got = self.logs([answer for _, answer, _ in LOG_STOP_CASES])
+        for (name, _, want), one in zip(LOG_STOP_CASES, got):
+            with self.subTest(case=name):
+                self.assertEqual(one, {"value": {"status": "error", "message": want}})
+
+    def test_a_collection_log_that_came_is_kept_as_it_is(self):
+        log = {"status": "empty", "note": "kept"}
+        self.assertEqual(self.logs([{"output": {"collection_log": log}}]), [{"value": log}])
+
+    def test_a_token_in_the_stop_line_is_hidden_by_the_step_that_maps_the_log_to_the_gate(self):
+        # "Log record" has no token step of its own: n8n never sees the token. The log goes to "Map to gate input", the runner step
+        # lite_to_gate, which holds the token and hides it in the message of the log. So the line must reach that step whole.
+        import lite_to_gate  # noqa: E402  (the step behind "Map to gate input")
+        answer = {"status": "error", "continue": False,
+                  "output": {"messages": [f"the step failed: could not use {LOG_TOKEN} for Lite"]}}
+        log = self.logs([answer])[0]["value"]
+        self.assertIn(LOG_TOKEN, log["message"])
+        schedule = {"overrides": [], "code_default": {"enabled": True, "frequency_minutes": 2, "retention_days": 30}}
+        out = lite_to_gate.run({"server": "test-server-1", "window_end": "2026-12-05T06:00:00Z", "window_hours": 6,
+                                "as_of": "2026-12-05T06:30:00Z", "collectors": ["blocked_process_report"],
+                                "collection_logs": {"blocked_process_report": log},
+                                "schedules": {"blocked_process_report": schedule}}, CONFIG, token_reader=lambda: LOG_TOKEN)
+        self.assertEqual([e["message"] for e in out["gate_input"]["read_errors"]],
+                         ["get_collection_log answered error: " + LOG_NO_ANSWER + "the step failed: could not use [hidden] for Lite"])
+        self.assertNotIn(LOG_TOKEN, json.dumps(out))
+
+
 class Graph(unittest.TestCase):
     def test_every_connection_names_a_node_and_every_node_is_reached_from_a_trigger(self):
         reached, todo = set(), [TRIGGER, "Run by webhook"]

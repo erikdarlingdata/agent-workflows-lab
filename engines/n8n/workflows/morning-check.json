@@ -473,7 +473,7 @@
             {
               "id": "17eebd4a-6aab-5d8e-87d6-7301799e4398",
               "name": "log",
-              "value": "={{ $json.output?.collection_log ?? { status: 'error', message: 'the log read gave no answer: ' + String($json.error?.message ?? $json.error ?? JSON.stringify($json)).slice(0, 200) } }}",
+              "value": "={{ $json.output?.collection_log ?? { status: 'error', message: 'the log read gave no answer: ' + ((answer, none = 'the step stopped and gave no line that says why', object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v), blank = (s) => /^[\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$/.test(s), said = object(answer?.output) ? answer.output.messages : null, lines = Array.isArray(said) ? said.filter((m) => typeof m === 'string' && !blank(m)) : [], tail = typeof answer?.stderr_tail === 'string' ? answer.stderr_tail.split(/\\r\\n|[\\n\\r\\v\\f\\x1c-\\x1e\\x85\\u2028\\u2029]/).filter((l) => !blank(l)) : [], error = answer?.error?.message ?? answer?.error) => !object(answer) ? none : lines.length ? lines.join('; ') : tail.length ? tail[tail.length - 1] : typeof error === 'string' && !blank(error) ? error : none)($json).slice(0, 200) } }}",
               "type": "object"
             }
           ]
