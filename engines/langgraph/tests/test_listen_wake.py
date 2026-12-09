@@ -35,6 +35,12 @@ Plants, each caught by the cases named:
 - the flag True by default: marker-not-from-answers, plain-resume-by-clock, two-listeners.
 - the flag also taken from the answer (`or answer.get("ran_out") is True`): marker-not-from-answers.
 - note's plain append put back (`with open(reads, "a", ...) as f: f.write(...)`): reads-append.
+- the call log's lock given up before the file closes (`unlock(held)` right after `f.write(...)`, inside the inner
+  `with` of call_log.append): reads-append.
+- the call log's lock taken shared (`fcntl.LOCK_SH` in call_log.lock; on Windows a `LockFileEx` call without
+  `LOCKFILE_EXCLUSIVE_LOCK`): reads-append.
+- a lock of the process (`fcntl.lockf` in place of `flock` in call_log.lock and call_log.unlock), which two threads of
+  one process share: reads-append.
 
 It prints one FLAG line for each case and exits 1 if one fails.
 """
@@ -230,10 +236,14 @@ def flag(results, name, ok, detail):
 
 def append_self_check():
     """(good, text): two notes to one reads file at once, from threads a and b of this process, with the append made as
-    Windows makes it (a move to the end, then the write) and held between the two until the test lets it go. a moves to
-    the end and is held; b starts and either says "l" just before it takes the lock (call_log.lock) or moves to the
-    same end ("s"); a writes; b writes. Both lines must be in the file, a's first. With a plain append b writes its
-    longer line at a's offset, over a's, and the file holds b's line only."""
+    Windows makes it (a move to the end, then the write) and held between the two until the test lets it go. At the
+    lock (call_log.lock) each thread first takes a shared lock without waiting and gives it back at once, with flock or
+    UnlockFileEx itself (not call_log.unlock, so a plant there cannot reach the probe), says "L" when that worked (no
+    other open holds the lock exclusively) and "l" when it did not, and then takes the lock through call_log.lock. a
+    moves to the end and is held; b starts and either waits for the lock a holds ("l"), or finds no exclusive lock held
+    ("L") and is let move to the same end ("s"), or moves to the same end with no lock at all ("s"); a writes; b
+    writes. Both lines must be in the file, a's first, and the order must be Lsls (b found the lock held). With a plain
+    append b writes its longer line at a's offset, over a's, and the file holds b's line only."""
     d = Path(tempfile.mkdtemp(prefix="lg-wake-append-"))
     reads = d / "reads-check.jsonl"
     said = {"a": queue.Queue(), "b": queue.Queue()}
@@ -267,16 +277,33 @@ def append_self_check():
             return EndThenWrite(who)
         return real_open(file, mode, *args, **kwargs)
 
+    def took(f):
+        if os.name == "nt":
+            ctypes, h = call_log.ctypes, call_log.msvcrt.get_osfhandle(f.fileno())
+            # 0x1: LOCKFILE_FAIL_IMMEDIATELY alone, a shared lock that does not wait
+            if not call_log._kernel32.LockFileEx(h, 0x1, 0, 1, 0, ctypes.byref(call_log._Overlapped())):
+                return False
+            if not call_log._kernel32.UnlockFileEx(h, 0, 1, 0, ctypes.byref(call_log._Overlapped())):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return True
+        try:
+            call_log.fcntl.flock(f.fileno(), call_log.fcntl.LOCK_SH | call_log.fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        call_log.fcntl.flock(f.fileno(), call_log.fcntl.LOCK_UN)
+        return True
+
     def lock(f):
-        if threading.current_thread().name in said:
-            said[threading.current_thread().name].put("l")
+        who = threading.current_thread().name
+        if who in said:
+            said[who].put("L" if took(f) else "l")
         real_lock(f)
 
     def held(who):
         while True:
             word = said[who].get(timeout=60)
             seen.append(word)
-            if word != "l":
+            if word not in ("l", "L"):
                 return word
 
     builtins.open, call_log.lock = opener, lock
@@ -288,6 +315,8 @@ def append_self_check():
         b.start()
         first_b = said["b"].get(timeout=60)
         seen.append(first_b)
+        if first_b == "L":
+            held("b")
         go["a"].set()
         a.join(60)
         if first_b == "l":
@@ -301,7 +330,7 @@ def append_self_check():
         builtins.open, call_log.lock = real_open, real_lock
         go["a"].set()
         go["b"].set()
-    return lines == ["a", "b"], f"order={''.join(seen)} lines={lines}"
+    return lines == ["a", "b"] and "".join(seen) == "Lsls", f"order={''.join(seen)} lines={lines}"
 
 
 def main():
