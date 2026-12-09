@@ -253,33 +253,75 @@ def case_every_file_of_the_windmill_flow_test_is_in_the_windows_set(m):
     return problems + [f"{f} is not in WINDOWS_SET" for f in files if f not in m.WINDOWS_SET]
 
 
+class Holds:
+    """The value the finder gives a name it does not know (shutil, HAVE_TOOL): truthy, and itself for any attribute or call, so that
+    `os.name == "nt" and shutil.which("cmd")` is taken as `os.name == "nt"` and the other part is taken to hold."""
+
+    def __getattr__(self, name):
+        return self
+
+    def __call__(self, *args, **kwargs):
+        return self
+
+    def __bool__(self):
+        return True
+
+
+class Scope(dict):
+    """The names a skip condition is evaluated with: os and sys of one system, and Holds for any other name."""
+
+    def __missing__(self, name):
+        return Holds()
+
+
+def call_name(node):
+    """The name a call or a raised exception goes by: `skipTest` of self.skipTest(...), `SkipTest` of unittest.SkipTest."""
+    node = node.func if isinstance(node, ast.Call) else node
+    return node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")
+
+
+def skips_the_test(statement):
+    """Whether a statement skips: `raise unittest.SkipTest(...)` or `raise SkipTest`, or a call of skipTest."""
+    if isinstance(statement, ast.Raise):
+        return statement.exc is not None and call_name(statement.exc) == "SkipTest"
+    return isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call) and call_name(statement.value) == "skipTest"
+
+
+def skip_conditions(tree):
+    """(line, kind, the condition) of each skip in a parsed file, where kind is "skipIf" when the skip holds if the condition does and
+    "skipUnless" when it holds if the condition does not: the decorators and calls of skipUnless and skipIf, and an `if` whose body
+    skips (at module level, in setUpClass or in a case), which is a skipIf on the test of the `if`."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and node.args and call_name(node) in ("skipUnless", "skipIf"):
+            yield node.lineno, call_name(node), node.args[0]
+        elif isinstance(node, ast.If) and any(skips_the_test(statement) for statement in node.body):
+            yield node.lineno, "skipIf", node.test
+
+
 def windows_only_skip_files():
-    """The test files of the tree with a unittest skip that holds on Linux and not on Windows, a skipUnless or a skipIf on os.name
-    or sys.platform. Each decorator condition is run once with the values of each system, so skipUnless(os.name == "nt"),
-    skipIf(os.name != "nt") and skipUnless(sys.platform.startswith("win")) all count, and skipIf(os.name == "nt") does not."""
+    """The test files of the tree with a unittest skip that holds on Linux and not on Windows: a skipUnless or a skipIf on os.name
+    or sys.platform, or an `if` on one that raises SkipTest or calls skipTest. Each condition is run once with the values of each
+    system, so skipUnless(os.name == "nt"), skipIf(os.name != "nt") and skipUnless(sys.platform.startswith("win")) all count, and
+    skipIf(os.name == "nt") does not. A name other than os and sys is taken to hold (Holds), so a second part of a condition is not
+    the reason a skip is missed."""
     systems = {"Windows": ("nt", "win32"), "Linux": ("posix", "linux")}
     found = {}
     for rel in tree_test_files():
-        for node in ast.walk(ast.parse((TREE / rel).read_text(encoding="utf-8"))):
-            if not isinstance(node, ast.Call) or not node.args:
-                continue
-            kind = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            if kind not in ("skipUnless", "skipIf"):
-                continue
-            source = ast.unparse(node.args[0])
+        for line, kind, condition in skip_conditions(ast.parse((TREE / rel).read_text(encoding="utf-8"))):
+            source = ast.unparse(condition)
             if "os.name" not in source and "sys.platform" not in source:
                 continue
             skipped = {}
             for system, (os_name, platform_name) in systems.items():
-                scope = {"__builtins__": {}, "os": types.SimpleNamespace(name=os_name), "sys": types.SimpleNamespace(platform=platform_name)}
+                scope = Scope(os=types.SimpleNamespace(name=os_name), sys=types.SimpleNamespace(platform=platform_name))
                 try:
-                    holds = bool(eval(source, scope))
+                    holds = bool(eval(source, {"__builtins__": {}}, scope))
                 except Exception:
                     break
                 skipped[system] = holds if kind == "skipIf" else not holds
             else:
                 if skipped["Linux"] and not skipped["Windows"]:
-                    found.setdefault(rel, []).append(node.lineno)
+                    found.setdefault(rel, []).append(line)
     return found
 
 
@@ -293,18 +335,40 @@ def case_every_test_file_with_a_windows_only_skip_is_in_the_windows_set(m):
 
 
 def case_the_windows_only_skip_finder_counts_a_skip_unless_and_not_a_skip_if_on_windows(m):
-    """The finder is what the case above stands on: a skip that holds on Linux only is found, and a skip of Windows is not."""
+    """The finder is what the case above stands on: a skip that holds on Linux only is found, and a skip of Windows is not. The decorators
+    come first. After them a condition with a second part the finder cannot evaluate (a name other than os and sys), and the skips that
+    are no decorator: an `if` on os.name or sys.platform that raises SkipTest or calls skipTest, at module level, in setUpClass and in a
+    case (a skip of Windows, or an `if` with no skip in it, is not found)."""
     problems = []
-    for decorator, want in (('unittest.skipUnless(os.name == "nt", "x")', True), ('unittest.skipIf(os.name != "nt", "x")', True),
-                            ('unittest.skipUnless(sys.platform.startswith("win"), "x")', True), ('unittest.skipIf(os.name == "nt", "x")', False),
-                            ('unittest.skipUnless(sys.platform.startswith("linux"), "x")', False), ('unittest.skipIf(sys.platform == "win32", "x")', False),
-                            ('unittest.skipIf(not HAVE_TOOL, "x")', False)):
+    on_class = "import os, sys, unittest\n@{}\nclass T(unittest.TestCase):\n    pass\n"
+    in_class = "import os, sys, unittest\nclass T(unittest.TestCase):\n{}"
+    forms = [(on_class.format(decorator), decorator, want) for decorator, want in (
+        ('unittest.skipUnless(os.name == "nt", "x")', True), ('unittest.skipIf(os.name != "nt", "x")', True),
+        ('unittest.skipUnless(sys.platform.startswith("win"), "x")', True), ('unittest.skipIf(os.name == "nt", "x")', False),
+        ('unittest.skipUnless(sys.platform.startswith("linux"), "x")', False), ('unittest.skipIf(sys.platform == "win32", "x")', False),
+        ('unittest.skipIf(not HAVE_TOOL, "x")', False),
+        ('unittest.skipUnless(os.name == "nt" and shutil.which("cmd"), "x")', True),
+        ('unittest.skipIf(os.name != "nt" or not HAVE_TOOL, "x")', True),
+        ('unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "x")', False))]
+    forms += [
+        ('import os, unittest\nif os.name != "nt":\n    raise unittest.SkipTest("x")\n', "module level raise of unittest.SkipTest", True),
+        ('import os\nfrom unittest import SkipTest\nif os.name != "nt":\n    raise SkipTest\n', "module level raise of SkipTest", True),
+        ('import os, unittest\nif os.name == "nt":\n    raise unittest.SkipTest("x")\n', "module level raise on Windows", False),
+        (in_class.format('    @classmethod\n    def setUpClass(cls):\n        if sys.platform != "win32":\n            raise unittest.SkipTest("x")\n'),
+         "setUpClass raise", True),
+        (in_class.format('    def test_a(self):\n        if os.name != "nt":\n            self.skipTest("x")\n'), "skipTest in a case", True),
+        (in_class.format('    def test_a(self):\n        if os.name == "nt":\n            self.skipTest("x")\n'), "skipTest in a case on Windows", False),
+        (in_class.format('    def test_a(self):\n        if os.name != "nt" and HAVE_TOOL:\n            self.skipTest("x")\n'),
+         "skipTest in a case with a second part", True),
+        (in_class.format('    def test_a(self):\n        if os.name != "nt":\n            print("x")\n'), "an if with no skip", False),
+        (in_class.format('    def test_a(self):\n        if not HAVE_TOOL:\n            self.skipTest("x")\n'), "skipTest on no system", False)]
+    for text, what, want in forms:
         with tempfile.TemporaryDirectory() as tmp:
             folder = pathlib.Path(tmp)
-            (folder / "test_x.py").write_text(f"import os, sys, unittest\n@{decorator}\nclass T(unittest.TestCase):\n    pass\n", encoding="utf-8")
+            (folder / "test_x.py").write_text(text, encoding="utf-8")
             with mock.patch.object(sys.modules[__name__], "TREE", folder), mock.patch.object(sys.modules[__name__], "tree_test_files", lambda: ["test_x.py"]):
                 got = bool(windows_only_skip_files())
-        problems += [] if got == want else [f"{decorator}: found {got}, wanted {want}"]
+        problems += [] if got == want else [f"{what}: found {got}, wanted {want}"]
     return problems
 
 
