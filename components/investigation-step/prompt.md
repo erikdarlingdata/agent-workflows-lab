@@ -16,6 +16,7 @@ You investigate ONE finding from last night's check of a SQL Server. The finding
 7. Stay on the one finding. Stay inside the window and the server in the input, and copy `finding.id`, `finding.server`, `finding.window_start` and `finding.window_end` into `finding_id`, `server`, `window_start` and `window_end` exactly as they are. A check compares them with the input. Do not widen the search to other findings.
 8. Be short. Use at most 6 tool calls. If you reach 6 calls before you read every part, stop and write up what you have, and list each part that you did not read.
 9. On every read that takes `as_of` and `hours_back`, pass `as_of` = `finding.window_end`, copied as it is, and `hours_back` = the number of hours from `finding.window_start` to `finding.window_end`. Never leave them out and never pass a wider window, such as 24 hours to see more. A check keeps a result as the data behind your numbers only when both match the window of the input, and it drops every other call, so a number that rests on a call for another window is not supported. A read that takes neither argument, such as `list_servers`, is called as it is.
+10. Give a verdict when `finding.source` is `alert`: set `verdict` to `real` when the tool results show what the alert reported, to `false_positive` only when every part you needed was read and the tool results show nothing of it, and to `needs_person` for anything else, including a part you could not check. When `finding.source` is missing or is any other word, leave `verdict` out.
 
 ## Proposed fix
 

@@ -33,6 +33,8 @@ FORBIDDEN_WORDS = {
     "apply", "save", "send", "start", "stop", "trigger", "restore", "import", "upload", "schedule",
     "token", "tokens", "password", "passwords", "secret", "secrets", "key", "keys",
     "credential", "credentials",
+    # Lite serves correct_investigation_report on the token that serves the other investigation writes (#128).
+    "correct",
 }
 
 # CONTRIBUTING rule 3 words, less empty: a finding exists, so there is always something to say about it.
@@ -46,6 +48,8 @@ NOT_READ_WORDS = ("unavailable", "not_collected", "precondition")
 # A part whose tool failed, or that was never called, has no word of its own at the top. The status is unavailable.
 # The top-level status error is kept for "there is no write-up".
 PART_TO_STATUS = {"error": "unavailable", "invalid": "unavailable", "refused": "unavailable", "not_called": "unavailable"}
+# #128: the verdict an alert finding can carry. The morning check never sets finding.source, so it never gets one.
+VERDICT_WORDS = ["real", "false_positive", "needs_person"]
 SCHEMA_REQUIRED = ["finding_id", "server", "window_start", "window_end", "status", "summary", "evidence"]
 # The output copies these from the input, and check_echo compares them. Output name, then input name.
 ECHO_FIELDS = (("finding_id", "id"), ("server", "server"), ("window_start", "window_start"), ("window_end", "window_end"))
@@ -73,6 +77,9 @@ PROMPT_PHRASES = (
     # #451: the fields that are not data. Without `error`, `message` and `detail` here, an answer that holds only an
     # error text would count as data and read as ok.
     "a field other than `server`, `hours_back`, `error`, `message` and `detail` that holds a value",
+    # #128: the verdict of an alert finding, and the sentence that keeps it out of the morning check's output.
+    "Give a verdict when `finding.source` is `alert`",
+    "leave `verdict` out",
 )
 # #451: the wordings below, with an optional article. Another wording of the old rule can still pass.
 _NO_WORD = (r"(?:with no|without|lacking|having no|missing|absent|devoid of|free of|bereft of|short of|"
@@ -151,6 +158,11 @@ def check_schema(schema):
     for key in FIX_REQUIRED:
         if key not in fix.get("properties", {}) or key not in fix.get("required", []):
             problems.append(f"proposed_fix must have and require '{key}'")
+    # #128: the verdict of an alert finding. Optional, so the output of the morning check (no source) is unchanged.
+    if sorted(props.get("verdict", {}).get("enum", [])) != sorted(VERDICT_WORDS):
+        problems.append(f"verdict must allow exactly {VERDICT_WORDS}, not {props.get('verdict', {}).get('enum')}")
+    if "verdict" in required:
+        problems.append("verdict must be optional")
     item = props.get("evidence", {}).get("items", {})
     for key in ("tool", "field", "value"):
         if key not in item.get("properties", {}) or key not in item.get("required", []):

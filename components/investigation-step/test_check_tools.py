@@ -46,6 +46,8 @@ REQUIRED_PROMPT_PHRASES = [
     "an `error`, `message` or `detail` key and no data",
     "List a part that rule 5 calls could not check for another reason with `error`",
     "a field other than `server`, `hours_back`, `error`, `message` and `detail` that holds a value",
+    "Give a verdict when `finding.source` is `alert`",
+    "leave `verdict` out",
 ]
 
 # #419: the sentence that says a data answer counts as read.
@@ -61,7 +63,7 @@ PINNED_FORBIDDEN_WORDS = set("""
     add set create update delete remove edit assign unassign mute unmute claim submit post reset rotate mint revoke
     declare clear purge write new enable disable kill execute run drop insert truncate grant acknowledge ack dismiss
     snooze approve apply save send start stop trigger restore import upload schedule token tokens password passwords
-    secret secrets key keys credential credentials
+    secret secrets key keys credential credentials correct
 """.split())
 
 GOOD_INPUT = {
@@ -240,10 +242,22 @@ class PlantedSchemaDefects(unittest.TestCase):
         def keyword_min_items(s):
             s["properties"]["evidence"]["minItems"] = 1
 
+        def verdict_required(s):
+            s["required"].append("verdict")
+
+        def verdict_missing(s):
+            del s["properties"]["verdict"]
+
+        def verdict_drop_word(s):
+            s["properties"]["verdict"]["enum"].remove("needs_person")
+
+        def verdict_add_word(s):
+            s["properties"]["verdict"]["enum"].append("clean")
+
         for plant in (drop_required, drop_echo_required, drop_echo_property, clean_status, fix_required,
                       drop_fix_how, drop_value, evidence_open, cnc_open, cnc_part_optional, open_object,
                       cnc_ok_word, cnc_empty_word, cnc_drop_word, cnc_drop_not_called, cnc_drop_invalid, cnc_drop_refused,
-                      keyword_min_items):
+                      keyword_min_items, verdict_required, verdict_missing, verdict_drop_word, verdict_add_word):
             with self.subTest(defect=plant.__name__):
                 schema = load("schema.json")
                 plant(schema)
@@ -374,6 +388,19 @@ class OutputValidator(unittest.TestCase):
     def test_empty_evidence_for_a_part_that_was_read_passes(self):
         doc = with_changes(GOOD_OUTPUT, evidence=[{"tool": "get_deadlocks", "field": "status", "value": "empty"}])
         self.assertEqual(self.check(doc), [])
+
+    def test_each_verdict_word_passes_and_no_verdict_still_passes(self):
+        # #128: the verdict is optional, so the output of the morning check (no verdict) is valid as before.
+        self.assertNotIn("verdict", GOOD_OUTPUT)
+        self.assertEqual(self.check(GOOD_OUTPUT), [])
+        for word in ("real", "false_positive", "needs_person"):
+            with self.subTest(verdict=word):
+                self.assertEqual(self.check(with_changes(GOOD_OUTPUT, verdict=word)), [])
+
+    def test_a_verdict_outside_the_three_words_fails(self):
+        for word in ("clean", "true_positive", "REAL", "", None, True, ["real"]):
+            with self.subTest(verdict=word):
+                self.assertTrue(self.check(with_changes(GOOD_OUTPUT, verdict=word)), f"{word!r} passed")
 
     def test_bad_outputs_fail(self):
         def mutate(f):
@@ -565,6 +592,19 @@ class CheckAllOnACopy(unittest.TestCase):
                 self.write_json("tools.json", doc)
                 problems = check_tools.check_all(self.dir)
                 self.assertTrue(any(p.startswith("tools.json:") and bad in p for p in problems), problems)
+
+    def test_correct_investigation_report_in_tools_json_fails_on_the_word_correct(self):
+        # #128: Lite serves it on the token of the other investigation writes. The name has no read prefix, so the
+        # read-prefix problem alone would fail it. The word problem is what keeps a get_ or list_ spelling out.
+        for bad in ("correct_investigation_report", "get_correct_investigation_report",
+                    "list_investigation_report_correct"):
+            with self.subTest(tool=bad):
+                doc = load("tools.json")
+                doc["tools"].append(bad)
+                self.write_json("tools.json", doc)
+                problems = check_tools.check_all(self.dir)
+                self.assertTrue(any(p.startswith("tools.json:") and bad in p and "its name has correct" in p
+                                    for p in problems), problems)
 
     def test_a_bad_schema(self):
         schema = load("schema.json")
