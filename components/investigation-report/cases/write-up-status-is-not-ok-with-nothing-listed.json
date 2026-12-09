@@ -99,7 +99,7 @@
     "verdict": "needs_person",
     "agent_text": true,
     "reasons": [
-      "the write-up status is 'unavailable', not ok"
+      "the write-up status is unavailable, not ok"
     ],
     "status": "ok",
     "continue": true

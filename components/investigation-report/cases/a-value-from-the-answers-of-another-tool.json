@@ -102,7 +102,7 @@
       "1 cited value(s) or tool(s) not in the data of the calls"
     ],
     "summary_contains": [
-      "a value of max_wait_seconds from get_blocked_process_reports is not in its answers: 42"
+      "a value of a field not in the answer from get_blocked_process_reports is not in its answers: 42"
     ],
     "status": "ok",
     "continue": true

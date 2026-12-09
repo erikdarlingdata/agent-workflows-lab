@@ -99,7 +99,7 @@
     "verdict": "needs_person",
     "agent_text": true,
     "reasons": [
-      "the verdict 'probably real' is not real, false_positive or needs_person"
+      "the verdict is a text, not real, false_positive or needs_person"
     ],
     "status": "ok",
     "continue": true

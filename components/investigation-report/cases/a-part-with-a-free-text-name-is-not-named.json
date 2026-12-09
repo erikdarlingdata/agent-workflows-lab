@@ -1,5 +1,5 @@
 {
-  "description": "The name of a part is the agent's text: it goes in only as a bare tool name.",
+  "description": "The name of a part is the agent's text: it goes in only when it is the name of a tool in tool_data.",
   "input": {
     "claim": {
       "status": "claimed",
@@ -110,13 +110,13 @@
         "inferred"
       ],
       [
-        "a part with an unreadable name",
+        "a part the agent named",
         "status=unavailable",
         "inferred"
       ]
     ],
     "summary_contains": [
-      "a part with an unreadable name (unavailable)"
+      "a part the agent named (unavailable)"
     ],
     "submit_excludes": [
       "see the 7 sessions"

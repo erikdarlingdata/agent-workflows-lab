@@ -13,6 +13,7 @@ The step changes nothing and calls nothing. Each rule is a small function, so th
 the test can plant a defect in one rule and prove that the cases catch it.
 """
 import json
+import math
 import re
 import sys
 
@@ -24,10 +25,12 @@ INPUT_FIELDS = ("claim", "gate", "investigation", "number_check")
 
 # The limits of submit_investigation_report in Lite (InvestigationToolCore: MaxSummaryChars, MaxRootCauseChars,
 # MaxEvidenceItems and MaxEvidenceValueChars). Lite refuses a report over a limit and never cuts it, so this step
-# never sends a text over one.
+# never sends a text over one. Lite counts a text in UTF-16 units, so this step does too (utf16_len).
 MAX_SUMMARY_CHARS = 4000
+MAX_ROOT_CAUSE_CHARS = 8000
 MAX_EVIDENCE_ITEMS = 50
 MAX_EVIDENCE_VALUE_CHARS = 1000
+MAX_EVIDENCE_BYTES = 32768
 REPORT_FORMAT = 1
 
 # The one outcome word of a stop (#126 ruling R1). A report that is ready, needs_person or not, has no outcome.
@@ -42,14 +45,38 @@ MAX_UNREAD_ENTRIES = 20
 MAX_DEPTH = 120
 TOO_DEEP = f"the input is nested too deeply: at most {MAX_DEPTH} levels of arrays and objects are read"
 
+# The names of the arguments that the tools of components/investigation-step/tools.json take (the Lite tools of that
+# list). A tool call of the agent carries the agent's own text in its input, so only these names, with a value of a
+# fixed shape, go into the evidence of a report that carries the agent's text. Nothing of the input goes in a report that
+# does not.
+ARGUMENT_NAMES = frozenset((
+    "server_name", "hours_back", "database_name", "as_of", "limit", "top", "bucket_minutes", "collector_name",
+    "wait_type", "tag", "min_dop", "full_text", "full_detail", "full_graph", "parallel_only",
+))
+MAX_ARGUMENT_UNITS = 128
+# A text value of an argument: names, timestamps and wait types, with the backslash of an instance name. No white space.
+ARGUMENT_TEXT = re.compile(r"[A-Za-z0-9_.:+\\\-]+")
+# A number value of an argument is a whole number of at most this many digits, or a plain decimal (no exponent, which
+# Lite's size count would widen to every digit) of at most this many characters.
+MAX_ARGUMENT_NUMBER_DIGITS = 15
+MAX_ARGUMENT_NUMBER_CHARS = 20
+# A fixed text names an integer by its shape when the integer has more digits than this.
+MAX_SHOWN_DIGITS = 20
+
 GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-# Text of the agent goes into a fixed text only in these shapes: a bare tool name, a field name, a number as the
-# number check wrote it.
-TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,63}$")
-NUMBER_TOKEN = re.compile(r"^[0-9A-Za-z+\-.,:/% ]{1,40}$")
+# Text of the agent goes into a fixed text only in these shapes, and only when it is also the name of a tool in tool_data
+# or a key of that tool's answer: a bare tool name, a field name, a number as the number check wrote it. Each is matched
+# whole with fullmatch: "$" would let one trailing newline through.
+TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,63}")
+NUMBER_TOKEN = re.compile(r"[0-9A-Za-z+\-.,:/%]{1,40}")
 
 CLOSING = "None of the agent's text is sent. A person must look at this request."
+# The text that replaces a fixed text that would be longer than Lite takes.
+SHORT_FIXED_TEXT = "Could not check. The fixed text of this report was too long to send. " + CLOSING
+GENERIC_PART = "a part the agent named"
+GENERIC_TOOL = "a tool the agent named"
+GENERIC_FIELD = "a field not in the answer"
 
 
 class InputProblem(Exception):
@@ -60,6 +87,26 @@ def shown(value):
     """A short form of an input value for a message."""
     text = repr(value)
     return text if len(text) <= 60 else text[:57] + "..."
+
+
+def utf16_len(text):
+    """The length of text in UTF-16 units, which is how Lite counts it. A lone surrogate counts as one unit."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def kind_of(value):
+    """What a value is, never the value: the words for the type of a value that the agent gave."""
+    if value is None:
+        return "missing"
+    if isinstance(value, bool):
+        return "a flag"
+    if is_number(value):
+        return "a number"
+    if isinstance(value, str):
+        return "a text"
+    if isinstance(value, list):
+        return "a list"
+    return "an object"
 
 
 def nested_deeper_than(value, limit):
@@ -246,8 +293,7 @@ def agent_verdict(agent):
 
 def write_up_fits(agent):
     """The summary has text, and is short enough for Lite, which refuses a long one and never cuts it."""
-    text = agent["summary"].strip()
-    return 0 < len(text) <= MAX_SUMMARY_CHARS
+    return 0 < utf16_len(agent["summary"].strip()) <= MAX_SUMMARY_CHARS
 
 
 def scalar_leaves(value):
@@ -278,18 +324,59 @@ def worked_calls(tool_data, tool):
     return [entry for entry in tool_data if entry["tool"] == tool and not entry.get("is_error", False)]
 
 
-def value_in_calls(value, calls):
-    """The value is, exactly, a number, text or flag in the result of one of the calls."""
-    key = leaf_key(value)
-    if key is None:
+def answer_pairs(value):
+    """Every key of an object anywhere in value, with the value under it, found without recursion."""
+    stack = [value]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                yield key, child
+                stack.append(child)
+        elif isinstance(value, list):
+            stack.extend(value)
+
+
+def field_in_calls(field, calls):
+    """The field is a key, at any depth, of the answer of one of the calls."""
+    return any(key == field for call in calls for key, _ in answer_pairs(call.get("result")))
+
+
+def pair_in_calls(field, value, calls):
+    """The cited field is a key in the answer of one of the calls, and the value under that key is, exactly, the cited
+    number, text or flag. A value that is under another field does not count."""
+    wanted = leaf_key(value)
+    if wanted is None:
         return False
-    return any(leaf_key(leaf) == key for call in calls for leaf in scalar_leaves(call.get("result")))
+    return any(key == field and leaf_key(child) == wanted for call in calls for key, child in answer_pairs(call.get("result")))
+
+
+def argument_value_ok(value):
+    """A value of a tool argument that may be repeated: a flag, a number of a plain shape, or text of a plain shape."""
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, int):
+        return abs(value) < 10 ** MAX_ARGUMENT_NUMBER_DIGITS
+    if isinstance(value, float):
+        text = repr(value)
+        return math.isfinite(value) and "e" not in text and len(text) <= MAX_ARGUMENT_NUMBER_CHARS
+    if isinstance(value, str):
+        return utf16_len(value) <= MAX_ARGUMENT_UNITS and ARGUMENT_TEXT.fullmatch(value) is not None
+    return False
+
+
+def allowed_arguments(tool_input):
+    """The arguments of a call that may be repeated: the names of the tools' arguments, each with a value of a plain
+    shape. The input is what the agent sent, so every other name and every other value is dropped."""
+    if not isinstance(tool_input, dict):
+        return {}
+    return {name: value for name, value in tool_input.items() if name in ARGUMENT_NAMES and argument_value_ok(value)}
 
 
 def tool_arguments(tool_data, tool):
-    """The arguments of the first call of the tool that gave an answer, else of its first call, from tool_data."""
+    """The allowed arguments of the first call of the tool that gave an answer, else of its first call, from tool_data."""
     calls = worked_calls(tool_data, tool) or [entry for entry in tool_data if entry["tool"] == tool]
-    return dict(calls[0].get("input", {})) if calls else {}
+    return allowed_arguments(calls[0].get("input", {})) if calls else {}
 
 
 def pair_text(field, value):
@@ -298,13 +385,13 @@ def pair_text(field, value):
 
 
 def key_numbers_text(pairs):
-    """field=value pairs, joined with commas, within the limit of one text in the evidence of Lite. A pair that does not
-    fit is counted, never cut."""
+    """field=value pairs, joined with commas, within the limit of one text in the evidence of Lite (counted in UTF-16
+    units). A pair that does not fit is counted, never cut."""
     shown_pairs = []
     size = 0
     for index, pair in enumerate(pairs):
         text = pair_text(*pair)
-        room = size + len(text) + (2 if shown_pairs else 0)
+        room = size + utf16_len(text) + (2 if shown_pairs else 0)
         if room > MAX_EVIDENCE_VALUE_CHARS - 40:
             return ", ".join(shown_pairs + [f"... ({len(pairs) - index} more not shown)"])
         shown_pairs.append(text)
@@ -316,10 +403,16 @@ def evidence_entry(tool, arguments, key_numbers, basis):
     return {"tool": tool, "arguments": arguments, "key_numbers": key_numbers, "basis": basis}
 
 
+def known_tools(tool_data):
+    """The names of the tools that tool_data holds a call of."""
+    return {entry["tool"] for entry in tool_data}
+
+
 def cited_evidence(agent, tool_data):
-    """One entry for each tool the agent cited, with its arguments from tool_data and its field=value pairs, basis
-    verified. Returns (entries, missing): missing names each cited value that is not in the answers of the calls of its
-    tool, and each cited tool that has no call that worked."""
+    """One entry for each tool the agent cited, with its allowed arguments from tool_data and its field=value pairs, basis
+    verified. Returns (entries, missing): missing names each cited value that is not, under its field, in the answers of
+    the calls of its tool, and each cited tool that has no call that worked."""
+    known = known_tools(tool_data)
     order = []
     pairs = {}
     for tool, field, value in agent["evidence"]:
@@ -332,58 +425,67 @@ def cited_evidence(agent, tool_data):
     for tool in order:
         calls = worked_calls(tool_data, tool)
         if not calls:
-            missing.append(f"{tool_label(tool)} was cited and has no call that gave an answer")
+            missing.append(f"{tool_label(tool, known)} was cited and has no call that gave an answer")
         else:
             for field, value in pairs[tool]:
-                if not value_in_calls(value, calls):
-                    missing.append(f"a value of {field_label(field)} from {tool_label(tool)} is not in its answers: {value_label(value)}")
-        entries.append(evidence_entry(tool, tool_arguments(tool_data, tool), key_numbers_text(pairs[tool]), "verified"))
+                if not pair_in_calls(field, value, calls):
+                    missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} is not in its answers: {value_label(value)}")
+        entries.append(evidence_entry(tool_label(tool, known), tool_arguments(tool_data, tool), key_numbers_text(pairs[tool]), "verified"))
     return entries, missing
 
 
 def called_evidence(tool_data):
-    """One entry for each tool that was called, from tool_data alone: nothing the agent wrote. Used when the write-up was
-    not checked, so no number of the agent is in it."""
+    """One entry for each tool that was called, from tool_data alone, with no arguments: the input of a call is what the
+    agent sent. Used when the write-up was not checked, so nothing of the agent is in it."""
+    known = known_tools(tool_data)
     order = []
     for entry in tool_data:
         if entry["tool"] not in order:
             order.append(entry["tool"])
     return [
         evidence_entry(
-            tool, tool_arguments(tool_data, tool),
+            tool_label(tool, known), {},
             "not checked" if worked_calls(tool_data, tool) else "status=error", "inferred",
         )
         for tool in order
     ]
 
 
-def unread_evidence(unread):
+def unread_evidence(unread, tool_data):
     """One entry for each part that was not read, with its status word. The name of a part is the agent's text, so it
-    goes in only when it is a bare tool name."""
+    goes in only when it is the name of a tool in tool_data."""
+    known = known_tools(tool_data)
     return [
-        evidence_entry(part_label(part), {}, f"status={word}", "inferred")
+        evidence_entry(part_label(part, known), {}, f"status={word}", "inferred")
         for part, word in unread[:MAX_UNREAD_ENTRIES]
     ]
 
 
-def tool_label(tool):
-    return tool if TOOL_NAME.match(tool) else "a tool with an unreadable name"
+def tool_label(tool, known):
+    """The tool by name when it is a tool in tool_data and a bare tool name, else a generic label."""
+    return tool if tool in known and TOOL_NAME.fullmatch(tool) else GENERIC_TOOL
 
 
-def field_label(field):
-    return field if FIELD_NAME.match(field) else "a field with an unreadable name"
+def field_label(field, calls):
+    """The field by name when it is a key of the answer of one of the calls and a field name, else a generic label."""
+    return field if FIELD_NAME.fullmatch(field) and field_in_calls(field, calls) else GENERIC_FIELD
 
 
 def value_label(value):
+    """A cited number as a number, short; a whole number of many digits by its shape; any other value as a kind."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        digits = len(str(abs(value)))
+        return json.dumps(value) if digits <= MAX_SHOWN_DIGITS else f"a number of {digits} digits"
     return json.dumps(value) if is_number(value) else "a text or flag value"
 
 
-def part_label(part):
-    return part if TOOL_NAME.match(part) else "a part with an unreadable name"
+def part_label(part, known):
+    """The part by name when it is a tool in tool_data and a bare tool name, else a generic label."""
+    return part if part in known and TOOL_NAME.fullmatch(part) else GENERIC_PART
 
 
 def number_label(number):
-    return " ".join(number.split()) if NUMBER_TOKEN.match(number) else "a number in a form that cannot be shown"
+    return number if NUMBER_TOKEN.fullmatch(number) else "a number in a form that cannot be shown"
 
 
 def named(items, label):
@@ -394,10 +496,44 @@ def named(items, label):
     return text
 
 
-def evidence_ok(agent, missing):
-    """The write-up cites evidence, every cited value is in the data of its tool (missing is empty), and the text fits
-    Lite. A cited value that is not in the data is a number that the number check did not look at and could not vouch for."""
-    return agent is not None and agent["readable"] and not missing and bool(agent["evidence"]) and write_up_fits(agent)
+def evidence_ok(agent, missing, evidence_fit=True):
+    """The write-up cites evidence, every cited value is in the data of its tool (missing is empty), the text fits Lite
+    and so does the evidence of the report (evidence_fit). A cited value that is not in the data is a number that the
+    number check did not look at and could not vouch for."""
+    return (agent is not None and agent["readable"] and not missing and bool(agent["evidence"]) and write_up_fits(agent)
+            and evidence_fit)
+
+
+def longest_string_units(value):
+    """The longest text anywhere in value, in UTF-16 units. Object keys are not counted: Lite does not count them."""
+    longest = 0
+    stack = [value]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+        elif isinstance(value, str):
+            longest = max(longest, utf16_len(value))
+    return longest
+
+
+def evidence_fits(entries):
+    """The evidence is within Lite's limits: at most 50 items, no text over 1,000 UTF-16 units, and at most 32,768 bytes
+    as PostgreSQL prints it. Lite refuses a report over a limit, so the report is not sent with the agent's text then. The
+    size is the length of the JSON with ', ' and ': ' between members and every non-ASCII character escaped, which is
+    never fewer bytes than Lite counts, plus the 5 bytes by which Lite widens U+007F. A bare NaN or Infinity is not JSON,
+    and Lite refuses it, so it does not fit."""
+    try:
+        text = json.dumps(entries, allow_nan=False)
+    except ValueError:
+        return False
+    return (
+        len(entries) <= MAX_EVIDENCE_ITEMS
+        and longest_string_units(entries) <= MAX_EVIDENCE_VALUE_CHARS
+        and len(text) + 5 * text.count("\x7f") <= MAX_EVIDENCE_BYTES
+    )
 
 
 def agent_text_allowed(gate_ok, check_ok, data_whole, cited_ok):
@@ -419,6 +555,12 @@ def fixed_text(problems):
     return " ".join(["Could not check."] + problems + [CLOSING])
 
 
+def fit_fixed_text(text):
+    """The fixed text, or a shorter fixed text when it is over the limit of the summary or the root cause in Lite."""
+    units = utf16_len(text.strip())
+    return text if 0 < units <= min(MAX_SUMMARY_CHARS, MAX_ROOT_CAUSE_CHARS) else SHORT_FIXED_TEXT
+
+
 def submit_arguments(claim, verdict, root_cause, evidence, summary):
     """The seven arguments that this step sends, and nothing else. proposed_note, action_proposals, links, family_of,
     queries_run and follow_up_at are left out on purpose, and a proposed_fix is never sent."""
@@ -429,9 +571,25 @@ def submit_arguments(claim, verdict, root_cause, evidence, summary):
         "verdict": verdict,
         "root_cause": root_cause,
         # Lite takes evidence as the text of a JSON array.
-        "evidence": json.dumps(evidence, separators=(",", ":")),
+        "evidence": json.dumps(evidence, separators=(",", ":"), allow_nan=False),
         "summary": summary,
     }
+
+
+def status_kind(value):
+    """A status word of the agent as one of the six words, else what the value is: never the agent's text."""
+    return value if isinstance(value, str) and value in STATUS_WORDS else kind_of(value) + " that is not a status word"
+
+
+def assemble_evidence(entries, gate, gate_ok, agent, inv, tool_data):
+    """The evidence list of the report: the entries of the tools, the gate first when it did not pass, the parts that were
+    not read last, at most 50 (the rest are cut), and never empty."""
+    if not gate_ok:
+        entries = [evidence_entry("collection-health-gate", {}, f"status={gate['status']}", "verified")] + entries
+    entries = entries + (unread_evidence(agent["unread"], tool_data) if agent is not None and agent["readable"] else [])
+    if not entries:
+        entries = [evidence_entry("investigation-step", {}, "status=" + (inv["status"] if inv is not None else "not_run"), "inferred")]
+    return entries[:MAX_EVIDENCE_ITEMS]
 
 
 # ---- The report
@@ -469,13 +627,13 @@ def evaluate(doc):
             reasons.append(f"the investigation answer is not readable: {agent['why']}")
             texts.append("The answer of the investigation could not be read.")
         elif agent is not None and agent["status"] != "ok":
-            reasons.append(f"the write-up status is {shown(agent['status'])}, not ok")
+            reasons.append(f"the write-up status is {status_kind(agent['status'])}, not ok")
             texts.append("The write-up of the investigation did not say that every part was read.")
         if inv.get("tool_data_truncated", False) is not False:
             reasons.append("the data of the calls was cut, so the write-up cannot be checked against it")
             texts.append("The data of the calls was cut, so the write-up could not be checked against it.")
         if has_unread_parts(agent):
-            names = named(agent["unread"], lambda item: f"{part_label(item[0])} ({item[1]})")
+            names = named(agent["unread"], lambda item: f"{part_label(item[0], known_tools(tool_data))} ({item[1]})")
             reasons.append(f"could_not_check has {len(agent['unread'])} part(s)")
             texts.append(f"These parts were not read: {names}.")
 
@@ -497,6 +655,7 @@ def evaluate(doc):
     # number check passed.
     missing = []
     entries = []
+    evidence_fit = True
     if agent is not None and agent["readable"] and check_ok and gate_ok:
         entries, missing = cited_evidence(agent, tool_data)
         if missing:
@@ -509,33 +668,33 @@ def evaluate(doc):
         elif not write_up_fits(agent):
             reasons.append(f"the summary is empty or longer than the {MAX_SUMMARY_CHARS} characters that Lite accepts")
             texts.append(f"The write-up is empty or longer than the {MAX_SUMMARY_CHARS} characters that Lite accepts.")
+        elif not evidence_fits(assemble_evidence(entries, gate, gate_ok, agent, inv, tool_data)):
+            # Lite refuses evidence over its limits, and a report that is refused is lost: send the fixed text instead.
+            evidence_fit = False
+            reasons.append("the evidence with the cited values is over the limits of Lite")
+            texts.append("The evidence with the cited values is over the limits that Lite accepts.")
     data_whole = inv is not None and inv.get("tool_data_truncated", False) is False
-    cited_ok = evidence_ok(agent, missing)
+    cited_ok = evidence_ok(agent, missing, evidence_fit)
     text_ok = agent_text_allowed(gate_ok, check_ok, data_whole, cited_ok)
     if not text_ok:
         entries = called_evidence(tool_data)
 
     verdict_word = agent_verdict(agent)
     if agent is not None and agent["readable"] and verdict_word is None:
-        reasons.append("no verdict came back" if agent["verdict"] is None else f"the verdict {shown(agent['verdict'])} is not real, false_positive or needs_person")
+        reasons.append("no verdict came back" if agent["verdict"] is None else f"the verdict is {kind_of(agent['verdict'])}, not real, false_positive or needs_person")
         texts.append("The agent gave no verdict.")
 
     verdict = choose_verdict(gate_ok, investigation_read(inv, agent), has_unread_parts(agent), check_ok, cited_ok, verdict_word)
     if not reasons:  # no rule above fired, so the agent's verdict is the one that goes out
         reasons.append(f"every part was read and checked: the verdict of the agent, {verdict}, is kept")
 
-    if not gate_ok:
-        entries = [evidence_entry("collection-health-gate", {}, f"status={gate['status']}", "verified")] + entries
-    entries = entries + (unread_evidence(agent["unread"]) if agent is not None and agent["readable"] else [])
-    if not entries:
-        entries = [evidence_entry("investigation-step", {}, "status=" + (inv["status"] if inv is not None else "not_run"), "inferred")]
-    entries = entries[:MAX_EVIDENCE_ITEMS]
+    entries = assemble_evidence(entries, gate, gate_ok, agent, inv, tool_data)
 
     if text_ok:
         summary = agent["summary"].strip()
         root_cause = summary
     else:
-        summary = root_cause = fixed_text(texts or ["The report could not be made from the parts."])
+        summary = root_cause = fit_fixed_text(fixed_text(texts or ["The report could not be made from the parts."]))
     submit = submit_arguments(claim, verdict, root_cause, entries, summary)
     return {"status": "ok", "continue": True, "outcome": None, "submit": submit, "reasons": reasons}
 

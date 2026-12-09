@@ -105,7 +105,7 @@
     "verdict": "needs_person",
     "agent_text": true,
     "reasons": [
-      "the write-up status is 'unavailable', not ok",
+      "the write-up status is unavailable, not ok",
       "could_not_check has 1 part(s)"
     ],
     "status": "ok",

@@ -16,6 +16,7 @@ import copy
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,11 +34,19 @@ REPORT = os.path.join(HERE, "report.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 65
+MIN_CASES = 79
 
 # Lite's submit_investigation_report: the arguments this step sends, the verdicts and the limits
 # (PerformanceMonitor.Common/Investigations/InvestigationToolCore.cs).
-SUBMIT_KEYS = {"request_id", "claim_id", "report_format", "verdict", "root_cause", "evidence", "summary"}
+# The seven arguments, in the order Lite's SubmitInvestigationReport takes them (the order is pinned, not sorted).
+SUBMIT_ORDER = ["request_id", "claim_id", "report_format", "verdict", "root_cause", "evidence", "summary"]
+# The names of the arguments that a repeated tool call may carry into the evidence (the tools of
+# components/investigation-step/tools.json), and the most units of one text value.
+ARGUMENT_NAMES = {
+    "server_name", "hours_back", "database_name", "as_of", "limit", "top", "bucket_minutes", "collector_name",
+    "wait_type", "tag", "min_dop", "full_text", "full_detail", "full_graph", "parallel_only",
+}
+MAX_ARGUMENT_UNITS = 128
 VERDICTS = {"real", "false_positive", "needs_person"}
 MAX_SUMMARY = 4000
 MAX_ROOT_CAUSE = 8000
@@ -79,6 +88,15 @@ def runner_top_level(exit_code, output):
     return status, cont
 
 
+def units(text):
+    """The length of text in UTF-16 units, which is how Lite counts it."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def reject_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
 def longest_string(value):
     longest = 0
     stack = [value]
@@ -89,15 +107,15 @@ def longest_string(value):
         elif isinstance(value, list):
             stack.extend(value)
         elif isinstance(value, str):
-            longest = max(longest, len(value))
+            longest = max(longest, units(value))
     return longest
 
 
 def submit_problems(submit):
     """One line for each way that a submit is not one that Lite accepts."""
     problems = []
-    if set(submit) != SUBMIT_KEYS:
-        problems.append(f"the arguments are {sorted(submit)}, expected {sorted(SUBMIT_KEYS)}")
+    if list(submit) != SUBMIT_ORDER:
+        problems.append(f"the arguments are {list(submit)}, expected {SUBMIT_ORDER}")
         return problems
     if submit["report_format"] != 1 or isinstance(submit["report_format"], bool):
         problems.append(f"report_format is {submit['report_format']!r}, expected 1")
@@ -107,13 +125,13 @@ def submit_problems(submit):
         text = submit[field]
         if not isinstance(text, str) or not text.strip():
             problems.append(f"{field} is blank")
-        elif len(text.strip()) > limit:
-            problems.append(f"{field} is {len(text.strip())} characters, over {limit}")
+        elif units(text.strip()) > limit:
+            problems.append(f"{field} is {units(text.strip())} UTF-16 units, over {limit}")
     if not isinstance(submit["evidence"], str):
         problems.append("evidence is not the text of a JSON array")
         return problems
     try:
-        items = json.loads(submit["evidence"])
+        items = json.loads(submit["evidence"], parse_constant=reject_constant)
     except ValueError:
         return problems + ["evidence is not JSON"]
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_EVIDENCE_ITEMS:
@@ -131,9 +149,11 @@ def submit_problems(submit):
         if item["basis"] not in ("verified", "inferred"):
             problems.append(f"evidence item {index} basis is {item['basis']!r}")
     if longest_string(items) > MAX_EVIDENCE_VALUE:
-        problems.append(f"evidence has a string over {MAX_EVIDENCE_VALUE} characters")
-    if len(submit["evidence"].encode("utf-8")) > MAX_EVIDENCE_BYTES:
-        problems.append(f"evidence is over {MAX_EVIDENCE_BYTES} bytes")
+        problems.append(f"evidence has a string over {MAX_EVIDENCE_VALUE} UTF-16 units")
+    # Lite counts the bytes of the evidence as PostgreSQL prints it: ", " and ": " between members, text in UTF-8.
+    stored = len(json.dumps(items, ensure_ascii=False).encode("utf-8", "surrogatepass"))
+    if stored > MAX_EVIDENCE_BYTES:
+        problems.append(f"evidence is {stored} bytes as stored, over {MAX_EVIDENCE_BYTES}")
     return problems
 
 
@@ -193,24 +213,37 @@ def case_problems(output, expect, case_input):
         problems.append(f"evidence is {evidence_rows(submit)!r}, expected {expect['evidence']!r}")
     if "evidence_count" in expect and len(evidence_rows(submit)) != expect["evidence_count"]:
         problems.append(f"{len(evidence_rows(submit))} evidence items, expected {expect['evidence_count']}")
+    # The input of a call is the agent's text: a report that does not carry the agent's text carries no argument, and one
+    # that does carries only the known names, each with a number, a flag or a short plain text.
+    for item in json.loads(submit["evidence"]):
+        if not text_is_the_agents and item["arguments"]:
+            problems.append(f"the arguments of {item['tool']} are {item['arguments']!r} in a report without the agent's text")
+        for name, value in item["arguments"].items():
+            plain = isinstance(value, (bool, int, float)) or (isinstance(value, str) and units(value) <= MAX_ARGUMENT_UNITS
+                                                              and re.fullmatch(r"[A-Za-z0-9_.:+\\\-]+", value))
+            if name not in ARGUMENT_NAMES or not plain:
+                problems.append(f"argument {name!r} of {item['tool']} is not a known name with a plain value")
     for tool, arguments in expect.get("arguments", {}).items():
         found = [item["arguments"] for item in json.loads(submit["evidence"]) if item["tool"] == tool]
         if found != [arguments]:
             problems.append(f"arguments of {tool} are {found!r}, expected {[arguments]!r}")
     for item in json.loads(submit["evidence"]):
-        if "key_numbers_max" in expect and len(item["key_numbers"]) > expect["key_numbers_max"]:
-            problems.append(f"key_numbers is {len(item['key_numbers'])} characters")
+        if "key_numbers_max" in expect and units(item["key_numbers"]) > expect["key_numbers_max"]:
+            problems.append(f"key_numbers is {units(item['key_numbers'])} UTF-16 units")
         for needle in expect.get("key_numbers_contains", []):
             if needle not in item["key_numbers"]:
                 problems.append(f"key_numbers lacks {needle!r}")
     for needle in expect.get("summary_contains", []):
         if needle not in submit["summary"]:
             problems.append(f"the summary lacks {needle!r}: {submit['summary'][:200]!r}")
+    for needle in expect.get("reasons_exclude", []):
+        if needle in json.dumps(output.get("reasons", [])):
+            problems.append(f"the reasons hold {needle!r}")
     for needle in expect.get("submit_excludes", []):
         if needle in json.dumps(submit):
             problems.append(f"the submit holds {needle!r}")
-    if "summary_length" in expect and len(submit["summary"]) != expect["summary_length"]:
-        problems.append(f"the summary is {len(submit['summary'])} characters, expected {expect['summary_length']}")
+    if "summary_length" in expect and units(submit["summary"]) != expect["summary_length"]:
+        problems.append(f"the summary is {units(submit['summary'])} UTF-16 units, expected {expect['summary_length']}")
     return problems
 
 
@@ -264,6 +297,34 @@ def deep_problems():
     return found
 
 
+def fallback_problems():
+    """The rules that no input reaches by itself: a bare NaN in a tool's arguments, a fixed text over Lite's limit. Each is
+    made to happen by replacing the rule that feeds it, and the report must still be one that Lite accepts."""
+    found = []
+    clean = copy.deepcopy(CASE_INPUTS["clean-real.json"])
+    blocked = copy.deepcopy(CASE_INPUTS["invented-number.json"])
+    nan_input = copy.deepcopy(clean)
+    nan_input["investigation"]["tool_data"][0]["input"]["hours_back"] = float("nan")
+    expect_blocked = {"status": "ok", "continue": True, "verdict": "needs_person", "agent_text": False}
+    runs = (
+        ("a NaN in the input of a call", nan_input, None, None, {"status": "ok", "continue": True, "verdict": "real"}),
+        ("a NaN that a rule hands to the evidence", clean, "tool_arguments", lambda tool_data, tool: {"hours_back": float("nan")}, expect_blocked),
+        ("a fixed text of 5,000 characters", blocked, "fixed_text", lambda problems: "x" * 5000, expect_blocked),
+    )
+    for label, document, target, replacement, expect in runs:
+        try:
+            if target is None:
+                output = report.evaluate(copy.deepcopy(document))
+            else:
+                with mock.patch.object(report, target, replacement):
+                    output = report.evaluate(copy.deepcopy(document))
+        except Exception as error:
+            found.append((label, f"raised {type(error).__name__}"))
+            continue
+        found.extend((label, problem) for problem in case_problems(output, expect, document))
+    return found
+
+
 def all_problems():
     """Run every case and the crash and depth rules in this process. Return (check, problem) pairs."""
     found = []
@@ -276,6 +337,7 @@ def all_problems():
         found.extend((name, problem) for problem in case_problems(output, case["expect"], case["input"]))
     found.extend(("a crash inside the step", problem) for problem in crash_problems())
     found.extend(("a nest the parser cannot read, or reads", problem) for problem in deep_problems())
+    found.extend(fallback_problems())
     return found
 
 
@@ -293,7 +355,7 @@ def calls_of_any_tool(tool_data, tool):
 
 
 def first_call_whatever_it_gave(tool_data, tool):
-    return dict(next(entry for entry in tool_data if entry["tool"] == tool).get("input", {}))
+    return REAL["allowed_arguments"](next(entry for entry in tool_data if entry["tool"] == tool).get("input", {}))
 
 
 def one_entry_per_item(agent, tool_data):
@@ -301,10 +363,58 @@ def one_entry_per_item(agent, tool_data):
     entries, missing = [], []
     for tool, field, value in agent["evidence"]:
         calls = report.worked_calls(tool_data, tool)
-        if not calls or not report.value_in_calls(value, calls):
+        if not calls or not report.pair_in_calls(field, value, calls):
             missing.append("a cited value is not in the data")
         entries.append(report.evidence_entry(tool, report.tool_arguments(tool_data, tool), report.key_numbers_text([(field, value)]), "verified"))
     return entries, missing
+
+
+def value_under_any_field(field, value, calls):
+    """pair_in_calls on the value alone."""
+    key = REAL["leaf_key"](value)
+    return key is not None and any(REAL["leaf_key"](leaf) == key for call in calls for leaf in REAL["scalar_leaves"](call.get("result")))
+
+
+class DollarName:
+    """A name pattern that matches with "^...$", so that a trailing newline passes, as the first version did."""
+
+    def __init__(self, pattern):
+        self.match = re.compile(pattern).match
+
+    def fullmatch(self, text):
+        return self.match(text)
+
+
+def called_evidence_with_arguments(tool_data):
+    """called_evidence with the input of the first call of each tool."""
+    entries = REAL["called_evidence"](tool_data)
+    for entry in entries:
+        entry["arguments"] = dict(next(call for call in tool_data if call["tool"] == entry["tool"]).get("input", {}))
+    return entries
+
+
+def keep_the_whole_input(tool_input):
+    return dict(tool_input) if isinstance(tool_input, dict) else {}
+
+
+def agent_verdict_folded(agent):
+    if agent is None or not agent["readable"]:
+        return None
+    word = agent["verdict"].lower() if isinstance(agent["verdict"], str) else agent["verdict"]
+    return word if word in REAL["VERDICTS"] else None
+
+
+def submit_in_sorted_order(*args):
+    submit = REAL["submit_arguments"](*args)
+    return {name: submit[name] for name in sorted(submit)}
+
+
+def whole_integer_label(value):
+    return json.dumps(value) if REAL["is_number"](value) else "a text or flag value"
+
+
+def free_text_status(value):
+    return repr(value)
 
 
 def uncapped_key_numbers(pairs):
@@ -404,12 +514,13 @@ def fits_up_to(limit, strip=True):
     return lambda agent: 0 < len(agent["summary"].strip() if strip else agent["summary"]) <= limit
 
 
-def evidence_ok_without(*, missing=True, cites=True, fits=True):
-    return lambda agent, found: (
+def evidence_ok_without(*, missing=True, cites=True, fits=True, evidence=True):
+    return lambda agent, found, evidence_fit=True: (
         agent is not None and agent["readable"]
         and (not missing or not found)
         and (not cites or bool(agent["evidence"]))
         and (not fits or REAL["write_up_fits"](agent))
+        and (not evidence or evidence_fit)
     )
 
 
@@ -445,19 +556,45 @@ DEFECTS = [
     ("any summary fits", "write_up_fits", lambda agent: True),
     ("a summary of 4001 characters fits", "write_up_fits", fits_up_to(4001)),
     ("a summary of 4000 characters does not fit", "write_up_fits", fits_up_to(3999)),
+    ("the summary is counted in code points", "write_up_fits", lambda agent: 0 < len(agent["summary"].strip()) <= 4000),
     ("the summary is not trimmed before it is counted", "write_up_fits", fits_up_to(4000, strip=False)),
     ("a flag equals the number 1", "leaf_key", lambda value: ("v", value) if isinstance(value, (bool, int, float, str)) else None),
     ("a failed call counts as data", "worked_calls", is_calls_all),
     ("a call of any tool counts as data for a tool", "worked_calls", calls_of_any_tool),
-    ("a cited value always counts as found", "value_in_calls", lambda value, calls: True),
+    ("a cited value always counts as found", "pair_in_calls", lambda field, value, calls: True),
+    ("a cited value counts as found under any field", "pair_in_calls", value_under_any_field),
     ("the arguments are empty", "tool_arguments", lambda tool_data, tool: {}),
     ("the arguments come from the first call, whatever it gave", "tool_arguments", first_call_whatever_it_gave),
+    ("a report without the agent's text carries the input of each call", "called_evidence", called_evidence_with_arguments),
+    ("the whole input of a call is repeated", "allowed_arguments", keep_the_whole_input),
+    ("any value of an argument is repeated", "argument_value_ok", lambda value: True),
+    ("a text argument has no length limit", "argument_value_ok", lambda value: isinstance(value, (bool, int, float)) or (isinstance(value, str) and report.ARGUMENT_TEXT.fullmatch(value) is not None)),
+    ("a number argument has no shape", "argument_value_ok", lambda value: isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= 128 and report.ARGUMENT_TEXT.fullmatch(value) is not None)),
+    ("evidence over Lite's limits is allowed", "evidence_fits", lambda entries: True),
+    ("the size of the evidence is not counted", "evidence_fits", lambda entries: len(entries) <= 50),
+    ("an evidence text is not counted in UTF-16 units", "utf16_len", len),
+    ("the evidence is not a report that is refused when it has a NaN", "evidence_fits", lambda entries: len(json.dumps(entries)) <= 32768),
+    ("a long number is written in full", "value_label", whole_integer_label),
+    ("a fixed text is never shortened", "fit_fixed_text", lambda text: text),
+    ("the status of the write-up is repeated", "status_kind", free_text_status),
+    ("the verdict of the agent is repeated", "kind_of", repr),
+    ("any tool of the agent is named", "tool_label", lambda tool, known: tool),
+    ("a tool is named by its shape alone", "tool_label", lambda tool, known: tool if report.TOOL_NAME.fullmatch(tool) else "x"),
+    ("any field of the agent is named", "field_label", lambda field, calls: field),
+    ("a field is named by its shape alone", "field_label", lambda field, calls: field if report.FIELD_NAME.fullmatch(field) else "x"),
+    ("a part is named by its shape alone", "part_label", lambda part, known: part if report.TOOL_NAME.fullmatch(part) else "x"),
+    ("a tool name may end in a newline", "TOOL_NAME", DollarName(r"^[a-z][a-z0-9_]{0,63}$")),
+    ("a field name may end in a newline", "FIELD_NAME", DollarName(r"^[A-Za-z_][A-Za-z0-9_.]{0,63}$")),
+    ("a number may end in a newline", "NUMBER_TOKEN", DollarName(r"^[0-9A-Za-z+\-.,:/%]{1,40}$")),
+    ("a number may hold spaces", "NUMBER_TOKEN", re.compile(r"[0-9A-Za-z+\-.,:/% ]{1,40}")),
+    ("the verdict is read in lower case", "agent_verdict", agent_verdict_folded),
+    ("the arguments are sorted", "submit_arguments", submit_in_sorted_order),
     ("one entry for each cited value", "cited_evidence", one_entry_per_item),
     ("key_numbers has no limit", "key_numbers_text", uncapped_key_numbers),
     ("the limit of a value is 1500 characters", "MAX_EVIDENCE_VALUE_CHARS", 1500),
     ("every entry has the basis verified", "evidence_entry", all_basis_verified),
-    ("a part that was not read is not listed", "unread_evidence", lambda unread: []),
-    ("the name of a part is the agent's text", "part_label", lambda part: part),
+    ("a part that was not read is not listed", "unread_evidence", lambda unread, tool_data: []),
+    ("the name of a part is the agent's text", "part_label", lambda part, known: part),
     ("an entry that was not checked carries the agent's number", "called_evidence", leaking_called_evidence),
     ("the fixed text holds the agent's summary", "fixed_text", with_summary_of("There were 3 blocked process reports in the hour. FIX-SENTINEL NOTE-SENTINEL")),
     ("the numbers that were not found are not named", "number_label", lambda number: "a number"),
@@ -519,7 +656,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_there_are_sixty_two_planted_defects(self):
-        self.assertEqual(len(DEFECTS), 62)
+        self.assertEqual(len(DEFECTS), 88)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
