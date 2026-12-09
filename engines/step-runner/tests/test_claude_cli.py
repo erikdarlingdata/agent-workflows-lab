@@ -808,6 +808,33 @@ class RunWithFakes(unittest.TestCase):
         middle = run_of(*[lite] * 3, claude_cli.ANSWER_TOOL, *[lite] * 3, claude_cli.ANSWER_TOOL)
         self.assertEqual((middle.out["status"], middle.out["continue"], middle.out["messages"]), ("ok", True, []))
 
+    def test_a_stream_line_with_u0085_u2028_or_u2029_inside_a_json_string_is_read_whole_and_its_call_counted(self):
+        # str.splitlines() splits at these three too, so a tool_use line that held one raw was cut in two, neither half
+        # parsed, and the call was not counted against max_tool_calls: 7 calls read as 6 and passed a limit of 6.
+        lite = "mcp__lite__get_blocking_stats"
+        for char in ("\x85", " ", " "):
+            events = [{"type": "system", "subtype": "init"}]
+            for i in range(7):
+                events.append({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": f"c{i}", "name": lite, "input": {"note": f"a{char}b"} if i == 3 else {}}]}})
+                events.append(result_event(f"c{i}"))
+            events += [named_events(claude_cli.ANSWER_TOOL), cli_doc()]
+            text = "\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n"
+            for ending in ("\n", "\r\n"):
+                with self.subTest(char=hex(ord(char)), ending=repr(ending)):
+                    stdout = text.replace("\n", ending)
+                    self.assertEqual(claude_cli.read_stream(stdout)[1], 8)  # 7 reads and the answer call
+                    r = Run(stdout)
+                    self.assertEqual((r.out["status"], r.out["continue"], r.out["messages"]),
+                                     ("error", False, ["the agent made 7 tool calls, the limit is 6"]))
+        # The line is read whole by the other two readers too: its input is what parse_stream keeps.
+        line = json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "x", "name": lite, "input": {"note": "a b"}}]}}, ensure_ascii=False)
+        done = json.dumps(result_event("x"))
+        data = claude_cli.parse_stream(line + "\n" + done + "\n", "mcp__lite__", {"get_blocking_stats"}, 10000)[1]
+        self.assertEqual([(d["tool"], d["input"]) for d in data], [("get_blocking_stats", {"note": "a b"})])
+        self.assertEqual([c[0] for c in claude_cli.read_calls(line + "\n" + done + "\n", "mcp__lite__")], ["get_blocking_stats"])
+
     def test_a_write_up_that_cites_a_tool_with_no_call_is_not_checked(self):
         # #479: the write-up says ok and cites a read that the run never made.
         cites = dict(GOOD_RESULT, evidence=GOOD_RESULT["evidence"] + [
@@ -863,6 +890,43 @@ class RunWithFakes(unittest.TestCase):
         s2 = run_with_results(("get_blocking_stats", mine, False), ("get_deadlocks", mine, True), final=cli_doc(structured_output=second))
         self.assertEqual((s2.out["status"], s2.out["continue"], s2.out["messages"]),
                          ("unavailable", True, ["the write-up cites get_deadlocks, whose call failed, so that part is not checked"]))
+
+    def test_a_tool_called_for_this_server_whose_calls_all_failed_turns_ok_into_unavailable_cited_or_not(self):
+        # The write-up cites get_blocking_stats, which read, and says ok. Another read of the run for the same server failed
+        # (Query Store is off, or the call was refused), and the write-up never mentions it, so the status said every part was read.
+        mine = "test-server-1"
+        stats = ("get_blocking_stats", mine, False)
+
+        def message(*tools):
+            return ["the agent called " + ", ".join(tools) + " for this server and every call failed, so that part was not read "
+                    "and the write-up does not say so"]
+        refused = run_with_results(stats, ("get_query_store_regressions", mine, True))
+        self.assertEqual((refused.out["status"], refused.out["continue"], refused.out["result"], refused.out["messages"]),
+                         ("unavailable", True, GOOD_RESULT, message("get_query_store_regressions")))
+        # Lite's own words for a part it could not give are failed calls too. invalid and an answer of status error are as well.
+        for word in ("precondition", "unavailable", "not_collected", "error", "invalid"):
+            with self.subTest(word=word):
+                r = run_with_results(stats, ("get_query_store_regressions", mine, False, json.dumps({"status": word, "message": "x"})))
+                self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", message("get_query_store_regressions")))
+        # A call with no result block did not work either, and a call with no server_name is a call for this server.
+        none = run_with_results(stats, ("get_deadlocks", None, None))
+        self.assertEqual((none.out["status"], none.out["messages"]), ("unavailable", message("get_deadlocks")))
+        # Two tools, each named once, in the order of their first call.
+        two = run_with_results(("get_deadlocks", mine, True), stats, ("get_query_store_regressions", mine, True),
+                               ("get_deadlocks", mine, True))
+        self.assertEqual((two.out["status"], two.out["messages"]), ("unavailable", message("get_deadlocks", "get_query_store_regressions")))
+        # empty is a true negative and counts as read. One call that worked beside a failed one is enough. A call that failed
+        # for another server is not a call of this one.
+        for calls in ([stats, ("get_query_store_regressions", mine, False, json.dumps({"status": "empty"}))],
+                      [stats, ("get_deadlocks", mine, True), ("get_deadlocks", mine, False)],
+                      [stats, ("get_deadlocks", "test-server-2", True)]):
+            with self.subTest(calls=calls):
+                r = run_with_results(*calls)
+                self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+        # Only ok is turned: a worse word of the agent is passed on as it is, with no message of this kind.
+        worse = dict(GOOD_RESULT, status="not_collected", could_not_check=[{"part": "blocking", "tool_status": "not_collected"}])
+        w = run_with_results(stats, ("get_deadlocks", mine, True), final=cli_doc(structured_output=worse))
+        self.assertEqual((w.out["status"], w.out["messages"]), ("not_collected", []))
 
     def test_a_result_with_a_status_word_of_lite_for_a_part_it_could_not_give_is_a_failed_call(self):
         # #479: Lite can answer a call that the CLI does not mark is_error with its own word for a part it could not give.
@@ -2936,6 +3000,21 @@ def page_answer(body, n, cursor=None, names=("a",)):
     if cursor is not None:
         result["nextCursor"] = cursor
     return 200, {"Content-Type": "application/json"}, json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result}).encode()
+
+
+class ServerSentEventWithLineSeparators(unittest.TestCase):
+    """A data: line of a server-sent answer is split at "\\n" only, so a JSON string that holds U+0085, U+2028 or U+2029 raw
+    does not end the line."""
+
+    def test_the_answer_is_read_whole(self):
+        for char in ("\x85", " ", " "):
+            with self.subTest(char=hex(ord(char))):
+                reply = {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "a", "description": f"x{char}y"}]}}
+                body = b"event: message\r\ndata: " + json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\r\n\r\n"
+                server = ScriptedServer(lambda _body, _n: (200, {"Content-Type": "text/event-stream"}, body))
+                self.addCleanup(server.close)
+                got = claude_cli._mcp_post_once(server.url, SECRET, "tools/list", {}, 10)
+                self.assertEqual(got, reply)
 
 
 class LiteRedirect(unittest.TestCase):

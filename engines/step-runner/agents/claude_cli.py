@@ -207,6 +207,13 @@ class FollowNoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def split_lines(text):
+    """The lines of a stream or of a server-sent event, split at "\\n" only, with a trailing "\\r" cut off. str.splitlines() also
+    splits at U+0085, U+2028 and U+2029, which a JSON string may hold raw, so a line that held one was cut in two, neither half
+    parsed, and the line was dropped: a dropped tool call was not counted against max_tool_calls."""
+    return [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+
+
 def _mcp_post_once(url, token, method, params, timeout, deadline=None, clock=time.monotonic):
     """One JSON-RPC request to Lite's MCP server over HTTP, on the calling thread. Lite answers with plain JSON or with one
     server-sent event. timeout bounds each blocking socket call, not the request, so with a deadline (a time of clock) the
@@ -243,7 +250,7 @@ def _mcp_post_once(url, token, method, params, timeout, deadline=None, clock=tim
             raise RuntimeError(ran_out) from None
         raise
     text = b"".join(chunks).decode("utf-8")
-    data_lines = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
+    data_lines = [line[5:].strip() for line in split_lines(text) if line.startswith("data:")]
     return json.loads(data_lines[0] if data_lines else text)
 
 
@@ -813,7 +820,7 @@ def parse_stream(text, prefix, allowed, max_bytes):
     tool_data = []
     used = 0
     truncated = False
-    for line in text.splitlines():
+    for line in split_lines(text):
         line = line.strip()
         if not line.startswith("{"):
             continue
@@ -891,7 +898,7 @@ def read_stream(text):
     seen = set()
     unnamed = 0
     names = []
-    for line in text.splitlines():
+    for line in split_lines(text):
         line = line.strip()
         if not line.startswith("{"):
             continue
@@ -942,7 +949,7 @@ def read_calls(text, prefix):
     results = {}
     inputs = {}
     answer_at = None
-    for position, line in enumerate(text.splitlines()):
+    for position, line in enumerate(split_lines(text)):
         line = line.strip()
         if not line.startswith("{"):
             continue
@@ -1060,6 +1067,21 @@ def cited_with_only_failed_calls(result, calls, server):
         if called_server is None or called_server == server:
             mine.setdefault(name, []).append(failed)
     return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in mine and all(mine[t])))
+
+
+def uncited_with_only_failed_calls(result, calls, server):
+    """The tools the run called for this server that the evidence does not name, each once in the order of the first call,
+    whose calls for this server all failed. cited_with_only_failed_calls looks only at the tools the write-up cites, so a
+    write-up that cites one tool that read and says ok passed while the other reads of the run (Query Store off, a refused
+    call) failed, and the status said every part was read. A call is for this server as in cited_with_only_failed_calls. A
+    tool that is cited is left to that function, so no tool is named twice."""
+    evidence = result.get("evidence") if isinstance(result, dict) else None
+    cited = {e.get("tool") for e in evidence if isinstance(e, dict)} if isinstance(evidence, list) else set()
+    mine = {}
+    for name, called_server, failed in calls:
+        if called_server is None or called_server == server:
+            mine.setdefault(name, []).append(failed)
+    return [t for t, results in mine.items() if t not in cited and all(results)]
 
 
 def cited_for_other_servers_only(result, calls, server):
@@ -1326,7 +1348,10 @@ def run(raw_input, component_dir, config, get_token=None, list_tools=None, run_c
         calls = read_calls(r.stdout or "", prefix)
         elsewhere = cited_for_other_servers_only(out["result"], calls, finding_server) if out["continue"] else []
         failed = cited_with_only_failed_calls(out["result"], calls, finding_server) if out["continue"] else []
-        if uncalled or elsewhere or failed:
+        # Only an ok status claims that every part was read, so only then are the tools the write-up does not cite looked at.
+        # A tool the agent called for this server whose calls all failed is a part that was not read, cited or not.
+        unread = uncited_with_only_failed_calls(out["result"], calls, finding_server) if out["continue"] and out["status"] == "ok" else []
+        if uncalled or elsewhere or failed or unread:
             # The write-up cites a tool that has no call, that was called only for another server, or whose calls for this
             # server all failed, so what it says that tool read is not supported. As for cut tool data below, only ok
             # becomes unavailable: a worse word of the agent is passed on (#479).
@@ -1341,6 +1366,10 @@ def run(raw_input, component_dir, config, get_token=None, list_tools=None, run_c
         if failed:
             out["messages"] = out["messages"] + [
                 "the write-up cites " + ", ".join(failed) + ", whose call failed, so that part is not checked"]
+        if unread:
+            out["messages"] = out["messages"] + [
+                "the agent called " + ", ".join(unread) + " for this server and every call failed, so that part was not read "
+                "and the write-up does not say so"]
     out["model"] = config["model"]
     out["tool_data"] = tool_data
     out["tool_data_truncated"] = truncated
