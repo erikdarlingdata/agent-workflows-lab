@@ -80,7 +80,7 @@ A review counts only when all of these are true:
 
 - Its author has write access to the repository. A review from any other account is read as no review.
 - Its `Head reviewed:` line names the current head commit of the pull request. A review of an older head, and a review with no such line, is read as no review. When the author pushes again, the pull request needs a new review.
-- Its `Reviewer:` line names a field contributor (`field-1` or `field-2`) who did not write the pull request. Every contributor posts from the same account, so the account check above cannot tell a reviewer from the writer of the pull request.
+- Its `Reviewer:` line names a field contributor (`field-1` or `field-2`) who did not write the pull request, or `erik-session` as the second reviewer of a pull request that a field contributor wrote. Every contributor posts from the same account, so the account check above cannot tell a reviewer from the writer of the pull request.
 
 To see the reviews that count for a pull request, run this command. It lists each review that counts, with its verdict line:
 
@@ -114,7 +114,7 @@ If you know a way that the design of the lab breaks in practice, open an issue w
 - Never push to `main` and never force-push. A pull request merges only when all of these are true:
   - Its own CI is green.
   - It has a review that counts (see "Pull request reviews").
-  - It has a second reviewer as well when it does one of these things:
+  - It has a second reviewer as well when it does one of these things (for a pull request that a field contributor wrote, the second reviewer is `erik-session`, because only one other field contributor can review it):
     - It changes code that handles a secret, a token or a key.
     - It writes to the ledger or to SQL Server.
     - It changes what a report says is true.
