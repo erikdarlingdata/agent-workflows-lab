@@ -158,11 +158,12 @@ HOSTILE = '"; touch pwned; echo "$(touch pwned2) `touch pwned3`'
 
 
 def script_problems(script):
-    """What the script gets wrong, one line for each scenario. The step runs on ubuntu only, so a laptop with no bash on Windows
-    checks nothing here."""
-    if os.name == "nt":
+    """What the script gets wrong, one line for each scenario. The step runs on ubuntu. On Windows only a Git Bash runs it (the bash
+    in System32 starts WSL, which cannot see these paths), and a machine with no other bash checks nothing here."""
+    bash = shutil.which("bash")
+    if os.name == "nt" and (bash is None or "system32" in bash.lower()):
         return []
-    if shutil.which("bash") is None:
+    if bash is None:
         return ["bash is not on the PATH, so the script cannot be run"]
     problems = []
     scenarios = [
