@@ -8,7 +8,6 @@ import re
 import subprocess
 import sys
 import unittest
-from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import casebase as cb
@@ -680,16 +679,15 @@ class SupportOfMeasuredData(unittest.TestCase):
         doc["investigation"]["result"]["summary"] = summary
         doc["investigation"]["result"]["proposed_fix"] = None
         server = doc["finding"]["server"]
-        # The call reads the window of the night, as the prompt tells the agent (the window of the input is 6 hours long). A case
-        # that gives a hours_back to test its echo gets a night of that length, so the call still reads the night.
-        hours = (given or {}).get("hours_back", 6)
-        if isinstance(hours, bool) or not isinstance(hours, (int, float)):
-            hours = 6
-        window = doc["finding"]["investigate"]["finding"]
-        window["window_start"] = (datetime(2026, 1, 15, 6, tzinfo=timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        doc["investigation"]["tool_data"] = [{"tool": "get_blocked_process_reports",
-                                              "input": dict({"as_of": window["window_end"], "hours_back": hours}, **(given or {}),
-                                                            server_name=server),
+        # The call reads the window of the night, as the prompt tells the agent. A case that gives a hours_back of its own tests
+        # the echo of an input, which is not about the window, so it leaves the window out of the finding: with none there is
+        # nothing to compare the call with (WindowOfTheNight covers the window).
+        if given and "hours_back" in given:
+            del doc["finding"]["investigate"]
+            call = dict(given, server_name=server)
+        else:
+            call = dict(NIGHT, **(given or {}), server_name=server)
+        doc["investigation"]["tool_data"] = [{"tool": "get_blocked_process_reports", "input": call,
                                               "result": result, "is_error": False}]
         if finding_data is not None:
             doc["finding"]["data"] = finding_data
