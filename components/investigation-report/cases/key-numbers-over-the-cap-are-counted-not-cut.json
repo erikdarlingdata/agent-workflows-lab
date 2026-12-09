@@ -1,0 +1,449 @@
+{
+  "description": "Sixty pairs do not fit in the 1,000 characters that Lite allows for a value: the ones that fit are listed, and the rest are counted.",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "11111111-2222-3333-4444-555555555555",
+      "claim_id": "66666666-7777-8888-9999-000000000000",
+      "lease_until": "2026-01-01T10:15:00Z",
+      "claim_count": 1,
+      "brief_format": 1,
+      "report_formats": [
+        1
+      ],
+      "brief": {
+        "composed_at": "2026-01-01T10:00:00Z",
+        "request": {
+          "server": "test-server"
+        }
+      }
+    },
+    "gate": {
+      "status": "ok",
+      "continue": true,
+      "result": "collection healthy",
+      "sources": [],
+      "unexpected_sources": [],
+      "messages": []
+    },
+    "investigation": {
+      "status": "ok",
+      "continue": true,
+      "result": {
+        "finding_id": "f1",
+        "server": "test-server",
+        "window_start": "2026-01-01T09:00:00Z",
+        "window_end": "2026-01-01T10:00:00Z",
+        "status": "ok",
+        "verdict": "real",
+        "summary": "The reads worked.",
+        "evidence": [
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_00",
+            "value": 100
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_01",
+            "value": 101
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_02",
+            "value": 102
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_03",
+            "value": 103
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_04",
+            "value": 104
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_05",
+            "value": 105
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_06",
+            "value": 106
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_07",
+            "value": 107
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_08",
+            "value": 108
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_09",
+            "value": 109
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_10",
+            "value": 110
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_11",
+            "value": 111
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_12",
+            "value": 112
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_13",
+            "value": 113
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_14",
+            "value": 114
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_15",
+            "value": 115
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_16",
+            "value": 116
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_17",
+            "value": 117
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_18",
+            "value": 118
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_19",
+            "value": 119
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_20",
+            "value": 120
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_21",
+            "value": 121
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_22",
+            "value": 122
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_23",
+            "value": 123
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_24",
+            "value": 124
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_25",
+            "value": 125
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_26",
+            "value": 126
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_27",
+            "value": 127
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_28",
+            "value": 128
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_29",
+            "value": 129
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_30",
+            "value": 130
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_31",
+            "value": 131
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_32",
+            "value": 132
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_33",
+            "value": 133
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_34",
+            "value": 134
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_35",
+            "value": 135
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_36",
+            "value": 136
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_37",
+            "value": 137
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_38",
+            "value": 138
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_39",
+            "value": 139
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_40",
+            "value": 140
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_41",
+            "value": 141
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_42",
+            "value": 142
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_43",
+            "value": 143
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_44",
+            "value": 144
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_45",
+            "value": 145
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_46",
+            "value": 146
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_47",
+            "value": 147
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_48",
+            "value": 148
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_49",
+            "value": 149
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_50",
+            "value": 150
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_51",
+            "value": 151
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_52",
+            "value": 152
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_53",
+            "value": 153
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_54",
+            "value": 154
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_55",
+            "value": 155
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_56",
+            "value": 156
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_57",
+            "value": 157
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_58",
+            "value": 158
+          },
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "measure_with_a_long_name_59",
+            "value": 159
+          }
+        ]
+      },
+      "cost_usd": 0.1,
+      "duration_ms": 1000,
+      "num_turns": 3,
+      "model": "test-model",
+      "tool_data_truncated": false,
+      "number_check_input": {
+        "data": {
+          "tool_results": []
+        },
+        "report": "There were 3 blocked process reports in the hour. The longest wait was 42 seconds.",
+        "allow": [],
+        "numbers_required": true
+      },
+      "tool_data": [
+        {
+          "tool": "get_blocked_process_reports",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "measure_with_a_long_name_00": 100,
+            "measure_with_a_long_name_01": 101,
+            "measure_with_a_long_name_02": 102,
+            "measure_with_a_long_name_03": 103,
+            "measure_with_a_long_name_04": 104,
+            "measure_with_a_long_name_05": 105,
+            "measure_with_a_long_name_06": 106,
+            "measure_with_a_long_name_07": 107,
+            "measure_with_a_long_name_08": 108,
+            "measure_with_a_long_name_09": 109,
+            "measure_with_a_long_name_10": 110,
+            "measure_with_a_long_name_11": 111,
+            "measure_with_a_long_name_12": 112,
+            "measure_with_a_long_name_13": 113,
+            "measure_with_a_long_name_14": 114,
+            "measure_with_a_long_name_15": 115,
+            "measure_with_a_long_name_16": 116,
+            "measure_with_a_long_name_17": 117,
+            "measure_with_a_long_name_18": 118,
+            "measure_with_a_long_name_19": 119,
+            "measure_with_a_long_name_20": 120,
+            "measure_with_a_long_name_21": 121,
+            "measure_with_a_long_name_22": 122,
+            "measure_with_a_long_name_23": 123,
+            "measure_with_a_long_name_24": 124,
+            "measure_with_a_long_name_25": 125,
+            "measure_with_a_long_name_26": 126,
+            "measure_with_a_long_name_27": 127,
+            "measure_with_a_long_name_28": 128,
+            "measure_with_a_long_name_29": 129,
+            "measure_with_a_long_name_30": 130,
+            "measure_with_a_long_name_31": 131,
+            "measure_with_a_long_name_32": 132,
+            "measure_with_a_long_name_33": 133,
+            "measure_with_a_long_name_34": 134,
+            "measure_with_a_long_name_35": 135,
+            "measure_with_a_long_name_36": 136,
+            "measure_with_a_long_name_37": 137,
+            "measure_with_a_long_name_38": 138,
+            "measure_with_a_long_name_39": 139,
+            "measure_with_a_long_name_40": 140,
+            "measure_with_a_long_name_41": 141,
+            "measure_with_a_long_name_42": 142,
+            "measure_with_a_long_name_43": 143,
+            "measure_with_a_long_name_44": 144,
+            "measure_with_a_long_name_45": 145,
+            "measure_with_a_long_name_46": 146,
+            "measure_with_a_long_name_47": 147,
+            "measure_with_a_long_name_48": 148,
+            "measure_with_a_long_name_49": 149,
+            "measure_with_a_long_name_50": 150,
+            "measure_with_a_long_name_51": 151,
+            "measure_with_a_long_name_52": 152,
+            "measure_with_a_long_name_53": 153,
+            "measure_with_a_long_name_54": 154,
+            "measure_with_a_long_name_55": 155,
+            "measure_with_a_long_name_56": 156,
+            "measure_with_a_long_name_57": 157,
+            "measure_with_a_long_name_58": 158,
+            "measure_with_a_long_name_59": 159
+          },
+          "is_error": false
+        }
+      ],
+      "messages": []
+    },
+    "number_check": {
+      "status": "ok",
+      "continue": true,
+      "checked": 2,
+      "unsupported": [],
+      "messages": []
+    }
+  },
+  "expect": {
+    "verdict": "real",
+    "agent_text": true,
+    "key_numbers_max": 1000,
+    "key_numbers_contains": [
+      "more not shown)"
+    ],
+    "status": "ok",
+    "continue": true
+  }
+}
