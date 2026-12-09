@@ -68,7 +68,8 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
 - checkpoint-resume-new-file (#87): `resume` of a checkpoint file that other accounts could read gives the night a new file
   before the token is written, so an early handle (POSIX) or a second name for the old file never holds it; a file that was
   private already is resumed in place, `state` never moves the file, and a move that is refused is one `stopped` line, no
-  token and the old file as it was. The Windows rows read the rights before the reset; the POSIX branch also runs on Windows
+  token and the old file as it was (still readable, so a second resume moves it and never writes in place). The Windows rows
+  read the rights before any change; the POSIX branch also runs on Windows
   with a wrapped os; the real-mode rows on a mode of 0644 run on Linux and macOS only.
 """
 
@@ -467,18 +468,23 @@ def existing_file_fake(d):
     # limit. A reset that changes nothing: refused, with the account named. A reset that fails: refused, nothing limited.
     explicit = f"D:PAI(A;;FA;;;{FAKE_SID})(A;;0x1200a9;;;AU)"
     for command in ("run", "resume"):
+        # #87: a `resume` of such a file moves the night to a new file and leaves the old file's rights as they are, so no
+        # reset or limit of the old file comes before the move; the new file is the one that is reset, limited and read back
+        # (its failures are the same refusals, and the old file's rights stay for the next resume to read).
         fake = FakeWindows(file_sddl=explicit)
         got = open_with(fake, there, command)
         order = [c[2] for c in fake.calls if c[:2] == ["icacls.exe", str(resolved)] and c[2] in ("/reset", "/inheritance:r")]
-        if got is not None or order != ["/reset", "/inheritance:r"]:
+        if got is not None or order != (["/reset", "/inheritance:r"] if command == "run" else []):
             bad.append(f"{command}, an entry of its own for another account, reset cleans it: got={got!r} order={order}")
         fake = FakeWindows(file_sddl=explicit, reset_works=False)
         got = open_with(fake, there, command)
-        if not (isinstance(got, mc.CheckpointRefused) and "could not be limited to the current user" in str(got)):
+        if not (isinstance(got, mc.CheckpointRefused) and "could not be limited to the current user" in str(got)
+                and (command == "run" or not fake.resets(resolved))):
             bad.append(f"{command}, an entry of its own for another account stays: got={got!r}")
         fake = FakeWindows(file_sddl=explicit, reset_code=5)
         got = open_with(fake, there, command)
-        if not (isinstance(got, mc.CheckpointRefused) and not fake.limits(resolved)):
+        if not (isinstance(got, mc.CheckpointRefused) and not fake.limits(resolved)
+                and (command == "run" or not fake.resets(resolved))):
             bad.append(f"{command}, the reset fails: got={got!r} limit_calls={len(fake.limits(resolved))}")
     # A folder whose name holds a line break of Unicode (U+0085, U+2028) or no name at all (a drive root) is read: the DACL is
     # the second line, and only "\n" ends a line.
@@ -1714,16 +1720,21 @@ def resume_new_file(d, port):
     """#87: `resume` (and so `resume --listen`) of a checkpoint file that other accounts could read gives the night a new file,
     as `run` does, before the approver's token is written, so a handle that another account opened earlier stays on the old
     file. A file that was private already is resumed in place, and `state` never moves the file. Rows:
-    - real engine, Linux and macOS (CI only, the lab machine is Windows): a file at 0644 with an early handle open gets a new
-      file (another inode, mode 0600), and the handle does not read the token; a file at 0600 is resumed in place.
+    - real engine, Linux and macOS (CI only, the lab machine is Windows): a file at 0644 with an early handle open, and a
+      SQLite connection open on it (its -wal and -shm names stay), is refused by the first resume with one `stopped` line,
+      no token and the mode still 0644; with the connection closed the second resume gives a new file (another inode, mode
+      0600), and the early handle does not read the token. A file at 0600 is resumed in place.
     - real engine, Windows (real icacls): a private file is resumed in place; a file with an entry that gives Users read, with
-      a handle open on it, is refused with one `stopped` line, nothing written and the old file as it was (an open handle
-      makes the replace fail); with no handle open it gets a new file, and a second name for the old file (a hard link, in
-      place of the early handle) never holds the token.
-    - POSIX branch on every system (WideFileOs reads a mode that a wide umask gave): 0644 moves, 0600 stays, `state` stays,
-      and a side file that is still there (another process has the file open) is one refusal with no token written.
+      a handle open on it, is refused with one `stopped` line, nothing written and the old file as it was, still readable (an
+      open handle makes the replace fail); with no handle open the second resume gives a new file, and a second name for the
+      old file (a hard link, in place of the early handle) never holds the token.
+    - POSIX branch on every system (WideFileOs reads a mode that a wide umask gave): 0644 moves, 0600 stays, `state` stays;
+      a side file that is still there (another process has the file open) is one refusal with no token written and no
+      narrowing, so the second resume moves the night; a file of another owner is refused first.
     - Windows branch on every system (FakeWindows): rights that give Users read move the night, and the file's rights are read
-      before the reset; rights that could not be told move it too; private rights stay; a side file refuses the move."""
+      before any reset; rights that could not be told move it too; private rights stay; a side file refuses the move with the
+      old file's rights untouched, so the second resume moves it; an owner that is another account or not readable is refused
+      first."""
     import contextlib
     import io
     sys.path.insert(0, str(t.ENGINE))
@@ -1760,13 +1771,25 @@ def resume_new_file(d, port):
         wide.chmod(0o644)
         before = identity(wide)
         with open(wide, "rb") as early:
+            # Another process holds the file open through SQLite (its -wal and -shm names are there): the first resume is
+            # refused, writes nothing and leaves the file at 0644. The second, with that connection closed, moves the night.
+            keeper = sqlite3.connect(str(wide))
+            keeper.execute("SELECT name FROM sqlite_master").fetchall()
+            rc0, st0, out0, err0 = resume(wide)
+            first = (rc0 == 1 and st0.get("stopped", "").startswith("Checkpoint file not opened")
+                     and len(out0.strip().splitlines()) == 1 and "Traceback" not in err0 and identity(wide) == before
+                     and stat.S_IMODE(wide.stat().st_mode) == 0o644 and needle not in held(wide))
+            keeper.close()
             rc, st, _, err = resume(wide)
             early.seek(0)
             seen = early.read()
         info = wide.stat()
+        if not first:
+            bad.append(f"0644 file, a connection open: rc={rc0} stopped={st0.get('stopped', '')[:100]!r} "
+                       f"mode={oct(stat.S_IMODE(wide.stat().st_mode))}")
         if not (rc == 0 and identity(wide) != before and needle not in seen and needle in held(wide)
                 and stat.S_IMODE(info.st_mode) == 0o600 and err.count("warning:") == 1):
-            bad.append(f"0644 file: rc={rc} moved={identity(wide) != before} early_handle_saw_token={needle in seen} "
+            bad.append(f"0644 file, second try: rc={rc} moved={identity(wide) != before} early_handle_saw_token={needle in seen} "
                        f"in_file={needle in held(wide)} mode={oct(stat.S_IMODE(info.st_mode))} err={err[-80:]!r}")
         if sorted(p.name for p in d.glob("rn-wide.sqlite*")) != ["rn-wide.sqlite"]:
             bad.append(f"0644 file, files left: {sorted(p.name for p in d.glob('rn-wide.sqlite*'))}")
@@ -1797,16 +1820,18 @@ def resume_new_file(d, port):
                 and sorted(p.name for p in d.glob("rn-users.sqlite*")) == ["rn-users.sqlite"]):
             bad.append(f"handle open: rc={rc} stopped={said[:100]!r} in_place={identity(users) == before} "
                        f"token_written={needle in held(users)}")
-        # The refused try limited the file. Granted again with no handle open, the move is made, and the old file (kept by a
-        # second name, as an early handle would keep it) never holds the token.
-        subprocess.run(grant, capture_output=True)
+        # The refused try left the file as it was, still readable (it was not limited), so with no handle open the second
+        # resume moves the night, and the old file (kept by a second name, as an early handle would keep it) never holds the
+        # token. A file limited by the first try would look private and be resumed in place.
+        still = mc.windows_folder_reason(users, of_file=True) is not None
         aside = d / "rn-users.sqlite.old"
         os.link(users, aside)
         rc, st, _, err = resume(users)
-        if not (rc == 0 and identity(users) != before and needle in held(users) and needle not in held(aside)
+        if not (still and rc == 0 and identity(users) != before and needle in held(users) and needle not in held(aside)
                 and limited_to_user(users)):
-            bad.append(f"no handle: rc={rc} moved={identity(users) != before} in_file={needle in held(users)} "
-                       f"old_file_has_token={needle in held(aside)} stopped={st.get('stopped', '')[:100]!r}")
+            bad.append(f"no handle, second try: still_readable={still} rc={rc} moved={identity(users) != before} "
+                       f"in_file={needle in held(users)} old_file_has_token={needle in held(aside)} "
+                       f"stopped={st.get('stopped', '')[:100]!r}")
 
     def make(name, rows=("night",)):
         path = d / name
@@ -1874,14 +1899,28 @@ def resume_new_file(d, port):
     wide = make("rn-fake-state.sqlite")
     moved_or_not("posix 0644 state", wide, "state", False, os_fake=WideFileOs(0o644, identity(wide)))
     # A side file that is still there stands for another process that has the old file open: one refusal, no token, rows kept.
+    # The old file stays readable (not narrowed), so the second resume, with the side file gone, moves the night.
     wide = make("rn-fake-side.sqlite")
     Path(f"{wide}-shm").write_bytes(b"x")
     before = identity(wide)
-    got = open_resume(wide, "resume", os_fake=WideFileOs(0o644, before))
+    fake = WideFileOs(0o644, before)
+    got = open_resume(wide, "resume", os_fake=fake)
     if not (isinstance(got, mc.CheckpointRefused) and str(got).startswith("Checkpoint file not opened")
             and len(str(got).splitlines()) == 1 and identity(wide) == before and rows_of(wide) == ["night"]
+            and not fake.narrowed
             and sorted(p.name for p in d.glob("rn-fake-side.sqlite*")) == ["rn-fake-side.sqlite", "rn-fake-side.sqlite-shm"]):
-        bad.append(f"posix side file: got={got!r} rows={rows_of(wide)}")
+        bad.append(f"posix side file: got={got!r} rows={rows_of(wide)} narrowed={fake.narrowed}")
+    Path(f"{wide}-shm").unlink()
+    moved_or_not("posix side file, second try", wide, "resume", True, os_fake=fake)
+    # The owner is refused first and on its own, with the file as it was.
+    wide = make("rn-fake-owner.sqlite")
+    other = WideFileOs(0o644, identity(wide))
+    real_uid = other.own_uid()
+    other.own_uid = lambda: real_uid + 1  # this account reads as another uid than the file's owner, the folder's too
+    got = open_resume(wide, "resume", os_fake=other)
+    if not (isinstance(got, mc.CheckpointRefused) and "is owned by another account" in str(got) and rows_of(wide) == ["night"]
+            and not other.narrowed and sorted(p.name for p in d.glob("rn-fake-owner.sqlite*")) == ["rn-fake-owner.sqlite"]):
+        bad.append(f"posix owner: got={got!r} narrowed={other.narrowed}")
     # Windows branch on every system.
     readable = f"D:PAI(A;;FA;;;{FAKE_SID})(A;;0x1200a9;;;BU)"
     for label, command, win, want in (("rights give Users read", "resume", FakeWindows(file_sddl=readable), True),
@@ -1895,13 +1934,30 @@ def resume_new_file(d, port):
             names = [c[2] for c in win.calls if c[1] == str(path.resolve())]
             if names[:2] != ["/save", "/reset"]:
                 bad.append(f"windows, order of the calls on the file: {names}")
+    # A side file refuses the move, and the old file's rights are not touched (no reset, no limit), so the second resume, with
+    # the side file gone, reads them again and moves the night. The fake keeps one set of rights for every file, so the second
+    # try gets a fresh one, as the real file's rights are what the first try left.
     path = make("rn-win-side.sqlite")
     Path(f"{path}-shm").write_bytes(b"x")
     before = identity(path)
-    got = open_resume(path, "resume", win=FakeWindows(file_sddl=readable))
+    win = FakeWindows(file_sddl=readable)
+    got = open_resume(path, "resume", win=win)
     if not (isinstance(got, mc.CheckpointRefused) and str(got).startswith("Checkpoint file not opened")
-            and len(str(got).splitlines()) == 1 and identity(path) == before and rows_of(path) == ["night"]):
-        bad.append(f"windows side file: got={got!r} rows={rows_of(path)}")
+            and len(str(got).splitlines()) == 1 and identity(path) == before and rows_of(path) == ["night"]
+            and not win.resets(path.resolve()) and not win.limits(path.resolve())):
+        bad.append(f"windows side file: got={got!r} rows={rows_of(path)} resets={len(win.resets(path.resolve()))}")
+    Path(f"{path}-shm").unlink()
+    moved_or_not("windows side file, second try", path, "resume", True, win=FakeWindows(file_sddl=readable))
+    # The owner is refused first and on its own: the old file's rights are not touched and nothing is copied.
+    for label, owner in (("another account", "S-1-5-21-9-9-9-1002"), ("not readable", None)):
+        path = make(f"rn-win-owner-{len(label)}.sqlite")
+        before = identity(path)
+        win = FakeWindows(file_sddl=readable, file_owner=owner)
+        got = open_resume(path, "resume", win=win)
+        if not (isinstance(got, mc.CheckpointRefused) and ("owns it" in str(got) or "owner could not be read" in str(got))
+                and identity(path) == before and rows_of(path) == ["night"] and not win.resets(path.resolve())
+                and sorted(p.name for p in d.glob(f"rn-win-owner-{len(label)}.sqlite*")) == [path.name]):
+            bad.append(f"windows owner {label}: got={got!r}")
     print(f"FLAG checkpoint-resume-new-file {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:700]}")
     return not bad
 
