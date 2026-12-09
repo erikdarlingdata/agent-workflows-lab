@@ -1408,15 +1408,52 @@ def case_the_shard_count_follows_the_seconds_and_stops_at_five(m):
 
 
 def case_the_windows_files_go_into_fewer_shards_than_the_linux_files(m):
-    """1000 seconds of Windows files make 2 shards (a Windows minute counts double), and the same files on Linux would make 3. Nine
-    files of 208 seconds (1872 in all, the size of the Windows set, #14) make 3 Windows shards: a target that made 5 of them put two
-    more Windows jobs into every run on the shared Windows runner pool."""
-    weights = {"default_seconds": 5, "seconds": {CLAUDE_CLI: 400, STEP_RUNNER: 400, WINDMILL: 200}}
+    """800 seconds of Windows files make 2 shards (a Windows minute counts double), and the same files on Linux would make 3. Nine
+    files of 208 seconds (1872 in all, the size of the Windows set, #14) make 4 Windows shards: a target that made 5 of them put one
+    more Windows job into every run on the shared Windows runner pool (the case below holds the other side: 3 shards are too long)."""
+    weights = {"default_seconds": 5, "seconds": {CLAUDE_CLI: 300, STEP_RUNNER: 300, WINDMILL: 200}}
     plan = m.build_plan(["engines/step-runner/steps.json"], TESTS, "changed", "yes", weights)
     nine = [f"w{n}.py" for n in range(9)]
     return is_exactly("windows shards", len(plan["windows"]), 2) + is_exactly("shards of the same files on Linux", len(m.pack(
         [CLAUDE_CLI, STEP_RUNNER, WINDMILL], weights)), 3) + is_exactly("windows shards of nine files of 208 seconds", len(m.pack(
-            nine, {"default_seconds": 2, "seconds": {f: 208 for f in nine}}, target=m.WINDOWS_SHARD_TARGET_SECONDS)), 3)
+            nine, {"default_seconds": 2, "seconds": {f: 208 for f in nine}}, target=m.WINDOWS_SHARD_TARGET_SECONDS)), 4)
+
+
+# The seconds that the Windows job spends outside its test step: checkout, setup-python, pip install and the post steps. Push run
+# 48328713314 of main spent at most 35 s there on a Windows job (#121), so 60 s is that figure with room. It is an allowance and not
+# a reading of the workflow: nothing in the repository records it.
+SETUP_ALLOWANCE_SECONDS = 60
+# The slowdown of a runner that is slow as a whole, and not for one file (#21 saw a runner two to four times slower than usual).
+SLOW_RUNNER_FACTOR = 2
+
+
+def windows_job_timeout_seconds():
+    """The timeout-minutes of the `windows:` job of ci.yml in seconds, or None when the job does not have exactly one."""
+    lines = workflow_text().splitlines()
+    start = lines.index("  windows:")
+    end = next(i for i in range(start + 1, len(lines)) if re.match(r"  [\w-]+:\s*$", lines[i]))
+    minutes = [int(mt.group(1)) for mt in (re.match(r"\s+timeout-minutes:\s*(\d+)\s*$", ln) for ln in lines[start:end]) if mt]
+    return minutes[0] * 60 if len(minutes) == 1 else None
+
+
+def case_the_windows_shards_of_the_tree_fit_the_job_timeout_on_a_slow_runner_and_with_a_hung_file(m):
+    """The whole Windows set, packed as the plan packs it, with the weights of the tree and the setup allowance, stays under the job's
+    timeout-minutes (read from ci.yml) for two inputs. (1) A runner that is slow as a whole: every file of the largest shard takes twice
+    its weight. 650 s made three shards of about 625 s, which is 1250 s at twice the weights, and the job was stopped before its setup
+    was counted (#21). (2) A file that hangs: it runs to the cap of FILE_TIMEOUT_SECONDS before the run kills it and goes on to its
+    table, so a shard takes its weights with the lightest file replaced by the cap, in the worst shard. Over 1200 s the job is stopped
+    first, and the FAIL line and the table are lost (#121)."""
+    limit = windows_job_timeout_seconds()
+    if limit is None:
+        return ["the windows job of ci.yml has no single timeout-minutes line"]
+    weights = m.load_weights()
+    plan = m.build_plan(["engines/step-runner/steps.json"], m.find_test_files(), "full", "yes", weights)
+    each = [[weights["seconds"].get(f, weights["default_seconds"]) for f in shard] for shard in plan["windows"]]
+    slow = SLOW_RUNNER_FACTOR * max(sum(s) for s in each) + SETUP_ALLOWANCE_SECONDS
+    hung = max(sum(s) - min(s) + m.FILE_TIMEOUT_SECONDS for s in each) + SETUP_ALLOWANCE_SECONDS
+    shown = f"shards of {[sum(s) for s in each]} s, setup {SETUP_ALLOWANCE_SECONDS} s, job limit {limit} s"
+    return ([] if slow < limit else [f"a runner {SLOW_RUNNER_FACTOR}x slower takes the largest shard to {slow} s: {shown}"]) + (
+        [] if hung < limit else [f"a hung file takes the worst shard to {hung} s: {shown}"])
 
 
 def case_a_file_with_no_weight_counts_the_default(m):
@@ -2380,17 +2417,24 @@ def case_a_file_over_twice_its_weight_and_60_seconds_writes_a_stale_weight_line_
         path.write_text(json.dumps(weights), encoding="utf-8")
         real = m.write_summary
 
+        # The first warning meets a read-only summary (PermissionError) and the second a folder that is gone (FileNotFoundError): each is
+        # an OSError, and a catch narrowed to one of them would stop the run at the other.
+        refusals = [PermissionError("the summary file is read-only"), FileNotFoundError("the folder of the summary is gone")]
+
         def refuses_the_warning(text):
             if text.startswith("#### Stale weight"):
-                raise PermissionError("the summary file is read-only")
+                raise refusals.pop(0)
             real(text)
 
-        code, text, summary = run_files(m, {"slow.py": ok, "after.py": ok}, WEIGHTS_FILE=path, time=FakeClock(0, 0, 150, 0, 1, 0),
-                                        write_summary=refuses_the_warning)
+        code, text, summary = run_files(m, {"slow.py": ok, "gone.py": ok, "after.py": ok}, WEIGHTS_FILE=path,
+                                        time=FakeClock(0, 0, 150, 0, 150, 0, 1, 0), write_summary=refuses_the_warning)
         problems += is_exactly("exit code with a summary that refuses the warning", code, 0)
-        problems += is_exactly("the warning in the log", [ln for ln in text.splitlines() if ln.startswith("#### Stale weight")],
-                               ["#### Stale weight: slow.py took 150 s and its weight in tools/ci_weights.json is 50 s"])
-        problems += is_exactly("the files after it run", [ln.split(" rc=")[0] for ln in text.splitlines() if " rc=" in ln], ["OK   slow.py", "OK   after.py"])
+        problems += is_exactly("each refusal was raised", refusals, [])
+        problems += is_exactly("the warnings in the log", [ln for ln in text.splitlines() if ln.startswith("#### Stale weight")],
+                               ["#### Stale weight: slow.py took 150 s and its weight in tools/ci_weights.json is 50 s",
+                                "#### Stale weight: gone.py took 150 s and its weight in tools/ci_weights.json is 2 s"])
+        problems += is_exactly("the files after it run", [ln.split(" rc=")[0] for ln in text.splitlines() if " rc=" in ln],
+                               ["OK   slow.py", "OK   gone.py", "OK   after.py"])
         problems += is_exactly("the table is still written", "| after.py |" in summary, True)
     return problems
 
@@ -2765,6 +2809,8 @@ PLANTS = [
     ("a file over twice its weight writes no stale weight line", "        if stale:\n            try:\n                write_summary(stale)",
      "        if False:\n            try:\n                write_summary(stale)", STALE_CASE),
     ("a stale weight line that cannot be written stops the run", "            except OSError:\n                # A summary file", "            except ZeroDivisionError:\n                # A summary file", STALE_CASE),
+    ("a stale weight line in a summary whose folder is gone stops the run (only PermissionError is caught)",
+     "            except OSError:\n                # A summary file", "            except PermissionError:\n                # A summary file", STALE_CASE),
     ("a stale weight line that cannot be written is lost", "                print(stale, flush=True)\n", "                pass\n", STALE_CASE),
     ("a file at exactly twice its weight is stale", "seconds <= STALE_WEIGHT_FACTOR * weight", "seconds < STALE_WEIGHT_FACTOR * weight", STALE_CASE),
     ("a file under 60 s is stale", "seconds < STALE_WEIGHT_MIN_SECONDS", "seconds < 0", STALE_CASE),
@@ -3002,8 +3048,10 @@ PLANTS = [
      "case_the_shard_count_follows_the_seconds_and_stops_at_five"),
     ("the Windows files are packed with the Linux target", "pack(on_windows, weights, target=WINDOWS_SHARD_TARGET_SECONDS)",
      "pack(on_windows, weights)", "case_the_windows_files_go_into_fewer_shards_than_the_linux_files"),
-    ("the Windows target makes five shards of the Windows set", "WINDOWS_SHARD_TARGET_SECONDS = 650", "WINDOWS_SHARD_TARGET_SECONDS = 330",
+    ("the Windows target makes five shards of the Windows set", "WINDOWS_SHARD_TARGET_SECONDS = 500", "WINDOWS_SHARD_TARGET_SECONDS = 330",
      "case_the_windows_files_go_into_fewer_shards_than_the_linux_files"),
+    ("the Windows target makes three shards too long for a slow runner", "WINDOWS_SHARD_TARGET_SECONDS = 500", "WINDOWS_SHARD_TARGET_SECONDS = 650",
+     "case_the_windows_shards_of_the_tree_fit_the_job_timeout_on_a_slow_runner_and_with_a_hung_file"),
     ("a file always counts a fixed time", 'weights["seconds"].get(f, weights["default_seconds"])', 'weights["seconds"].get(f, 5)',
      "case_a_file_with_no_weight_counts_the_default"),
     ("the server files are dropped from the plan", "sql = [f for f in SQL_FILES if f in chosen]", "sql = []",

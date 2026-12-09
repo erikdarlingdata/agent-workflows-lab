@@ -104,12 +104,14 @@ CASE_RUNNER = pathlib.Path(__file__).resolve().parent / "ci_case_runner.py"
 MAX_SHARDS = 5
 MAX_SHARDS_ONE_PYTHON = 8
 SHARD_TARGET_SECONDS = 240
-# A Windows minute counts double, so the Windows files go into fewer, fuller shards. 650 s packs the Windows set at its weights in
-# tools/ci_weights.json (about 1900 s) into three shards, where 330 s made five (#14). Windows runs only on a push to main, the daily
-# run and a manual run, and never gates a pull request, so a longer Windows path costs no review time, and two Windows jobs fewer per
-# run (four fewer in the daily run, which runs two Pythons) leave the shared Windows runner pool freer. A shard of 650 s plus its setup
-# stays well under the 20 minutes of the job.
-WINDOWS_SHARD_TARGET_SECONDS = 650
+# A Windows minute counts double, so the Windows files go into fewer, fuller shards. 500 s packs the Windows set at its weights in
+# tools/ci_weights.json (about 1900 s) into four shards of about 470 s, where 330 s made five (#14). Windows runs only on a push to
+# main, the daily run and a manual run, and never gates a pull request, so a longer Windows path costs no review time, and one Windows
+# job fewer per run (two fewer in the daily run, which runs two Pythons) leaves the shared Windows runner pool freer. The weights are
+# seconds on a normal runner, and a runner that is slow as a whole (#21 saw two to four times) stretches every file: 650 s made three
+# shards of about 625 s, which at twice the weight is 1250 s and misses the 20 minutes of the job before its setup, where a shard of
+# about 470 s at twice the weight is 940 s and fits with its setup (the test of the Windows plan holds that).
+WINDOWS_SHARD_TARGET_SECONDS = 500
 
 # The Pythons a job runs (#554). The READMEs support 3.10 and later, and a result can differ by version (a regex, Unicode, sockets,
 # timing), and the Actions budget is small, so four Pythons run only for a release (the schedule, pythons_for), the merge run (a push)
