@@ -1,0 +1,82 @@
+{
+  "note": "Today's sources spell the servers in lower case, and the findings and the history spell them as Lab-A and Lab-B. Lab-A read empty and still sent a finding, so its read does not count as clean, and the reason for it names the status. Lab-B read error, so its open item stays not checked, the item says that its read was error, and the report says so. Without the case folding at each of those places, Lab-A would count as clean, and the report would say that the read of Lab-B did not happen.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "lab-a/deadlock": {
+        "status": "empty"
+      },
+      "lab-b/blocking": {
+        "status": "error"
+      },
+      "lab-c/deadlock": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "lab-a/deadlock|deadlock|dbo.posts",
+        "source": "Lab-A/deadlock",
+        "title": "Deadlock on dbo.Posts"
+      }
+    ],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "Lab-B/blocking": "ok"
+          }
+        }
+      ],
+      "items": {
+        "lab-b/blocking|blocked_by|dbo.votes": {
+          "source": "Lab-B/blocking",
+          "title": "Sessions blocked on dbo.Votes",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": false,
+    "new": [
+      "lab-a/deadlock|deadlock|dbo.posts"
+    ],
+    "back": [],
+    "not_checked": [
+      "lab-b/blocking|blocked_by|dbo.votes"
+    ],
+    "chronic": [],
+    "resolved": [],
+    "retired": [],
+    "entries": {
+      "lab-b/blocking|blocked_by|dbo.votes": {
+        "source_status": "error"
+      }
+    },
+    "reasons": [
+      "lab-a/deadlock: today's read said empty but sent findings, so it does not count as a clean read",
+      "lab-b/blocking: today's read was error, so items from it that are missing today stay open as not checked",
+      "finding lab-a/deadlock|deadlock|dbo.posts came from Lab-A/deadlock, whose read today was empty; it is recorded as seen"
+    ],
+    "report": [
+      "New: Deadlock on dbo.Posts (Lab-A/deadlock).",
+      "Not checked: Sessions blocked on dbo.Votes (Lab-B/blocking). Today's read of Lab-B/blocking was error, so it stays open. Last seen 2026-01-12."
+    ]
+  }
+}

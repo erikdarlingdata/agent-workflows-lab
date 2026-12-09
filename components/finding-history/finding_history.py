@@ -491,7 +491,7 @@ def number_warnings(new, earlier):
     for item in new:
         shape = re.sub(r"\d+", "#", item["fingerprint"])
         for old in earlier:
-            if old["source"] == item["source"] and old["fingerprint"] != item["fingerprint"] \
+            if fold(old["source"]) == fold(item["source"]) and old["fingerprint"] != item["fingerprint"] \
                     and re.sub(r"\d+", "#", old["fingerprint"]) == shape:
                 warnings.append(
                     f"new item {item['fingerprint']} and earlier item {old['fingerprint']} differ only in numbers; "

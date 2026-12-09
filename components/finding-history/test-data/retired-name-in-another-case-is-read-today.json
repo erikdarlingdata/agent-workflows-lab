@@ -1,0 +1,34 @@
+{
+  "note": "retired names LAB-A/deadlock, and today's sources hold lab-a/deadlock, the same server in another letter case, read ok. A finding comes from Lab-A/deadlock, a third spelling. All three are one source, so the retired name is in today's sources and the finding came from a retired source, and the input is refused with both reasons. Without the case folding in either check, the retired name would match nothing, the input would be accepted, and the retired split would take the open items of a source that today read out of the history.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-15",
+    "checked_at": "2026-01-15T07:05:00Z",
+    "sources": {
+      "lab-a/deadlock": {
+        "status": "ok"
+      }
+    },
+    "findings": [
+      {
+        "fingerprint": "lab-a/deadlock|deadlock|dbo.posts",
+        "source": "Lab-A/deadlock",
+        "title": "Deadlock on dbo.Posts"
+      }
+    ],
+    "retired": [
+      "LAB-A/deadlock"
+    ],
+    "history": null
+  },
+  "expect": {
+    "status": "precondition",
+    "complete": false,
+    "history": null,
+    "reasons": [
+      "retired names LAB-A/deadlock, which is in today's sources; a retired source is not read",
+      "findings came from LAB-A/deadlock, which is retired; a retired source is not read"
+    ],
+    "report": []
+  }
+}
