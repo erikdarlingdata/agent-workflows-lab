@@ -281,6 +281,29 @@ class TheSubmit(ReplayCase):
         self.assertEqual([p.read_text(encoding="utf-8") for p in final.values()], ["the files of the first run"] * 2)
         self.assertFalse(any(p.exists() for p in temporary.values()))
 
+    def test_an_already_reported_answer_with_no_final_files_moves_the_temporary_pair_to_the_final_names(self):
+        # The step died after Lite took the report, and an engine ran it again: the temporary pair is the only local copy (#193).
+        self.claimed()
+        self.submit()  # the report that Lite holds
+        final, temporary = self.write_local()
+        self.assertFalse(any(p.exists() for p in final.values()))
+        out = self.submit()
+        self.assertEqual((out["outcome"], out["promoted"]), ("already_submitted", [final["md"].name, final["json"].name]))
+        self.assertFalse(any(p.exists() for p in temporary.values()))
+        self.assertEqual(json.loads(final["json"].read_text(encoding="utf-8"))["report"], submit_args())
+        self.assertIn(REQUEST_ID, final["md"].read_text(encoding="utf-8"))
+
+    def test_an_already_reported_answer_removes_a_temporary_file_only_when_its_final_file_is_there(self):
+        self.claimed()
+        self.submit()
+        final, temporary = self.write_local()
+        final["md"].write_text("the first run", encoding="utf-8")  # the .md final is there and the .json final is not
+        out = self.submit()
+        self.assertEqual((out["outcome"], out["promoted"]), ("already_submitted", [final["json"].name]))
+        self.assertEqual(final["md"].read_text(encoding="utf-8"), "the first run")
+        self.assertTrue(final["json"].exists())
+        self.assertFalse(any(p.exists() for p in temporary.values()))
+
     def test_an_answer_that_is_not_a_report_leaves_every_local_file_as_it_is(self):
         final, temporary = self.write_local()  # no claim: Lite answers lease_lost
         out = self.submit()
@@ -505,6 +528,30 @@ class Plants(unittest.TestCase):
         return mock.patch.object(oncall_submit, "settle_local_copy", lambda request_id, claim_id, reported, *rest: real(request_id, claim_id, True, *rest))
 
     @staticmethod
+    def already_reported_deletes_the_only_copy():
+        """The settle of PR 161: on already_reported the temporary pair is removed, whether or not the final files are there."""
+        real = oncall_submit.settle_local_copy
+
+        def settle(request_id, claim_id, reported, report_dir, reasons):
+            if reported:
+                return real(request_id, claim_id, reported, report_dir, reasons)
+            for path in oc.local_paths(request_id, claim_id, report_dir).values():
+                path.unlink(missing_ok=True)
+            return []
+        return mock.patch.object(oncall_submit, "settle_local_copy", settle)
+
+    @staticmethod
+    def already_reported_leaves_the_temporary_files():
+        real = oncall_submit.settle_local_copy
+
+        def settle(request_id, claim_id, reported, report_dir, reasons):
+            if reported:
+                return real(request_id, claim_id, reported, report_dir, reasons)
+            final = oc.local_paths(request_id, None, report_dir)
+            return real(request_id, claim_id, reported, report_dir, reasons) if not all(p.exists() for p in final.values()) else []
+        return mock.patch.object(oncall_submit, "settle_local_copy", settle)
+
+    @staticmethod
     def the_fix_is_dropped():
         return mock.patch.object(oncall_write_report, "read_fix", lambda fix: None)
 
@@ -552,11 +599,13 @@ class Plants(unittest.TestCase):
             ("the local copy goes to the final files", self.the_local_copy_goes_to_the_final_files(), TheReport, "test_the_final_files_are_never_touched_and_never_made"),
             ("the submit leaves the local copy where it is", self.the_submit_leaves_the_local_copy_where_it_is(), TheSubmit, "test_a_reported_answer_moves_the_local_copy_of_this_claim_to_the_final_files"),
             ("the submit replaces the final files on every answer", self.the_submit_replaces_the_final_files_on_every_answer(), TheSubmit, "test_an_already_reported_answer_keeps_the_final_files_and_removes_the_temporary_ones"),
+            ("already_reported deletes the only local copy", self.already_reported_deletes_the_only_copy(), TheSubmit, "test_an_already_reported_answer_with_no_final_files_moves_the_temporary_pair_to_the_final_names"),
+            ("already_reported leaves the temporary files of a final file that is there", self.already_reported_leaves_the_temporary_files(), TheSubmit, "test_an_already_reported_answer_keeps_the_final_files_and_removes_the_temporary_ones"),
             ("the proposed fix is not written", self.the_fix_is_dropped(), TheReport, "test_the_two_files_are_written_with_the_report_and_a_fix_marked_for_a_person"),
             ("any text names a file", self.any_request_id_names_a_file(), TheReport, "test_a_request_id_that_is_not_a_guid_names_no_file"),
             ("a refused submit ends the run as a success", self.a_refused_submit_ends_the_run_as_succeeded(), TheEnds, "test_each_stop_has_the_ledger_end_of_r5"),
         ]
-        self.assertEqual(len(plants), 15)
+        self.assertEqual(len(plants), 17)
         for description, patch, case_class, method in plants:
             with self.subTest(plant=description):
                 self.assertTrue(self.caught(case_class, method, patch), f"the planted defect '{description}' passed its case")

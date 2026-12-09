@@ -14,9 +14,10 @@ Output: status, lite_status, continue, outcome, request_id, answer, reasons.
     reported          ok, continue true, outcome submitted. The local copy of this claim (oncall_write_report, temporary names)
                       replaces the final files reports/oncall/<request_id>.md and .json, and `promoted` lists their names.
     already_reported  ok, continue true, outcome already_submitted. The request holds a report already (this run's own earlier
-                      submit, or another run's), and Lite's own key makes a second submit safe. The final local files that are
-                      there stay, because they hold the report that Lite holds, and the temporary files of this claim are
-                      removed (`promoted` is empty).
+                      submit, or another run's), and Lite's own key makes a second submit safe. A final local file that is
+                      there stays, because it holds the report that Lite holds, and the temporary file of this claim is
+                      removed. A final file that is not there gets the temporary file, so the only local copy is kept, and
+                      `promoted` names it.
     Any other answer leaves the local files as they are: the temporary ones stay, and the final ones are not touched.
     any other word of Lite (refused, invalid, lease_lost, not_found, unsupported_format, ...)
                       error, continue false, outcome submit_refused. answer is Lite's answer with the token hidden, so the
@@ -39,20 +40,23 @@ def settle_local_copy(request_id, claim_id, reported, report_dir, reasons):
     """The local copy of the report of this claim (oncall_write_report), once Lite has answered that it holds a report. When
     Lite answered `reported`, the temporary files replace the final ones (an atomic replace, so a final file is never half
     written), because the final files must hold the report that Lite holds. When it answered `already_reported`, another report
-    is the one Lite holds, so the final files that are there stay and the temporary ones are removed. Returns the final file
-    names that were replaced. A temporary file that is not there is skipped (the write step did not run for this claim)."""
+    is the one Lite holds, so a final file that is there stays and its temporary file is removed. A final file that is not there
+    gets the temporary file by the same replace, because the temporary pair is then the only local copy, and a resent submit
+    (the step died after Lite took the report, and an engine ran it again) must not delete it (#193). Returns the final file
+    names that were made or replaced. A temporary file that is not there is skipped (the write step did not run for this claim)."""
     promoted = []
     final, temporary = oc.local_paths(request_id, None, report_dir), oc.local_paths(request_id, claim_id, report_dir)
     for kind, path in temporary.items():
+        move = reported or not final[kind].exists()
         try:
-            if reported:
+            if move:
                 if path.exists():
                     os.replace(path, final[kind])
                     promoted.append(final[kind].name)
             else:
                 path.unlink(missing_ok=True)
         except OSError as e:
-            reasons.append(f"the local file {path.name} could not be {'moved' if reported else 'removed'}: {e.__class__.__name__}")
+            reasons.append(f"the local file {path.name} could not be {'moved' if move else 'removed'}: {e.__class__.__name__}")
     return promoted
 
 

@@ -390,12 +390,15 @@ def run_flow(env, ledger, execution_id, plants=()):
 
     def finish_the_step(step_status):
         """Sends finish_step and reads its answer. A ledger that refuses it leaves the key begun, and finish_run succeeded or
-        incomplete would be refused with 50022 while a step is started, so the flow ends ledger_failed with no further ledger call:
-        the run row stays open (README of run-ledger). Returns the run when it ended so, else None."""
+        incomplete would be refused with 50022 while a step is started, so the flow ends ledger_failed and the run ends failed, the
+        word that 50022 does not refuse (README of run-ledger: pass failed for a failed workflow). The step key stays started for the
+        reaper (#193). Returns the run when it ended so, else None."""
         if ledger_call({"call": "finish_step", **key, "step_status": step_status}) is None and "finish_step_failure_ignored" not in plants:
-            run["outcome"] = "ledger_failed"
             run["message"] = f"finish_step {step_status} for {effect['step_name']} ({effect['effect_key']}) failed, so the step stays begun"
-            return run
+            if "finish_step_failure_sends_no_finish_run" in plants:  # the plant: the ruling of PR 161, no finish_run
+                run["outcome"] = "ledger_failed"
+                return run
+            return finish(end_of("error", "ledger_failed"), "ledger_failed")
         return None
 
     outcome = (submitted or {}).get("outcome")
@@ -408,6 +411,8 @@ def run_flow(env, ledger, execution_id, plants=()):
     freed = outcome in FREED_AFTER
     if "no_finish_step_after_refusal" in plants:
         freed = False
+    if "freed_after_refused_only" in plants:
+        freed = outcome == "submit_refused"
     if "old_submit_mapping" in plants:
         freed = outcome != "submit_failed"
     if "failed_submit_finishes_step" in plants and outcome == "submit_failed":
@@ -446,13 +451,15 @@ def read_text(path):
 
 
 def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submit=False, reports=None, refused_submit=False,
-         dying_submit=False):
+         dying_submit=False, declined_submit=None):
     """Runs the case once from a fresh replay and returns its row of the fixture. `after` is a function of (env, ledger) that runs
     a flow first on the same replay (the second run of a night), and the row is the run that follows it. `dead_submit` points
     oncall-submit at a port that nothing listens on, so its call fails (outcome submit_failed). `refused_submit` points it at a
     second replay that holds no claim, so Lite answers lease_lost (outcome submit_refused). `reports` is a report folder that
     outlives the run, so a second run of a takeover sees the files of the first. `dying_submit` runs oncall-submit through
-    submit_dies.py: it calls Lite, which holds the report, and the process ends with code 9 before it prints (no output)."""
+    submit_dies.py: it calls Lite, which holds the report, and the process ends with code 9 before it prints (no output).
+    `declined_submit` ("not_served" or "bad_input") runs oncall-submit through submit_declines.py: it makes no call, and its answer
+    is submit_not_served or bad_input (the two ends that free the effect key besides submit_refused)."""
     import uuid
     execution_id = execution_id or str(uuid.uuid4())
     ledger = ledger or LedgerStub()
@@ -460,6 +467,9 @@ def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submi
         other = None
         if dying_submit:
             env["steps"]["oncall-submit"] = {**env["steps"]["oncall-submit"], "command": ["python", "engines/oncall/tests/submit_dies.py"]}
+        if declined_submit:
+            env["steps"]["oncall-submit"] = {**env["steps"]["oncall-submit"],
+                                             "command": ["python", "engines/oncall/tests/submit_declines.py", declined_submit]}
         if dead_submit or refused_submit:
             url = "http://127.0.0.1:9/"
             if refused_submit:
