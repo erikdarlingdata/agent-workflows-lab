@@ -66,6 +66,9 @@ INVESTIGATION_FILE = "investigation.json"
 INVESTIGATION_TOOLS_FILE = "tools-investigation.json"
 LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL = "list_investigation_requests", "claim_investigation_request", "submit_investigation_report"
 INVESTIGATION_TOOLS = (LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL)
+CHANGE_FILE = "change.json"
+CHANGE_TOOLS_FILE = "tools-change.json"
+WAIT_TREND_TOOL = "get_wait_trend"
 NIGHT_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 ALLOWED_HOSTS = ("127.0.0.1", "localhost")
 
@@ -73,6 +76,12 @@ ALLOWED_HOSTS = ("127.0.0.1", "localhost")
 def load_tools(path=None):
     """The tool definitions of tools/list: a list of {name, description, inputSchema}."""
     return json.loads(Path(path or HERE / "tools.json").read_text(encoding="utf-8"))["tools"]
+
+
+def load_change_tools():
+    """The reads that a change night adds to tools/list (tools-change.json). A tool with the name of one in tools.json
+    replaces it there, which is how get_wait_trend gets its `wait_type` argument on a change night only (#174)."""
+    return load_tools(HERE / CHANGE_TOOLS_FILE)
 
 
 def load_investigation_tools():
@@ -99,8 +108,8 @@ def load_night(night, nights_dir=None, tools=None):
     names = {t["name"] for t in (tools if tools is not None else load_tools())}
     recorded = {}
     for path in sorted(folder.glob("*.json")):
-        if path.name in (NIGHT_FILE, INVESTIGATION_FILE):
-            continue  # the window of the night, read by load_window, and the facts of an incident night, read by load_investigation
+        if path.name in (NIGHT_FILE, INVESTIGATION_FILE, CHANGE_FILE):
+            continue  # the window of the night (load_window), the facts of an incident night (load_investigation) and of a change night (load_change)
         if path.stem not in names:
             raise ValueError(f"{path.name} is a recording for {path.stem}, which tools/list does not hold")
         try:
@@ -298,6 +307,159 @@ def load_investigation(night, nights_dir, recorded):
         raise ValueError(f"the recording of {SUBMIT_TOOL} must be a `reported` answer")
     return {"request_id": request_id, "reported_at": doc["reported_at"], "list": docs[LIST_TOOL], "claim": claim,
             "reported": docs[SUBMIT_TOOL]}
+
+
+CHANGE_REQUIRED = ("list_servers", "get_server_config_changes", "get_database_config_changes", "get_trace_flag_changes",
+                   "get_memory_trend", "get_wait_stats", "get_wait_trend", "get_query_store_duration_trend",
+                   "get_collection_log", "get_collector_schedules")
+MAX_CAPTURE_GAP = timedelta(hours=2)  # the gate of the change review (#147 section 1): a longer gap cannot place a change
+
+
+def utc_of(value):
+    """The instant of a time in an answer as an aware UTC datetime, or None. Lite writes its times in UTC, with no suffix
+    in a trend and with `Z` here, so a time with no offset is read as UTC, as mc_common.parse_time reads it."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return parse_read_time(text if re.search(r"(Z|[+-]\d\d:\d\d)$", text) else text + "Z")
+
+
+def load_change(night, nights_dir, recorded, window):
+    """The facts of a change night, or None for a night with no change.json (#174). The marker holds `server`, `setting`
+    (the configuration that changed) and `change_time`. Returns {server, setting, change_time, start, end, docs} where docs is
+    {tool: {key: parsed recording}}. Raises ValueError for a marker that is not that, and for a night that lacks one of the
+    reads of CHANGE_REQUIRED. The rules that say whether the recordings agree with each other are CHANGE_RULES, run by the
+    Replay."""
+    path = Path(nights_dir or NIGHTS) / night / CHANGE_FILE
+    if not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise ValueError(f"{CHANGE_FILE} is not JSON: {e}") from None
+    if not isinstance(doc, dict):
+        raise ValueError(f"{CHANGE_FILE} must be a JSON object")
+    for key in ("server", "setting"):
+        if not isinstance(doc.get(key), str) or not doc[key].strip():
+            raise ValueError(f"{CHANGE_FILE} needs a {key} that is text")
+    change_time = utc_of(doc.get("change_time"))
+    if change_time is None:
+        raise ValueError(f"{CHANGE_FILE} needs a change_time that is an ISO 8601 time")
+    docs = {}
+    for tool in CHANGE_REQUIRED:
+        if tool not in recorded:
+            raise ValueError(f"a change night needs a recording of {tool}")
+        docs[tool] = {key: as_doc(value) for key, value in recorded[tool].items()}
+    return {"server": doc["server"], "setting": doc["setting"], "change_time": change_time,
+            "start": window["as_of"] - timedelta(hours=window["hours_back"]), "end": window["as_of"], "docs": docs}
+
+
+def _first_row(f, tool, key=None):
+    """The recording of `tool` for the server of the night (or for `key`), or {} when it is not an object."""
+    doc = f["docs"][tool].get(key or f["server"])
+    return doc if isinstance(doc, dict) else {}
+
+
+def rule_one_server(f):
+    """The night holds one server, the one of change.json: list_servers names it alone, and no recording is keyed by another."""
+    listed = [s.get("server_name") for s in _first_row(f, "list_servers", "_").get("servers", []) if isinstance(s, dict)]
+    if listed != [f["server"]]:
+        return f"list_servers must list the one server {f['server']} of {CHANGE_FILE}, and lists {listed}"
+    others = sorted({k.split("/")[0] for table in f["docs"].values() for k in table if k != "_"} - {f["server"]})
+    if others:
+        return f"a recording is keyed by {others}, and the night holds one server, {f['server']}"
+    return None
+
+
+def rule_one_change(f):
+    """get_server_config_changes holds exactly one change, the setting and the time of change.json, a value in use that did
+    change, a previous capture before it by at most two hours, and the change inside the run window."""
+    changes = _first_row(f, "get_server_config_changes").get("changes")
+    if not isinstance(changes, list) or len(changes) != 1 or not isinstance(changes[0], dict):
+        return f"get_server_config_changes must hold exactly one change for {f['server']}"
+    row = changes[0]
+    when, before = utc_of(row.get("change_time")), utc_of(row.get("previous_capture_time"))
+    if row.get("configuration_name") != f["setting"] or when != f["change_time"]:
+        return (f"the change of get_server_config_changes ({row.get('configuration_name')} at {row.get('change_time')}) is not "
+                f"the one of {CHANGE_FILE} ({f['setting']} at {f['change_time'].isoformat()})")
+    if row.get("old_value_in_use") == row.get("new_value_in_use"):
+        return "the change does not change value_in_use, so the review would skip it"
+    if before is None or not timedelta(0) < when - before <= MAX_CAPTURE_GAP:
+        return "previous_capture_time must be before change_time by at most two hours, or the change cannot be placed"
+    if not f["start"] <= when <= f["end"]:
+        return "change_time is outside the run window of night.json"
+    return None
+
+
+def rule_capture_times(f):
+    """The server_config log has a run at change_time and at previous_capture_time and none between them, and the schedule of
+    the collector is the length of that gap."""
+    row = (_first_row(f, "get_server_config_changes").get("changes") or [{}])[0]
+    before, when = utc_of(row.get("previous_capture_time")), utc_of(row.get("change_time"))
+    log = _first_row(f, "get_collection_log", f"{f['server']}/server_config")
+    times = {utc_of(r.get("collection_time")) for r in log.get("runs", []) if isinstance(r, dict)}
+    if before not in times or when not in times:
+        return "the server_config collection log must hold a run at previous_capture_time and one at change_time"
+    if any(before < t < when for t in times):
+        return "the server_config collection log holds a run between previous_capture_time and change_time"
+    schedule = _first_row(f, "get_collector_schedules", f"{f['server']}/server_config").get("code_default", {})
+    if schedule.get("frequency_minutes") != (when - before).total_seconds() / 60:
+        return "the server_config schedule is not the length of the gap between previous_capture_time and change_time"
+    return None
+
+
+def _trends(f):
+    """{wait type: trend doc} for the get_wait_trend recordings, by the wait type of the key."""
+    prefix = f["server"] + "/"
+    return {k[len(prefix):]: v for k, v in f["docs"]["get_wait_trend"].items() if k.startswith(prefix) and isinstance(v, dict)}
+
+
+def rule_wait_types(f):
+    """The wait types of get_wait_stats and the wait types that have a get_wait_trend recording are the same, and the
+    wait_type inside each trend is the one of its key."""
+    rows = _first_row(f, "get_wait_stats").get("waits")
+    stats = {r.get("wait_type") for r in rows if isinstance(r, dict)} if isinstance(rows, list) else set()
+    trends = _trends(f)
+    if not stats or stats != set(trends):
+        return f"get_wait_stats holds {sorted(stats)} and get_wait_trend holds {sorted(trends)}: they must be the same wait types"
+    for wait_type, trend in trends.items():
+        if trend.get("wait_type") != wait_type:
+            return f"the get_wait_trend recording of {wait_type} says it is for {trend.get('wait_type')}"
+    return None
+
+
+def rule_wait_totals(f):
+    """A wait type's trend sums to its total in get_wait_stats: rate times bucket length over every point."""
+    totals = {r.get("wait_type"): r.get("total_wait_time_ms") for r in _first_row(f, "get_wait_stats").get("waits", [])
+              if isinstance(r, dict)}
+    for wait_type, trend in _trends(f).items():
+        minutes, points = trend.get("bucket_minutes"), trend.get("trend")
+        if not isinstance(minutes, int) or not isinstance(points, list):
+            return f"the get_wait_trend recording of {wait_type} needs a bucket_minutes and a trend"
+        total = sum(p.get("wait_time_ms_per_second") or 0 for p in points if isinstance(p, dict)) * minutes * 60
+        if not isinstance(totals.get(wait_type), (int, float)) or abs(total - totals[wait_type]) > 1:
+            return f"the trend of {wait_type} sums to {total} ms and get_wait_stats says {totals.get(wait_type)}"
+    return None
+
+
+def rule_points_in_window(f):
+    """Every point of the three series is inside the run window with its whole span, and the points follow each other at the
+    span (bucket_minutes for a wait, the first gap for Query Store), so the series has no hole and no overlap."""
+    series = {f"get_wait_trend {w}": (t.get("trend"), t.get("bucket_minutes")) for w, t in _trends(f).items()}
+    series["get_query_store_duration_trend"] = (_first_row(f, "get_query_store_duration_trend").get("trend"), None)
+    for name, (points, minutes) in series.items():
+        times = [utc_of(p.get("time")) for p in points if isinstance(p, dict)] if isinstance(points, list) else []
+        if len(times) < 2 or None in times or len(times) != len(points):
+            return f"{name} needs at least two points with a time"
+        span = timedelta(minutes=minutes) if isinstance(minutes, int) and minutes > 0 else times[1] - times[0]
+        if span <= timedelta(0) or any(b - a != span for a, b in zip(times, times[1:])):
+            return f"the points of {name} are not one span apart, in order"
+        if times[0] < f["start"] or times[-1] + span > f["end"]:
+            return f"the points of {name} are not all inside the run window of night.json"
+    return None
+
+
+CHANGE_RULES = (rule_one_server, rule_one_change, rule_capture_times, rule_wait_types, rule_wait_totals, rule_points_in_window)
 
 
 class InvestigationState:
@@ -542,19 +704,46 @@ class Replay:
             self.tools += [t for t in load_investigation_tools() if t["name"] not in have]
         elif state_file is not None or submit_file is not None:
             raise ValueError(f"night {night} has no {INVESTIGATION_FILE}, so a state file or a submit file means nothing for it")
+        if (Path(nights_dir or NIGHTS) / night / CHANGE_FILE).is_file():
+            added = {t["name"]: t for t in load_change_tools()}
+            self.tools = [added.pop(t["name"], t) for t in self.tools] + list(added.values())
         self.recorded = load_night(night, nights_dir, self.tools)
         self.window = load_window(night, nights_dir)
         self.investigation = load_investigation(night, nights_dir, self.recorded)
+        self.change = load_change(night, nights_dir, self.recorded, self.window)
+        for rule in self.change_rules if self.change is not None else ():
+            if (problem := rule(self.change)) is not None:
+                raise ValueError(f"night {night} does not agree with itself: {problem}")
         self.state = InvestigationState(state_file)
         self.submit_file = Path(submit_file) if submit_file is not None else None
         self._lock = threading.Lock()
         if self.investigation is not None:
             self.state.read()  # a state file that is not valid is refused at start
 
+    change_rules = CHANGE_RULES
+
+    def wait_trend(self, server, wait_type):
+        """(text, server) for get_wait_trend on a change night: a recording is keyed `<server>/<wait type>`, so one night
+        answers a call for each wait type. A wait type that the night does not hold, on a server that it does, answers an
+        `empty` envelope, as Lite does for a wait with no samples in the window. A server it does not hold has no recording."""
+        table = self.recorded.get(WAIT_TREND_TOOL, {})
+        if not isinstance(server, str) or not isinstance(wait_type, str) or "/" in server or "/" in wait_type:
+            return None, server
+        value = table.get(f"{server}/{wait_type}")
+        if value is not None:
+            return (value if isinstance(value, str) else json.dumps(value)), server
+        if any(k.startswith(server + "/") for k in table):
+            start = (self.window["as_of"] - timedelta(hours=self.window["hours_back"])).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")
+            return json.dumps({"status": "empty", "message": f"No wait time was recorded for {wait_type[:80]} in the window.",
+                               "hints": {"effective_start": start, "window_truncated": False, "truncation_note": None}}), server
+        return None, server
+
     def lookup(self, name, arguments):
         """(text, server) of the recording for this call, or (None, server) when there is none."""
         server = arguments.get("server_name")
         server = server if isinstance(server, str) else None
+        if self.change is not None and name == WAIT_TREND_TOOL:
+            return self.wait_trend(server, arguments.get("wait_type"))
         collector = arguments.get("collector_name")
         table = self.recorded.get(name, {})
         # The keys are built from these two texts, with a `/` between them. A `/` in either would let the key of a
