@@ -1,0 +1,20 @@
+{
+  "description": "A name with no digit in it (a database named k) has no number to hide, so it is not blanked. The magnitude of 5k stays, the claim is 5,000, and the data holds 5 only.",
+  "input": {
+    "data": {
+      "scans": 5
+    },
+    "ignore": [
+      "k"
+    ],
+    "report": "There were 5k scans."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "5k"
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "description": "A dot with a digit before it is a decimal point. The name '5 GB' ends the claim 1.5 GB, so it is not blanked, the claim stays 1.5, and the data holds 1 only.",
+  "input": {
+    "data": {
+      "grew": 1
+    },
+    "ignore": [
+      "5 GB"
+    ],
+    "report": "The log grew by 1.5 GB."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "1.5"
+    ]
+  }
+}

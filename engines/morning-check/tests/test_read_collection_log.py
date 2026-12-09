@@ -5,14 +5,17 @@ command line, and the hand-over to lite_to_gate and the gate.
 
 No test calls Lite. A case holds the pages that a fake Lite answers, each with the arguments that call must have.
 """
+import http.server
 import io
 import json
+import os
 import secrets
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import unittest.mock
@@ -245,7 +248,7 @@ class TokenInAFailedCall(unittest.TestCase):
     LEAD = "page 1 of get_collection_log failed: RuntimeError: "
 
     def message(self, error_text, token=TOKEN):
-        def failed_call(url, token_given, name, arguments, timeout=60):
+        def failed_call(url, token_given, name, arguments, timeout=60, deadline=None):
             raise RuntimeError(error_text)
 
         with unittest.mock.patch.object(claude_cli, "call_lite_tool", failed_call):
@@ -696,7 +699,7 @@ class TokenOutsideTheEscapes(unittest.TestCase):
         self.assertEqual(got, self.LEAD + "-32000 a[hidden]b \\U000e0001 c")
 
     def test_the_token_1_is_still_hidden_outside_the_escapes_of_a_text_that_was_escaped_before(self):
-        def failed_call(url, token_given, name, arguments, timeout=60):
+        def failed_call(url, token_given, name, arguments, timeout=60, deadline=None):
             raise claude_cli.LiteCallError("x1y \\U000e0001 z1")
 
         with unittest.mock.patch.object(claude_cli, "call_lite_tool", failed_call):
@@ -861,11 +864,11 @@ class TokenWithALineBreak(unittest.TestCase):
         with unittest.mock.patch.object(read_collection_log, "mc", mc):
             for token in self.SHAPES:
                 # A refusal of http.client for the header of the call, as the real client words it.
-                def quoted(url, token_given, name, arguments, timeout=60, token=token):
+                def quoted(url, token_given, name, arguments, timeout=60, deadline=None, token=token):
                     raise ValueError(f"Invalid header value {('Bearer ' + token).encode()!r}")
 
                 # A LiteCallError of call_lite_tool, whose text an earlier step already wrote with escapes.
-                def escaped(url, token_given, name, arguments, timeout=60, token=token):
+                def escaped(url, token_given, name, arguments, timeout=60, deadline=None, token=token):
                     raise claude_cli.LiteCallError("bad " + mc_common.shown(token) + " given")
 
                 for failing in (quoted, escaped):
@@ -962,6 +965,84 @@ class TokenInTheTruncationNote(unittest.TestCase):
         plant = cb.planted("read_collection_log.py", 'without_token(last.get("truncation_note"), token)',
                            'last.get("truncation_note")')
         self.assertNotEqual(self.problems(plant), [])
+
+
+class AnswerOfTheRunnersLite(unittest.TestCase):
+    """The answer of Lite is read only up to a cap and, when the runner gave the step a limit, only until the deadline of the
+    step. An answer over the cap is a read error, never a partial read, so the gate says it could not check."""
+    INPUT = {"server": "test-server-1", "collector": "deadlocks", "window_end": "2026-01-15T06:00:00Z", "window_hours": 6}
+
+    def page(self, padding):
+        return {"truncated": False, "window_truncated": False, "padding": "x" * padding,
+                "runs": [{"collector": "deadlocks", "collection_time": "2026-01-15T03:00:00Z", "status": "SUCCESS"}]}
+
+    def served(self, page):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": json.dumps(page)}]}}).encode()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except OSError:  # the step stopped reading at the cap
+                    pass
+
+            def log_message(self, fmt, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}/"
+
+    def read_from(self, url):
+        return read_collection_log.run(dict(self.INPUT), CONFIG, get_token=lambda _config: "test-token-1",
+                                       lite_config={"lite_mcp_url": url})
+
+    def test_a_page_over_the_cap_is_a_read_error_and_never_a_partial_log(self):
+        out = self.read_from(self.served(self.page(5 * 1024 * 1024)))
+        self.assertEqual((out["status"], out["continue"], out["collection_log"]["status"]), ("error", False, "error"))
+        self.assertEqual(out["messages"], [f"page 1 of get_collection_log failed: RuntimeError: "
+                                           f"Lite's answer is over {claude_cli.MAX_ANSWER_BYTES} bytes, so it is not read"])
+        self.assertNotIn("runs", out["collection_log"])
+
+    def test_a_page_well_under_the_cap_is_read(self):
+        out = self.read_from(self.served(self.page(500 * 1024)))
+        self.assertEqual((out["status"], out["continue"], len(out["collection_log"]["runs"])), ("ok", True, 1))
+
+    def test_the_deadline_of_the_step_goes_to_each_call_of_lite(self):
+        seen = []
+
+        def call(url, token, name, arguments, timeout=60, deadline=None):
+            seen.append(deadline)
+            return {"status": "empty"}
+
+        for limit, expect_set in (("1000", True), (None, False)):
+            with self.subTest(limit=limit):
+                seen.clear()
+                env = {claude_cli.TIMEOUT_ENV: limit} if limit else {}
+                with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(claude_cli, "call_lite_tool", call):
+                    if limit is None:
+                        os.environ.pop(claude_cli.TIMEOUT_ENV, None)
+                    before = time.monotonic()
+                    self.read_from("http://127.0.0.1:9/")
+                    after = time.monotonic()
+                self.assertEqual(len(seen), 1)
+                if expect_set:
+                    # The limit of the runner, less the 30 s that the runner keeps for the kill, counted from the start.
+                    self.assertTrue(before + 970 <= seen[0] <= after + 970, seen)
+                else:
+                    self.assertIsNone(seen[0])
+
+    def test_a_limit_that_is_not_a_number_is_a_precondition(self):
+        with unittest.mock.patch.dict(os.environ, {claude_cli.TIMEOUT_ENV: "soon"}):
+            out = self.read_from("http://127.0.0.1:9/")
+        self.assertEqual((out["status"], out["continue"]), ("precondition", False))
 
 
 if __name__ == "__main__":

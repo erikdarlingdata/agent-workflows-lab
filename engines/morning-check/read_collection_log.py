@@ -25,7 +25,9 @@ Output: status, continue, collection_log, pages, messages.
     ok            the window is covered. collection_log holds every run of the window.
     empty         Lite answered empty for the window. collection_log is Lite's empty envelope, and lite_to_gate reads it
                   as no runs. continue is false, as it is for every status but ok.
-    error         a read failed, a page made no progress, a page has no truncated flag that is true or false, the last
+    error         a read failed (a call that ran past the time of the step, which is the limit of STEP_RUNNER_TIMEOUT_SECONDS
+                  less 30 seconds when the runner set one, or a page of Lite over claude_cli.MAX_ANSWER_BYTES, which is not
+                  read at all), a page made no progress, a page has no truncated flag that is true or false, the last
                   page has no window_truncated flag that is true or false, a page gives an oldest_returned_collection_time
                   that is not the time of its oldest run, or the window was not covered within max_log_pages of config.json.
     Lite's own    any other status word of Lite on the first page (not_collected, precondition, unavailable, error)
@@ -53,6 +55,7 @@ else in it changes. Each engine stores the output of the step, so the token must
 import json
 import math
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -105,6 +108,7 @@ def run(doc, config, call=None, get_token=None, lite_config=None):
     """`call(name, arguments)` returns Lite's answer as a dict, or raises. Without it, the runner's Lite client is used,
     with the token of the runner's token command, and that token is hidden in the text of a call that failed and in
     Lite's message on the first page."""
+    started = time.monotonic()  # the deadline of the step, when the runner gave a limit, is counted from here
     server, collector = doc.get("server"), doc.get("collector")
     if not all(isinstance(v, str) and v.strip() for v in (server, collector)):
         return {"status": "precondition", "continue": False, "messages": ["server and collector are required"]}
@@ -122,8 +126,16 @@ def run(doc, config, call=None, get_token=None, lite_config=None):
         except RuntimeError as e:
             return _fail("unavailable", str(e))
 
+        try:
+            deadline = claude_cli.step_deadline(started)
+        except ValueError as e:
+            return {"status": "precondition", "continue": False,
+                    "messages": [f"{claude_cli.TIMEOUT_ENV} is not a number: {mc.shown(e, 80)}"]}
+
         def call(name, arguments):
-            return claude_cli.call_lite_tool(lite["lite_mcp_url"], token, name, arguments)
+            # Each call gets only the time that is left of the step, so a Lite that is slow ends this step with a read
+            # error before the runner kills it and the gate gets no word at all.
+            return claude_cli.call_lite_tool(lite["lite_mcp_url"], token, name, arguments, deadline=deadline)
 
     rows, seen = [], set()
     cursor, page_as_of = end, mc.iso_z(end)

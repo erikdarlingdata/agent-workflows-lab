@@ -1,0 +1,21 @@
+{
+  "description": "A name with no digit in it (a database named e) is not blanked, so the number in scientific notation stays and is refused. With the e blanked the text would read as the supported numbers 1 and 5.",
+  "input": {
+    "data": {
+      "first": 1,
+      "second": 5
+    },
+    "ignore": [
+      "e"
+    ],
+    "report": "The rate was 1e5."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "1e5"
+    ]
+  }
+}

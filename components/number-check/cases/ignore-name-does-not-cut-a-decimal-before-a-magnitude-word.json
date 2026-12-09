@@ -1,0 +1,20 @@
+{
+  "description": "A dot with a digit before it is a decimal point. The name '3 million' ends the claim 2.3 million, so it is not blanked, the claim stays 2,300,000, and the data holds 2 only.",
+  "input": {
+    "data": {
+      "reads": 2
+    },
+    "ignore": [
+      "3 million"
+    ],
+    "report": "There were 2.3 million reads."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "2.3 million"
+    ]
+  }
+}

@@ -30,9 +30,9 @@ CHECK = os.path.join(HERE, "check.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 149
+MIN_CASES = 164
 
-PLANTED_DEFECTS = 128
+PLANTED_DEFECTS = 135
 
 
 def load_cases():
@@ -277,6 +277,41 @@ def allow_numbers_only(support, allow_texts):
         for token in check.find_tokens(entry):
             if token.kind == "number":
                 support.numbers.add(token.value)
+
+
+def blanking_without(rule):
+    """A copy of `blank_ignored` that lacks one of its rules: `letter` (a name with no letter is blanked), `digit` (a name
+    with no digit is blanked), `edges` (a hit inside a word is blanked) or `longest_first` (the shortest name goes first)."""
+    def blank(report, ignore_texts):
+        texts = set(ignore_texts)
+        for text in sorted(texts, key=len, reverse=(rule != "longest_first")):
+            if rule != "letter" and not any(c.isalpha() for c in text):
+                continue
+            if rule != "digit" and not any(c.isdigit() for c in text):
+                continue
+            start = report.find(text)
+            while start != -1:
+                end = start + len(text)
+                inside = (start > 0 and report[start - 1].isalnum()) or (end < len(report) and report[end].isalnum())
+                if rule == "edges" or not inside:
+                    report = report[:start] + " " * len(text) + report[end:]
+                    start = report.find(text, end)
+                else:
+                    start = report.find(text, start + 1)
+        return report
+    return blank
+
+
+def word_edge_is_a_letter_or_digit_only(report, start, end):
+    """The word edge of round 2: only a letter or a digit beside the hit is part of the word, so a dot or a comma inside a
+    number counts as an edge."""
+    return (start > 0 and report[start - 1].isalnum()) or (end < len(report) and report[end].isalnum())
+
+
+def word_edge_takes_any_dot_or_comma(report, start, end):
+    """A dot or a comma beside the hit is always part of the word, even a full stop at the end of a sentence."""
+    return (start > 0 and (report[start - 1].isalnum() or report[start - 1] in ".,")) or (
+        end < len(report) and (report[end].isalnum() or report[end] in ".,"))
 
 
 def decode_without_a_byte_order_mark(data):
@@ -741,6 +776,15 @@ DEFECTS = [
     ("a time matches the tail of a longer one after a colon", "text_found", text_found_after_a_colon),
     ("a version matches the start of a longer one", "text_found", text_found_before_a_longer_one),
     ("the allow list gives numbers only", "add_allowed", allow_numbers_only),
+    ("the ignore list is not read", "blank_ignored", lambda report, ignore_texts: report),
+    ("a name with no letter is blanked too", "blank_ignored", blanking_without("letter")),
+    # Round 2 of PR 23.
+    ("a name with no digit is blanked too", "blank_ignored", blanking_without("digit")),
+    ("a name is blanked inside a word", "blank_ignored", blanking_without("edges")),
+    ("the shortest name is blanked first", "blank_ignored", blanking_without("longest_first")),
+    # Round 3 of PR 23.
+    ("a dot or a comma inside a number is the edge of a word", "touches_a_word", word_edge_is_a_letter_or_digit_only),
+    ("a full stop after a name is part of the word", "touches_a_word", word_edge_takes_any_dot_or_comma),
     ("the unsupported list stops at ten", "unsupported_entries", lambda report, missing: REAL_ENTRIES(report, missing[:10])),
     ("a UTF-8 file with a byte order mark is refused", "decode", decode_without_a_byte_order_mark),
     ("a time after T in a time stamp is read as numbers", "TOKEN_PATTERN", NO_TIME_AFTER_T),
@@ -877,6 +921,13 @@ CAUGHT_BY = {
     "a time matches the tail of a longer one after a colon": "text-found-needs-a-clean-start",
     "a version matches the start of a longer one": "version-must-match-whole",
     "the allow list gives numbers only": "allow-supplies-a-date",
+    "the ignore list is not read": "ignore-blanks-a-name-with-digits",
+    "a name with no letter is blanked too": "ignore-does-not-blank-a-name-with-no-letter",
+    "a name with no digit is blanked too": "ignore-name-million-leaves-a-magnitude-word",
+    "a name is blanked inside a word": "ignore-name-does-not-hide-the-end-of-a-word",
+    "the shortest name is blanked first": "ignore-a-name-that-holds-another-is-blanked-whole",
+    "a dot or a comma inside a number is the edge of a word": "ignore-name-does-not-cut-a-decimal-before-a-magnitude",
+    "a full stop after a name is part of the word": "ignore-name-before-a-full-stop-is-blanked",
     "the unsupported list stops at ten": "many-unsupported",
     "a UTF-8 file with a byte order mark is refused": BOM_RULE,
     "a time after T in a time stamp is read as numbers": "timestamp-in-report",

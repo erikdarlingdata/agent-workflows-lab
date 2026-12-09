@@ -64,6 +64,11 @@ LIST_PAGE_SECONDS = 30
 # this many is not listing tools. The deadline stops a slow one, and this stops a fast one that never ends.
 MAX_LIST_PAGES = 20
 STEP_TIME_USED_UP = "the time of the step ran out"
+# The most bytes of one answer of Lite that are read. The largest page in engines/lite-replay/nights is under 200 KB and
+# Lite cuts a get_collection_log answer at about 32 KB, so this is far above any real answer. An answer over it is not read
+# at all, never read in part: a Lite that sends a body with no end would otherwise be read to the end of memory.
+MAX_ANSWER_BYTES = 4 * 1024 * 1024
+ANSWER_TOO_LONG = f"Lite's answer is over {MAX_ANSWER_BYTES} bytes, so it is not read"
 LIST_TOO_LONG = f"Lite gave more than {MAX_LIST_PAGES} pages of tools, so the list is not read"
 LIST_CURSOR_REPEATED = "Lite gave a cursor for the list of tools that it had given before, so the list is not read"
 MAX_DEPTH = 100  # arrays and objects nested deeper than this are not read, at the same depth on every Python (#121)
@@ -206,7 +211,8 @@ def _mcp_post_once(url, token, method, params, timeout, deadline=None, clock=tim
     """One JSON-RPC request to Lite's MCP server over HTTP, on the calling thread. Lite answers with plain JSON or with one
     server-sent event. timeout bounds each blocking socket call, not the request, so with a deadline (a time of clock) the
     answer is read in chunks and the read stops, with a RuntimeError, when the clock passes it. A socket timeout that was the
-    time left is that error too (#492). A head that arrives a byte at a time is not bounded here: see _mcp_post."""
+    time left is that error too (#492). An answer of more than MAX_ANSWER_BYTES is a RuntimeError, and nothing of it is kept.
+    A head that arrives a byte at a time is not bounded here: see _mcp_post."""
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
                "Accept": "application/json, text/event-stream"}
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
@@ -219,10 +225,14 @@ def _mcp_post_once(url, token, method, params, timeout, deadline=None, clock=tim
     try:
         with opener.open(urllib.request.Request(url, body, headers), timeout=timeout) as r:
             chunks = []
+            read = 0
             while True:
-                chunk = r.read1(65536)
+                chunk = r.read1(min(65536, MAX_ANSWER_BYTES + 1 - read))
                 if not chunk:
                     break
+                read += len(chunk)
+                if read > MAX_ANSWER_BYTES:
+                    raise RuntimeError(ANSWER_TOO_LONG)
                 chunks.append(chunk)
                 if deadline is not None and clock() >= deadline:
                     raise RuntimeError(ran_out)
@@ -600,13 +610,20 @@ class LiteCallError(RuntimeError):
     RuntimeError, so each except RuntimeError still catches it."""
 
 
-def call_lite_tool(url, token, name, arguments, timeout=60):
+def call_lite_tool(url, token, name, arguments, timeout=60, deadline=None, clock=time.monotonic):
     """Calls one tool of Lite and returns what it answered as a dict: the JSON in the text block of the result.
+    With a deadline (a time of clock) the call gets at most the time left, and the whole call must end by it, or this
+    raises a RuntimeError that says the time of the step ran out (see _mcp_post). An answer of more than MAX_ANSWER_BYTES is
+    a RuntimeError too.
     Raises LiteCallError when the call failed, the answer is not a JSON object, or it nests deeper than MAX_DEPTH.
     Lite's text in the two messages that this function writes goes through lite_text(), at the length each message had
     before, so it holds no token (#378). An HTTPError of _mcp_post is raised as it is, and its reason phrase is Lite's
     text as Lite sent it: read_collection_log hides the token over its whole text and then writes its escapes."""
-    doc = _mcp_post(url, token, "tools/call", {"name": name, "arguments": arguments}, timeout)
+    if deadline is not None:
+        timeout = min(timeout, deadline - clock())
+        if timeout <= 0:
+            raise RuntimeError(f"{STEP_TIME_USED_UP} before Lite was called")
+    doc = _mcp_post(url, token, "tools/call", {"name": name, "arguments": arguments}, timeout, deadline, clock)
     if "error" in doc:
         raise LiteCallError(f"Lite refused the call of {name}: {lite_text(lite_error_text(doc['error']), 200, token)}")
     result = doc.get("result") or {}
@@ -909,19 +926,21 @@ def cited_without_a_call(result, tool_names, prefix):
     return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t not in called))
 
 
-def read_calls(text, prefix, failed_words=()):
+def read_calls(text, prefix):
     """The calls of the tools of one MCP server in a stream, once for each id, in the order they came: a list of
     (bare name, the server_name the call gave or None, failed). A call worked only when its result block comes before the
     last call of the answer tool in the stream, has no is_error (which is how the CLI marks a call that it denied or that
-    did not answer), and does not hold a status word of failed_words. A result block that comes later, in the same
+    did not answer), and holds an answer that read (answer_read). A result block that comes later, in the same
     message as the answer or after it, is one that the answer could not have read, and a call with no result block did
-    not work either (#479). The status words are read from a result whose text is a JSON object, at its top level, as the
-    component reads a tool answer in the README of investigation-step: any other text is left to is_error. This reads
+    not work either (#479). Text that is not a JSON object, an empty object, an object with no data and an object with an
+    unknown status are calls that did not work, as the README of investigation-step lists them as "could not check", so
+    the prompt alone is not what holds the model to that. This reads
     the stream and not tool_data, because tool_data leaves out the calls after its size cap and the calls whose input is
     nested too deeply."""
     calls = []
     seen = set()
     results = {}
+    inputs = {}
     answer_at = None
     for position, line in enumerate(text.splitlines()):
         line = line.strip()
@@ -938,7 +957,7 @@ def read_calls(text, prefix, failed_words=()):
                 continue
             if block.get("type") == "tool_result" and event.get("type") == "user":
                 if block.get("tool_use_id") not in results:
-                    bad = bool(block.get("is_error")) or _result_status(block.get("content")) in failed_words
+                    bad = bool(block.get("is_error")) or not answer_read(block.get("content"), inputs.get(block.get("tool_use_id")))
                     results[block.get("tool_use_id")] = (position, bad)
             elif block.get("type") == "tool_use" and event.get("type") == "assistant":
                 name = block.get("name")
@@ -947,6 +966,7 @@ def read_calls(text, prefix, failed_words=()):
                 if not isinstance(name, str) or not name.startswith(prefix):
                     continue
                 tool_input = block.get("input")
+                inputs.setdefault(block.get("id"), tool_input)
                 server = tool_input.get("server_name") if isinstance(tool_input, dict) else None
                 if block.get("id") is None or block["id"] not in seen:
                     seen.add(block.get("id"))
@@ -960,14 +980,72 @@ def read_calls(text, prefix, failed_words=()):
     return [(name, server, failed(call_id)) for name, server, call_id in calls]
 
 
-def _result_status(content):
-    """The top-level status of a tool result whose text is a JSON object, or None for any other result."""
+# The keys that are not data, compared in lower case with the spaces at the ends cut off (Lite writes lower case, and a
+# result that spells one otherwise is no more data for that). server_name is the name that Lite resolved, which a partial
+# name in the call makes differ from the one it was given, so it is not left to the echo test below. iserror and is_error
+# are the error flag, so a false one is no data.
+ANSWER_NO_DATA_KEYS = ("status", "server", "server_name", "hours_back", "error", "message", "detail", "iserror", "is_error")
+
+
+def _key(name):
+    return name.strip().lower() if isinstance(name, str) else name
+
+
+def _holds_data(value):
+    """True when the value is, or holds somewhere inside it, a number, a flag or a string that is not blank. The walk uses a
+    stack and not recursion, so that an answer nested as deep as json.loads reads is not a RecursionError here."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (bool, int, float)) or (isinstance(item, str) and item.strip()):
+            return True
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+    return False
+
+
+def answer_read(content, given=None):
+    """True when the text of a tool result is an answer that the agent read something from: a JSON object whose status is
+    missing, `ok` or `empty`, and, unless the status is `empty` (the tool looked and found nothing), that holds data. Data is
+    a field whose value holds a number, a flag or a string that is not blank somewhere inside it, and that is not status,
+    server, server_name, hours_back, error, message, detail or an error flag, and does not repeat an input of the call by
+    name and value (`given` is the input of the call, or None when it is not known): Lite answers with the inputs it was given,
+    so `query_id` beside an empty list is no data. Any other text, an empty object, an object that holds no data and an object
+    with another status, a word of Lite or not, is an answer that read nothing, and so is one with an error flag that is true.
+    An `empty` answer whose hints say window_truncated is not a read either: Lite held only part of the window, so nothing
+    found says nothing of the part it did not hold (lite_to_gate does the same with the run log). Lite's answer is untrusted,
+    so a status that is not text is another status. A `status` inside a row is data and is not looked at. A key that the top
+    level repeats (after a strip and lower case) is not read either: json.loads keeps the last of two equal keys, so
+    `{"status": "unavailable", "status": "ok", "rows": [1]}` would read as ok."""
+    repeats = []
+
+    def note_repeats(pairs):
+        keys = [_key(k) for k, _ in pairs]
+        repeats.append(len(keys) != len(set(keys)))
+        return dict(pairs)
+
     try:
-        doc = json.loads(_result_text(content))
+        doc = json.loads(_result_text(content), object_pairs_hook=note_repeats)
     except (ValueError, RecursionError):
-        return None
-    status = doc.get("status") if isinstance(doc, dict) else None
-    return status if isinstance(status, str) else None
+        return False
+    # The hook runs for an object after its inner objects, so the last call is the top level.
+    if isinstance(doc, dict) and repeats[-1]:
+        return False
+    if not isinstance(doc, dict):
+        return False
+    statuses = [v for k, v in doc.items() if _key(k) == "status"] or ["ok"]
+    if any(status not in ("ok", "empty") for status in statuses):
+        return False
+    if any(_key(k) in ("iserror", "is_error") and v is True for k, v in doc.items()):
+        return False
+    if "ok" not in statuses:
+        hints = doc.get("hints")
+        return not (isinstance(hints, dict) and hints.get("window_truncated") is True)
+    given = given if isinstance(given, dict) else {}
+    return any(_key(k) not in ANSWER_NO_DATA_KEYS and not (k in given and given[k] == v) and _holds_data(v)
+               for k, v in doc.items())
 
 
 def cited_with_only_failed_calls(result, calls, server):
@@ -1093,6 +1171,14 @@ def _runner_timeout():
     # The runner gives at most MAX_RUNNER_SECONDS, so a value set by hand is capped the same. A deadline of 1e300 would put
     # that into the join of the thread that lists the tools, which raises OverflowError (#636).
     return min(seconds, MAX_RUNNER_SECONDS)
+
+
+def step_deadline(started):
+    """The time of clock at which the step must be done: the limit that the runner gave it in the environment, counted from
+    started, less the margin for the kill, or None when the runner gave no limit. Raises ValueError for a limit that is
+    not a finite number, as _runner_timeout does."""
+    limit = _runner_timeout()
+    return None if limit is None else started + limit - KILL_MARGIN_SECONDS
 
 
 def run(raw_input, component_dir, config, get_token=None, list_tools=None, run_cli=run_tree_killed,
@@ -1237,9 +1323,7 @@ def run(raw_input, component_dir, config, get_token=None, list_tools=None, run_c
         uncalled = cited_without_a_call(out["result"], tool_names, prefix) if out["continue"] else []
         finding = doc.get("finding") if isinstance(doc, dict) else None
         finding_server = finding.get("server") if isinstance(finding, dict) else None
-        # The words of a tool answer that is not a read are the component's own list, less the one that is not a word of Lite.
-        failed_words = tuple(w for w in getattr(checks, "TOOL_STATUS_WORDS", ()) if w != "not_called")
-        calls = read_calls(r.stdout or "", prefix, failed_words)
+        calls = read_calls(r.stdout or "", prefix)
         elsewhere = cited_for_other_servers_only(out["result"], calls, finding_server) if out["continue"] else []
         failed = cited_with_only_failed_calls(out["result"], calls, finding_server) if out["continue"] else []
         if uncalled or elsewhere or failed:

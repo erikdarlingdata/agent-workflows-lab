@@ -1,0 +1,20 @@
+{
+  "description": "A comma with a digit before it is a thousands separator, not the edge of a word. The name '500 rows' ends the number 2,500, so it is not blanked, the claim stays 2,500, and the data holds 2 only.",
+  "input": {
+    "data": {
+      "changed": 2
+    },
+    "ignore": [
+      "500 rows"
+    ],
+    "report": "There were 2,500 rows changed."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "2,500"
+    ]
+  }
+}

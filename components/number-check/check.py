@@ -25,7 +25,7 @@ MAX_MESSAGES = 50
 # The characters of text kept on each side of an unsupported number.
 CONTEXT_SIDE = 20
 
-FIELDS = ("data", "report", "allow", "numbers_required")
+FIELDS = ("data", "report", "allow", "numbers_required", "ignore")
 
 # A number followed by letters only, as in 5ms, 64GiB, 4am or 17deadlocks, is a number
 # with a unit, and it is checked. Letters mixed with digits or an underscore, as in
@@ -622,7 +622,7 @@ def report_problem(doc):
 
 
 def read_input(doc, problems):
-    """Check the input document. Return (data, report, allow_texts, numbers_required) or None."""
+    """Check the input document. Return (data, report, allow_texts, numbers_required, ignore_texts) or None."""
     if not isinstance(doc, dict):
         problems.append("the input is not a JSON object")
         return None
@@ -645,11 +645,59 @@ def read_input(doc, problems):
                 problems.append(f"allow[{index}]: holds no number, date or time")
             else:
                 allow_texts.append(entry)
+    ignore = doc.get("ignore", [])
+    if not isinstance(ignore, list):
+        problems.append("ignore: must be a list of strings")
+    else:
+        problems += [f"ignore[{i}]: must be a string" for i, entry in enumerate(ignore) if not isinstance(entry, str)]
     if "numbers_required" in doc and not isinstance(doc["numbers_required"], bool):
         problems.append("numbers_required: must be true or false")
     if problems:
         return None
-    return doc["data"], doc["report"], allow_texts, doc.get("numbers_required", False)
+    return doc["data"], doc["report"], allow_texts, doc.get("numbers_required", False), ignore
+
+
+def touches_a_word(report, start, end):
+    """Whether the hit at report[start:end] is not at the edge of a word. A letter or a digit right beside it is part of
+    the word. So is a dot or a comma with a digit beyond it, because inside a number that is a decimal point or a thousands
+    separator, not the end of a word: `5k` in `2.5k` and `500 rows` in `2,500 rows` would otherwise be blanked, and the
+    `2` that is left would read as a smaller number that the data can hold. A dot or a comma with no digit beyond it (the
+    full stop after `SRV01` in `on server SRV01.`) is still an edge."""
+    if start > 0:
+        before = report[start - 1]
+        if before.isalnum() or (before in ".," and start > 1 and report[start - 2].isdigit()):
+            return True
+    if end < len(report):
+        after = report[end]
+        if after.isalnum() or (after in ".," and end + 1 < len(report) and report[end + 1].isdigit()):
+            return True
+    return False
+
+
+def blank_ignored(report, ignore_texts):
+    """The report with each exact string of `ignore` replaced by spaces of the same length, so that no number inside a name
+    is read, and every place in the text stays where it was. An ignored string is a name from the data (a database, an
+    object, a login) that the workflow left out of the data because a person on the monitored server chose it, so its digits
+    must not support a number. It is never used as support, and it only keeps a write-up that quotes the name from stopping
+    on the digits of the name. A string with no letter in it (a database named `96`) is not ignored: it would hide that
+    number wherever the report writes it. A string with no digit (a database named `k`, `e` or `million`) is not ignored
+    either: it has no number to hide, and blanking it would cut a magnitude, an exponent or a number word off a claim
+    (`k` would turn `5k` into 5). A hit is blanked only when it is at the edge of a word (`touches_a_word`), so a name
+    does not hide text inside another word (`e 5` in `the 5`, `96 a` in `96 active`) or the end of a number (`5k` in
+    `2.5k`, `500 rows` in `2,500 rows`). The longest string goes first, so a
+    name that holds another is blanked whole."""
+    for text in sorted(set(ignore_texts), key=len, reverse=True):
+        if not (any(c.isalpha() for c in text) and any(c.isdigit() for c in text)):
+            continue
+        start = report.find(text)
+        while start != -1:
+            end = start + len(text)
+            if not touches_a_word(report, start, end):
+                report = report[:start] + " " * len(text) + report[end:]
+                start = report.find(text, end)
+            else:
+                start = report.find(text, start + 1)
+    return report
 
 
 def add_allowed(support, allow_texts):
@@ -675,13 +723,13 @@ def evaluate(doc):
     parts = read_input(doc, problems)
     if parts is None:
         return failure_document("precondition", problems)
-    data, report, allow_texts, numbers_required = parts
+    data, report, allow_texts, numbers_required, ignore_texts = parts
 
     support = Support()
     collect_data(data, support)
     add_allowed(support, allow_texts)
 
-    tokens = find_tokens(report)
+    tokens = find_tokens(blank_ignored(report, ignore_texts))
     missing = unsupported_tokens(tokens, support)
     status = status_for(len(tokens), missing)
     go = continues(status, missing, numbers_required)

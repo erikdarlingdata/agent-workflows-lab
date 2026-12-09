@@ -1,0 +1,20 @@
+{
+  "description": "A name is blanked only where no letter or digit is directly before or after it. The name '96 a' starts the word 'active', so the 96 of '96 active' is not hidden and stays unsupported.",
+  "input": {
+    "data": {
+      "cpu": 41
+    },
+    "ignore": [
+      "96 a"
+    ],
+    "report": "CPU was 96 active."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "96"
+    ]
+  }
+}

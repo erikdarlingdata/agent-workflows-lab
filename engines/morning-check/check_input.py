@@ -18,8 +18,9 @@ MAXDOP) are advice, not measurements. The `part` of each `could_not_check` entry
 read, and the report says its numbers were not checked (#494 item 7).
 
 Output: status, continue, number_check_input, messages.
-    ok            number_check_input is ready: {data, report, allow, numbers_required}. numbers_required is always true,
-                  so a write-up with no number in it stops at the number check.
+    ok            number_check_input is ready: {data, report, allow, numbers_required}, and `ignore` when a name was left
+                  out of the data (the names that the number check blanks out of the write-up, never as support).
+                  numbers_required is always true, so a write-up with no number in it stops at the number check.
                   messages has one line for each tool call that was left out of the data because its input has no
                   server_name or names another server.
     unavailable   the tool data of the run was cut (tool_data_truncated), so a check against it cannot be trusted.
@@ -73,12 +74,15 @@ def evidence_line(item):
 # `context` and `ghost` are not read as `text` and `host`. The match is in lower case and ignores spaces at the ends. Each
 # word may take a plural `s` (`messages`, `errors`), except `hint`: the `hints` of an empty envelope is an object that
 # holds a date Lite measured. `detail` is the key of a status envelope beside `error` and `message`. `transaction_name`
-# and `input_buffer` are texts that one session controls. `queries` and `batches` are not listed, because the `query_text`
+# and `input_buffer` are texts that one session controls. `name` takes every key that ends in `_name` (`object_name`,
+# `database_name`, `server_name`): anyone who can create an object on a monitored server chooses its name, so digits in
+# it must not support a number of the write-up. A write-up that quotes a name with digits then stops at the number
+# check, which is the safe side. `queries` and `batches` are not listed, because the `query_text`
 # inside each of their rows is. A name that is not here is not read as text, and neither is a camelCase or a hyphen key,
 # because Lite answers in snake_case. That is the limit that the number check README lists.
 COLLECTED_TEXT_KEY = re.compile(
     r"(?:^|_)(?:(?:text|sql|statement|batch|command|query|xml|plan|message|note|error|detail|reason|description"
-    r"|application|app|program|host|hostname|login|user|username|transaction_name|input_buffer)s?|hint)(?:_name)?\Z"
+    r"|application|app|program|host|hostname|login|user|username|name|transaction_name|input_buffer)s?|hint)(?:_name)?\Z"
 )
 
 # The resource of a lock that `sp_getapplock` takes, as `wait_resource` shows it: `APPLICATION: 5:0:[name]:(8e14701f)`.
@@ -123,25 +127,43 @@ def _without_key_lock_hash(text):
     return KEY_LOCK_HASH.sub(lambda hit: hit.group(1) + "()", text)
 
 
-def _without_text(value, in_text):
+# The key of a name, which is the end of a key that is a collected text (`database_name`, `object_names`, `login_name`).
+NAME_KEY = re.compile(r"names?\Z")
+# The longest dropped name that is handed to the number check. A name of SQL Server is at most 128 characters.
+MAX_NAME_LENGTH = 256
+
+
+def _is_name_key(name):
+    return isinstance(name, str) and NAME_KEY.search(name.strip().lower()) is not None
+
+
+def _without_text(value, in_text, names=None):
     """A copy of `value` that holds no collected text. A string under a collected text key goes, however deep: the value
     of such a key can be a string, a list or an object, and `in_text` says that the walk is inside one, where every
-    string goes. A number or a flag stays. The name of an application lock is cut out of every string that is kept.
-    The walk uses a stack of its own, so that a Python of any version gives the same answer at any depth (#121)."""
+    string goes, and so does a name, which `names` (a list) takes when it is not None, so that the number check can leave the
+    same text out of the write-up. A string of a list that goes leaves a null in its place, so that the count of the list
+    stays (a list of five names is five databases, and a number that counts them is supported). A number or a flag stays.
+    The name of an application lock is cut out of every string that is kept. The walk uses a stack of its own, so that a
+    Python of any version gives the same answer at any depth (#121)."""
     if not isinstance(value, (dict, list)):
         return _kept_string(value) if isinstance(value, str) and not in_text else value
     root = {} if isinstance(value, dict) else []
-    stack = [(value, root, in_text)]
+    stack = [(value, root, in_text, False)]
     while stack:
-        source, target, inside = stack.pop()
+        source, target, inside, named = stack.pop()
         pairs = source.items() if isinstance(source, dict) else ((None, v) for v in source)
         for key, item in pairs:
             deeper = inside or (isinstance(source, dict) and is_collected_text_key(key))
+            under_name = named or (isinstance(source, dict) and _is_name_key(key))
             if isinstance(item, (dict, list)):
                 child = {} if isinstance(item, dict) else []
-                stack.append((item, child, deeper))
+                stack.append((item, child, deeper, under_name))
             elif isinstance(item, str):
                 if deeper:
+                    if names is not None and under_name and item.strip() and len(item) <= MAX_NAME_LENGTH:
+                        names.append(item)
+                    if isinstance(source, list):
+                        target.append(None)
                     continue
                 child = _kept_string(item)
             else:
@@ -162,15 +184,17 @@ def is_text_answer(result):
 
 def without_strings(value):
     """The value with every string taken out, at any depth: the strings of a list, and the strings of an object at any
-    level. A number or a flag stays. A bare string has no list or object to be taken out of, and comes back as it is."""
+    level. A number or a flag stays. A string of a list leaves a null, so the list keeps its length. A bare string has no list
+    or object to be taken out of, and comes back as it is."""
     return _without_text(value, True)
 
 
-def without_collected_text(value):
+def without_collected_text(value, names=None):
     """The value with every string under a collected text key taken out, at any depth. The value of such a key can be a
     string, a list or an object (`{"query": {"body": "..."}}`), and each string in it goes, however deep. A number or a
-    flag under such a name stays: it is not text, and text is a string."""
-    return _without_text(value, False)
+    flag under such a name stays: it is not text, and text is a string. A string of a list leaves a null, so the list keeps
+    its length. `names`, when it is a list, takes every string that goes from under a key that ends in `name` or `names`."""
+    return _without_text(value, False, names)
 
 
 def _whole_number(value):
@@ -312,7 +336,7 @@ def run(doc, config):
     # call that is left out for its server gets a message, so that a stop of the number check is explained.
     # Names are compared by controls.name_key, as same_server compares them (field-1, finding 4 on #92).
     server = controls.name_key(finding["server"])
-    results, messages = [], []
+    results, messages, names = [], [], []
     for t in inv["tool_data"]:
         if not isinstance(t, dict) or t.get("is_error"):
             continue
@@ -325,16 +349,19 @@ def run(doc, config):
             messages.append(f"the call to {tool} was left out of the data: its answer is not a JSON object")
             continue
         if named is not None and named == server:
-            results.append(without_collected_text(without_echoed_inputs(t.get("result"), given)))
+            results.append(without_collected_text(without_echoed_inputs(t.get("result"), given), names))
             continue
         reason = "its input has no server_name" if named is None else "its input names a different server_name"
         messages.append(f"the call to {tool} was left out of the data: {reason}")
     inner = finding.get("investigate", {}).get("finding", {}) if isinstance(finding.get("investigate"), dict) else {}
     allow = [str(inner[k]) for k in ("window_start", "window_end") if inner.get(k)]
+    finding_data = without_collected_text(finding["data"], names)
+    # The names that were left out of the data. The number check blanks them out of the write-up when it reads numbers, so
+    # a write-up that quotes a database with digits in its name is not stopped on them, and a name is never support.
+    ignore = list(dict.fromkeys(names))
     return {"status": "ok", "continue": True, "messages": messages,
-            "number_check_input": {"data": {"finding_data": without_collected_text(finding["data"]),
-                                           "tool_results": results},
-                                   "report": report, "allow": allow,
+            "number_check_input": {"data": {"finding_data": finding_data, "tool_results": results},
+                                   "report": report, "allow": allow, **({"ignore": ignore} if ignore else {}),
                                    # Every finding has counts, so a write-up that cites no number did not say what it
                                    # saw. Without this the number check answers empty with continue true.
                                    "numbers_required": True}}

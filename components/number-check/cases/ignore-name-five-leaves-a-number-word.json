@@ -1,0 +1,20 @@
+{
+  "description": "A name with no digit in it (an object named five) is not blanked, so the number word stays and is refused. Blanked, the report would hold no number at all.",
+  "input": {
+    "data": {
+      "scans": 7
+    },
+    "ignore": [
+      "five"
+    ],
+    "report": "There were five scans."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "five"
+    ]
+  }
+}
