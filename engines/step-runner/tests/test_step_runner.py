@@ -201,10 +201,10 @@ class RunnerServer(unittest.TestCase):
                 self.assertNotIn(b"<", body)
                 assert_stop(self, json.loads(body))
 
-    def exchange(self, data):
+    def exchange(self, data, port=None):
         """(bytes the runner sent, whether it then closed the connection) for bytes written as they are. A runner that keeps the
         connection open for the next request is read for 5 seconds, and `closed` is then False."""
-        with socket.create_connection(("127.0.0.1", self.server.server_address[1]), timeout=5) as conn:
+        with socket.create_connection(("127.0.0.1", port or self.server.server_address[1]), timeout=5) as conn:
             conn.sendall(data)
             chunks = []
             try:
@@ -216,10 +216,10 @@ class RunnerServer(unittest.TestCase):
             except socket.timeout:
                 return b"".join(chunks), False
 
-    def requests_the_base_server_refuses(self):
+    def requests_the_base_server_refuses(self, port=None):
         """(name, status, request bytes). The 414 line and the 431 header are exactly one byte over the 65536 the base server reads,
         with nothing after them, so the runner closes with nothing unread and the answer is not lost to a reset."""
-        port = self.server.server_address[1]
+        port = port or self.server.server_address[1]
         head = f"Host: 127.0.0.1:{port}\r\n{KEY_HEADER}: {KEY}\r\n"
         many = "".join(f"X-{i}: 1\r\n" for i in range(99))  # with Host and the key header the 101st header line is the one too many
         return [("a method with no do_ method, on HTTP/1.1", 501, f"PUT /health HTTP/1.1\r\n{head}\r\n".encode()),
@@ -232,8 +232,7 @@ class RunnerServer(unittest.TestCase):
                 ("HTTP/2.0", 505, f"GET /health HTTP/2.0\r\n{head}\r\n".encode())]
 
     def test_an_answer_of_the_base_server_is_json_and_the_connection_is_closed_after_it(self):
-        # PR 53 review, L3. Each of these is answered from send_error. Without `close_connection = True` a request on HTTP/1.1
-        # keeps the connection open for the next request, so the caller reads nothing more until the runner times it out.
+        # PR 53 review, L3. Each of these is answered from send_error, with one answer and then the end of the stream.
         for name, expected, request in self.requests_the_base_server_refuses():
             with self.subTest(name):
                 raw, closed = self.exchange(request)
@@ -242,6 +241,25 @@ class RunnerServer(unittest.TestCase):
                 self.assertEqual(int(head.split(b" ", 2)[1]), expected)
                 self.assertEqual(raw.count(b"HTTP/1.0 "), 1)
                 assert_stop(self, json.loads(body))
+
+    def test_an_answer_of_the_base_server_closes_the_connection_even_when_the_runner_keeps_connections_alive(self):
+        # PR 53 review, L3. The runner speaks HTTP/1.0 today, and the base server then closes after every answer by itself, so
+        # `close_connection = True` in send_error has no effect there. It is what closes the connection if the runner is ever set to
+        # HTTP/1.1: a request that could not be read or placed has a body the runner did not read, so the connection cannot go on.
+        # This runner is set to HTTP/1.1 here, and without that line the connection stays open for the next request.
+        server = step_runner.make_server(STEPS, HERE, KEY, port=0)
+        server.RequestHandlerClass.protocol_version = "HTTP/1.1"
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            port = server.server_address[1]
+            for name, expected, request in self.requests_the_base_server_refuses(port):
+                with self.subTest(name):
+                    raw, closed = self.exchange(request, port)
+                    self.assertTrue(closed, "the runner kept the connection open after its answer")
+                    self.assertEqual(int(raw.split(b" ", 2)[1]), expected)
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_an_answer_of_the_base_server_always_has_an_error_text(self):
         # PR 53 review, L3. The base server calls send_error(414) with no message, and the text then comes from the code's name.
