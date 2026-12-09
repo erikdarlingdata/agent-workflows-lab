@@ -1,0 +1,20 @@
+{
+  "description": "A blanked name is not a gap in the text. In 'SRV01 3. deadlocks on it.' the 3 follows a name at the start of the line, so it is a count that the data (1) does not hold. Blanked with spaces, the 3 was the first thing on the line and was read as a list marker, so nothing was checked.",
+  "input": {
+    "data": {
+      "x": 1
+    },
+    "ignore": [
+      "SRV01"
+    ],
+    "report": "SRV01 3. deadlocks on it."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "3"
+    ]
+  }
+}

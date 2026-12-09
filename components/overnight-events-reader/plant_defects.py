@@ -34,8 +34,8 @@ It runs sqlcmd with Windows authentication (-E), or commands of your own:
         passed on to test_events.py as --runner (see the top of that script).
 
 Both runner strings are split like a POSIX shell line (shlex), so a backslash in them is
-an escape: -S .\SQL2022 connects to .SQL2022. In a Windows path or a named instance,
-double each backslash, or put that part in single quotes, as in -S '.\SQL2022'.
+an escape: -S .\LABINST connects to .LABINST. In a Windows path or a named instance,
+double each backslash, or put that part in single quotes, as in -S '.\LABINST'.
 
 Python 3.9 or later, standard library only. The planted copies go in a temporary folder,
 which the script deletes at the end.

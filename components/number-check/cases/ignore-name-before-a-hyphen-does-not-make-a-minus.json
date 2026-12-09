@@ -1,0 +1,20 @@
+{
+  "description": "A blanked name is not a gap in the text. In 'On SRV01-5 rows changed.' the hyphen joins the name to the 5, it is not a minus. The data holds -5 and the 5 is not -5, so it stays unsupported. Blanked with spaces, the hyphen stood after a space and was read as a minus, so -5 matched the data.",
+  "input": {
+    "data": {
+      "d": -5
+    },
+    "ignore": [
+      "SRV01"
+    ],
+    "report": "On SRV01-5 rows changed."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "5"
+    ]
+  }
+}

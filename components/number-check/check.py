@@ -155,7 +155,7 @@ NUMBER_WORD = (
 #
 # One pass over the text, left to right. A date, a time, a slashed date, a month-name date,
 # a clock time or a dotted version is read before a number, so that the digits inside it are
-# not read twice. A number never starts inside a word, so SQL2019, sp_who2 and Lab12_Lock
+# not read twice. A number never starts inside a word, so Srv2019, sp_who2 and Lab12_Lock
 # hold no number. A number word and a number in scientific notation are found so that the
 # check can refuse them: it cannot read them.
 TOKEN_PATTERN = re.compile(
@@ -685,8 +685,12 @@ def touches_a_word(report, start, end, tokens):
 
 
 def blank_ignored(report, ignore_texts):
-    """The report with each exact string of `ignore` replaced by spaces of the same length, so that no number inside a name
-    is read, and every place in the text stays where it was. An ignored string is a name from the data (a database, an
+    """The report with each exact string of `ignore` replaced by underscores of the same length, so that no number inside a
+    name is read, and every place in the text stays where it was. An underscore is a word character that is not a digit, as
+    the name's own letters are, so the text on each side of a blanked name reads as it did with the name in place. Spaces
+    would let the reader see what is before the next number differently: with the name `SRV01`, `about SRV01 5000 rows`
+    would read 5000 as an approximate number, `SQL Server SRV01 2019 deadlocks` would read 2019 as a product year,
+    `SRV01 3. deadlocks` would read 3 as a list marker and `SRV01-5 rows` would read 5 as -5. An ignored string is a name from the data (a database, an
     object, a login) that the workflow left out of the data because a person on the monitored server chose it, so its digits
     must not support a number. It is never used as support, and it only keeps a write-up that quotes the name from stopping
     on the digits of the name. A string with no letter in it (a database named `96`) is not ignored: it would hide that
@@ -709,7 +713,7 @@ def blank_ignored(report, ignore_texts):
         while start != -1:
             end = start + len(text)
             if not touches_a_word(report, start, end, tokens):
-                report = report[:start] + " " * len(text) + report[end:]
+                report = report[:start] + "_" * len(text) + report[end:]
                 start = report.find(text, end)
             else:
                 start = report.find(text, start + 1)
