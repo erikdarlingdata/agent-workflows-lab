@@ -310,6 +310,33 @@ class DisplayNameClash(unittest.TestCase):
                 self.refused(*names)
 
 
+class DisplayNameInTheFinding(unittest.TestCase):
+    """#85: the finding of investigation-step carries the display name of its entry, as text or null, so that the step runner
+    counts a call made with the display name as a call for the server."""
+    BASE = cb.load(cb.MC / "cases" / "build_findings" / "one-finding-per-server-per-category-with-its-own-slice.json")
+
+    def finding_names(self, first, second):
+        doc = copy.deepcopy(self.BASE)
+        doc["input"]["servers"][0]["display_name"] = first
+        doc["input"]["servers"][1]["display_name"] = second
+        out = run_case(doc)
+        self.assertEqual([f["server"] for f in out["findings"]], ["test-server-1", "test-server-2"])
+        return [f["investigate"]["finding"].get("display_name", "absent") for f in out["findings"]]
+
+    def test_the_finding_carries_the_display_name_of_its_entry(self):
+        self.assertEqual(self.finding_names("Test Server One", "Test Server Two"), ["Test Server One", "Test Server Two"])
+        self.assertEqual(self.finding_names("Test Server One", None), ["Test Server One", None])
+
+    def test_a_display_name_that_is_null_blank_or_not_text_is_null(self):
+        self.assertEqual(self.finding_names(None, None), [None, None])
+        self.assertEqual(self.finding_names("  ", ""), [None, None])
+        self.assertEqual(self.finding_names(7, ["Test Server Two"]), [None, None])
+        # An entry with no display_name key at all is null too.
+        doc = copy.deepcopy(self.BASE)
+        out = run_case(doc)
+        self.assertEqual([f["investigate"]["finding"].get("display_name", "absent") for f in out["findings"]], [None, None])
+
+
 TWICE = "a server name is listed twice"
 
 

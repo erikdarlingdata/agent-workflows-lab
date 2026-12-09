@@ -5,12 +5,14 @@
 It fails if the real files break a rule, and it plants known defects to prove that the checks catch them.
 """
 import copy
+import importlib.util
 import json
 import re
 import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -319,6 +321,18 @@ class CheckInput(unittest.TestCase):
         for name, doc in bad.items():
             with self.subTest(defect=name):
                 self.assertTrue(check_tools.check_input(doc), f"{name} passed")
+
+    def test_a_display_name_as_text_or_null_passes(self):
+        # #85: the second name that Lite takes for the server, which build_findings puts in the finding.
+        for value in ("Test Server One", "", None):
+            with self.subTest(display_name=value):
+                self.assertEqual(check_tools.check_input(self.finding(display_name=value)), [])
+
+    def test_a_display_name_that_is_not_text_or_null_fails(self):
+        for value in (7, 1.5, True, ["Test Server One"], {"name": "Test Server One"}):
+            with self.subTest(display_name=value):
+                self.assertEqual(check_tools.check_input(self.finding(display_name=value)),
+                                 ["finding.display_name must be text or null"])
 
     def test_each_kind_passes(self):
         for kind in ("blocking", "deadlock", "cpu_regression"):
@@ -958,6 +972,51 @@ class CheckAllOnACopy(unittest.TestCase):
                 # A word that another required phrase holds (error is inside the error-key phrase) is still in the text.
                 if not any(phrase in other for other in REQUIRED_PROMPT_PHRASES if other != phrase):
                     self.assertTrue(check_tools.check_prompt(without), f"{phrase} not required")
+
+
+CHECK_TOOLS_SOURCE = (HERE / "check_tools.py").read_text(encoding="utf-8")
+DISPLAY_NAME_TYPE_CHECK = (
+    '    if finding.get("display_name") is not None and not isinstance(finding["display_name"], str):
+')
+# (description, old text, new text, the case that must fail). Each one changes one rule of check_input in a copy of check_tools.py.
+CHECK_INPUT_PLANTS = [
+    ("check_input does not check the type of display_name", DISPLAY_NAME_TYPE_CHECK,
+     '    if False:
+', "test_a_display_name_that_is_not_text_or_null_fails"),
+    ("check_input refuses a display_name that is null", DISPLAY_NAME_TYPE_CHECK,
+     '    if not isinstance(finding.get("display_name"), str):
+', "test_a_display_name_as_text_or_null_passes"),
+]
+
+
+class PlantedCheckInputDefects(unittest.TestCase):
+    """Each plant puts one defect in a copy of check_tools.py and runs the case that must catch it against the copy."""
+
+    @staticmethod
+    def planted_module(old, new, folder):
+        path = Path(folder) / "check_tools_planted.py"
+        path.write_text(CHECK_TOOLS_SOURCE.replace(old, new), encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("check_tools_planted", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_every_plant_changes_the_source_once_and_names_a_case_that_exists(self):
+        for description, old, new, case in CHECK_INPUT_PLANTS:
+            with self.subTest(defect=description):
+                self.assertNotEqual(old, new)
+                self.assertEqual(CHECK_TOOLS_SOURCE.count(old), 1)
+                self.assertTrue(callable(getattr(CheckInput, case, None)), case)
+
+    def test_each_plant_fails_the_case_it_names(self):
+        for description, old, new, case in CHECK_INPUT_PLANTS:
+            with self.subTest(defect=description), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+                planted = self.planted_module(old, new, tmp)
+                result = unittest.TestResult()
+                with unittest.mock.patch.object(sys.modules[__name__], "check_tools", planted):
+                    unittest.defaultTestLoader.loadTestsFromName(f"CheckInput.{case}", sys.modules[__name__]).run(result)
+                self.assertEqual(result.testsRun, 1, case)
+                self.assertTrue(result.failures or result.errors, f"the planted defect '{description}' passed {case}")
 
 
 if __name__ == "__main__":

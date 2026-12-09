@@ -315,6 +315,9 @@ def check_input(doc):
         problems.append("finding.window_start must be before finding.window_end")
     if "detail" in finding and not isinstance(finding["detail"], str):
         problems.append("finding.detail must be text")
+    # The second name that Lite takes for the server (#85): the runner counts a call made with it as a call for this server.
+    if finding.get("display_name") is not None and not isinstance(finding["display_name"], str):
+        problems.append("finding.display_name must be text or null")
     return problems
 
 
