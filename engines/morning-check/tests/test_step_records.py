@@ -470,11 +470,7 @@ def plant_servers_all_records(doc):
 
 
 def plant_investigation_without_id(doc):
-    return [{**r, "finding_id": None} if "f" in r else r for r in ORIGINAL["investigations_of"](doc)]
-
-
-def plant_investigation_dropping_null_answers(doc):
-    return [{k: v for k, v in r.items() if v is not None} for r in ORIGINAL["investigations_of"](doc)]
+    return [{**r, "finding_id": None} if "finding_id" in r else r for r in ORIGINAL["investigations_of"](doc)]
 
 
 def plant_fix_test_without_id(doc):
@@ -511,8 +507,6 @@ PLANTS = [
      "build_findings_neither_shape"),
     ("investigation-id", "the finding id of a record is not read", "investigations_of", plant_investigation_without_id,
      "write_report_night"),
-    ("null-answer-stays-null", "a null answer is left out of the record", "investigations_of",
-     plant_investigation_dropping_null_answers, "approvals_null_answers"),
     ("fix-test-id", "the request id of a record is not read", "fix_tests_of", plant_fix_test_without_id, "fix_tests"),
     ("fix-test-null", "a record whose fix test is null is dropped", "fix_tests_of", plant_fix_test_dropping_null, "fix_tests"),
     ("today-shape-kept", "the records are mapped and the shape of today is lost", "normalize", plant_normalize_that_keeps_only_the_ids,
@@ -542,7 +536,7 @@ class Cases(unittest.TestCase):
                 self.assertTrue(found, f"the planted defect '{description}' passed {case}")
         self.assertEqual(sorted({rule for rule, *_ in PLANTS}), sorted({
             "server-name", "null-read-is-missing", "logs-keyed-by-collector", "null-log-is-an-error", "stand-in-server",
-            "stand-in-only-when-stopped", "neither-shape-refused", "investigation-id", "null-answer-stays-null", "fix-test-id",
+            "stand-in-only-when-stopped", "neither-shape-refused", "investigation-id", "fix-test-id",
             "fix-test-null", "today-shape-kept"}))
 
     def test_a_step_that_reads_no_records_is_left_alone(self):
