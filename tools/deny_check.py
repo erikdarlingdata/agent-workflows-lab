@@ -11,13 +11,21 @@ PowerShell or Notepad saved works. A grep over a UTF-16 deny list prints nothing
 The output names the place and the line number of each hit and the number of the
 deny list entry, never the name itself, so the output is safe to paste.
 
-Exit codes: 0 clean, 1 a name was found, 2 the deny list is missing, unreadable or empty.
+Exit codes: 0 clean, 1 a name was found, 2 the deny list is missing, unreadable or empty,
+or a git command failed.
 """
 import subprocess
 import sys
 
 
 def decode_text(raw):
+    # UTF-16 with no BOM: ASCII text has a NUL in every second byte, which UTF-8 text never has.
+    head = raw[:200]
+    head = head[: len(head) // 2 * 2]
+    if head and all(b == 0 for b in head[1::2]):
+        return raw.decode("utf-16-le", errors="replace")
+    if head and all(b == 0 for b in head[0::2]):
+        return raw.decode("utf-16-be", errors="replace")
     if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
         return raw.decode("utf-16")
     try:
@@ -54,14 +62,18 @@ def staged_files():
     "Binary files differ" line, and it quotes a path that holds a non-ASCII character.
     The paths come NUL-separated (never quoted) and each blob is read as bytes.
     """
-    listing = run_git(["diff", "--cached", "--name-only", "-z", "--diff-filter=d"])
+    # --ignore-submodules=all: a submodule pointer has no blob to read. --no-relative: with
+    # diff.relative set, a run from a subfolder would list paths that cat-file cannot find.
+    base = ["diff", "--cached", "--name-only", "-z", "--ignore-submodules=all", "--no-relative"]
+    anything_staged = bool(run_git(base).strip(b"\0"))
+    listing = run_git(base + ["--diff-filter=d"])
     files = []
     for raw_path in listing.split(b"\0"):
         if not raw_path:
             continue
         path = raw_path.decode("utf-8", errors="replace")
         files.append((path, decode_text(run_git(["cat-file", "blob", ":" + path]))))
-    return files
+    return files, anything_staged
 
 
 def scan(source, lines, names):
@@ -88,8 +100,8 @@ def main(argv):
         print("The deny list has no names, so this check would pass everything. Add your client's names.")
         return 2
 
-    files = staged_files()
-    if not files and len(argv) == 2:
+    files, anything_staged = staged_files()
+    if not anything_staged and len(argv) == 2:
         print("Nothing is staged. Stage your changes, then run the check again.")
     hits = 0
     for number, (path, text) in enumerate(files, start=1):
