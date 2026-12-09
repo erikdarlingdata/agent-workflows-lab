@@ -34,7 +34,7 @@ REPORT = os.path.join(HERE, "report.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 86
+MIN_CASES = 100
 
 # Lite's submit_investigation_report: the arguments this step sends, the verdicts and the limits
 # (PerformanceMonitor.Common/Investigations/InvestigationToolCore.cs).
@@ -362,7 +362,7 @@ def first_call_whatever_it_gave(call):
     return dict(call.get("input", {}))
 
 
-def one_entry_per_item(agent, tool_data):
+def one_entry_per_item(agent, tool_data, claim):
     """cited_evidence with one entry for each cited value, not one for each tool."""
     entries, missing = [], []
     for tool, field, value in agent["evidence"]:
@@ -373,9 +373,9 @@ def one_entry_per_item(agent, tool_data):
     return entries, missing
 
 
-def arguments_of_the_first_call(agent, tool_data):
+def arguments_of_the_first_call(agent, tool_data, claim):
     """cited_evidence with the arguments of the first call of the tool, though a later call holds the value."""
-    entries, missing = REAL["cited_evidence"](agent, tool_data)
+    entries, missing = REAL["cited_evidence"](agent, tool_data, claim)
     for entry in entries:
         entry["arguments"] = REAL["tool_arguments"](REAL["worked_calls"](tool_data, entry["tool"])[0])
     return entries, missing
@@ -384,7 +384,27 @@ def arguments_of_the_first_call(agent, tool_data):
 def server_but_not_window(call, run):
     if run is None:
         return False
-    return str(call.get("input", {}).get("server_name", "")).strip().casefold() == run[0]
+    return str(call.get("input", {}).get("server_name", "")).strip().casefold() in run[0]
+
+
+def run_of_the_server_name_alone(claim):
+    """run_of with no display name, so that a call made with it is not for the run."""
+    brief = claim.get("brief")
+    if isinstance(brief, dict) and isinstance(brief.get("request"), dict):
+        claim = {**claim, "brief": {**brief, "request": {key: value for key, value in brief["request"].items() if key != "display_name"}}}
+    return REAL["run_of"](claim)
+
+
+def call_of_any_time(call, run):
+    """call_is_for_run with the hours of the window but not its end."""
+    if run is None:
+        return False
+    servers, end, hours = run
+    given = call.get("input", {})
+    name = given.get("server_name")
+    if not isinstance(name, str) or name.strip().casefold() not in servers:
+        return False
+    return call["tool"] in report.TOOLS_WITHOUT_WINDOW or given.get("hours_back") == hours
 
 
 def value_under_any_field(field, value, calls):
@@ -589,6 +609,8 @@ DEFECTS = [
     ("the arguments are those of the first call of the tool, though another holds the value", "cited_evidence", arguments_of_the_first_call),
     ("a call for another server or window is data", "call_is_for_run", lambda call, run: True),
     ("a call for another window is data", "call_is_for_run", server_but_not_window),
+    ("a call for another end of the window is data", "call_is_for_run", call_of_any_time),
+    ("a call made with the display name is not for the server", "run_of", run_of_the_server_name_alone),
     ("a write-up that says ok beside another step word keeps its text", "write_up_agrees", lambda inv, agent: True),
     ("the agent's text goes out when the write-up is overruled", "agent_text_allowed", text_without("agrees")),
     ("a report without the agent's text carries the input of each call", "called_evidence", called_evidence_with_arguments),
@@ -682,7 +704,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_there_are_sixty_two_planted_defects(self):
-        self.assertEqual(len(DEFECTS), 94)
+        self.assertEqual(len(DEFECTS), 96)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

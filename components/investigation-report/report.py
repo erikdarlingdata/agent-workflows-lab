@@ -69,6 +69,9 @@ MAX_SHOWN_DIGITS = 20
 # check_input (engines/morning-check/check_input.py), which leaves every other call out of the data of the number check.
 TOOLS_WITHOUT_WINDOW = frozenset(("list_servers", "get_collection_health"))
 WHOLE_NUMBER = re.compile(r"[0-9]+")
+# The hours of the window of a finding: it ends at brief.composed_at and starts this many hours earlier (WINDOW_HOURS of
+# components/investigation-request/request.py).
+WINDOW_HOURS = 1
 
 GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 # Text of the agent goes into a fixed text only in these shapes, and only when it is also the name of a tool in tool_data
@@ -252,10 +255,6 @@ def read_result(result):
         "status": result.get("status"),
         "summary": summary,
         "verdict": result.get("verdict"),
-        # The runner checks that these three are the ones of the finding (check_echo of investigation-step).
-        "server": result.get("server"),
-        "window_start": result.get("window_start"),
-        "window_end": result.get("window_end"),
         "evidence": cited,
         "unread": unread,
     }
@@ -425,6 +424,9 @@ def parse_time(text):
     text = text.strip()
     if text[-1:] in ("Z", "z"):
         text = text[:-1] + "+00:00"
+    # Lite writes seven fractional digits, and Python 3.10 reads only three or six: the fraction is cut or padded to six, as
+    # components/investigation-request/request.py does, so composed_at is read the same on every Python of the matrix.
+    text = re.sub(r"\.([0-9]+)", lambda found: "." + found.group(1)[:6].ljust(6, "0"), text, count=1)
     try:
         moment = datetime.datetime.fromisoformat(text)
     except ValueError:
@@ -432,26 +434,39 @@ def parse_time(text):
     return moment if moment.tzinfo is not None else None
 
 
-def run_of(agent):
-    """(server key, end of the window, hours of the window) of the finding, as the write-up copies them (the runner checks
-    the copy), or None when one does not read: then no call counts as data for a cited value."""
-    server = agent.get("server")
-    start, end = parse_time(agent.get("window_start")), parse_time(agent.get("window_end"))
-    if not isinstance(server, str) or not server.strip() or start is None or end is None or end <= start:
+def run_of(claim):
+    """(server keys, end of the window, hours of the window) of the finding, or None when the claim has no usable server or
+    composed_at: then no call counts as data for a cited value. They come from the claim, not from the agent's write-up, which
+    is the agent's text. This reads the claim as components/investigation-request/request.py builds the finding from it (not
+    imported: components do not import each other): the server is claim.brief.request.server, the display name is
+    claim.brief.request.display_name (text, else none), the window ends at claim.brief.composed_at as Lite wrote it, and
+    it starts WINDOW_HOURS earlier. The server keys are the server name and the display name, each stripped and case folded
+    (Lite takes either in server_name, and list_servers answers with both: #85, engines/morning-check/check_input.py)."""
+    brief = claim.get("brief")
+    request = brief.get("request") if isinstance(brief, dict) else None
+    if not isinstance(request, dict):
         return None
-    hours = (end - start).total_seconds() / 3600
-    return (server.strip().casefold(), end, int(hours)) if hours == int(hours) else None
+    server = request.get("server")
+    end = parse_time(brief.get("composed_at"))
+    if not isinstance(server, str) or not server.strip() or end is None:
+        return None
+    keys = {server.strip().casefold()}
+    display_name = request.get("display_name")
+    if isinstance(display_name, str) and display_name.strip():
+        keys.add(display_name.strip().casefold())
+    return (keys, end, WINDOW_HOURS)
 
 
 def call_is_for_run(call, run):
-    """The call named the server of the finding and, unless the tool takes no window, read the window of the finding:
-    as_of is its end and hours_back is its hours. A call with no server, or for another window, says nothing about it."""
+    """The call named the server of the finding (its server name or its display name) and, unless the tool takes no window,
+    read the window of the finding: as_of is its end and hours_back is its hours. A call with no server, or for another
+    window, says nothing about it."""
     if run is None:
         return False
-    server, end, hours = run
+    servers, end, hours = run
     given = call.get("input", {})
     name = given.get("server_name")
-    if not isinstance(name, str) or name.strip().casefold() != server:
+    if not isinstance(name, str) or name.strip().casefold() not in servers:
         return False
     if call["tool"] in TOOLS_WITHOUT_WINDOW:
         return True
@@ -461,13 +476,13 @@ def call_is_for_run(call, run):
     return parse_time(given.get("as_of")) == end and whole == hours
 
 
-def cited_evidence(agent, tool_data):
+def cited_evidence(agent, tool_data, claim):
     """One entry for each call that holds a cited value, in the order first cited, with that call's allowed arguments and
     its field=value pairs, basis verified. A cited value is found in the first call of its tool that gave an answer for the
     server and window of the finding and holds the field with that value. Returns (entries, missing): missing names each
     cited value that no such call holds, and each cited tool that has no such call."""
     known = known_tools(tool_data)
-    run = run_of(agent)
+    run = run_of(claim)
     order = []
     pairs = {}
     for tool, field, value in agent["evidence"]:
@@ -726,7 +741,7 @@ def evaluate(doc):
     entries = []
     evidence_fit = True
     if agent is not None and agent["readable"] and check_ok and gate_ok:
-        entries, missing = cited_evidence(agent, tool_data)
+        entries, missing = cited_evidence(agent, tool_data, claim)
         if missing:
             reasons.append(f"{len(missing)} cited value(s) or tool(s) not in the data of the calls")
             texts.append("Evidence the agent cited could not be found in the answers of the calls: "

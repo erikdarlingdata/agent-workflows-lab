@@ -1,7 +1,14 @@
 {
   "description": "Every problem is listed at once.",
   "input": {
-    "claim": {},
+    "claim": {
+      "brief": {
+        "composed_at": "2026-01-01T10:00:00Z",
+        "request": {
+          "server": "test-server"
+        }
+      }
+    },
     "gate": [],
     "extra": 1
   },

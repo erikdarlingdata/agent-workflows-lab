@@ -9,7 +9,13 @@
       "brief_format": 1,
       "report_formats": [
         1
-      ]
+      ],
+      "brief": {
+        "composed_at": "2026-01-01T10:00:00Z",
+        "request": {
+          "server": "test-server"
+        }
+      }
     },
     "gate": {
       "status": "ok",
