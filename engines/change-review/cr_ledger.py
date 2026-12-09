@@ -9,7 +9,7 @@ The calls, in order (workflow `change-review`, the run key of cr_run_window `led
     begin_step   once per set that is not too_recent, before the sample reads (step 6), effect key `change-review:<change_key>`
                  (effect_key), stale after `effect_stale_after_seconds` (1800) with take_over_stale 1. It is safe to take over, because
                  the note files are named by the key and are never replaced (cr_write_note). go goes on. already_done ends the set as
-                 already_reviewed, in_progress as held. Any other answer, stale included, is ledger_failed.
+                 already_reviewed, in_progress as held (the run ends incomplete). Any other answer, stale included, is ledger_failed.
     finish_step  once per begun set, after cr_write_note answered (finish_step_word): finished after a note that is there (noted,
                  already_noted), failed only for an answer that is known to have written nothing (write_failed, bad_input), and
                  NOTHING for a step that gave no output (it died or timed out, and the files may be half done): the key stays begun,
@@ -93,22 +93,12 @@ def after_finish_step(answer):
     return None if read_answer(answer) else (LEDGER_FAILED, "failed")
 
 
-# The words of one outcome list item for finish_run. ledger_step.CLEAN_OUTCOMES has noted, already_noted and too_recent for this
-# workflow. A set that was already reviewed ended as the note of an earlier run, and a server with no change has nothing to review
-# until a change comes: both are clean (#147 section 6). held and every other word are not in the list, so the table ends the run failed.
-LEDGER_WORD = {"noted": "noted", "already_noted": "already_noted", "already_reviewed": "already_noted", "too_recent": "too_recent",
-               "no_change": "too_recent"}
-
-
-def ledger_outcome(outcome):
-    return LEDGER_WORD.get(outcome, outcome)
-
-
 def finish_run_input(stop, report, outcomes):
     """The `stop`, `report` and `outcomes` of the new form of finish_run (#155). `stop` is {step, status, outcome} or None, `report` the
     answer of cr_write_run_report (with its exit_code and output, as the runner wrote it) or None, `outcomes` the list of the
-    outcomes of the sets and servers, or None."""
-    return {"stop": stop, "report": report, "outcomes": None if outcomes is None else [ledger_outcome(o) for o in outcomes]}
+    outcomes of the sets and servers, or None. The words go as they are: ledger_step.CLEAN_OUTCOMES["change-review"] has noted, already_noted,
+    already_reviewed, too_recent and no_change, and INCOMPLETE_OUTCOMES["change-review"] has held (#147 sections 2 and 6, #191)."""
+    return {"stop": stop, "report": report, "outcomes": None if outcomes is None else list(outcomes)}
 
 
 def run_end(stop, report, outcomes):
