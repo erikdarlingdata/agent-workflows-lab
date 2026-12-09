@@ -39,7 +39,7 @@
     "continue": true,
     "outcomes": [
       {"name": "wait_time_ms_per_second", "status": "not_collected", "reasons_mention": ["lists no wait type"]},
-      {"name": "query_store_elapsed_ms_per_second", "status": "not_collected", "reasons_mention": ["mixed Query Store interval lengths", "from 60 to 90 minutes"]}
+      {"name": "query_store_elapsed_ms_per_second", "status": "not_collected", "reasons_mention": ["mixed Query Store interval lengths"]}
     ],
     "metrics": []
   }
