@@ -976,16 +976,13 @@ class CheckAllOnACopy(unittest.TestCase):
 
 CHECK_TOOLS_SOURCE = (HERE / "check_tools.py").read_text(encoding="utf-8")
 DISPLAY_NAME_TYPE_CHECK = (
-    '    if finding.get("display_name") is not None and not isinstance(finding["display_name"], str):
-')
+    '    if finding.get("display_name") is not None and not isinstance(finding["display_name"], str):\n')
 # (description, old text, new text, the case that must fail). Each one changes one rule of check_input in a copy of check_tools.py.
 CHECK_INPUT_PLANTS = [
     ("check_input does not check the type of display_name", DISPLAY_NAME_TYPE_CHECK,
-     '    if False:
-', "test_a_display_name_that_is_not_text_or_null_fails"),
+     '    if False:\n', "test_a_display_name_that_is_not_text_or_null_fails"),
     ("check_input refuses a display_name that is null", DISPLAY_NAME_TYPE_CHECK,
-     '    if not isinstance(finding.get("display_name"), str):
-', "test_a_display_name_as_text_or_null_passes"),
+     '    if not isinstance(finding.get("display_name"), str):\n', "test_a_display_name_as_text_or_null_passes"),
 ]
 
 
