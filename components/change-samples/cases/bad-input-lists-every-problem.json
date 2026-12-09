@@ -1,5 +1,5 @@
 {
-  "why": "A bad input lists every problem, as change-significance does. A window time with no offset, a missing end, an answers value that is not an object, an unknown field and a bad config are all named. Nothing is judged and continue is false.",
+  "why": "A bad input lists every problem, as change-significance does. A window time with no offset, a missing end, an answers value that is not an object, an unknown field and a bad config are all named. The config still has the Query Store interval, which the step now reads from the answer, so it is a field the step does not read. Nothing is judged and continue is false.",
   "input": {
     "windows": {
       "baseline": {"start": "2026-03-09T03:00:00", "end": "2026-03-09T08:00:00Z"},
@@ -8,7 +8,7 @@
     },
     "answers": [],
     "extra": 1,
-    "config": {"top_wait_types": 0}
+    "config": {"top_wait_types": 0, "query_store_interval_minutes": 60}
   },
   "expect": {
     "status": "precondition",
@@ -21,7 +21,8 @@
       "answers is not a JSON object",
       "the input has a field this step does not read: extra",
       "config.top_wait_types must be a whole number",
-      "config.waits is missing"
+      "config.waits is missing",
+      "config has a field this step does not read: query_store_interval_minutes"
     ]
   }
 }

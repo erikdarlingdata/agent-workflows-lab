@@ -1,6 +1,5 @@
 {
   "top_wait_types": 3,
-  "query_store_interval_minutes": 60,
   "waits": {"min_absolute": 50, "min_relative": 0.2, "min_samples": 10},
-  "query_store": {"min_absolute": 50, "min_samples": 5}
+  "query_store": {"min_absolute": 50}
 }

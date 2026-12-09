@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+import statistics
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -27,17 +28,21 @@ UNIT = "ms"  # both reads are in milliseconds per second, and change-significanc
 WINDOW_NAMES = ("baseline", "current", "confirm")
 INPUT_FIELDS = {"windows", "answers", "config"}
 ANSWER_KEYS = ("wait_stats", "wait_trend", "query_store_duration_trend")
-CONFIG_FIELDS = {"top_wait_types", "query_store_interval_minutes", "waits", "query_store"}
+CONFIG_FIELDS = {"top_wait_types", "waits", "query_store"}
 # The words a failed read can give to its metric. A read that Lite refused, or that has a word this step does not
-# know, is `error`. Worst first, with `ok` last.
+# know, is `error` for its metric. For the step it counts as `unavailable` (#151): the step status is `error` only when
+# the step itself cannot run, because the step runner stops a run that says error. Worst first, with `ok` last.
 READ_WORDS = ("unavailable", "not_collected", "precondition", "error")
-WORST_FIRST = ("precondition", "error", "unavailable", "not_collected", "ok")
+WORST_FIRST = ("precondition", "unavailable", "not_collected", "ok")
+SPAN_SLACK_SECONDS = 1  # the gaps of one Query Store series equal its span within this
+COVER_MINUTES = 300  # a Query Store metric asks for samples that cover this many minutes of each window
+MIN_SAMPLES_FLOOR = 3  # the least min_samples that change-significance takes
 MAX_DEPTH = 100  # input nested deeper than this, in arrays and objects, is not read, at the same depth on every Python
 TOO_DEEP = f"the input is nested too deeply: at most {MAX_DEPTH} levels of arrays and objects are read"
 READ_FAILURES = (OSError, ValueError, RecursionError)
 
-# One ISO 8601 time. The offset is optional, because Lite writes its times in UTC with no suffix.
-TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)?")
+# One ISO 8601 time, in ASCII digits only. The offset is optional, because Lite writes its times in UTC with no suffix.
+TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)?", re.ASCII)
 
 
 class Problem(Exception):
@@ -82,14 +87,14 @@ def parse_time(value, where, explicit):
     offset is not UTC, and is refused instead of being converted, so a read of another source is not mixed in."""
     if not isinstance(value, str):
         raise Problem(f"{where} is not a time string: {shown(value)}")
-    match = TIME.fullmatch(value.strip())
+    match = TIME.fullmatch(value)
     if not match:
         raise Problem(f"{where} is not an ISO 8601 time: {shown(value)}")
     year, month, day, hour, minute, second, fraction, offset = match.groups()
     if offset is None:
         if explicit:
             raise Problem(f"{where} has no UTC offset: {shown(value)}. Write it with Z")
-    elif offset != "Z" and offset[1:] != "00:00":
+    elif offset not in ("Z", "+00:00"):
         raise Problem(f"{where} is not UTC: {shown(value)}")
     try:
         return datetime(int(year), int(month), int(day), int(hour), int(minute), int(second),
@@ -161,9 +166,6 @@ def read_config(raw, problems):
     top = raw.get("top_wait_types")
     if "top_wait_types" in raw and not (isinstance(top, int) and not isinstance(top, bool) and top >= 1):
         problems.append(f"{where}.top_wait_types must be a whole number of at least 1, not {shown(top)}")
-    minutes = raw.get("query_store_interval_minutes")
-    if "query_store_interval_minutes" in raw and not (finite(minutes) and minutes > 0):
-        problems.append(f"{where}.query_store_interval_minutes must be a number of minutes above 0, not {shown(minutes)}")
     for key in ("waits", "query_store"):
         if key in raw and not isinstance(raw[key], dict):
             problems.append(f"{where}.{key} is not a JSON object of thresholds")
@@ -216,19 +218,23 @@ def point_value(value):
     return value
 
 
-def read_points(trend, span_minutes, windows, where, value_key, honor_partial):
-    """(samples, counts) for each window. A point of Lite is one span: it starts at `time` and runs span_minutes.
-    A point whose whole span is inside a window is a sample, unless its value is null, or it is a Query Store
-    interval that was still open (partial: true). A point that overlaps a window without being inside it is dropped
-    as partial. A point in no window is not counted. Raises Problem for a point of another shape."""
+def repeated_time(times):
+    """The first time that is in the list twice, else None."""
+    seen = set()
+    for moment in times:
+        if moment in seen:
+            return moment
+        seen.add(moment)
+    return None
+
+
+def parse_points(trend, where, value_key):
+    """The points of a trend: for each, its label for a message, its start, its value (a number or null) and whether it
+    was still open (partial true). Raises Problem for a point of another shape, and for two points with the same time:
+    Lite groups by the time of a point, so a real answer has none, and a repeated point would count twice (#151)."""
     if not isinstance(trend, list):
         raise Problem(f"{where} is not a list of points")
-    try:
-        span = timedelta(minutes=span_minutes)
-    except OverflowError:
-        raise Problem(f"the span of a point is too long: {shown(span_minutes)} minutes") from None
-    samples = {name: [] for name in WINDOW_NAMES}
-    counts = {name: {"samples": 0, "dropped_partial": 0, "dropped_null": 0} for name in WINDOW_NAMES}
+    points = []
     for i, point in enumerate(trend):
         label = f"{where}[{i}]"
         if not isinstance(point, dict):
@@ -239,17 +245,37 @@ def read_points(trend, span_minutes, windows, where, value_key, honor_partial):
         value = point[value_key]
         if value is not None and not (finite(value) and value >= 0):
             raise Problem(f"{label}.{value_key} is not a number of at least 0 or null: {shown(value)}")
+        points.append({"label": label, "start": start, "value": value, "partial": point.get("partial") is True})
+    twice = repeated_time([point["start"] for point in points])
+    if twice is not None:
+        raise Problem(f"{where} has two points with the time {utc_text(twice)}, and Lite writes one point for each time")
+    return points
+
+
+def count_points(points, span_minutes, windows, honor_partial):
+    """(samples, counts) for each window. A point of Lite is one span: it starts at `time` and runs span_minutes.
+    A point whose whole span is inside a window is a sample, unless its value is null, or it is a Query Store
+    interval that was still open (partial: true). A point that overlaps a window without being inside it is dropped
+    as partial. A point in no window is not counted. Raises Problem for a span that cannot be added to a time."""
+    try:
+        span = timedelta(minutes=span_minutes)
+    except OverflowError:
+        raise Problem(f"the span of a point is too long: {shown(span_minutes)} minutes") from None
+    samples = {name: [] for name in WINDOW_NAMES}
+    counts = {name: {"samples": 0, "dropped_partial": 0, "dropped_null": 0} for name in WINDOW_NAMES}
+    for point in points:
+        start, value = point["start"], point["value"]
         try:
             end = start + span
         except OverflowError:
-            raise Problem(f"{label}.time is too late to hold a span: {shown(point.get('time'))}") from None
+            raise Problem(f"{point['label']}.time is too late to hold a span: {utc_text(start)}") from None
         for name in WINDOW_NAMES:
             window_start, window_end = windows[name]
             if end <= window_start or start >= window_end:
                 continue
             if not whole_span_inside(start, end, window_start, window_end):
                 counts[name]["dropped_partial"] += 1
-            elif honor_partial and point.get("partial") is True:
+            elif honor_partial and point["partial"]:
                 counts[name]["dropped_partial"] += 1
             elif point_value(value) is None:
                 counts[name]["dropped_null"] += 1
@@ -285,6 +311,15 @@ def read_wait_rows(doc):
 
 def outcome(name, status, reasons, counts=None):
     return {"name": name, "status": status, "reasons": reasons, "windows": counts}
+
+
+def failed_read(name, word, why, answer, more=()):
+    """The outcome of a read that is not data. An `error` keeps the word of the read in `lite_status`, because for the
+    step it counts as unavailable and the word would be lost (#151)."""
+    one = outcome(name, word, [why, *more])
+    if word == "error":
+        one["lite_status"] = shown(answer["status"])
+    return one
 
 
 def describe_counts(counts):
@@ -341,9 +376,41 @@ def wait_span(bucket_minutes):
     return bucket_minutes
 
 
-def query_store_span(config):
-    """The span of a Query Store point, in minutes: one interval."""
-    return config["query_store_interval_minutes"]
+def query_store_span(points, windows):
+    """(span in minutes, None) of a Query Store series, or (None, (word, why)) when the answer does not tell it (#151).
+    The points that start inside each window are sorted by time, and the span is the median of the gaps between
+    consecutive points of one window. Every such gap must equal the span, within SPAN_SLACK_SECONDS: a series of
+    mixed interval lengths has no one span, and a point cut with the wrong span would be a wrong sample."""
+    gaps = []
+    for name in WINDOW_NAMES:
+        window_start, window_end = windows[name]
+        starts = sorted(point["start"] for point in points if window_start <= point["start"] < window_end)
+        gaps.extend((later - earlier).total_seconds() for earlier, later in zip(starts, starts[1:]))
+    if not gaps:
+        return None, ("not_collected", "the Query Store interval cannot be read from the answer: no window holds two points.")
+    span = statistics.median(gaps)
+    if any(abs(gap - span) > SPAN_SLACK_SECONDS for gap in gaps):
+        shortest, longest = min(gaps) / 60, max(gaps) / 60
+        return None, ("not_collected",
+                      f"mixed Query Store interval lengths: gaps from {fmt_minutes(shortest)} to {fmt_minutes(longest)} minutes "
+                      "between the points of a window.")
+    return span / 60, None
+
+
+def fmt_minutes(minutes):
+    return f"{minutes:g}"
+
+
+def query_store_min_samples(span_minutes):
+    """The samples that a Query Store window must have for the check: enough points to cover COVER_MINUTES, and at
+    least what change-significance takes. It is the same stretch of time for any interval length (#151)."""
+    return max(MIN_SAMPLES_FLOOR, math.ceil(COVER_MINUTES / span_minutes))
+
+
+def windows_too_short(windows, min_samples, span_minutes):
+    """The windows that cannot hold min_samples points of this span, so the check could never get that many."""
+    needed = timedelta(minutes=min_samples * span_minutes)
+    return [name for name in WINDOW_NAMES if windows[name][1] - windows[name][0] < needed]
 
 
 def wait_thresholds(config):
@@ -354,10 +421,10 @@ def query_store_thresholds(config):
     return config["query_store"]
 
 
-def judge(name, trend, span_minutes, windows, where, value_key, honor_partial, thresholds, effective_start=None):
+def judge(name, points, span_minutes, windows, honor_partial, thresholds, effective_start=None):
     """(outcome, metric input or None) for one metric whose answer held data."""
     try:
-        samples, counts = read_points(trend, span_minutes, windows, where, value_key, honor_partial)
+        samples, counts = count_points(points, span_minutes, windows, honor_partial)
     except Problem as problem:
         return outcome(name, "precondition", [str(problem)]), None
     uncovered = uncovered_windows(windows, effective_start)
@@ -389,7 +456,7 @@ def wait_trend_metric(wait_type, answers, windows, config):
     answer = trends[wait_type]
     word, why = read_status(answer, read)
     if word:
-        return outcome(name, word, [why]), None
+        return failed_read(name, word, why, answer), None
     if not trend_is_for(answer, wait_type):
         return outcome(name, "precondition", [f"the answer of {read} is for {shown(answer['wait_type'])}"]), None
     minutes = answer.get("bucket_minutes")
@@ -399,7 +466,11 @@ def wait_trend_metric(wait_type, answers, windows, config):
         coverage = read_coverage(answer, read)
     except Problem as problem:
         return outcome(name, "precondition", [str(problem)]), None
-    return judge(name, answer.get("trend"), wait_span(minutes), windows, f"{read} trend", "wait_time_ms_per_second", False, wait_thresholds(config), coverage)
+    try:
+        points = parse_points(answer.get("trend"), f"{read} trend", "wait_time_ms_per_second")
+    except Problem as problem:
+        return outcome(name, "precondition", [str(problem)]), None
+    return judge(name, points, wait_span(minutes), windows, False, wait_thresholds(config), coverage)
 
 
 def wait_metrics(answers, windows, config):
@@ -407,7 +478,7 @@ def wait_metrics(answers, windows, config):
     word, why = read_status(answer, "get_wait_stats") if "wait_stats" in answers else ("precondition", "the answer of get_wait_stats is not given")
     name = "wait_time_ms_per_second"
     if word:
-        return [(outcome(name, word, [why, "So the top wait types are not known, and no wait type is judged."]), None)]
+        return [(failed_read(name, word, why, answer, ["So the top wait types are not known, and no wait type is judged."]), None)]
     try:
         rows = read_wait_rows(answer)
     except Problem as problem:
@@ -425,17 +496,33 @@ def query_store_metric(answers, windows, config):
     answer = answers["query_store_duration_trend"]
     word, why = read_status(answer, read)
     if word:
-        return outcome(name, word, [why]), None
+        return failed_read(name, word, why, answer), None
     try:
         coverage = read_coverage(answer, read)
+        points = parse_points(answer.get("trend"), f"{read} trend", "elapsed_ms_per_second")
     except Problem as problem:
         return outcome(name, "precondition", [str(problem)]), None
-    return judge(name, answer.get("trend"), query_store_span(config), windows, f"{read} trend",
-                 "elapsed_ms_per_second", True, query_store_thresholds(config), coverage)
+    minutes, unreadable = query_store_span(points, windows)
+    if unreadable:
+        return outcome(name, unreadable[0], [unreadable[1]]), None
+    min_samples = query_store_min_samples(minutes)
+    short = windows_too_short(windows, min_samples, minutes)
+    if short:
+        return outcome(name, "not_collected", [
+            f"the Query Store interval is too long for the window: {', '.join(short)} cannot hold {min_samples} points "
+            f"of {fmt_minutes(minutes)} minutes."]), None
+    return judge(name, points, minutes, windows, True, {**query_store_thresholds(config), "min_samples": min_samples}, coverage)
+
+
+def step_word(word):
+    """The word of a metric for the status of the step: an `error` counts as `unavailable`, because the step runner stops
+    a run whose step status is error, and a metric that failed to read must not stop the others from being judged (#151)."""
+    return "unavailable" if word == "error" else word
 
 
 def worst_word(words):
     """The worst status word of a list, in the order of WORST_FIRST."""
+    words = {step_word(word) for word in words}
     for word in WORST_FIRST:
         if word in words:
             return word

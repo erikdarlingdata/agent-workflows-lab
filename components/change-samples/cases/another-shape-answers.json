@@ -55,7 +55,7 @@
           "is not a JSON object"
         ]
       },
-      {"name": "wait_time_ms_per_second:PAGEIOLATCH_SH", "status": "error"},
+      {"name": "wait_time_ms_per_second:PAGEIOLATCH_SH", "status": "error", "lite_status": "error"},
       {"name": "wait_time_ms_per_second:SOS_SCHEDULER_YIELD", "status": "ok"},
       {
         "name": "query_store_elapsed_ms_per_second",

@@ -28,19 +28,22 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "change-significance"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "engines", "step-runner"))
 sys.dont_write_bytecode = True  # keep __pycache__ out of the component folders
 
 import change_samples  # noqa: E402
 import change_significance  # noqa: E402
+import step_runner  # noqa: E402
 
 SCRIPT = os.path.join(HERE, "change_samples.py")
+ROOT = os.path.dirname(os.path.dirname(HERE))
 CHECK_SCRIPT = os.path.join(os.path.dirname(HERE), "change-significance", "change_significance.py")
 CASES_DIR = os.path.join(HERE, "cases")
 STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
-WORST_FIRST = ("precondition", "error", "unavailable", "not_collected", "ok")
+WORST_FIRST = ("precondition", "unavailable", "not_collected", "ok")  # the status of the step: a metric's error counts as unavailable
 
 # The number of case files. A wrong path or a lost file would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 25
+CASE_COUNT = 36
 
 
 def load_cases():
@@ -75,6 +78,8 @@ def case_problems(expect, got):
                 for key in ("name", "status"):
                     if one.get(key) != want[key]:
                         found.append(f"outcome {want['name']}: {key} is {one.get(key)!r}, expected {want[key]!r}")
+                if one.get("lite_status") != want.get("lite_status"):
+                    found.append(f"outcome {want['name']}: lite_status is {one.get('lite_status')!r}, expected {want.get('lite_status')!r}")
                 if "windows" in want and one.get("windows") != want["windows"]:
                     found.append(f"outcome {want['name']}: windows is {one.get('windows')!r}, expected {want['windows']!r}")
                 text = "\n".join(one.get("reasons", []))
@@ -97,7 +102,7 @@ def rule_problems(got):
         found.append("continue is false for a valid input, or true for a bad one")
     outcomes = got.get("outcomes", [])
     if outcomes:
-        words = [one["status"] for one in outcomes]
+        words = [one["status"] if one["status"] != "error" else "unavailable" for one in outcomes]
         worst = next(word for word in WORST_FIRST if word in words)
         if got["status"] != worst:
             found.append(f"status {got['status']} is not the worst word of the metrics, {worst}")
@@ -138,7 +143,11 @@ def all_problems():
 REAL = {
     "parse_time": change_samples.parse_time,
     "read_status": change_samples.read_status,
-    "read_points": change_samples.read_points,
+    "count_points": change_samples.count_points,
+    "read_config": change_samples.read_config,
+    "failed_read": change_samples.failed_read,
+    "query_store_span": change_samples.query_store_span,
+    "worst_word": change_samples.worst_word,
     "read_coverage": change_samples.read_coverage,
     "evaluate": change_samples.evaluate,
     "check_input": change_samples.check_input,
@@ -186,8 +195,8 @@ def continue_only_when_ok(document):
     return dict(got, **{"continue": got["status"] == "ok"})
 
 
-def partial_flag_ignored(trend, span, windows, where, key, honor):
-    return REAL["read_points"](trend, span, windows, where, key, False)
+def partial_flag_ignored(points, span, windows, honor):
+    return REAL["count_points"](points, span, windows, False)
 
 
 def truncation_ignored(answer, read):
@@ -228,16 +237,87 @@ def short_windows_are_empty(samples, uncovered):
     return [window for window in ("baseline", "current", "confirm") if len(samples[window]) < 10]
 
 
+def error_is_the_step_error(words):
+    """The step status as it was before #151: a metric's error is the error of the step."""
+    for word in ("precondition", "error", "unavailable", "not_collected", "ok"):
+        if word in words:
+            return word
+    return "ok"
+
+
+def unavailable_is_worst(words):
+    words = {"unavailable" if word == "error" else word for word in words}
+    return next((word for word in ("unavailable", "precondition", "not_collected", "ok") if word in words), "ok")
+
+
+def error_without_the_read_word(name, word, why, answer, more=()):
+    one = REAL["failed_read"](name, word, why, answer, more)
+    one.pop("lite_status", None)
+    return one
+
+
+def span_unread_is_an_hour(points, windows):
+    span, why = REAL["query_store_span"](points, windows)
+    return (60, None) if span is None and why and "cannot be read" in why[1] else (span, why)
+
+
+def span_from_all_points(points, windows):
+    starts = sorted(point["start"] for point in points)
+    gaps = [(later - earlier).total_seconds() for earlier, later in zip(starts, starts[1:])]
+    if not gaps:
+        return None, ("not_collected", "the Query Store interval cannot be read from the answer")
+    span = sorted(gaps)[len(gaps) // 2]
+    if any(abs(gap - span) > 1 for gap in gaps):
+        return None, ("not_collected", "mixed Query Store interval lengths")
+    return span / 60, None
+
+
+def interval_in_config_is_ignored(raw, problems):
+    if isinstance(raw, dict):
+        raw = {key: value for key, value in raw.items() if key != "query_store_interval_minutes"}
+    return REAL["read_config"](raw, problems)
+
+
+def truncated_flag_not_checked(answer, read):
+    if not answer.get("window_truncated"):
+        return None
+    return REAL["parse_time"](answer.get("effective_start"), "effective_start", False)
+
+
+def status_ok_is_unknown(answer, read):
+    if isinstance(answer, dict) and answer.get("status") == "ok":
+        return "error", "unknown"
+    return REAL["read_status"](answer, read)
+
+
+def stripped_time(value, where, explicit):
+    return REAL["parse_time"](value.strip() if isinstance(value, str) else value, where, explicit)
+
+
+def minus_zero_is_utc(value, where, explicit):
+    return REAL["parse_time"](value[:-6] + "Z" if isinstance(value, str) and value.endswith("-00:00") else value, where, explicit)
+
+
 DEFECTS = [
     ("a point counts when it starts inside the window", "whole_span_inside", lambda s, e, ws, we: ws <= s < we, "partial-at-window-edges"),
     ("a point counts when it ends inside the window", "whole_span_inside", lambda s, e, ws, we: ws < e <= we, "partial-at-window-edges"),
     ("a span that ends at the window end is dropped", "whole_span_inside", lambda s, e, ws, we: ws <= s and e < we, "partial-at-window-edges"),
     ("a span that starts at the window start is dropped", "whole_span_inside", lambda s, e, ws, we: ws < s and e <= we, "partial-at-window-edges"),
     ("a null is read as 0", "point_value", lambda value: 0 if value is None else value, "null-point-dropped"),
-    ("an open Query Store interval counts", "read_points", partial_flag_ignored, "query-store-partial-points"),
+    ("an open Query Store interval counts", "count_points", partial_flag_ignored, "query-store-partial-points"),
     ("a wait point spans 15 minutes whatever its bucket", "wait_span", lambda minutes: 15, "wait-span-is-the-bucket-of-the-answer"),
     ("a wait point spans 60 minutes whatever its bucket", "wait_span", lambda minutes: 60, "clean-set"),
-    ("a Query Store point spans 60 minutes whatever the config says", "query_store_span", lambda config: 60, "config-in-the-input"),
+    ("a Query Store point spans 60 minutes whatever the answer says", "query_store_span", lambda points, windows: (60, None), "query-store-15-minute-points"),
+    ("a Query Store series with no gap is read as hourly", "query_store_span", span_unread_is_an_hour, "query-store-one-point-per-window"),
+    ("mixed Query Store interval lengths are accepted", "SPAN_SLACK_SECONDS", 10 ** 9, "query-store-mixed-interval-lengths"),
+    ("the Query Store span is read from the gaps between all points, not inside a window", "query_store_span", span_from_all_points, "clean-set"),
+    ("min_samples of Query Store is the 5 of the config whatever the span", "query_store_min_samples", lambda span: 5, "query-store-15-minute-points"),
+    ("min_samples of Query Store has no floor of 3", "query_store_min_samples", lambda span: math.ceil(300 / span), "query-store-180-minute-points"),
+    ("a Query Store window must cover 600 minutes", "COVER_MINUTES", 600, "clean-set"),
+    ("a window too short for min_samples goes to the check", "windows_too_short", lambda windows, min_samples, span: [], "query-store-1440-minute-points"),
+    ("a Query Store point at the end of a window is dropped", "whole_span_inside", lambda s, e, ws, we: ws <= s and e < we, "query-store-last-point-ends-at-window-end"),
+    ("two points with the same time count twice", "repeated_time", lambda times: None, "duplicate-point-times"),
+    ("the config may still set query_store_interval_minutes", "read_config", interval_in_config_is_ignored, "bad-input-lists-every-problem"),
     ("the wait thresholds are left out", "wait_thresholds", lambda config: {}, "clean-set"),
     ("the Query Store thresholds are left out", "query_store_thresholds", lambda config: {}, "clean-set"),
     ("the wait thresholds ignore the config of the input", "wait_thresholds",
@@ -252,9 +332,9 @@ DEFECTS = [
     ("the status of an answer is not read", "read_status", status_ignored, "failed-wait-trend-reads"),
     ("an answer that is not an object is data", "read_status", any_shape_is_data, "another-shape-answers"),
     ("the step status is ok when any metric is ok", "worst_word", lambda words: "ok" if "ok" in words else words[0], "failed-wait-trend-reads"),
-    ("error is worse than precondition", "worst_word",
-     lambda words: next((w for w in ("error", "precondition", "unavailable", "not_collected", "ok") if w in words), "ok"),
-     "another-shape-answers"),
+    ("a metric's error is the error of the step", "worst_word", error_is_the_step_error, "wait-trend-refused-keeps-the-run-going"),
+    ("unavailable is worse than precondition", "worst_word", unavailable_is_worst, "another-shape-answers"),
+    ("an error does not keep the word of the read", "failed_read", error_without_the_read_word, "failed-wait-trend-reads"),
     ("the step stops when a metric is not ok", "evaluate", continue_only_when_ok, "failed-wait-trend-reads"),
     ("the top wait types are the lowest", "top_wait_types", ranked_by(lambda r: (r["total"], r["wait_type"])), "top-3-with-a-tie"),
     ("a tie goes by name, last first", "top_wait_types", ranked_by(lambda r: (-r["total"], [-ord(c) for c in r["wait_type"]])), "top-3-with-a-tie"),
@@ -275,6 +355,11 @@ DEFECTS = [
     ("the input of the check has a field it does not read", "check_input", extra_field, "clean-set"),
     ("the input of the check has no confirm", "check_input", no_confirm, "clean-set"),
     ("a string is a sample", "finite", lambda value: True, "point-of-another-shape"),
+    ("a window_truncated that is not a boolean is read as true", "read_coverage", truncated_flag_not_checked, "window-truncated-not-a-boolean"),
+    ("an answer with status ok is an unknown word", "read_status", status_ok_is_unknown, "answer-with-status-ok"),
+    ("Arabic-Indic digits are read in a time", "TIME", re.compile(change_samples.TIME.pattern), "time-text-that-is-not-iso"),
+    ("a no-break space around a time is accepted", "parse_time", stripped_time, "time-text-that-is-not-iso"),
+    ("the offset -00:00 is read as UTC", "parse_time", minus_zero_is_utc, "time-text-that-is-not-iso"),
 ]
 
 
@@ -291,7 +376,10 @@ class CaseTests(unittest.TestCase):
         # One case for each thing the step must do. A lost case would leave a rule with no test.
         for name in ("clean-set", "partial-at-window-edges", "null-point-dropped", "window-with-no-sample",
                      "failed-wait-trend-reads", "fewer-than-min-samples", "top-3-with-a-tie",
-                     "non-utc-time-in-an-answer", "another-shape-answers", "truncated-answers"):
+                     "non-utc-time-in-an-answer", "another-shape-answers", "truncated-answers",
+                     "query-store-15-minute-points", "query-store-180-minute-points", "query-store-1440-minute-points",
+                     "query-store-one-point-per-window", "query-store-mixed-interval-lengths", "duplicate-point-times",
+                     "query-store-last-point-ends-at-window-end", "wait-trend-refused-keeps-the-run-going"):
             self.assertIn(name, CASES)
 
 
@@ -336,7 +424,7 @@ class ContractTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 42)
+        self.assertEqual(len(DEFECTS), 59)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
@@ -352,6 +440,33 @@ class PlantedDefectTests(unittest.TestCase):
                 self.assertTrue(problems, f"the planted defect '{description}' passed its case {name}")
 
 
+class StepRunnerTests(unittest.TestCase):
+    """The step as the step runner answers it. The runner turns a status of error with continue true into a stop (top_level),
+    so a metric that failed to read must not give the step that word (#151)."""
+
+    STEP = {"command": ["python", "components/change-samples/change_samples.py"], "timeout_seconds": 60}
+    CASE = "wait-trend-refused-keeps-the-run-going"
+
+    def test_a_refused_wait_trend_does_not_stop_the_run(self):
+        body = json.dumps(CASES[self.CASE]["input"]).encode("utf-8")
+        code, answer = step_runner.run_step(self.STEP, "change-samples", body, ROOT)
+        self.assertEqual(code, 200, answer)
+        self.assertEqual((answer["status"], answer["continue"], answer["exit_code"]), ("unavailable", True, 0), answer.get("error"))
+        output = answer["output"]
+        refused = [one for one in output["outcomes"] if one["status"] == "error"]
+        self.assertEqual([(one["name"], one["lite_status"]) for one in refused], [("wait_time_ms_per_second:SOS_SCHEDULER_YIELD", "invalid")])
+        self.assertEqual([m["metric"]["name"] for m in output["metrics"]],
+                         ["wait_time_ms_per_second:CXPACKET", "wait_time_ms_per_second:PAGEIOLATCH_SH", "query_store_elapsed_ms_per_second"])
+
+    def test_the_old_status_would_have_been_stopped_by_the_runner(self):
+        # The control for the test above: the planted step status of error with continue true is a stop at the runner.
+        with mock.patch.object(change_samples, "worst_word", error_is_the_step_error):
+            planted = change_samples.evaluate(CASES[self.CASE]["input"])
+        self.assertEqual((planted["status"], planted["continue"]), ("error", True))
+        self.assertEqual(step_runner.top_level(0, planted)[:2], ("error", False))
+        self.assertEqual(step_runner.top_level(0, change_samples.evaluate(CASES[self.CASE]["input"]))[:2], ("unavailable", True))
+
+
 class CommandLineTests(unittest.TestCase):
     def run_step(self, *args, stdin=b""):
         run = subprocess.run([sys.executable, SCRIPT, *args], input=stdin, capture_output=True)
@@ -361,7 +476,7 @@ class CommandLineTests(unittest.TestCase):
         code, out = self.run_step(stdin=json.dumps(CASES["clean-set"]["input"]).encode("utf-8"))
         self.assertEqual((code, out["status"], out["continue"]), (0, "ok", True))
         code, out = self.run_step(stdin=json.dumps(CASES["failed-wait-stats-read"]["input"]).encode("utf-8"))
-        self.assertEqual((code, out["status"], out["continue"]), (0, "error", True))
+        self.assertEqual((code, out["status"], out["continue"]), (0, "unavailable", True))
 
     def test_a_bad_input_exits_1_with_precondition(self):
         code, out = self.run_step(stdin=json.dumps(CASES["overlapping-windows"]["input"]).encode("utf-8"))

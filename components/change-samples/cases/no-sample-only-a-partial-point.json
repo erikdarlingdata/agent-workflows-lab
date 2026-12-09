@@ -38,6 +38,7 @@
         "database_name": null,
         "trend": [
           {"time": "2026-03-09T03:00:00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-09T04:00:00Z", "value": 205, "elapsed_ms_per_second": 205, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 210},
           {"time": "2026-03-10T02:30:00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
           {"time": "2026-03-10T08:00:00Z", "value": 212, "elapsed_ms_per_second": 212, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 217}
         ],
@@ -55,7 +56,7 @@
         "name": "query_store_elapsed_ms_per_second",
         "status": "not_collected",
         "windows": {
-          "baseline": {"samples": 1, "dropped_partial": 0, "dropped_null": 0},
+          "baseline": {"samples": 2, "dropped_partial": 0, "dropped_null": 0},
           "current": {"samples": 0, "dropped_partial": 1, "dropped_null": 0},
           "confirm": {"samples": 1, "dropped_partial": 0, "dropped_null": 0}
         },
