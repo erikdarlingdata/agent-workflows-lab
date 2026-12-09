@@ -1,0 +1,72 @@
+{
+  "why": "The answer filed under CXPACKET says it is for WRITELOG. It would be judged as the wrong wait type, so it is a precondition.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T08:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T08:00:00Z"},
+      "confirm": {"start": "2026-03-10T08:00:00Z", "end": "2026-03-10T13:00:00Z"}
+    },
+    "answers": {
+      "wait_stats": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "wait_types_returned": 1,
+        "truncated": false,
+        "order": "total_wait_time_ms_desc",
+        "waits": [
+          {"wait_type": "CXPACKET", "total_wait_time_ms": 100, "waiting_tasks": 10}
+        ]
+      },
+      "wait_trend": {
+        "CXPACKET": {
+          "server": "lab-f",
+          "wait_type": "WRITELOG",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 101, "signal_wait_time_ms_per_second": 10.1, "peak_wait_time_ms_per_second": 111},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 102, "signal_wait_time_ms_per_second": 10.2, "peak_wait_time_ms_per_second": 112},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 103, "signal_wait_time_ms_per_second": 10.3, "peak_wait_time_ms_per_second": 113}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        }
+      },
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {"time": "2026-03-09T03:00:00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-10T03:00:00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
+          {"time": "2026-03-10T08:00:00Z", "value": 212, "elapsed_ms_per_second": 212, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 217}
+        ],
+        "effective_start": "2026-03-09T03:00:00.0000000",
+        "window_truncated": false
+      }
+    }
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": true,
+    "outcomes": [
+      {
+        "name": "wait_time_ms_per_second:CXPACKET",
+        "status": "precondition",
+        "reasons_mention": [
+          "is for WRITELOG"
+        ]
+      },
+      {"name": "query_store_elapsed_ms_per_second", "status": "ok"}
+    ],
+    "metrics": [
+      {
+        "metric": {"name": "query_store_elapsed_ms_per_second", "unit": "ms"},
+        "baseline": [210],
+        "current": [211],
+        "confirm": [212],
+        "thresholds": {"min_absolute": 50, "min_samples": 5}
+      }
+    ]
+  }
+}

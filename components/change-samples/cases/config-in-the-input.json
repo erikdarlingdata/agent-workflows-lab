@@ -1,0 +1,103 @@
+{
+  "why": "A config in the input replaces config.json: one wait type, 30-minute Query Store intervals, and other thresholds. The thresholds are passed on as they are. The second wait type is not judged.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T08:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T08:00:00Z"},
+      "confirm": {"start": "2026-03-10T08:00:00Z", "end": "2026-03-10T13:00:00Z"}
+    },
+    "answers": {
+      "wait_stats": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "wait_types_returned": 2,
+        "truncated": false,
+        "order": "total_wait_time_ms_desc",
+        "waits": [
+          {"wait_type": "CXPACKET", "total_wait_time_ms": 200, "waiting_tasks": 10},
+          {"wait_type": "PAGEIOLATCH_SH", "total_wait_time_ms": 100, "waiting_tasks": 10}
+        ]
+      },
+      "wait_trend": {
+        "CXPACKET": {
+          "server": "lab-f",
+          "wait_type": "CXPACKET",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 101, "signal_wait_time_ms_per_second": 10.1, "peak_wait_time_ms_per_second": 111},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 102, "signal_wait_time_ms_per_second": 10.2, "peak_wait_time_ms_per_second": 112},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 103, "signal_wait_time_ms_per_second": 10.3, "peak_wait_time_ms_per_second": 113}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        },
+        "PAGEIOLATCH_SH": {
+          "server": "lab-f",
+          "wait_type": "PAGEIOLATCH_SH",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 101, "signal_wait_time_ms_per_second": 10.1, "peak_wait_time_ms_per_second": 111},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 102, "signal_wait_time_ms_per_second": 10.2, "peak_wait_time_ms_per_second": 112},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 103, "signal_wait_time_ms_per_second": 10.3, "peak_wait_time_ms_per_second": 113}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        }
+      },
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {"time": "2026-03-09T03:00:00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-09T07:30:00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
+          {"time": "2026-03-09T07:45:00Z", "value": 999, "elapsed_ms_per_second": 999, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 1004},
+          {"time": "2026-03-10T03:00:00Z", "value": 212, "elapsed_ms_per_second": 212, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 217},
+          {"time": "2026-03-10T08:00:00Z", "value": 213, "elapsed_ms_per_second": 213, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 218}
+        ],
+        "effective_start": "2026-03-09T03:00:00.0000000",
+        "window_truncated": false
+      }
+    },
+    "config": {
+      "top_wait_types": 1,
+      "query_store_interval_minutes": 30,
+      "waits": {"min_absolute": 10, "min_relative": 0.5, "min_samples": 4},
+      "query_store": {"min_absolute": 20, "min_samples": 3}
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "outcomes": [
+      {"name": "wait_time_ms_per_second:CXPACKET", "status": "ok"},
+      {
+        "name": "query_store_elapsed_ms_per_second",
+        "status": "ok",
+        "windows": {
+          "baseline": {"samples": 2, "dropped_partial": 1, "dropped_null": 0},
+          "current": {"samples": 1, "dropped_partial": 0, "dropped_null": 0},
+          "confirm": {"samples": 1, "dropped_partial": 0, "dropped_null": 0}
+        }
+      }
+    ],
+    "metrics": [
+      {
+        "metric": {"name": "wait_time_ms_per_second:CXPACKET", "unit": "ms"},
+        "baseline": [101],
+        "current": [102],
+        "confirm": [103],
+        "thresholds": {"min_absolute": 10, "min_relative": 0.5, "min_samples": 4}
+      },
+      {
+        "metric": {"name": "query_store_elapsed_ms_per_second", "unit": "ms"},
+        "baseline": [210, 211],
+        "current": [212],
+        "confirm": [213],
+        "thresholds": {"min_absolute": 20, "min_samples": 3}
+      }
+    ]
+  }
+}
