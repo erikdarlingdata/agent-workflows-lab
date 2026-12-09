@@ -64,7 +64,7 @@ Never run lab code on the server of a client. Test on your own test instance. If
 
 ### Pull request reviews
 
-Three contributors build the lab: `field-1`, `field-2` and `erik-session`. Nobody owns an area. Each contributor reviews every pull request that another contributor wrote.
+Three contributors build the lab: `field-1`, `field-2` and `erik-session`. Nobody owns an area. The owner gives each field contributor a brief. Each contributor reviews every pull request that another contributor wrote.
 
 Read the diff and run the test of the component. Then post one review:
 
@@ -74,7 +74,7 @@ gh pr review <number> -R erikdarlingdata/agent-workflows-lab --comment --body-fi
 
 GitHub does not let an account approve its own pull request, so every review is a comment review, and each review carries a signature.
 
-Start the review with one of these verdict lines: `Verdict: merge`, `Verdict: fix first`, or `Verdict: do not merge`. On the second line, sign the review with your contributor name, for example `Reviewer: field-1`. On the third line, name the commit that you reviewed, in full: `Head reviewed: <the 40 characters of the head commit>`. Get it with `gh pr view <number> -R erikdarlingdata/agent-workflows-lab --json headRefOid --jq .headRefOid`. Then list the findings. For each finding, give the file, the line, the problem and the fix.
+Start the review with one of these verdict lines: `Verdict: merge`, `Verdict: fix first`, or `Verdict: do not merge`. On the second line, sign the review with your contributor name, for example `Reviewer: field-1`. On a line of its own (the third line by habit, and the filter below accepts it on any line), name the commit that you reviewed, in full: `Head reviewed: <the 40 characters of the head commit>`. Get it with `gh pr view <number> -R erikdarlingdata/agent-workflows-lab --json headRefOid --jq .headRefOid`. Then list the findings. For each finding, give the file, the line, the problem and the fix.
 
 A review counts only when both of these are true:
 
@@ -110,6 +110,6 @@ If you know a way that the design of the lab breaks in practice, open an issue w
 - Open the pull request as a draft. Add the label `component` and the label of your contributor name (`field-1`, `field-2` or `erik-session`).
 - Mark the pull request ready when the test passes and the deny list check is clean.
 - Write no attribution trailer in a commit message, a pull request body, a review, an issue or a comment: no `Co-Authored-By` line, no session link and no "Generated with" line. Start each pull request body, issue and comment with a `Contributor:` line that names the author instead (a review starts with its verdict line and is signed by its `Reviewer:` line). GitHub's default squash message copies the trailers of the branch's commits, so whoever merges writes the squash message without them.
-- Never push to `main`, never force-push, and never merge a pull request. Erik, or his session for this repository, merges after a review.
+- Never push to `main` and never force-push. A pull request merges when its own CI is green, it has at least one review that counts, and the latest verdict of every reviewer who reviewed it says merge and names its current head. Erik, his session for this repository, or a field contributor he has asked to merge it may merge it.
 - Never print, log or commit the GitHub token.
 - If you cannot push to GitHub, make a patch with `git format-patch origin/main --stdout > <name>.patch` and give the patch to Erik.

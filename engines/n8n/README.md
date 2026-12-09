@@ -29,13 +29,13 @@ The `docker run` line above is for Docker Desktop (Windows and macOS), where the
 The Docker Engine on Linux has no name `host.docker.internal` unless the container is started with it. Even with `--add-host=host.docker.internal:host-gateway`, the name is the address of the Docker bridge, and the runner and the recorded Lite listen on `127.0.0.1` only, so the container gets `Connection refused`. A walk on a clean Ubuntu 24.04 machine found one way that works, host networking. In place of `-p 127.0.0.1:5678:5678`, give `--network host` and `--add-host=host.docker.internal:127.0.0.1`. Run the `docker pull` and `docker volume create` lines above, then this line in place of the `docker run` line:
 
 ```
-docker run -d --name n8n-lab --network host --add-host=host.docker.internal:127.0.0.1 -v n8n_lab_data:/home/node/.n8n -v <full path to this folder>/lite-relay.js:/relay/lite-relay.js:ro -e GENERIC_TIMEZONE=America/New_York -e TZ=America/New_York -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_PERSONALIZATION_ENABLED=false --entrypoint tini docker.n8n.io/n8nio/n8n:2.50.7 -- sh -c "node /relay/lite-relay.js & exec /docker-entrypoint.sh"
+docker run -d --name n8n-lab --network host --add-host=host.docker.internal:127.0.0.1 -v n8n_lab_data:/home/node/.n8n -e GENERIC_TIMEZONE=America/New_York -e TZ=America/New_York -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_PERSONALIZATION_ENABLED=false docker.n8n.io/n8nio/n8n:2.50.7
 ```
 
 Two things change with host networking:
 
-- The relay and the container share the ports of the host. The relay listens on the same port that it forwards to (`5151`), so whatever answers on `5151` must be running before the container starts: Lite, or the recorded Lite of "First run". If the relay starts first, it takes `127.0.0.1:5151`, and the recorded Lite then stops with `[Errno 98] Address already in use`. With the recorded Lite first, the relay cannot bind, and the steps of n8n reach the recorded Lite directly, which is what you want.
-- The mapping `127.0.0.1:5678` no longer limits n8n to this computer. n8n listens on every address of the host, so the webhook key (see "The webhook key file") is the only guard of the webhook. Do not use this line on a computer that other people reach over a network, and close port 5678 in the firewall.
+- This line starts no relay. The container shares the network of the host, so the steps of n8n reach Lite, or the recorded Lite of "First run", directly at `127.0.0.1:5151`. A relay here would do nothing, and it could take `127.0.0.1:5151` before the recorded Lite does, so that the recorded Lite stops with `[Errno 98] Address already in use`. Start Lite or the recorded Lite before the container, so that the first run finds it.
+- The mapping `127.0.0.1:5678` no longer limits n8n to this computer. n8n listens on every address of the host, so the webhook key (see "The webhook key file") is the only guard of the webhook, and until the owner account exists, the form that makes the owner account is open to every computer that reaches port 5678, so make the owner account right after n8n is ready. Do not use this line on a computer that other people reach over a network, and close port 5678 in the firewall.
 
 ### Wait until n8n is ready
 
