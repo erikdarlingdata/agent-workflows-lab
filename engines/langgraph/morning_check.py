@@ -1066,13 +1066,16 @@ def private_file(path):
     has checked it. On Linux and macOS SQLite gives its journal and wal files the mode of the database file, so they are
     private too. On Windows the file is limited to this user by its SID, and the journal and wal files take the rights of
     the folder, which checkpoint_file has checked. A file that cannot be made is the same error as SQLite's own, so main
-    prints the line it printed before. A file that cannot be limited is deleted and refused: the run does not go on."""
+    prints the line it printed before. A file that cannot be limited is deleted and refused: the run does not go on.
+    Returns os.fstat of the descriptor it made (taken before the close), or None when the file was already there, so that
+    new_night_file can tell later that the file at the name is still the one made here."""
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        return
+        return None
     except OSError:
         raise sqlite3.OperationalError("unable to open database file") from None
+    made = os.fstat(fd)
     os.close(fd)
     if os.name == "nt" and not limit_to_user(path):
         try:
@@ -1080,6 +1083,11 @@ def private_file(path):
         except OSError:
             pass
         raise CheckpointRefused(f"Checkpoint file not made: {path} could not be limited to the current user")
+    return made
+
+
+class NewFileChanged(OSError):
+    """The file at the new file's name is not the one new_night_file made (its type name is what the `stopped` line shows)."""
 
 
 def new_night_file(path):
@@ -1093,9 +1101,16 @@ def new_night_file(path):
     the old file has been narrowed (POSIX) or limited to the user (Windows) first, which also refuses a file that another
     account owns, as the content of such a file is not copied forward.
     Any failure (the copy, a delete, the move: on Windows another open handle makes the replace fail) is CheckpointRefused,
-    with the new file gone, before any token is written, and the run never goes on with the old file."""
+    with the new file gone, before any token is written, and the run never goes on with the old file.
+    Linux and macOS, in a folder that another account can write: SQLite opens the new file by name for the whole copy, and
+    that account could put a file of its own at the name meanwhile, which the move would install as the checkpoint. So the
+    file at the name is compared (device, inode, owner) with the one private_file made, just before the move, and refused
+    when it differs (the old file stays and no token is written), and after the move the file at the checkpoint name goes
+    through narrow_existing_file again, which refuses one that another account owns, before the token is written. Windows
+    skips both: checkpoint_file refuses a folder that other accounts can write there (windows_folder_reason), and the file
+    is limited to the user by SID before the copy."""
     new = path.with_name(f"{path.name}.{os.urandom(6).hex()}.new")
-    private_file(new)
+    made = private_file(new)
     try:
         source = sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True)
         try:
@@ -1108,6 +1123,10 @@ def new_night_file(path):
             source.close()
         for side in ("-wal", "-shm"):
             Path(f"{path}{side}").unlink(missing_ok=True)
+        if os.name != "nt":
+            now = os.lstat(new)
+            if (made is None or (now.st_dev, now.st_ino) != (made.st_dev, made.st_ino) or now.st_uid != os.geteuid()):
+                raise NewFileChanged("the new file is not the one that was made")
         os.replace(new, path)
     except (OSError, sqlite3.Error) as e:
         for leftover in (new, Path(f"{new}-wal"), Path(f"{new}-shm")):
@@ -1117,6 +1136,8 @@ def new_night_file(path):
                 pass
         raise CheckpointRefused(f"Checkpoint file not opened: {path} could not be replaced by a new file for this night: "
                                 f"{type(e).__name__}") from None
+    if os.name != "nt":
+        narrow_existing_file(path)
 
 
 def limit_to_user(path):
