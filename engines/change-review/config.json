@@ -1,0 +1,8 @@
+{
+  "window_hours": 48,
+  "change_log_collectors": ["server_config"],
+  "sample_log_collectors": ["wait_stats", "query_store"],
+  "wait_stats_limit": 10,
+  "check_seconds": 30,
+  "effect_stale_after_seconds": 1800
+}

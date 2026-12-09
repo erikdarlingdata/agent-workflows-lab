@@ -99,6 +99,36 @@
       "name": "morning-check-write-report-with-ledger",
       "command": ["python", "engines/morning-check/write_report.py"],
       "timeout_seconds": 180
+    },
+    {
+      "name": "change-review-run-window",
+      "command": ["python", "engines/change-review/cr_run_window.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "change-review-read-changes",
+      "command": ["python", "engines/change-review/cr_read_changes.py"],
+      "timeout_seconds": 300
+    },
+    {
+      "name": "change-review-read-samples",
+      "command": ["python", "engines/change-review/cr_read_samples.py"],
+      "timeout_seconds": 600
+    },
+    {
+      "name": "change-review-significance",
+      "command": ["python", "engines/change-review/cr_significance.py"],
+      "timeout_seconds": 180
+    },
+    {
+      "name": "change-review-write-note",
+      "command": ["python", "engines/change-review/cr_write_note.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "change-review-write-run-report",
+      "command": ["python", "engines/change-review/cr_write_run_report.py"],
+      "timeout_seconds": 30
     }
   ]
 }
