@@ -39,7 +39,11 @@ NO_ANSWER = "the log read gave no answer: "
 # What the flow writes for a stop that names no cause (NO_STOP_LINE of LangGraph's morning_check.py).
 NO_STOP_LINE = "the step stopped and gave no line that says why"
 
-# A stop line of the log read with a long path: the config file that is not there. The path is 238 characters, so the end of the line is past 200.
+# The cut of "Log record": 200 (what lite_to_gate shows) plus 1024 (the longest token), so that lite_to_gate, which hides the
+# token first and cuts at 200 after that, finds a token that starts before character 200 whole.
+CUT = 1224
+
+# A stop line of the log read with a long path: the config file that is not there. The path is 238 characters, so the end of the line is past 200 and well before the cut.
 LONG_PATH_LINE = 'the step failed: config file "' + "/test/long/folder" * 14 + '/config.json" is not there'
 
 
@@ -50,19 +54,19 @@ LOG_CASES = [
      {"status": "error", "message": NO_ANSWER + "a\\u000ab\\u202ec\\ud800d\\ue000e\\u0378f\\u2028g\\u2029h"}),
     ("a hidden and a visible character past U+FFFF", {"status": "error", "continue": False, "error": "a\U000e0001b\U0001f600c\u00e9"},
      {"status": "error", "message": NO_ANSWER + "a\\U000e0001b\U0001f600c\u00e9"}),
-    ("an escape that does not fit in 200", {"status": "error", "continue": False, "error": "x" * 199 + "\n" + "y"},
-     {"status": "error", "message": NO_ANSWER + "x" * 199}),
-    ("an escape that does not fit, with text after it in the first 200",
-     {"status": "error", "continue": False, "error": "x" * 196 + "\n" + "yz"}, {"status": "error", "message": NO_ANSWER + "x" * 196}),
-    ("an escape that ends at 200", {"status": "error", "continue": False, "error": "x" * 194 + "\u202e" + "y"},
-     {"status": "error", "message": NO_ANSWER + "x" * 194 + "\\u202e"}),
-    ("an escape past U+FFFF that does not fit in 200", {"status": "error", "continue": False, "error": "x" * 191 + "\U000e0001"},
-     {"status": "error", "message": NO_ANSWER + "x" * 191}),
-    ("visible characters past U+FFFF, each counted as one", {"status": "error", "continue": False, "error": "\U0001f600" * 250},
-     {"status": "error", "message": NO_ANSWER + "\U0001f600" * 200}),
+    ("an escape that does not fit at the cut", {"status": "error", "continue": False, "error": "x" * (CUT - 1) + "\n" + "y"},
+     {"status": "error", "message": NO_ANSWER + "x" * (CUT - 1)}),
+    ("an escape that does not fit, with text after it before the cut",
+     {"status": "error", "continue": False, "error": "x" * (CUT - 4) + "\n" + "yz"}, {"status": "error", "message": NO_ANSWER + "x" * (CUT - 4)}),
+    ("an escape that ends at the cut", {"status": "error", "continue": False, "error": "x" * (CUT - 6) + "\u202e" + "y"},
+     {"status": "error", "message": NO_ANSWER + "x" * (CUT - 6) + "\\u202e"}),
+    ("an escape past U+FFFF that does not fit at the cut", {"status": "error", "continue": False, "error": "x" * (CUT - 9) + "\U000e0001"},
+     {"status": "error", "message": NO_ANSWER + "x" * (CUT - 9)}),
+    ("visible characters past U+FFFF, each counted as one", {"status": "error", "continue": False, "error": "\U0001f600" * (CUT + 50)},
+     {"status": "error", "message": NO_ANSWER + "\U0001f600" * CUT}),
     # A backslash and u that the text holds are text, and are cut like text, as in LangGraph.
-    ("a backslash that the text holds", {"status": "error", "continue": False, "error": "x" * 198 + "\\u202e"},
-     {"status": "error", "message": NO_ANSWER + "x" * 198 + "\\u"}),
+    ("a backslash that the text holds", {"status": "error", "continue": False, "error": "x" * (CUT - 2) + "\\u202e"},
+     {"status": "error", "message": NO_ANSWER + "x" * (CUT - 2) + "\\u"}),
     ("an error that is an object with a message", {"status": "error", "continue": False, "error": {"message": "m\u202e"}},
      {"status": "error", "message": NO_ANSWER + "m\\u202e"}),
     # #10: no error and no collection log gave the whole answer as JSON, cut at 200, so the step's own line, which starts late
@@ -73,7 +77,7 @@ LOG_CASES = [
     ("a step line with a long path in its messages",
      {"status": "error", "continue": False, "exit_code": 1, "output": {"status": "error", "continue": False, "messages": [LONG_PATH_LINE]},
       "stderr_tail": "ignored\n", "error": "ignored too"},
-     {"status": "error", "message": NO_ANSWER + LONG_PATH_LINE[:200]}),
+     {"status": "error", "message": NO_ANSWER + LONG_PATH_LINE}),
     ("two messages and a blank one", {"status": "error", "continue": False, "output": {"messages": ["one", " \u3000", 3, "two\n"]}},
      {"status": "error", "message": NO_ANSWER + "one; two\\u000a"}),
     ("no messages and a stderr tail", {"status": "error", "continue": False, "output": None, "error": "the step wrote no JSON object",
@@ -106,19 +110,19 @@ def log_record_problems(node, expr):
     return problems
 
 
-LOG_FILTER = ".filter((piece) => (size += Array.from(piece).length) <= 200)"
+LOG_FILTER = ".filter((piece) => (size += Array.from(piece).length) <= 1224)"
 
 
 # Each plant changes one part of the text of "Log record", and names the case that must find it. The token of Lite is not
 # in scope in this step, so no plant takes a token step out.
 LOG_PLANTS = [
-    ("the escapes taken out, as n8n cuts the text", [(LOG_TEXT.replace("<text>", LOG_READ_TEXT), LOG_READ_TEXT + ".slice(0, 200)")],
+    ("the escapes taken out, as n8n cuts the text", [(LOG_TEXT.replace("<text>", LOG_READ_TEXT), LOG_READ_TEXT + ".slice(0, 1224)")],
      "a line feed, U+202E"),
-    ("the escapes before a plain cut", [("Array.from(text).slice(0, 200).map(", "Array.from(text).map("),
-                                        (LOG_FILTER + ".join('')", ".join('').slice(0, 200)")], "an escape that does not fit in 200"),
-    ("the cut before the escapes, with no bound after them", [(LOG_FILTER, "")], "an escape that does not fit in 200"),
+    ("the escapes before a plain cut", [("Array.from(text).slice(0, 1224).map(", "Array.from(text).map("),
+                                        (LOG_FILTER + ".join('')", ".join('').slice(0, 1224)")], "an escape that does not fit at the cut"),
+    ("the cut before the escapes, with no bound after them", [(LOG_FILTER, "")], "an escape that does not fit at the cut"),
     ("an escape that does not fit left out and the text after it kept", [
-        (LOG_FILTER, ".filter((piece) => size + Array.from(piece).length <= 200 && (size += Array.from(piece).length))")],
+        (LOG_FILTER, ".filter((piece) => size + Array.from(piece).length <= 1224 && (size += Array.from(piece).length))")],
      "an escape that does not fit, with text after it"),
     ("a cut that counts UTF-16 units", [("(size += Array.from(piece).length)", "(size += piece.length)")],
      "visible characters past U+FFFF"),
@@ -155,7 +159,7 @@ class LogRecord(unittest.TestCase):
             cls.node.wait()
         cls.node.stdout.close()
 
-    def test_the_error_text_of_the_log_read_shows_hidden_characters_as_escapes_and_is_cut_to_200_after_them(self):
+    def test_the_error_text_of_the_log_read_shows_hidden_characters_as_escapes_and_is_cut_to_1224_after_them(self):
         # #378: the text was cut with .slice(0, 200) only. The cut is after the escapes and leaves out an escape that does
         # not fit, whole, as LangGraph's one_line does for the same field.
         expr = transforms(module(FLOW, "log_record"))["value"]["expr"]
@@ -164,7 +168,8 @@ class LogRecord(unittest.TestCase):
     def test_a_token_in_the_stop_line_is_hidden_by_the_step_that_maps_the_log_to_the_gate(self):
         # #10: "Log record" has no token step of its own, the token of Lite is not in scope there. The log goes to
         # lite_to_gate, which holds the token, and that step hides it in the message of the log. So the line that the
-        # flow writes must reach that step whole, and the check runs the two together.
+        # flow writes must reach that step with any token that starts before character 200 whole (the cut of "Log record" is
+        # 1224, see CUT), and the check runs the two together.
         token = "test-token-A1b2C3d4E5f6G7h8"
         expr = transforms(module(FLOW, "log_record"))["value"]["expr"]
         answer = {"status": "error", "continue": False, "exit_code": 1,
@@ -183,6 +188,31 @@ class LogRecord(unittest.TestCase):
         self.assertEqual(shown, ["get_collection_log answered error: the log read gave no answer: "
                                  "the step failed: could not use [hidden] for Lite"])
         self.assertNotIn(token, json.dumps(out))
+
+    def test_a_token_that_starts_before_character_200_and_ends_after_it_shows_no_part_in_the_gate_message(self):
+        # #10 (field-1's review): the cut of "Log record" came before the token step of lite_to_gate, so a token that starts
+        # at line character 170 and runs past 200 was cut at 200, was not found whole, and its first characters showed in the
+        # gate message. The line now reaches lite_to_gate with the whole token, which hides it and then cuts at 200.
+        token = "test-token-" + "0123456789abcdef" * 2  # 43 characters, so 170 + 43 ends past 200
+        expr = transforms(module(FLOW, "log_record"))["value"]["expr"]
+        schedule = {"overrides": [], "code_default": {"enabled": True, "frequency_minutes": 2, "retention_days": 30}}
+        lite_to_gate = load(ROOT / "engines" / "morning-check" / "lite_to_gate.py", "lite_to_gate_for_the_split_token")
+        for start in (160, 170):
+            with self.subTest(start=start):
+                line = "x" * start + token + " and more text"
+                answer = {"status": "error", "continue": False, "output": {"messages": [line]}}
+                self.node.stdin.write(json.dumps({"expr": expr, "results": {"read_collection_log": answer, "read_schedules": {}},
+                                                  "flow_input": {"iter": {"value": LOG_ITEM}}}) + "\n")
+                self.node.stdin.flush()
+                log = json.loads(self.node.stdout.readline())["value"]["log"]
+                out = lite_to_gate.run({"server": "test-server-1", "window_end": "2026-12-05T06:00:00Z", "window_hours": 6,
+                                        "as_of": "2026-12-05T06:30:00Z", "collectors": [LOG_ITEM["collector"]],
+                                        "collection_logs": {LOG_ITEM["collector"]: log},
+                                        "schedules": {LOG_ITEM["collector"]: schedule}}, CONFIG, token_reader=lambda: token)
+                shown = [e["message"] for e in out["gate_input"]["read_errors"]]
+                # The token is [hidden], and the message is then cut at 200 characters (the text after "answered error: ").
+                self.assertEqual(shown, ["get_collection_log answered error: " + (NO_ANSWER + "x" * start + "[hidden] and more text")[:200]])
+                self.assertNotIn(token[:4], shown[0])  # no part of the token, not even its first characters
 
     def test_each_log_case_finds_a_log_record_with_one_part_of_its_text_changed(self):
         expr = transforms(module(FLOW, "log_record"))["value"]["expr"]

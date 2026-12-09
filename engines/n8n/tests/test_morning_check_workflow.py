@@ -3102,7 +3102,13 @@ LOG_TOKEN = "test-token-A1b2C3d4E5f6G7h8"
 LOG_STOP_CASES = [
     ("a stop with a long path in the messages of its output",
      {"status": "error", "continue": False, "exit_code": 1, "output": {"messages": [LOG_PATH_LINE]}, "stderr_tail": "no\n", "error": "no"},
-     LOG_NO_ANSWER + LOG_PATH_LINE[:200]),
+     LOG_NO_ANSWER + LOG_PATH_LINE),
+    # The cut of "Log record" is 1224 (200 plus the 1024 of the longest token): lite_to_gate cuts at 200 after it hides the token.
+    ("a line past the cut", {"output": {"messages": ["z" * 1300]}}, LOG_NO_ANSWER + "z" * 1224),
+    # Blank messages as str.strip of Python sees them, and the characters it does not (U+FEFF, U+200B), as in LangGraph.
+    ("messages of the characters around the blank test",
+     {"output": {"messages": ["one", " ", " ", "\u0085", "\x1c", "\x1d", "\x1e", "\x1f", "\x0b", "\x0c", "﻿", "​", "two"]}},
+     LOG_NO_ANSWER + "one; ﻿; ​; two"),
     ("two messages and a blank one", {"output": {"messages": ["one", " \u3000", 3, "two"]}}, LOG_NO_ANSWER + "one; two"),
     ("no messages and a stderr tail", {"output": None, "error": "the step wrote no JSON object",
                                       "stderr_tail": "Traceback (most recent call last):\n  File \"x\"\nValueError: why\u2028\n\n"},
@@ -3120,7 +3126,7 @@ LOG_STOP_CASES = [
 @unittest.skipUnless(NODE, "node is not on PATH, so the expressions of the export are not run")
 class LogReadStopLine(unittest.TestCase):
     """#10: a log read that gave no collection_log and no error gave the whole answer as JSON cut at 200, so the step's own line,
-    which starts late in it, was cut or lost. Now the line is the step's own, as step_stop_line of LangGraph gives it."""
+    which starts late in it, was cut or lost. Now the line is the step's own, as step_stop_line of LangGraph gives it, cut at 1224."""
 
     def logs(self, answers):
         log = [a["value"] for a in NODES["Log record"]["parameters"]["assignments"]["assignments"] if a["name"] == "log"][0]
@@ -3142,7 +3148,8 @@ class LogReadStopLine(unittest.TestCase):
 
     def test_a_token_in_the_stop_line_is_hidden_by_the_step_that_maps_the_log_to_the_gate(self):
         # "Log record" has no token step of its own: n8n never sees the token. The log goes to "Map to gate input", the runner step
-        # lite_to_gate, which holds the token and hides it in the message of the log. So the line must reach that step whole.
+        # lite_to_gate, which holds the token and hides it in the message of the log. The cut of "Log record" is 1224, longer than the 200 that
+        # lite_to_gate shows, so a token that starts before character 200 reaches that step whole.
         import lite_to_gate  # noqa: E402  (the step behind "Map to gate input")
         answer = {"status": "error", "continue": False,
                   "output": {"messages": [f"the step failed: could not use {LOG_TOKEN} for Lite"]}}
@@ -3156,6 +3163,45 @@ class LogReadStopLine(unittest.TestCase):
         self.assertEqual([e["message"] for e in out["gate_input"]["read_errors"]],
                          ["get_collection_log answered error: " + LOG_NO_ANSWER + "the step failed: could not use [hidden] for Lite"])
         self.assertNotIn(LOG_TOKEN, json.dumps(out))
+
+    def test_a_token_that_starts_before_character_200_and_ends_after_it_shows_no_part_in_the_gate_message(self):
+        # field-1's review: the cut of "Log record" came before the token step of lite_to_gate, so a token that starts at line
+        # character 170 and runs past 200 was cut at 200, was not found whole, and its first characters showed in the gate message.
+        import lite_to_gate  # noqa: E402  (the step behind "Map to gate input")
+        token = "test-token-" + "0123456789abcdef" * 2  # 43 characters, so 170 + 43 ends past 200
+        starts = (160, 170)
+        answers = [{"status": "error", "continue": False, "output": {"messages": ["x" * s + token + " and more text"]}} for s in starts]
+        schedule = {"overrides": [], "code_default": {"enabled": True, "frequency_minutes": 2, "retention_days": 30}}
+        for start, one in zip(starts, self.logs(answers)):
+            with self.subTest(start=start):
+                out = lite_to_gate.run({"server": "test-server-1", "window_end": "2026-12-05T06:00:00Z", "window_hours": 6,
+                                        "as_of": "2026-12-05T06:30:00Z", "collectors": ["blocked_process_report"],
+                                        "collection_logs": {"blocked_process_report": one["value"]},
+                                        "schedules": {"blocked_process_report": schedule}}, CONFIG, token_reader=lambda: token)
+                shown = [e["message"] for e in out["gate_input"]["read_errors"]]
+                # The token is [hidden], and the message is then cut at 200 characters (the text after "answered error: ").
+                self.assertEqual(shown, ["get_collection_log answered error: "
+                                         + (LOG_NO_ANSWER + "x" * start + "[hidden] and more text")[:200]])
+                self.assertNotIn(token[:4], shown[0])  # no part of the token, not even its first characters
+
+    def test_blank_and_break_characters_are_those_of_python_str_strip_and_splitlines(self):
+        """The blank test and the line breaks of the stop line are Python's, as step_stop_line of LangGraph has them. Python decides
+        here which characters are blank and which break a line, so a character missing from a class of the expression is found."""
+        chars = [chr(c) for c in range(0x10000) if not 0xd800 <= c <= 0xdfff]
+        blanks = [c for c in chars if c.strip() == ""]
+        breaks = [c for c in chars if ("a" + c + "b").splitlines() == ["a", "b"]]
+        kept = ["﻿", "​", "᠎", "⁠", "\x00", "‌"]
+        self.assertTrue(set("  \u0085\x1c\x1f\x0b\x0c　") <= set(blanks) and set(" \u0085\x1c\x1e\x0b\x0c") <= set(breaks))
+        cases = ([("a blank message " + ascii(c), {"output": {"messages": ["one", c, "two"]}}, LOG_NO_ANSWER + "one; two") for c in blanks]
+                 + [("a blank error " + ascii(c), {"output": {"messages": []}, "error": c}, LOG_NO_ANSWER + NO_STOP_LINE) for c in blanks]
+                 + [("a break in the tail " + ascii(c), {"stderr_tail": "first" + c + "last"}, LOG_NO_ANSWER + "last") for c in breaks]
+                 + [("a message that is not blank " + ascii(c), {"output": {"messages": ["one", c, "two"]}}, LOG_NO_ANSWER + "one; " + c + "; two")
+                    for c in kept]
+                 + [("an error that is not blank " + ascii(c), {"error": c}, LOG_NO_ANSWER + c) for c in kept])
+        got = self.logs([answer for _, answer, _ in cases])
+        problems = [f"{name}: {ascii(one)[:120]}" for (name, _, want), one in zip(cases, got)
+                    if one != {"value": {"status": "error", "message": want}}]
+        self.assertEqual(problems, [])
 
 
 class Graph(unittest.TestCase):
