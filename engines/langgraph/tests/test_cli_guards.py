@@ -5,8 +5,9 @@ untrusted, and a command that fails ends in one `stopped` line, not a traceback.
 test steps file and nights of tests/test_checkpoints.py (a temporary folder of its own), runs each command of
 morning_check.py as a separate process, and prints one FLAG line for each case. It exits 1 if one fails:
 - checkpoint-private: `run` makes a checkpoint file that is not there with mode 0600, under a umask of 022, and its
-  journal files too when they are there; a file that is there and owned by this account is set to 0600 with one warning
-  on stderr, by `run` and by `state`, and a private one is left alone with no warning. Windows has no mode: there the case
+  journal files too when they are there; a file that is there, owned by this account and readable by others is not
+  narrowed in place by any command (#87): `run` moves the night to a new file at 0600 with one warning, `state` leaves it
+  as it is with one line on stderr, and a private one is left alone with no warning. Windows has no mode: there the case
   reads what `icacls /save` writes for the file (the user's entry, no inherited entry, and no account but the user,
   System, Administrators and Owner Rights).
 - checkpoint-folder (Windows): a folder that gives Authenticated Users read is refused for `run` and `resume` with one
@@ -227,29 +228,36 @@ def private(d, port):
     finally:
         os.umask(old)
     side_private = len(side) > 1 and all(m == 0o600 for m in side.values())
-    # A file that is there and owned by this account is set to 0600 with one warning on stderr, by `run` and by `state`.
+    # #87: no command narrows a readable file in place. `run` on a file that is there and owned by this account, at 0640,
+    # moves the night to a new file (another inode, mode 0600) with one warning on stderr, and `state` leaves a 0644 file
+    # as it is (same inode, same mode) with one line on stderr that the next run or resume gives the night a new file.
     kept = d / "kept.sqlite"
     kept.write_bytes(b"")
     kept.chmod(0o640)
+    kept_before = (kept.stat().st_dev, kept.stat().st_ino)
     old = os.umask(0o022)
     try:
         rc2, _, _, err2 = engine(d, port, "run", "--thread", "cpb", "--request", str(d / "request-cpb.json"),
                                  checkpoints=kept, lite="cpb")
     finally:
         os.umask(old)
-    narrowed = (rc2 == 0 and stat.S_IMODE(kept.stat().st_mode) == 0o600 and err2.count("warning:") == 1
-                and "0600" in err2)
+    narrowed = (rc2 == 0 and stat.S_IMODE(kept.stat().st_mode) == 0o600
+                and (kept.stat().st_dev, kept.stat().st_ino) != kept_before and err2.count("warning:") == 1
+                and "new file" in err2 and "0600" not in err2)
     kept.chmod(0o644)
+    kept_before = (kept.stat().st_dev, kept.stat().st_ino)
     rc3, st3, _, err3 = engine(d, port, "state", "--thread", "cpb", checkpoints=kept)
-    narrowed_by_state = (rc3 == 0 and st3 != {} and stat.S_IMODE(kept.stat().st_mode) == 0o600
-                         and err3.count("warning:") == 1)
+    narrowed_by_state = (rc3 == 0 and st3 != {} and stat.S_IMODE(kept.stat().st_mode) == 0o644
+                         and (kept.stat().st_dev, kept.stat().st_ino) == kept_before and err3.count("warning:") == 1
+                         and "next run or resume" in err3)
     # A file that is private already is left alone, with no warning.
+    kept.chmod(0o600)
     rc4, _, _, err4 = engine(d, port, "state", "--thread", "cpb", checkpoints=kept)
     quiet = rc4 == 0 and "warning" not in err4
     ok = new_private and side_private and narrowed and narrowed_by_state and quiet and cannot_make
     print(f"FLAG checkpoint-private {'PASS' if ok else 'FAIL'}: run={ran} modes={ {k: oct(v) for k, v in modes.items()} } "
-          f"held_open={ {k: oct(v) for k, v in side.items()} } existing_narrowed_by_run={narrowed} "
-          f"existing_narrowed_by_state={narrowed_by_state} private_file_quiet={quiet} cannot_make={cannot_make}")
+          f"held_open={ {k: oct(v) for k, v in side.items()} } readable_moved_by_run={narrowed} "
+          f"readable_kept_by_state={narrowed_by_state} private_file_quiet={quiet} cannot_make={cannot_make}")
     return ok
 
 
@@ -469,23 +477,23 @@ def existing_file_fake(d):
     # limit. A reset that changes nothing: refused, with the account named. A reset that fails: refused, nothing limited.
     explicit = f"D:PAI(A;;FA;;;{FAKE_SID})(A;;0x1200a9;;;AU)"
     for command in ("run", "resume"):
-        # #87: a `resume` of such a file moves the night to a new file and leaves the old file's rights as they are, so no
-        # reset or limit of the old file comes before the move; the new file is the one that is reset, limited and read back
-        # (its failures are the same refusals, and the old file's rights stay for the next resume to read).
+        # #87: a `run` or a `resume` of such a file moves the night to a new file and leaves the old file's rights as they
+        # are, so no reset or limit of the old file comes before the move (a limit before a refused move would make the next
+        # resume see a private file and write the token in place); the new file is the one that is reset, limited and read
+        # back (its failures are the same refusals, and the old file's rights stay for the next command to read).
         fake = FakeWindows(file_sddl=explicit)
         got = open_with(fake, there, command)
         order = [c[2] for c in fake.calls if c[:2] == ["icacls.exe", str(resolved)] and c[2] in ("/reset", "/inheritance:r")]
-        if got is not None or order != (["/reset", "/inheritance:r"] if command == "run" else []):
+        if got is not None or order != []:
             bad.append(f"{command}, an entry of its own for another account, reset cleans it: got={got!r} order={order}")
         fake = FakeWindows(file_sddl=explicit, reset_works=False)
         got = open_with(fake, there, command)
         if not (isinstance(got, mc.CheckpointRefused) and "could not be limited to the current user" in str(got)
-                and (command == "run" or not fake.resets(resolved))):
+                and not fake.resets(resolved)):
             bad.append(f"{command}, an entry of its own for another account stays: got={got!r}")
         fake = FakeWindows(file_sddl=explicit, reset_code=5)
         got = open_with(fake, there, command)
-        if not (isinstance(got, mc.CheckpointRefused) and not fake.limits(resolved)
-                and (command == "run" or not fake.resets(resolved))):
+        if not (isinstance(got, mc.CheckpointRefused) and not fake.limits(resolved) and not fake.resets(resolved)):
             bad.append(f"{command}, the reset fails: got={got!r} limit_calls={len(fake.limits(resolved))}")
     # A folder whose name holds a line break of Unicode (U+0085, U+2028) or no name at all (a drive root) is read: the DACL is
     # the second line, and only "\n" ends a line.
@@ -525,7 +533,11 @@ def existing_file_fake(d):
         fake = FakeWindows(file_owner=owner)
         before = there.read_bytes()
         got = open_with(fake, there, "run", seen)
-        if not (isinstance(got, mc.CheckpointRefused) and "could not be limited" in str(got)) or seen or there.read_bytes() != before:
+        # #87: an owner that is another account makes the file readable, so `run` refuses it by its owner (as `resume` does)
+        # and does not try to limit it, with the file and its rights as they were.
+        if not (isinstance(got, mc.CheckpointRefused) and ("owns it" in str(got) or "owner could not be read" in str(got))
+                and "could not be limited" not in str(got) and not fake.limits(resolved)) or seen \
+                or there.read_bytes() != before:
             bad.append(f"file owned by {label}: got={got!r} connects={len(seen)}")
         got = open_with(FakeWindows(file_owner=owner), fresh, "run", seen)
         if not (isinstance(got, mc.CheckpointRefused) and "could not be limited" in str(got)) or seen or fresh.exists():
@@ -1808,6 +1820,36 @@ class WideFileOs(PosixOs):
         return os.chmod(path, mode, *args, **kwargs)
 
 
+class MovedAtTheName(WideFileOs):
+    """WideFileOs where, once the SQLite connection is made (FlagsConnect sets `connected`), stat says that the file at the name
+    has another inode: another process moved a file over the name between the connect and the first read (M1)."""
+
+    connected = False
+
+    def stat(self, path, *args, **kwargs):
+        info = super().stat(path, *args, **kwargs)
+        if self.connected and stat.S_ISREG(info.st_mode):
+            fields = list(info)
+            fields[1] += 1
+            return os.stat_result(fields)
+        return info
+
+
+class FlagsConnect:
+    """The sqlite3 module of morning_check, whose connect sets `connected` on `fake` once the real connect has returned."""
+
+    def __init__(self, fake):
+        self.fake = fake
+
+    def connect(self, *args, **kw):
+        conn = sqlite3.connect(*args, **kw)
+        self.fake.connected = True
+        return conn
+
+    def __getattr__(self, attr):
+        return getattr(sqlite3, attr)
+
+
 class FirstReadFails(FakeWindows):
     """FakeWindows whose first `icacls /save` of a file fails (the rights cannot be told), and every later call works."""
 
@@ -1835,7 +1877,10 @@ def resume_new_file(d, port):
       old file (a hard link, in place of the early handle) never holds the token.
     - POSIX branch on every system (WideFileOs reads a mode that a wide umask gave): 0644 moves, 0600 stays, `state` stays;
       a side file that is still there (another process has the file open) is one refusal with no token written and no
-      narrowing, so the second resume moves the night; a file of another owner is refused first.
+      narrowing, so the second resume moves the night; a file of another owner is refused first. Shape A (`state`, then
+      `resume`) and shape B (a `run` refused by a side file, then `resume`) of the review move the night, as the Windows
+      branch does too, and a `run` of a readable file moves it with no reset or limit before. A move over the name between
+      the connect and the first read is one refusal (M1).
     - Windows branch on every system (FakeWindows): rights that give Users read move the night, and the file's rights are read
       before any reset; rights that could not be told move it too; private rights stay; a side file refuses the move with the
       old file's rights untouched, so the second resume moves it; an owner that is another account or not readable is refused
@@ -2026,6 +2071,56 @@ def resume_new_file(d, port):
     if not (isinstance(got, mc.CheckpointRefused) and "is owned by another account" in str(got) and rows_of(wide) == ["night"]
             and not other.narrowed and sorted(p.name for p in d.glob("rn-fake-owner.sqlite*")) == ["rn-fake-owner.sqlite"]):
         bad.append(f"posix owner: got={got!r} narrowed={other.narrowed}")
+    # H1 of the review of #87, shape A: `state` of a readable file first, then `resume`. `state` must leave the file as it is
+    # (no chmod, same file) and say so on stderr, so that the resume still reads the sign and moves the night. Narrowed by
+    # `state`, the file would look private and the token would be written in place, where an early handle reads it.
+    wide = make("rn-fake-a.sqlite")
+    before = identity(wide)
+    fake = WideFileOs(0o644, before)
+    said = io.StringIO()
+    real_os = mc.os
+    mc.os = fake
+    try:
+        with contextlib.redirect_stderr(said):
+            mc.checkpoint_file(wide, "state").close()
+    finally:
+        mc.os = real_os
+    if not (not fake.narrowed and identity(wide) == before and said.getvalue().count("warning:") == 1
+            and "next run or resume" in said.getvalue()):
+        bad.append(f"posix state of a readable file: narrowed={fake.narrowed} stderr={said.getvalue()[:100]!r}")
+    moved_or_not("posix state, then resume", wide, "resume", True, os_fake=fake)
+    # Shape B: a `run` that is refused (a side file is there: a connection holds the file) must not narrow the file either, so
+    # the `resume` after it moves the night.
+    wide = make("rn-fake-b.sqlite")
+    Path(f"{wide}-shm").write_bytes(b"x")
+    before = identity(wide)
+    fake = WideFileOs(0o644, before)
+    got = open_resume(wide, "run", os_fake=fake)
+    if not (isinstance(got, mc.CheckpointRefused) and len(str(got).splitlines()) == 1 and identity(wide) == before
+            and rows_of(wide) == ["night"] and not fake.narrowed):
+        bad.append(f"posix run refused by a side file: got={got!r} narrowed={fake.narrowed}")
+    Path(f"{wide}-shm").unlink()
+    moved_or_not("posix refused run, then resume", wide, "resume", True, os_fake=fake)
+    # A `run` of a readable file moves the night too (its warning line is checked in checkpoint-private, with the real engine).
+    wide = make("rn-fake-run.sqlite")
+    moved_or_not("posix 0644 run", wide, "run", True, os_fake=WideFileOs(0o644, identity(wide)))
+    # M1 of the review of #87: another process moves a file over the name between this one's connect and its first read.
+    # checkpoint_file reads at once and compares the file at the name with the one seen before the connect: one refusal.
+    wide = make("rn-fake-moved.sqlite")
+    fake = MovedAtTheName(0o600, identity(wide))
+    real = mc.os, mc.sqlite3
+    mc.os, mc.sqlite3 = fake, FlagsConnect(fake)
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            mc.checkpoint_file(wide, "resume").close()
+        got = None
+    except mc.CheckpointRefused as e:
+        got = e
+    finally:
+        mc.os, mc.sqlite3 = real
+    if not (isinstance(got, mc.CheckpointRefused) and "replaced by another process" in str(got)
+            and len(str(got).splitlines()) == 1):
+        bad.append(f"file moved between the connect and the first read: got={got!r}")
     # Windows branch on every system.
     readable = f"D:PAI(A;;FA;;;{FAKE_SID})(A;;0x1200a9;;;BU)"
     for label, command, win, want in (("rights give Users read", "resume", FakeWindows(file_sddl=readable), True),
@@ -2053,6 +2148,25 @@ def resume_new_file(d, port):
         bad.append(f"windows side file: got={got!r} rows={rows_of(path)} resets={len(win.resets(path.resolve()))}")
     Path(f"{path}-shm").unlink()
     moved_or_not("windows side file, second try", path, "resume", True, win=FakeWindows(file_sddl=readable))
+    # H1 of the review of #87, Windows: a `run` of a readable file is the same as a `resume` of it. It does not reset or limit
+    # the old file before the move (an early handle makes the replace fail, and a limited file would look private to the next
+    # resume), and a `run` refused by a side file leaves the rights as they were, so the `resume` after it moves the night.
+    path = make("rn-win-run-side.sqlite")
+    Path(f"{path}-shm").write_bytes(b"x")
+    before = identity(path)
+    win = FakeWindows(file_sddl=readable)
+    got = open_resume(path, "run", win=win)
+    if not (isinstance(got, mc.CheckpointRefused) and len(str(got).splitlines()) == 1 and identity(path) == before
+            and rows_of(path) == ["night"] and not win.resets(path.resolve()) and not win.limits(path.resolve())):
+        bad.append(f"windows run refused by a side file: got={got!r} resets={len(win.resets(path.resolve()))} "
+                   f"limits={len(win.limits(path.resolve()))}")
+    Path(f"{path}-shm").unlink()
+    moved_or_not("windows refused run, then resume", path, "resume", True, win=FakeWindows(file_sddl=readable))
+    path = make("rn-win-run.sqlite")
+    win = FakeWindows(file_sddl=readable)
+    moved_or_not("windows, run of a readable file", path, "run", True, win=win)
+    if win.resets(path.resolve()) or win.limits(path.resolve()):
+        bad.append("windows, run of a readable file: the old file was reset or limited before the move")
     # The owner is refused first and on its own: the old file's rights are not touched and nothing is copied.
     for label, owner in (("another account", "S-1-5-21-9-9-9-1002"), ("not readable", None)):
         path = make(f"rn-win-owner-{len(label)}.sqlite")

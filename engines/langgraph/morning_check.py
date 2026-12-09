@@ -1079,25 +1079,31 @@ def checkpoint_file(path, command):
     SQLite connects (CheckpointRefused is main's one `stopped` line):
     - Linux and macOS, `run` and `resume`: the folder (posix_folder_reason), refused when its group or others can write, or
       when an account other than this user or root owns it. `state` writes nothing and is not checked.
-    - Linux and macOS, every command: a file that is there and owned by another account is refused, and one owned by this
-      account that gives its group or others any right is set to 0600 with a warning on stderr. SQLite gives its journal
-      and wal files the mode of the database file, so they follow.
+    - Linux and macOS, every command: a file that is there and owned by another account is refused. No command narrows a
+      file in place: one owned by this account that gives its group or others any right is read as readable (the sign
+      below) and left as it is, as a handle that another account opened while it was readable stays on it. SQLite gives
+      the journal and wal files the mode of the database file, so a file made by this engine is private and so are they.
     - Windows, `run` and `resume` (the commands that write): the folder, and the file when it is there. SQLite makes the
       -wal, -shm and -journal files with the rights of the folder, so a folder that gives read, write or the change of rights to an account other than
       this user, System and Administrators is refused. A file that is there keeps the rights it had where it was made (a
-      file moved from an open folder into a private one still has them), so it is limited to this user by SID, as a file
-      `run` makes is (private_file), and refused when that fails. `state` writes nothing and is not checked.
+      file moved from an open folder into a private one still has them): when its own rights are private it is limited to
+      this user by SID, as a file `run` makes is (private_file), and refused when that fails. When they are readable (the
+      sign below) it is not limited in place. `state` writes nothing and is not checked.
     - `run` on a file that is there, after the checks above: the night gets a new file, moved over the old name
       (new_night_file), so an account that opened the old file earlier does not see the token that is written later.
     - `resume` (and `resume --listen`) on a file that other accounts can read (#87): the same new file, before any token is
-      written, as an older engine's file can have a handle that another account opened earlier. The owner is refused first
-      and on its own (Linux and macOS in narrow_existing_file, Windows through owner_reason), and the old file is then
-      neither narrowed nor limited: a move that new_night_file refuses (a side file is still there, which the account that
-      holds the old file open can bring about) is one `stopped` line, with no token written and the old file as it was,
-      still readable, so the next resume tries the move again and never writes in place. Linux and macOS read the sign from
-      the mode bits, Windows from the file's own rights (windows_folder_reason of the file, before any change); rights that
-      cannot be read count as readable. A file that was private already (every file made by this engine) is resumed in
-      place, and `state` never moves the file.
+      written, as an older engine's file can have a handle that another account opened earlier. A `run` of such a file moves
+      it the same way, and both print one warning line. The owner is refused first and on its own (Linux and macOS in
+      narrow_existing_file, Windows through owner_reason), and the old file is then neither narrowed nor limited by any
+      command: a move that new_night_file refuses (a side file is still there, which the account that holds the old file
+      open can bring about) is one `stopped` line, with no token written and the old file as it was, still readable, so
+      the next run or resume tries the move again and never writes in place. Linux and macOS read the sign from the mode
+      bits, Windows from the file's own rights (windows_folder_reason of the file, before any change); rights that cannot
+      be read count as readable. A file that was private already (every file made by this engine) is resumed in place.
+      `state` on Linux and macOS never moves the file and prints one line when it reads as readable.
+    - Every command, after the connect: one read, and the file at the name is compared (device and inode) with the one seen
+      before the connect. A move by another process between the two is one `stopped` line, as that connection would be on a
+      file with no name."""
     Anything that is not a regular file (a folder given by a slip) is left to SQLite, which fails with its own line."""
     mode = "rwc" if command == "run" else "rw"
     target = Path(path).expanduser().resolve()
@@ -1111,11 +1117,11 @@ def checkpoint_file(path, command):
         if command != "state" and target.is_file():
             # #87: what other accounts can read is read before anything changes the file's rights. A reason of any kind
             # counts, the one for rights that could not be read too: the safe side is a new file. A readable file of a
-            # resume is not limited here: the night moves to a new file instead (below), and a file that is limited before a
-            # refused move would look private to the next resume, which would write the token in place. Only the owner is
-            # checked first, as limit_to_user checks it, so the content of another account's file is not copied forward.
-            if command == "resume":
-                readable = windows_folder_reason(target, of_file=True) is not None
+            # `run` or a `resume` is not limited here: the night moves to a new file instead (below), and a file that is
+            # limited before a refused move (an early handle makes the replace fail) would look private to the next
+            # resume, which would write the token in place. Only the owner is checked first, as limit_to_user checks it, so
+            # the content of another account's file is not copied forward.
+            readable = windows_folder_reason(target, of_file=True) is not None
             if readable:
                 sid = windows_user_sid()
                 why = owner_reason(windows_owner(str(target)), sid) if sid else "the current user could not be read"
@@ -1133,20 +1139,46 @@ def checkpoint_file(path, command):
                 fix = ", or set the folder to 0700" if reason.startswith("its mode") else ""
                 raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
                                         f"({reason}). Give --checkpoints a file in a folder under your own profile{fix}")
-        # A resume leaves a readable file as it is (keep_wide): the move below is its fix, and narrowing first would make a
-        # refused move followed by a second resume look private (#87).
-        readable = narrow_existing_file(target, keep_wide=command == "resume")
-    if command == "run":
-        if target.is_file():
-            new_night_file(target)
-        else:
-            private_file(target)
-    elif command == "resume" and readable and target.is_file():
+        # No command narrows a readable file in place (keep_wide, #87): the move below is its fix for `run` and `resume`,
+        # and a narrowing first (by `state`, or by a `run` whose move is then refused) would make the next resume see a
+        # private file and write the token in place, where a handle that another account opened earlier reads it.
+        readable = narrow_existing_file(target, keep_wide=True)
+    if command == "run" and not target.is_file():
+        private_file(target)
+    elif command != "state" and target.is_file() and (command == "run" or readable):
         new_night_file(target)
-        sys.stderr.write(f"warning: {target} was readable by other accounts, this night is now in a new file that only this "
-                         "account can read\n")
+        if readable:
+            sys.stderr.write(f"warning: {target} was readable by other accounts, this night is now in a new file that only "
+                             "this account can read\n")
+    elif readable:
+        # `state` (Linux and macOS, the only system that reads the sign for it): it changes nothing, and says so.
+        sys.stderr.write(f"warning: {target} is readable by other accounts, the next run or resume gives this night a new "
+                         "file that only this account can read\n")
     uri = f"{target.as_uri()}?mode={mode}"
-    return sqlite3.connect(uri, uri=True, check_same_thread=False)
+    try:
+        named = os.stat(target)
+    except OSError:
+        named = None
+    conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+    if named is not None and stat.S_ISREG(named.st_mode):
+        # M1 of the review of #87: SQLite makes the -shm name on the first read, and a move by another process checks for
+        # that name, so a connection that has read nothing yet does not stop it. Read now, and compare the file at the
+        # name with the one seen before the connect: when they differ, a move came between, and this connection is on a
+        # file with no name (its writes would go into the -wal of the new file). A file that is not a database is left to
+        # the first real use, as before.
+        try:
+            conn.execute("SELECT name FROM sqlite_master").fetchall()
+        except sqlite3.Error:
+            pass
+        try:
+            now = os.stat(target)
+        except OSError:
+            now = None
+        if now is None or (now.st_dev, now.st_ino) != (named.st_dev, named.st_ino):
+            conn.close()
+            raise CheckpointRefused(f"Checkpoint file not opened: {target} was replaced by another process while it was being "
+                                    "opened. Run the command again")
+    return conn
 
 
 def posix_folder_reason(folder):
@@ -1174,7 +1206,7 @@ def narrow_existing_file(path, keep_wide=False):
     and so is a path that is not a regular file (a folder given by a slip such as `--checkpoints ~`): its mode is not the
     engine's to change, and SQLite fails on it with its own line.
     True when the file was readable by other accounts, False otherwise. With keep_wide a readable file is left as it is (no
-    chmod, no warning, the owner refused as always): a `resume` of it moves the night to a new file instead (#87, in
+    chmod, no warning, the owner refused as always): a `run` or `resume` of it moves the night to a new file instead (#87, in
     checkpoint_file), as a handle that another account opened while the file was readable stays on the old file, and a
     narrowing before a refused move would make the next resume see a private file and write the token in place."""
     try:
@@ -1250,10 +1282,10 @@ def new_night_file(path):
     -wal file holds), the run is refused while the old -wal or -shm name is still there after the copy (another process has
     the old file open and would be left on a file with no name), and the new file is moved over the old name, so an early
     handle stays on the old file. checkpoint_file has checked the folder, and
-    the old file has been narrowed (POSIX) or limited to the user (Windows) first, which also refuses a file that another
-    account owns, as the content of such a file is not copied forward. A `resume` of a readable file is the exception (#87):
-    its owner is checked on its own and the old file is left as it is, so that a refusal here leaves it readable and the
-    next resume moves it again.
+    the old file has been narrowed (POSIX) or limited to the user (Windows) first when it was private already, which also
+    refuses a file that another account owns, as the content of such a file is not copied forward. A readable file is the
+    exception (#87): its owner is checked on its own and the old file is left as it is, for `run` and `resume` alike, so
+    that a refusal here leaves it readable and the next run or resume moves it again.
     Any failure (the copy, a side file that is still there, the move: on Windows another open handle makes the replace fail) is CheckpointRefused,
     with the new file gone, before any token is written, and the run never goes on with the old file. The `stopped` line
     of those failures shows the error's type name, except for a side file that stays (SideFileStays), whose line names the
