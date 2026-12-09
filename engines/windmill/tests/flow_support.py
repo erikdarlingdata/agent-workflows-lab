@@ -304,9 +304,9 @@ LOG_TEXT = ("((text, size = 0) => Array.from(text).slice(0, 1224).map((c) => /[\
 # The values of a Set step that the flow writes in other words than n8n: (a pattern of the n8n value in the words of the
 # flow, the words of the flow with <text> for the group `text` of the pattern, why). The rest of the value is checked.
 SET_VALUE_REWRITES = {
-    ("Log record", "log"): (r"(?P<text>\(\(answer, none = .*\(results\.read_collection_log\))\.slice\(0, 1224\)", LOG_TEXT,
+    ("Log record", "log"): (r"Array\.from\((?P<text>\(\(answer, none = .*\(results\.read_collection_log\))\)\.slice\(0, 1224\)\.join\(''\)", LOG_TEXT,
                             "the error text shows each hidden character as an escape, and the cut after the escapes keeps no part "
-                            "of one, as in LangGraph's log read (#378). n8n cuts the text only"),
+                            "of one, as in LangGraph's log read (#378). n8n cuts the text only, by code points"),
 }
 
 

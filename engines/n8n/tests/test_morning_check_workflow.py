@@ -3192,12 +3192,14 @@ class LogReadStopLine(unittest.TestCase):
         # The cut counts code points, as the Windmill flow does.
         import lite_to_gate  # noqa: E402  (the step behind "Map to gate input")
         astral = chr(0x1F600)
-        token = ("Q-token-" + "0123456789abcdef" * 64)[:1024]
-        answers = [{"status": "error", "continue": False, "output": {"messages": [astral * n + token + " and more text"]}}
-                   for n in (0, 150, 190)]
+        # (astral characters before the token, length of the token): 140 and 1000 is the shape of issue 118.
+        shapes = [(0, 1024), (150, 1024), (190, 1024), (140, 1000)]
+        tokens = [("Q-token-" + "0123456789abcdef" * 64)[:size] for _, size in shapes]
+        answers = [{"status": "error", "continue": False, "output": {"messages": [astral * n + t + " and more text"]}}
+                   for (n, _), t in zip(shapes, tokens)]
         schedule = {"overrides": [], "code_default": {"enabled": True, "frequency_minutes": 2, "retention_days": 30}}
-        for n, one in zip((0, 150, 190), self.logs(answers)):
-            with self.subTest(astral_characters=n):
+        for (n, size), token, one in zip(shapes, tokens, self.logs(answers)):
+            with self.subTest(astral_characters=n, token_length=size):
                 self.assertIn(token, one["value"]["message"])  # the cut keeps the whole token
                 out = lite_to_gate.run({"server": "test-server-1", "window_end": "2026-12-05T06:00:00Z", "window_hours": 6,
                                         "as_of": "2026-12-05T06:30:00Z", "collectors": ["blocked_process_report"],
