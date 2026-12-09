@@ -934,7 +934,7 @@ def push(api, dry_run, out):
         for path, flow in flows():
             out.write(f"flow     {path} ({len(json.dumps(flow))} bytes with its scripts)\n")
         for path, schedule in schedules():
-            out.write(f"schedule {path} (enabled: {bool(schedule.get('enabled'))})\n")
+            out.write(f"schedule {path} (new: enabled {bool(schedule.get('enabled'))})\n")
         return
     ensure_folder(api)
     for path, flow in flows():
@@ -951,8 +951,12 @@ def push(api, dry_run, out):
             api.call("POST", api.w(f"/schedules/update/{path}"),
                      {k: v for k, v in body.items() if k not in ("script_path", "is_flow")})
             # A schedule that is already there keeps its switch (#49): a student may have switched it on in Windmill, and
-            # a push must not turn it off again. The line says what the switch is now.
-            current = api.call("GET", api.w(f"/schedules/get/{path}"))
+            # a push must not turn it off again. The line says what the switch is now. The read only informs: the update is
+            # already applied, so an error of the read shows "not read" and the push goes on to the next schedule.
+            try:
+                current = api.call("GET", api.w(f"/schedules/get/{path}"))
+            except ApiError:
+                current = None
             state = current.get("enabled") if isinstance(current, dict) else None
             shown = "not read" if not isinstance(state, bool) else str(state)
             out.write(f"schedule {path} pushed (enabled: {shown}, left as it is)\n")

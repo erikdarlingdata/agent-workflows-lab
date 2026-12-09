@@ -108,7 +108,7 @@ python3 engines/windmill/push.py push --dry-run
 python3 engines/windmill/push.py push
 ```
 
-The push makes the folder `lab`, the flow and the schedule. A schedule that is not there yet is made switched off. A schedule that is already there keeps its switch, so one that you switched on stays on after the next push, and the push prints its switch as it is. Wait a few seconds after a push before you start a run, because a run started at once can run the version before the push.
+The push makes the folder `lab`, the flow and the schedule. A schedule that is not there yet is made switched off. A schedule that is already there keeps its switch, so one that you switched on stays on after the next push, and the push prints its switch as it is, or `not read` when it could not read it. Wait a few seconds after a push before you start a run, because a run started at once can run the version before the push.
 
 The flow reads four Windmill variables. It holds no address and no key. Put each value in a file outside the repository, and set it. The runner makes the key file `~/.step-runner/key` on its first start, so start the runner once before you set `f/lab/step_runner_key` (the first run in "Run it" does that in its step 3). With no key file, `push.py` prints one line that names the value file and says that it cannot be read, and it writes nothing:
 
