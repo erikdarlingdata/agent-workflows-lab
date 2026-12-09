@@ -334,7 +334,7 @@ class Plants(unittest.TestCase):
         # line, so the file stays scanned: a key-shaped text added to it, or written beside the token, is still found.
         fixture = HERE / "list_servers_parity.json"
         self.assertEqual(file_problems([fixture]), [])
-        key = "Ab1" * 12
+        key = "Zq9" * 12  # not hex digits, so only the key-like scan sees it
         for name, planted in (("alone", key), ("beside the token", LIST_TOKEN.upper() + key)):
             with self.subTest(planted=name), tempfile.TemporaryDirectory() as folder:
                 copy = Path(folder) / fixture.name
