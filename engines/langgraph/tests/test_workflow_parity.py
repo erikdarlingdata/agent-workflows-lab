@@ -60,6 +60,8 @@ LITE_TOOLS = ["list_servers", "get_collector_schedules", "get_blocked_process_re
 LEDGER_STEPS = ("morning-check-run-ledger", "run-ledger")
 SERVERS = ["lab-a", "lab-b", "lab-c", "lab-d", "lab-e"]
 FINDINGS = ["blocking-lab-b", "cpu_regression-lab-a"]
+# number-check gets the numbers of a finding and no id: the blocked process reports of the first and the query id of the second.
+NUMBER_ITEMS = ['"blocked_spid"', '"query_id"']
 FAILING = ["error", "unavailable", "precondition", "not_collected"]
 CLEAN = ["ok", "empty"]
 # The workflow's ids of #148 section 3 that a step can stop, with the runner step each one calls and the part of the run it is in.
@@ -73,7 +75,7 @@ IDS = [
     ("build", "morning-check-build-findings", None, "run"),
     ("investigation", "investigation-step", FINDINGS, "run"),
     ("check_input", "morning-check-check-input", FINDINGS, "run"),
-    ("number_check", "number-check", FINDINGS, "run"),
+    ("number_check", "number-check", NUMBER_ITEMS, "run"),
     ("variants_input", "morning-check-variants-input", None, "run"),
     ("variants", "query-variants", None, "run"),
     ("vcheck", "query-variants-check", None, "run"),
