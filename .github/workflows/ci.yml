@@ -3,12 +3,12 @@
 # files unless the pull request changes engines/windmill or a path they read or import (PLANT_INPUTS), and the restart test of the events reader (test-restart.sql) unless it
 # changes components/overnight-events-reader or this file. A push to main or to a train branch (the merge run), a manual run and the
 # daily schedule run every file. tools/test_ci_select.py is in no shard: the plan job runs it, on Python 3.10, on every event. A pull
-# request runs on Linux only, ready or draft, and its sql job also runs the T-SQL test files (#587). Four Pythons run only for
+# request that is a draft runs on Linux only, one that is ready also runs Windows on Python 3.13 (#173), and its sql job also runs the T-SQL test files (#587). Four Pythons run only for
 # a release. Linux runs each shard on Python 3.10, 3.11, 3.12 and 3.13 as parallel jobs for the daily schedule and a manual run
 # with scope full, on 3.13 for a push to main or to a train branch, and on 3.10 only for every pull request event (3.10 and 3.13 when it changes a LangGraph requirements file) and for a manual
 # run with scope changed (#554, #739). A run of one Python has up to 8 shards, a run of several up to 5.
-# The Windows job runs on the merge run: a push to main on 3.13, the daily schedule and a manual run with windows yes
-# (gh workflow run ci.yml --ref <branch> -f scope=changed -f windows=yes) on 3.10 and 3.13.
+# The Windows job runs for a ready pull request and a push to main on 3.13, and for the daily schedule and a manual run with windows yes
+# (gh workflow run ci.yml --ref <branch> -f scope=changed -f windows=yes) on 3.10 and 3.13. A draft pull request has windows no in the plan.
 # The schedule runs every file once a day. Only a draft pull request with no server file selected (or a manual run with windows no
 # and none) has files few enough to run in the plan job itself: every code change selects the two server files, so the sql job
 # starts, and no other run is inline. The last job, ci-ok, fails when a job the plan asked for did
@@ -165,15 +165,15 @@ jobs:
           CI_TEST_COUNT: ${{ matrix.count }}
         run: python tools/ci_select.py run
 
-  # The merge run only (#554): a push to main, the daily run, and a manual run with windows yes. A pull request and a push to
-  # train/** never start it, because a Windows minute costs more than a Linux one (a train's Windows proof is a run on the lab test
-  # machine). The same test is in the WINDOWS_RUN
-  # line of ci-ok, so a skipped job is not read as one the plan asked for.
+  # A ready pull request, a push to main, the daily run, and a manual run with windows yes (#173). The plan names no Windows job for
+  # a draft pull request, so a draft stays on Linux and marking it ready starts the Windows job. A push to train/** never starts it
+  # (a train's Windows proof is a run on the lab test machine). The same test is in the WINDOWS_RUN and WINDOWS_JOBS
+  # lines of ci-ok, so a skipped job is not read as one the plan asked for. Standard GitHub-hosted runners only.
   windows:
     needs: plan
     if: >-
       needs.plan.outputs.windows_run == 'true'
-      && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.windows == 'yes'))
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.windows == 'yes'))
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
@@ -184,7 +184,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      # The oldest and the newest Python the READMEs support (3.13 on a push to main, 3.10 and 3.13 otherwise, from the matrix).
+      # The oldest and the newest Python the READMEs support (3.13 on a push to main and a ready pull request, 3.10 and 3.13 otherwise, from the matrix).
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python }}
@@ -384,10 +384,10 @@ jobs:
           WINDOWS_RESULT: ${{ needs.windows.result }}
           SQL_RESULT: ${{ needs.sql.result }}
           LINUX_RUN: ${{ needs.plan.outputs.linux_run }}
-          WINDOWS_RUN: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.windows == 'yes')) && needs.plan.outputs.windows_run || 'false' }}
+          WINDOWS_RUN: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.windows == 'yes')) && needs.plan.outputs.windows_run || 'false' }}
           SQL_RUN: ${{ needs.plan.outputs.sql_run }}
           LINUX_JOBS: ${{ needs.plan.outputs.linux_jobs }}
-          WINDOWS_JOBS: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.windows == 'yes')) && needs.plan.outputs.windows_jobs || '[]' }}
+          WINDOWS_JOBS: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.windows == 'yes')) && needs.plan.outputs.windows_jobs || '[]' }}
           JOBS_FILE: ${{ runner.temp }}/jobs.json
           INLINE_RUN: ${{ needs.plan.outputs.inline_run }}
           INLINE_RAN: ${{ needs.plan.outputs.inline_ran }}
