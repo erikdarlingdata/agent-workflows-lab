@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 from flow_support import (
+    CAP_TOKEN,
     FLOW_DIR,
     FakeServer,
     KEY_RULE,
@@ -320,10 +321,7 @@ class SlyToken(str):
 TOKEN_REFUSAL = {"error": {"message": "the Lite token is not " + KEY_RULE}}
 
 
-# A token of 1,024 characters, the cap, and one of 1,025 characters (#547). Both pass the rest of the rule.
-CAP_TOKEN = "Ab/9" * 256
-
-
+# A token of 1,025 characters, one over CAP_TOKEN, the cap (#547). It passes the rest of the rule.
 OVER_CAP_TOKEN = CAP_TOKEN + "x"
 
 
@@ -473,7 +471,7 @@ TOKEN_PLANTS = [
      "a token echoed in capitals, each character as \\uXXXX"),
     ("no repr form", [("for spell in (json_forms, repr_forms)]", "for spell in (json_forms,)]")], "a token echoed as repr writes it"),
     ("an apostrophe of repr only as it is", [("\"'\": {\"'\", \"\\\\'\"}", "\"'\": {\"'\"}")], "a token echoed as repr writes it"),
-    ("the token as it is left out", [("forms + [re.escape(token)]", "forms")], "a token echoed as it is"),
+    ("the token as it is left out", [("forms + [tail_pattern(token)]", "forms")], "a token echoed as it is"),
 ]
 
 

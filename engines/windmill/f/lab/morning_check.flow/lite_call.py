@@ -7,7 +7,9 @@ left as Lite gave it, and nothing in it is parsed. A call that failed gives {"er
 with "On Error: continue". With is_error_fails true, a result that LangGraph's LiteMCP reads as a failed call is a failed
 call too: {"error": {"message": ...}, "result_failed": True}, with the text that read_servers of LangGraph writes for it
 (#653). Those are a result with isError true, content that is not a list, no text block, and a first text that is not a
-string or not JSON (see failed_text). Only "List servers" sets it. It uses no proxy and follows no redirect, so the token
+string or not JSON (see failed_text). Only "List servers" sets it. With it, the token is hidden on every path of the
+result: in the message of a refusal and in each string of a result read as data too, with the token step of failed_text
+(#696). It uses no proxy and follows no redirect, so the token
 goes to lite_url only (#485). A token that is not printable ASCII with no space, on one line, is refused before any
 request (#525). So is a token of more than 1,024 characters (#547). It decides nothing about the morning check.
 
@@ -54,6 +56,160 @@ def shown(text):
                    for c in text)
 
 
+# The finder of a token split by a run of format characters or written as escapes: the functions of
+# engines/morning-check/mc_common.py from format_characters to split_token_regex, as they are there (#620). The
+# script cannot import mc_common, so test_morning_check_flow.py checks that both give the same patterns.
+@functools.lru_cache(maxsize=None)
+def format_characters():
+    """The code points of Unicode category Cf in the Unicode data of this Python, as a tuple. Only the planes that hold any
+    (0, 1 and 14) are read, the first time it is asked, so a process that hides no token never reads them (#620)."""
+    return tuple(cp for plane in (0, 1, 14) for cp in range(plane << 16, (plane + 1) << 16)
+                 if unicodedata.category(chr(cp)) == "Cf")
+
+
+def hex_alternatives(codes):
+    """A pattern for exactly these strings of lower case hex digits, all of one length: strings that start alike share
+    their start, so at most one branch fits at each digit. The search runs with re.IGNORECASE, so it reads upper case too."""
+    if len(codes[0]) == 1:
+        return codes[0] if len(codes) == 1 else "[" + "".join(codes) + "]"
+    groups = {}
+    for code in codes:
+        groups.setdefault(code[0], []).append(code[1:])
+    parts = [digit + hex_alternatives(rest) for digit, rest in sorted(groups.items())]
+    return parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
+
+
+@functools.lru_cache(maxsize=None)
+def format_run_units():
+    """The patterns of one format character (Unicode category Cf) of a text, in the ways that a text can hold it, as a dict
+    from the number of characters of a way to its patterns: as itself (1), as shown() writes it (\\u200b, 6, and \\U000e0001,
+    10) and as JSON writes it (\\u200b, and a pair of surrogates above U+FFFF, \\udb40\\udc01, 12), the hex digits in either
+    letter case, and as %XX of each byte of its UTF-8 (6, 9 and 12 characters). No way is the start of another, so at most
+    one way fits at each place (#620)."""
+    chars = format_characters()
+    astral = [c for c in chars if c > 0xFFFF]
+    units = {1: ["[" + "".join(re.escape(chr(c)) for c in chars) + "]"],
+             6: [ESCAPE_U + hex_alternatives([f"{c:04x}" for c in chars if c <= 0xFFFF])],
+             10: [ESCAPE_BIG_U + hex_alternatives([f"{c:08x}" for c in chars])]}
+    if astral:
+        pairs = {}
+        for c in astral:
+            pairs.setdefault(0xD800 + ((c - 0x10000) >> 10), []).append(f"{0xDC00 + ((c - 0x10000) & 0x3FF):04x}")
+        units[12] = [ESCAPE_U + f"{high:04x}" + ESCAPE_U + hex_alternatives(lows) for high, lows in sorted(pairs.items())]
+    by_length = {}
+    for c in chars:
+        by_length.setdefault(len(chr(c).encode("utf-8")), []).append("".join(f"%{b:02x}" for b in chr(c).encode("utf-8")))
+    for size, codes in sorted(by_length.items()):
+        units.setdefault(3 * size, []).append(hex_alternatives(codes))
+    return units
+
+
+@functools.lru_cache(maxsize=None)
+def format_run_unit():
+    """The pattern of one format character of a text, in every way of format_run_units (#620)."""
+    units = format_run_units()
+    return "|".join(way for size in sorted(units) for way in units[size])
+
+
+@functools.lru_cache(maxsize=None)
+def inside_a_unit():
+    """A pattern with no characters (look-behinds and look-aheads) that fails at a place where a split match must not
+    start: the first character of the written form of a format character of 2 or more characters (\\u200b, \\U000e0001,
+    \\udb40\\udc01, %E2%80%8B), or any place after some of its characters and before its end. The look-behind of each
+    distance back, from 1 to one less than the longest form, holds a look-ahead that reads a whole form from there, so the
+    place after \\u20 stands guarded only when the next characters complete the form of a format character (\\u200b), and
+    not for \\u20 and 1.
+
+    Without it a run of escapes (\\u200b repeated) starts a match at each hex digit of each escape that the first characters
+    of the token end (the 0b of \\u200b), and each match reads the rest of the run and gives it back, so the search takes
+    the square of the length of the run (#620). With it a match starts at the first character of a form only when the token
+    starts with a backslash or a percent sign, and the look-ahead of distance 0 stops those too (#620)."""
+    units = format_run_units()
+
+    def longer_than(n):
+        return "|".join(way for size in sorted(units) if size > n for way in units[size])
+
+    return "(?!" + longer_than(1) + ")" + "".join(f"(?<!(?={longer_than(k)})[\\s\\S]{{{k}}})" for k in range(1, max(units)))
+
+
+# The u of an escape is read in this letter case only: \u has 4 hex digits and \U has 8, and the search runs with
+# re.IGNORECASE, which would read each as the other (#620).
+ESCAPE_U = r"(?-i:\\u)"
+ESCAPE_BIG_U = r"(?-i:\\U)"
+# The characters that the written form of a format character holds other than its first: a hex digit, the u of \u and \U, the
+# percent sign of a %XX in the middle of a form and the backslash of the second half of a pair. A token that starts with any
+# other character cannot start inside such a form, so its split match is not guarded (#620).
+INSIDE_A_UNIT = frozenset("0123456789abcdefABCDEFuU%\\")
+# A JSON encoder that escapes the slash (PHP's json_encode does by default) writes it as a backslash and a slash (#698). It is a
+# way of the slash in both families. It starts like the escapes of Unicode, but its second character is a slash, so it never fits
+# where one of them fits, and a run of format characters never holds it, so no match starts inside it that a run could feed.
+JSON_SLASH = r"\\/"
+
+
+def plain_way(c, first):
+    """The pattern of the character c of the token written as itself. The first character of the token, `first`, when it
+    is a character that a form of a format character holds (INSIDE_A_UNIT), gets inside_a_unit(), so that no split match
+    starts inside a form. The look-ahead for c stands in front of it, so that only a place that holds c pays for the
+    look-behinds (#620)."""
+    way = re.escape(c)
+    return ("(?=" + way + ")" + inside_a_unit() + way) if first and c in INSIDE_A_UNIT else way
+
+
+def case_forms(c):
+    """The characters that the search reads as c in an escape: c, and c in lower and in upper case when each is one character
+    (the plain character is read in either case by re.IGNORECASE, but \\u0054 and \\u0074 are different text)."""
+    return [x for x in dict.fromkeys((c, c.lower(), c.upper())) if len(x) == 1]
+
+
+def unicode_ways(c, first=False):
+    """The ways that a text can write the character c of the token in the family of escapes of Unicode: as itself, as
+    \\uXXXX, as \\UXXXXXXXX (8 digits, also below U+10000) and as a pair of surrogates, each in the letter cases of c. A
+    backslash has no escape, because it is the start of the others. For the first character of the token, `first`, the
+    plain way is the one that plain_way guards."""
+    ways = [plain_way(c, first)] + ([JSON_SLASH] if c == "/" else [])
+    if c != "\\":
+        for x in case_forms(c):
+            if ord(x) <= 0xFFFF:
+                ways += [rf"{ESCAPE_U}{ord(x):04x}", rf"{ESCAPE_BIG_U}{ord(x):08x}"]
+            else:
+                high, low = 0xD800 + ((ord(x) - 0x10000) >> 10), 0xDC00 + ((ord(x) - 0x10000) & 0x3FF)
+                ways += [rf"{ESCAPE_BIG_U}{ord(x):08x}", rf"{ESCAPE_U}{high:04x}{ESCAPE_U}{low:04x}"]
+    return ways
+
+
+def percent_ways(c, first=False):
+    """The ways that a text can write the character c of the token in the family of %-encoding: as %XX of each byte of its
+    UTF-8, in the letter cases of c, and as itself, except a percent sign, because %25, its own way, starts with it. `first`
+    is as for unicode_ways."""
+    ways = ["".join(f"%{b:02x}" for b in x.encode("utf-8")) for x in case_forms(c)]
+    return ways if c == "%" else [plain_way(c, first)] + ([JSON_SLASH] if c == "/" else []) + ways
+
+
+def split_token_regex(token):
+    """The regular expression that finds a token with no white space or hidden character when a run of format characters
+    (Unicode category Cf) stands between any two of its characters, and each character is written as itself, as an escape
+    of Unicode (\\u0074, \\U00000074) or as %XX (#620). The plain token is the first alternative, with no guard, so a token
+    inside a raw escape (the hex digits 1c of \\u0b1c) is found as before. The others are one pattern for each family of
+    ways, so that at most one way fits at each place, and the search takes time in step with the text for every text: the run
+    is a repeat of one alternative that no other alternative of the run starts like, no way to write a character starts like
+    another way of the same character, and no split match starts inside the written form of a format character
+    (inside_a_unit), where a run of escapes would start one match at each of its escapes. A split token whose first characters
+    stand inside such a form (\\u20, then 0b3 and a raw zero width space, then f9a2c7d, which reads as \\u200b, 3 and the space)
+    is not found. A text that mixes the families (a \\u0074 and a %74 in one
+    echo) is not found. A slash is also read as a backslash and a slash (\\/), as a JSON encoder that escapes it writes it
+    (#698), in either family. That way starts like the escapes but never fits where one of them fits, and no run of
+    format characters holds it, so it adds one failed step to a place and no start. The split token written twice (\\\\u200b
+    after a second JSON pass, with the slash as \\\\/ after a second pass of an encoder that leaves the slash alone or as
+    \\\\\\/ after a second pass of one that escapes it, and %25 for each percent sign) is not found here, because each form
+    of a run and of a character written twice would need its own look-behind distance in inside_a_unit. hidden_token of mc_common.py finds
+    it by searching the text again with one level undone, and this engine does not. A match is the span from the first
+    character to the last, so the text around it stays, and the span is hidden as it was written. The search runs with
+    re.IGNORECASE. Mirrors split_token_regex() of mc_common.py."""
+    run = "(?:" + format_run_unit() + ")*"
+    chains = [run.join("(?:" + "|".join(ways(c, i == 0)) + ")" for i, c in enumerate(token)) for ways in (unicode_ways, percent_ways)]
+    return re.escape(token) + "|" + "|".join(chains)
+
+
 def json_forms(c):
     """The ways in which a JSON string can write the character c of the token: as it is, but \\" for a quote and \\\\ for a
     backslash, also \\/ for a slash, and \\uXXXX of c in either letter case."""
@@ -70,14 +226,36 @@ def repr_forms(c):
     return {"\\": {"\\\\"}, "'": {"'", "\\'"}}.get(c, {c})
 
 
+def split_fits(token):
+    """True when the token is of TOKEN_SHAPE and holds no written form of a format character, such as the text \\u200b,
+    \\U000e0001 or %E2%80%8B, in any letter case (#620). This rule is Windmill's own. In a token that holds such a form,
+    a run of split_token_regex between two characters and the characters of the token can read the same text, so a
+    search that fails takes time that grows about 15 times with each 2 more such forms: 12 of them took 15 s of CPU time
+    on a text of 146 characters. Such a token is found in the forms of this engine and as it is, as before #620."""
+    return bool(TOKEN_SHAPE.fullmatch(token)) and re.search(format_run_unit(), token, re.IGNORECASE) is None
+
+
+def tail_pattern(token):
+    """The last alternative of the patterns of the token: split_token_regex when split_fits, which holds the token as it
+    is, else the token as it is (#620)."""
+    return split_token_regex(token) if split_fits(token) else re.escape(token)
+
+
 def token_pattern(token):
-    """The pattern that finds the token in a text that Lite wrote: in the forms of JSON and of repr, and as it is (#525).
-    The token is printable ASCII with no space (TOKEN_SHAPE). Each form is one pattern. In it, no way to write one
-    character is the start of another way, so at most one way fits at each place, and a search that fails takes linear
-    time. A text that mixes the forms, such as a JSON \\" and a backslash as it is, is not found."""
+    """The pattern that finds the token in a text that Lite wrote: in the forms of JSON and of repr, then in the forms of
+    split_token_regex, the finder of mc_common.py, which holds the token as it is (#525, #620). The token is printable
+    ASCII with no space (TOKEN_SHAPE). So the token is also found with a run of format characters (Unicode category Cf:
+    raw, as \\uXXXX, \\UXXXXXXXX, a pair of JSON surrogates or %XX bytes) between any two of its characters, and with
+    each character as \\uXXXX, \\UXXXXXXXX or %XX, in the letter cases of the character. A slash is also found as \\/,
+    as PR 714 writes the finder (#698). The forms of this engine come first, the reverse of LangGraph's order: a JSON or
+    repr echo of a token that ends in a backslash writes it as \\\\, and the split finder, which reads one backslash,
+    would end its match before the second one and leave it shown. Each
+    form is one pattern. In it, no way to write one character is the start of another way, so at most one way fits at
+    each place, and a search that fails takes linear time. A text that mixes the forms, such as a JSON \\" and a
+    backslash as it is, is not found, nor is a run of format characters beside a \\" or a \\\\ of JSON or of repr."""
     forms = ["".join("(?:" + "|".join(map(re.escape, sorted(spell(c)))) + ")" for c in token)
              for spell in (json_forms, repr_forms)]
-    return "|".join(forms + [re.escape(token)])
+    return "|".join(forms + [tail_pattern(token)])
 
 
 @functools.lru_cache(maxsize=8, typed=True)
@@ -149,17 +327,19 @@ def walked(value, token):
     return value
 
 
-def refusal_text(err, token=""):
+def refusal_text(err, token="", wide=False):
     """Only the code and the message of a JSON-RPC error, each when it is of its own type (field-1's merge review of PR 349).
     The code is kept when it is an integer whose absolute value is below 2**63. The message gets the token replaced by
-    [hidden] in any letter case, then is cut to its first 200 characters, and then shows each HIDDEN character as an escape."""
+    [hidden] in any letter case, then is cut to its first 200 characters, and then shows each HIDDEN character as an escape.
+    With wide, the token step is the one of hidden_as_langgraph, which also finds the token %-encoded and written twice
+    (#696). Only the step that sets is_error_fails asks for it."""
     if not isinstance(err, dict):
         return "the error is not an object"
     code, message = err.get("code"), err.get("message")
     parts = [str(code)] if isinstance(code, int) and not isinstance(code, bool) and abs(code) < 2 ** 63 else []
     if isinstance(message, str):
         # Before the cut, so that a token that the cut would split is still found whole.
-        parts.append(shown(without_token(message, token)[:200]))
+        parts.append(shown((hidden_as_langgraph if wide else without_token)(message, token)[:200]))
     return " ".join(parts) or "the error has no code or message"
 
 
@@ -188,17 +368,40 @@ def percent_twice_forms(c):
 
 @functools.lru_cache(maxsize=8, typed=True)
 def wide_token_regex(token):
-    """The token in the forms of token_pattern of LangGraph, in its order, then in the form of repr, and as it is, in any
-    letter case (#653). Each form is one pattern, as in token_pattern. repr writes a token that LangGraph takes as it is,
-    so for such a token this finds what LangGraph finds. The other Lite calls keep token_regex."""
+    """The token in the forms of token_pattern of LangGraph: its own forms, in its order, then in the form of repr, then
+    in the forms of split_token_regex, which holds the token as it is, in any letter case (#653, #620). The split finder
+    comes last for the reason that token_pattern gives. Each form is one pattern, as in token_pattern. repr writes a
+    token that LangGraph takes as it is, so for such a token this finds what LangGraph finds. The other Lite calls keep
+    token_regex."""
     forms = ["".join("(?:" + "|".join(map(re.escape, sorted(spell(c)))) + ")" for c in token)
              for spell in (json_forms, percent_forms, json_twice_forms, percent_twice_forms, repr_forms)]
-    return re.compile("|".join(forms + [re.escape(token)]), re.IGNORECASE)
+    return re.compile("|".join(forms + [tail_pattern(token)]), re.IGNORECASE)
 
 
 def hidden_as_langgraph(text, token):
     """The text with the token replaced by [hidden], in each form of wide_token_regex. An empty token hides nothing."""
     return wide_token_regex(token).sub("[hidden]", text) if token else text
+
+
+def token_hidden(value, token):
+    """The value of a result that the step reads as data, with the token hidden by hidden_as_langgraph in each string of
+    it, the keys of an object too, and nothing else changed (#696). Two keys that hide to one text keep one key, with
+    the value of the later one. The walk keeps a list of what is left, with no recursion, as walked does."""
+    if isinstance(value, str):
+        return hidden_as_langgraph(value, token)
+    todo = [value] if isinstance(value, (list, dict)) else []
+    while todo:
+        node = todo.pop()
+        pairs = list(node.items()) if isinstance(node, dict) else list(enumerate(node))
+        if isinstance(node, dict):
+            node.clear()
+        for place, item in pairs:
+            if isinstance(item, str):
+                item = hidden_as_langgraph(item, token)
+            elif isinstance(item, (list, dict)):
+                todo.append(item)
+            node[hidden_as_langgraph(place, token) if isinstance(node, dict) else place] = item
+    return value
 
 
 def one_line(text, limit, token):
@@ -305,7 +508,8 @@ def main(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_sec
     if not isinstance(doc, dict):
         return {"error": {"message": "Lite's answer is JSON but not an object"}}
     if "error" in doc:
-        return {"error": {"message": f"Lite refused the call of {tool}: {refusal_text(doc['error'], lite_token)}"}}
+        return {"error": {"message": f"Lite refused the call of {tool}: "
+                                     f"{refusal_text(doc['error'], lite_token, is_error_fails is True)}"}}
     result = doc.get("result")
     if not isinstance(result, dict):
         return {"error": {"message": f"the answer of {tool} has no result"}}
@@ -326,4 +530,8 @@ def main(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_sec
         # After the parse. LangGraph's LiteMCP hides the token on this path too (PR 371), and isError is read as it reads it.
         if result.get("isError") is True and isinstance(block, dict) and block.get("type") == "text" and "text" in block:
             block["text"] = cleaned(block["text"], lite_token)
+    # A step that sets is_error_fails hands on no token on any path: its result is a step result that anyone who can open
+    # the run can read (#696).
+    if is_error_fails is True:
+        return token_hidden(result, lite_token)
     return result

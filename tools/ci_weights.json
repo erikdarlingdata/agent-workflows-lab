@@ -61,6 +61,7 @@
     "engines/windmill/tests/test_morning_check_flow_push_plants_1.py": 131,
     "engines/windmill/tests/test_morning_check_flow_push_plants_2.py": 157,
     "engines/windmill/tests/test_morning_check_flow_push_plants_3.py": 165,
+    "engines/windmill/tests/test_morning_check_flow_split_token.py": 120,
     "tools/test_ci_select.py": 50,
     "tools/test_compile_warnings.py": 4,
     "tools/test_deny_check.py": 1,
