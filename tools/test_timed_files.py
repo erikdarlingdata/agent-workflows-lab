@@ -258,6 +258,41 @@ CASE_FIXTURE = [
      ["T.test_a"]),
     ("a clock kept under a name in a tuple of targets", HEAD + "now, tick = time.monotonic, time.perf_counter\n" + TESTCASE + "    def test_a(self):\n        now()\n    def test_b(self):\n        pass\n",
      ["T.test_a"]),
+    # #135: one row for each rule of #114 that no row above needs. Each source gives its case through that rule alone.
+    ("an object of the file in a starred target", HELPER + TESTCASE + "    def test_a(self):\n        _, *rest = Helper(), Helper()\n        rest.wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock of an event loop kept under a name that has no loop, with an annotation", "import asyncio\nimport unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        ev: object = asyncio.get_event_loop()\n        ev.time()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock kept under a name in the else of an if", HEAD + "if False:\n    pass\nelse:\n    now = time.monotonic\n" + TESTCASE + "    def test_a(self):\n        now()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock kept under a name in the finally of a try", HEAD + "try:\n    pass\nfinally:\n    now = time.monotonic\n" + TESTCASE + "    def test_a(self):\n        now()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock kept under a name in an except handler", HEAD + "try:\n    pass\nexcept ImportError:\n    now = time.monotonic\n" + TESTCASE + "    def test_a(self):\n        now()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock kept under a name in a case of a match", HEAD + "match 1:\n    case 1:\n        now = time.monotonic\n" + TESTCASE + "    def test_a(self):\n        now()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a clock kept under a name in a nested class", HEAD + TESTCASE + "    class Inner:\n        clock = time.monotonic\n    def test_a(self):\n        self.clock()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a with over an object whose async __aenter__ reads a clock", HEAD + "class Timer:\n    async def __aenter__(self):\n        self.begun = time.monotonic()\n        return self\n    async def __aexit__(self, *args):\n        pass\n" + TESTCASE + "    async def test_a(self):\n        async with Timer():\n            pass\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a with over an object whose async __aexit__ alone reads a clock", HEAD + "class Timer:\n    async def __aenter__(self):\n        return self\n    async def __aexit__(self, *args):\n        self.ended = time.monotonic()\n" + TESTCASE + "    async def test_a(self):\n        async with Timer():\n            pass\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("a with over an object whose __exit__ alone reads a clock", HEAD + "class Timer:\n    def __enter__(self):\n        return self\n    def __exit__(self, *args):\n        self.ended = time.monotonic()\n" + TESTCASE + "    def test_a(self):\n        with Timer():\n            pass\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("an object of the file made by an async with", HELPER + TESTCASE + "    async def test_a(self):\n        async with Helper() as h:\n            h.wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("an object of the file taken by an async for", HELPER + TESTCASE + "    async def test_a(self):\n        async for h in [Helper()]:\n            h.wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("an object whose __init__ runs a child script that reads a clock", "import subprocess\nimport unittest\nclass Helper:\n    def __init__(self):\n        subprocess.run(['python', '-c', 'import time\\nprint(time.perf_counter())'])\n" + TESTCASE + "    def test_a(self):\n        Helper()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("an object of the file made in the else of a conditional", HELPER + TESTCASE + "    def test_a(self):\n        h = None if self else Helper()\n        h.wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("an object of the file in a set", HELPER + TESTCASE + "    def test_a(self):\n        for h in {Helper()}:\n            h.wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("an object of the file that an annotation declares with no value", HELPER + TESTCASE + "    def test_a(self):\n        h: Helper\n        h.wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
+    ("an object of the file made with an annotation that is no class of the file", HELPER + TESTCASE + "    def test_a(self):\n        h: object = Helper()\n        h.wait()\n    def test_b(self):\n        pass\n",
+     ["T.test_a"]),
 ]
 
 
@@ -272,7 +307,10 @@ def case_the_cases_are_the_test_methods_whose_bound_a_clock_reads_through_helper
     made by a with, a for, a comprehension, an annotation or a conditional, in a tuple of targets, or declared by an argument's
     annotation is followed, and so is a nested class, the `__init__` of a class that a test makes and the `__enter__` of a with, a clock
     set on self, a clock alias under an if or a try, with an annotation or in a tuple, and an event loop kept under a name that has no
-    loop in it; an object that make() returns or an annotation of a class that is not in the file is not (#114)."""
+    loop in it; an object that make() returns or an annotation of a class that is not in the file is not (#114). The rows of #135 give
+    each of those rules a row that needs it alone: a starred target, the annotated form of the loop rule, a clock alias under else,
+    finally, an except handler, a case or a nested class, an async with or for, the async methods and `__exit__` of a class, a child script in
+    an `__init__`, each branch of a conditional, a set, and each half of an annotated assignment."""
     problems = []
     for what, source, want in CASE_FIXTURE:
         problems += is_exactly(what, m.timed_cases(source), want)
@@ -539,6 +577,9 @@ SIBLING_TREE = [
     ("a/tests/test_y.py", "import unittest\nfrom helper import wait\nclass T(unittest.TestCase):\n    def test_a(self):\n        wait()\n"
                     "    def test_b(self):\n        pass\n"),
     ("a/tests/test_deep.py", "import unittest\nfrom outer import go\nclass T(unittest.TestCase):\n    def test_a(self):\n        go()\n"),
+    # #135: the module beside the file holds the event loop (`ev = asyncio.get_event_loop()`), and the file holds none.
+    ("a/tests/test_loop.py", "import unittest\nimport loop_helper\nclass T(unittest.TestCase):\n    def test_a(self):\n        loop_helper.wait()\n"),
+    ("a/tests/loop_helper.py", "import asyncio\nev = asyncio.get_event_loop()\ndef wait():\n    return ev.time()\n"),
     ("a/tests/test_quiet.py", "import unittest\nimport json\nfrom quiet import calm\nclass T(unittest.TestCase):\n    def test_a(self):\n        calm()\n"),
     ("a/tests/test_far.py", "import unittest\nfrom elsewhere import wait\nclass T(unittest.TestCase):\n    def test_a(self):\n        wait()\n"),
     ("a/tests/helper.py", "import time\nimport unittest\ndef wait():\n    return time.monotonic()\nclass NotACase(unittest.TestCase):\n    def test_z(self):\n        time.monotonic()\n"),
@@ -562,7 +603,8 @@ def case_a_clock_in_a_module_beside_a_test_file_that_imports_it_makes_the_cases_
         for rel, source in SIBLING_TREE:
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(source, encoding="utf-8")
-        want = {"a/tests/test_x.py": ["T.test_a"], "a/tests/test_y.py": ["T.test_a"], "a/tests/test_deep.py": ["T.test_a"]}
+        want = {"a/tests/test_x.py": ["T.test_a"], "a/tests/test_y.py": ["T.test_a"], "a/tests/test_deep.py": ["T.test_a"],
+                "a/tests/test_loop.py": ["T.test_a"]}
         return is_exactly("the timed cases of the tree", m.find_timed_cases(root), want)
 
 
@@ -732,6 +774,37 @@ PLANTS = [
     ("a slow runner fails the job", "    return 1 if failures else 0\n", "    return 1 if failures or speeds[0].endswith(\"2.0 times a normal runner\") else 0\n", SPEED),
     ("the ratio is upside down", "{seconds / reference:.1f} times", "{reference / seconds:.1f} times", SPEED),
     ("the loop reads another clock", "    start = clock()\n", "    start = time.process_time()\n", SPEED),
+    # #135: the rules of #114 that a row of CASE_FIXTURE needed and none had. Each is taken out alone.
+    ("a starred target binds no name", "    if isinstance(target, ast.Starred):\n        return bound_names(target.value)\n",
+     "    if False:\n        return bound_names(target.value)\n", CASE_LIST),
+    ("an annotated assignment holds no event loop", "        elif isinstance(node, ast.AnnAssign) and node.value is not None:\n            targets, value = [node.target], node.value\n        else:\n            continue\n        if \"loop\"",
+     "        else:\n            continue\n        if \"loop\"", CASE_LIST),
+    ("an else block is not read for a clock kept under a name", '("body", "orelse", "finalbody")', '("body", "finalbody")', CASE_LIST),
+    ("a finally block is not read for a clock kept under a name", '("body", "orelse", "finalbody")', '("body", "orelse")', CASE_LIST),
+    ("an except handler is not read for a clock kept under a name", 'getattr(node, "handlers", []) + getattr(node, "cases", [])',
+     'getattr(node, "cases", [])', CASE_LIST),
+    ("a case of a match is not read for a clock kept under a name", 'getattr(node, "handlers", []) + getattr(node, "cases", [])',
+     'getattr(node, "handlers", [])', CASE_LIST),
+    ("a nested class holds no clock kept under a name", "        for holder in [each] + [n for n in ast.walk(each) if isinstance(n, ast.ClassDef)]:\n",
+     "        for holder in [each] + [n for n in each.body if isinstance(n, ast.ClassDef)]:\n", CASE_LIST),
+    ("an async method is not keyed under its class", "if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name in", "if isinstance(item, ast.FunctionDef) and item.name in", CASE_LIST),
+    ("__aenter__ is no method that a with runs", '"__aenter__", ', "", CASE_LIST),
+    ("__aexit__ is no method that a with runs", '"__aexit__")', ")", CASE_LIST),
+    ("__exit__ is no method that a with runs", '"__exit__", ', "", CASE_LIST),
+    ("an async with does not run the methods of its class", "elif isinstance(sub, (ast.With, ast.AsyncWith)):", "elif isinstance(sub, ast.With):", CASE_LIST),
+    ("an async with makes no object", "elif isinstance(node, (ast.With, ast.AsyncWith)):", "elif isinstance(node, ast.With):", CASE_LIST),
+    ("an async for takes no object", "(ast.For, ast.AsyncFor, ast.comprehension)", "(ast.For, ast.comprehension)", CASE_LIST),
+    ("an __init__ that runs a child script is not keyed", " or runs_a_timed_child(item)):\n", "):\n", CASE_LIST),
+    ("the body of a conditional is not read for an object", "        return holds_an_instance(value.body) or holds_an_instance(value.orelse)\n",
+     "        return holds_an_instance(value.orelse)\n", CASE_LIST),
+    ("the else of a conditional is not read for an object", "        return holds_an_instance(value.body) or holds_an_instance(value.orelse)\n",
+     "        return holds_an_instance(value.body)\n", CASE_LIST),
+    ("an object in a set is not read", "(ast.List, ast.Tuple, ast.Set)", "(ast.List, ast.Tuple)", CASE_LIST),
+    ("an annotation with no value declares no object", "(names_a_class(node.annotation) or node.value is not None and holds_an_instance(node.value)):",
+     "(node.value is not None and holds_an_instance(node.value)):", CASE_LIST),
+    ("an annotated value that makes an object is not read", "(names_a_class(node.annotation) or node.value is not None and holds_an_instance(node.value)):",
+     "(names_a_class(node.annotation)):", CASE_LIST),
+    ("the event loops of a module beside the file are not read", "    loops = set().union(*(loop_names(each) for each in trees))\n", "    loops = loop_names(tree)\n", SIBLING_CASE),
 ]
 
 # (name, the exact text to replace once, its replacement): the workflow with one edit, and workflow_problems must report a problem.
