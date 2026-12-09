@@ -487,8 +487,9 @@ class LiteReplay:
     show, each an `error` answer of that call: an answer that names its `hours_back` must name the one the call asked
     for; a call for one server whose tool has a map of servers and no entry for that server is an error, never the whole
     map (a map is a dict with none of OWN_ANSWER_KEYS and a key that is a server of the file's own list_servers, by its
-    server name or display name; a file with no list_servers rows has the kinds of the values decide, #86); and a tool's one answer is given to every call of that tool, so an answer that names a `server` text other than
-    the call's is an error too, not the rows of one server filed under another (#58). The name is compared as the
+    server name or display name; a file with no list_servers rows has the kinds of the values decide, #86); and a
+    tool's one answer is given to every call of that tool, so an answer that names a `server` text other than the
+    call's is an error too, not the rows of one server filed under another (#58). The name is compared as the
     morning check compares server names (controls.name_key: no spaces at the ends, case folded), and the call's server
     has two names: its server name and its display name from the file's own list_servers, because Lite writes `server`
     of get_server_config and get_query_store_health from the display name when the server has one. An answer of
@@ -521,12 +522,12 @@ class LiteReplay:
         return name.strip().casefold() if isinstance(name, str) and name.strip() else None
 
     def is_map(self, a):
-        """A dict with none of OWN_ANSWER_KEYS and a key that is a server of the file's own list_servers, the server name
-        or the display name compared with name_key (#86): the keys say it, not the kinds of the values, so a map with a
-        tie, a minority of objects, lists or a text for values is a map, and a one-server answer such as
-        {"summary": {...}, "totals": {...}} or {"data": {...}} is not. A file with no list_servers rows has no server to
-        match, and there the kinds decide: the values are all objects or null, or the objects outnumber the values of any
-        other kind (a recorded result can be a text or a list beside the objects)."""
+        """A dict with none of OWN_ANSWER_KEYS and a key that is a server of the file's own list_servers, the server
+        name or the display name compared with name_key (#86): the keys say it, not the kinds of the values, so a map
+        with a tie, a minority of objects, lists or a text for values is a map, and a one-server answer such as
+        {"summary": {...}, "totals": {...}} or {"data": {...}} is not. A file with no list_servers rows has no server
+        to match, and there the kinds decide: the values are all objects or null, or the objects outnumber the values
+        of any other kind (a recorded result can be a text or a list beside the objects)."""
         if not a or any(k in a for k in self.OWN_ANSWER_KEYS):
             return False
         if self.listed:
