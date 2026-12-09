@@ -1880,7 +1880,7 @@ DEFECTS = [
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
     ("held is a failure for change review", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("change-review", drop="held"),
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
-    ("held is clean for change review", "CLEAN_OUTCOMES", clean_outcomes_with("change-review", add="held"),
+    ("already_reviewed is incomplete for change review", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("change-review", add="already_reviewed"),
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
     ("noted is incomplete for change review", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("change-review", add="noted"),
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
