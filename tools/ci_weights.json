@@ -19,6 +19,7 @@
     "components/query-variants/test_check_variants.py": 106,
     "components/run-ledger/test_race.py": 36,
     "engines/langgraph/tests/test_checkpoints.py": 51,
+    "engines/langgraph/tests/test_cli_guards.py": 17,
     "engines/langgraph/tests/test_clock.py": 43,
     "engines/langgraph/tests/test_http_answers.py": 27,
     "engines/langgraph/tests/test_listen_answer.py": 24,
