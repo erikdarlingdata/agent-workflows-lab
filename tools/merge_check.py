@@ -15,8 +15,9 @@ pairs are merged in one run, and the report says so when that cuts.
 
 The report is a table for the job summary and never a failure by itself. The exit code is 1 only when the check could not run: a
 list or a merge-tree that did not answer, or no head fetched at all (an expired token fails every fetch), so a green job is never
-shown for a check that did not happen. One failed fetch among fetched heads is a row and exit 0. When a head was not fetched or
-MAX_PAIRS cut the pairs, the line under the pairs table says it covers only the pairs that were checked.
+shown for a check that did not happen. One failed fetch among fetched heads is a row and exit 0. When a head is in no pair (not
+fetched, conflicting with main, or with no merge base) or MAX_PAIRS cut the pairs, the line under the pairs table says it covers only
+the pairs that were checked, and a line names each such head (#79).
 Python 3.10 or later, standard library only.
 """
 
@@ -137,14 +138,16 @@ CELL_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\\": "\\\\", "|": "\\|"
                 "[": "\\[", "]": "\\]", "\r": " ", "\n": " "}
 
 
-# `www.` starts an autolink in GitHub's Markdown, in any letter case and after most characters, and a link shows its text as written,
-# so that the entity escapes of the other characters would show. `www\.` does not start one.
+# `www.` starts an autolink in GitHub's Markdown when it is lowercase and at the start of the text or after a space, `(`, `*`, `_` or
+# `~`, and a link shows its text as written, so that the entity escapes of the other characters would show. `www\.` does not start
+# one. The escape here is wider on purpose: any letter case, after any character, so it does not depend on which of those GitHub
+# links today.
 WWW = re.compile(r"www\.", re.IGNORECASE)
 
 
 def cell(text):
     """A table cell that shows the text as it is: the HTML and Markdown markup of the text does not render, the dot right after a
-    `www` (in any letter case) is escaped so that the name does not become a link, and the text cannot end the cell. Still passing
+    `www` (in any letter case, anywhere in the text) is escaped so that the name does not become a link, and the text cannot end the cell. Still passing
     through, because no escape stops them: an address with an `@` is linked by the renderer, a `:name:` code shows as an emoji, a
     pair of dollar signs shows as inline math, and right-to-left (bidi) and zero-width characters arrive raw, so a name that uses
     them shows reversed or with nothing between its letters. The link text is its own target and nothing else renders."""
@@ -156,6 +159,8 @@ def render(base, against_main, pairs, left_out, cut=None, not_fetched=()):
     """The report as Markdown: a table of each pull request against the base, then one row for each conflicting pair. `cut` is what
     check() gave when MAX_PAIRS stopped it, and `not_fetched` the numbers of the pull requests whose head could not be fetched."""
     lines = [f"### Open pull requests against {base}", ""]
+    # A head with no merge base is not in left_out (check() lists only the ones that conflict), and is in no pair all the same (#79).
+    no_base = sorted(n for n, files in against_main.items() if files is None)
     if against_main or not_fetched:
         lines += ["| PR | against main | conflicted files |", "|---|---|---|"]
         for number in sorted(set(against_main) | set(not_fetched)):
@@ -172,7 +177,7 @@ def render(base, against_main, pairs, left_out, cut=None, not_fetched=()):
         lines += ["| PR | PR | conflicted files |", "|---|---|---|"]
         for (a, b), files in sorted(pairs.items()):
             lines.append(f"| #{a} | #{b} | {cell(', '.join(files))} |")
-    elif not_fetched or cut:
+    elif not_fetched or cut or left_out or no_base:
         lines.append("No pair that was checked conflicts. This covers only the pairs that were checked, and the lines below say what was not.")
     else:
         lines.append("No pair of pull requests conflicts.")
@@ -183,6 +188,8 @@ def render(base, against_main, pairs, left_out, cut=None, not_fetched=()):
         lines += ["", "Not checked at all, because the head fetch failed or ran out of time: " + ", ".join(f"#{n}" for n in sorted(not_fetched)) + "."]
     if left_out:
         lines += ["", "Not checked in a pair, because it conflicts with main: " + ", ".join(f"#{n}" for n in left_out) + "."]
+    if no_base:
+        lines += ["", "Not checked in a pair, because it shares no history with main: " + ", ".join(f"#{n}" for n in no_base) + "."]
     return "\n".join(lines) + "\n"
 
 
