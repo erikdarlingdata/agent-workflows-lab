@@ -1667,8 +1667,9 @@ def case_windows_rights_that_cannot_be_read_are_refused():
     return problems
 
 
-def acl_tools(sddl, icacls_code=0, whoami=JOB_SID, missing=(), raw=None):
-    """A run_process that answers for icacls /save and whoami, as Windows prints them."""
+def acl_tools(sddl, icacls_code=0, whoami=JOB_SID, missing=(), raw=None, name_line=None):
+    """A run_process that answers for icacls /save and whoami, as Windows prints them: the name line, then the DACL line.
+    `name_line` is the text of the name line, the base name of the path when it is not given."""
     def fake(command, timeout, label, env=None):
         # The job names each tool by its full path in the Windows system folder.
         name = os.path.basename(command[0]).lower().removesuffix(".exe")
@@ -1680,7 +1681,7 @@ def acl_tools(sddl, icacls_code=0, whoami=JOB_SID, missing=(), raw=None):
                     handle.write(raw)
             elif sddl is not None:
                 with open(command[3], "wb") as handle:
-                    handle.write(f"{os.path.basename(command[1])}\r\n{sddl}\r\n\r\n".encode("utf-16-le"))
+                    handle.write(f"{name_line or os.path.basename(command[1])}\r\n{sddl}\r\n\r\n".encode("utf-16-le"))
             return icacls_code, "", ""
         return (0, f'"host\\job","{whoami}"\r\n', "") if whoami else (1, "", "")
     return fake
@@ -1691,6 +1692,11 @@ def case_windows_rights_are_read_with_icacls():
     for what, tools, expected in (
         ("a default folder", acl_tools(DEFAULT_FOLDER_SDDL), "it can be changed by AU"),
         ("a hard folder", acl_tools(HARD_FOLDER_SDDL), None),
+        # A path on drive D is written as a name line that starts with "D:", before the DACL line: the DACL is the line after
+        # the name, so the writers of the default folder are still found, and a hard folder is still clear.
+        ("a default folder on drive D", acl_tools(DEFAULT_FOLDER_SDDL, name_line="D:\\AlarmHost"), "it can be changed by AU"),
+        ("a hard folder on drive D", acl_tools(HARD_FOLDER_SDDL, name_line="D:\\AlarmHost"), None),
+        ("a name line and no DACL line", acl_tools(None, raw="D:\\AlarmHost\r\n\r\n".encode("utf-16-le")), "its rights could not be read: icacls wrote no DACL"),
         ("whoami fails", acl_tools(MODIFY_FOLDER_SDDL, whoami=None), f"it can be changed by {JOB_SID}"),
         ("whoami is missing", acl_tools(MODIFY_FOLDER_SDDL, missing=("whoami",)), f"it can be changed by {JOB_SID}"),
         ("icacls exits 5", acl_tools(None, icacls_code=5), "its rights could not be read: icacls exit code 5"),

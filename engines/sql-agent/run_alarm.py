@@ -381,7 +381,9 @@ def windows_reason(path):
             return "its rights could not be read: icacls wrote text that cannot be decoded"
         except (CommandMissing, CommandTimeout, OSError) as error:
             return f"its rights could not be read: {short(error)}"
-        sddl = next((line.strip() for line in lines if line.startswith("D:")), None)
+        # icacls /save writes the name of the path, then its DACL. The name line is skipped by position: a path on drive D has
+        # a name that itself starts with "D:", and a search for the first such line would read the name as the DACL.
+        sddl = lines[1].strip() if len(lines) > 1 and lines[1].startswith("D:") else None
         if sddl is None:
             return "its rights could not be read: icacls wrote no DACL"
         try:
