@@ -340,6 +340,8 @@ def run_flow(env, ledger, execution_id, plants=()):
         investigation = step("investigation-step", to_finding["finding"])
         if (investigation or {}).get("continue") is not True and (investigation or {}).get("status") in ("error", "precondition", None):
             return stop({"status": (investigation or {}).get("status") or "error", "outcome": "investigation_failed"})
+        if "unavailable_skips_report" in plants and (investigation or {}).get("status") == "unavailable":
+            return finish("failed", "investigation_unavailable")  # the plant: an unavailable answer ends the run with no report
         if investigation.get("continue") is True:
             checked = step("morning-check-check-input", {"finding": {"server": finding["server"], "data": to_finding["page"],
                                                                      "investigate": to_finding["finding"]},

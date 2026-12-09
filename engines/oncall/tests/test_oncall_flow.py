@@ -37,6 +37,18 @@ def body_of(row, step):
     return found[0]
 
 
+def unread(finding):
+    """The model's answer when it called no tool: a part could not be read, so the investigation step gives the word unavailable."""
+    return {"tool_calls": [], "answer": {
+        "finding_id": finding["id"], "server": finding["server"], "window_start": finding["window_start"],
+        "window_end": finding["window_end"], "status": "unavailable", "verdict": "needs_person",
+        "summary": "No tool was called, so the blocking could not be checked.", "evidence": [],
+        "could_not_check": [{"part": "blocking", "tool_status": "not_called"}]}}
+
+
+UNAVAILABLE = d.Case("investigation-unavailable", model=unread)  # not a case of the fixture
+
+
 class TheFlow(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -130,15 +142,9 @@ class TheFlow(unittest.TestCase):
         self.assertNotIn("head blocker", json.dumps(row["submit_file"]))
 
     def test_an_investigation_that_answers_unavailable_still_writes_and_submits_a_report(self):
-        # Not a case of the fixture: the answer of the model says that a part could not be read, so the investigation step gives
-        # the word unavailable. The run is not stopped by that word: it writes a report from what is known and submits it.
-        def unread(finding):
-            return {"tool_calls": [], "answer": {
-                "finding_id": finding["id"], "server": finding["server"], "window_start": finding["window_start"],
-                "window_end": finding["window_end"], "status": "unavailable", "verdict": "needs_person",
-                "summary": "No tool was called, so the blocking could not be checked.", "evidence": [],
-                "could_not_check": [{"part": "blocking", "tool_status": "not_called"}]}}
-        row = d.play(d.Case("investigation-unavailable", model=unread))
+        # The investigation step gives the word unavailable. The run is not stopped by that word: it writes a report from what is
+        # known and submits it.
+        row = d.play(UNAVAILABLE)
         asked = [c for c in row["calls"] if c["step"] == "investigation-step"]
         self.assertEqual([c["answer"]["status"] for c in asked], ["unavailable"])
         self.assertEqual(names(row)[-3:], ["investigation-report", "oncall-write-report", "oncall-submit"])
@@ -262,6 +268,11 @@ class Plants(unittest.TestCase):
         d.play(d.CASES[0], ledger=ledger)
         second = d.play(d.CASES[0], {"already_done_submits"}, ledger)
         self.assertIn("oncall-submit", names(second))
+
+    def test_a_run_that_skips_the_report_for_an_unavailable_investigation_is_caught(self):
+        row = d.play(UNAVAILABLE, {"unavailable_skips_report"})
+        self.assertNotIn("oncall-submit", names(row))
+        self.assertIsNone(row["submit_file"])
 
     def test_a_run_that_goes_on_after_start_run_failed_is_caught(self):
         ledger = d.LedgerStub()
