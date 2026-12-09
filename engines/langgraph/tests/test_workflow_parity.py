@@ -283,7 +283,7 @@ def run_case(name, plant, resume):
     public_key = t.make_keys(d)
     (d / "home" / ".step-runner").mkdir(parents=True, exist_ok=True)
     (d / "home" / ".step-runner" / "fix-test.json").write_text(json.dumps(
-        {**t.SETTINGS, "copy_of": "StackOverflow2013", "result_dir": str(d / "home" / "fix-results"),
+        {**t.SETTINGS, "server": "lab-copy", "copy_of": "StackOverflow2013", "result_dir": str(d / "home" / "fix-results"),
          "approver_public_key": str(public_key)}), encoding="utf-8")
     (d / "request.json").write_text(json.dumps({"window_end": t.NIGHT_END}), encoding="utf-8")
     port = t.free_port()
