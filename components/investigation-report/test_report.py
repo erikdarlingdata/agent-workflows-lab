@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -29,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import report  # noqa: E402
 
+REAL_FROMISOFORMAT = __import__("datetime").datetime.fromisoformat
 CASES_DIR = os.path.join(HERE, "cases")
 REPORT = os.path.join(HERE, "report.py")
 
@@ -301,6 +303,26 @@ def deep_problems():
     return found
 
 
+def python_310_problems():
+    """Python 3.10 reads a fraction of three or six digits only, and Lite writes seven. This reads times as 3.10 does, so a
+    run on a newer Python (which cuts the fraction itself) still fails a step that does not cut or pad the fraction to six
+    digits. The cases that hold a time of seven digits must give their result then too."""
+    def reads_like_310(text):
+        fraction = re.search(r"\.([0-9]+)", text)
+        if fraction and len(fraction.group(1)) not in (3, 6):
+            raise ValueError("Invalid isoformat string: " + repr(text))
+        return REAL_FROMISOFORMAT(text)
+
+    found = []
+    shim = types.SimpleNamespace(datetime=types.SimpleNamespace(fromisoformat=reads_like_310))
+    with mock.patch.object(report, "datetime", shim):
+        for name in ("a-seven-digit-fraction-is-the-six-digit-time.json", "a-call-made-with-the-display-name-holds-the-cited-value.json"):
+            case = dict(CASES)[name]
+            output = report.evaluate(copy.deepcopy(case["input"]))
+            found.extend((name + " read as Python 3.10 reads", problem) for problem in case_problems(output, case["expect"], case["input"]))
+    return found
+
+
 def fallback_problems():
     """The rules that no input reaches by itself: a bare NaN in a tool's arguments, a fixed text over Lite's limit. Each is
     made to happen by replacing the rule that feeds it, and the report must still be one that Lite accepts."""
@@ -342,6 +364,7 @@ def all_problems():
     found.extend(("a crash inside the step", problem) for problem in crash_problems())
     found.extend(("a nest the parser cannot read, or reads", problem) for problem in deep_problems())
     found.extend(fallback_problems())
+    found.extend(python_310_problems())
     return found
 
 
