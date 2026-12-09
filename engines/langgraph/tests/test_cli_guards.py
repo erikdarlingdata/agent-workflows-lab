@@ -61,7 +61,6 @@ import test_offline as t  # noqa: E402
 
 MARKER = "marker-secret-text"
 NO_LITE = "give --lite-url or --lite-replay"
-DIAGNOSED = set()
 
 
 def engine(d, port, *args, checkpoints, lite=None):
@@ -77,11 +76,6 @@ def engine(d, port, *args, checkpoints, lite=None):
         doc = json.loads(last)
     except ValueError:
         doc = {}
-    folder = Path(checkpoints).parent
-    if "is open to other accounts" in doc.get("stopped", "") and folder not in DIAGNOSED:
-        DIAGNOSED.add(folder)
-        print(f"ACL the folder check refused {folder.name}: {doc['stopped'][:200]}")
-        acl_diagnosis(folder.name, folder)
     return p.returncode, doc, p.stdout, p.stderr
 
 
@@ -256,6 +250,8 @@ def checkpoint_folder(d, port):
     ok = grant.returncode == 0 and refused_run and refused_resume and steps == [] and control
     print(f"FLAG checkpoint-folder {'PASS' if ok else 'FAIL'}: granted={grant.returncode == 0} run_refused={refused_run} "
           f"resume_refused={refused_resume} steps={steps} after_removing_the_entry_runs={control} stopped={said[:140]!r}")
+    if not ok:
+        acl_diagnosis("folder", folder)
     return ok
 
 
@@ -425,6 +421,9 @@ def existing_file_windows(d, port):
             bad.append(f"{command}: brought_entries={brought} limited={limited} went={went} stopped={st.get('stopped', '')[:80]!r}")
     ok = grant.returncode == 0 and not bad
     print(f"FLAG checkpoint-existing-file {'PASS' if ok else 'FAIL'}: granted={grant.returncode == 0} failed={json.dumps(bad)[:400]}")
+    if not ok:
+        acl_diagnosis("moved file", moved)
+        acl_diagnosis("folder", private_folder)
     return ok
 
 
