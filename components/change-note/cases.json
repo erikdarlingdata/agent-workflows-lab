@@ -1,0 +1,236 @@
+{
+  "_comment": "Each case is an input and what the note must say. A case with a `base` starts from the input of that case and applies `edit`: dotted paths into it (a digit is a list index), each given a new value, or {\"$delete\": true} to remove a key or list item. `line_starts` maps a line number of the markdown to the text it starts with. The values are made-up lab data.",
+  "regression-note-keeps-the-agent-text": {
+    "input": {
+      "server": "lab-f",
+      "as_of": "2026-03-10T16:00:00Z",
+      "set": {
+        "change_key": "1111111111111111111111111111111111111111111111111111111111111111",
+        "source": "server_config",
+        "change_time": "2026-03-10T03:00:00Z",
+        "state": "ready",
+        "reason": null,
+        "rows": [{"configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "previous_capture_time": "2026-03-10T02:00:00Z"}],
+        "windows": {
+          "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T15:00:00Z"},
+          "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T09:00:00Z"},
+          "confirm": {"start": "2026-03-10T09:00:00Z", "end": "2026-03-10T15:00:00Z"}
+        }
+      },
+      "gates": {"baseline": {"status": "ok", "continue": true}, "current_confirm": {"status": "ok", "continue": true}},
+      "verdict": {
+        "status": "ok", "continue": true, "verdict": "regression", "rule": "regression",
+        "reasons": ["wait_time_ms_per_second:CXPACKET is a regression."],
+        "per_metric": [
+          {"name": "wait_time_ms_per_second:CXPACKET", "unit": "ms", "judged": true, "status": "ok", "decision": "regression",
+           "reasons": ["The median of current is 400 ms against 100 ms."],
+           "medians": {"baseline": 100.0, "current": 400.0, "confirm": 410.0},
+           "change_absolute": 300.0, "change_relative": 3.0, "confirm_change_absolute": 310.0, "confirm_change_relative": 3.1}
+        ],
+        "restart": {"flag": false, "flagged_settings": [], "start_in_window": false, "server_start": "2026-02-01T00:00:00Z"},
+        "listed": {"watch": [], "improvement": [], "not_judged": []},
+        "page": {"server": "lab-f", "as_of": "2026-03-10T16:00:00Z", "change_key": "1111111111111111111111111111111111111111111111111111111111111111",
+                 "gates": {"baseline": {"status": "ok", "continue": true}, "current_confirm": {"status": "ok", "continue": true}}}
+      },
+      "agent": {"summary": "CXPACKET waits rose from 100 to 400 ms per second after the change.", "proposed_fix": "Review the cost threshold.",
+                "number_check": {"status": "ok", "continue": true, "unsupported": []}}
+    },
+    "expect": {
+      "status": "ok", "kept": true,
+      "line_starts": {"0": "# Change review: lab-f, server_config at 2026-03-10T03:00:00Z", "1": "Only server_config changes are judged.", "2": "Verdict: regression"},
+      "contains": ["Previous capture (P): 2026-03-10T02:00:00Z", "Changed at (T): 2026-03-10T03:00:00Z", "Window confirm: 2026-03-10T09:00:00Z to 2026-03-10T15:00:00Z",
+                   "Row: {", "Medians: baseline 100, current 400, confirm 410 (ms per second). Change +300 ms, +300.0%. The median of current is 400 ms against 100 ms.",
+                   "Gate baseline: ok.", "Gate current_confirm: ok.", "CPU is not judged", "CXPACKET waits rose from 100 to 400",
+                   "Proposed fix (for a person, not run): Review the cost threshold."],
+      "absent": ["start time was not read", "Also watch", "Improved"]
+    }
+  },
+  "the-verdict-line-ignores-the-agent-text": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"agent.summary": "Nothing moved here, so this is no effect."},
+    "expect": {"status": "ok", "kept": true, "line_starts": {"2": "Verdict: regression"}, "contains": ["Nothing moved here, so this is no effect."], "absent": ["Verdict: no effect"]}
+  },
+  "an-invented-number-gives-the-fixed-text": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"agent.number_check": {"status": "ok", "continue": false, "unsupported": [{"number": "37", "context": "up 37 percent"}]}},
+    "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: regression"},
+               "contains": ["The explanation was not kept: the number check failed, these numbers are not in the data: 37."],
+               "absent": ["CXPACKET waits rose", "Proposed fix"]}
+  },
+  "a-number-check-that-did-not-run-gives-the-fixed-text": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"agent.number_check": null},
+    "expect": {"status": "ok", "kept": false, "contains": ["The explanation was not kept: the number check did not run."], "absent": ["CXPACKET waits rose", "Proposed fix"]}
+  },
+  "a-number-check-that-stopped-with-no-number-listed-is-not-kept": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"agent.number_check": {"status": "ok", "continue": false, "unsupported": []}},
+    "expect": {"status": "ok", "kept": false, "contains": ["The explanation was not kept: the number check failed, it did not pass."], "absent": ["CXPACKET waits rose"]}
+  },
+  "a-number-check-that-continues-with-a-number-listed-is-not-kept": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"agent.number_check": {"status": "ok", "continue": true, "unsupported": [{"number": "9"}]}},
+    "expect": {"status": "ok", "kept": false, "contains": ["these numbers are not in the data: 9."], "absent": ["CXPACKET waits rose"]}
+  },
+  "a-number-check-that-says-empty-is-kept": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"agent.number_check": {"status": "empty", "continue": true, "unsupported": []}},
+    "expect": {"status": "ok", "kept": true, "contains": ["CXPACKET waits rose from 100 to 400"]}
+  },
+  "an-agent-that-gave-no-answer-leaves-a-fixed-text": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"agent": null},
+    "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: regression"}, "contains": ["No explanation was written: the agent step gave no answer."]}
+  },
+  "a-failed-gate-writes-a-could-not-check-note": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {
+      "gates.baseline": {"status": "unavailable", "continue": false},
+      "agent": null,
+      "verdict": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "gate_failed",
+                  "reasons": ["The baseline gate said unavailable, so the samples of that window are not read as data."],
+                  "per_metric": [], "restart": {"flag": false, "flagged_settings": [], "start_in_window": false, "server_start": null},
+                  "listed": {"watch": [], "improvement": [], "not_judged": []},
+                  "page": {"server": "lab-f", "as_of": "2026-03-10T16:00:00Z", "change_key": "1111111111111111111111111111111111111111111111111111111111111111",
+                           "gates": {"baseline": {"status": "unavailable", "continue": false}, "current_confirm": {"status": "ok", "continue": true}}}}
+    },
+    "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: could not check"},
+               "contains": ["Why: The baseline gate said unavailable", "Gate baseline: unavailable.", "Gate current_confirm: ok.", "No metric was read.",
+                            "No explanation was asked for: the data of this change cannot be trusted.", "CPU is not judged"],
+               "absent": ["Proposed fix"]}
+  },
+  "a-restart-note-still-lists-the-medians": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {
+      "agent": null,
+      "verdict.continue": false, "verdict.verdict": "could not check", "verdict.rule": "restarted",
+      "verdict.reasons": ["The server restarted in the window.", "A row of the change says the value takes effect at a restart."],
+      "verdict.restart.flag": true
+    },
+    "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: could not check"},
+               "contains": ["Why: The server restarted in the window. A row of the change says", "Medians: baseline 100, current 400, confirm 410", "No explanation was asked for"]}
+  },
+  "too-few-samples-name-the-count-as-the-check-said-it": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {
+      "agent": null,
+      "verdict.verdict": "could not check", "verdict.rule": "undecided",
+      "verdict.reasons": ["query_store_elapsed_ms_per_second is undecided."],
+      "verdict.per_metric": [{"name": "query_store_elapsed_ms_per_second", "unit": "ms", "judged": true, "status": "not_collected", "decision": "undecided",
+                              "reasons": ["The current window holds 3 samples and 5 are needed."],
+                              "medians": {"baseline": 300.0, "current": null, "confirm": 290.0}, "change_absolute": null, "change_relative": null}]
+    },
+    "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: could not check"},
+               "contains": ["query_store_elapsed_ms_per_second: undecided. Medians: baseline 300, current not read, confirm 290 (ms per second). The current window holds 3 samples and 5 are needed.",
+                            "No explanation was written"]}
+  },
+  "a-metric-not-judged-is-listed": {
+    "base": "too-few-samples-name-the-count-as-the-check-said-it",
+    "edit": {
+      "verdict.per_metric": [{"name": "query_store_elapsed_ms_per_second", "unit": "ms", "judged": false, "status": "not_collected",
+                              "reasons": ["The Query Store interval cannot be read from the answer."],
+                              "medians": {"baseline": null, "current": null, "confirm": null}}],
+      "verdict.listed.not_judged": ["query_store_elapsed_ms_per_second"]
+    },
+    "expect": {"status": "ok", "kept": false,
+               "contains": ["query_store_elapsed_ms_per_second: not judged (not_collected). The Query Store interval cannot be read from the answer.",
+                            "Not judged: query_store_elapsed_ms_per_second.", "CPU is not judged"]}
+  },
+  "a-watch-is-listed-beside-could-not-check": {
+    "base": "too-few-samples-name-the-count-as-the-check-said-it",
+    "edit": {"verdict.listed.watch": ["wait_time_ms_per_second:CXPACKET"]},
+    "expect": {"status": "ok", "kept": false, "contains": ["Also watch: wait_time_ms_per_second:CXPACKET."]}
+  },
+  "an-improvement-is-listed-in-a-no-effect-note": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"verdict.verdict": "no effect", "verdict.rule": "no_effect", "verdict.reasons": ["wait_time_ms_per_second:CXPACKET improved."],
+             "verdict.listed.improvement": ["wait_time_ms_per_second:CXPACKET"], "agent.proposed_fix": null},
+    "expect": {"status": "ok", "kept": true, "line_starts": {"2": "Verdict: no effect"}, "contains": ["Improved: wait_time_ms_per_second:CXPACKET."], "absent": ["Proposed fix"]}
+  },
+  "an-unread-start-time-is-said-in-the-note": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"verdict.restart.server_start": null},
+    "expect": {"status": "ok", "kept": true, "contains": ["The server start time was not read, so a restart is judged only from the rows: a setting that is not dynamic, or that says it needs a restart."]}
+  },
+  "a-set-not-placed-has-no-gates-and-no-start-time-line": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {
+      "agent": null, "gates": null, "set.state": "too_old", "set.reason": "The change is older than 24 hours before the run.",
+      "set.rows": [{"configuration_name": "backup compression default", "old_value_in_use": 0, "new_value_in_use": 1, "requires_restart": "No"}],
+      "verdict": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "not_placed",
+                  "reasons": ["The change was not checked: it is too_old. The change is older than 24 hours before the run."],
+                  "per_metric": [], "restart": {"flag": false, "flagged_settings": [], "start_in_window": false, "server_start": null},
+                  "listed": {"watch": [], "improvement": [], "not_judged": []},
+                  "page": {"server": "lab-f", "as_of": "2026-03-10T16:00:00Z", "change_key": "1111111111111111111111111111111111111111111111111111111111111111", "gates": null}}
+    },
+    "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: could not check"},
+               "contains": ["Why: The change was not checked: it is too_old.", "Previous capture (P): none, so the change cannot be placed.", "Gates: not run for this set."],
+               "absent": ["start time was not read", "Gate baseline"]}
+  },
+  "an-agent-for-a-verdict-that-gave-none-is-refused": {
+    "base": "a-failed-gate-writes-a-could-not-check-note",
+    "edit": {"agent": {"summary": "The gate failed but the setting looks bad.", "proposed_fix": null, "number_check": null}},
+    "expect": {"status": "precondition", "reasons_mention": ["the verdict said no agent"]}
+  },
+  "a-verdict-that-does-not-match-its-rule-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"verdict.verdict": "no effect"},
+    "expect": {"status": "precondition", "reasons_mention": ["which does not give that verdict"]}
+  },
+  "no-verdict-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"verdict.status": "precondition"},
+    "expect": {"status": "precondition", "reasons_mention": ["change-verdict gave no verdict"]}
+  },
+  "a-ready-set-without-gates-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"gates": null},
+    "expect": {"status": "precondition", "reasons_mention": ["gates is required for a ready set"]}
+  },
+  "previous-captures-of-two-rows-are-shown-in-the-form-of-t": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"set.rows": [{"configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "2026-03-10T02:30:00.0000000"},
+                          {"configuration_name": "max degree of parallelism", "old_value_in_use": 0, "new_value_in_use": 4, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "2026-03-10T02:00:00"}]},
+    "expect": {"status": "ok", "kept": true, "contains": ["Changed at (T): 2026-03-10T03:00:00Z\nPrevious capture (P): 2026-03-10T02:00:00Z, 2026-03-10T02:30:00Z\n"]}
+  },
+  "a-median-with-decimals-is-shown-as-the-check-shows-it": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"verdict.per_metric.0.medians": {"baseline": 1234.5678, "current": 1234567.891, "confirm": 410.0}, "verdict.per_metric.0.change_absolute": 1233333.3232},
+    "expect": {"status": "ok", "kept": true, "contains": ["Medians: baseline 1,234.568, current 1,234,567.891, confirm 410 (ms per second). Change +1,233,333.323 ms, +300.0%."]}
+  },
+  "an-as-of-in-another-form-of-the-same-time-is-read": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"as_of": "2026-03-10T16:00:00.0000000+00:00"},
+    "expect": {"status": "ok", "kept": true, "contains": ["Run time: 2026-03-10T16:00:00.0000000+00:00"]}
+  },
+  "a-verdict-for-another-server-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"server": "lab-g"},
+    "expect": {"status": "precondition", "reasons_mention": ["server is lab-g, and the verdict is for lab-f"]}
+  },
+  "a-verdict-for-another-change-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"set.change_key": "2222222222222222222222222222222222222222222222222222222222222222"},
+    "expect": {"status": "precondition", "reasons_mention": ["set.change_key is"]}
+  },
+  "a-verdict-made-at-another-time-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"as_of": "2026-03-10T17:00:00Z"},
+    "expect": {"status": "precondition", "reasons_mention": ["as_of is 2026-03-10T17:00:00Z, and the verdict was made at 2026-03-10T16:00:00Z"]}
+  },
+  "gates-that-differ-from-the-verdict-are-refused": {
+    "base": "a-failed-gate-writes-a-could-not-check-note",
+    "edit": {"gates.baseline": {"status": "ok", "continue": true}},
+    "expect": {"status": "precondition", "reasons_mention": ["gates are not the gates that change-verdict read"]}
+  },
+  "a-verdict-without-its-page-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"verdict.page": {"$delete": true}},
+    "expect": {"status": "precondition", "reasons_mention": ["verdict.page needs server, as_of, change_key and gates"]}
+  },
+  "an-input-that-is-not-the-shape-lists-every-problem": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"server": {"$delete": true}, "extra": 1, "set.rows": "none", "verdict.listed": null},
+    "expect": {"status": "precondition", "reasons_mention": ["the input has a field this step does not read: extra", "server is not text", "set.rows is missing or of another type", "verdict needs restart and listed"]}
+  }
+}
