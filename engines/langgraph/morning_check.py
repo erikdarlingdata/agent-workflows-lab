@@ -26,6 +26,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -66,6 +67,11 @@ LISTENER_WAKE = contextvars.ContextVar("listener_wake", default=False)
 
 class StepStopped(Exception):
     """A step answered a stop where the n8n wiring has a stop step. The run fails, and its checkpoint stays."""
+
+
+class CheckpointRefused(Exception):
+    """The checkpoint file or its folder is open to other accounts, or cannot be made private. main prints it as one `stopped`
+    line, before SQLite opens the file."""
 
 
 # The two report write calls are tried 3 times, 2 seconds apart, as n8n's retryOnFail, maxTries 3, waitBetweenTries 2000
@@ -569,7 +575,16 @@ class LiteMCP:
             with OPENER.open(urllib.request.Request(self.url, body, headers), timeout=60) as resp:
                 # One byte past the cap is read, so an answer over it is told from one that ends at it. The engine is a
                 # long-running process and no step kill reaches this read, so the answer's size is bounded here.
-                raw = resp.read(LITE_ANSWER_MAX_BYTES + 1)
+                # In blocks of 64 KiB: one read(n) of a chunked answer makes a bytes object for each chunk before it joins
+                # them, so a Lite that sends 2 byte chunks costs far more memory than the cap.
+                blocks, got = [], 0
+                while got <= LITE_ANSWER_MAX_BYTES:
+                    block = resp.read(min(65536, LITE_ANSWER_MAX_BYTES + 1 - got))
+                    if not block:
+                        break
+                    blocks.append(block)
+                    got += len(block)
+                raw = b"".join(blocks)
             if len(raw) > LITE_ANSWER_MAX_BYTES:
                 return {"status": "error", "message": f"Lite's answer to {tool} is over {LITE_ANSWER_MAX_BYTES} bytes"}
             # read() with no size raises IncompleteRead for a body shorter than its Content-Length, and read(size) does
@@ -763,23 +778,160 @@ def goes_on(answer):
             and o.get("continue") is True)
 
 
+# Rights on a Windows folder that a file made in it inherits and that read the file: read data (0x1), generic read and
+# generic all. The rights words that icacls /save writes in place of a number, as SDDL names them, are those of
+# engines/sql-agent/run_alarm.py (SDDL_RIGHTS).
+WINDOWS_READ_BITS = 0x1 | 0x80000000 | 0x10000000
+SDDL_RIGHTS = {
+    "GA": 0x10000000, "GR": 0x80000000, "GW": 0x40000000, "GX": 0x20000000,
+    "FA": 0x1F01FF, "FR": 0x120089, "FW": 0x120116, "FX": 0x1200A0,
+    "SD": 0x10000, "RC": 0x20000, "WD": 0x40000, "WO": 0x80000,
+}
+# System, Administrators, Creator Owner (an entry that gives rights to the account that makes a file in the folder, which is
+# the current user) and Owner Rights, by name and by SID. The current user is trusted by its own SID.
+READERS_TRUSTED = ("SY", "BA", "CO", "OW", "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4")
+ACE_TEXT = re.compile(r"\(([^()]*)\)")
+ACL_LIMIT_SECONDS = 30
+
+
+def system_tool(name):
+    """The full path of a program of Windows, as `system_tool` of engines/sql-agent/run_alarm.py: a bare name is found
+    through the working folder and the search path, and an account that can write a folder on either can put a program of
+    its own there."""
+    return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", name)
+
+
+def windows_user_sid():
+    """The SID of the account that runs this process (whoami /user), or None when whoami does not say."""
+    try:
+        done = subprocess.run([system_tool("whoami.exe"), "/user", "/fo", "csv", "/nh"], capture_output=True, text=True,
+                              timeout=ACL_LIMIT_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    fields = done.stdout.strip().strip('"').split('","')
+    return fields[-1] if done.returncode == 0 and len(fields) == 2 and fields[-1].startswith("S-1-") else None
+
+
+def readers_in_sddl(sddl, user_sid):
+    """The trustees of the DACL in sddl (as icacls /save writes it) that a file made in the folder inherits a right to read
+    from, and that are not the user_sid account, System or Administrators, in the order they are listed. Only an allow entry
+    that files inherit (OI) counts, and one that is inherit-only still does. A deny entry is ignored, so a deny that hides a
+    grant still refuses: the safe side. An object allow entry (OA) counts. A null DACL gives every account the file.
+    Raises ValueError for a form it does not read."""
+    if "D:" not in sddl:
+        raise ValueError("no DACL")
+    if "NO_ACCESS_CONTROL" in sddl:
+        return ["Everyone"]
+    found = []
+    for body in ACE_TEXT.findall(sddl):
+        parts = body.split(";")
+        if len(parts) != 6:
+            raise ValueError(f"an entry with {len(parts)} parts")
+        kind, flags, rights, _, _, trustee = parts
+        if kind not in ("A", "OA") or "OI" not in [flags[i:i + 2] for i in range(0, len(flags), 2)]:
+            continue
+        if kind == "OA":
+            mask = WINDOWS_READ_BITS
+        elif rights.lower().startswith("0x"):
+            mask = int(rights, 16)
+        else:
+            mask = 0
+            for i in range(0, len(rights), 2):
+                if rights[i:i + 2] not in SDDL_RIGHTS:
+                    raise ValueError(f"the right {rights[i:i + 2]} is not known")
+                mask |= SDDL_RIGHTS[rights[i:i + 2]]
+        if mask & WINDOWS_READ_BITS and trustee not in READERS_TRUSTED and trustee != user_sid:
+            found.append(trustee)
+    return found
+
+
+def windows_folder_reason(folder):
+    """Why an account other than the current user, System and Administrators can read a file made in folder, or why that
+    could not be told, or None. SQLite makes the -wal, -shm and -journal files of the checkpoint file with the rights the
+    folder gives (they do not copy the file's own), so the folder decides who reads the night's answers and the approver's
+    token while the engine runs. icacls /save writes SIDs, so the answer does not depend on the language of Windows."""
+    user_sid = windows_user_sid()
+    if user_sid is None:
+        return "the current user could not be read: whoami gave no SID"
+    with tempfile.TemporaryDirectory(prefix="checkpoint-acl-") as work:
+        saved = os.path.join(work, "acl.txt")
+        try:
+            done = subprocess.run([system_tool("icacls.exe"), str(folder), "/save", saved], capture_output=True,
+                                  timeout=ACL_LIMIT_SECONDS)
+            if done.returncode != 0:
+                return f"its rights could not be read: icacls exit code {done.returncode}"
+            data = Path(saved).read_bytes()
+            # icacls /save writes UTF-16 with no byte order mark.
+            lines = (data.decode("utf-16-le") if data[1:2] == b"\x00" else data.decode("utf-8-sig")).splitlines()
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
+            return f"its rights could not be read: {type(e).__name__}"
+    sddl = next((line.strip() for line in lines if line.startswith("D:")), None)
+    if sddl is None:
+        return "its rights could not be read: icacls wrote no DACL"
+    try:
+        readers = readers_in_sddl(sddl, user_sid)
+    except ValueError as e:
+        return f"its rights could not be read: {e}"
+    return f"{', '.join(readers)} can read what is made in it" if readers else None
+
+
 def checkpoint_file(path, command):
     """The SQLite connection to the checkpoint file. `run` makes the file when it is missing; `resume` and `state` open
-    only a file that is there (mode=rw), so a typo in --checkpoints makes no new empty file and runs nothing."""
+    only a file that is there (mode=rw), so a typo in --checkpoints makes no new empty file and runs nothing.
+
+    The file holds the night's Lite answers and, after the approval, the approver's raw token. What is checked, before
+    SQLite connects (CheckpointRefused is main's one `stopped` line):
+    - Linux and macOS, every command: a file that is there and owned by another account is refused, and one owned by this
+      account that gives its group or others any right is set to 0600 with a warning on stderr. SQLite gives its journal
+      and wal files the mode of the database file, so they follow.
+    - Windows, `run` and `resume` (the commands that write): the folder, not the file. SQLite makes the -wal, -shm and
+      -journal files with the rights of the folder, and a file that is there keeps its own rights, so a folder that gives
+      read to an account other than this user, System and Administrators is refused. `run` also limits a file it makes to
+      this user (private_file). `state` writes nothing and is not checked."""
     mode = "rwc" if command == "run" else "rw"
     target = Path(path).expanduser().resolve()
+    if os.name == "nt":
+        if command != "state" and target.parent.is_dir():
+            reason = windows_folder_reason(target.parent)
+            if reason:
+                raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
+                                        f"({reason}). Give --checkpoints a file in a folder under your own profile")
+    else:
+        narrow_existing_file(target)
     if command == "run":
         private_file(target)
     uri = f"{target.as_uri()}?mode={mode}"
     return sqlite3.connect(uri, uri=True, check_same_thread=False)
 
 
+def narrow_existing_file(path):
+    """A checkpoint file that is there keeps the rights it was made with, so a file made earlier under a wide umask stays
+    readable by its group or others. One owned by this account is set to 0600 with one warning on stderr, and one owned by
+    another account is refused: its owner can read it and change its rights. A file that is not there is left to SQLite."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return
+    if info.st_uid != os.geteuid():
+        raise CheckpointRefused(f"Checkpoint file not opened: {path} is owned by another account")
+    if info.st_mode & 0o077:
+        try:
+            os.chmod(path, 0o600)
+        except OSError as e:
+            raise CheckpointRefused(f"Checkpoint file not opened: {path} is readable by other accounts and its mode "
+                                    f"could not be set to 0600: {type(e).__name__}") from None
+        sys.stderr.write(f"warning: {path} was readable by other accounts (mode {oct(info.st_mode & 0o777)}), "
+                         "its mode is now 0600\n")
+
+
 def private_file(path):
     """Makes the checkpoint file when it is missing, readable by this user only, as the runner makes its key file
     (load_or_create_key of step_runner.py). The file holds the night's Lite answers and the approver's raw token, and
-    SQLite would make it with the default mode of the umask. O_EXCL leaves a file that is there as it is. SQLite gives its
-    journal and wal files the mode of the database file, so they are private too. A file that cannot be made is the same
-    error as SQLite's own, so main prints the line it printed before."""
+    SQLite would make it with the default mode of the umask. O_EXCL leaves a file that is there as it is: checkpoint_file
+    has checked it. On Linux and macOS SQLite gives its journal and wal files the mode of the database file, so they are
+    private too. On Windows the file is limited to this user by its SID, and the journal and wal files take the rights of
+    the folder, which checkpoint_file has checked. A file that cannot be made is the same error as SQLite's own, so main
+    prints the line it printed before. A file that cannot be limited is deleted and refused: the run does not go on."""
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
@@ -788,21 +940,44 @@ def private_file(path):
         raise sqlite3.OperationalError("unable to open database file") from None
     os.close(fd)
     if os.name == "nt":
-        # Windows ignores the mode above. Drop the inherited permissions and keep only the current user.
-        user = os.environ.get("USERNAME")
-        done = user and subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(F)"],
-                                       capture_output=True).returncode == 0
+        # Windows ignores the mode above. Drop the inherited permissions and keep only the current user, by SID: a bare
+        # user name can be a local account of that name, or the machine account when the task runs as SYSTEM.
+        sid = windows_user_sid()
+        try:
+            done = sid and subprocess.run([system_tool("icacls.exe"), str(path), "/inheritance:r", "/grant:r", f"*{sid}:(F)"],
+                                          capture_output=True, timeout=ACL_LIMIT_SECONDS).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            done = False
         if not done:
-            sys.stderr.write(f"warning: could not limit {path} to the current user, check its permissions\n")
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise CheckpointRefused(f"Checkpoint file not made: {path} could not be limited to the current user")
+
+
+def int64(text):
+    """An integer of a JSON file, refused (ValueError) past 64 bits: SQLite cannot store a larger one, so the checkpoint
+    write would raise a TypeError with a traceback, after the approval had been taken for good."""
+    value = int(text)
+    if not -2**63 <= value < 2**63:
+        raise ValueError("an integer past 64 bits")
+    return value
 
 
 def json_object_file(path, flag):
     """(the JSON object in the file, None), or (None, the `stopped` text) for a file that is not read or does not hold an
     object. The text names the flag and the error's type only, never the file's text or path: the approval file holds the
     approver's token. A null, a list or a bare value is refused here, since Command(resume=None) raises inside LangGraph
-    and a request that is not an object fails in the first node. RecursionError is JSON nested past the recursion limit."""
+    and a request that is not an object fails in the first node. RecursionError is JSON nested past the recursion limit.
+    At most LISTEN_BODY_MAX bytes are read, the cap the listener puts on the same token, and a larger file is refused. A
+    byte order mark is read through (Windows PowerShell 5.1 writes one)."""
     try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        with open(path, "rb") as f:
+            raw = f.read(LISTEN_BODY_MAX + 1)
+        if len(raw) > LISTEN_BODY_MAX:
+            return None, f"{flag} is over {LISTEN_BODY_MAX} bytes"
+        doc = json.loads(raw.decode("utf-8-sig"), parse_int=int64)
     except (OSError, ValueError, RecursionError) as e:
         return None, f"{flag} not read: {type(e).__name__}"
     if not isinstance(doc, dict):
@@ -1397,10 +1572,18 @@ def main(argv=None):
     if refused:
         print(json.dumps({"stopped": refused}))
         return 1
-    lite = (LiteMCP(a.lite_url, os.environ.get("LITE_MCP_TOKEN", "")) if a.lite_url
-            else LiteReplay(a.lite_replay) if a.lite_replay else None)
+    try:
+        lite = (LiteMCP(a.lite_url, os.environ.get("LITE_MCP_TOKEN", "")) if a.lite_url
+                else LiteReplay(a.lite_replay) if a.lite_replay else None)
+    except (OSError, ValueError, RecursionError) as e:
+        # A replay file that is not there or not JSON: one line, as --request and --approval, and no file text.
+        print(json.dumps({"stopped": f"--lite-replay not read: {type(e).__name__}"}))
+        return 1
     try:
         conn = checkpoint_file(a.checkpoints, a.command)
+    except CheckpointRefused as e:
+        print(json.dumps({"stopped": str(e)}))
+        return 1
     except sqlite3.Error as e:
         print(json.dumps({"stopped": f"Checkpoint file not opened: {type(e).__name__}: {e}"}))
         return 1
