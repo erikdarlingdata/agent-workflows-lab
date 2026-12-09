@@ -636,6 +636,36 @@ class SupportOfMeasuredData(unittest.TestCase):
                                summary="There were 2 blocked process reports and 4711 sessions waited.")
                 self.assertEqual(self.stopped_on(doc), ["4711"])
 
+    def test_a_number_in_the_name_of_an_object_is_stopped_under_each_name_key(self):
+        # Anyone who can create an object on a monitored server chooses its name, so its digits are no measurement.
+        keys = ["object_name", "database_name", "server_name", "table_name", "index_name", "schema_name", "file_name",
+                "name", "names", "wait_resource_name"]
+        for key in keys:
+            with self.subTest(key=key):
+                doc = self.doc({"reports_returned": 2, "reports": [{key: "Sales 4711 archive"}]},
+                               summary="There were 2 blocked process reports and 4711 sessions waited.")
+                self.assertEqual(self.stopped_on(doc), ["4711"])
+
+    def test_a_number_in_a_name_of_the_finding_data_is_stopped_and_a_measured_field_beside_it_still_supports(self):
+        data = {"reports_returned": 2, "top_blocker": {"spid": 55, "object_name": "Sales 4711 archive", "rows": 4711}}
+        doc = self.doc({"reports_returned": 2}, summary="There were 2 blocked process reports and 4711 rows changed.",
+                       finding_data=data)
+        self.assertEqual(self.stopped_on(doc), [])
+        named_only = {"reports_returned": 2, "top_blocker": {"spid": 55, "object_name": "Sales 4711 archive"}}
+        doc = self.doc({"reports_returned": 2}, summary="There were 2 blocked process reports and 4711 rows changed.",
+                       finding_data=named_only)
+        self.assertEqual(self.stopped_on(doc), ["4711"])
+
+    def test_a_number_under_a_name_key_is_not_text(self):
+        doc = self.doc({"object_name": 4711, "reports_returned": 2}, summary="There were 2 blocked process reports and 4711 in the name.")
+        self.assertEqual(self.stopped_on(doc), [])
+
+    def test_a_key_that_only_ends_in_the_letters_of_name_is_not_a_name(self):
+        # `rename` is not a name: only a key whose last word is `name` or `names` is.
+        doc = self.doc({"rename": "Sales 4711 archive", "reports_returned": 2},
+                       summary="There were 2 blocked process reports and 4711 sessions waited.")
+        self.assertEqual(self.stopped_on(doc), [])
+
     def test_a_number_in_the_message_of_a_status_envelope_is_stopped(self):
         doc = self.doc({"status": "empty", "message": "No blocking in the last 4711 minutes.", "reports_returned": 2},
                        summary="There were 2 blocked process reports and none in 4711 minutes.")

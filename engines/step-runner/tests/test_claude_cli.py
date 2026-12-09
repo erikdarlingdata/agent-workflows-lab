@@ -56,13 +56,17 @@ def cli_doc(**kw):
             "duration_ms": 9000, "structured_output": GOOD_RESULT, **kw}
 
 
+# The text of a result of Lite that holds data, which is what a call that worked answers (answer_read).
+READ_ANSWER = json.dumps({"blocked_sessions": 4})
+
+
 def tool_use_event(*ids):
     """An assistant event of the stream with one tool_use block for each id."""
     return {"type": "assistant", "message": {"content": [
         {"type": "tool_use", "id": i, "name": "mcp__lite__get_blocking_stats", "input": {}} for i in ids]}}
 
 
-def result_event(*ids, text="{}", error=False):
+def result_event(*ids, text=READ_ANSWER, error=False):
     """A user event of the stream with one tool_result block for each id, as the CLI writes one for every call."""
     blocks = [{"type": "tool_result", "tool_use_id": i, "content": [{"type": "text", "text": text}]} for i in ids]
     if error:
@@ -102,13 +106,13 @@ def run_of(*names, final=None):
 def run_with_results(*calls, final=None):
     """A run whose stream has these calls of the lite server, each a (tool, server_name, error) with error true for a
     result that has is_error, false for one that worked and None for no result block at all, then the answer call. A
-    fourth item is the text of the result block, which is {} when it is left out."""
+    fourth item is the text of the result block, which is READ_ANSWER when it is left out."""
     events = [{"type": "system", "subtype": "init"}]
     for i, (tool, server, error, *text) in enumerate(calls):
         events.append({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": f"c{i}", "name": "mcp__lite__" + tool, "input": {"server_name": server} if server else {}}]}})
         if error is not None:
-            block = {"type": "tool_result", "tool_use_id": f"c{i}", "content": [{"type": "text", "text": text[0] if text else "{}"}]}
+            block = {"type": "tool_result", "tool_use_id": f"c{i}", "content": [{"type": "text", "text": text[0] if text else READ_ANSWER}]}
             if error:
                 block["is_error"] = True
             events.append({"type": "user", "message": {"content": [block]}})
@@ -872,17 +876,60 @@ class RunWithFakes(unittest.TestCase):
         # empty is a read that found nothing.
         empty = run_with_results(("get_blocking_stats", mine, False, json.dumps({"status": "empty", "message": "none"})))
         self.assertEqual((empty.out["status"], empty.out["messages"]), ("ok", []))
-        # Text that is not a JSON object, a status that is not at the top level or is not text, and a status that is data
-        # keep the rule of is_error alone.
-        for text in ("Error: tool failed", "", json.dumps(["error"]), json.dumps("error"), json.dumps({"error": "boom"}),
-                     json.dumps({"reports": [{"status": "error"}]}), json.dumps({"status": ["error"]}),
-                     json.dumps({"status": "SUCCESS"})):
+        # A status that is not at the top level is data, and data is a call that worked.
+        for text in (json.dumps({"reports": [{"status": "error"}]}), json.dumps({"rows": [{"status": "SUCCESS"}]})):
             with self.subTest(text=text):
                 r = run_with_results(("get_blocking_stats", mine, False, text))
                 self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
         # A call that worked next to one that gave the word is enough.
         one = run_with_results(("get_blocking_stats", mine, False, json.dumps({"status": "error"})), ("get_blocking_stats", mine, False))
         self.assertEqual((one.out["status"], one.out["messages"]), ("ok", []))
+
+    def test_a_result_that_is_not_an_answer_with_data_is_a_failed_call(self):
+        # An answer of Lite is untrusted, and the README of investigation-step lists each of these shapes as "could not
+        # check". Only the prompt held the model to that, so a write-up that cited one of them stayed ok.
+        mine = "test-server-1"
+        message = "the write-up cites get_blocking_stats, whose call failed, so that part is not checked"
+        failed = {
+            "plain text": "Error: tool failed",
+            "no text": "",
+            "a list": json.dumps(["error"]),
+            "a string": json.dumps("error"),
+            "a number": "37",
+            "an empty object": "{}",
+            "only the server and the window": json.dumps({"server": mine, "hours_back": 6}),
+            "only an error": json.dumps({"error": "boom"}),
+            "only a message": json.dumps({"message": "something happened"}),
+            "only a detail": json.dumps({"detail": "something happened"}),
+            "the keys that are not data, with no data": json.dumps(
+                {"server": mine, "hours_back": 6, "error": "x", "message": "y", "detail": "z"}),
+            "only null, empty and empty list values": json.dumps(
+                {"server": mine, "rows": [], "count_text": "", "more": {}, "last": None}),
+            "an unknown status": json.dumps({"status": "SUCCESS", "blocked_sessions": 4}),
+            "a status that is not text": json.dumps({"status": ["ok"], "blocked_sessions": 4}),
+            "status ok and no data": json.dumps({"status": "ok", "server": mine}),
+            "a word of Lite with data": json.dumps({"status": "unavailable", "blocked_sessions": 4}),
+        }
+        for label, text in failed.items():
+            with self.subTest(label):
+                r = run_with_results(("get_blocking_stats", mine, False, text))
+                self.assertEqual((r.out["status"], r.out["continue"], r.out["result"], r.out["messages"]),
+                                 ("unavailable", True, GOOD_RESULT, [message]))
+        worked = {
+            "data and no status": json.dumps({"blocked_sessions": 4}),
+            "data beside the server and the window": json.dumps({"server": mine, "hours_back": 6, "blocked_sessions": 4}),
+            "status ok and data": json.dumps({"status": "ok", "blocked_sessions": 4}),
+            "a count of zero": json.dumps({"blocked_sessions": 0}),
+            "a flag that is false": json.dumps({"collecting": False}),
+            "a list with rows, beside a message": json.dumps({"message": "page 1", "rows": [{"id": 1}]}),
+            "a status inside a row": json.dumps({"runs": [{"status": "error"}]}),
+            "empty with a message": json.dumps({"status": "empty", "message": "no blocking in the window"}),
+            "empty with nothing else": json.dumps({"status": "empty"}),
+        }
+        for label, text in worked.items():
+            with self.subTest(label):
+                r = run_with_results(("get_blocking_stats", mine, False, text))
+                self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
 
     def test_a_call_whose_result_comes_after_the_answer_did_not_work(self):
         # #479: the answer could not have read a result that comes after it, or one made in the same message.
@@ -3040,6 +3087,83 @@ class ListWithinTheTime(unittest.TestCase):
                                  ("unavailable", False, ["the time of the step ran out while Lite answered"], []))
 
 
+def lite_answer_of(rows):
+    """The body of a tools/call answer whose one text block is a JSON object with `rows` strings of 1000 characters."""
+    text = json.dumps({"rows": ["x" * 1000] * rows})
+    return json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": text}]}}).encode()
+
+
+class LiteAnswerCap(unittest.TestCase):
+    """An answer of Lite is read in full only up to a cap, and a call that has a deadline gets the time that is left of it."""
+
+    def served(self, rows):
+        body = lite_answer_of(rows)
+        lite = ScriptedServer(lambda _body, _n: (200, {"Content-Type": "application/json"}, body))
+        self.addCleanup(lite.close)
+        return lite, len(body)
+
+    def test_an_answer_over_the_cap_is_a_failed_call_and_nothing_of_it_is_read(self):
+        lite, size = self.served(5000)
+        self.assertGreater(size, 5 * 1000 * 1000, "the body is well over any cap of a few MB")
+        with self.assertRaises(RuntimeError) as caught:
+            claude_cli.call_lite_tool(lite.url, SECRET, "get_collection_log", {"server_name": "test-server-1"})
+        self.assertEqual(str(caught.exception), f"Lite's answer is over {claude_cli.MAX_ANSWER_BYTES} bytes, so it is not read")
+        self.assertNotIsInstance(caught.exception, claude_cli.LiteCallError)
+
+    def test_an_answer_well_under_the_cap_is_read(self):
+        lite, size = self.served(1000)
+        self.assertLess(size, 2 * 1000 * 1000)
+        answer = claude_cli.call_lite_tool(lite.url, SECRET, "get_collection_log", {"server_name": "test-server-1"})
+        self.assertEqual(len(answer["rows"]), 1000)
+
+    def test_a_list_of_tools_over_the_cap_is_refused_too(self):
+        lite, _ = self.served(5000)
+        with self.assertRaises(RuntimeError) as caught:
+            claude_cli.list_lite_tools(lite.url, SECRET)
+        self.assertEqual(str(caught.exception), f"Lite's answer is over {claude_cli.MAX_ANSWER_BYTES} bytes, so it is not read")
+
+    def test_a_call_gets_at_most_the_time_left_of_the_step_and_the_deadline_itself(self):
+        clock = FakeClock()
+        seen = []
+
+        def post(url, token, method, params, timeout, deadline=None, _clock=None):
+            seen.append((timeout, deadline))
+            return {"result": {"content": [{"type": "text", "text": json.dumps({"rows": [1]})}]}}
+
+        with unittest.mock.patch.object(claude_cli, "_mcp_post", post):
+            claude_cli.call_lite_tool("http://127.0.0.1:9/", SECRET, "t", {}, deadline=clock.now + 20, clock=clock)
+            claude_cli.call_lite_tool("http://127.0.0.1:9/", SECRET, "t", {}, deadline=clock.now + 500, clock=clock)
+            claude_cli.call_lite_tool("http://127.0.0.1:9/", SECRET, "t", {})
+        self.assertEqual(seen, [(20, clock.now + 20), (60, clock.now + 500), (60, None)])
+
+    def test_a_call_with_no_time_left_is_not_made(self):
+        clock = FakeClock()
+        seen = []
+        with unittest.mock.patch.object(claude_cli, "_mcp_post", lambda *args: seen.append(args)):
+            with self.assertRaises(RuntimeError) as caught:
+                claude_cli.call_lite_tool("http://127.0.0.1:9/", SECRET, "t", {}, deadline=clock.now, clock=clock)
+        self.assertEqual(str(caught.exception), "the time of the step ran out before Lite was called")
+        self.assertEqual(seen, [])
+
+    def test_a_lite_that_trickles_its_body_is_stopped_at_the_deadline_of_a_call(self):
+        def slowly(wfile):
+            for _ in range(60):
+                try:
+                    wfile.write(b" ")
+                    wfile.flush()
+                except OSError:
+                    return
+                time.sleep(0.05)
+
+        lite = ScriptedServer(lambda body, n: (200, {"Content-Type": "application/json", "Content-Length": "100000"}, slowly))
+        self.addCleanup(lite.close)
+        started = time.monotonic()
+        with self.assertRaises(RuntimeError) as caught:
+            claude_cli.call_lite_tool(lite.url, SECRET, "t", {}, deadline=started + 0.4)
+        self.assertEqual(str(caught.exception), "the time of the step ran out while Lite answered")
+        self.assertLess(time.monotonic() - started, 2.5, "the 3 s of the trickle were not waited for")
+
+
 class StepBudget(unittest.TestCase):
     """#492 item 3: the token command, the list and the CLI share the time that the runner gave the step. That time is
     timeout_seconds of the step in steps.json, less the margin for the kill."""
@@ -3586,6 +3710,16 @@ RUNNER_PLANTS = [
      "ListWithinTheTime.test_a_lite_that_trickles_its_body_or_its_head_is_stopped_near_the_deadline_of_the_list"),
     ("the post is given no deadline", 'params, timeout, deadline, clock)["result"]', 'params, timeout)["result"]',
      "ListWithinTheTime.test_the_step_answers_unavailable_with_the_time_ran_out_text_when_lite_trickles"),
+    ("the answer of Lite is read with no cap", "                if read > MAX_ANSWER_BYTES:\n                    raise RuntimeError(ANSWER_TOO_LONG)\n", "",
+     "LiteAnswerCap.test_an_answer_over_the_cap_is_a_failed_call_and_nothing_of_it_is_read"),
+    ("a call of a tool is given no deadline", '{"name": name, "arguments": arguments}, timeout, deadline, clock)',
+     '{"name": name, "arguments": arguments}, timeout)',
+     "LiteAnswerCap.test_a_call_gets_at_most_the_time_left_of_the_step_and_the_deadline_itself"),
+    ("a call of a tool gets the whole timeout and not the time left", "        timeout = min(timeout, deadline - clock())\n        if timeout <= 0:\n            raise RuntimeError(f\"{STEP_TIME_USED_UP} before Lite was called\")",
+     "        if timeout <= 0:\n            raise RuntimeError(f\"{STEP_TIME_USED_UP} before Lite was called\")",
+     "LiteAnswerCap.test_a_call_gets_at_most_the_time_left_of_the_step_and_the_deadline_itself"),
+    ("a call of a tool with no time left is made", "        if timeout <= 0:\n            raise RuntimeError(f\"{STEP_TIME_USED_UP} before Lite was called\")\n",
+     "", "LiteAnswerCap.test_a_call_with_no_time_left_is_not_made"),
     ("a socket timeout at the end of the time of the step is not said as that",
      "        if isinstance(reason, TimeoutError) and deadline is not None and (limited or clock() >= deadline):",
      "        if False:",
@@ -3607,23 +3741,42 @@ RUNNER_PLANTS = [
     ("only the first cited tool is looked at", '    return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t not in called))',
      '    return list(dict.fromkeys(t for t in cited[:1] if isinstance(t, str) and t not in called))',
      "RunWithFakes.test_a_write_up_that_cites_a_tool_with_no_call_is_not_checked"),
-    ("a failed call is read as a good one", '    bad = bool(block.get("is_error")) or _result_status(block.get("content")) in failed_words',
-     '    bad = _result_status(block.get("content")) in failed_words',
+    ("a failed call is read as a good one", '    bad = bool(block.get("is_error")) or not answer_read(block.get("content"))',
+     '    bad = not answer_read(block.get("content"))',
      "RunWithFakes.test_a_cited_tool_whose_only_call_failed_is_not_checked"),
     ("a call with no result block counts as one that worked", "        if call_id is None or call_id not in results:\n            return True",
      "        if call_id is None or call_id not in results:\n            return False",
      "RunWithFakes.test_a_cited_tool_whose_only_call_failed_is_not_checked"),
-    ("a result with a status word of Lite is a call that worked", '    bad = bool(block.get("is_error")) or _result_status(block.get("content")) in failed_words',
+    ("a result with a status word of Lite is a call that worked", '    bad = bool(block.get("is_error")) or not answer_read(block.get("content"))',
      '    bad = bool(block.get("is_error"))',
      "RunWithFakes.test_a_result_with_a_status_word_of_lite_for_a_part_it_could_not_give_is_a_failed_call"),
-    ("the status words of a failed call lack refused",
-     '        failed_words = tuple(w for w in getattr(checks, "TOOL_STATUS_WORDS", ()) if w != "not_called")',
-     '        failed_words = tuple(w for w in getattr(checks, "TOOL_STATUS_WORDS", ()) if w not in ("not_called", "refused"))',
-     "RunWithFakes.test_a_result_with_a_status_word_of_lite_for_a_part_it_could_not_give_is_a_failed_call"),
-    ("the status words of a failed call include empty",
-     '        failed_words = tuple(w for w in getattr(checks, "TOOL_STATUS_WORDS", ()) if w != "not_called")',
-     '        failed_words = tuple(getattr(checks, "TOOL_STATUS_WORDS", ())) + ("empty",)',
-     "RunWithFakes.test_a_result_with_a_status_word_of_lite_for_a_part_it_could_not_give_is_a_failed_call"),
+    ("a result that is not an answer with data is a call that worked", '    bad = bool(block.get("is_error")) or not answer_read(block.get("content"))',
+     '    bad = bool(block.get("is_error"))', CASE),
+    ("text that is not JSON is an answer that read", '        doc = json.loads(_result_text(content))\n    except (ValueError, RecursionError):\n        return False\n',
+     '        doc = json.loads(_result_text(content))\n    except (ValueError, RecursionError):\n        return True\n', CASE),
+    ("JSON that is not an object is an answer that read", '    if not isinstance(doc, dict):\n        return False\n    status = doc.get("status", "ok")',
+     '    if not isinstance(doc, dict):\n        return True\n    status = doc.get("status", "ok")', CASE),
+    ("an unknown status is an answer that read", '    if status != "ok":\n        return False\n',
+     '    if status in ("error", "refused", "invalid", "unavailable", "not_collected", "precondition"):\n        return False\n', CASE),
+    ("a status of Lite with data is an answer that read", '    if status != "ok":\n        return False\n',
+     '    if status != "ok":\n        return bool(doc)\n', CASE),
+    ("empty is not an answer that read", '    if status == "empty":\n        return True\n', "", CASE),
+    ("an object with no data is an answer that read", '    return any(k not in ANSWER_NO_DATA_KEYS and v not in (None, "", [], {}) for k, v in doc.items())',
+     "    return True", CASE),
+    ("the server and the window are data", 'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")',
+     'ANSWER_NO_DATA_KEYS = ("status", "error", "message", "detail")', CASE),
+    ("an error is data", 'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")',
+     'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "message", "detail")', CASE),
+    ("a message is data", 'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")',
+     'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "detail")', CASE),
+    ("a detail is data", 'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")',
+     'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message")', CASE),
+    ("a status is data", 'ANSWER_NO_DATA_KEYS = ("status", "server", "hours_back", "error", "message", "detail")',
+     'ANSWER_NO_DATA_KEYS = ("server", "hours_back", "error", "message", "detail")', CASE),
+    ("an empty list, text, object or null is data", '    return any(k not in ANSWER_NO_DATA_KEYS and v not in (None, "", [], {}) for k, v in doc.items())',
+     "    return any(k not in ANSWER_NO_DATA_KEYS and v is not None for k, v in doc.items())", CASE),
+    ("a count of zero is not data", '    return any(k not in ANSWER_NO_DATA_KEYS and v not in (None, "", [], {}) for k, v in doc.items())',
+     "    return any(k not in ANSWER_NO_DATA_KEYS and bool(v) for k, v in doc.items())", CASE),
     ("a result that comes after the answer call counts", '        return bad or (answer_at is not None and position > answer_at)',
      '        return bad', "RunWithFakes.test_a_call_whose_result_comes_after_the_answer_did_not_work"),
     ("a name that ends with the answer name is the answer call", '        tool_calls -= sum(1 for n in tool_names if n == ANSWER_TOOL)',

@@ -73,12 +73,15 @@ def evidence_line(item):
 # `context` and `ghost` are not read as `text` and `host`. The match is in lower case and ignores spaces at the ends. Each
 # word may take a plural `s` (`messages`, `errors`), except `hint`: the `hints` of an empty envelope is an object that
 # holds a date Lite measured. `detail` is the key of a status envelope beside `error` and `message`. `transaction_name`
-# and `input_buffer` are texts that one session controls. `queries` and `batches` are not listed, because the `query_text`
+# and `input_buffer` are texts that one session controls. `name` takes every key that ends in `_name` (`object_name`,
+# `database_name`, `server_name`): anyone who can create an object on a monitored server chooses its name, so digits in
+# it must not support a number of the write-up. A write-up that quotes a name with digits then stops at the number
+# check, which is the safe side. `queries` and `batches` are not listed, because the `query_text`
 # inside each of their rows is. A name that is not here is not read as text, and neither is a camelCase or a hyphen key,
 # because Lite answers in snake_case. That is the limit that the number check README lists.
 COLLECTED_TEXT_KEY = re.compile(
     r"(?:^|_)(?:(?:text|sql|statement|batch|command|query|xml|plan|message|note|error|detail|reason|description"
-    r"|application|app|program|host|hostname|login|user|username|transaction_name|input_buffer)s?|hint)(?:_name)?\Z"
+    r"|application|app|program|host|hostname|login|user|username|name|transaction_name|input_buffer)s?|hint)(?:_name)?\Z"
 )
 
 # The resource of a lock that `sp_getapplock` takes, as `wait_resource` shows it: `APPLICATION: 5:0:[name]:(8e14701f)`.
