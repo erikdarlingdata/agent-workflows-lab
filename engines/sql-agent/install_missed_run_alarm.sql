@@ -19,8 +19,9 @@ again: a job, a proxy or a credential that exists is updated, not made twice, a 
 lost its step or its server gets them back, and the job history is kept. The schedule is
 made once and then left alone, so a schedule that someone changed by hand stays changed.
 A rerun does not change whether the job is enabled, and says so when the job or the schedule is
-disabled. The script stops, before it changes anything, when a job or a schedule of these names
-exists that it did not make (50114, 50115), when alarm_folder makes the step output path longer
+disabled. The script stops, before it changes anything, when a job of this name exists that it did
+not make (50114), when a schedule of this name exists that is not attached to the job (50115: drop
+or rename it, it may be one that an earlier run made and left, then run again), when alarm_folder makes the step output path longer
 than the 200 characters that msdb keeps (50117), and when the proxy login is disabled (50116).
 
     sqlcmd -S <server> -d AgentWorkflowsLab -E -b -i install_missed_run_alarm.sql ^
@@ -138,9 +139,11 @@ END;
 The step writes its output to alarm_folder\state\job-output.txt, and the column that holds that
 path (msdb.dbo.sysjobsteps.output_file_name, and the parameter of sp_add_jobstep) is nvarchar(200).
 A longer path would be cut with no error, while the command keeps the full folder, so the output
-would go to a file that nobody expects. Stop instead.
+would go to a file that nobody expects. Stop instead. The length is counted in UTF-16 code units,
+as msdb stores them: DATALENGTH / 2. LEN counts a character outside the BMP once under a
+supplementary-character (_SC) collation, while the column holds two units for it.
 */
-IF LEN(N'$(alarm_folder)\state\job-output.txt') > 200
+IF DATALENGTH(N'$(alarm_folder)\state\job-output.txt') / 2 > 200
 BEGIN
     THROW 50117, N'alarm_folder is too long: the step output path, alarm_folder plus \state\job-output.txt, may hold at most 200 characters (the limit of the output file name of a job step in msdb). Use a shorter folder.', 1;
 END;
@@ -171,8 +174,13 @@ A job or a schedule with these names that this script did not make must not be t
 with only a role in msdb can make them first, and the script would then make that login's job run
 as sa. The script's own job has no step but step 1 (or none yet, after a run that stopped half
 way), starts at step 1, is never deleted by Agent, and is owned by sa (sid 0x01), so a rerun
-passes. The schedule belongs to sa or to the login that runs this script, there is one of that
-name, and the job has no other schedule. Both checks come before anything is changed.
+passes. The schedule is the one that is attached to the job: only a sysadmin can attach a schedule
+to a job that sa owns, so a schedule that a login with only a role in msdb made, and handed to sa,
+is not attached and stops here, whoever owns it. The owner is not tested: sp_add_schedule gives a
+new schedule to the login that runs the script, so a rerun by another sysadmin must pass. There is
+one schedule of that name, and the job has no schedule of another name. A schedule that an earlier
+run made and did not attach, because it stopped half way, stops here too. Both checks come before
+anything is changed.
 */
 IF EXISTS
 (
@@ -205,8 +213,16 @@ IF EXISTS
         1/0
     FROM msdb.dbo.sysschedules AS s
     WHERE s.name = N'missed-run-alarm hourly'
-    AND   s.owner_sid <> 0x01
-    AND   s.owner_sid <> SUSER_SID()
+    AND   NOT EXISTS
+    (
+        SELECT
+            1/0
+        FROM msdb.dbo.sysjobschedules AS jsc
+        JOIN msdb.dbo.sysjobs AS j
+          ON j.job_id = jsc.job_id
+        WHERE jsc.schedule_id = s.schedule_id
+        AND   j.name = N'missed-run-alarm'
+    )
 )
 OR
 (
@@ -228,7 +244,7 @@ OR EXISTS
     AND   s.name <> N'missed-run-alarm hourly'
 )
 BEGIN
-    THROW 50115, N'The schedule missed-run-alarm hourly belongs to another login or exists more than once, or the job missed-run-alarm has a schedule of another name. The script does not take them over. Drop or rename that schedule, or detach the other schedule, then run this script again.', 1;
+    THROW 50115, N'A schedule named missed-run-alarm hourly exists that is not attached to the job missed-run-alarm, or exists more than once, or the job missed-run-alarm has a schedule of another name. The script does not attach or take over a schedule it did not attach itself. The schedule may be one this script made, when an earlier run stopped half way, so check it first. Drop or rename that schedule, or detach the other schedule from the job, then run this script again.', 1;
 END;
 
 /*
@@ -885,7 +901,7 @@ END;
 /*
 Every hour at minute 10. Local time does not matter for an hourly run. Freq type 4 is daily,
 sub-day type 8 is hours. The schedule is taken by its id, from the one row of that name (the
-check at the top stopped when it belongs to another login or exists twice), or from
+check at the top stopped when it is not attached to the job or exists twice), or from
 sp_add_schedule when it is new, and attached by that id.
 */
 DECLARE

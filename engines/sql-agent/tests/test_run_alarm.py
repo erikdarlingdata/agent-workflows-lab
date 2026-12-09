@@ -2693,12 +2693,33 @@ INSTALL_PLANTS = [
     ("the stop for a job of this name leaves out the start step", "install", "OR j.start_step_id <> 1 OR j.delete_level", "OR j.delete_level"),
     ("the stop for a job of this name leaves out the delete level", "install", "OR j.delete_level <> 0 OR EXISTS", "OR EXISTS"),
     ("the stop for a job of this name leaves out the other steps", "install", "AND js.step_id <> 1 ) ) ) BEGIN THROW 50114", "AND js.step_id <> 99 ) ) ) BEGIN THROW 50114"),
-    ("the stop for a schedule of this name leaves out the owner", "install", "AND s.owner_sid <> 0x01 AND s.owner_sid <> SUSER_SID() )", "AND 1 = 0 )"),
+    # Round 1 of PR 42 (findings 1 and 2): the stop is "a schedule of the name that the alarm job does not hold", with no test of the owner.
+    ("the stop for a schedule of this name leaves out the test that the job holds it", "install",
+     "AND NOT EXISTS ( SELECT 1/0 FROM msdb.dbo.sysjobschedules AS jsc JOIN msdb.dbo.sysjobs AS j ON j.job_id = jsc.job_id WHERE jsc.schedule_id = s.schedule_id AND j.name = N'missed-run-alarm' ) )",
+     "AND 1 = 0 )"),
+    ("the schedule that the job holds is not the schedule of this name", "install", "WHERE jsc.schedule_id = s.schedule_id AND j.name = N'missed-run-alarm'",
+     "WHERE 1 = 1 AND j.name = N'missed-run-alarm'"),
+    ("a schedule that any job holds passes the stop", "install", "WHERE jsc.schedule_id = s.schedule_id AND j.name = N'missed-run-alarm'",
+     "WHERE jsc.schedule_id = s.schedule_id AND j.name <> N'x'"),
+    ("the stop for a schedule of this name tests the owner again", "install", "WHERE s.name = N'missed-run-alarm hourly' AND NOT EXISTS",
+     "WHERE s.name = N'missed-run-alarm hourly' AND s.owner_sid <> 0x01 AND s.owner_sid <> SUSER_SID() AND NOT EXISTS"),
+    ("the id of an existing schedule is read from any schedule", "install", "WHERE s.name = @schedule_name ); IF @schedule_id IS NULL", "WHERE 1 = 1 ); IF @schedule_id IS NULL"),
+    ("sp_add_schedule runs when the schedule exists", "install", "IF @schedule_id IS NULL BEGIN EXECUTE msdb.dbo.sp_add_schedule", "IF 1 = 1 BEGIN EXECUTE msdb.dbo.sp_add_schedule"),
+    ("sp_add_schedule never runs", "install", "IF @schedule_id IS NULL BEGIN EXECUTE msdb.dbo.sp_add_schedule", "IF @schedule_id IS NOT NULL BEGIN EXECUTE msdb.dbo.sp_add_schedule"),
+    ("the attach test does not look for the schedule", "install", "AND js.schedule_id = @schedule_id ) BEGIN EXECUTE msdb.dbo.sp_attach_schedule",
+     "AND 1 = 1 ) BEGIN EXECUTE msdb.dbo.sp_attach_schedule"),
+    ("the warning of a disabled job reads any job", "install", "WHERE j.name = @job_name AND j.enabled = 0 ) BEGIN RAISERROR", "WHERE 1 = 1 AND j.enabled = 0 ) BEGIN RAISERROR"),
+    ("the warning of a disabled schedule reads any schedule", "install", "WHERE s.schedule_id = @schedule_id AND s.enabled = 0 ) BEGIN RAISERROR",
+     "WHERE 1 = 1 AND s.enabled = 0 ) BEGIN RAISERROR"),
+    ("the length of the output path is counted in characters", "install", "IF DATALENGTH(N'$(alarm_folder)\\state\\job-output.txt') / 2 > 200",
+     "IF LEN(N'$(alarm_folder)\\state\\job-output.txt') > 200"),
+    ("the length of the output path is counted in bytes", "install", "IF DATALENGTH(N'$(alarm_folder)\\state\\job-output.txt') / 2 > 200",
+     "IF DATALENGTH(N'$(alarm_folder)\\state\\job-output.txt') > 200"),
     ("the stop for a schedule of this name leaves out the second schedule of that name", "install", "WHERE s.name = N'missed-run-alarm hourly' ) > 1 OR EXISTS",
      "WHERE s.name = N'missed-run-alarm hourly' ) > 99 OR EXISTS"),
     ("the stop for another schedule of the job is gone", "install", "AND s.name <> N'missed-run-alarm hourly' ) BEGIN THROW 50115", "AND s.name <> N'x' ) BEGIN THROW 50115"),
     ("the stop for a disabled proxy login leaves out the disabled flag", "install", "AND sp.is_disabled = 1 )", "AND sp.is_disabled = 0 )"),
-    ("the stop for a long alarm_folder is off by one", "install", "> 200 BEGIN THROW 50117", "> 201 BEGIN THROW 50117"),
+    ("the stop for a long alarm_folder is off by one", "install", "/ 2 > 200 BEGIN THROW 50117", "/ 2 > 201 BEGIN THROW 50117"),
     ("the schedule is attached by name", "install", "sp_attach_schedule @job_name = @job_name, @schedule_id = @schedule_id;",
      "sp_attach_schedule @job_name = @job_name, @schedule_name = @schedule_name;"),
     ("the id of a new schedule is not taken from sp_add_schedule", "install", "@schedule_id = @schedule_id OUTPUT", "@schedule_id = @schedule_id"),
@@ -3090,8 +3111,11 @@ JOB_STOP = (
     r"OR j\.delete_level <> 0 OR EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobsteps AS js WHERE js\.job_id = j\.job_id AND js\.step_id <> 1 \) \) \) "
     r"BEGIN THROW 50114,")
 SCHEDULE_STOP = (
-    r"IF EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = N'missed-run-alarm hourly' AND s\.owner_sid <> 0x01 "
-    r"AND s\.owner_sid <> SUSER_SID\(\) \) OR \( SELECT COUNT_BIG\(\*\) FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = N'missed-run-alarm hourly' \) > 1 "
+    # A schedule of the name that is not attached to the alarm job stops. The owner is not tested: sp_add_schedule gives a new schedule to the login
+    # that ran the script, so a rerun by another sysadmin has to pass (round 1 of PR 42, findings 1 and 2).
+    r"IF EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = N'missed-run-alarm hourly' AND NOT EXISTS \( SELECT 1/0 "
+    r"FROM msdb\.dbo\.sysjobschedules AS jsc JOIN msdb\.dbo\.sysjobs AS j ON j\.job_id = jsc\.job_id WHERE jsc\.schedule_id = s\.schedule_id "
+    r"AND j\.name = N'missed-run-alarm' \) \) OR \( SELECT COUNT_BIG\(\*\) FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = N'missed-run-alarm hourly' \) > 1 "
     r"OR EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobs AS j JOIN msdb\.dbo\.sysjobschedules AS jsc ON jsc\.job_id = j\.job_id "
     r"JOIN msdb\.dbo\.sysschedules AS s ON s\.schedule_id = jsc\.schedule_id WHERE j\.name = N'missed-run-alarm' AND s\.name <> N'missed-run-alarm hourly' \) "
     r"BEGIN THROW 50115,")
@@ -3112,17 +3136,62 @@ def job_problems(install):
         problems.append("a schedule of this name that belongs to another login or exists twice, or another schedule of the job, does not stop with 50115")
     if not re.search(LOGIN_STOP, install):
         problems.append("a disabled proxy login does not stop with 50116 before its rights are read")
-    if "IF LEN(N'$(alarm_folder)\\state\\job-output.txt') > 200 BEGIN THROW 50117," not in install:
-        problems.append("an alarm_folder that makes the output path longer than 200 characters does not stop with 50117")
+    # The length of the path is counted in UTF-16 code units, as msdb stores it: LEN counts a character outside the BMP once under an _SC collation.
+    if "IF DATALENGTH(N'$(alarm_folder)\\state\\job-output.txt') / 2 > 200 BEGIN THROW 50117," not in install:
+        problems.append("an alarm_folder that makes the output path longer than 200 UTF-16 code units does not stop with 50117")
     if "@schedule_id = @schedule_id OUTPUT" not in install or "sp_attach_schedule @job_name = @job_name, @schedule_id = @schedule_id;" not in install:
         problems.append("the schedule is not taken from sp_add_schedule and attached by its id")
+    # The decisions about the schedule id and the warnings (round 1 of PR 42, finding 3), each one bound to its own line.
+    if not re.search(SCHEDULE_ID_LOOKUP, install):
+        problems.append("the id of an existing schedule is not read from the schedule of this name")
+    if not re.search(SCHEDULE_ADD_WHEN_NEW, install):
+        problems.append("sp_add_schedule does not run only when there is no schedule of this name")
+    if not re.search(SCHEDULE_ATTACH_TEST, install):
+        problems.append("the schedule is not attached only when the job does not hold it yet")
     if "schedule_enabled = s.enabled" not in install:
         problems.append("the last row does not show schedule_enabled")
-    if not re.search(r"j\.enabled = 0 \) BEGIN RAISERROR\(N'Warning: the job [^']*', 0, 1\) WITH NOWAIT; END;", install):
-        problems.append("a disabled job is not warned about")
-    if not re.search(r"s\.enabled = 0 \) BEGIN RAISERROR\(N'Warning: the schedule [^']*', 0, 1\) WITH NOWAIT; END;", install):
-        problems.append("a disabled schedule is not warned about")
+    if not re.search(r"FROM msdb\.dbo\.sysjobs AS j WHERE j\.name = @job_name AND j\.enabled = 0 \) BEGIN RAISERROR\(N'Warning: the job [^']*', 0, 1\) WITH NOWAIT; END;", install):
+        problems.append("a disabled job is not warned about, or the warning does not read the job of this name")
+    if not re.search(r"FROM msdb\.dbo\.sysschedules AS s WHERE s\.schedule_id = @schedule_id AND s\.enabled = 0 \) BEGIN RAISERROR\(N'Warning: the schedule [^']*', 0, 1\) WITH NOWAIT; END;", install):
+        problems.append("a disabled schedule is not warned about, or the warning does not read the schedule that the script uses")
+    problems.extend(stop_position_problems(install))
     return problems
+
+
+# Each stop of 50114, 50115 and 50117 comes before the first statement that changes anything, as the header of the script and the README say:
+# the first sp_add_job, and the first statement of the proxy block that makes a login, a credential or a proxy.
+FIRST_CHANGES = ("EXECUTE msdb.dbo.sp_add_job", "CREATE LOGIN", "CREATE CREDENTIAL", "ALTER CREDENTIAL", "sp_add_proxy", "sp_update_proxy")
+
+
+def stop_position_problems(install):
+    problems = []
+    changes = [install.index(marker) for marker in FIRST_CHANGES if marker in install]
+    if "EXECUTE msdb.dbo.sp_add_job" not in install:
+        return ["the install script has no sp_add_job, so the position of the stops cannot be checked"]
+    first_change = min(changes)
+    for code in ("50114", "50115", "50117"):
+        throw = install.find(f"THROW {code},")
+        if throw < 0:
+            problems.append(f"THROW {code} is not in the install script")
+        elif throw > first_change:
+            problems.append(f"THROW {code} comes after the first statement that changes something, so the script changes things before it stops")
+    return problems
+
+
+def move_stop_to_the_end(install, code):
+    """The text of the install script with the whole IF block of THROW <code> moved after its last statement. The block starts at the first IF
+    after the statement before it (a block of these stops holds no semicolon until its END;), so a block with a nested EXISTS moves whole."""
+    throw = install.index(f"THROW {code},")
+    end = install.index("END;", throw) + len("END;")
+    start = install.rfind("; IF ", 0, throw) + 2
+    return install[:start] + install[end:].lstrip() + " " + install[start:end]
+
+
+SCHEDULE_ID_LOOKUP = r"DECLARE @schedule_id integer = \( SELECT s\.schedule_id FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = @schedule_name \); "
+SCHEDULE_ADD_WHEN_NEW = r"IF @schedule_id IS NULL BEGIN EXECUTE msdb\.dbo\.sp_add_schedule "
+SCHEDULE_ATTACH_TEST = (
+    r"IF NOT EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobschedules AS js JOIN msdb\.dbo\.sysjobs AS j ON j\.job_id = js\.job_id "
+    r"WHERE j\.name = @job_name AND js\.schedule_id = @schedule_id \) BEGIN EXECUTE msdb\.dbo\.sp_attach_schedule ")
 
 
 class InstallScriptTests(unittest.TestCase):
@@ -3251,8 +3320,19 @@ class InstallScriptTests(unittest.TestCase):
                 found = install_problems(planted, live) if where == "install" else install_problems(install, planted)
                 self.assertTrue(found, f"the planted defect '{what}' passed")
 
+    def test_the_stops_come_before_the_first_change_and_a_stop_moved_to_the_end_is_found(self):
+        # Round 1 of PR 42, finding 3: the header and the README say the stops of 50114, 50115 and 50117 come before anything is changed.
+        install = single_spaced(INSTALL)
+        self.assertEqual(stop_position_problems(install), [])
+        for code in ("50114", "50115", "50117"):
+            with self.subTest(stop=code):
+                moved = move_stop_to_the_end(install, code)
+                self.assertEqual(sorted(moved.split()), sorted(install.split()), "the move changed the words of the script")
+                self.assertTrue(stop_position_problems(moved), f"THROW {code} at the end of the script passed")
+                self.assertTrue(job_problems(moved), f"THROW {code} at the end of the script passed job_problems")
 
-WRAPPER = os.path.join(os.path.dirname(HERE), "install_missed_run_alarm.ps1")
+
+WRAPPER =os.path.join(os.path.dirname(HERE), "install_missed_run_alarm.ps1")
 # The stub that stands in for sqlcmd: it records its arguments and whether proxy_password, and the right value, is in its environment, and exits
 # with the code in STUB_EXIT. The password of the tests is a test value.
 STUB_PY = """import json, os, sys
