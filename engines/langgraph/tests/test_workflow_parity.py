@@ -23,8 +23,12 @@ It prints one FLAG line for each point and exits 1 if one fails:
   and a row for each Lite tool of the morning check;
 - workflow-record-envelope: each row of calls.jsonl that record_step.py wrote has the `status` and `continue` of the envelope
   that the runner gave the graph for that call;
+- workflow-volatile-fractions: normalize reads a stamp of the run's own clock the same for a fraction of 0 to 6 digits, and
+  for Python 3.10's fromisoformat (3 or 6 digits only), which the point runs under on every Python;
 - workflow-plant-*: a plant for each rule, which the rule must catch: a fixture with one row edited, a `server` of `prod-1`, a
-  workflow file with a collectors value, a fixture with the stop at one id removed, and a fixture with a Lite tool call left out.
+  workflow file with a collectors value, a fixture with the stop at one id removed, a fixture with a Lite tool call left out,
+  a fixture with a start_run, gate, write or tool row changed (workflow-plant-night-*, caught by the reach point's reader), and
+  the bare fromisoformat in volatile (workflow-plant-volatile-bare-parse).
 """
 
 import argparse
@@ -40,6 +44,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import unittest.mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -105,10 +110,22 @@ LEDGER_KEY = re.compile(r"langgraph-[\w-]+")
 TIME_KEYS = {"iat", "exp", "nbf", "duration_ms", "elapsed_ms", "elapsed_seconds"}
 
 
+REAL_FROMISOFORMAT = datetime.datetime.fromisoformat
+INSTANT_PARTS = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?Z")
+
+
 def volatile(instant, now):
-    """True for a time that the run read from its own clock (within a week of it), false for one of the recorded night."""
+    """True for a time that the run read from its own clock (within a week of it), false for one of the recorded night.
+
+    The stamp is read by its shape, not by datetime.fromisoformat: approval_gate.iso_exact strips the trailing zeros of the
+    fraction, so a stamp has 0 to 6 digits of it, and Python 3.10's fromisoformat takes only 3 or 6 (about 1 stamp in 10 has 5),
+    so the answer would depend on the Python version."""
+    m = INSTANT_PARTS.fullmatch(instant)
+    if not m:
+        return False
+    *whole, fraction = m.groups()
     try:
-        when = datetime.datetime.fromisoformat(instant.replace("Z", "+00:00"))
+        when = datetime.datetime(*map(int, whole), int(((fraction or "") + "000000")[:6]), tzinfo=datetime.timezone.utc)
     except ValueError:
         return False
     return abs((now - when).total_seconds()) < 7 * 86400
@@ -469,9 +486,17 @@ def night_problems(fixture):
     ledger = [(r["call"], r["run_status"]) for r in c["ledger"]]
     if ledger[:1] != [("start_run", None)] or ("finish_run", "incomplete") not in ledger:
         bad.append(f"ledger {ledger}")
+    starts = [r for r in step("morning-check-run-ledger") if (r["body"] or {}).get("call") == "start_run"]
+    if len(starts) != 1 or (starts[0]["status"], starts[0]["continue"]) != ("ok", True):
+        bad.append(f"start_run {[(r['status'], r['continue']) for r in starts]}")
     gates = {(r["body"] or {}).get("server") for r in step("morning-check-read-collection-log")}
     if gates != set(SERVERS):
         bad.append(f"logs of {sorted(gates, key=str)}")
+    # One gate row for each server, in the order of SERVERS (the loop runs them one after the other): the fourth, lab-d, is the
+    # one that stops (not_collected, continue false) and the loop goes on with lab-e.
+    answered = [(r["status"], r["continue"]) for r in step("collection-health-gate")]
+    if answered != [("ok", True)] * 3 + [("not_collected", False), ("ok", True)]:
+        bad.append(f"gates {answered}")
     builds = step("morning-check-build-findings")
     found = sorted(f.get("id") if isinstance(f, dict) else f for f in ((builds[0]["answer"] or {}).get("findings") or [])) if builds else []
     if not builds or builds[0]["status"] != "not_collected" or found != sorted(FINDINGS) or builds[0]["continue"] is not True:
@@ -480,8 +505,12 @@ def night_problems(fixture):
     if not inv or not all(r["status"] == "ok" and '"model": "replay"' in json.dumps(r["answer"]) for r in inv):
         bad.append("investigation")
     writes = step("morning-check-write-report-with-ledger")
-    if not writes or field(writes[0]["answer"], "findings_complete") is not False:
-        bad.append("write findings_complete")
+    if not writes or field(writes[0]["answer"], "findings_complete") is not False or writes[0]["continue"] is not True:
+        bad.append("write findings_complete or continue")
+    # A tool never branches: every Lite tool row of the fixture has a null `continue`.
+    branching = sorted({r["step"] for case in fixture["cases"] for r in case["rows"] if r["kind"] == "tool" and r["continue"] is not None})
+    if branching:
+        bad.append(f"tool rows with a continue: {branching}")
     return bad
 
 
@@ -555,6 +584,97 @@ def check_all(fixture_text, fresh):
     ok &= flag("workflow-plant-tool-call-left-out",
                not check_generated(dump(bare), fresh_text) and any("get_server_config" in m for m in reach_problems(bare)),
                f"reach: {reach_problems(bare)[:2]}")
+    ok &= night_plants(fixture_text)
+    ok &= volatile_points()
+    return ok
+
+
+def night_plants(fixture_text):
+    """Plants for the points of lab-night-1 that night_problems reads: each edits a copy of the committed rows, and the reach
+    point (night_problems, not the compare with --print) must name it."""
+    def rows(fixture, step):
+        return [r for r in fixture["cases"][0]["rows"] if r["kind"] == "step" and r["step"] == step]
+
+    def start_run_stops(f):
+        next(r for r in rows(f, "morning-check-run-ledger") if r["body"]["call"] == "start_run")["continue"] = False
+
+    def gate_continue_flipped(f):
+        rows(f, "collection-health-gate")[3]["continue"] = True
+
+    def gate_status_changed(f):
+        rows(f, "collection-health-gate")[0]["status"] = "error"
+
+    def gate_row_dropped(f):
+        f["cases"][0]["rows"].remove(rows(f, "collection-health-gate")[1])
+
+    def gate_rows_swapped(f):
+        listed = f["cases"][0]["rows"]
+        a, b = (listed.index(r) for r in rows(f, "collection-health-gate")[3:5])
+        listed[a], listed[b] = listed[b], listed[a]
+
+    def write_stops(f):
+        rows(f, "morning-check-write-report-with-ledger")[0]["continue"] = False
+
+    def tool_branches(f):
+        next(r for c in f["cases"] for r in c["rows"] if r["kind"] == "tool")["continue"] = True
+
+    plants = [("start-run-continue", start_run_stops, "start_run"), ("gate-continue", gate_continue_flipped, "gates"),
+              ("gate-status", gate_status_changed, "gates"), ("gate-row-dropped", gate_row_dropped, "gates"),
+              ("gate-rows-swapped", gate_rows_swapped, "gates"), ("write-continue", write_stops, "write findings_complete or continue"),
+              ("tool-continue", tool_branches, "tool rows with a continue")]
+    ok = True
+    for name, mutate, expect in plants:
+        copy = json.loads(fixture_text)
+        mutate(copy)
+        found = night_problems(copy)
+        ok &= flag(f"workflow-plant-night-{name}", any(m.startswith(expect) for m in found), f"night: {found[:2]}")
+    return ok
+
+
+def ten_fromisoformat(text):
+    """Python 3.10's datetime.fromisoformat for a time: a fraction of 3 or 6 digits only (3.11 takes any length)."""
+    m = re.search(r"\.(\d+)", text)
+    if m and len(m.group(1)) not in (3, 6):
+        raise ValueError(f"Invalid isoformat string: {text!r}")
+    return REAL_FROMISOFORMAT(text)
+
+
+def bare_volatile(instant, now):
+    """The plant: volatile as it was, one datetime.fromisoformat for the stamp."""
+    try:
+        when = datetime.datetime.fromisoformat(instant.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return abs((now - when).total_seconds()) < 7 * 86400
+
+
+def volatile_problems(fn, now):
+    """The stamps that `fn` misreads: a stamp of the run's own clock, a time of the recorded night, each with no fraction and
+    with a fraction of 1 to 6 digits (what iso_exact writes). `fn` runs with datetime.fromisoformat as Python 3.10 has it, so
+    the points do not depend on the Python that runs them."""
+    micro = "123456"
+    live, recorded = now - datetime.timedelta(hours=1), datetime.datetime(2026, 1, 15, 6, 0, 0, tzinfo=datetime.timezone.utc)
+    shim = type("datetime", (), {"datetime": type("datetime", (datetime.datetime,), {"fromisoformat": staticmethod(ten_fromisoformat)}),
+                                 "timezone": datetime.timezone, "timedelta": datetime.timedelta})
+    wrong = []
+    for digits in range(0, 7):
+        fraction = "." + micro[:digits] if digits else ""
+        for label, moment, want in (("live", live, True), ("recorded", recorded, False)):
+            text = moment.strftime("%Y-%m-%dT%H:%M:%S") + fraction + "Z"
+            with unittest.mock.patch.dict(globals(), {"datetime": shim}):
+                got = fn(text, now)
+            if got is not want:
+                wrong.append(f"{label} {digits}")
+    return wrong
+
+
+def volatile_points():
+    """volatile reads a stamp by its shape: the same answer for 0 to 6 digits of fraction on every Python version, and the plant
+    (the bare fromisoformat, read as 3.10 reads it) is caught."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    wrong, planted = volatile_problems(volatile, now), volatile_problems(bare_volatile, now)
+    ok = flag("workflow-volatile-fractions", not wrong, f"misread: {wrong[:4]}")
+    ok &= flag("workflow-plant-volatile-bare-parse", bool(planted), f"misread by the bare parse: {planted[:4]}")
     return ok
 
 
