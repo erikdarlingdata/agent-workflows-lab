@@ -574,9 +574,7 @@
       "description": "The end of the window, an ISO 8601 time."
      }
     },
-    "required": [
-     "server_name"
-    ]
+    "required": []
    }
   },
   {

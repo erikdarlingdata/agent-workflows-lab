@@ -78,6 +78,8 @@ LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL = "list_investigation_requests", "claim_inves
 INVESTIGATION_TOOLS = (LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL)
 CHANGE_FILE = "change.json"
 WAIT_TREND_TOOL = "get_wait_trend"
+# The tools whose server_name Lite takes as optional, with the one monitored server as the default (#188).
+SERVER_OPTIONAL_TOOLS = ("get_wait_stats", WAIT_TREND_TOOL)
 # Lite's TrendBuckets (PerformanceMonitor.Common/Mcp) for get_wait_trend: a width of 1 to 1440 minutes, at most 1500 points
 # when the caller names it, and when the caller leaves it out the narrowest width of the ladder that gives 200 points or fewer.
 BUCKET_LADDER = (1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440)
@@ -766,14 +768,43 @@ class Replay:
         if value is not None:
             return (value if isinstance(value, str) else json.dumps(value)), server
         if any(k.startswith(server + "/") for k in table):
-            start = (self.window["as_of"] - timedelta(hours=self.window["hours_back"])).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")
-            return json.dumps({"status": "empty", "message": f"No wait time was recorded for {wait_type[:80]} in the window.",
-                               "hints": {"effective_start": start, "window_truncated": False, "truncation_note": None}}), server
+            # Lite's TrendPayloads.WaitTrendMiss for a wait type the collector stores: the words, and the wait types that
+            # do have data, heaviest total first as GetDistinctWaitTypesAsync orders them (#188).
+            collected = [k[len(server) + 1:] for k in table if k.startswith(server + "/")]
+            stats = as_doc(self.recorded.get("get_wait_stats", {}).get(server) or {})
+            rows = stats.get("waits", []) if isinstance(stats, dict) else []
+            totals ={r.get("wait_type"): r.get("total_wait_time_ms", r.get("wait_time_ms")) or 0 for r in rows if isinstance(r, dict)}
+            collected.sort(key=lambda w: (-totals.get(w, 0), w))
+            hours = self.window["hours_back"]
+            start = (self.window["as_of"] - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")
+            message = (f"No trend data for wait type '{wait_type[:80]}' in the last {hours}h. The collector stores this wait type, "
+                       "so there was no waiting on it in this window (or the name is misspelled: hints.collected_wait_types "
+                       f"lists the {len(collected)} that do have data).")
+            return json.dumps({"status": "empty", "message": message,
+                               "hints": {"collected_wait_types": collected, "effective_start": start, "window_truncated": False,
+                                         "truncation_note": None}}), server
         return None, server
+
+    @staticmethod
+    def no_server_named(arguments):
+        """True when a call names no server: none, null or only blanks, as ServerResolver reads it. Another value is a name."""
+        value = arguments.get("server_name")
+        return value is None or (isinstance(value, str) and not value.strip())
+
+    def enabled_servers(self):
+        """The enabled servers of the night, from its list_servers recording: what Lite's ServerResolver picks from when a call
+        names no server (#188)."""
+        doc = self.recorded.get("list_servers", {}).get("_")
+        doc = as_doc(doc) if doc is not None else None
+        rows = doc.get("servers") if isinstance(doc, dict) else None
+        return [s["server_name"] for s in rows if isinstance(s, dict) and isinstance(s.get("server_name"), str)
+                and s.get("enabled", True)] if isinstance(rows, list) else []
 
     def lookup(self, name, arguments):
         """(text, server) of the recording for this call, or (None, server) when there is none."""
         server = arguments.get("server_name")
+        if name in SERVER_OPTIONAL_TOOLS and self.no_server_named(arguments) and len(self.enabled_servers()) == 1:
+            server = self.enabled_servers()[0]  # Lite's one-server default (#188)
         server = server if isinstance(server, str) else None
         if name == WAIT_TREND_TOOL:
             return self.wait_trend(server, arguments.get("wait_type"))
@@ -817,14 +848,17 @@ class Replay:
     def refused(self, name, arguments):
         """The `invalid` text that Lite answers for a get_wait_trend call it refuses before it reads anything, else None: no
         wait_type, or a bucket_minutes it does not allow (#185). It comes before the recording and the window, as in Lite."""
-        if name != WAIT_TREND_TOOL:
-            return None
-        wait_type = arguments.get("wait_type")
-        if wait_type is None:
-            return refusal("wait_type", "wait_type is required: the exact wait type name, e.g. CXPACKET, PAGEIOLATCH_SH.")
-        if not isinstance(wait_type, str):
-            return refusal("wait_type", "wait_type must be text.")
-        if arguments.get("bucket_minutes") is None:
+        if name == WAIT_TREND_TOOL:
+            wait_type = arguments.get("wait_type")
+            if wait_type is None:
+                return refusal("wait_type", "wait_type is required: the exact wait type name, e.g. CXPACKET, PAGEIOLATCH_SH.")
+            if not isinstance(wait_type, str):
+                return refusal("wait_type", "wait_type must be text.")
+        if name in SERVER_OPTIONAL_TOOLS and self.no_server_named(arguments) and len(servers := self.enabled_servers()) > 1:
+            # Lite's McpHelpers.ServerMissOpening for no name and several servers, then ServerResolver.ListAvailableServers.
+            return refusal("server_name", f"Could not resolve server. server_name is required because {len(servers)} servers are "
+                                          "monitored. Available servers:\n" + "\n".join(servers))
+        if name != WAIT_TREND_TOOL or arguments.get("bucket_minutes") is None:
             return None
         hours = arguments.get("hours_back")
         return bucket_refusal(self.window["hours_back"] if isinstance(hours, bool) or not isinstance(hours, int) else hours,
