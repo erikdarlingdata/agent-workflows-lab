@@ -49,6 +49,7 @@ MODULE_HOOKS = ("setUpModule", "tearDownModule")
 # Test files that read a clock and have no case to run alone, with the reason. Each is a script with one main() and no case ids,
 # so a timed point of it cannot be run by itself. ci.yml runs each of them on every ready event, on 3.10 and 3.13.
 NOT_ALONE = {
+    "engines/langgraph/tests/test_cli_guards.py": "a script with one main() and no case ids",
     "engines/langgraph/tests/test_http_answers.py": "a script with one main() and no case ids",
     "engines/langgraph/tests/test_listen_answer.py": "a script with one main() and no case ids",
     "engines/langgraph/tests/test_listen_wake.py": "a script with one main() and no case ids",
