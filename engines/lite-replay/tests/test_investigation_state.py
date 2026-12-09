@@ -17,6 +17,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 REPLAY = HERE.parent
@@ -152,6 +153,13 @@ class TheRequest(IncidentCase):
         self.assertEqual((row["state"], row["reported_at"]), ("reported", FACTS["reported_at"]))
         self.assertEqual(self.listed(state="reported")["requests_returned"], 1)
 
+    def test_a_claim_after_the_report_is_not_open_as_lites_store_answers_a_reported_request(self):
+        self.claim()
+        self.assertEqual(self.submit()["status"], "reported")
+        answer = self.claim()
+        self.assertEqual((answer["status"], answer["message"]), ("not_open", "The request is not open to a claim: reported."))
+        self.assertNotIn("claim_id", answer)
+
     def test_a_claim_is_refused_for_an_id_that_is_not_the_request_or_an_agent_that_is_not_a_name(self):
         other = "00000000-0000-4000-8000-000000000000"
         self.assertEqual(self.claim(request_id=other)["status"], "not_found")
@@ -207,6 +215,83 @@ class TheReport(IncidentCase):
                 self.assertEqual(self.submit(evidence=evidence)["status"], "invalid")
         self.assertEqual(self.submit()["status"], "reported", "a refused report does not use up the one report")
 
+    def test_a_report_over_a_size_cap_is_refused_with_the_parameter_and_the_cap_as_lite_refuses_it(self):
+        # InvestigationToolCore.CapProblems: root_cause 8000, 50 evidence items, 1000 for a string value, 32768 bytes of evidence.
+        def evidence(count=1, key_numbers="4 reports"):
+            return json.dumps([{**EVIDENCE[0], "key_numbers": key_numbers}] * count)
+
+        self.claim()
+        cases = [
+            ("root_cause", 8000, report(root_cause="r" * 8001), "root_cause: 8001 characters, over 8000."),
+            ("evidence", 50, report(evidence=evidence(51)), "evidence: 51 items, over 50."),
+            ("evidence", 1000, report(evidence=evidence(key_numbers="k" * 1001)),
+             "evidence: a string value of 1001 characters, over 1000."),
+            ("evidence", 32768, report(evidence=evidence(40, "k" * 1000)), "bytes as stored, over 32768."),
+        ]
+        for parameter, cap, arguments, sentence in cases:
+            with self.subTest(parameter=parameter, cap=cap):
+                answer = self.lite.call("submit_investigation_report", arguments)
+                self.assertEqual((answer["status"], answer["hints"]), ("refused", {"parameter": parameter, "cap": cap}))
+                self.assertIn("The report was not stored: it is over a size cap.", answer["message"])
+                self.assertIn(sentence, answer["message"])
+        self.assertFalse(self.submit_file.exists())
+        self.assertEqual(self.listed()["requests"][0]["state"], "claimed")
+        at_the_caps = report(root_cause="r" * 8000, evidence=evidence(key_numbers="k" * 1000))
+        self.assertEqual(self.lite.call("submit_investigation_report", at_the_caps)["status"], "reported",
+                         "a report at its caps is not over them")
+
+    def test_every_cap_that_a_report_is_over_is_listed_and_the_first_is_named(self):
+        self.claim()
+        answer = self.submit(root_cause="r" * 8001, evidence=json.dumps([EVIDENCE[0]] * 51))
+        self.assertEqual((answer["status"], answer["hints"]), ("refused", {"parameter": "root_cause", "cap": 8000}))
+        self.assertIn("root_cause: 8001 characters", answer["message"])
+        self.assertIn("evidence: 51 items", answer["message"])
+
+    def test_a_cap_is_refused_after_unsupported_format_and_before_invalid(self):
+        self.claim()
+        over = {"root_cause": "r" * 8001}
+        answer = self.submit(report_format=2, **over)
+        self.assertEqual(answer["status"], "unsupported_format")
+        answer = self.submit(verdict="maybe", **over)
+        self.assertEqual((answer["status"], answer["hints"]["parameter"]), ("refused", "root_cause"), "refused, not invalid")
+        self.assertEqual(self.submit(verdict="maybe")["status"], "invalid", "and invalid when no cap is passed")
+
+    def test_the_caps_count_utf16_units_not_code_points(self):
+        emoji = chr(0x1F600)  # one code point, two UTF-16 units
+        self.claim()
+        answer = self.submit(root_cause=emoji * 4001)  # 4001 code points, 8002 units
+        self.assertEqual((answer["status"], answer["hints"]), ("refused", {"parameter": "root_cause", "cap": 8000}))
+        self.assertIn("8002 characters", answer["message"])
+        item = {**EVIDENCE[0], "key_numbers": emoji * 501}  # 501 code points, 1002 units
+        answer = self.submit(evidence=json.dumps([item]))
+        self.assertEqual((answer["status"], answer["hints"]), ("refused", {"parameter": "evidence", "cap": 1000}))
+        self.assertIn("1002 characters", answer["message"])
+        answer = self.submit(summary=emoji * 2001)  # 2001 code points, 4002 units: invalid in Lite
+        self.assertEqual((answer["status"], answer["hints"]), ("invalid", {"parameter": "summary"}))
+        self.assertIn("summary: 4002 characters, over 4000.", answer["message"])
+        answer = self.submit(proposed_note=emoji * 1001)  # 2002 units
+        self.assertEqual((answer["status"], answer["hints"]), ("invalid", {"parameter": "proposed_note"}))
+        self.assertEqual(self.submit(root_cause=emoji * 4000, summary=emoji * 2000)["status"], "reported",
+                         "8000 and 4000 units are at the caps")
+
+    def test_evidence_that_lites_parser_refuses_is_invalid_not_reported(self):
+        self.claim()
+        item = '{"tool": "t", "arguments": {}, "key_numbers": %s, "basis": "verified"}'
+        for what, evidence in (("NaN", "[" + item % "NaN" + "]"), ("Infinity", "[" + item % "Infinity" + "]"),
+                               ("-Infinity", "[" + item % "-Infinity" + "]"), ("nested too deep", "[" * 100000)):
+            with self.subTest(evidence=what):
+                answer = self.submit(evidence=evidence)
+                self.assertEqual((answer["status"], answer["hints"]), ("invalid", {"parameter": "evidence"}))
+                self.assertIn("evidence: is not JSON", answer["message"])
+        self.assertEqual(self.submit(evidence="[" + item % "1.5e3" + "]")["status"], "reported", "a number is still a number")
+
+    def test_a_second_report_with_another_claim_id_after_the_report_is_already_reported(self):
+        self.claim()
+        self.assertEqual(self.submit()["status"], "reported")
+        answer = self.submit(claim_id="00000000-0000-4000-8000-000000000001")
+        self.assertEqual(answer["status"], "already_reported", "Lite's store: not_found, already_reported, not_open, lease_lost")
+        self.assertEqual(self.submit(request_id="00000000-0000-4000-8000-000000000002")["status"], "not_found")
+
     def test_no_submit_file_given_means_no_file_is_written_and_the_answer_is_the_same(self):
         lite = self.start()
         self.claim(lite)
@@ -250,6 +335,25 @@ class TheState(IncidentCase):
         result = lite.raw_call("claim_investigation_request", {"request_id": REQUEST_ID, "agent_id": AGENT})["result"]
         self.assertTrue(result["isError"])
         self.assertIn("state.json", result["content"][0]["text"])
+
+    def test_a_state_file_of_deeply_nested_brackets_is_refused_at_start_like_any_other_bad_file(self):
+        state = self.tmp / "state.json"
+        state.write_text("[" * 20000, encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.replay_class(NIGHT, state_file=state)
+        self.assertIn("state.json is not JSON", str(caught.exception))
+
+    def test_a_write_that_fails_leaves_the_state_file_as_it_was_and_no_temp_file_behind(self):
+        state = self.tmp / "state.json"
+        lite = self.start(state_file=state)
+        with mock.patch.object(lite_replay.os, "replace", side_effect=OSError("disk full")):
+            result = lite.raw_call("claim_investigation_request", {"request_id": REQUEST_ID, "agent_id": AGENT})["result"]
+        self.assertTrue(result["isError"])
+        self.assertIn("disk full", result["content"][0]["text"])
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), [], "no state file, and no half of one")
+        self.assertEqual(self.claim(lite)["status"], "claimed")
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["claim"]["agent_id"], AGENT)
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["state.json"])
 
     def test_the_command_line_takes_a_state_file_and_a_submit_file(self):
         state = self.tmp / "state.json"
