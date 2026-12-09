@@ -1,5 +1,5 @@
 {
-  "description": "A name that ends in punctuation keeps it when blanked. In 'On [Srv1]-5 rows changed.' the ] stands before the hyphen, so the hyphen is a minus and the number is -5. The data holds 5, so -5 is unsupported. Blanked with underscores for every character of the name, the ] was lost, the hyphen read as a joiner and the 5 matched the data.",
+  "description": "A name that ends in punctuation has that character blanked to a space, so the text after the name reads as it did before. In 'On [Srv1]-5 rows changed.' the ] becomes a space and the hyphen after it still reads as a minus, so the number is -5. The data holds 5, so -5 is unsupported. Blanked with underscores for every character of the name, the ] was lost, the hyphen read as a joiner and the 5 matched the data.",
   "input": {
     "data": {
       "d": 5

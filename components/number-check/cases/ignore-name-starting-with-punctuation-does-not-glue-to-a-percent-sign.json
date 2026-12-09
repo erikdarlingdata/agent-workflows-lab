@@ -1,5 +1,5 @@
 {
-  "description": "A name that starts with punctuation keeps it when blanked. In 'CPU was 95%-db1 busy.' the hyphen of the name stays in the text, so the 95% is a number with a percent sign and is checked. The data does not hold 95, so it is unsupported. Blanked with underscores for every character of the name, the name became word characters glued to the percent sign, the 95% read as an identifier and was not checked at all.",
+  "description": "A name that starts with punctuation has that character blanked to a space, so the text before the name reads as it did before. In 'CPU was 95%-db1 busy.' the hyphen of the name becomes a space and the rest of the name becomes underscores, so the name is not glued to the percent sign, the 95% is a number with a percent sign and is checked. The data does not hold 95, so it is unsupported. Blanked with underscores for every character of the name, the name became word characters glued to the percent sign, the 95% read as an identifier and was not checked at all.",
   "input": {
     "data": {
       "cpu": 60

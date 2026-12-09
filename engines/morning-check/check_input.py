@@ -323,8 +323,9 @@ def hours_of(value):
         try:
             return int(value.strip())
         except ValueError:
-            # Python refuses to convert a string of more than 4300 digits. Such a string is no window of the night, so it reads
-            # as unreadable like the other forms above, and the call is left out instead of the whole step failing (PR 77 review).
+            # Python refuses to convert a string of more than 4300 digits (4300 by default). Such a string reads as unreadable
+            # like the other forms above, even zeros and then the hours of the window, which is the safe side: the call is left
+            # out instead of the whole step failing (PR 77 review).
             return None
     return None
 
