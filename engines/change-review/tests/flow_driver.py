@@ -302,6 +302,8 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
             "servers": state["servers"], "sets": state["sets"], "skipped": state["skipped"]})
         last = state["last"]
         report = {"exit_code": last["exit_code"], "output": written}
+        if stop and ledger_step.report_went_on(report):
+            report = None  # a clean stop (R1) is a success: a report that went on would make the table read it as findings_complete
         word = forced or state.get("forced") or cr_ledger.run_end(stop, report, outcomes)
         if "success_end_always" in plants:
             word = "succeeded"
