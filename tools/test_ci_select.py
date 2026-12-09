@@ -39,6 +39,10 @@ FIX_TEST = "components/fix-test/test_fix_test.py"
 RACE = "components/run-ledger/test_race.py"
 EVENTS = "components/overnight-events-reader/test_events.py"
 PLANT_SELF_TEST = "components/overnight-events-reader/test_plant_self_test.py"
+# The plant-only files of the Windmill flow test (a pull request runs them only for a change under engines/windmill).
+WINDMILL_PLANTS = [f"engines/windmill/tests/test_morning_check_flow_push_plants_{n}.py" for n in (1, 2, 3)]
+RESTART = "components/overnight-events-reader/test-restart.sql"
+SELECTOR = "tools/test_ci_select.py"
 DENY = "tools/test_deny_check.py"
 WIRING = "engines/langgraph/tests/test_wiring.py"
 REQUIREMENTS = "engines/langgraph/tests/test_requirements.py"
@@ -55,13 +59,12 @@ TESTS = [SIGN, CHECK_RESUME, FIX_TEST, RACE, EVENTS, DENY, WIRING, REQUIREMENTS,
 # The files with no server case, for the cases of the one-job run (a server file starts the sql job, so it is never inline).
 NO_SERVER_TESTS = [t for t in TESTS if t not in (RACE, EVENTS)]
 WEIGHTS = {"default_seconds": 5, "seconds": {}}
-# The Pythons of #554, written out: four on Linux where a run proves a merge or a release (a push, the schedule and a manual full
-# run), 3.10 and 3.13 for ready_for_review (#739), else the oldest alone. Windows runs the oldest and the newest, and a push to
-# main the newest.
+# The Pythons, written out: four on Linux for a release (the schedule and a manual full run), the newest for a push (the merge run),
+# the oldest alone for every pull request event, ready_for_review included, and for a manual changed run. Windows runs the oldest
+# and the newest, and a push to main the newest.
 FOUR = ["3.10", "3.11", "3.12", "3.13"]
 ONE = ["3.10"]
-# A pull request marked ready runs the oldest and the newest (#739).
-TWO = ["3.10", "3.13"]
+NEWEST = ["3.13"]
 WINDOWS_PUSH_PY = ["3.13"]
 REQUIREMENTS_OF = {"3.10": "engines/langgraph/requirements-py310.txt", "3.11": "engines/langgraph/requirements.txt",
                    "3.12": "engines/langgraph/requirements.txt", "3.13": "engines/langgraph/requirements.txt"}
@@ -247,12 +250,14 @@ def case_a_run_with_a_server_file_is_not_inline(m):
 
 
 def case_a_run_that_needs_more_than_one_shard_is_not_inline(m):
-    """Sixteen files of 300 seconds each need the most shards there are, so none runs in the plan job."""
+    """Sixteen files of 300 seconds each need the most shards there are for one Python (8), so none runs in the plan job."""
     plan = m.build_plan(["components/number-check/check.py"], NO_SERVER_TESTS, "changed", "no", {"default_seconds": 300, "seconds": {}}, DRAFT)
-    return is_exactly("inline", plan["inline"], []) + is_exactly("shards", len(plan["linux"]), 5)
+    return is_exactly("inline", plan["inline"], []) + is_exactly("shards", len(plan["linux"]), 8)
 
 
 BASES_SEEN = []
+# The job summary that the last run_plan wrote (one string, or none).
+SUMMARY_SEEN = []
 
 
 def run_plan(m, event, scope, windows, changed, draft="false", ref_name="", before="", base_ref="", tests=TESTS, action="", argv=None):
@@ -276,6 +281,8 @@ def run_plan(m, event, scope, windows, changed, draft="false", ref_name="", befo
                 event=event, scope=scope, windows=windows, draft=draft, action=action, ref_name=ref_name, before=before,
                 base_ref=base_ref, base=""))
         values = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
+        summary = pathlib.Path(folder) / "summary.md"
+        SUMMARY_SEEN[:] = [summary.read_text(encoding="utf-8")] if summary.exists() else []
     return code, values
 
 
@@ -509,7 +516,8 @@ def case_the_plan_of_a_code_change_on_the_tree_selects_every_file_and_passes_ci_
     """The real plan of a change in engines/ on the real tree: every test file, the server files in the sql job, a count, and
     ci-ok finds no problem for jobs that all succeeded. A plan that selects no file gives ci-ok a problem."""
     code, out = run_plan(m, "workflow_dispatch", "changed", "auto", ["engines/step-runner/steps.json"], tests=None)
-    problems = is_exactly("exit code", code, 0) + is_exactly("selected", out["selected"], str(len(tree_test_files())))
+    # Every file but the selector's own cases, which the plan job runs and no shard does.
+    problems = is_exactly("exit code", code, 0) + is_exactly("selected", out["selected"], str(len(tree_test_files()) - 1))
     problems += is_exactly("sql", out["sql"], " ".join(sorted(m.SQL_FILES)))
     jobs = {"linux": (out["linux_run"], "success"), "windows": (out["windows_run"], "success"), "sql": (out["sql_run"], "success")}
     problems += is_exactly("ci-ok problems", m.check_problems("success", jobs, out["inline_run"], "true" if out["inline_run"] == "true" else "",
@@ -592,11 +600,10 @@ def matrix_of(out, os_name):
     return json.loads(out[os_name])["include"]
 
 
-def case_four_pythons_run_on_a_push_the_schedule_and_a_manual_full_run_and_3_10_and_3_13_on_ready_for_review_and_3_10_elsewhere(m):
+def case_four_pythons_run_on_the_schedule_and_a_manual_full_run_3_13_on_a_push_and_3_10_on_every_pull_request_event(m):
     """Linux gets 3.10, 3.11, 3.12 and 3.13 for each shard, as parallel jobs with the Python in the name and the pinned requirements
-    file for 3.10 only, for a push (to main or to a train branch), the weekly schedule and a manual run with scope full. The
-    ready_for_review event gets 3.10 and 3.13 (#739). Every other event gets 3.10 alone: a draft push, a push to a ready pull
-    request and a manual run with scope changed. Windows (named by the plan for every run that has Windows files, started only on the merge run) gets 3.13 for a push and
+    file for 3.10 only, for the weekly schedule and a manual run with scope full. A push (to main or to a train branch) gets 3.13
+    alone. Every pull request event gets 3.10 alone, ready_for_review included, and so does a manual run with scope changed. Windows (named by the plan for every run that has Windows files, started only on the merge run) gets 3.13 for a push and
     3.10 and 3.13 for the rest. The plan names every job (#554)."""
     problems = []
     pr = dict(event="pull_request", scope="", windows="", base_ref="main")
@@ -605,9 +612,9 @@ def case_four_pythons_run_on_a_push_the_schedule_and_a_manual_full_run_and_3_10_
         ("draft push", dict(pr, draft="true", action="synchronize"), ONE, WINDOWS_PY, False),
         ("draft opened", dict(pr, draft="true", action="opened"), ONE, WINDOWS_PY, False),
         ("ready push", dict(pr, draft="false", action="synchronize"), ONE, WINDOWS_PY, True),
-        ("marked ready", dict(pr, draft="false", action="ready_for_review"), TWO, WINDOWS_PY, True),
-        ("push to main", dict(event="push", scope="", windows="", ref_name="main", before="abc"), FOUR, WINDOWS_PUSH_PY, True),
-        ("push to a train branch", dict(event="push", scope="", windows="", ref_name="train/t-1", before="abc"), FOUR, WINDOWS_PUSH_PY, True),
+        ("marked ready", dict(pr, draft="false", action="ready_for_review"), ONE, WINDOWS_PY, True),
+        ("push to main", dict(event="push", scope="", windows="", ref_name="main", before="abc"), NEWEST, WINDOWS_PUSH_PY, True),
+        ("push to a train branch", dict(event="push", scope="", windows="", ref_name="train/t-1", before="abc"), NEWEST, WINDOWS_PUSH_PY, True),
         ("schedule", dict(event="schedule", scope="", windows=""), FOUR, WINDOWS_PY, True),
         ("manual full", dict(event="workflow_dispatch", scope="full", windows="no"), FOUR, WINDOWS_PY, False),
         ("manual changed, windows no", dict(event="workflow_dispatch", scope="changed", windows="no"), ONE, WINDOWS_PY, False),
@@ -637,18 +644,266 @@ def case_four_pythons_run_on_a_push_the_schedule_and_a_manual_full_run_and_3_10_
 
 
 def case_a_draft_pull_request_gives_python_3_10_alone_on_linux_and_no_windows_job(m):
-    """A draft has the oldest Python only and no Windows job. The same change on a ready pull request keeps the oldest Python for a
-    push and gets 3.10 and 3.13 for the ready_for_review event."""
+    """A draft has the oldest Python only and no Windows job. The same change on a ready pull request keeps the oldest Python, for a
+    push and for the ready_for_review event alike."""
     code, out = run_plan(m, "pull_request", "", "", ["engines/step-runner/steps.json"], draft="true", base_ref="main", action="synchronize")
     linux = matrix_of(out, "linux")
     problems = is_exactly("exit code", code, 0) + is_exactly("Pythons", sorted({j["python"] for j in linux}), ["3.10"])
     problems += is_exactly("names", [j["name"].split(" ")[1] for j in linux], ["py3.10"] * len(linux))
     problems += is_exactly("the jobs the plan names", json.loads(out["linux_jobs"]), [j["name"] for j in linux])
     problems += is_exactly("Windows jobs", [out["windows_run"], out["windows_jobs"]], ["false", "[]"])
-    for action, wanted in (("synchronize", ONE), ("ready_for_review", TWO)):
+    for action, wanted in (("synchronize", ONE), ("ready_for_review", ONE)):
         ready = run_plan(m, "pull_request", "", "", ["engines/step-runner/steps.json"], draft="false", base_ref="main", action=action)[1]
         problems += is_exactly("the same change, ready, " + action, sorted({j["python"] for j in matrix_of(ready, "linux")}), wanted)
     return problems
+
+
+# ---- the pull request gate: what a pull request skips and the merge run, a manual run and the schedule run
+
+WITH_PLANTS = TESTS + WINDMILL_PLANTS
+# The runs that skip nothing, as run_plan takes them (a change that selects every file, so any path would do).
+FULL_RUNS = [
+    ("push to main", dict(event="push", scope="", windows="", ref_name="main", before="abc")),
+    ("push to a train branch", dict(event="push", scope="", windows="", ref_name="train/t-1", before="abc")),
+    ("manual changed", dict(event="workflow_dispatch", scope="changed", windows="auto")),
+    ("manual full", dict(event="workflow_dispatch", scope="full", windows="auto")),
+    ("schedule", dict(event="schedule", scope="", windows="")),
+]
+PULL_REQUESTS = [
+    ("draft pull request", dict(event="pull_request", scope="", windows="", draft="true", base_ref="main", action="synchronize")),
+    ("ready pull request", dict(event="pull_request", scope="", windows="", draft="false", base_ref="main", action="synchronize")),
+    ("pull request marked ready", dict(event="pull_request", scope="", windows="", draft="false", base_ref="main", action="ready_for_review")),
+]
+
+
+def plan_files(out):
+    """Every test file that a plan's outputs send to a job: the Linux and Windows shards, the plan job and the sql job."""
+    names = set(out["inline_files"].split()) | set(out["sql"].split())
+    for os_name in ("linux", "windows"):
+        for job in matrix_of(out, os_name):
+            names |= set(job["files"].split())
+    return names
+
+
+def case_every_file_a_pull_request_skips_is_still_selected_on_a_push_a_manual_run_and_the_schedule(m):
+    """The plant files and the restart test run on the merge run (a push to main, a push to a train branch), on a manual run and on
+    the schedule, for a change that is nowhere near engines/windmill or the events reader, and the summary says nothing is skipped."""
+    problems = []
+    for what, settings in FULL_RUNS:
+        code, out = run_plan(m, changed=["components/number-check/check.py"], tests=WITH_PLANTS, **settings)
+        problems += is_exactly(what + ": exit code", code, 0)
+        problems += [] if set(WINDMILL_PLANTS) <= plan_files(out) else [what + ": the plant files are not all in a job"]
+        problems += is_exactly(what + ": selected", out["selected"], str(len(WITH_PLANTS)))
+        problems += is_exactly(what + ": sql_restart", out["sql_restart"], "true")
+        problems += [] if "skipped on this run: nothing" in SUMMARY_SEEN[0] else [what + ": the summary does not say nothing is skipped"]
+    # Scope full on a pull request cannot happen, and a change that git could not read runs everything: the same for a pull request.
+    code, out = run_plan(m, "pull_request", "", "", None, draft="false", base_ref="main", tests=WITH_PLANTS)
+    problems += [] if set(WINDMILL_PLANTS) <= plan_files(out) else ["the paths could not be read: the plant files are not all in a job"]
+    return problems + is_exactly("the paths could not be read: sql_restart", out["sql_restart"], "true")
+
+
+def case_a_pull_request_that_changes_a_file_under_engines_windmill_selects_the_plant_files_and_any_other_change_does_not(m):
+    """A change to a file under engines/windmill (code, a test, its README) selects the three plant files, on a draft and on a ready
+    pull request alike. A docs-only change, a change in another engine, a folder named like it (engines/windmill-x) and a change to
+    the workflow select none of them, and every other file is still selected."""
+    problems = []
+    others = sorted(TESTS)
+    for what, settings in PULL_REQUESTS:
+        for paths in (["engines/windmill/flow.py"], ["engines/windmill/README.md"], ["engines/windmill/tests/flow_support.py"],
+                      ["components/number-check/check.py", "engines/windmill/flow.py"]):
+            code, out = run_plan(m, changed=paths, tests=WITH_PLANTS, **settings)
+            problems += is_exactly(f"{what}, {paths}: exit code", code, 0)
+            problems += is_exactly(f"{what}, {paths}: files", sorted(plan_files(out)), sorted(WITH_PLANTS))
+        for paths in (["engines/windmill-x/flow.py"], [".github/workflows/ci.yml"],
+                      ["tools/ci_select.py"], ["components/overnight-events-reader/install.sql"], ["Windmill/flow.py"]):
+            code, out = run_plan(m, changed=paths, tests=WITH_PLANTS, **settings)
+            problems += is_exactly(f"{what}, {paths}: files", sorted(plan_files(out)), others)
+            problems += [] if "plant files (3): no engines/windmill change" in SUMMARY_SEEN[0] else [f"{what}, {paths}: the summary does not name the plants"]
+        # Docs only selects no file at all, so none of the plants.
+        problems += is_exactly(what + ", docs only: files", sorted(plan_files(run_plan(m, changed=["README.md"], tests=WITH_PLANTS, **settings)[1])), [])
+    return problems
+
+
+def case_the_restart_output_is_true_for_a_change_to_the_events_reader_or_the_workflow_and_for_every_run_but_a_pull_request(m):
+    """sql_restart is true for a pull request that changes a file under components/overnight-events-reader or the workflow, false for
+    any other pull request change (the summary says so), and true for a push, a manual run and the schedule whatever changed."""
+    problems = []
+    for what, settings in PULL_REQUESTS:
+        for paths, wanted in ((["components/overnight-events-reader/install.sql"], "true"), (["components/overnight-events-reader/test-restart.sql"], "true"),
+                              ([".github/workflows/ci.yml"], "true"), (["components/number-check/check.py", ".github/workflows/ci.yml"], "true"),
+                              (["components/run-ledger/install.sql"], "false"), (["components/overnight-events-reader-x/a.py"], "false"),
+                              (["engines/windmill/flow.py"], "false"), ([".github/workflows/repeat-timed.yml"], "false"), (["README.md"], "false")):
+            out = run_plan(m, changed=paths, tests=WITH_PLANTS, **settings)[1]
+            problems += is_exactly(f"{what}, {paths}: sql_restart", out["sql_restart"], wanted)
+            if wanted == "false" and out["sql_run"] == "true":
+                problems += [] if "skipped on this run: " + RESTART in SUMMARY_SEEN[0] else [f"{what}, {paths}: the summary does not name {RESTART}"]
+            if wanted == "true":
+                problems += [] if "skipped on this run: " + RESTART not in SUMMARY_SEEN[0] else [f"{what}, {paths}: the summary names {RESTART} as skipped"]
+    for what, settings in FULL_RUNS:
+        out = run_plan(m, changed=["components/number-check/check.py"], tests=WITH_PLANTS, **settings)[1]
+        problems += is_exactly(what + ": sql_restart", out["sql_restart"], "true")
+    return problems
+
+
+def case_pythons_for_gives_3_10_to_every_pull_request_event_3_13_to_a_push_and_four_to_the_schedule_and_a_manual_full_run(m):
+    """One answer for each event, written out: the action of a pull request never changes it, ready_for_review included."""
+    problems = []
+    for action in ("opened", "synchronize", "reopened", "ready_for_review", ""):
+        problems += is_exactly("pull request " + action, list(m.pythons_for("pull_request", action)), ONE)
+    problems += is_exactly("push", list(m.pythons_for("push")), NEWEST)
+    problems += is_exactly("schedule", list(m.pythons_for("schedule")), FOUR)
+    problems += is_exactly("manual full", list(m.pythons_for("workflow_dispatch", scope="full")), FOUR)
+    problems += is_exactly("manual changed", list(m.pythons_for("workflow_dispatch", scope="changed")), ONE)
+    problems += is_exactly("manual, no scope", list(m.pythons_for("workflow_dispatch")), ONE)
+    return problems + is_exactly("Windows on a push", list(m.windows_pythons_for("push")), WINDOWS_PUSH_PY) + is_exactly(
+        "Windows on a pull request", list(m.windows_pythons_for("pull_request")), WINDOWS_PY)
+
+
+PLANT_READS = ["engines/morning-check/config.json", "engines/morning-check/mc_common.py", "engines/morning-check/tests/clock_behind.py",
+               "engines/morning-check/approval_decide.py", "engines/step-runner/steps.json", "engines/step-runner/agents/claude_cli.py",
+               "engines/n8n/workflows/morning-check.json", "components/approval-gate/approval_gate.py",
+               "components/approval-gate/sign_approval.py", "components/fix-test/fix_test.py",
+               "components/clean-result-control/clean_result_control.py"]
+
+
+def case_a_pull_request_that_changes_a_path_the_plant_files_read_or_import_selects_them_and_a_near_miss_does_not(m):
+    """The plant files read engines/morning-check/config.json, engines/step-runner/steps.json and the n8n morning-check wiring, and
+    import the morning-check code and the component folders it imports. A change to any of them can stop a plant from being caught,
+    so it selects the three plant files on every pull request event. A folder or file named like one of them does not."""
+    problems = []
+    others = sorted(TESTS)
+    for what, settings in PULL_REQUESTS:
+        for path in PLANT_READS:
+            code, out = run_plan(m, changed=[path], tests=WITH_PLANTS, **settings)
+            problems += is_exactly(f"{what}, {path}: files", sorted(plan_files(out)), sorted(WITH_PLANTS))
+        for path in ("engines/morning-check-x/a.py", "engines/step-runner-x/steps.json", "engines/n8n/workflows/other.json",
+                     "engines/n8n/workflows/morning-check.json.bak", "components/approval-gate-x/a.py", "components/number-check/check.py"):
+            code, out = run_plan(m, changed=[path], tests=WITH_PLANTS, **settings)
+            problems += is_exactly(f"{what}, {path}: files", sorted(plan_files(out)), others)
+    return problems
+
+
+def case_every_file_of_the_checkout_that_flow_support_imports_is_a_path_that_selects_the_plant_files(m):
+    """Runs the shared module of the Windmill flow tests in a child process and lists the files of the checkout that it loaded.
+    Each one must be a path that selects the plant files, so a new import there that PLANT_INPUTS misses fails here."""
+    code = ("import json, sys\nsys.path.insert(0, sys.argv[1])\nimport flow_support\n"
+            "print(json.dumps([getattr(mod, '__file__', None) or '' for mod in list(sys.modules.values())]))")
+    done = subprocess.run([sys.executable, "-c", code, str(m.ROOT / "engines" / "windmill" / "tests")], capture_output=True, text=True,
+                          timeout=180, cwd=tempfile.gettempdir())
+    if done.returncode != 0:
+        return [f"flow_support did not import: {done.stderr[-300:]}"]
+    root = m.ROOT.resolve()
+    loaded = []
+    for name in json.loads(done.stdout.splitlines()[-1]):
+        path = pathlib.Path(name).resolve() if name else None
+        if path and root in path.parents and "site-packages" not in path.parts:
+            loaded.append(path.relative_to(root).as_posix())
+    problems = [] if len(loaded) > 3 else [f"too few files of the checkout loaded: {loaded}"]
+    return problems + [f"{rel} is imported by flow_support.py and no change to it selects the plant files" for rel in loaded
+                       if not m.reads_plant_input(rel)]
+
+
+def case_a_pull_request_that_changes_a_langgraph_requirements_file_runs_3_10_and_3_13_and_any_other_change_runs_3_10(m):
+    """pythons_for, the plan outputs and the summary: a pull request that changes either requirements file gets both Pythons, each
+    with its own requirements file, in the jobs ci-ok requires. Any other pull request keeps 3.10 and the summary says 3.13 is skipped.
+    A push, the schedule and a manual run do not follow the changed paths."""
+    both = ["3.10", "3.13"]
+    problems = []
+    for path in ("engines/langgraph/requirements.txt", "engines/langgraph/requirements-py310.txt"):
+        for changed in ([path], [path, "README.md"]):
+            problems += is_exactly(f"pythons_for, {changed}", list(m.pythons_for("pull_request", "synchronize", "", changed)), both)
+        for what, settings in PULL_REQUESTS:
+            out = run_plan(m, changed=[path], tests=TESTS, **settings)[1]
+            linux = matrix_of(out, "linux")
+            problems += is_exactly(f"{what}, {path}: Pythons", sorted({j["python"] for j in linux}), both)
+            problems += is_exactly(f"{what}, {path}: requirements", sorted({(j["python"], j["requirements"]) for j in linux}),
+                                   sorted((p, REQUIREMENTS_OF[p]) for p in both))
+            problems += is_exactly(f"{what}, {path}: linux jobs named", sorted(json.loads(out["linux_jobs"])), sorted(j["name"] for j in linux))
+            problems += is_exactly(f"{what}, {path}: plan job runs none", out["inline_run"], "false")
+            problems += [] if "Python 3.13" not in SUMMARY_SEEN[0] else [f"{what}, {path}: the summary lists 3.13 as skipped"]
+    for changed in (["engines/langgraph/README.md"], ["engines/langgraph/requirements-py311.txt"], ["engines/langgraph/x/requirements.txt"], None):
+        problems += is_exactly(f"pythons_for, {changed}", list(m.pythons_for("pull_request", "synchronize", "", changed)), ONE)
+    for what, settings in PULL_REQUESTS:
+        out = run_plan(m, changed=["engines/langgraph/README.md"], tests=TESTS, **settings)[1]
+        problems += is_exactly(f"{what}, no requirements change: Pythons", sorted({j["python"] for j in matrix_of(out, "linux")}), ONE)
+        problems += [] if "skipped on this run: Python 3.13: no engines/langgraph requirements change" in SUMMARY_SEEN[0] else [
+            f"{what}: the summary does not give the reason 3.13 is skipped"]
+    req = ["engines/langgraph/requirements.txt"]
+    problems += is_exactly("push", list(m.pythons_for("push", "", "", req)), NEWEST)
+    problems += is_exactly("schedule", list(m.pythons_for("schedule", "", "", req)), FOUR)
+    problems += is_exactly("manual full", list(m.pythons_for("workflow_dispatch", "", "full", req)), FOUR)
+    return problems + is_exactly("manual changed", list(m.pythons_for("workflow_dispatch", "", "changed", req)), ONE)
+
+
+def case_a_run_of_one_python_has_up_to_8_linux_shards_and_a_run_of_several_up_to_5(m):
+    """40 files of 300 seconds each ask for more shards than any cap: one Python gets 8, two and four get 5. The cap counts the
+    Pythons and not the event, so a plan of a push (3.13 alone) and of the schedule (four) follow it too."""
+    heavy = {"default_seconds": 300, "seconds": {}}
+    files = [f"engines/x/tests/test_{i}.py" for i in range(40)]
+    problems = is_exactly("cap of one", [m.shard_cap(p) for p in (ONE, NEWEST)], [8, 8])
+    problems += is_exactly("cap of several", [m.shard_cap(p) for p in (["3.10", "3.13"], FOUR)], [5, 5])
+    for label, pythons, wanted in (("one", ONE, 8), ("the newest", NEWEST, 8), ("two", ["3.10", "3.13"], 5), ("four", FOUR, 5)):
+        plan = m.build_plan(["components/number-check/check.py"], files, "changed", "no", heavy, pythons)
+        problems += is_exactly(f"Linux shards for {label} Python(s)", len(plan["linux"]), wanted)
+    for what, settings in (("push", FULL_RUNS[0][1]), ("schedule", FULL_RUNS[4][1]), ("pull request", PULL_REQUESTS[0][1])):
+        with mock.patch.dict(WEIGHTS, {"default_seconds": 300}):
+            code, out = run_plan(m, changed=["components/number-check/check.py"], tests=files, **settings)
+        linux = matrix_of(out, "linux")
+        shards = len({j["name"].split(" ")[0] for j in linux})
+        problems += is_exactly(f"{what}: shards", shards, 5 if what == "schedule" else 8)
+        problems += is_exactly(f"{what}: jobs", len(linux), shards * len(m.pythons_for(settings["event"], settings.get("action", ""), settings["scope"])))
+    return problems
+
+
+def case_the_selector_cases_run_in_the_plan_job_and_in_no_shard_while_find_test_files_still_lists_them(m):
+    """tools/test_ci_select.py is in no job a plan names, on any event, on the real tree: the plan job already runs it. The plan
+    leaves it out and find_test_files does not, because tools/mutate_changed.py uses that list to find the cases that cover
+    tools/ci_select.py."""
+    problems = [] if SELECTOR in m.find_test_files() else [f"find_test_files no longer lists {SELECTOR}"]
+    for what, settings in FULL_RUNS + PULL_REQUESTS:
+        code, out = run_plan(m, changed=["engines/windmill/flow.py", "tools/ci_select.py"], tests=None, **settings)
+        problems += is_exactly(what + ": exit code", code, 0)
+        problems += [] if SELECTOR not in plan_files(out) else [what + ": the selector's own cases are in a shard"]
+        problems += is_exactly(what + ": selected", out["selected"], str(len(tree_test_files()) - 1))
+    return problems
+
+
+def case_a_pull_request_on_the_real_tree_leaves_out_the_plants_and_the_merge_run_keeps_them(m):
+    """On the real tree, a pull request for a change outside engines/windmill sends none of the three plant files to a job, and a
+    push to main, a manual run and the schedule send all three, so a change that renames or moves a plant file shows here."""
+    problems = []
+    for what, settings in PULL_REQUESTS:
+        out = run_plan(m, changed=["tools/ci_select.py"], tests=None, **settings)[1]
+        problems += is_exactly(what + ": plants in a job", sorted(plan_files(out) & set(WINDMILL_PLANTS)), [])
+    for what, settings in FULL_RUNS:
+        out = run_plan(m, changed=["tools/ci_select.py"], tests=None, **settings)[1]
+        problems += is_exactly(what + ": plants in a job", sorted(plan_files(out) & set(WINDMILL_PLANTS)), sorted(WINDMILL_PLANTS))
+    return problems
+
+
+def case_a_run_that_is_not_a_pull_request_never_skips_and_gate_skips_says_why_for_one_that_does(m):
+    """gate_skips answers for a pull request only, and a change that could not be read or a full scope skips nothing."""
+    none = {"plants": None, "restart": None, "newest_python": None}
+    problems = is_exactly("a push", m.gate_skips(["README.md"], "changed", False), none)
+    problems += is_exactly("full scope", m.gate_skips(["README.md"], "full", True), none)
+    problems += is_exactly("unreadable paths", m.gate_skips(None, "changed", True), none)
+    got = m.gate_skips(["README.md"], "changed", True)
+    problems += [] if got["plants"] and got["restart"] and got["newest_python"] else [f"a pull request that changes none of the paths skips all three: {got}"]
+    all_three = m.gate_skips(["engines/windmill/a.py", "components/overnight-events-reader/a.sql", "engines/langgraph/requirements.txt"], "changed", True)
+    return problems + is_exactly("a pull request that changes a path of each", all_three, none)
+
+
+def case_a_run_of_the_plan_names_what_the_run_skips_in_the_job_summary(m):
+    """The plan summary has one `skipped on this run:` line for each part a pull request leaves out, and `nothing` for a run that
+    leaves none out. It also says which test file is in no shard."""
+    run_plan(m, "pull_request", "", "", ["tools/ci_select.py"], draft="false", base_ref="main", tests=WITH_PLANTS)
+    text = SUMMARY_SEEN[0]
+    problems = [] if "skipped on this run: plant files (3): no engines/windmill change" in text else ["no line for the plants: " + text]
+    problems += [] if f"skipped on this run: {RESTART}: " in text else ["no line for the restart test: " + text]
+    problems += [] if "skipped on this run: Python 3.13: no engines/langgraph requirements change" in text else ["no line for Python 3.13: " + text]
+    run_plan(m, "pull_request", "", "", ["engines/windmill/a.py", ".github/workflows/ci.yml", "engines/langgraph/requirements.txt"], draft="false", base_ref="main", tests=WITH_PLANTS)
+    problems += [] if "skipped on this run: nothing" in SUMMARY_SEEN[0] else ["a pull request that skips nothing does not say so: " + SUMMARY_SEEN[0]]
+    return problems + ([] if SELECTOR in SUMMARY_SEEN[0] else ["the summary does not name the file that is in no shard"])
 
 
 def case_a_run_fails_before_any_file_when_the_python_is_not_the_expected_one(m):
@@ -969,13 +1224,16 @@ def case_a_name_with_a_trailing_space_or_a_newline_is_not_documentation_and_runs
 
 
 def case_a_change_to_the_selector_on_the_real_tree_is_not_documentation(m):
-    """The real plan of a change to the selector, its cases, its weights or the workflow selects every test file of the tree and
-    says the change is not documentation: a selector that called itself documentation would select none, and ci-ok would pass
-    (#558). The plan job runs this file first, so a change that breaks this case fails the plan job."""
+    """The real plan of a change to the selector, its cases, its weights or the workflow selects every test file of the tree the
+    pull request gate keeps (not the selector's own cases, which the plan job runs, and not the three plant files, which a pull
+    request runs only for engines/windmill) and says the change is not documentation: a selector that called itself documentation
+    would select none, and ci-ok would pass (#558). The plan job runs this file first, so a change that breaks this case fails the
+    plan job."""
     problems = []
     for path in ("tools/ci_select.py", "tools/test_ci_select.py", "tools/ci_weights.json", ".github/workflows/ci.yml"):
         code, out = run_plan(m, "pull_request", "", "", [path], base_ref="main", tests=None)
-        problems += is_exactly("plan of " + path, [code, out["selected"], out["docs_only"]], [0, str(len(tree_test_files())), "false"])
+        problems += is_exactly("plan of " + path, [code, out["selected"], out["docs_only"]],
+                               [0, str(len(tree_test_files()) - 1 - len(WINDMILL_PLANTS)), "false"])
     return problems
 
 
@@ -1429,8 +1687,8 @@ PLAN_SCENARIOS = [
     # (what, the values of the workflow's expressions, the Linux Pythons, the Windows Pythons, whether the plan names Windows files)
     ("draft push", dict(event="pull_request", draft="true", action="synchronize", base_ref="main", ref_name="5/merge"), ONE, WINDOWS_PY, False),
     ("ready push", dict(event="pull_request", draft="false", action="synchronize", base_ref="main", ref_name="5/merge"), ONE, WINDOWS_PY, True),
-    ("marked ready", dict(event="pull_request", draft="false", action="ready_for_review", base_ref="main", ref_name="5/merge"), TWO, WINDOWS_PY, True),
-    ("push to main", dict(event="push", ref_name="main", before="abc"), FOUR, WINDOWS_PUSH_PY, True),
+    ("marked ready", dict(event="pull_request", draft="false", action="ready_for_review", base_ref="main", ref_name="5/merge"), ONE, WINDOWS_PY, True),
+    ("push to main", dict(event="push", ref_name="main", before="abc"), NEWEST, WINDOWS_PUSH_PY, True),
     ("schedule", dict(event="schedule", ref_name="main"), FOUR, WINDOWS_PY, True),
     ("manual full", dict(event="workflow_dispatch", scope="full", windows="auto", ref_name="fix/x"), FOUR, WINDOWS_PY, True),
     ("manual changed", dict(event="workflow_dispatch", scope="changed", windows="auto", ref_name="fix/x"), ONE, WINDOWS_PY, True),
@@ -1517,7 +1775,7 @@ def t_sql_step_script():
     return "\n".join(body) + "\n"
 
 
-def run_t_sql_step(outputs):
+def run_t_sql_step(outputs, restart="true"):
     """(exit code, the files sqlcmd was asked to run, the ::error lines) of the real step under `bash -eo pipefail`, with a
     stand-in sqlcmd that exits 0 and prints the given text for each file (nothing is sent to a server)."""
     with tempfile.TemporaryDirectory() as folder:
@@ -1532,7 +1790,7 @@ def run_t_sql_step(outputs):
         script = root / "step.sh"
         script.write_text(t_sql_step_script(), encoding="utf-8", newline="\n")
         env = dict(os.environ, PATH=f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(root),
-                   STUB_LOG=str(root / "log.txt"), STUB_DIR=str(root))
+                   STUB_LOG=str(root / "log.txt"), STUB_DIR=str(root), SQL_RESTART=restart)
         done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], env=env, cwd=root,
                               capture_output=True, text=True, timeout=60)
         log = root / "log.txt"
@@ -1557,6 +1815,15 @@ def case_the_t_sql_step_runs_all_four_files_and_names_each_red_one_even_when_a_f
         problems += is_exactly(f"{what}: exit code", code, want_exit)
         problems += is_exactly(f"{what}: files run", ran, T_SQL_FILES)
         problems += is_exactly(f"{what}: ::error lines", errors, want_errors)
+    # sql_restart false (a pull request that changes neither the reader nor the workflow): the restart test is not run, the rest are.
+    code, ran, errors = run_t_sql_step(T_SQL_PASSED, "false")
+    problems += is_exactly("no restart: exit code and errors", (code, errors), (0, []))
+    problems += is_exactly("no restart: files run", ran, [f for f in T_SQL_FILES if f != RESTART])
+    # An empty or missing value is not the word false: the restart test runs (a value that fails to arrive must not turn a test off).
+    for what, value in (("empty", ""), ("not a boolean", "no")):
+        code, ran, errors = run_t_sql_step(T_SQL_PASSED, value)
+        problems += is_exactly(f"sql_restart {what}: exit code and errors", (code, errors), (0, []))
+        problems += is_exactly(f"sql_restart {what}: files run", ran, T_SQL_FILES)
     return problems
 
 
@@ -1989,7 +2256,17 @@ MERGE_BASE = "case_the_changes_are_counted_from_the_commit_before_a_push_to_main
 DRAFT_CASE = "case_a_draft_pull_request_runs_linux_only_and_a_ready_one_adds_the_windows_files"
 MOVE_CASE = "case_a_move_out_of_a_folder_and_a_delete_count_their_old_paths_and_run_every_file"
 SETTINGS_CASE = "case_the_schedule_runs_full_with_windows_and_a_manual_run_takes_its_inputs"
-PYTHONS_CASE = "case_four_pythons_run_on_a_push_the_schedule_and_a_manual_full_run_and_3_10_and_3_13_on_ready_for_review_and_3_10_elsewhere"
+PYTHONS_CASE = "case_four_pythons_run_on_the_schedule_and_a_manual_full_run_3_13_on_a_push_and_3_10_on_every_pull_request_event"
+PYTHONS_FOR_CASE = "case_pythons_for_gives_3_10_to_every_pull_request_event_3_13_to_a_push_and_four_to_the_schedule_and_a_manual_full_run"
+SHARD_CAP_CASE = "case_a_run_of_one_python_has_up_to_8_linux_shards_and_a_run_of_several_up_to_5"
+PLANT_READS_CASE = "case_a_pull_request_that_changes_a_path_the_plant_files_read_or_import_selects_them_and_a_near_miss_does_not"
+REQUIREMENTS_CASE = "case_a_pull_request_that_changes_a_langgraph_requirements_file_runs_3_10_and_3_13_and_any_other_change_runs_3_10"
+PLANT_CASE = "case_a_pull_request_that_changes_a_file_under_engines_windmill_selects_the_plant_files_and_any_other_change_does_not"
+MERGE_RUN_CASE = "case_every_file_a_pull_request_skips_is_still_selected_on_a_push_a_manual_run_and_the_schedule"
+GATE_SKIPS_CASE = "case_a_run_that_is_not_a_pull_request_never_skips_and_gate_skips_says_why_for_one_that_does"
+RESTART_CASE = "case_the_restart_output_is_true_for_a_change_to_the_events_reader_or_the_workflow_and_for_every_run_but_a_pull_request"
+SELECTOR_SHARD_CASE = "case_the_selector_cases_run_in_the_plan_job_and_in_no_shard_while_find_test_files_still_lists_them"
+SUMMARY_CASE = "case_a_run_of_the_plan_names_what_the_run_skips_in_the_job_summary"
 EXPECTED_CASE = "case_a_run_fails_before_any_file_when_the_python_is_not_the_expected_one"
 PYTHONS_DRAFT_CASE = "case_a_draft_pull_request_gives_python_3_10_alone_on_linux_and_no_windows_job"
 CI_OK_PYTHON = "case_ci_ok_names_a_python_job_that_is_missing_or_did_not_succeed"
@@ -2083,7 +2360,7 @@ PLANTS = [
     ("documentation next to code is ignored with the code", "code = [path for path in changed if not is_documentation(path)]",
      "code = [path for path in changed if is_documentation(path)]", EVERY_FILE_CASE),
     ("a documentation-only change runs every file", "    if not code:\n        return [],", "    if False:\n        return [],", DOCS_CASE),
-    ("the plan does not say a change is documentation", '"docs_only": only_documentation(changed, scope)}', '"docs_only": False}', DOCS_CASE),
+    ("the plan does not say a change is documentation", '"docs_only": only_documentation(changed, scope),', '"docs_only": False,', DOCS_CASE),
     ("auto runs no Windows file", WINDOWS_RETURN, 'return [] if windows != "yes" else [f for f in chosen if f in WINDOWS_SET]',
      "case_windows_auto_and_yes_run_the_whole_windows_set_for_any_code_change"),
     ("no still runs the Windows files", WINDOWS_RETURN, "return [f for f in chosen if f in WINDOWS_SET]", "case_windows_no_runs_no_windows_file"),
@@ -2131,20 +2408,72 @@ PLANTS = [
     ("the plan ignores the base of the event", "args.base or base_for(args.event, args.ref_name, args.before, args.base_ref)", 'args.base or "origin/main"',
      MERGE_BASE),
     ("the plan ignores that a pull request is a draft", "args.windows, draft)", "args.windows, False)", DRAFT_CASE),
-    ("a ready_for_review run keeps one Python", 'event == "pull_request" and action == "ready_for_review"', 'event == "pull_request" and action == "never"',
+    ("a ready_for_review run runs two Pythons", "    return OLDEST_PYTHONS\n\n\ndef shard_cap",
+     '    if event == "pull_request" and action == "ready_for_review":\n        return ("3.10", "3.13")\n    return OLDEST_PYTHONS\n\n\ndef shard_cap',
      PYTHONS_CASE),
-    ("a ready_for_review run runs four Pythons", "return READY_PYTHONS", "return LINUX_PYTHONS", PYTHONS_CASE),
-    ("a ready_for_review run runs 3.10 and 3.11", 'READY_PYTHONS = ("3.10", "3.13")', 'READY_PYTHONS = ("3.10", "3.11")', PYTHONS_CASE),
-    ("every push to a pull request runs two Pythons", 'event == "pull_request" and action == "ready_for_review"', 'event == "pull_request"',
-     PYTHONS_DRAFT_CASE),
-    ("a push to main runs one Python", 'if event in ("push", "schedule") or', 'if event in ("schedule",) or', PYTHONS_CASE),
-    ("the schedule runs one Python", 'if event in ("push", "schedule") or', 'if event in ("push",) or', PYTHONS_CASE),
+    ("a ready_for_review run runs two Pythons, and the direct case sees it", "    return OLDEST_PYTHONS\n\n\ndef shard_cap",
+     '    if event == "pull_request" and action == "ready_for_review":\n        return ("3.10", "3.13")\n    return OLDEST_PYTHONS\n\n\ndef shard_cap',
+     PYTHONS_FOR_CASE),
+    ("every pull request run runs two Pythons", "    return OLDEST_PYTHONS\n\n\ndef shard_cap",
+     '    if event == "pull_request":\n        return ("3.10", "3.13")\n    return OLDEST_PYTHONS\n\n\ndef shard_cap', PYTHONS_DRAFT_CASE),
+    ("a push to main runs four Pythons", 'if event == "schedule" or (event == "workflow_dispatch"', 'if event in ("push", "schedule") or (event == "workflow_dispatch"',
+     PYTHONS_CASE),
+    ("a push to main runs the oldest Python", "    if event == \"push\":\n        return NEWEST_PYTHONS", "    if event == \"push\":\n        return OLDEST_PYTHONS",
+     PYTHONS_FOR_CASE),
+    ("a push to main runs 3.12", 'NEWEST_PYTHONS = ("3.13",)', 'NEWEST_PYTHONS = ("3.12",)', PYTHONS_CASE),
+    ("the schedule runs one Python", 'if event == "schedule" or (event == "workflow_dispatch"', 'if event == "never" or (event == "workflow_dispatch"',
+     PYTHONS_CASE),
+    ("a run of one Python has the cap of several", "return MAX_SHARDS_ONE_PYTHON if len(tuple(pythons)) == 1 else MAX_SHARDS", "return MAX_SHARDS",
+     SHARD_CAP_CASE),
+    ("a run of several Pythons has the cap of one", "return MAX_SHARDS_ONE_PYTHON if len(tuple(pythons)) == 1 else MAX_SHARDS",
+     "return MAX_SHARDS_ONE_PYTHON", SHARD_CAP_CASE),
+    ("the plan packs the shards with the old cap", "max_shards=shard_cap(linux_pythons))", "max_shards=MAX_SHARDS)", SHARD_CAP_CASE),
+    ("a pull request runs the plant files", 'if not any(reads_plant_input(path) for path in changed):', "if False:", PLANT_CASE),
+    ("a pull request skips the plant files for a change under engines/windmill", 'if not any(reads_plant_input(path) for path in changed):',
+     "if True:", PLANT_CASE),
+    ("the plant gate ignores what the plants read", ' or any(path.startswith(i) if i.endswith("/") else path == i for i in PLANT_INPUTS)', "",
+     PLANT_READS_CASE),
+    ("the plant gate matches a folder of what the plants read by its name only", 'path.startswith(i) if i.endswith("/") else path == i',
+     "path.startswith(i.rstrip('/'))", PLANT_READS_CASE),
+    ("a requirements change runs one Python", 'if event == "pull_request" and requirements_changed(changed):', "if False:", REQUIREMENTS_CASE),
+    ("every pull request runs both Pythons", 'if event == "pull_request" and requirements_changed(changed):', 'if event == "pull_request":',
+     REQUIREMENTS_CASE),
+    ("a push runs both Pythons for a requirements change", 'if event == "push":\n        return NEWEST_PYTHONS',
+     'if event == "push":\n        return REQUIREMENTS_PYTHONS if requirements_changed(changed) else NEWEST_PYTHONS', REQUIREMENTS_CASE),
+    ("the plan gives pythons_for no changed paths", "pythons_for(args.event, args.action, args.scope, changed)",
+     "pythons_for(args.event, args.action, args.scope)", REQUIREMENTS_CASE),
+    ("the py310 requirements file does not count", "REQUIREMENTS_FILES = (REQUIREMENTS_PY310, REQUIREMENTS_OTHER)",
+     "REQUIREMENTS_FILES = (REQUIREMENTS_OTHER,)", REQUIREMENTS_CASE),
+    ("the summary never says 3.13 is skipped", '    if skips["newest_python"] and NEWEST_PYTHONS[0] not in linux_pythons:', "    if False:",
+     SUMMARY_CASE),
+    ("the plant gate reads a folder named like engines/windmill", "WINDMILL_FOLDER = \"engines/windmill/\"", "WINDMILL_FOLDER = \"engines/windmill\"", PLANT_CASE),
+    ("the plant files are never taken out of a pull request", "        chosen = [f for f in chosen if f not in WINDMILL_PLANT_FILES]", "        pass",
+     PLANT_CASE),
+    ("the merge run skips the plant files", "if not pull_request or scope == \"full\" or changed is None:", "if scope == \"full\" or changed is None:",
+     MERGE_RUN_CASE),
+    ("a change that could not be read skips on a pull request", "if not pull_request or scope == \"full\" or changed is None:",
+     "if not pull_request or scope == \"full\":", MERGE_RUN_CASE),
+    ("scope full skips on a pull request", "if not pull_request or scope == \"full\" or changed is None:", "if not pull_request or changed is None:",
+     GATE_SKIPS_CASE),
+    ("a pull request never runs the restart test", 'if not any(path.startswith(SQL_RESTART_FOLDER) or path == SQL_RESTART_WORKFLOW for path in changed):',
+     "if True:", RESTART_CASE),
+    ("a pull request always runs the restart test", 'if not any(path.startswith(SQL_RESTART_FOLDER) or path == SQL_RESTART_WORKFLOW for path in changed):',
+     "if False:", RESTART_CASE),
+    ("a change to the workflow does not run the restart test", " or path == SQL_RESTART_WORKFLOW for path in changed):", " for path in changed):",
+     RESTART_CASE),
+    ("the plan never writes the restart output", 'write_output("sql_restart", "true" if plan["sql_restart"] else "false")',
+     'write_output("sql_restart", "true")', RESTART_CASE),
+    ("the plan job does not take the selector cases out of the shards", "tests = shardable_test_files(find_test_files())", "tests = find_test_files()",
+     SELECTOR_SHARD_CASE),
+    ("find_test_files leaves out the selector cases", FIND_HEAD, FIND_HEAD + "    return [f for f in find_test_files_all(root) if f not in NOT_SHARDED]\n\n\ndef find_test_files_all(root=ROOT):\n",
+     SELECTOR_SHARD_CASE),
+    ("the summary never says what is skipped", 'lines += ["skipped on this run: " + text for text in plan["skipped"]] or ["skipped on this run: nothing"]',
+     "pass", SUMMARY_CASE),
     ("a manual full run runs one Python", '(event == "workflow_dispatch" and scope == "full")', "False", PYTHONS_CASE),
     ("every manual run runs four Pythons", '(event == "workflow_dispatch" and scope == "full")', 'event == "workflow_dispatch"', PYTHONS_CASE),
     ("a push to a pull request runs four Pythons", "return OLDEST_PYTHONS", 'return LINUX_PYTHONS if event == "pull_request" else OLDEST_PYTHONS',
      PYTHONS_CASE),
-    ("the plan ignores the action of the event", "pythons_for(args.event, args.action, args.scope)", 'pythons_for(args.event, "", args.scope)', PYTHONS_CASE),
-    ("the plan ignores the scope of a manual run", "pythons_for(args.event, args.action, args.scope)", 'pythons_for(args.event, args.action, "")', PYTHONS_CASE),
+    ("the plan ignores the scope of a manual run", "pythons_for(args.event, args.action, args.scope, changed)", 'pythons_for(args.event, args.action, "", changed)', PYTHONS_CASE),
     ("a push to main runs both Windows Pythons", "return WINDOWS_PUSH_PYTHONS if event == \"push\" else WINDOWS_PYTHONS", "return WINDOWS_PYTHONS", PYTHONS_CASE),
     ("the schedule runs the newest Windows Python only", "return WINDOWS_PUSH_PYTHONS if event == \"push\" else WINDOWS_PYTHONS",
      "return WINDOWS_PUSH_PYTHONS if event in (\"push\", \"schedule\") else WINDOWS_PYTHONS", PYTHONS_CASE),
@@ -2359,8 +2688,6 @@ HARDENING_PLANTS = [
     ("the Linux job installs one requirements file for every Python", "      - if: matrix.pip\n        env:\n          REQUIREMENTS: ${{ matrix.requirements }}\n",
      "      - if: matrix.pip\n        env:\n          REQUIREMENTS: engines/langgraph/requirements.txt\n", python_problems),
     ("the plan step passes the draft flag false", '--draft "$DRAFT"', '--draft "false"', wiring_problems),
-    ("the plan step passes no action", '--action "$ACTION"', '--action ""', wiring_problems),
-    ("the plan step reads the event name as the action", "ACTION: ${{ github.event.action }}", "ACTION: ${{ github.event_name }}", wiring_problems),
     ("the plan step reads the scope as changed", "SCOPE: ${{ inputs.scope }}", "SCOPE: changed", wiring_problems),
 ]
 

@@ -64,7 +64,7 @@ python3.10 -m venv .venv
 
 ## First run
 
-Every run needs the run ledger, which is a table in a SQL Server (see "The full night against a test instance"). This section gives a first run with no SQL Server and no Lite. It reads the recorded Lite of `engines/lite-replay`, and it ends with the real report of the recorded night. Two steps are stubs: `morning-check-run-ledger`, which needs SQL Server, and `fix-test`, which only a run with a settings file calls. 
+Every run needs the run ledger, which is a table in a SQL Server (see "The full night against a test instance"). This section gives a first run with no SQL Server and no Lite. It reads the recorded Lite of `engines/lite-replay`, and it ends with the real report of the recorded night. Two steps are stubs: `morning-check-run-ledger`, which needs SQL Server, and `fix-test`, which only a run with a settings file calls (see the end of this section for what the stub answers). 
 
 The steps file for it is `engines/step-runner/steps-no-server.json`. It is in the folder of the step runner because every engine uses the step runner. It is `engines/step-runner/steps.json` with the two stubs on `engines/langgraph/tests/stub_step.py`. The report step runs `engines/morning-check/write_report.py`, which writes the same report and needs no ledger. With the real steps file, a computer with no SQL Server stops at the second node with `sqlcmd was not found on the PATH`.
 
@@ -93,7 +93,7 @@ Run every command from the root of the repository, in a terminal of its own wher
    STUB_DIR=~/first-run-out .venv/bin/python engines/step-runner/step_runner.py --config ~/first-run-config.json --steps engines/step-runner/steps-no-server.json
    ```
 
-   On Windows, `~` is not your user folder in the options of the runner: a Command Prompt passes it on unchanged, the runner finds no file of that name, and it starts on its default config with no message. So write `%USERPROFILE%` in a Command Prompt, as below. First put the folder of `openssl` on the PATH of this terminal (the Install section names it). In a Command Prompt, run:
+   On Windows, `~` is not your user folder in the options of the runner: a Command Prompt passes it on unchanged, the runner finds no file of that name, and it stops at start with one line that names the path and a non-zero exit. So write `%USERPROFILE%` in a Command Prompt, as below. First put the folder of `openssl` on the PATH of this terminal (the Install section names it). In a Command Prompt, run:
 
    `set PATH=C:\Program Files\Git\mingw64\bin;%PATH%`
 
@@ -179,15 +179,15 @@ The run ends, with exit code 0, on one line:
 
 - It read the logs of the five servers of the recorded night from the replay. It ran the gate and the build of the findings on them.
 - It investigated the two findings of the night (`blocking-lab-b` and `cpu_regression-lab-a`) on the recorded answers, and checked the numbers of those answers.
-- The ledger stub answered in place of SQL Server, and the ledger step ran twice. `fix-test` is on the stub for a run that has a settings file, so this run never called it. No ledger row and no fix test result is written.
+- The ledger stub answered in place of SQL Server, and the ledger step ran twice. `fix-test` is on the stub for a run that has a settings file, so this run never called it. The stub runs no query: it answers `precondition` with `continue` false and the reason "this steps file has no fix test (steps-no-server.json); nothing ran". No ledger row and no fix test result is written.
 - It wrote the real report of the night. The report step ran `write_report.py` itself. The report is in `engines/morning-check/reports/`, which `report_dir` in `engines/morning-check/config.json` sets and git ignores. The two files are `2026-01-15T06Z.md`, the text to read, and `2026-01-15T06Z.json`. The report holds the two findings of the night, `blocking-lab-b` and `cpu_regression-lab-a`, each with the verdict `numbers supported`. It lists `lab-d` under "Could not check". A report already in that folder from an earlier run stops the write and changes nothing. To run the night again, move the two files out. Then give `run` and `state` a new `--thread` of letters and digits, such as `firstrun2`: the old thread has finished, and a name with a hyphen is refused by the run window.
-- It ended and did not wait for an approval. A wait needs a request for the fix of `cpu_regression-lab-a`. That request needs the fix test settings file, `~/.step-runner/fix-test.json`, which a first run has not made. The settings file and the wait are part of "The full night against a test instance".
+- It ended and did not wait for an approval. A wait needs a request for the fix of `cpu_regression-lab-a`. That request needs the fix test settings file, `~/.step-runner/fix-test.json`, which a first run has not made. If your home already holds that file from an earlier full night, this run does wait for the approval, and approving it still runs no fix test: the report of the fixes says "No fix test ran a variant." and the entry shows status `precondition` with that reason. The settings file and the wait are part of "The full night against a test instance".
 
 For a real night, run Lite itself, which listens on port 5151, in place of the replay. See "The full night against a test instance" for the setup that a run with the real steps file needs.
 
 ## Run
 
-Start the step runner as its README says, then run each command from the root of the repository. The calls to the runner and to Lite carry the runner key and the Lite token, so they never use a proxy, whatever `http_proxy` or the system settings say, and no check of the host is made: every address goes direct, because the lab runs on one computer:
+Start the step runner as its README says, on a machine where no other account can run programs, then run each command from the root of the repository. The calls to the runner and to Lite carry the runner key and the Lite token, so they never use a proxy, whatever `http_proxy` or the system settings say, and no check of the host is made: every address goes direct, because the lab runs on one computer:
 
 ```
 .venv/bin/python engines/langgraph/morning_check.py run --checkpoints <file> --thread <id> [--request <file>] --lite-url http://127.0.0.1:5161/

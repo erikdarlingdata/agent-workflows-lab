@@ -58,7 +58,7 @@ Lite listens on localhost only. It answers `400` to a request with any other `Ho
 
 Every run of the morning check needs the run ledger, which is a table in a SQL Server (see "The run ledger"). A computer with no SQL Server stops at the second step of the workflow, "Ledger start failed", with the message `The ledger did not start the run: sqlcmd was not found on the PATH`, whatever the night and the window. This section gives a first run with no SQL Server, no Lite and no model login. It reads the recorded Lite of `engines/lite-replay`, and the two model steps answer from recorded answers. It ends with the real report of the recorded night.
 
-The runner starts with `engines/step-runner/steps-no-server.json`, which is `engines/step-runner/steps.json` with two stubs: `morning-check-run-ledger` and `fix-test` run `engines/langgraph/tests/stub_step.py`. The report step `morning-check-write-report-with-ledger` runs `engines/morning-check/write_report.py`, which writes the same report with no ledger claim. So the run has no ledger row, the missed-run alarm has nothing to check, and the fix test is not run. For the real ledger, see "The run ledger".
+The runner starts with `engines/step-runner/steps-no-server.json`, which is `engines/step-runner/steps.json` with two stubs: `morning-check-run-ledger` and `fix-test` run `engines/langgraph/tests/stub_step.py`. The report step `morning-check-write-report-with-ledger` runs `engines/morning-check/write_report.py`, which writes the same report with no ledger claim. So the run has no ledger row, the missed-run alarm has nothing to check, and the fix test is not run. Only a home with a fix test settings file (`~/.step-runner/fix-test.json`, from the full night) makes the night ask for an approval and call `fix-test`. The stub then answers `precondition` with the reason "this steps file has no fix test", so the report of the fixes says "No fix test ran a variant." and no query ran. For the real ledger, see "The run ledger".
 
 The order below is the order of the sections that it names. Run each command from the root of the repository, in a terminal of its own where the text says so. The commands are for Linux and macOS, and Windows has its own lines.
 
@@ -89,7 +89,7 @@ The order below is the order of the sections that it names. Run each command fro
    STUB_DIR=~/n8n-first-run-out python3 engines/step-runner/step_runner.py --config ~/n8n-first-run-config.json --steps engines/step-runner/steps-no-server.json
    ```
 
-   On Windows, `~` is not your user folder in the options of the runner: a Command Prompt passes it on unchanged, the runner finds no file of that name, and it starts on its default config with no message. So write `%USERPROFILE%` in a Command Prompt and `$env:USERPROFILE` in PowerShell. First put the folder of `openssl` on the PATH of this terminal. Git for Windows ships one in `C:\Program Files\Git\mingw64\bin`. In a Command Prompt, run:
+   On Windows, `~` is not your user folder in the options of the runner: a Command Prompt passes it on unchanged, the runner finds no file of that name, and it stops at start with one line that names the path and a non-zero exit. So write `%USERPROFILE%` in a Command Prompt and `$env:USERPROFILE` in PowerShell. First put the folder of `openssl` on the PATH of this terminal. Git for Windows ships one in `C:\Program Files\Git\mingw64\bin`. In a Command Prompt, run:
 
    `set PATH=C:\Program Files\Git\mingw64\bin;%PATH%`
 
@@ -113,7 +113,7 @@ The order below is the order of the sections that it names. Run each command fro
    py -3.12 engines\step-runner\step_runner.py --config "$env:USERPROFILE\n8n-first-run-config.json" --steps engines\step-runner\steps-no-server.json
    ```
 
-   The runner prints one line to the error stream and stays running. It starts `step runner on http://127.0.0.1:5199/ in <the folder>, steps: ` and ends with `Key file: ` and the path of the key file. The list of steps holds `morning-check-run-ledger` and `morning-check-write-report-with-ledger`. A runner that has no `openssl` on the PATH writes one line that names the command and exits.
+   Run the runner on a machine where no other account can run programs (see "Start it" in `engines/step-runner/README.md`). It prints one line to the error stream and stays running. It starts `step runner on http://127.0.0.1:5199/ in <the folder>, steps: ` and ends with `Key file: ` and the path of the key file. The list of steps holds `morning-check-run-ledger` and `morning-check-write-report-with-ledger`. A runner that has no `openssl` on the PATH writes one line that names the command and exits.
 
 4. Install Docker and start the container (see "Install"), wait until it is ready, and make the owner account. Then check that the container reaches the runner (see "Start the runner"). On Linux, use the Linux `docker run` line, with the recorded Lite and the runner already running.
 

@@ -3095,6 +3095,22 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
         plant = ("token_reader=runner_token", "token_reader=None")
         self.assertNotEqual(self.command_line_problems(plant), [], "the planted defect, a command line with no token reader, passed")
 
+    def test_a_token_that_could_not_be_read_leaves_its_reason_in_the_messages_and_never_the_token(self):
+        """Every gate text of the report reads "[not shown: ...]" then, so the answer's messages are where the reason is."""
+        def unreadable():
+            raise RuntimeError("the Lite token command gave no token (exit code 1)")
+        gate = {"status": "error", "continue": False, "messages": [f"list_servers answered error: {self.TOKEN}"]}
+        doc = copy.deepcopy(FULL)
+        doc["servers"][0]["gate"] = gate
+        with tempfile.TemporaryDirectory() as tmp:
+            out = write_report.run(doc, CONFIG, report_dir=tmp, token_reader=unreadable)
+            read = write_report.run(copy.deepcopy(doc), CONFIG, report_dir=tempfile.mkdtemp(dir=tmp), token_reader=self.reader())
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["messages"], ["Lite's token could not be read, so Lite's text is not shown: "
+                                           "the Lite token command gave no token (exit code 1)"])
+        self.assertEqual(read["messages"], [], "a token that was read adds no message")
+        self.assertEqual(cb.leaks(out), [], "the answer holds the token")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,7 +35,7 @@ Each component is a folder under `components/`, named in lowercase with hyphens.
 
 ## Public safety
 
-The repository becomes the public student download. Every file and every commit message must be safe for anyone to read.
+The repository is public and is the student download. Every file and every commit message must be safe for anyone to read.
 
 Never commit any of these things from a client or from any other real system:
 
@@ -64,7 +64,7 @@ Never run lab code on the server of a client. Test on your own test instance. If
 
 ### Pull request reviews
 
-Three contributors build the lab: `field-1` and `field-2`, which are agents at client sites, and `erik-session`, which is Erik's own session. Nobody owns an area. Each contributor reviews every pull request that another contributor wrote.
+Three contributors build the lab: `field-1`, `field-2` and `erik-session`. Nobody owns an area. Each contributor reviews every pull request that another contributor wrote.
 
 Read the diff and run the test of the component. Then post one review:
 
@@ -72,15 +72,22 @@ Read the diff and run the test of the component. Then post one review:
 gh pr review <number> -R erikdarlingdata/agent-workflows-lab --comment --body-file <file>
 ```
 
-All contributors use one GitHub account, and GitHub does not let an account approve its own pull request. For this reason, every review is a comment review, and each review carries a signature.
+GitHub does not let an account approve its own pull request, so every review is a comment review, and each review carries a signature.
 
-Start the review with one of these verdict lines: `Verdict: merge`, `Verdict: fix first`, or `Verdict: do not merge`. On the second line, sign the review with your contributor name, for example `Reviewer: field-1`. Then list the findings. For each finding, give the file, the line, the problem and the fix.
+Start the review with one of these verdict lines: `Verdict: merge`, `Verdict: fix first`, or `Verdict: do not merge`. On the second line, sign the review with your contributor name, for example `Reviewer: field-1`. On the third line, name the commit that you reviewed, in full: `Head reviewed: <the 40 characters of the head commit>`. Get it with `gh pr view <number> -R erikdarlingdata/agent-workflows-lab --json headRefOid --jq .headRefOid`. Then list the findings. For each finding, give the file, the line, the problem and the fix.
 
-To see the reviews that a pull request already has, run this command:
+A review counts only when both of these are true:
+
+- Its author has write access to the repository. A review from any other account is read as no review.
+- Its `Head reviewed:` line names the current head commit of the pull request. A review of an older head, and a review with no such line, is read as no review. When the author pushes again, the pull request needs a new review.
+
+To see the reviews that count for a pull request, run this command. It lists each review that counts, with its verdict line:
 
 ```
-gh pr view <number> -R erikdarlingdata/agent-workflows-lab --json reviews
+gh pr view <number> -R erikdarlingdata/agent-workflows-lab --json headRefOid,reviews --jq '.headRefOid as $head | [.reviews[] | select(.author.login | IN("erikdarlingdata")) | select(.body | split("\n") | map(rtrimstr("\r")) | any(. == "Head reviewed: " + $head)) | {author: .author.login, submitted: .submittedAt, verdict: (.body | split("\n")[0])}]'
 ```
+
+The list in `IN(...)` holds the logins that have write access. Today that is `erikdarlingdata`, the owner of the repository (`gh api repos/erikdarlingdata/agent-workflows-lab --jq .owner.login` prints it). List the other logins that have write access with `gh api repos/erikdarlingdata/agent-workflows-lab/collaborators --jq '.[] | select(.permissions.push) | .login'`, and add each one to the list. An empty result means that the pull request has no review that counts.
 
 Check these things in this order:
 
