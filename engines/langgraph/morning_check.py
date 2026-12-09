@@ -1103,7 +1103,7 @@ def checkpoint_file(path, command):
       `state` on Linux and macOS never moves the file and prints one line when it reads as readable.
     - Every command, after the connect: one read, and the file at the name is compared (device and inode) with the one seen
       before the connect. A move by another process between the two is one `stopped` line, as that connection would be on a
-      file with no name."""
+      file with no name.
     Anything that is not a regular file (a folder given by a slip) is left to SQLite, which fails with its own line."""
     mode = "rwc" if command == "run" else "rw"
     target = Path(path).expanduser().resolve()
