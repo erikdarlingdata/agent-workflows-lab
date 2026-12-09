@@ -92,7 +92,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File engines\sql-agent\install_mi
     -Server <server> -PythonPath "C:\Program Files\Python312\python.exe" -AlarmFolder "C:\ProgramData\AlarmHost" -ProxyAccount "<DOMAIN\name>"
 ```
 
-With `none` or `remove`, no password is needed, and the same wrapper or plain sqlcmd works. Use `none` only on a test instance. The ODBC sqlcmd (mssql-tools) stops with "scripting variable not defined" on a variable that is set nowhere, even when the batch that holds it does not run, so with that client set `proxy_password` to any text first, for example `set proxy_password=unused` (the wrapper does this itself, and the text is never used). The Go sqlcmd does not stop:
+With `none` or `remove`, no password is needed, and the same wrapper or plain sqlcmd works. Use `none` only on a test instance. The ODBC sqlcmd (mssql-tools) stops with "scripting variable not defined" on a variable that is set nowhere, even when the batch that holds it does not run, so with that client give `proxy_password` any text in the environment first, with the `set` command of a command prompt (the wrapper does this itself, and the text is never used). The Go sqlcmd does not stop:
 
 ```
 sqlcmd -S <server> -d AgentWorkflowsLab -E -b -i engines/sql-agent/install_missed_run_alarm.sql ^

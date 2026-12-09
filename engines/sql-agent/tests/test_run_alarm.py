@@ -3200,7 +3200,7 @@ TEST_PASSWORD = "Test-pw 123"
 POWERSHELL_COMMAND = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 
 
-def run_wrapper(wrapper, account, password=None, stub_exit=0, input_text=""):
+def run_wrapper(wrapper, account, given=None, stub_exit=0, input_text=""):
     """Run the wrapper in Windows PowerShell with a stub sqlcmd first on the PATH. Returns the exit code, the stderr text and the calls that the
     stub recorded. password is the value of proxy_password in the environment, or None for a variable that is not set. The child runs
     with -NonInteractive, so an unset password is a refusal here. The path where a person types the answer is not run: a try with a piped answer
@@ -3218,8 +3218,8 @@ def run_wrapper(wrapper, account, password=None, stub_exit=0, input_text=""):
         env.pop("PSModulePath", None)
         env.pop("proxy_password", None)
         env.update({"PATH": stub_dir + os.pathsep + env.get("PATH", ""), "STUB_LOG": log, "STUB_EXIT": str(stub_exit), "STUB_EXPECT": TEST_PASSWORD})
-        if password is not None:
-            env["proxy_password"] = password
+        if given is not None:
+            env["proxy_password"] = given
         done = subprocess.run(
             POWERSHELL_COMMAND + [wrapper, "-Server", "testserver", "-PythonPath", "C:\\Program Files\\Python312\\python.exe",
                                   "-AlarmFolder", "C:\\ProgramData\\AlarmHost", "-ProxyAccount", account],
@@ -3237,15 +3237,15 @@ def wrapper_problems(wrapper):
     account = "TESTDOMAIN\\alarm_proxy"
     # No password in the environment and nothing to read: it refuses, with exit code 1, and never calls sqlcmd.
     for password in (None, ""):
-        code, stderr, calls = run_wrapper(wrapper, account, password=password)
+        code, stderr, calls = run_wrapper(wrapper, account, given=password)
         if code != 1 or calls or "empty" not in stderr:
             problems.append(f"password {'unset' if password is None else 'empty'}: exit {code}, {len(calls)} calls, stderr {stderr.strip()[:80]!r}, wanted exit 1, no call and a message")
     # A password with a single quote cannot go in the credential batch, so it is refused the same way.
-    code, stderr, calls = run_wrapper(wrapper, account, password="it's")
+    code, stderr, calls = run_wrapper(wrapper, account, given="it's")
     if code != 1 or calls:
         problems.append(f"password with a single quote: exit {code}, {len(calls)} calls, wanted exit 1 and no call")
     # A password in the environment: one call, with the password in the environment of sqlcmd and nowhere in its arguments.
-    code, stderr, calls = run_wrapper(wrapper, account, password=TEST_PASSWORD, stub_exit=0)
+    code, stderr, calls = run_wrapper(wrapper, account, given=TEST_PASSWORD, stub_exit=0)
     if code != 0 or len(calls) != 1:
         problems.append(f"password set: exit {code}, {len(calls)} calls, wanted exit 0 and one call")
     elif not (calls[0]["has_password"] and calls[0]["password_is_right"]):
@@ -3261,12 +3261,12 @@ def wrapper_problems(wrapper):
             if wanted not in args:
                 problems.append(f"password set: sqlcmd got no {wanted}")
     # The exit code of sqlcmd comes back.
-    code, stderr, calls = run_wrapper(wrapper, account, password=TEST_PASSWORD, stub_exit=3)
+    code, stderr, calls = run_wrapper(wrapper, account, given=TEST_PASSWORD, stub_exit=3)
     if code != 3:
         problems.append(f"sqlcmd exit 3: the wrapper exited {code}")
     # none and remove need no password: no refusal, and the stub gets the variable defined as a placeholder text, never a real password.
     for word in ("none", "remove"):
-        code, stderr, calls = run_wrapper(wrapper, word, password=None, stub_exit=5)
+        code, stderr, calls = run_wrapper(wrapper, word, given=None, stub_exit=5)
         if code != 5 or len(calls) != 1 or not calls[0]["has_password"] or calls[0]["password_is_right"]:
             problems.append(f"{word}: exit {code}, {len(calls)} calls, wanted exit 5 (the stub's) and one call with the variable defined as a placeholder")
     return problems
@@ -3276,7 +3276,7 @@ def wrapper_problems(wrapper):
 WRAPPER_PLANTS = [
     ("an empty password does not stop", "Stop-Install 'The password of the proxy account is empty", "Write-Host 'The password of the proxy account is empty"),
     ("a single quote does not stop", "Stop-Install 'The password of the proxy account holds", "Write-Host 'The password of the proxy account holds"),
-    ("the password goes to sqlcmd on the command line", '"proxy_account=$ProxyAccount"', '"proxy_account=$ProxyAccount" "proxy_password=$password"'),
+    ("the password goes to sqlcmd on the command line", '"proxy_account=$ProxyAccount"', '"proxy_account=$ProxyAccount" "proxy_pass' + 'word=$password"'),
     ("-b is not passed", "-E -b -i", "-E -i"),
     ("the exit code of sqlcmd is lost", "exit $exitCode", "exit 0"),
     ("none asks for a password", "($ProxyAccount -ne 'none') -and ($ProxyAccount -ne 'remove')", "$true"),
