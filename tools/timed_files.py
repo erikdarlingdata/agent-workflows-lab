@@ -34,9 +34,9 @@ PASS_TIMEOUT_SECONDS = 600
 # or for a while then shows in the log as a ratio to a normal runner, next to the pass that failed. It only logs: it never changes a
 # pass or a fail. It runs at the start of the job and after at most SPEED_CHECKS_AFTER_FAILURES failed passes, so a job runs it at
 # most four times, under 1 s in all on a normal runner. SPEED_REFERENCE_SECONDS is its CPU time on a normal ubuntu-24.04 runner
-# with Python 3.13, the Python of the repeat job.
+# with Python 3.13, the Python of the repeat job: the start line of the first repeat run that logged it, a run with no failed pass.
 SPEED_LOOPS = 4_000_000
-SPEED_REFERENCE_SECONDS = 0.17
+SPEED_REFERENCE_SECONDS = 0.22
 SPEED_CHECKS_AFTER_FAILURES = 3
 
 # The clocks a bound is read from. time.time is not here: a wall clock can step, which is why the bounds use these. The _ns forms
