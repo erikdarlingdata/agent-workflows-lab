@@ -27,7 +27,8 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
 - replay-window: a --lite-replay answer that names another hours_back than the call asked for, and a call for a server that
   a tool's map of servers does not hold, are `error` answers, and so is an answer that names another server than the call's
   (its server name or display name; a schedule answer names its server in `server_name`); a map of servers is a dict with a
-  key that is a server of the file's own list_servers, and with none of those, the kinds of its values decide (#86);
+  key that is a server of the file's own list_servers, and in a file with no list_servers rows, the kinds of its values
+  decide (a listed file also refuses a dict of objects that name another server, #86);
   no answer of the recorded night of engines/lite-replay is one (replay-recorded-night, a second FLAG line of this case).
 - lite-required: `run` and `resume` with neither --lite-url nor --lite-replay exit 2 with "give --lite-url or
   --lite-replay", run no step (no ledger run is started), and make no checkpoint file; `state` needs no Lite.
@@ -724,6 +725,21 @@ def replay_window(d):
         "a display name key with end spaces": ({"  Lab Server A ": obj, "n1": "x", "n2": "y"}, "lab-z",
                                                ("map", "whole", "whole")),
         "a server name key in upper case with end spaces": ({" LAB-B ": [], "n1": "x"}, "lab-z", ("map", "whole", "whole")),
+        # A map keyed by servers that the list does not name is still a map when its objects name another server than
+        # the call's (a second test, holds_other): the rows of lab-c and lab-d are not the answer for lab-a (#86 M1).
+        "a map of two unlisted servers": ({"lab-c": {"server": "lab-c", "rows": []},
+                                           "lab-d": {"server": "lab-d", "rows": []}}, "lab-a", ("map", "map", "map")),
+        "a map of one unlisted server": ({"lab-c": {"server": "lab-c", "rows": []}}, "lab-a", ("map", "map", "map")),
+        "a map under the key _ of an unlisted server": ({"_": {"server": "lab-c", "rows": []}}, "lab-a",
+                                                         ("map", "map", "map")),
+        "two schedules keyed by server and collector": (
+            {"lab-a/deadlocks": {"server_name": "lab-a", "rows": []},
+             "lab-b/deadlocks": {"server_name": "lab-b", "rows": []}}, "lab-a", ("map", "map", "map")),
+        # An answer of one server that holds an object naming that server is its own answer.
+        "data object that names the call's server": ({"data": {"server": "lab-a", "rows": []}}, "lab-a",
+                                                     ("whole", "whole", "map")),
+        # A key that is blank is no name: it is not a listed server, and two entries are no map.
+        "a blank key, one object, one number": ({" ": {"rows": [1]}, "n": 1}, "lab-a", ("whole", "whole", "whole")),
         # An answer of get_collector_schedules: its server_name is an own key, so two texts and three objects are no map.
         "a schedule with three objects": ({"server_name": "lab-a", "collector_name": "deadlocks", "default": {},
                                            "override": {}, "effective": {}}, "lab-a", ("whole", "whole", "whole")),
@@ -743,6 +759,15 @@ def replay_window(d):
                 fits = got == answer
             if not fits:
                 bad.append(f"{label}, list_servers {kind}: not {want}, {str(got)[:60]}")
+    # A list_servers row whose names are both blank lists no server: that file has no list_servers rows, so the kinds of
+    # the values decide and a map of objects is a map. The blank is no listed name (#86 L1).
+    blank = d / "replay-blank-names.json"
+    blank.write_text(json.dumps({"list_servers": {"servers": [{"server_name": " ", "display_name": ""}]},
+                                 "get_shape": {"lab-a": {"rows": []}, "lab-b": {"rows": []}}}), encoding="utf-8")
+    got = mc.LiteReplay(str(blank))("get_shape", {"server_name": "lab-c"})
+    if not (got.get("status") == "error" and "no replay answer" in got.get("message", "")
+            and "lab-c" in got["message"]):
+        bad.append(f"a list_servers row with blank names, a map of objects, for lab-c: {str(got)[:60]}")
     # The schedule answer of that shape is an error for another server, in a file with no list_servers too.
     schedule = shapes["a schedule with three objects"][0]
     for kind, listing in listings:
@@ -791,7 +816,9 @@ def replay_recorded_night(d):
     files = sorted(p for p in night.glob("*.json") if p.name != "night.json")
     answers = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in files}
     path = d / "recorded-night.json"
-    path.write_text(json.dumps(answers), encoding="utf-8")
+    # The engine reads list_servers as the answer of the tool, not as the `_` file of the night, so the file here holds
+    # the `_` answer: its servers are the listed ones and the key rule of is_map runs, not only the kinds rule (#86 L2).
+    path.write_text(json.dumps({**answers, "list_servers": answers["list_servers"]["_"]}), encoding="utf-8")
     replay = mc.LiteReplay(str(path))
     calls = named = skipped = 0
     bad = []
@@ -805,6 +832,22 @@ def replay_recorded_night(d):
             got = replay(tool, {"server_name": key, "hours_back": window["hours_back"]})
             if got != value:
                 bad.append(f"{tool}/{key}: {str(got)[:80]}")
+    # A server that a map lacks is the map error, never the whole map: the five listed servers and lab-z, for each tool
+    # keyed by server (`lacking`) and for the two keyed `<server>/<collector>`, whose entries name their server inside
+    # (`lacking_by_collector`), so no row of another server is given under this one.
+    lacking = lacking_by_collector = 0
+    for tool, doc in answers.items():
+        keys = [k for k in doc if k != "_"]
+        by_collector = any("/" in k for k in keys)
+        for asked in ("lab-a", "lab-b", "lab-c", "lab-d", "lab-e", "lab-z") if keys else ():
+            if asked in doc:
+                continue
+            lacking_by_collector += by_collector
+            lacking += not by_collector
+            got = replay(tool, {"server_name": asked, "hours_back": window["hours_back"]})
+            if not (got.get("status") == "error" and "no replay answer" in got.get("message", "")
+                    and asked in got["message"]):
+                bad.append(f"{tool} for {asked}, a server the map lacks: {str(got)[:80]}")
     # The collection log and the schedules are keyed `<server>/<collector>`: each schedule is given as that tool's one
     # answer. It names its server in `server_name`, so it is given for its own server and is an `error` for another.
     schedules = 0
@@ -821,10 +864,11 @@ def replay_recorded_night(d):
             bad.append(f"schedule {key}: not given for its own server")
         if alone("get_collector_schedules", {**call, "server_name": "lab-z"}).get("status") != "error":
             bad.append(f"schedule {key}: given for lab-z")
-    print(f"FLAG replay-recorded-night {'PASS' if calls and schedules and not bad else 'FAIL'}: tools={len(files)} "
+    good = bool(calls) and bool(schedules) and bool(lacking) and bool(lacking_by_collector) and not bad
+    print(f"FLAG replay-recorded-night {'PASS' if good else 'FAIL'}: tools={len(files)} "
           f"server_calls={calls} answers_naming_a_server={named} keys_not_called={skipped} schedules={schedules} "
-          f"failed={json.dumps(bad)[:400]}")
-    return bool(calls) and bool(schedules) and not bad
+          f"lacking={lacking} lacking_by_collector={lacking_by_collector} failed={json.dumps(bad)[:400]}")
+    return good
 
 
 def lite_required(d, port):
