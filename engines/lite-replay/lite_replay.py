@@ -38,6 +38,12 @@ so a test chooses whether two runs share it: one replay at a time, a second repl
 first has stopped. A night with no `investigation.json` has none of this: its tools/list and its
 answers are what they were before.
 
+A change night (#174) is a night folder that also holds `change.json`: {server, setting, change_time}. It adds the reads of
+tools-change.json to tools/list (a tool there replaces the one of the same name in tools.json, which gives get_wait_trend a
+`wait_type`), keys the recordings of get_wait_trend `<server>/<wait type>` and answers `empty` for a wait type it does not
+hold, and is refused at start unless its recordings agree with each other (CHANGE_RULES). A night with no `change.json`
+has none of this.
+
 The server binds to 127.0.0.1 only, and answers 400 to a request whose Host header is not 127.0.0.1 or localhost, as Lite
 does, so an engine that works here also works against Lite. Python 3.10 or later, standard library only.
 """

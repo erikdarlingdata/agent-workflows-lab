@@ -114,6 +114,32 @@ The state is the claim and the report. Without `--state-file` it is held by the 
 
 The state does not follow the clock. A lease does not lapse, a request does not expire, and the claim limit of three is not modeled: the request is claimed once.
 
+## The change night
+
+`nights/lab-change-1` is the night of the change review (#147, #174). It is a night folder that also holds `change.json`, as an incident night holds `investigation.json`: the file is the opt-in. A night with no `change.json` keeps its `tools/list` and every answer as they were, so `lab-night-1` and `lab-incident-1` do not change.
+
+The night is made up. One server, `lab-f`, has one recorded change: `cost threshold for parallelism` went from 50 to 5 at 2026-03-09T20:00:00Z, and the capture before it was at 19:00:00Z. The run window is the 48 hours that end at 2026-03-10T12:00:00Z (`night.json`, `query_id` 5101). With that window the change is `ready` (it is more than 12 hours and 15 minutes before `as_of`, and less than 24 hours). The windows of the review are then 2026-03-08T20:00 to 2026-03-09T08:00 (baseline), 2026-03-09T20:00 to 2026-03-10T02:00 (current) and 2026-03-10T02:00 to 2026-03-10T08:00 (confirm). The numbers are made up, and `make_change_night.py` writes them: `CXPACKET` goes from about 100 to about 400 ms waited per second at the change and stays there, `SOS_SCHEDULER_YIELD` (about 300) and `PAGEIOLATCH_SH` (about 150) and the Query Store series (about 120 ms per second, one point per hour) do not move. Read through `components/change-samples` and `change-significance`, the night gives one `regression` and three `no_change`.
+
+| What the marker does | Detail |
+|---|---|
+| `tools/list` | Adds `tools-change.json`: `get_server_config_changes`, `get_database_config_changes`, `get_trace_flag_changes` and `get_memory_trend`, and gives `get_wait_trend` a `wait_type` argument. A tool of that file with the name of one in `tools.json` replaces it, so a night with no marker keeps the `get_wait_trend` of `tools.json`, which has none. |
+| The wait type key | A `get_wait_trend` recording is keyed `<server>/<wait type>`, so one night answers a call for each wait type (`lab-f/CXPACKET`). A wait type that the night does not hold, on a server that it does, answers an `empty` envelope. A server it does not hold, and a call with no `wait_type`, get the no-recording error. |
+| The change reads | `get_server_config_changes` answers the recorded change, with `previous_capture_time`. `get_database_config_changes` and `get_trace_flag_changes` answer `empty`: the night records one change. |
+| The samples | `get_wait_stats` (the three top waits, no more), `get_wait_trend` for each of them (15-minute buckets, 192 points) and `get_query_store_duration_trend` (hourly), each over the run window, so the baseline, current and confirm windows are cut from one answer. The collection logs and schedules are those of `server_config` (hourly), `wait_stats` (every 15 minutes) and `query_store` (hourly), with no gap. |
+
+**The rules of agreement.** At start the replay refuses a change night whose recordings do not agree with each other, with `night <name> does not agree with itself: <what>`. The rules are `CHANGE_RULES` in `lite_replay.py`, one function each. `change.json` holds the `server`, the `setting` and the `change_time` that the recordings must agree with.
+
+| Rule | The night is refused when |
+|---|---|
+| `one_server` | `list_servers` does not list the one server of `change.json`, or a recording is keyed by another server. |
+| `one_change` | `get_server_config_changes` does not hold exactly one change, with the setting and the time of `change.json`, a `value_in_use` that changed, a `previous_capture_time` before it by 2 hours at most, and a `change_time` inside the run window. |
+| `capture_times` | the `server_config` collection log lacks a run at `previous_capture_time` or at `change_time`, holds a run between them, or the schedule of the collector is not the length of that gap. |
+| `wait_types` | the wait types of `get_wait_stats` and the wait types that have a `get_wait_trend` recording are not the same, or a trend names another wait type than its key. |
+| `wait_totals` | a wait type's trend (rate times bucket length, over every point) does not sum to its total in `get_wait_stats`. |
+| `points_in_window` | a point of a wait trend or of the Query Store series is outside the run window with its whole span, or the points are not one span apart (a hole or an overlap). |
+
+A `change.json` that is not an object with a `server`, a `setting` and a `change_time`, and a change night with no recording of one of the reads above, `list_servers`, the collection log or the schedules, is refused with its own message. The windows, the state of the change (`ready`, `too_recent`) and the other nights of #147 are not part of this night: it holds the one change that is `ready`.
+
 ## What it does not do
 
 - The Lite replay runs no model. The investigation step and the query-variants step need the Claude CLI login of the seat, unless the seat turns on the recorded answers of "Recorded model answers", which are written by hand and are not a model's judgment.
@@ -130,6 +156,8 @@ python3 -B -m unittest discover -s engines/lite-replay/tests
 ```
 
 `tests/test_investigation_state.py` holds the cases of the incident night: the list, the claim twice, the submit twice with the file of the first arguments, the state of one process and of a shared state file, the reads of the night, the refusal of a night that disagrees with itself, the unchanged tools of `lab-night-1`, and a plant for each rule of the state.
+
+`tests/test_change_night.py` holds the cases of the change night: its `tools/list`, each recording answered, the wait type key and the `empty` answer, the samples read through `components/change-samples` and `change-significance`, the refusal of a night that disagrees with itself (a case for each rule), the unchanged `lab-night-1` and `lab-incident-1`, and a plant for each rule and for the wait type key.
 
 The tests start the replay on port 0, check the protocol, run the Lite read of `read_collection_log.py`, `lite_to_gate`, the gate and `build_findings` against it, and plant a defect for each rule. `tests/test_replay_claude.py` runs `claude_cli.py` with `replay_claude.py` as its CLI for both findings and for the variants, then the check-input step, the number check, the variants check and the approval request on those answers. It also plants a wrong number in a recorded answer, and a defect for each rule of the recorded CLI. No test calls a model or a SQL Server.
 

@@ -106,7 +106,7 @@ class TheNight(unittest.TestCase):
                     self.assertFalse(is_error)
                     self.assertEqual(got, value)
                     calls += 1
-        self.assertGreaterEqual(calls, 20)
+        self.assertGreaterEqual(calls, 16)  # the night holds 16 recordings: a loop that skipped them would pass with none
 
     def test_the_change_read_answers_the_recorded_change_and_the_others_answer_empty(self):
         got, _ = self.lite.call("get_server_config_changes", WINDOW)
