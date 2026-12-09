@@ -48,7 +48,7 @@ What runs (the rules the cases in tools/test_ci_select.py pin):
   rule has no map of dependents: a test can read code through an import that no map of folders follows (#554). A rename counts as
   the delete of its old path and the add of its new one, so a move out of a folder is a change to that folder.
 - Documentation only is a .md file in the top folder (README.md, CONTRIBUTING.md and their like), which no test reads. A change of
-  such files alone runs no test file. A .md file in a component, engine or prompts/ folder is read by tests, so it runs every file.
+  such files alone runs no test file. A .md file in a component or engine folder is read by tests, so it runs every file.
 - A git error while reading the changes runs every file.
 - Windows input no runs no Windows file. Inputs yes and auto run the whole Windows set (WINDOWS_SET) among the selected files, so
   a ready pull request and a push run every Windows file whenever a test file runs.
@@ -241,7 +241,7 @@ def unpicked_test_files(root=ROOT):
 
 def is_documentation(path):
     """True for a .md file in the top folder (README.md, CONTRIBUTING.md and their like): no test reads one. A .md file in a
-    component, engine or prompts folder is read by tests, so it is not documentation here (#554). A name with a trailing space or a
+    component or engine folder is read by tests, so it is not documentation here (#554). A name with a trailing space or a
     control character such as a newline is not a plain .md file, so it runs every file (#558)."""
     return "/" not in path and path.endswith(".md") and path.isprintable() and path == path.strip()
 

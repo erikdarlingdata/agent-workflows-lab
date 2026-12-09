@@ -104,7 +104,7 @@ def case_any_change_that_is_not_top_level_documentation_runs_every_file(m):
     problems = []
     for path in ("components/fix-test/install.sql", "components/query-variants/check_variants.py", "engines/morning-check/mc_common.py",
                  "engines/windmill/README.md", "components/investigation-step/prompt.md", "components/new-step/step.py",
-                 "prompts/field-contributor-1.md", "tools/deny_check.py", ".gitignore", "LICENSE", "somewhere/else.txt"):
+                 "components/new-step/notes.md", "tools/deny_check.py", ".gitignore", "LICENSE", "somewhere/else.txt"):
         problems += is_exactly("change to " + path, chosen(m, [path], "changed"), sorted(TESTS))
     problems += is_exactly("documentation next to code", chosen(m, ["README.md", "engines/step-runner/steps.json"], "changed"), sorted(TESTS))
     return problems
