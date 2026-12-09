@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 15
     steps:
       # The whole history, so that each head and main have a merge base. The token is kept out of .git/config: the script puts it into
-      # the environment of its one fetch.
+      # the environment of each of its fetches.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
