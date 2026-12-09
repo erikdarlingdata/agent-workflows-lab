@@ -16,7 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
+import threading
 import types
 import unittest
 import urllib.parse
@@ -373,15 +373,23 @@ def case_a_run_checks_at_most_max_pairs_pairs_and_the_summary_says_so(m):
 
 def case_a_git_command_over_its_time_limit_is_killed_with_what_it_started(m):
     """A git alias that runs `sleep` leaves a process that holds git's output pipes open, like the helpers of a fetch. git() with a
-    timeout must raise, and not wait for that process to end: it returns in a fraction of the sleep."""
-    with tempfile.TemporaryDirectory() as folder:
-        started = time.monotonic()
+    timeout must raise, and not wait for that process to end: it is done within 5 seconds of a 10 second sleep. It runs in a thread
+    that is joined with a limit, so that a git() that does wait fails this case and does not hold the run."""
+    answers = []
+
+    def run():
         try:
-            m.git(folder, "-c", "alias.hang=!sleep 10", "hang", timeout=0.5)
-            return ["a command over its limit returned"]
+            m.git(HERE, "-c", "alias.hang=!sleep 10", "hang", timeout=0.5)
+            answers.append("a command over its limit returned")
         except RuntimeError as error:
-            took = time.monotonic() - started
-            return [] if took < 5 and "did not finish" in str(error) else [f"it raised {error!s} after {took:.1f} seconds"]
+            answers.append(str(error))
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(5)
+    if worker.is_alive():
+        return ["a command over its limit was still waited on 5 seconds later"]
+    return [] if len(answers) == 1 and "did not finish" in answers[0] else [f"the command gave {answers!r}"]
 
 
 def jobs_of(text):
