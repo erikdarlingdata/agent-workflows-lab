@@ -1090,7 +1090,7 @@ def check_finish_run_old_form_still_takes_the_word_of_the_caller_as_given():
         with fake_ledger() as folder:
             ledger({"call": "start_run", "run_key": RUN})
             out = ledger({"call": "finish_run", "run_key": RUN, "run_status": word})
-            problems += is_exactly("old form " + word, (out["status"], out["run_status"], "table_row" in out, calls(folder)[-1]["run_status"]),
+            problems += is_exactly("old form " + word, (out["status"], out.get("run_status"), "table_row" in out, (calls(folder) or [{}])[-1].get("run_status")),
                                    ("ok", word, False, word))
     with fake_ledger() as folder:
         out = ledger({"call": "finish_run", "run_key": RUN})
@@ -1492,8 +1492,9 @@ def pick_that_always_succeeds(doc, workflow):
     return "succeeded", "report_ok"
 
 
-def report_went_on_always(report):
-    return True
+def report_went_on_ignoring_the_status_word(report):
+    output = report.get("output")
+    return report.get("exit_code") == 0 and isinstance(output, dict) and output.get("continue") is True
 
 
 def report_went_on_ignoring_the_exit_code(report):
@@ -1698,7 +1699,7 @@ DEFECTS = [
     ("a stop with empty is not a clean stop", "CLEAN_STOP_STATUSES", ("ok",), "check_finish_run_new_form_a_clean_stop_ends_succeeded"),
     ("a clean stop ends the run failed", "pick_run_status", pick_with_a_clean_stop_failed,
      "check_finish_run_new_form_a_clean_stop_ends_succeeded"),
-    ("every report went on", "report_went_on", report_went_on_always,
+    ("a report went on with no status word", "report_went_on", report_went_on_ignoring_the_status_word,
      "check_finish_run_new_form_a_report_that_did_not_go_on_ends_failed"),
     ("a report went on with any exit code", "report_went_on", report_went_on_ignoring_the_exit_code,
      "check_finish_run_new_form_a_report_that_did_not_go_on_ends_failed"),
