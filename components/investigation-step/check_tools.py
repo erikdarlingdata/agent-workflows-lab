@@ -54,7 +54,8 @@ SCHEMA_REQUIRED = ["finding_id", "server", "window_start", "window_end", "status
 # The output copies these from the input, and check_echo compares them. Output name, then input name.
 ECHO_FIELDS = (("finding_id", "id"), ("server", "server"), ("window_start", "window_start"), ("window_end", "window_end"))
 FIX_REQUIRED = ["what", "why", "how_to_test"]
-FINDING_KINDS = ("blocking", "deadlock", "cpu_regression")
+# #152: change is a change review finding (#147). Its verdict comes from the input, never from the agent.
+FINDING_KINDS = ("blocking", "deadlock", "cpu_regression", "change")
 # The parts of JSON Schema that validate() applies. Any other keyword in schema.json is a problem, not ignored.
 SUPPORTED_KEYWORDS = {
     "$schema", "title", "description", "type", "enum", "minLength", "required", "properties",
@@ -80,6 +81,8 @@ PROMPT_PHRASES = (
     # #128: the verdict of an alert finding, and the sentence that keeps it out of the morning check's output.
     "Give a verdict when `finding.source` is `alert`:",
     "When `finding.source` is missing or is any other word, leave `verdict` out.",
+    # #152: a change finding carries its verdict in the input. The sentence keeps the agent from giving a second one.
+    "The verdict is in the input. Do not give one of your own.",
 )
 # #451: the wordings below, with an optional article. Another wording of the old rule can still pass.
 _NO_WORD = (r"(?:with no|without|lacking|having no|missing|absent|devoid of|free of|bereft of|short of|"

@@ -88,7 +88,7 @@ A call with no recording answers a tool result with `isError` true, whose text n
 
 **Host.** The replay answers 400 to a request whose `Host` header is not `127.0.0.1` or `localhost`, with or without a port, for every method. Lite does the same (the relay `engines/n8n/lite-relay.js` says so), so an engine that works here works against Lite. The files of the lab describe only a `Host` check for Lite and none of `Origin`, so the replay checks `Host` and not `Origin`. The step runner is the one that also refuses an `Origin`.
 
-`tools.json` holds the 26 tools that the morning check calls: the MCP Client steps of the n8n workflow, the Lite read of `read_collection_log.py` and the allow list of `components/investigation-step/tools.json`. A tool of the allow list that the night has nothing for on a server (such as the trend of a server with no blocking) answers an `empty` envelope.
+`tools.json` holds the 26 tools that the morning check calls: the MCP Client steps of the n8n workflow, the Lite read of `read_collection_log.py` and the allow list of `components/investigation-step/tools.json`, except the four reads of change review (`get_server_config_changes`, `get_database_config_changes`, `get_trace_flag_changes` and `get_memory_trend`), which the morning check never calls and which a change night adds to its own list. A tool of the allow list that the night has nothing for on a server (such as the trend of a server with no blocking) answers an `empty` envelope.
 
 ## What it does not do
 

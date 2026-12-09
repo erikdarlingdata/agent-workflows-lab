@@ -540,7 +540,11 @@ class TheNight(unittest.TestCase):
         called = {n["parameters"]["tool"]["value"] for n in flow["nodes"] if n["type"].endswith("mcpClient")}
         called.add("get_collection_log")
         called |= set(json.loads((LAB / "components" / "investigation-step" / "tools.json").read_text(encoding="utf-8"))["tools"])
-        self.assertEqual(sorted(called - {t["name"] for t in lite_replay.load_tools()}), [])
+        # #152: the four reads of change review (#147). The morning check never calls them, so lab-night-1 has no recording
+        # for them. The change night adds them to its own tools list (#147 part 5).
+        change_review_only = {"get_server_config_changes", "get_database_config_changes", "get_trace_flag_changes",
+                              "get_memory_trend"}
+        self.assertEqual(sorted(called - change_review_only - {t["name"] for t in lite_replay.load_tools()}), [])
 
     def test_a_night_that_is_not_there_is_refused_with_its_folder(self):
         with self.assertRaises(ValueError) as caught:
