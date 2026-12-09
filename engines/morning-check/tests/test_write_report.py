@@ -2935,7 +2935,10 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
         for field in ("window_start", "window_end"):
             for given, wanted in ((f"2026-01-15T03:00:00.{digits}Z", "2026-01-15T03:00:00.[hidden]Z"),
                                   (f"2026-01-15T03:00:00.{digits}+00:00", "2026-01-15T03:00:00.[hidden]+00:00"),
-                                  ("2026-01-15T03:00:00.1234567Z", "2026-01-15T03:00:00.1234567Z"),
+                                  (f"2026-01-15T03:00:00.{digits}-05:00", "2026-01-15T03:00:00.[hidden]-05:00"),
+                                  (f"2026-01-15T03:00:00.{digits}", "2026-01-15T03:00:00.[hidden]"),
+                                  (f"2026-01-15T03:00:00.0{digits}35Z", "2026-01-15T03:00:00.0[hidden]35Z"),
+                                  ("2026-01-15T03:00:00.1234567Z","2026-01-15T03:00:00.1234567Z"),
                                   ("2026-01-15T03:00:00Z", "2026-01-15T03:00:00Z")):
                 _, _, js = self.report({"status": "error", "continue": False, field: given}, lambda: digits)
                 got = json.loads(js)["collection_health"][0][field] if js else None
@@ -3143,6 +3146,49 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
                          ("precondition", False, ["investigations must be a list", reason]))
         self.assertEqual(read["messages"], [], "a token that was read adds no message")
         self.assertEqual(cb.leaks(out), [], "the answer holds the token")
+
+    DIGITS = "4815162"
+
+    def another_window_servers(self, fraction_in):
+        """One server whose gate is the pass shape, for the window of 2026-01-15 06:00 UTC, with the digits of the token in the fraction
+        of the gate's window_end or window_start (#12). The time reads with an offset, and its fraction makes it another window."""
+        gate = {"status": "ok", "continue": True, "result": "collection healthy", "window_start": "2026-01-15T00:00:00Z",
+                "window_end": "2026-01-15T06:00:00Z", "sources": [{"source": "blocked_process_report", "status": "ok"}]}
+        gate[fraction_in] = f"2026-01-15T0{'6' if fraction_in == 'window_end' else '0'}:00:00.{self.DIGITS}-05:00"
+        return [{"server": "test-server-1", "gate": gate}]
+
+    def test_a_digits_only_token_in_the_window_of_a_gate_reaches_neither_file_through_its_reason(self):
+        """#12, field-2 on PR 101 (High 1): a gate of the pass shape whose window is not the window of the reads gets a could_not_check
+        reason from build_findings that quotes both times, and write_report copies that reason into the json and the Markdown."""
+        for field in ("window_end", "window_start"):
+            servers = self.another_window_servers(field)
+            build = build_findings.run({"window_end": "2026-01-15T06:00:00Z", "window_hours": 6, "servers": servers}, CONFIG,
+                                       token_reader=lambda: self.DIGITS)
+            reasons = [c["reason"] for c in build["could_not_check"]]
+            self.assertTrue(reasons and all("the gate judged the window" in r for r in reasons), (field, reasons))
+            doc = copy.deepcopy(FULL)
+            doc["servers"], doc["build"], doc["investigations"] = servers, build, []
+            with tempfile.TemporaryDirectory() as tmp:
+                out = write_report.run(doc, CONFIG, report_dir=tmp, token_reader=lambda: self.DIGITS)
+                self.assertEqual(out.get("status"), "ok", (field, out))
+                md = Path(out["md_path"]).read_text(encoding="utf-8")
+                js = Path(out["json_path"]).read_text(encoding="utf-8")
+            self.assertIn("[hidden]", js, field)
+            self.assertEqual([self.DIGITS in text for text in (js, md, json.dumps(build))], [False] * 3, field)
+
+    def test_the_reason_of_another_window_is_as_given_when_there_is_no_token_to_hide(self):
+        """#12: a window with no token in it, a token that is None (it could not be read) and an empty token give the reason that was
+        written before, and a token that is not in the window changes nothing."""
+        window = (mc_common.parse_time("2026-01-15T00:00:00Z"), mc_common.parse_time("2026-01-15T06:00:00Z"))
+        gate = self.another_window_servers("window_end")[0]["gate"]
+        for token in (None, "", "999999999"):
+            for given in ("2025-12-01T06:00:00Z", f"2026-01-15T06:00:00.{self.DIGITS}-05:00"):
+                gate["window_end"] = given
+                want = f"the gate judged the window {gate['window_start']} to {given}, not the window of the reads"
+                self.assertEqual(build_findings.gate_problem(gate, window, token), ("precondition", want), (token, given))
+        gate["window_end"] = f"2026-01-15T06:00:00.{self.DIGITS}-05:00"
+        self.assertIn(self.DIGITS, build_findings.gate_problem(gate, window, None)[1], "a token that could not be read keeps the time")
+        self.assertNotIn(self.DIGITS, build_findings.gate_problem(gate, window, self.DIGITS)[1])
 
 
 class CallsLeftOutOfTheData(unittest.TestCase):

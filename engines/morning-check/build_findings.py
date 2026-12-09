@@ -104,7 +104,7 @@ def gate_problem(gate, window=None, token=""):
     ok, continue true, `result` "collection healthy" and a `sources` list, which only the gate writes. The output of
     lite_to_gate has status ok and continue true too, so it is not a pass. With a window (start, end as datetimes), the
     gate must have judged that window. `token` is Lite's token, which is hidden in the messages of the gate that go into
-    the reason (#457)."""
+    the reason (#457), and in the two window times that the reason of another window quotes (#12)."""
     if not isinstance(gate, dict):
         return "precondition", "no gate result was given for this server"
     if gate.get("continue") is True and gate.get("status") == "ok":
@@ -118,8 +118,12 @@ def gate_problem(gate, window=None, token=""):
             except ValueError:
                 return "precondition", "the gate result has no readable window"
             if judged != window:
-                return "precondition", (f"the gate judged the window {gate.get('window_start')} to "
-                                        f"{gate.get('window_end')}, not the window of the reads")
+                # A window time can read as a time and still hold a digits-only token in its fraction, and write_report copies
+                # this reason into the json and the Markdown, so the token is hidden in both times (#12). With the token None
+                # (it could not be read) a time that reads stays as given, as write_report's hidden_gate_window keeps it.
+                start, end = (w if token is None else mc.hidden_token(w, token)
+                              for w in (gate.get("window_start"), gate.get("window_end")))
+                return "precondition", f"the gate judged the window {start} to {end}, not the window of the reads"
         return None
     status = gate.get("status") if gate.get("status") in mc.WORST_FIRST else "error"
     # The gate copies the read errors of lite_to_gate into its messages, word for word, and they hold Lite's text. So the

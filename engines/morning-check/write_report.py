@@ -67,7 +67,8 @@ status, the result and each message of every gate, in the Markdown and in the js
 Windmill and n8n make from a list_servers answer is such a gate, and no step before this one can see the token. The command line
 reads the token with the runner's token command as build_findings does, for at most mc_common.TOKEN_SECONDS. A token command that
 fails never stops the step, but the status words of the gates stay, so do the results `collection healthy` and `could not check`, and every other gate text becomes mc_common.NOT_SHOWN. With no
-token_reader (`run` called by a test), nothing is hidden.
+token_reader (`run` called by a test), nothing is hidden. A window_start or window_end that reads as a time has the token hidden too (#12), also in
+the reason of build_findings that quotes the two times of a gate for another window. With no token (the token command failed), a time that reads stays as given.
 """
 import json
 import math
