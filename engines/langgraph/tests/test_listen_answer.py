@@ -360,12 +360,15 @@ def main():
         over = [post(n.port, signer_headers(n.port, "x"), signer_body("x"), timeout=20.0)[0] for _ in range(3)]
         signed = post(n.port, signer_headers(n.port, GOOD), signer_body(GOOD), timeout=20.0)[0]
         after_ran, after_cps, still_waiting = steps.count("approval-check-resume"), n.checkpoints(), n.next()
-    n.ended.wait(60)
+    ended = n.ended.wait(60)
     lines = listener_lines(err)
+    # The call with no token at wait_until still ends the night, whatever the cap held back: exit 0 and nothing left to run.
+    code, left = (n.result or (None, None))[1], n.next()
     flag("listen-refused-cap", refused == [403] * cap and over == [429] * 3 and signed == 429 and ran == cap
-         and after_ran == cap and after_cps == cps and still_waiting == ["wait_for_approval"] and len(lines) == 1,
+         and after_ran == cap and after_cps == cps and still_waiting == ["wait_for_approval"] and len(lines) == 1
+         and ended and code == 0 and left == [],
          f"refused={set(refused)} over={over} signed={signed} checks={ran}->{after_ran} checkpoints={cps}->{after_cps} "
-         f"listener_lines={len(lines)}")
+         f"listener_lines={len(lines)} ended={ended} exit={code} next={left}")
 
     # An Authorization header past LISTEN_AUTH_MAX is refused (431) before the graph sees it; one at the cap goes on.
     auth_max = getattr(mc, "LISTEN_AUTH_MAX", 16384)

@@ -25,7 +25,8 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
   and refused when the entry stays or the reset fails; a real icacls case on Windows), and a folder name with a line break
   of Unicode or no name (the DACL is the second line).
 - replay-window: a --lite-replay answer that names another hours_back than the call asked for, and a call for a server that
-  a tool's map of servers does not hold, are `error` answers.
+  a tool's map of servers does not hold, are `error` answers, and so is an answer that names another server than the call's;
+  no answer of the recorded night of engines/lite-replay is one (replay-recorded-night, a second FLAG line of this case).
 - lite-required: `run` and `resume` with neither --lite-url nor --lite-replay exit 2 with "give --lite-url or
   --lite-replay", run no step (no ledger run is started), and make no checkpoint file; `state` needs no Lite.
 - approval-file-refused: `resume --approval` with a file that is not there, a folder, text that is not JSON, UTF-16 JSON,
@@ -426,7 +427,7 @@ def existing_file_fake(d):
             bad.append(f"{command}, the reset fails: got={got!r} limit_calls={len(fake.limits(resolved))}")
     # A folder whose name holds a line break of Unicode (U+0085, U+2028) or no name at all (a drive root) is read: the DACL is
     # the second line, and only "\n" ends a line.
-    for label, name in (("U+2028", "fo lder"), ("U+0085", "fo\u0085lder"), ("drive root", "")):
+    for label, name in (("U+2028", "fo" + chr(0x2028) + "lder"), ("U+0085", "fo\u0085lder"), ("drive root", "")):
         fake = FakeWindows(name=name)
         got = open_with(fake, fresh, "run")
         if got is not None:
@@ -553,6 +554,7 @@ def sddl_readers():
         ("change rights, inherit-only to subfolders", "D:(A;CIIO;WD;;;BU)", []),
         ("change rights on the folder for the user", f"D:(A;;WD;;;{me})", []),
         ("generic all for users", "D:(A;OICI;GA;;;BU)", ["BU"]),
+        ("generic all, this folder only", "D:(A;;GA;;;BU)", ["BU"]),
         # The ruling of #38 trusts the alias LA and no SID: the RID 500 account of another machine is another reader.
         ("RID 500 of another machine, by SID", "D:(A;OICI;FR;;;S-1-5-21-9-9-9-500)", ["S-1-5-21-9-9-9-500"]),
         ("change rights for the user", f"D:(A;OICI;WDWO;;;{me})", []),
@@ -612,7 +614,9 @@ def sddl_readers():
 
 def replay_window(d):
     """--lite-replay: an answer that names another hours_back than the call asked for is an `error` answer, and so is a call
-    for a server that a tool's map of servers does not hold (never the whole map). The answers that fit are given as they are."""
+    for a server that a tool's map of servers does not hold (never the whole map, also when the map holds a text beside its
+    objects), and so is an answer that names another server than the call's (compared exactly). The answers that fit are
+    given as they are."""
     sys.path.insert(0, str(t.ENGINE))
     import morning_check as mc
     path = d / "replay-window.json"
@@ -622,6 +626,14 @@ def replay_window(d):
         "get_deadlocks": {"lab-a": {"status": "empty", "hints": {}}},
         "get_server_config": {"server": "lab-a", "settings": []},
         "list_servers": {"servers": [{"server_name": "lab-a"}]},
+        # A tool's one answer is given to every call of that tool: the one that names a server is for that server only.
+        "get_cpu_utilization": {"server": "lab-a", "rows": [{"cpu": 7}]},
+        "get_wait_stats": {"server": None, "rows": []},
+        "get_fleet_overview": {"servers": [{"server": "lab-a"}, {"server": "lab-b"}], "hours_back": 12},
+        "get_collection_health": {"status": None, "hints": {}},
+        # A map that holds a text beside its objects is still a map.
+        "get_blocking_stats": {"lab-a": {"server": "lab-a", "rows": []}, "lab-b": {"server": "lab-b", "rows": []},
+                               "note": "text of a recorded result"},
     }), encoding="utf-8")
     replay = mc.LiteReplay(str(path))
     window = {"server_name": "lab-a", "hours_back": 12, "as_of": "2026-01-15T06:00:00Z"}
@@ -641,8 +653,62 @@ def replay_window(d):
         bad.append("an answer of one server, with no map")
     if replay("list_servers", {}).get("servers", [{}])[0].get("server_name") != "lab-a":
         bad.append("a call with no server")
+    # An answer that names a server is not given for another one (compared exactly), and it is for its own server.
+    if replay("get_cpu_utilization", {"server_name": "lab-a"}) != {"server": "lab-a", "rows": [{"cpu": 7}]}:
+        bad.append("an answer of one server, for that server")
+    for asked in ("lab-z", "Lab-A", "lab-a "):
+        got = replay("get_cpu_utilization", {"server_name": asked})
+        if not (got.get("status") == "error" and "'lab-a'" in got.get("message", "") and repr(asked) in got["message"]):
+            bad.append(f"an answer of lab-a, a call for {asked!r}: {str(got)[:80]}")
+    # A null server, a fleet answer, a status answer with no server and a call with no server go on as they are.
+    for tool, answer in (("get_wait_stats", {"server": None, "rows": []}),
+                         ("get_fleet_overview", {"servers": [{"server": "lab-a"}, {"server": "lab-b"}], "hours_back": 12}),
+                         ("get_collection_health", {"status": None, "hints": {}})):
+        for asked in ("lab-a", "lab-z"):
+            if replay(tool, {"server_name": asked}) != answer:
+                bad.append(f"{tool} for {asked}: not given as it is")
+    if replay("get_cpu_utilization", {}) != {"server": "lab-a", "rows": [{"cpu": 7}]}:
+        bad.append("an answer of one server, a call with no server")
+    # A map with a text beside its objects: a server it lacks is an error, not the whole object.
+    got = replay("get_blocking_stats", {"server_name": "lab-z"})
+    if not (got.get("status") == "error" and "lab-z" in got.get("message", "")):
+        bad.append(f"a map with a text value, a server that is not in it: {str(got)[:80]}")
+    if replay("get_blocking_stats", {"server_name": "lab-b"}) != {"server": "lab-b", "rows": []}:
+        bad.append("a map with a text value, a server that is in it")
     print(f"FLAG replay-window {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad, default=str)[:400]}")
-    return not bad
+    recorded = replay_recorded_night(d)  # its own FLAG line: the checks above must not break an answer of the recorded night
+    return not bad and recorded
+
+
+def replay_recorded_night(d):
+    """#58: no answer of the recorded night of engines/lite-replay is an `error` answer of LiteReplay. Each tool file of
+    nights/lab-night-1 is given to LiteReplay as that tool's answer, and each key that is a server name is called for
+    that server, with the night's window. The keys of the collection log (`<server>/<collector>`) are not server names
+    and no call of the morning check reads them by `server_name`, so they are counted and not called."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    night = t.ROOT / "engines" / "lite-replay" / "nights" / "lab-night-1"
+    window = json.loads((night / "night.json").read_text(encoding="utf-8"))
+    files = sorted(p for p in night.glob("*.json") if p.name != "night.json")
+    answers = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in files}
+    path = d / "recorded-night.json"
+    path.write_text(json.dumps(answers), encoding="utf-8")
+    replay = mc.LiteReplay(str(path))
+    calls = named = skipped = 0
+    bad = []
+    for tool, doc in answers.items():
+        for key, value in doc.items():
+            if "/" in key or key == "_":
+                skipped += 1
+                continue
+            calls += 1
+            named += isinstance(value, dict) and isinstance(value.get("server"), str)
+            got = replay(tool, {"server_name": key, "hours_back": window["hours_back"]})
+            if got != value:
+                bad.append(f"{tool}/{key}: {str(got)[:80]}")
+    print(f"FLAG replay-recorded-night {'PASS' if calls and not bad else 'FAIL'}: tools={len(files)} server_calls={calls} "
+          f"answers_naming_a_server={named} keys_not_called={skipped} failed={json.dumps(bad)[:400]}")
+    return bool(calls) and not bad
 
 
 def lite_required(d, port):
