@@ -1,0 +1,11 @@
+{
+ "description": "An answer whose servers is not a list is status error, continue false, and the message names the problem. It is never an empty list.",
+ "input": {"list": {"servers": "lab-a"}, "collectors": ["deadlocks"]},
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "servers": [],
+  "rows": [],
+  "messages": ["list_servers answered error: the answer has no servers list"]
+ }
+}

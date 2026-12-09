@@ -1571,12 +1571,14 @@ class StepsFile(unittest.TestCase):
         self.assertEqual(sorted(steps), [
             "approval-check-resume", "change-review-read-changes", "change-review-read-samples", "change-review-run-window",
             "change-review-significance", "change-review-write-note", "change-review-write-run-report",
-            "collection-health-gate", "fix-test", "investigation-step", "morning-check-approval-decide",
+            "collection-health-gate", "fix-test", "investigation-report", "investigation-request-pick",
+            "investigation-request-to-finding", "investigation-step", "morning-check-approval-decide",
             "morning-check-build-approvals", "morning-check-build-findings",
-            "morning-check-check-input", "morning-check-finding-history", "morning-check-lite-to-gate",
-            "morning-check-read-collection-log",
+            "morning-check-check-input", "morning-check-finding-history", "morning-check-list-servers",
+            "morning-check-lite-to-gate", "morning-check-read-collection-log",
             "morning-check-run-ledger", "morning-check-run-window", "morning-check-variants-input",
-            "morning-check-write-report", "morning-check-write-report-with-ledger", "number-check", "query-variants",
+            "morning-check-write-report", "morning-check-write-report-with-ledger", "number-check",
+            "oncall-claim", "oncall-submit", "oncall-window", "oncall-write-report", "query-variants",
             "query-variants-check", "run-ledger"])
 
     def test_bad_entries_are_refused(self):

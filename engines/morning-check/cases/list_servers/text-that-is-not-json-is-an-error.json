@@ -1,0 +1,9 @@
+{
+ "description": "Text that holds no JSON object is status error and continue false.",
+ "input": {"list": "no servers today", "collectors": ["deadlocks"]},
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "messages": ["list_servers answered error: the answer is not JSON"]
+ }
+}

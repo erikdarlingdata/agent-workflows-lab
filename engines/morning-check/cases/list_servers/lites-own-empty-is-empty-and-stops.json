@@ -1,0 +1,5 @@
+{
+ "description": "Lite's own empty envelope is status empty, continue false.",
+ "input": {"list": {"status": "empty", "message": "No servers."}, "collectors": ["deadlocks"]},
+ "expect": {"status": "empty", "continue": false, "servers": [], "rows": []}
+}

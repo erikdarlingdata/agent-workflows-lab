@@ -96,6 +96,22 @@
    }
   },
   {
+   "name": "get_server_properties",
+   "description": "The properties of one server: its identity, and sqlserver_start_time, the UTC time the SQL Server instance started (null when the night records none). A change night serves it from the server_start of change.json.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
    "name": "get_query_store_health",
    "description": "The newest Query Store state of each database of one server.",
    "inputSchema": {
@@ -581,130 +597,130 @@
   },
   {
    "name": "get_wait_trend",
-   "description": "Wait time by hour over a window.",
+   "description": "Gets one wait type's wait time per second over time, in time buckets. Use get_wait_types first to discover available wait types. A wait is counted in sys.dm_os_wait_stats only when it ends, so a wait still in progress (a long blocking incident, for example) reads zero until it finishes. For waits happening now use get_waiting_tasks or get_current_waits_trend. Every stamp here is UTC, not the monitored server's clock (get_server_properties has its utc_offset_minutes). discontinuities[] lists each baseline discontinuity in the window as { at, reason, detail } (reason: restart, failover, rename, identity, stats_reset, postmaster_restart): the delta baselines were reset at that instant, so a step across it is the instrument re-baselining, not the workload changing. Empty when none.",
    "inputSchema": {
     "type": "object",
     "properties": {
+     "wait_type": {
+      "type": "string",
+      "description": "The exact wait type name, e.g. CXPACKET, PAGEIOLATCH_SH."
+     },
      "server_name": {
       "type": "string",
-      "description": "The server name, as list_servers gives it."
+      "description": "Server name or display name."
      },
      "hours_back": {
       "type": "integer",
-      "description": "How many hours back from as_of."
+      "description": "Hours of history. Default 24."
      },
      "as_of": {
       "type": "string",
-      "description": "The end of the window, an ISO 8601 time."
+      "description": "Optional ISO-8601 UTC END of the window (2026-08-18T14:30:00Z; 2026-08-18 = 00:00 UTC); default now. For a past incident set as_of to its end; do not widen hours_back."
+     },
+     "bucket_minutes": {
+      "type": "integer",
+      "description": "Minutes per point (1-1440). Omit to size to the window."
      }
     },
     "required": [
-     "server_name"
+     "wait_type"
     ]
    }
   },
   {
    "name": "get_server_config_changes",
-   "description": "The server settings that changed in a window, with the old and new values.",
+   "description": "Gets server configuration change history by diffing sp_configure (sys.configurations) snapshots. Shows which settings changed, their old vs new configured/in-use values, whether the change requires a restart, and dynamic/advanced flags. NOTE: config is captured on server connect (not on a fixed schedule), so changes are detected between connect snapshots and need at least two.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "server_name": {
       "type": "string",
-      "description": "The server name, as list_servers gives it."
+      "description": "Server name or display name."
      },
      "hours_back": {
       "type": "integer",
-      "description": "How many hours back from as_of."
+      "description": "Hours of history to retrieve. Default 168 (7 days)."
      },
      "as_of": {
       "type": "string",
-      "description": "The end of the window, an ISO 8601 time."
+      "description": "Optional ISO-8601 UTC END of the window (2026-08-18T14:30:00Z; 2026-08-18 = 00:00 UTC); default now. For a past incident set as_of to its end; do not widen hours_back."
      }
     },
-    "required": [
-     "server_name"
-    ]
+    "required": []
    }
   },
   {
    "name": "get_database_config_changes",
-   "description": "The database settings that changed in a window, with the old and new values.",
+   "description": "Gets database configuration change history by diffing sys.databases snapshots. Shows which database settings changed (recovery model, RCSI, compatibility level, etc.) with old and new values; setting_name is the underlying column name. log_reuse_wait_desc is the engine's live reason the log cannot truncate, not a setting, so its flips are listed apart in status_changes and never in changes. NOTE: config is captured on server connect (not on a fixed schedule), so changes are detected between connect snapshots and need at least two.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "server_name": {
       "type": "string",
-      "description": "The server name, as list_servers gives it."
+      "description": "Server name or display name."
      },
      "hours_back": {
       "type": "integer",
-      "description": "How many hours back from as_of."
+      "description": "Hours of history to retrieve. Default 168 (7 days)."
      },
      "as_of": {
       "type": "string",
-      "description": "The end of the window, an ISO 8601 time."
+      "description": "Optional ISO-8601 UTC END of the window (2026-08-18T14:30:00Z; 2026-08-18 = 00:00 UTC); default now. For a past incident set as_of to its end; do not widen hours_back."
      },
      "database_name": {
       "type": "string",
-      "description": "Limit to one database."
+      "description": "Limit to one database. Omit for all databases."
      }
     },
-    "required": [
-     "server_name"
-    ]
+    "required": []
    }
   },
   {
    "name": "get_trace_flag_changes",
-   "description": "The trace flags that were turned on or off in a window.",
+   "description": "Gets trace flag change history by diffing DBCC TRACESTATUS snapshots. Shows which trace flags were enabled or disabled, with scope (global/session) and the change time. NOTE: config is captured on server connect (not on a fixed schedule), so changes are detected between connect snapshots and need at least two.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "server_name": {
       "type": "string",
-      "description": "The server name, as list_servers gives it."
+      "description": "Server name or display name."
      },
      "hours_back": {
       "type": "integer",
-      "description": "How many hours back from as_of."
+      "description": "Hours of history to retrieve. Default 168 (7 days)."
      },
      "as_of": {
       "type": "string",
-      "description": "The end of the window, an ISO 8601 time."
+      "description": "Optional ISO-8601 UTC END of the window (2026-08-18T14:30:00Z; 2026-08-18 = 00:00 UTC); default now. For a past incident set as_of to its end; do not widen hours_back."
      }
     },
-    "required": [
-     "server_name"
-    ]
+    "required": []
    }
   },
   {
    "name": "get_memory_trend",
-   "description": "Memory use over a window, in time buckets.",
+   "description": "Gets memory usage over time in time buckets: total server, target, buffer pool and plan cache memory, with granted memory from the memory-grant series joined per bucket. total_granted_mb is null where that series has no snapshot (granted_note says why); use get_memory_grants for grant detail. Every stamp here is UTC, not the monitored server's clock (get_server_properties has its utc_offset_minutes). discontinuities[] lists each baseline discontinuity in the window as { at, reason, detail } (reason: restart, failover, rename, identity, stats_reset, postmaster_restart): the delta baselines were reset at that instant, so a step across it is the instrument re-baselining, not the workload changing. Empty when none.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "server_name": {
       "type": "string",
-      "description": "The server name, as list_servers gives it."
+      "description": "Server name or display name."
      },
      "hours_back": {
       "type": "integer",
-      "description": "How many hours back from as_of."
+      "description": "Hours of history. Default 24."
      },
      "as_of": {
       "type": "string",
-      "description": "The end of the window, an ISO 8601 time."
+      "description": "Optional ISO-8601 UTC END of the window (2026-08-18T14:30:00Z; 2026-08-18 = 00:00 UTC); default now. For a past incident set as_of to its end; do not widen hours_back."
      },
      "bucket_minutes": {
       "type": "integer",
-      "description": "The width of a bucket in minutes."
+      "description": "Minutes per point (1-1440). Omit to size to the window."
      }
     },
-    "required": [
-     "server_name"
-    ]
+    "required": []
    }
   }
  ]

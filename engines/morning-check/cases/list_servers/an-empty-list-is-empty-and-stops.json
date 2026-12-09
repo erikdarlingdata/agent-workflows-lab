@@ -1,0 +1,11 @@
+{
+ "description": "A list with no server is status empty, continue false, no servers and no rows, and the message says that Lite listed none.",
+ "input": {"list": {"servers": []}, "collectors": ["deadlocks"]},
+ "expect": {
+  "status": "empty",
+  "continue": false,
+  "servers": [],
+  "rows": [],
+  "messages": ["Lite listed no servers"]
+ }
+}

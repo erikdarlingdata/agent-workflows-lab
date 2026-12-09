@@ -101,12 +101,13 @@ CLEAN_OUTCOMES = {
     "oncall": ("submitted", "already_submitted"),
     "change-review": ("noted", "already_noted", "already_reviewed", "too_recent", "no_change"),
 }
-# The on-call words that end the run incomplete (R5 on #126): a stop after the claim and before the submit, which is an outcome whose
-# R1 row has status ok or empty (no_request, claim_refused, already_succeeded). Any other word, an unknown word included, ends it
-# failed: error, unavailable and precondition are the failures, as in oc_common.ledger_end of the on-call steps. Change review: held,
-# a set that another run holds (begin_step in_progress), so its note is not written by this run (#147 sections 2 and 6, #191).
+# The on-call words that end the run incomplete (R5 on #126): a stop after the claim and before the submit. They are the outcomes
+# whose R1 row has status ok or empty (no_request, claim_refused, already_succeeded) and submit_in_progress (begin_step answered
+# in_progress or stale: another run holds the submit, which is not an error). Any other word, an unknown word included, ends it
+# failed: error, unavailable and precondition are the failures. This table matches oc_common.ledger_end of the on-call steps, and
+# engines/oncall/tests/test_oncall_steps.py (TheEnds) runs both on every stop of the flow driver and requires the same end.
 INCOMPLETE_OUTCOMES = {
-    "oncall": ("no_request", "claim_refused", "already_succeeded"),
+    "oncall": ("no_request", "claim_refused", "already_succeeded", "submit_in_progress"),
     "change-review": ("held",),
 }
 # The workflows that have a report step, which runs after start_run on every path (rule 5 of #148). For them a run with no report

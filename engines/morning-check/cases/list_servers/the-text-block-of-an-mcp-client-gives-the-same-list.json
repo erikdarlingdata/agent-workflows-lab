@@ -1,0 +1,12 @@
+{
+ "description": "The list as the text block that an MCP client step hands over (the form of n8n and Windmill) gives the same servers as the object.",
+ "input": {
+  "list": {"content": [{"type": "text", "text": "{\"servers\": [{\"server_name\": \"test-a\", \"display_name\": \"Test A\"}]}"}]},
+  "collectors": ["deadlocks"]
+ },
+ "expect": {
+  "status": "ok",
+  "servers": [{"server": "test-a", "display_name": "Test A"}],
+  "rows": [{"server": "test-a", "display_name": "Test A", "collector": "deadlocks"}]
+ }
+}

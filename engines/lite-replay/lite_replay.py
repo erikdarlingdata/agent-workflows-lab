@@ -38,11 +38,15 @@ so a test chooses whether two runs share it: one replay at a time, a second repl
 first has stopped. A night with no `investigation.json` has none of this: its tools/list and its
 answers are what they were before.
 
-A change night (#174) is a night folder that also holds `change.json`: {server, setting, change_time}. It adds the reads of
-tools-change.json to tools/list (a tool there replaces the one of the same name in tools.json, which gives get_wait_trend a
-`wait_type`), keys the recordings of get_wait_trend `<server>/<wait type>` and answers `empty` for a wait type it does not
-hold, and is refused at start unless its recordings agree with each other (CHANGE_RULES). A night with no `change.json`
-has none of this.
+get_wait_trend is Lite's on every night (#185): `wait_type` is required and `bucket_minutes` is optional, the recordings are keyed
+`<server>/<wait type>`, a call with no `wait_type`, or with a `bucket_minutes` that Lite refuses, answers `invalid`, and a wait
+type that the night does not hold, on a server that it does, answers `empty`. A night holds one width of bucket, the one Lite
+chooses for its window (WAIT_TREND_AUTO_POINTS), so a call that names another width is told which one the night holds.
+
+A change night (#174) is a night folder that also holds `change.json`: {server, setting, change_time}. It adds no tool: the four
+change reads are in tools.json like every other read, and the marker replaces nothing in tools/list or in the wait type key. It
+makes the replay refuse the night at start unless its recordings agree with each other (CHANGE_RULES). A night with no
+`change.json` has none of this.
 
 The server binds to 127.0.0.1 only, and answers 400 to a request whose Host header is not 127.0.0.1 or localhost, as Lite
 does, so an engine that works here also works against Lite. Python 3.10 or later, standard library only.
@@ -73,9 +77,14 @@ INVESTIGATION_TOOLS_FILE = "tools-investigation.json"
 LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL = "list_investigation_requests", "claim_investigation_request", "submit_investigation_report"
 INVESTIGATION_TOOLS = (LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL)
 CHANGE_FILE = "change.json"
-CHANGE_TOOLS_FILE = "tools-change.json"
 WAIT_TREND_TOOL = "get_wait_trend"
 SERVER_PROPERTIES_TOOL = "get_server_properties"
+# Lite's TrendBuckets (PerformanceMonitor.Common/Mcp) for get_wait_trend: a width of 1 to 1440 minutes, at most 1500 points
+# when the caller names it, and when the caller leaves it out the narrowest width of the ladder that gives 200 points or fewer.
+BUCKET_LADDER = (1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440)
+MAX_BUCKET_MINUTES = 1440
+WAIT_TREND_MAX_POINTS = 1500
+WAIT_TREND_AUTO_POINTS = 200
 NIGHT_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 ALLOWED_HOSTS = ("127.0.0.1", "localhost")
 
@@ -85,10 +94,31 @@ def load_tools(path=None):
     return json.loads(Path(path or HERE / "tools.json").read_text(encoding="utf-8"))["tools"]
 
 
-def load_change_tools():
-    """The reads that a change night adds to tools/list (tools-change.json). A tool with the name of one in tools.json
-    replaces it there, which is how get_wait_trend gets its `wait_type` argument on a change night only (#174)."""
-    return load_tools(HERE / CHANGE_TOOLS_FILE)
+def points_for(window_minutes, bucket_minutes):
+    """Lite's TrendBuckets.PointsFor for one series: the buckets of the window, with the edge bucket."""
+    return (window_minutes + bucket_minutes - 1) // bucket_minutes + 1
+
+
+def auto_bucket_minutes(hours_back):
+    """The width Lite chooses for get_wait_trend when the call names none (TrendBuckets.AutoMinutes)."""
+    return next((w for w in BUCKET_LADDER if points_for(hours_back * 60, w) <= WAIT_TREND_AUTO_POINTS), MAX_BUCKET_MINUTES)
+
+
+def bucket_refusal(hours_back, width):
+    """The `invalid` answer of Lite's TrendBuckets.Resolve for a bucket_minutes that it refuses, else None: a width that is
+    not a whole number from 1 to 1440, or one that gives more than the 1500 points that get_wait_trend serves (#185)."""
+    if isinstance(width, bool) or not isinstance(width, int) or not 1 <= width <= MAX_BUCKET_MINUTES:
+        return refusal("bucket_minutes", f"Invalid bucket_minutes value '{str(width)[:80]}'. Must be between 1 and "
+                                         f"{MAX_BUCKET_MINUTES} (one day), or omitted to size the points to the window.")
+    window = hours_back * 60
+    points = points_for(window, width)
+    if points <= WAIT_TREND_MAX_POINTS:
+        return None
+    fits = next(w for w in range(width, MAX_BUCKET_MINUTES + 1) if points_for(window, w) <= WAIT_TREND_MAX_POINTS)
+    hours = "1 hour" if hours_back == 1 else f"{hours_back:,} hours"
+    return refusal("bucket_minutes", f"bucket_minutes {width} over {hours} is up to {points} points, over this read's "
+                                     f"{WAIT_TREND_MAX_POINTS}-point cap. Use bucket_minutes {fits} or wider, or narrow hours_back "
+                                     "(as_of moves the window) for finer points.")
 
 
 def load_investigation_tools():
@@ -719,9 +749,6 @@ class Replay:
             self.tools += [t for t in load_investigation_tools() if t["name"] not in have]
         elif state_file is not None or submit_file is not None:
             raise ValueError(f"night {night} has no {INVESTIGATION_FILE}, so a state file or a submit file means nothing for it")
-        if (Path(nights_dir or NIGHTS) / night / CHANGE_FILE).is_file():
-            added = {t["name"]: t for t in load_change_tools()}
-            self.tools = [added.pop(t["name"], t) for t in self.tools] + list(added.values())
         self.recorded = load_night(night, nights_dir, self.tools)
         self.window = load_window(night, nights_dir)
         self.investigation = load_investigation(night, nights_dir, self.recorded)
@@ -738,7 +765,7 @@ class Replay:
     change_rules = CHANGE_RULES
 
     def wait_trend(self, server, wait_type):
-        """(text, server) for get_wait_trend on a change night: a recording is keyed `<server>/<wait type>`, so one night
+        """(text, server) for get_wait_trend on any night (#185): a recording is keyed `<server>/<wait type>`, so one night
         answers a call for each wait type. A wait type that the night does not hold, on a server that it does, answers an
         `empty` envelope, as Lite does for a wait with no samples in the window. A server it does not hold has no recording."""
         table = self.recorded.get(WAIT_TREND_TOOL, {})
@@ -770,7 +797,7 @@ class Replay:
         server = server if isinstance(server, str) else None
         if self.change is not None and name == SERVER_PROPERTIES_TOOL:
             return self.server_properties(server)
-        if self.change is not None and name == WAIT_TREND_TOOL:
+        if name == WAIT_TREND_TOOL:
             return self.wait_trend(server, arguments.get("wait_type"))
         collector = arguments.get("collector_name")
         table = self.recorded.get(name, {})
@@ -803,7 +830,27 @@ class Replay:
         query_id = arguments.get("query_id")
         if "query_id" in properties and (isinstance(query_id, bool) or query_id != window["query_id"]):
             parts.append(f"the night holds the trend of query_id {window['query_id']} only, so ask again with that query_id")
+        width = arguments.get("bucket_minutes")
+        held = auto_bucket_minutes(window["hours_back"])
+        if name == WAIT_TREND_TOOL and width is not None and width != held:
+            parts.append(f"the night holds {name} at bucket_minutes {held} only, so ask again with that width or with none")
         return ". ".join(parts) or None
+
+    def refused(self, name, arguments):
+        """The `invalid` text that Lite answers for a get_wait_trend call it refuses before it reads anything, else None: no
+        wait_type, or a bucket_minutes it does not allow (#185). It comes before the recording and the window, as in Lite."""
+        if name != WAIT_TREND_TOOL:
+            return None
+        wait_type = arguments.get("wait_type")
+        if wait_type is None:
+            return refusal("wait_type", "wait_type is required: the exact wait type name, e.g. CXPACKET, PAGEIOLATCH_SH.")
+        if not isinstance(wait_type, str):
+            return refusal("wait_type", "wait_type must be text.")
+        if arguments.get("bucket_minutes") is None:
+            return None
+        hours = arguments.get("hours_back")
+        return bucket_refusal(self.window["hours_back"] if isinstance(hours, bool) or not isinstance(hours, int) else hours,
+                              arguments["bucket_minutes"])
 
     def call(self, request_id, params):
         name = params.get("name")
@@ -814,6 +861,8 @@ class Replay:
             return rpc_error(request_id, -32602, f"the arguments of {name} must be an object")
         if self.investigation is not None and name in INVESTIGATION_TOOLS:
             return {"jsonrpc": "2.0", "id": request_id, "result": self.investigate(name, arguments)}
+        if (text := self.refused(name, arguments)) is not None:
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": False}}
         text, server = self.lookup(name, arguments)
         if text is None:
             text = f"no recording of {name} for server {server if server is not None else NO_SERVER} in night {self.night}"
