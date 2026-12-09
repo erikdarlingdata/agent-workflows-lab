@@ -33,7 +33,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 21
+CASE_COUNT = 29
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -195,6 +195,22 @@ def only_ready_is_gated_off(state):
     return False
 
 
+def previous_captures_as_the_rows_hold_them(change):
+    return sorted({row["previous_capture_time"] for row in change["rows"] if isinstance(row.get("previous_capture_time"), str)})
+
+
+def first_row_previous_capture(change):
+    return REAL["previous_captures"](dict(change, rows=change["rows"][:1]))
+
+
+def number_to_six_digits(value):
+    return "not read" if value is None else f"{value:g}"
+
+
+def number_rounded_to_whole(value):
+    return "not read" if value is None else str(round(value))
+
+
 DEFECTS = [
     ("the scope line is left out", "scope_line", lambda: "Scope: none.", "regression-note-keeps-the-agent-text"),
     ("the verdict line is taken from the agent's text", "verdict_line", verdict_from_the_agent, "the-verdict-line-ignores-the-agent-text"),
@@ -225,6 +241,17 @@ DEFECTS = [
     ("a verdict that did not run is read", "verdict_ran", lambda value: True, "no-verdict-is-refused"),
     ("an agent is read for a verdict that gave none", "agent_allowed", lambda verdict: True, "an-agent-for-a-verdict-that-gave-none-is-refused"),
     ("a ready set needs no gates", "gates_required", only_ready_is_gated_off, "a-ready-set-without-gates-is-refused"),
+    ("a verdict for another server is read", "same_server", lambda given, read: True, "a-verdict-for-another-server-is-refused"),
+    ("a verdict for another change is read", "same_key", lambda given, read: True, "a-verdict-for-another-change-is-refused"),
+    ("a verdict made at another time is read", "same_instant", lambda given, read: True, "a-verdict-made-at-another-time-is-refused"),
+    ("the same time in another form is refused", "same_instant", lambda given, read: given == read, "an-as-of-in-another-form-of-the-same-time-is-read"),
+    ("gates that differ from the ones the verdict read are accepted", "same_gates", lambda given, read: True, "gates-that-differ-from-the-verdict-are-refused"),
+    ("a verdict without its page is read", "page_shape", lambda page: True, "a-verdict-without-its-page-is-refused"),
+    ("a previous capture is shown as the row holds it", "previous_captures", previous_captures_as_the_rows_hold_them,
+     "previous-captures-of-two-rows-are-shown-in-the-form-of-t"),
+    ("only the previous capture of the first row is shown", "previous_captures", first_row_previous_capture, "previous-captures-of-two-rows-are-shown-in-the-form-of-t"),
+    ("a median is shown to 6 digits", "number", number_to_six_digits, "a-median-with-decimals-is-shown-as-the-check-shows-it"),
+    ("a median is rounded to a whole number", "number", number_rounded_to_whole, "a-median-with-decimals-is-shown-as-the-check-shows-it"),
 ]
 
 
@@ -238,7 +265,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 25)
+        self.assertEqual(len(DEFECTS), 35)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

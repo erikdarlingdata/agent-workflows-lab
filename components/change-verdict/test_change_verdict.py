@@ -35,7 +35,7 @@ CASES_PATH = os.path.join(HERE, "cases.json")
 VERDICTS = ("regression", "watch", "no effect", "could not check")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 34
+CASE_COUNT = 47
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -93,6 +93,9 @@ def case_problems(expect, got):
     for key, want in expect.get("restart", {}).items():
         if (got.get("restart") or {}).get(key) != want:
             found.append(f"restart.{key} is {(got.get('restart') or {}).get(key)!r}, expected {want!r}")
+    for key, want in expect.get("page", {}).items():
+        if (got.get("page") or {}).get(key) != want:
+            found.append(f"page.{key} is {(got.get('page') or {}).get(key)!r}, expected {want!r}")
     if "per_metric" in expect:
         seen = [[one["name"], one["decision"]] for one in got.get("per_metric", [])]
         if seen != expect["per_metric"]:
@@ -148,8 +151,9 @@ def all_problems():
 # Planted defects. Each replaces one rule of change_verdict.py, and names the case that must catch it.
 
 REAL = {name: getattr(change_verdict, name) for name in (
-    "rule_gate_failed", "rule_restarted", "rule_regression", "rule_undecided", "rule_watch", "started_inside", "restart_facts",
-    "per_metric", "named", "read_gate", "read_results", "read_result", "row_asks_for_restart")}
+    "rule_not_placed", "rule_gate_failed", "rule_restarted", "rule_regression", "rule_undecided", "rule_watch", "started_inside", "restart_facts",
+    "per_metric", "named", "read_gate", "read_results", "read_result", "row_asks_for_restart", "restart_flag_problems", "earliest_previous_capture",
+    "build_page")}
 
 
 def gates_without(skipped):
@@ -166,19 +170,79 @@ def restart_without(key):
 
 
 def inside_of(first, second, inclusive_end=False, from_baseline=False):
-    def started(start, windows):
+    def started(start, earliest, windows):
         names = [name for name in ("baseline", "current", "confirm") if (name in (first, second) or (from_baseline and name == "baseline"))]
         return any(windows[n][0] <= start and (start <= windows[n][1] if inclusive_end else start < windows[n][1]) for n in names)
     return started
 
 
-def start_after_window_start(start, windows):
+def start_after_window_start(start, earliest, windows):
     return any(windows[n][0] < start < windows[n][1] for n in ("current", "confirm"))
+
+
+def start_after_previous_capture(start, earliest, windows):
+    return earliest < start < windows["confirm"][1]
+
+
+def start_from_the_baseline(start, earliest, windows):
+    return windows["baseline"][0] <= start < windows["confirm"][1]
 
 
 def unknown_start_is_a_restart(change, server_start):
     out = REAL["restart_facts"](change, server_start)
     return dict(out, start_in_window=out["start_in_window"] or server_start is None)
+
+
+def restart_reads_the_first_row(change, server_start):
+    return REAL["restart_facts"](dict(change, rows=change["rows"][:1]), server_start)
+
+
+def first_row_previous_capture(change):
+    return REAL["earliest_previous_capture"](dict(change, rows=change["rows"][:1]))
+
+
+def latest_previous_capture(change):
+    times = [change_verdict.parse_utc(row["previous_capture_time"], "", [], row_time=True) for row in change["rows"]]
+    return max(times)
+
+
+def only_requires_restart_checked(change):
+    return [problem for problem in REAL["restart_flag_problems"](change) if ".requires_restart " in problem]
+
+
+def only_this_source_refused(refused):
+    def rule(facts):
+        if facts["set"]["state"] != "ready" or facts["set"]["source"] == refused:
+            return REAL["rule_not_placed"](facts)
+        return None
+    return rule
+
+
+def restart_needs_a_regression(facts):
+    if not any(one["decision"] == "regression" for one in facts["per_metric"]):
+        return None
+    return REAL["rule_restarted"](facts)
+
+
+def restart_gives_way_to_an_undecided_metric(facts):
+    if any(one["decision"] == "undecided" or not one["judged"] for one in facts["per_metric"]):
+        return None
+    return REAL["rule_restarted"](facts)
+
+
+def named_without_two_shapes(entries, decision):
+    return [] if decision == "two_shapes" else REAL["named"](entries, decision)
+
+
+def undecided_without_the_empty_guard(facts):
+    lines = [line for line in (REAL["rule_undecided"](facts) or []) if "listed no metric" not in line]
+    return lines or None
+
+
+def page_without(key):
+    def build(*args):
+        return {name: value for name, value in REAL["build_page"](*args).items() if name != key}
+    return build
 
 
 def regression_needs_all(facts):
@@ -233,10 +297,6 @@ def decision_status_unchecked(one, position, problems):
     return REAL["read_result"](one, position, problems)
 
 
-def any_flag_but_no_is_a_restart(row):
-    return row.get("requires_restart") != "No"
-
-
 def only_set_state_matters(facts):
     return None
 
@@ -254,7 +314,29 @@ DEFECTS = [
     ("a start at the start of the current window is not a restart", "started_inside", start_after_window_start, "the-server-started-at-the-start-of-the-current-window"),
     ("a start inside the baseline window is a restart", "started_inside", inside_of("current", "confirm", from_baseline=True), "the-server-started-in-the-baseline-window"),
     ("an unknown start time is a restart", "restart_facts", unknown_start_is_a_restart, "an-unknown-start-time-is-not-a-restart"),
-    ("any row without a No asks for a restart", "row_asks_for_restart", any_flag_but_no_is_a_restart, "a-database-change-has-no-restart-flag"),
+    ("only the requires_restart of a row is read: Lite writes No after the restart", "row_asks_for_restart", lambda row: row.get("requires_restart") == "Yes",
+     "the-row-lite-writes-after-the-restart-is-a-restart"),
+    ("only the is_dynamic of a row is read", "row_asks_for_restart", lambda row: row.get("is_dynamic") == "No", "the-restart-flag-makes-a-regression-could-not-check"),
+    ("a dynamic flag that is not Yes or No is read", "restart_flag_problems", only_requires_restart_checked, "a-dynamic-flag-that-is-not-yes-or-no-is-refused"),
+    ("only the first row is read for a restart", "restart_facts", restart_reads_the_first_row, "a-second-row-that-is-not-dynamic-is-seen"),
+    ("a start between the previous capture and T is not a restart", "started_inside", inside_of("current", "confirm"), "the-server-started-just-before-the-current-window"),
+    ("a start at the previous capture is not a restart", "started_inside", start_after_previous_capture, "the-server-started-at-the-previous-capture"),
+    ("a start before the previous capture is a restart", "started_inside", start_from_the_baseline, "the-server-started-before-the-previous-capture-is-not-counted"),
+    ("only the first row's previous capture is read", "earliest_previous_capture", first_row_previous_capture, "the-earliest-previous-capture-of-two-rows-counts"),
+    ("the latest previous capture is used", "earliest_previous_capture", latest_previous_capture, "the-earliest-previous-capture-of-two-rows-counts"),
+    ("a row time needs an offset", "ROW_TIME", change_verdict.TIME, "the-earliest-previous-capture-of-two-rows-counts"),
+    ("a row without a previous capture is read", "previous_capture_problems", lambda change: [], "a-row-without-a-previous-capture-time-is-refused"),
+    ("a database change is judged", "rule_not_placed", only_this_source_refused("trace_flags"), "a-database-change-is-not-judged"),
+    ("a trace flag change is judged", "rule_not_placed", only_this_source_refused("database_config"), "a-trace-flag-change-is-not-judged"),
+    ("the restart rule needs a regression", "rule_restarted", restart_needs_a_regression, "a-restart-flag-on-flat-metrics-is-could-not-check"),
+    ("the restart rule gives way to an undecided metric", "rule_restarted", restart_gives_way_to_an_undecided_metric,
+     "a-start-in-the-window-with-an-undecided-metric-is-a-restart"),
+    ("a failed gate comes before a set not placed", "RULE_ORDER", ("gate_failed", "not_placed", "restarted", "regression", "undecided", "watch"),
+     "a-set-too-old-with-a-failed-gate-is-not-placed"),
+    ("a two_shapes metric is not listed beside could not check", "named", named_without_two_shapes, "an-undecided-metric-and-a-two-shapes-metric-list-the-watch"),
+    ("a samples step with no metric is no effect", "rule_undecided", undecided_without_the_empty_guard, "a-samples-step-that-listed-no-metric-is-could-not-check"),
+    ("the page has no windows", "build_page", page_without("windows"), "regression-in-both-windows"),
+    ("the page has no gates", "build_page", page_without("gates"), "a-set-too-old-with-a-failed-gate-is-not-placed"),
     ("a regression comes before the restart rule", "RULE_ORDER", ("not_placed", "gate_failed", "regression", "restarted", "undecided", "watch"),
      "the-restart-flag-makes-a-regression-could-not-check"),
     ("the restart rule comes before the gate rule", "RULE_ORDER", ("not_placed", "restarted", "gate_failed", "regression", "undecided", "watch"),
@@ -304,7 +386,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 37)
+        self.assertEqual(len(DEFECTS), 56)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

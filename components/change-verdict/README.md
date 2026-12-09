@@ -12,7 +12,7 @@ Says what one change did, from the gates, the samples and the checks, by fixed r
 | Changes | Nothing. |
 | Permissions | None. |
 | Time limit | None of its own. It does no I/O apart from its input, so the engine's step limit applies. The engine must treat a timeout, a crash or any exit code other than `0` as a stop. |
-| Test | `python components/change-verdict/test_change_verdict.py`. Each case in `cases.json` holds an input (or a base case with edits) and the result it must get. It plants 37 defects, one at a time, and fails when the case that names a defect does not catch it. |
+| Test | `python components/change-verdict/test_change_verdict.py`. Each case in `cases.json` holds an input (or a base case with edits) and the result it must get. It plants 56 defects, one at a time, and fails when the case that names a defect does not catch it. |
 
 ## Lesson
 
@@ -20,7 +20,7 @@ A change review ends in one word, and the word must not depend on who wrote the 
 
 - **Not checked is not clear.** A metric that has no result, a failed read or an undecided check never gives `no effect`. The verdict is `could not check`, and it lists any `watch` it also saw.
 - **A failed gate decides before any number does.** When the collector did not run in a window, the samples of that window are not data. A regression read from them is not reported.
-- **A restart is not the setting.** For a value that takes effect at a restart, the current window starts with an empty plan cache and cold memory, and the wait counters start again. A rise there can be the restart (CR12, from field-2's review of #147). The note still lists the medians, and the verdict says `could not check` with the reason "the server restarted in the window".
+- **A restart is not the setting.** For a value that takes effect at a restart, the current window starts with an empty plan cache and cold memory, and the wait counters start again. A rise there can be the restart (CR12, from field-2's review of #147). The note still lists the medians, and the verdict says `could not check` with the reason "The server restarted in the window."
 - **The model explains and never decides.** The agent receives the verdict in its input. The verdict line of the note comes only from this step.
 
 ## Input
@@ -35,13 +35,15 @@ A change review ends in one word, and the word must not depend on who wrote the 
 | `results` | Same | A list with the output of `change-significance` for each metric of `samples.metrics`. A result carries `metric.name`, `status`, `decision`, `reasons` and `stats`. The host puts the name into a result that has none, and writes a crash or a timeout as `{"status": "error", "decision": "undecided"}`. A check ties the two together: only `ok` decides, and every other status is `undecided`. A result for a metric that was not passed to the check is a `precondition`. A metric with no result is read as `undecided`. |
 | `server_start` | For a `ready` set | The start time of the SQL Server instance, in UTC, or `null` when the host could not read it. The key must be there, so a host that forgot it is refused. See "Where the start time comes from". |
 
-For a `ready` set of source `server_config`, every row must carry `requires_restart` as `Yes` or `No`, as Lite writes it (`Lite/Mcp/McpConfigHistoryTools.cs:87`, from `RequiresRestartDisplay`, `PerformanceMonitor.Common/ConfigChangeDiff.cs:87`). A row that does not is a `precondition`, because a missing flag must not read as `No`. Rows of `database_config` and `trace_flags` have no flag.
+For a `ready` set of source `server_config`, every row must carry `requires_restart` and `is_dynamic`, each as `Yes` or `No`, as Lite writes them (`Lite/Mcp/McpConfigHistoryTools.cs:87`, from `RequiresRestartDisplay`, `PerformanceMonitor.Common/ConfigChangeDiff.cs:87`, and `DynamicDisplay`). A row that does not is a `precondition`, because a missing flag must not read as a setting that needs no restart. Each row also needs a `previous_capture_time` that reads as a UTC time with a `Z`, a `+00:00` or no offset (Lite writes none, and it is UTC), because the span in which a server start counts begins there. A row that has none is a `precondition`: `change-candidates` places no set without one.
+
+A row asks for a restart when `is_dynamic` is `No` or `requires_restart` is `Yes`. `requires_restart` alone is not enough. Lite writes it `Yes` only while a restart is still to come (`is_dynamic` false and the configured value different from the one in use, `ConfigChangeDiff.cs:86`), and `change-candidates` skips a row whose in-use value did not change, so that row never reaches this step. After the restart Lite writes `requires_restart` `No` and `is_dynamic` `No`, and that row, with a changed in-use value, is the change that took effect at a restart. Lite writes `is_dynamic` `No` also when it does not know, so such a row reads as a restart, which is the safe side. Rows of `database_config` and `trace_flags` are not judged (rule 1).
 
 ### Where the start time comes from
 
 Lite has no MCP tool that gives the instance start time, in the PerformanceMonitor checkout this was written against (`dev`, merge of PR 9866). `get_server_properties` (`Lite/Mcp/McpServerInfoTools.cs:14`, payload at `:45` to `:77`) lists edition, version, CPU, memory and the clock, and no start. Lite does read it: `sqlserver_start_time` from `sys.dm_os_sys_info` at connect (`Lite/Services/ServerManager.cs:82` and `:83`, read at `:929` to `:934`), and the `server_properties` store column of the same name (`Lite/Database/DuckDbInitializer.cs:2543`, read at `Lite/Services/LocalDataService.FinOps.ServerProperties.cs:120`, with the UTC value `SqlServerStartUtc` at `Lite/Services/LocalDataService.FinOps.cs:416`). Only the FinOps window uses them. Darling has a tool: `get_finops_inventory`, field `sqlserver_start_time_local` (`Darling/PerformanceMonitor.Darling.Service/Mcp/DarlingMcpFinOpsInventoryTools.cs:170`), which is on the server's own clock and has no `server_name` parameter.
 
-So this step takes the time as an input and reads no tool. The host passes `null` for a Lite run until PerformanceMonitor adds the start to `get_server_properties`. A `null` is not a restart: the rows' `requires_restart` flag still catches every setting that needs one, and the note says that the start time was not read.
+So this step takes the time as an input and reads no tool. The host passes `null` for a Lite run until PerformanceMonitor adds the start to `get_server_properties`. A `null` is not a restart: a row that is not dynamic, or that says it needs a restart, still gives `could not check`, and the note says that the start time was not read. A server start that is not a row's setting, in the span of rule 3, is caught only when the host passes the start time.
 
 ## The rules
 
@@ -49,9 +51,9 @@ The rules run in this order. The first that matches gives the verdict.
 
 | # | Rule | Matches when | Verdict | Agent |
 |---|---|---|---|---|
-| 1 | `not_placed` | The set is `too_old` or `cannot_place`. Nothing was sampled, and the reason of `change-candidates` goes into the reasons. | `could not check` | No |
+| 1 | `not_placed` | The set is `too_old` or `cannot_place`: nothing was sampled, and the reason of `change-candidates` goes into the reasons. Or the source is not `server_config`: only `server_config` changes are judged (CR1), and the reason is the scope line of `change-note`. | `could not check` | No |
 | 2 | `gate_failed` | Either gate has `continue` false (#147, rule 1). | `could not check` | No |
-| 3 | `restarted` | A row has `requires_restart` `Yes`, or `server_start` is inside the current or the confirm window (CR12). A window holds its start and not its end. The reason is "the server restarted in the window". `per_metric` still lists the medians. | `could not check` | No |
+| 3 | `restarted` | A row asks for a restart (`is_dynamic` `No` or `requires_restart` `Yes`), or `server_start` is from the earliest `previous_capture_time` of the rows to the end of the confirm window (CR12). The span holds its start and not its end. A start between the last capture before the change and the change can be where the value came from, and it empties the cache the current window reads. The reason is "The server restarted in the window." `per_metric` still lists the medians. | `could not check` | No |
 | 4 | `regression` | A metric is `regression`. | `regression` | Yes |
 | 5 | `undecided` | A metric is `undecided`, has no result, or was not judged (a `change-samples` outcome that is not `ok`), or `change-samples` did not run. The reasons also list any `watch`. | `could not check` | Yes |
 | 6 | `watch` | A metric is `watch` or `two_shapes`. | `watch` | Yes |
@@ -68,10 +70,10 @@ Rules 1 to 3 give no agent because the data cannot be trusted, so there is nothi
 | `rule` | The rule that matched: `not_placed`, `gate_failed`, `restarted`, `regression`, `undecided`, `watch` or `no_effect`. |
 | `reasons` | The lines that say why, one for each metric or gate that decided. |
 | `per_metric` | One entry for every metric of `samples.outcomes`, judged or not, in its order: `name`, `unit`, `judged`, `status`, `decision` (`null` when not judged), `reasons` (the check's, as they are), `medians` (`baseline`, `current`, `confirm`, each a number or `null`), `change_absolute`, `change_relative`, `confirm_change_absolute` and `confirm_change_relative`. A metric with no result is `judged` true with decision `undecided`. |
-| `restart` | `flag`, `flagged_settings`, `start_in_window` and `server_start` (a UTC text or `null`). |
+| `restart` | `flag` (a row asks for a restart), `flagged_settings`, `start_in_window` (the start is in the span of rule 3), `server_start` (a UTC text or `null`) and `counted_from` (the start of the span: the earliest previous capture, or the start of the current window when that is earlier). |
 | `listed` | `watch` (the metrics that are `watch` or `two_shapes`, for a `could not check`), `improvement` (for a `no effect`) and `not_judged`. |
 | `finding` | For the agent step, or `null`. `id` (`change-` and the first 16 digits of the key), `kind` `change`, `server`, `window_start` (`as_of` minus 48 hours), `window_end` (`as_of`) and `detail`, a JSON text with the verdict, the source, the time, the rows, the windows and each metric's decision. It has no `source` field, so the agent is not asked for a `verdict`. |
-| `page` | What the agent may quote and the number check reads as data: the server, `as_of`, the key, the source, the time, the rows, the verdict, `restart` and `per_metric`. Quoted medians are data. |
+| `page` | What the agent may quote and the number check reads as data: the server, `as_of`, the key, the source, the time, the rows, the three windows, the gates this step read (`null` when it was given none), the verdict, `restart` and `per_metric`. Quoted medians and window times are data. `change-note` compares the server, `as_of`, the key and the gates with it. |
 
 ## Use
 
@@ -83,6 +85,7 @@ The input is read from the named file, or from standard input, as bytes in UTF-8
 
 ## What the step does not catch
 
-- A restart before the current window, or in the baseline window, is not a restart here. CR12 names the current and the confirm window.
-- Only the last start of the instance is known. Two restarts in the windows read as one.
+- A restart before the earliest previous capture, or in the baseline window, is not a restart here.
+- Only the last start of the instance is known. Two restarts in the windows read as one. A restart after the end of the confirm window and before the run also hides a restart inside the span, because only the last start is known.
+- A set whose metrics list is empty (`change-samples` says `ok` and lists no outcome) is `could not check`: nothing was checked. The merged `change-samples` always lists the Query Store outcome, so it does not write that.
 - The step does not check the medians against the samples. `change-significance` did that.

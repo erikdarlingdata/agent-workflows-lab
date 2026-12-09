@@ -31,12 +31,17 @@ FINDING_HOURS = 48  # the finding's window runs from as_of minus this to as_of (
 MAX_DEPTH = 100
 TOO_DEEP = f"the input is nested too deeply: at most {MAX_DEPTH} levels of arrays and objects are read"
 READ_FAILURES = (OSError, ValueError, RecursionError)
-RESTART_REASON = "the server restarted in the window"
+RESTART_REASON = "The server restarted in the window."
+# The scope line of change-note, word for word: the reason a set of another source is not judged (CR1 of #147).
+SCOPE = ("Only server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds "
+         "previous_capture_time to trace flag rows and captures database settings on a schedule.")
 
 # The rules in order, first match (#147). The last verdict, `no effect`, is what no rule matched.
 RULE_ORDER = ("not_placed", "gate_failed", "restarted", "regression", "undecided", "watch")
 
 TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d{1,9}))?(Z|\+00:00)", re.ASCII)
+# A row time of Lite has no offset and is UTC (change-candidates README): the same shape, with the offset left out or given.
+ROW_TIME = re.compile(TIME.pattern.replace("(Z|\\+00:00)", "(?:Z|\\+00:00)?"), re.ASCII)
 
 
 class Problem(Exception):
@@ -52,12 +57,14 @@ def is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def parse_utc(value, where, problems):
+def parse_utc(value, where, problems, row_time=False):
     """A UTC time with a Z or +00:00. A time with no offset reads as UTC on one computer and as local time on another, so
-    it is refused, and so is any other offset: the host converts first."""
-    match = TIME.fullmatch(value) if isinstance(value, str) else None
+    it is refused, and so is any other offset: the host converts first. A row time of Lite (`row_time`) has no offset and
+    is UTC, so it may have none."""
+    match = (ROW_TIME if row_time else TIME).fullmatch(value) if isinstance(value, str) else None
     if not match:
-        problems.append(f"{where} is {shown(value)}, not an ISO 8601 time in UTC with a Z or +00:00")
+        shape = "in UTC with a Z, +00:00 or no offset" if row_time else "in UTC with a Z or +00:00"
+        problems.append(f"{where} is {shown(value)}, not an ISO 8601 time {shape}")
         return None
     year, month, day, hour, minute, second = (int(part) for part in match.groups()[:6])
     fraction = (match.group(7) or "0")[:6].ljust(6, "0")
@@ -290,28 +297,51 @@ def per_metric(samples, results):
 
 
 def restart_flag_problems(change):
-    """A server_config row of Lite always says Yes or No (`requires_restart`). A row that does not is not read as No."""
+    """A server_config row of Lite always says Yes or No for `requires_restart` and for `is_dynamic`. A row that does not
+    is not read as No: a missing flag must not read as a setting that needs no restart."""
     if change["source"] != "server_config" or not change["rows"]:
         return []
-    return [f"set.rows[{position}].requires_restart is {shown(row.get('requires_restart'))}, not Yes or No"
-            for position, row in enumerate(change["rows"]) if row.get("requires_restart") not in ("Yes", "No")]
+    return [f"set.rows[{position}].{key} is {shown(row.get(key))}, not Yes or No"
+            for position, row in enumerate(change["rows"]) for key in ("requires_restart", "is_dynamic") if row.get(key) not in ("Yes", "No")]
+
+
+def previous_capture_problems(change):
+    """A ready server_config row has a previous capture time (change-candidates places no set without one), and the
+    start of the span of CR12 is read from it."""
+    if change["source"] != "server_config" or not change["rows"]:
+        return []
+    found = []
+    for position, row in enumerate(change["rows"]):
+        parse_utc(row.get("previous_capture_time"), f"set.rows[{position}].previous_capture_time", found, row_time=True)
+    return found
 
 
 def row_asks_for_restart(row):
-    return row.get("requires_restart") == "Yes"
+    """A row asks for a restart when the setting is not dynamic or says it needs one. Lite writes requires_restart Yes only
+    while the restart is still to come (the configured value is not in use). After the restart it writes No, and
+    is_dynamic No is what is left of the fact that the value took effect at a restart."""
+    return row.get("is_dynamic") == "No" or row.get("requires_restart") == "Yes"
 
 
-def started_inside(start, windows):
-    """True when the instance started inside the current or the confirm window. A window holds its start and not its end."""
-    return any(windows[name][0] <= start < windows[name][1] for name in ("current", "confirm"))
+def earliest_previous_capture(change):
+    """The start of the span in which a server start counts: the earliest previous capture of the rows, read as UTC. A start
+    between that capture and T can be where the value came from, and it empties the cache the current window reads."""
+    times = [parse_utc(row.get("previous_capture_time"), "", [], row_time=True) for row in change["rows"]]
+    return min([found for found in times if found] + [change["windows"]["current"][0]])
+
+
+def started_inside(start, first, windows):
+    """True when the instance started from `first` to the end of the confirm window. The span holds its start and not its end."""
+    return first <= start < windows["confirm"][1]
 
 
 def restart_facts(change, server_start):
-    """CR12. The flag of the rows says the value takes effect at a restart, and the start time says one happened."""
+    """CR12. The rows say the value takes effect at a restart, and the start time says one happened."""
     flagged = [row.get("configuration_name") for row in change["rows"] if row_asks_for_restart(row)]
-    inside = server_start is not None and started_inside(server_start, change["windows"])
+    first = earliest_previous_capture(change)
+    inside = server_start is not None and started_inside(server_start, first, change["windows"])
     return {"flag": bool(flagged), "flagged_settings": [name for name in flagged if isinstance(name, str)], "start_in_window": inside,
-            "server_start": utc_text(server_start) if server_start else None}
+            "server_start": utc_text(server_start) if server_start else None, "counted_from": utc_text(first)}
 
 
 # The rules. Each answers a list of reason lines when it matches and None when it does not. The first match decides.
@@ -319,6 +349,8 @@ def restart_facts(change, server_start):
 def rule_not_placed(facts):
     if facts["set"]["state"] != "ready":
         return [f"The change was not checked: it is {facts['set']['state']}. {facts['set']['reason']}"]
+    if facts["set"]["source"] != "server_config":
+        return [f"The change was not checked: its source is {facts['set']['source']}. {SCOPE}"]
     return None
 
 
@@ -337,7 +369,8 @@ def rule_restarted(facts):
     if restart["flag"]:
         lines.append("A row of the change says the value takes effect at a restart.")
     if restart["start_in_window"]:
-        lines.append(f"The server started at {restart['server_start']}, inside the current or confirm window.")
+        lines.append(f"The server started at {restart['server_start']}, from the capture before the change ({restart['counted_from']}) "
+                     "to the end of the confirm window.")
     return lines
 
 
@@ -357,6 +390,8 @@ def rule_undecided(facts):
     samples = facts["samples"]
     if samples is not None and not samples["continue"]:
         lines.append(f"change-samples did not run on its input ({samples['status']}).")
+    if samples is not None and samples["continue"] and not entries:
+        lines.append("change-samples listed no metric, so nothing was checked.")
     return lines or None
 
 
@@ -381,18 +416,23 @@ def decide(facts):
     return "no effect", "no_effect", [f"{one} improved." for one in better] or ["No metric moved."]
 
 
+def windows_text(change):
+    return {name: {"start": utc_text(change["windows"][name][0]), "end": utc_text(change["windows"][name][1])} for name in WINDOW_NAMES}
+
+
 def finding_text(change, verdict, entries):
     return json.dumps({"verdict": verdict, "source": change["source"], "change_time": utc_text(change["change_time"]),
-                       "rows": change["rows"], "windows": {name: {"start": utc_text(change["windows"][name][0]), "end": utc_text(change["windows"][name][1])}
-                                                           for name in WINDOW_NAMES},
+                       "rows": change["rows"], "windows": windows_text(change),
                        "metrics": [{"name": one["name"], "decision": one["decision"]} for one in entries]}, sort_keys=True)
 
 
-def build_page(server, as_of, change, verdict, entries, restart):
-    """What the agent may quote: the rows, the windows and the check output of each metric, as data."""
+def build_page(server, as_of, change, verdict, entries, restart, gates):
+    """What the agent may quote: the rows, the windows and the check output of each metric, as data. The number check reads
+    times as text, so a window end that the agent quotes must be here. It also ties a note to this verdict: the server, the
+    run time, the key and the gates that this step read."""
     return {"server": server, "as_of": utc_text(as_of), "change_key": change["change_key"], "source": change["source"],
-            "change_time": utc_text(change["change_time"]), "rows": change["rows"], "verdict": verdict, "restart": restart,
-            "per_metric": entries}
+            "change_time": utc_text(change["change_time"]), "rows": change["rows"], "windows": windows_text(change), "gates": gates,
+            "verdict": verdict, "restart": restart, "per_metric": entries}
 
 
 def failure(status, reasons):
@@ -430,10 +470,12 @@ def evaluate(document):
             server_start = parse_utc(document["server_start"], "server_start", problems)
     if ready:
         problems.extend(restart_flag_problems(change))
+        problems.extend(previous_capture_problems(change))
     if problems:
         return failure("precondition", problems)
     entries = per_metric(samples, results)
-    restart = restart_facts(change, server_start) if ready else {"flag": False, "flagged_settings": [], "start_in_window": False, "server_start": None}
+    restart = (restart_facts(change, server_start) if ready else
+               {"flag": False, "flagged_settings": [], "start_in_window": False, "server_start": None, "counted_from": None})
     facts = {"set": change, "gates": gates or {}, "restart": restart, "per_metric": entries, "samples": samples}
     verdict, rule, lines = decide(facts)
     goes = rule not in NO_AGENT
@@ -447,7 +489,7 @@ def evaluate(document):
               "not_judged": [one["name"] for one in entries if not one["judged"]]}
     return {"status": "ok", "continue": goes, "verdict": verdict, "rule": rule, "reasons": lines, "per_metric": entries,
             "restart": restart, "listed": listed, "finding": finding,
-            "page": build_page(server, as_of, change, verdict, entries, restart)}
+            "page": build_page(server, as_of, change, verdict, entries, restart, gates)}
 
 
 def decode(data):

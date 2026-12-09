@@ -12,7 +12,9 @@ ASCII on every host. The contract is in README.md. Standard library only.
 Exit codes: 0 when the note was written, 1 for bad input and for a crash.
 """
 import json
+import re
 import sys
+from datetime import datetime, timezone
 
 STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
 INPUT_FIELDS = {"server", "as_of", "set", "gates", "verdict", "agent"}
@@ -27,7 +29,30 @@ MAX_UNSUPPORTED = 20
 SCOPE = ("Only server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds "
          "previous_capture_time to trace flag rows and captures database settings on a schedule.")
 CPU_NOT_JUDGED = "CPU is not judged: the check has no percent unit, so no change in CPU is reported either way."
-NO_START = "The server start time was not read, so a restart is judged only by the restart flag of the rows."
+NO_START = ("The server start time was not read, so a restart is judged only from the rows: a setting that is not dynamic, "
+            "or that says it needs a restart.")
+# A UTC time as Lite writes a row time (no offset) or as change-verdict writes one (Z). Another offset is not read as a time.
+TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d{1,9}))?(?:Z|\+00:00)?", re.ASCII)
+
+
+def utc_moment(text):
+    """The moment of a UTC time with a Z, +00:00 or no offset, with the fraction cut to 6 digits. None when it is not one."""
+    match = TIME.fullmatch(text) if isinstance(text, str) else None
+    if not match:
+        return None
+    year, month, day, hour, minute, second = (int(part) for part in match.groups()[:6])
+    try:
+        return datetime(year, month, day, hour, minute, second, int((match.group(7) or "0")[:6].ljust(6, "0")), tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def utc_text(moment):
+    """A moment in the form of change-verdict: the fraction with no trailing zeros, and a Z."""
+    text = moment.strftime("%Y-%m-%dT%H:%M:%S")
+    if moment.microsecond:
+        text += f".{moment.microsecond:06d}".rstrip("0")
+    return text + "Z"
 
 
 def shown(value):
@@ -61,6 +86,12 @@ def agent_allowed(verdict):
     return verdict["continue"]
 
 
+def page_shape(page):
+    """The part of `page` that ties a note to its verdict: the server, the run time, the key and the gates that change-verdict read."""
+    return (isinstance(page, dict) and all(isinstance(page.get(key), str) for key in ("server", "as_of", "change_key"))
+            and (page.get("gates") is None or gates_shape(page.get("gates"))))
+
+
 def read_verdict(value, problems):
     """The output of change-verdict, as far as the note reads it."""
     if not isinstance(value, dict):
@@ -85,6 +116,9 @@ def read_verdict(value, problems):
     if not (isinstance(restart, dict) and isinstance(listed, dict) and all(text_list(listed.get(key)) for key in ("watch", "improvement", "not_judged"))):
         problems.append("verdict needs restart and listed (watch, improvement, not_judged) as change-verdict writes them")
         return None
+    if not page_shape(value.get("page")):
+        problems.append("verdict.page needs server, as_of, change_key and gates as change-verdict writes them: the note is tied to the verdict by them")
+        return None
     return value
 
 
@@ -104,17 +138,56 @@ def read_set(value, problems):
     return value
 
 
+def gates_shape(value):
+    return (isinstance(value, dict) and set(value) == {"baseline", "current_confirm"}
+            and all(isinstance(g, dict) and g.get("status") in STATUS_WORDS and isinstance(g.get("continue"), bool) for g in value.values()))
+
+
 def read_gates(value, state, problems):
     """The gates, when the step ran them. A set that was not placed has none."""
     if value is None:
         if gates_required(state):
             problems.append("gates is required for a ready set")
         return None
-    if not (isinstance(value, dict) and set(value) == {"baseline", "current_confirm"}
-            and all(isinstance(g, dict) and g.get("status") in STATUS_WORDS and isinstance(g.get("continue"), bool) for g in value.values())):
+    if not gates_shape(value):
         problems.append("gates is not an object with baseline and current_confirm, each with a status word and a boolean continue")
         return None
     return value
+
+
+def same_server(given, read):
+    return given == read
+
+
+def same_key(given, read):
+    return given == read
+
+
+def same_instant(given, read):
+    """The run time of the note and the one change-verdict read are one moment, whatever the form: change-verdict writes it with a Z."""
+    first, second = utc_moment(given), utc_moment(read)
+    return first == second if first and second else given == read
+
+
+def same_gates(given, read):
+    def reduced(gates):
+        return None if gates is None else {name: (gate["status"], gate["continue"]) for name, gate in gates.items()}
+    return reduced(given) == reduced(read)
+
+
+def tie_problems(server, as_of, change, gates, verdict):
+    """A note is for the verdict it holds: the same server, run time and change, and the gates that change-verdict read."""
+    page = verdict["page"]
+    found = []
+    if not same_server(server, page["server"]):
+        found.append(f"server is {shown(server)}, and the verdict is for {shown(page['server'])}")
+    if not same_key(change["change_key"], page["change_key"]):
+        found.append(f"set.change_key is {shown(change['change_key'])}, and the verdict is for {shown(page['change_key'])}")
+    if not same_instant(as_of, page["as_of"]):
+        found.append(f"as_of is {shown(as_of)}, and the verdict was made at {shown(page['as_of'])}")
+    if not same_gates(gates, page["gates"]):
+        found.append("gates are not the gates that change-verdict read")
+    return found
 
 
 def read_agent(value, verdict, problems):
@@ -151,7 +224,9 @@ def unsupported_numbers(agent):
 
 
 def previous_captures(change):
-    return sorted({row["previous_capture_time"] for row in change["rows"] if isinstance(row.get("previous_capture_time"), str)})
+    """The previous capture times of the rows, each in the form of T (Lite writes them with no offset), earliest first."""
+    texts = {row["previous_capture_time"] for row in change["rows"] if isinstance(row.get("previous_capture_time"), str)}
+    return sorted({utc_text(utc_moment(text)) if utc_moment(text) else text for text in texts})
 
 
 def scope_line():
@@ -163,8 +238,16 @@ def verdict_line(verdict, agent):
     return f"Verdict: {verdict['verdict']}"
 
 
+def fmt(value):
+    """A number as change-significance writes it in its own reasons: thousands separators, at most three decimals."""
+    if abs(value) >= 1e15:
+        return f"{value:.6g}"
+    text = f"{value:,.3f}".rstrip("0").rstrip(".")
+    return "0" if text in ("-0", "") else text
+
+
 def number(value):
-    return "not read" if value is None else f"{value:g}"
+    return "not read" if value is None else fmt(value)
 
 
 def metric_line(one):
@@ -175,7 +258,7 @@ def metric_line(one):
     change = ""
     if is_number(one.get("change_absolute")):
         relative = one.get("change_relative")
-        change = f" Change {one['change_absolute']:+g} ms" + (f", {relative * 100:+.1f}%" if is_number(relative) else "") + "."
+        change = f" Change {'+' if one['change_absolute'] > 0 else ''}{fmt(one['change_absolute'])} ms" +(f", {relative * 100:+.1f}%" if is_number(relative) else "") + "."
     return (f"- {one['name']}: {one.get('decision')}. Medians: baseline {number(medians.get('baseline'))}, "
             f"current {number(medians.get('current'))}, confirm {number(medians.get('confirm'))} (ms per second).{change} " + " ".join(one["reasons"]))
 
@@ -266,6 +349,8 @@ def evaluate(document):
     change = read_set(document.get("set"), problems)
     gates = read_gates(document.get("gates"), change["state"], problems) if change else None
     agent = read_agent(document.get("agent"), verdict, problems) if verdict else None
+    if verdict and change and not problems:
+        problems.extend(tie_problems(server, as_of, change, gates, verdict))
     if problems:
         return failure("precondition", problems)
     note, markdown = build(server, as_of, change, gates, verdict, agent)
