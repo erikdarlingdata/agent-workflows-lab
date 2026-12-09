@@ -18,7 +18,11 @@ of sysadmin: only sysadmin can make a proxy, and the job is owned by sa. It is s
 again: a job, a proxy or a credential that exists is updated, not made twice, a job that
 lost its step or its server gets them back, and the job history is kept. The schedule is
 made once and then left alone, so a schedule that someone changed by hand stays changed.
-A rerun does not change whether the job is enabled.
+A rerun does not change whether the job is enabled, and says so when the job or the schedule is
+disabled. The script stops, before it changes anything, when a job of this name exists that it did
+not make (50114), when a schedule of this name exists that is not attached to the job (50115: drop
+or rename it, it may be one that an earlier run made and left, then run again), when alarm_folder makes the step output path longer
+than the 200 characters that msdb keeps (50117), and when the proxy login is disabled (50116).
 
     sqlcmd -S <server> -d AgentWorkflowsLab -E -b -i install_missed_run_alarm.sql ^
         -v python_path="C:\Program Files\Python312\python.exe" alarm_folder="C:\ProgramData\AlarmHost" proxy_account="none"
@@ -131,6 +135,19 @@ BEGIN
     THROW 50105, N'python_path and alarm_folder are both required, and each needs a value that is not empty.', 1;
 END;
 
+/*
+The step writes its output to alarm_folder\state\job-output.txt, and the column that holds that
+path (msdb.dbo.sysjobsteps.output_file_name, and the parameter of sp_add_jobstep) is nvarchar(200).
+A longer path would be cut with no error, while the command keeps the full folder, so the output
+would go to a file that nobody expects. Stop instead. The length is counted in UTF-16 code units,
+as msdb stores them: DATALENGTH / 2. LEN counts a character outside the BMP once under a
+supplementary-character (_SC) collation, while the column holds two units for it.
+*/
+IF DATALENGTH(N'$(alarm_folder)\state\job-output.txt') / 2 > 200
+BEGIN
+    THROW 50117, N'alarm_folder is too long: the step output path, alarm_folder plus \state\job-output.txt, may hold at most 200 characters (the limit of the output file name of a job step in msdb). Use a shorter folder.', 1;
+END;
+
 IF N'$(proxy_account)' = N''
 BEGIN
     THROW 50111, N'proxy_account is required: a Windows account, the word none, or the word remove.', 1;
@@ -150,6 +167,84 @@ AND EXISTS
 )
 BEGIN
     THROW 50109, N'The job step runs under a proxy, and proxy_account is none, which would move it back to the Agent service account (a member of sysadmin). Run again with the same proxy_account, or set proxy_account to the word remove to take the proxy off.', 1;
+END;
+
+/*
+A job or a schedule with these names that this script did not make must not be taken over: a login
+with only a role in msdb can make them first, and the script would then make that login's job run
+as sa. The script's own job has no step but step 1 (or none yet, after a run that stopped half
+way), starts at step 1, is never deleted by Agent, and is owned by sa (sid 0x01), so a rerun
+passes. The schedule is the one that is attached to the job: only a sysadmin can attach a schedule
+to a job that sa owns, so a schedule that a login with only a role in msdb made, and handed to sa,
+is not attached and stops here, whoever owns it. The owner is not tested: sp_add_schedule gives a
+new schedule to the login that runs the script, so a rerun by another sysadmin must pass. There is
+one schedule of that name, and the job has no schedule of another name. A schedule that an earlier
+run made and did not attach, because it stopped half way, stops here too. Both checks come before
+anything is changed.
+*/
+IF EXISTS
+(
+    SELECT
+        1/0
+    FROM msdb.dbo.sysjobs AS j
+    WHERE j.name = N'missed-run-alarm'
+    AND
+    (
+         j.owner_sid <> 0x01
+      OR j.start_step_id <> 1
+      OR j.delete_level <> 0
+      OR EXISTS
+         (
+             SELECT
+                 1/0
+             FROM msdb.dbo.sysjobsteps AS js
+             WHERE js.job_id = j.job_id
+             AND   js.step_id <> 1
+         )
+    )
+)
+BEGIN
+    THROW 50114, N'A job named missed-run-alarm already exists and is not the one this script makes: it has a step other than step 1, does not start at step 1, deletes itself, or is not owned by sa. The script does not take it over. Drop or rename that job, then run this script again.', 1;
+END;
+
+IF EXISTS
+(
+    SELECT
+        1/0
+    FROM msdb.dbo.sysschedules AS s
+    WHERE s.name = N'missed-run-alarm hourly'
+    AND   NOT EXISTS
+    (
+        SELECT
+            1/0
+        FROM msdb.dbo.sysjobschedules AS jsc
+        JOIN msdb.dbo.sysjobs AS j
+          ON j.job_id = jsc.job_id
+        WHERE jsc.schedule_id = s.schedule_id
+        AND   j.name = N'missed-run-alarm'
+    )
+)
+OR
+(
+    SELECT
+        COUNT_BIG(*)
+    FROM msdb.dbo.sysschedules AS s
+    WHERE s.name = N'missed-run-alarm hourly'
+) > 1
+OR EXISTS
+(
+    SELECT
+        1/0
+    FROM msdb.dbo.sysjobs AS j
+    JOIN msdb.dbo.sysjobschedules AS jsc
+      ON jsc.job_id = j.job_id
+    JOIN msdb.dbo.sysschedules AS s
+      ON s.schedule_id = jsc.schedule_id
+    WHERE j.name = N'missed-run-alarm'
+    AND   s.name <> N'missed-run-alarm hourly'
+)
+BEGIN
+    THROW 50115, N'A schedule named missed-run-alarm hourly exists that is not attached to the job missed-run-alarm, or exists more than once, or the job missed-run-alarm has a schedule of another name. The script does not attach or take over a schedule it did not attach itself. The schedule may be one this script made, when an earlier run stopped half way, so check it first. Drop or rename that schedule, or detach the other schedule from the job, then run this script again.', 1;
 END;
 
 /*
@@ -235,6 +330,30 @@ BEGIN
 
             SELECT
                 @made_login = 1;
+        END;
+
+        /*
+        A login that someone disabled cannot connect, so each run of the step would fail at its
+        first connection and nothing in the install would say so. The script never enables a
+        login that someone disabled. A login made just above is enabled, so this stops only a
+        login that existed. The stop goes through the CATCH below, which rethrows it.
+        */
+        IF EXISTS
+        (
+            SELECT
+                1/0
+            FROM sys.server_principals AS sp
+            WHERE sp.principal_id = SUSER_ID(@proxy_account)
+            AND   sp.is_disabled = 1
+        )
+        BEGIN
+            SELECT
+                @message =
+                    N'The login ' +
+                    QUOTENAME(@proxy_account) +
+                    N' is disabled, so the proxy account could not connect and every run of the job would fail. The script does not enable a login that someone disabled. Enable the login, or use another account.';
+
+            THROW 50116, @message, 1;
         END;
 
         /*
@@ -781,15 +900,20 @@ END;
 
 /*
 Every hour at minute 10. Local time does not matter for an hourly run. Freq type 4 is daily,
-sub-day type 8 is hours.
+sub-day type 8 is hours. The schedule is taken by its id, from the one row of that name (the
+check at the top stopped when it is not attached to the job or exists twice), or from
+sp_add_schedule when it is new, and attached by that id.
 */
-IF NOT EXISTS
-(
-    SELECT
-        1/0
-    FROM msdb.dbo.sysschedules AS s
-    WHERE s.name = @schedule_name
-)
+DECLARE
+    @schedule_id integer =
+    (
+        SELECT
+            s.schedule_id
+        FROM msdb.dbo.sysschedules AS s
+        WHERE s.name = @schedule_name
+    );
+
+IF @schedule_id IS NULL
 BEGIN
     EXECUTE msdb.dbo.sp_add_schedule
         @schedule_name = @schedule_name,
@@ -798,7 +922,8 @@ BEGIN
         @freq_interval = 1,
         @freq_subday_type = 8,
         @freq_subday_interval = 1,
-        @active_start_time = 1000;
+        @active_start_time = 1000,
+        @schedule_id = @schedule_id OUTPUT;
 END;
 
 IF NOT EXISTS
@@ -808,22 +933,49 @@ IF NOT EXISTS
     FROM msdb.dbo.sysjobschedules AS js
     JOIN msdb.dbo.sysjobs AS j
       ON j.job_id = js.job_id
-    JOIN msdb.dbo.sysschedules AS s
-      ON s.schedule_id = js.schedule_id
     WHERE j.name = @job_name
-    AND   s.name = @schedule_name
+    AND   js.schedule_id = @schedule_id
 )
 BEGIN
     EXECUTE msdb.dbo.sp_attach_schedule
         @job_name = @job_name,
-        @schedule_name = @schedule_name;
+        @schedule_id = @schedule_id;
+END;
+
+/*
+A rerun leaves a disabled job or schedule disabled, on purpose, so say so: nothing runs while
+either one is off.
+*/
+IF EXISTS
+(
+    SELECT
+        1/0
+    FROM msdb.dbo.sysjobs AS j
+    WHERE j.name = @job_name
+    AND   j.enabled = 0
+)
+BEGIN
+    RAISERROR(N'Warning: the job missed-run-alarm is disabled, so the alarm does not run. A rerun leaves it disabled. Enable it in SQL Server Agent when you want the alarm.', 0, 1) WITH NOWAIT;
+END;
+
+IF EXISTS
+(
+    SELECT
+        1/0
+    FROM msdb.dbo.sysschedules AS s
+    WHERE s.schedule_id = @schedule_id
+    AND   s.enabled = 0
+)
+BEGIN
+    RAISERROR(N'Warning: the schedule missed-run-alarm hourly is disabled, so the job does not start by itself. A rerun leaves it disabled. Enable it in SQL Server Agent when you want the alarm.', 0, 1) WITH NOWAIT;
 END;
 
 SELECT
     job_name = j.name,
     job_enabled = j.enabled,
     step_proxy = ISNULL(p.name, N'(none: the Agent service account)'),
-    schedule = s.name
+    schedule = s.name,
+    schedule_enabled = s.enabled
 FROM msdb.dbo.sysjobs AS j
 JOIN msdb.dbo.sysjobsteps AS js
   ON js.job_id = j.job_id
