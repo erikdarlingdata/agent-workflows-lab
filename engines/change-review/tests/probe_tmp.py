@@ -29,6 +29,6 @@ one = d.compact(d.play(d.CASES[0]))
 two = d.compact(d.play(d.CASES[0]))
 diff(one, two)
 print("---- scenarios")
-for f in (t.scenario_too_recent, t.scenario_held, t.scenario_already_reviewed):
+for f in (t.scenario_too_recent_beside_a_ready_set, t.scenario_held, t.scenario_already_reviewed):
     print(f.__name__, f())
-print("plant", t.scenario_too_recent({"begin_step_for_too_recent"}))
+print("plant", t.scenario_too_recent_beside_a_ready_set({"begin_step_for_too_recent"}))

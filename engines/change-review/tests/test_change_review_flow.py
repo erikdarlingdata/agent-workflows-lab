@@ -403,7 +403,7 @@ class TheFixture(unittest.TestCase):
 
     def test_every_run_status_in_the_fixture_is_the_one_that_the_ledger_step_gives_for_its_outcome(self):
         words = {"noted": "succeeded", "no_change": "succeeded", "too_recent": "succeeded", "already_reviewed": "succeeded",
-                 "no_server": "succeeded", "changes_not_watched": "failed"}
+                 "no_server": "succeeded", "changes_not_watched": "failed", "too_recent": "succeeded"}
         for name, row in self.doc["cases"].items():
             with self.subTest(case=name):
                 self.assertEqual(row["run_status"], words[row["outcome"]])
