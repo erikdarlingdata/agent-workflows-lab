@@ -1,0 +1,12 @@
+{
+  "description": "No change in the window, in three untruncated answers: an empty answer, a data answer with an empty list, and an empty answer from a store that holds nothing (effective_start null). This is the one way to no_change: empty, continue false.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "No server configuration changes detected in the last 48 hours.", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "database_name": null, "change_count": 0, "changes": [], "status_change_count": 0, "status_changes": []},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": null, "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "empty", "continue": false, "outcome": "no_change", "sets": [], "skipped": [], "reason_count": 1}
+}

@@ -1,0 +1,13 @@
+{
+  "description": "The trace_flags read holds a row, says window_truncated is false, and has an effective_start 12 hours after the window start. The store begins inside the window, so the step stops with unavailable whatever the flag says.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-09T00:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 1,
+        "changes": [{"change_time": "2026-03-09T20:00:00.0000000", "trace_flag": 3226}]}
+    }
+  },
+  "expect": {"status": "unavailable", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1}
+}

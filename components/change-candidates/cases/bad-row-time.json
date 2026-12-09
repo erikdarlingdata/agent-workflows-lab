@@ -1,0 +1,16 @@
+{
+  "description": "A change row whose change_time is not a time, next to a good row. The step does not skip the bad row and judge the rest: bad input is a precondition, a stop with outcome changes_not_watched and one reason for the bad row.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 2,
+        "changes": [
+          {"change_time": "2026-03-09T20:00:00.0000000", "configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "previous_capture_time": "2026-03-09T19:00:00.0000000"},
+          {"change_time": "yesterday evening", "configuration_name": "max degree of parallelism", "old_value_in_use": 8, "new_value_in_use": 4, "previous_capture_time": "2026-03-09T19:00:00.0000000"}
+        ]},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "precondition", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1}
+}
