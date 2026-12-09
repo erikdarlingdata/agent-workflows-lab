@@ -520,6 +520,12 @@ def no_request_for(finding, investigations, settings, words):
             return ("the compiled value of a parameter may be cut short by the plan (256 UTF-16 units of a string or 127 bytes of a "
                     "binary are kept): " + ", ".join(cut)), None, None
         source["parameters"] = [{"name": n, "value": given[n.casefold()]} for n in names]
+    # The original runs first, as variant 1, in the session of the variants, and its text is in the copied database, so the rules that a
+    # variant is refused for whatever the original holds apply to it too. The same function lists them, so the two cannot drift.
+    # Last, so that a rule of this function that names the wrapper (the parameter list, the unlisted variables) keeps its own reason.
+    held = check_variants.original_problems(sql)
+    if held:
+        return "the original query text meets a rule that the variants check always applies: " + " | ".join(held), None, None
     variants_input = {"finding_id": fid, "database": row["database_name"], "original_sql": sql,
                       "proposed_fix": {w: fix[w] for w in FIX_WORDS}}
     if split:
