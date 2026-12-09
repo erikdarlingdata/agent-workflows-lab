@@ -253,11 +253,11 @@ jobs:
           CI_TEST_FILES: ${{ needs.plan.outputs.sql }}
           EXPECTED_PYTHON: "3.10"
         run: python tools/ci_select.py run
-      # The four T-SQL test files (#587). Each runs with sqlcmd -b from the root of the repository (run-ledger's test.sql reads
+      # The five T-SQL test files (#587, and the proxy rights check of engines/sql-agent). Each runs with sqlcmd -b from the root of the repository (run-ledger's test.sql reads
       # install.sql with :r, a path from the folder sqlcmd runs in) and fails on a non-zero exit or when its last line is not
       # the line it prints on success. A SKIP line (a case the instance cannot run) is shown and does not fail the file, as the
       # file's own last line says. test-restart.sql runs last: it stops and starts system_health, which no other file may see
-      # half done. All four files run here, in the container, and none is left to a lab machine (a pull request skips test-restart.sql
+      # half done. All five files run here, in the container, and none is left to a lab machine (a pull request skips test-restart.sql
       # unless it changes the reader or this workflow, see sql_restart). Runs also when the Python
       # server cases failed, so one red job shows every file that is red.
       # The `|| true` is for a file whose output has no non-blank line: grep -v exits 1, and under the step's -e and pipefail that
@@ -270,11 +270,11 @@ jobs:
         run: |
           failed=0
           run_sql_file() {
-            local file="$1" expected="$2"
+            local file="$1" expected="$2" database="${3:-AgentWorkflowsLab}"
             local out="$RUNNER_TEMP/$(echo "$file" | tr '/' '-').txt"
             local rc=0
             echo "::group::$file"
-            sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -i "$file" > "$out" 2>&1 || rc=$?
+            sqlcmd -S 127.0.0.1 -d "$database" -U sa -C -b -i "$file" > "$out" 2>&1 || rc=$?
             cat "$out"
             echo "::endgroup::"
             local last
@@ -290,6 +290,10 @@ jobs:
           run_sql_file components/quoted-identifier-check/test.sql '^ALL CASES PASSED$'
           run_sql_file components/run-ledger/test.sql '^ALL CASES PASSED$'
           run_sql_file components/overnight-events-reader/test.sql '^ALL CASES PASSED(, [0-9]+ SKIPPED)?$'
+          # The proxy rights check of the SQL Agent alarm install (it makes and drops throwaway awl_pcheck_ logins as sa, and prints
+          # ALL CASES PASSED last). This was the only live test of that check and ran in no job. It runs in master, as its own header
+          # shows: in AgentWorkflowsLab its forced-error case got error 4621 where it expects 51020 (the first run of this step).
+          run_sql_file engines/sql-agent/tests/proxy_check_test.sql '^ALL CASES PASSED$' master
           # A pull request runs the restart test only when it changes the reader or this workflow (the plan decides, sql_restart).
           # Every other event runs it, and so does an empty or missing value: only the exact word false skips it.
           if [ "$SQL_RESTART" != "false" ]; then
