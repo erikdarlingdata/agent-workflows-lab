@@ -2666,7 +2666,15 @@ INSTALL_PLANTS = [
     ("the logins are not read for ALTER", "install", "OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''ALTER''), 1) = 1", ""),
     ("the check batch does not revert in its own scope", "install", "BEGIN CATCH REVERT; THROW; END CATCH;", "BEGIN CATCH THROW; END CATCH;"),
     ("the CATCH of the proxy block is gone", "install", "END TRY BEGIN CATCH SELECT @caught_message = ERROR_MESSAGE();", "END TRY BEGIN CATCH THROW; END CATCH; BEGIN CATCH SELECT @caught_message = ERROR_MESSAGE();"),
-    ("the revert loop of the CATCH has no cap", "install", "AND @revert_passes < 8 BEGIN", "BEGIN"),
+    ("the revert loop of the CATCH has no cap", "install", "AND @revert_passes < 8 AND", "AND"),
+    ("the revert loop goes on after a REVERT that raised", "install", "AND @revert_error IS NULL BEGIN", "BEGIN"),
+    ("the revert loop never runs", "install", "WHILE SUSER_SNAME() <> ORIGINAL_LOGIN() AND @revert_passes < 8", "WHILE 1 = 0 AND @revert_passes < 8"),
+    # From field-1's review of PR 31 at da1161a (the plants that passed the suite).
+    ("the CATCH rethrows a fixed error", "install", "END CATCH; END; THROW; END CATCH;", "END CATCH; END; THROW 50000, N'x', 1; END CATCH;"),
+    ("the login that this run made is never remembered", "install", "SELECT @made_login = 1;", "SELECT @made_login = 0;"),
+    ("the drop does nothing", "install", "N'DROP LOGIN '", "N'SELECT 1 '"),
+    ("the password is built into the batch that makes the login", "install", "N'CREATE LOGIN ' + QUOTENAME(@proxy_account) + N' FROM WINDOWS;'",
+     "N'CREATE LOGIN ' + QUOTENAME(@proxy_account) + N' FROM WINDOWS;' + N'$(proxy_password)'"),
     ("the CATCH does not stop when the session is still not the original login", "install", "THROW 50113, @message, 1;", "PRINT @message;"),
     ("the CATCH drops the login whether or not this run made it", "install", "IF @made_login = 1 BEGIN SELECT @sql = N'DROP LOGIN '", "IF 1 = 1 BEGIN SELECT @sql = N'DROP LOGIN '"),
     ("the CATCH does not rethrow the error that was caught", "install", "END CATCH; END; THROW; END CATCH;", "END CATCH; END; END CATCH;"),
@@ -3022,7 +3030,7 @@ def install_problems(install, live):
 NAME_CALLS = (("p.name", "LOGIN", "IMPERSONATE"), ("p.name", "LOGIN", "ALTER"), ("r.name", "SERVER ROLE", "ALTER"), ("r.name", "SERVER ROLE", "TAKE OWNERSHIP"))
 # The catch of the proxy block, in three pieces: the revert with its cap, the drop of a login that this run made, and the rethrow.
 CATCH_REVERT = re.compile(
-    r"END TRY BEGIN CATCH SELECT @caught_message = ERROR_MESSAGE\(\); WHILE SUSER_SNAME\(\) <> ORIGINAL_LOGIN\(\) AND @revert_passes < 8 BEGIN "
+    r"END TRY BEGIN CATCH SELECT @caught_message = ERROR_MESSAGE\(\); WHILE SUSER_SNAME\(\) <> ORIGINAL_LOGIN\(\) AND @revert_passes < 8 AND @revert_error IS NULL BEGIN "
     r"SELECT @revert_passes = @revert_passes \+ 1; BEGIN TRY REVERT; END TRY BEGIN CATCH .*? END CATCH; END; "
     r"IF SUSER_SNAME\(\) <> ORIGINAL_LOGIN\(\) BEGIN .*? THROW 50113, @message, 1; END; ")
 CATCH_DROP = re.compile(
@@ -3043,6 +3051,8 @@ def round_one_problems(install, check):
         problems.append("the check batch does not revert and rethrow in its own scope when an error comes after EXECUTE AS")
     if not CATCH_REVERT.search(install):
         problems.append("the CATCH of the proxy block does not revert with a cap of 8 passes and stop when the session is not the original login")
+    if not re.search(r"FROM WINDOWS;'; EXECUTE sys\.sp_executesql @sql; SELECT @made_login = 1; END;", install):
+        problems.append("the login that this run makes is not remembered in @made_login, so the CATCH never drops it")
     if not CATCH_DROP.search(install):
         problems.append("the CATCH of the proxy block does not drop a login made by this run, name it when the drop fails, and rethrow")
     if install.count("$(proxy_password)") != 2 or install.count("SECRET = N'$(proxy_password)'") != 2:
@@ -3190,10 +3200,11 @@ TEST_PASSWORD = "Test-pw 123"
 POWERSHELL_COMMAND = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 
 
-def run_wrapper(wrapper, account, password=None, stub_exit=0, input_text="", asks=False):
+def run_wrapper(wrapper, account, password=None, stub_exit=0, input_text=""):
     """Run the wrapper in Windows PowerShell with a stub sqlcmd first on the PATH. Returns the exit code, the stderr text and the calls that the
-    stub recorded. password is the value of proxy_password in the environment, or None for a variable that is not set. With asks set, the
-    child may ask on its input (input_text) instead of being refused at once."""
+    stub recorded. password is the value of proxy_password in the environment, or None for a variable that is not set. The child runs
+    with -NonInteractive, so an unset password is a refusal here. The path where a person types the answer is not run: a try with a piped answer
+    and no -NonInteractive did not return."""
     with tempfile.TemporaryDirectory() as folder:
         stub_dir = os.path.join(folder, "stub")
         os.mkdir(stub_dir)
@@ -3209,9 +3220,8 @@ def run_wrapper(wrapper, account, password=None, stub_exit=0, input_text="", ask
         env.update({"PATH": stub_dir + os.pathsep + env.get("PATH", ""), "STUB_LOG": log, "STUB_EXIT": str(stub_exit), "STUB_EXPECT": TEST_PASSWORD})
         if password is not None:
             env["proxy_password"] = password
-        command = POWERSHELL_COMMAND if not asks else [word for word in POWERSHELL_COMMAND if word != "-NonInteractive"]
         done = subprocess.run(
-            command + [wrapper, "-Server", "testserver", "-PythonPath", "C:\\Program Files\\Python312\\python.exe",
+            POWERSHELL_COMMAND + [wrapper, "-Server", "testserver", "-PythonPath", "C:\\Program Files\\Python312\\python.exe",
                                   "-AlarmFolder", "C:\\ProgramData\\AlarmHost", "-ProxyAccount", account],
             input=input_text, capture_output=True, text=True, env=env, timeout=120)
         calls = []
@@ -3230,10 +3240,6 @@ def wrapper_problems(wrapper):
         code, stderr, calls = run_wrapper(wrapper, account, password=password)
         if code != 1 or calls or "empty" not in stderr:
             problems.append(f"password {'unset' if password is None else 'empty'}: exit {code}, {len(calls)} calls, stderr {stderr.strip()[:80]!r}, wanted exit 1, no call and a message")
-    # No variable, and an answer on the input: the wrapper asks, and hands the answer to sqlcmd through the environment.
-    code, stderr, calls = run_wrapper(wrapper, account, password=None, input_text=TEST_PASSWORD + "\r\n", asks=True)
-    if code != 0 or len(calls) != 1 or not (calls[0]["has_password"] and calls[0]["password_is_right"]):
-        problems.append(f"password asked for: exit {code}, {len(calls)} calls, stderr {stderr.strip()[:80]!r}, wanted exit 0 and one call with the answer in the environment")
     # A password with a single quote cannot go in the credential batch, so it is refused the same way.
     code, stderr, calls = run_wrapper(wrapper, account, password="it's")
     if code != 1 or calls:
@@ -3258,11 +3264,11 @@ def wrapper_problems(wrapper):
     code, stderr, calls = run_wrapper(wrapper, account, password=TEST_PASSWORD, stub_exit=3)
     if code != 3:
         problems.append(f"sqlcmd exit 3: the wrapper exited {code}")
-    # none and remove need no password, and the stub gets none.
+    # none and remove need no password: no refusal, and the stub gets the variable defined as a placeholder text, never a real password.
     for word in ("none", "remove"):
         code, stderr, calls = run_wrapper(wrapper, word, password=None, stub_exit=5)
-        if code != 5 or len(calls) != 1 or calls[0]["has_password"]:
-            problems.append(f"{word}: exit {code}, {len(calls)} calls, wanted exit 5 (the stub's), one call and no password in the environment")
+        if code != 5 or len(calls) != 1 or not calls[0]["has_password"] or calls[0]["password_is_right"]:
+            problems.append(f"{word}: exit {code}, {len(calls)} calls, wanted exit 5 (the stub's) and one call with the variable defined as a placeholder")
     return problems
 
 
@@ -3271,7 +3277,6 @@ WRAPPER_PLANTS = [
     ("an empty password does not stop", "Stop-Install 'The password of the proxy account is empty", "Write-Host 'The password of the proxy account is empty"),
     ("a single quote does not stop", "Stop-Install 'The password of the proxy account holds", "Write-Host 'The password of the proxy account holds"),
     ("the password goes to sqlcmd on the command line", '"proxy_account=$ProxyAccount"', '"proxy_account=$ProxyAccount" "proxy_password=$password"'),
-    ("the password is not in the environment of sqlcmd", "$env:proxy_password = $password\n    }\n\n    & sqlcmd", "$null = 1\n    }\n\n    & sqlcmd"),
     ("-b is not passed", "-E -b -i", "-E -i"),
     ("the exit code of sqlcmd is lost", "exit $exitCode", "exit 0"),
     ("none asks for a password", "($ProxyAccount -ne 'none') -and ($ProxyAccount -ne 'remove')", "$true"),

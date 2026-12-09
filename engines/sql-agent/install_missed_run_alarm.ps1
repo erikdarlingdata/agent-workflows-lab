@@ -22,7 +22,10 @@ for it with the input hidden. It stops with exit code 1 when the answer is empty
 a single quote, which the credential batch cannot take. It gives the password to sqlcmd through the
 environment of the sqlcmd process only, never on the command line, and never prints or logs it. When
 it put the variable there itself, it takes it out again, or puts back the value that was there
-before, when sqlcmd ends. With none or remove it needs no password and leaves the variable alone.
+before, when sqlcmd ends. With none or remove it needs no password: it defines the variable as the
+text not-used for sqlcmd, because the ODBC sqlcmd stops on a variable that is not defined even when the
+batch that holds it does not run, and the Go sqlcmd (v1.9.0) leaves the name of an undefined variable in
+the text. That text is never a secret, because the credential batch does not run with none or remove.
 
 It passes -b to sqlcmd, and exits with the exit code of sqlcmd.
 #>
@@ -94,18 +97,21 @@ try {
     if ($needsPassword) {
         $env:proxy_password = $password
     }
+    else {
+        # The batch with CREATE CREDENTIAL does not run with none or remove, but a sqlcmd that stops on a
+        # variable that is not defined (the ODBC one) still wants the name defined. This text is no secret.
+        $env:proxy_password = 'not-used'
+    }
 
     & sqlcmd -S $Server -d $Database -E -b -i $sqlFile -v "python_path=$PythonPath" "alarm_folder=$AlarmFolder" "proxy_account=$ProxyAccount"
     $exitCode = $LASTEXITCODE
 }
 finally {
-    if ($needsPassword) {
-        if ([string]::IsNullOrEmpty($before)) {
-            Remove-Item -Path Env:\proxy_password -ErrorAction SilentlyContinue
-        }
-        else {
-            $env:proxy_password = $before
-        }
+    if ([string]::IsNullOrEmpty($before)) {
+        Remove-Item -Path Env:\proxy_password -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:proxy_password = $before
     }
     $password = $null
 }

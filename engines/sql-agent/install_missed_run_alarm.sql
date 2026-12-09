@@ -38,7 +38,8 @@ proxy_account   a Windows account (DOMAIN\name or MACHINE\name) that already exi
                 back to the Agent service account. Remove takes the proxy off on purpose.
                 It is never empty, because an empty identity is a syntax error in the
                 credential batch below.
-proxy_password  the password of that account. Not given with none or remove. With a proxy, set it in
+proxy_password  the password of that account. Not needed with none or remove, except that the ODBC
+                sqlcmd stops on a variable that is set nowhere, so set it to any text then. With a proxy, set it in
                 the environment of the sqlcmd session and never on the command line: a value given
                 with -v wins over the environment, so an empty one there becomes the secret. It may
                 not hold a single quote. The script does not check that it is set: a check in the
@@ -444,7 +445,9 @@ BEGIN
         became the account. This is the second line of defence: a login cannot be dropped while
         the session runs as the account, so revert first. The loop stops after 8 passes, because
         a REVERT that fails or does nothing would never end it, and a session that is still not
-        the original login stops with a clear error. THROW with no arguments then raises the error
+        the original login stops with a clear error. The loop also stops at the first REVERT that
+        raises (for example inside an open transaction that the error doomed): another pass would
+        raise the same error. THROW with no arguments then raises the error
         that was caught, with its own number and text.
         */
         SELECT
@@ -452,6 +455,7 @@ BEGIN
 
         WHILE SUSER_SNAME() <> ORIGINAL_LOGIN()
         AND   @revert_passes < 8
+        AND   @revert_error IS NULL
         BEGIN
             SELECT
                 @revert_passes = @revert_passes + 1;
@@ -471,7 +475,7 @@ BEGIN
                 @message =
                     N'The script could not stop running as ' +
                     ISNULL(SUSER_SNAME(), N'NULL') +
-                    N' after 8 tries, so it stops here and does not go on. Reconnect and run it again. The error that was caught: ' +
+                    N' (at most 8 tries, and none after an error of REVERT), so it stops here and does not go on. Reconnect and run it again. The error that was caught: ' +
                     ISNULL(@caught_message, N'NULL') +
                     ISNULL(N' The error of REVERT: ' + @revert_error, N'');
 
