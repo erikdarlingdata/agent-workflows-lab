@@ -362,7 +362,7 @@ class TheState(IncidentCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             first_line = proc.stdout.readline()
-            self.assertIn(f"night {NIGHT}, 29 tools", first_line)
+            self.assertIn(f"night {NIGHT}, 33 tools", first_line)
             port = int(first_line.split("127.0.0.1:")[1].split("/")[0])
             lite = Running.__new__(Running)
             lite.port = port
@@ -378,7 +378,7 @@ class TheState(IncidentCase):
 class TheNights(unittest.TestCase):
     def test_the_morning_checks_night_has_no_investigation_tools(self):
         replay = lite_replay.Replay("lab-night-1")
-        self.assertEqual(len(replay.tools), 26)
+        self.assertEqual(len(replay.tools), 30)
         self.assertEqual({t["name"] for t in replay.tools} & set(lite_replay.INVESTIGATION_TOOLS), set())
         self.assertIsNone(replay.investigation)
         for name in lite_replay.INVESTIGATION_TOOLS:
@@ -409,9 +409,9 @@ class TheNights(unittest.TestCase):
     def test_the_incident_night_lists_the_morning_tools_and_the_three_investigation_tools(self):
         replay = lite_replay.Replay(NIGHT)
         names = [t["name"] for t in replay.tools]
-        self.assertEqual(len(names), 29)
-        self.assertEqual(names[:26], [t["name"] for t in lite_replay.load_tools()])
-        self.assertEqual(names[26:], list(lite_replay.INVESTIGATION_TOOLS))
+        self.assertEqual(len(names), 33)
+        self.assertEqual(names[:30], [t["name"] for t in lite_replay.load_tools()])
+        self.assertEqual(names[30:], list(lite_replay.INVESTIGATION_TOOLS))
 
     def test_an_incident_night_that_disagrees_with_itself_is_refused_at_start_with_the_reason(self):
         def edit_file(name, change):

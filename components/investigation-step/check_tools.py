@@ -48,7 +48,8 @@ NOT_READ_WORDS = ("unavailable", "not_collected", "precondition")
 # A part whose tool failed, or that was never called, has no word of its own at the top. The status is unavailable.
 # The top-level status error is kept for "there is no write-up".
 PART_TO_STATUS = {"error": "unavailable", "invalid": "unavailable", "refused": "unavailable", "not_called": "unavailable"}
-# #128: the verdict an alert finding can carry. check_echo refuses a verdict when finding.source is not exactly alert.
+# #128: the verdict an alert finding can carry. check_echo refuses a verdict when finding.source is not exactly alert,
+# and on every change finding (#152).
 VERDICT_WORDS = ["real", "false_positive", "needs_person"]
 SCHEMA_REQUIRED = ["finding_id", "server", "window_start", "window_end", "status", "summary", "evidence"]
 # The output copies these from the input, and check_echo compares them. Output name, then input name.
@@ -83,6 +84,9 @@ PROMPT_PHRASES = (
     "When `finding.source` is missing or is any other word, leave `verdict` out.",
     # #152: a change finding carries its verdict in the input. The sentence keeps the agent from giving a second one.
     "The verdict is in the input. Do not give one of your own.",
+    # #152: rule 11 beats rule 10 for a change finding, and the verdict stays out of the summary too.
+    "When `finding.kind` is `change`, this rule overrides rule 10, whatever `finding.source` says.",
+    "Leave `verdict` out, and do not give or change the verdict in the summary either.",
 )
 # #451: the wordings below, with an optional article. Another wording of the old rule can still pass.
 _NO_WORD = (r"(?:with no|without|lacking|having no|missing|absent|devoid of|free of|bereft of|short of|"
@@ -340,7 +344,7 @@ def check_echo(output, doc):
     """Returns a list of problems when the output does not repeat the id, server and window of the input.
 
     The step chooses none of these. A different server or window means the agent read something it was not asked to.
-    A verdict is refused too, unless finding.source is exactly alert (#128).
+    A verdict is refused too, unless finding.source is exactly alert (#128) and finding.kind is not change (#152).
     """
     finding = doc.get("finding") if isinstance(doc, dict) else None
     if not isinstance(finding, dict) or not isinstance(output, dict):
@@ -350,8 +354,10 @@ def check_echo(output, doc):
         if output.get(out_key) != finding.get(in_key):
             problems.append(f"output {out_key} is {output.get(out_key)!r}, the input has {finding.get(in_key)!r}")
     # #128: only an alert finding asks for a verdict. The source must be exactly the string alert.
-    if "verdict" in output and finding.get("source") != "alert":
-        problems.append(f"output has a verdict, and finding.source is {finding.get('source')!r}, not 'alert'")
+    # #152: a change finding takes none, whatever its source says (rule 11 of the prompt overrides rule 10).
+    if "verdict" in output and (finding.get("source") != "alert" or finding.get("kind") == "change"):
+        problems.append(f"output has a verdict, and finding.source is {finding.get('source')!r} "
+                        f"with finding.kind {finding.get('kind')!r}, so it takes none")
     return problems
 
 

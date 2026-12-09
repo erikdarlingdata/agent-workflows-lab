@@ -51,6 +51,8 @@ REQUIRED_PROMPT_PHRASES = [
     "Give a verdict when `finding.source` is `alert`:",
     "When `finding.source` is missing or is any other word, leave `verdict` out.",
     "The verdict is in the input. Do not give one of your own.",
+    "When `finding.kind` is `change`, this rule overrides rule 10, whatever `finding.source` says.",
+    "Leave `verdict` out, and do not give or change the verdict in the summary either.",
 ]
 
 # #419: the sentence that says a data answer counts as read.
@@ -417,6 +419,20 @@ class OutputValidator(unittest.TestCase):
         for word in PINNED_VERDICT_WORDS:
             with self.subTest(verdict=word):
                 self.assertEqual(len(check_tools.check_echo(with_changes(GOOD_OUTPUT, verdict=word), doc)), 1)
+
+    def test_a_verdict_on_a_change_finding_is_refused_even_with_the_source_alert(self):
+        # #152: rule 11 says to leave the verdict out whatever finding.source says, so the source alert does not open it.
+        doc = {"finding": {**GOOD_INPUT["finding"], "kind": "change", "source": "alert"}}
+        self.assertEqual(check_tools.check_input(doc), [])
+        self.assertEqual(check_tools.check_echo(GOOD_OUTPUT, doc), [])
+        for word in PINNED_VERDICT_WORDS:
+            with self.subTest(verdict=word):
+                self.assertEqual(len(check_tools.check_echo(with_changes(GOOD_OUTPUT, verdict=word), doc)), 1)
+        # The other kinds still take a verdict with the source alert.
+        for kind in ("blocking", "deadlock", "cpu_regression"):
+            with self.subTest(kind=kind):
+                other = {"finding": {**GOOD_INPUT["finding"], "kind": kind, "source": "alert"}}
+                self.assertEqual(check_tools.check_echo(with_changes(GOOD_OUTPUT, verdict="real"), other), [])
 
     def test_each_verdict_word_passes_and_no_verdict_still_passes(self):
         # #128: the verdict is optional, so the output of the morning check (no verdict) is valid as before.
