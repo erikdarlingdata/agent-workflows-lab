@@ -292,8 +292,8 @@ class Protocol(unittest.TestCase):
         return doc
 
     def test_an_id_that_is_a_list_or_an_object_is_refused_with_32600_and_a_null_id(self):
-        # PR 53 review, L1, and the fix probed in issue 70. The answer echoes the id, and JSON-RPC 2.0 allows only text, a number
-        # or null. On Python 3.10 and 3.11 an id that nests just under the recursion limit parses, and the answer that echoes it
+        # PR 53 review, L1, and the fix probed in issue 70. The answer echoes the id, so a list or an object is refused as an id.
+        # On Python 3.10 and 3.11 an id that nests just under the recursion limit parses, and the answer that echoes it
         # cannot be written, so the connection dropped. That reproduces only on 3.10 and 3.11 (3.12 and 3.13 have no such depth),
         # and this passes on all four. The depth where it breaks depends on the stack under the handler thread, so a run of
         # depths is sent, with the empty list and object and a plain one.
@@ -311,6 +311,14 @@ class Protocol(unittest.TestCase):
         for text in ('{"jsonrpc":"2.0","method":"ping","id":[]}', '{"jsonrpc":"2.0","method":"ping","id":{}}'):
             with self.subTest(text=text):
                 self.assertEqual(self.post_text(text)[1]["error"]["code"], -32600)
+
+    def test_a_body_that_is_not_a_request_object_is_refused_with_32600_and_a_null_id(self):
+        # PR 72 review. `handle` reads `id` only from an object, and a list or a number has none to read. An empty list, a list
+        # that holds a request (a batch, which this server does not take) and a number are each answered 200 with -32600.
+        for text in ("[]", '[{"jsonrpc":"2.0","id":1,"method":"ping"}]', "1"):
+            with self.subTest(text=text):
+                status, doc = self.post_text(text)
+                self.assertEqual((status, doc["error"]["code"], doc["id"]), (200, -32600, None))
 
     def test_an_id_of_text_a_number_or_null_is_still_echoed_and_a_notification_is_still_202(self):
         for given, shown in (("1", 1), ("1.5", 1.5), ('"a"', "a"), ("null", None), ("true", True)):
