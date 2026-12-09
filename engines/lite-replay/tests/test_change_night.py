@@ -78,16 +78,17 @@ class TheNight(unittest.TestCase):
         self.lite = Running(self.replay_class(NIGHT))
         self.addCleanup(self.lite.close)
 
-    def test_tools_list_adds_the_change_reads_and_the_wait_type_to_the_wait_trend(self):
-        tools = {t["name"]: t for t in self.lite.tools()}
-        names = [t["name"] for t in self.lite.tools()]
+    def test_tools_list_is_the_one_of_tools_json_with_the_change_reads_and_the_wait_type_in_it(self):
+        """The marker adds no tool of its own (#185): the change reads and the wait_type of get_wait_trend are in tools.json."""
+        tools = self.lite.tools()
+        names = [t["name"] for t in tools]
         self.assertEqual(len(names), len(set(names)), "a tool is listed once")
-        base = lite_replay.load_tools()
-        self.assertTrue({t["name"] for t in base} <= set(tools), "every tool of tools.json is still there")
+        self.assertEqual(tools, lite_replay.load_tools())
         for name in CHANGE_READS:
-            self.assertIn(name, tools)
-        self.assertIn("wait_type", tools["get_wait_trend"]["inputSchema"]["properties"])
-        self.assertEqual(len(names), len({t["name"] for t in base} | set(CHANGE_READS)))
+            self.assertIn(name, names)
+        wait_trend = {t["name"]: t for t in tools}["get_wait_trend"]["inputSchema"]
+        self.assertIn("wait_type", wait_trend["properties"])
+        self.assertEqual(wait_trend["required"], ["wait_type"])
 
     def test_each_recording_answers_its_call(self):
         calls = 0
@@ -126,8 +127,9 @@ class TheNight(unittest.TestCase):
         text, is_error = self.lite.call("get_wait_trend", {**WINDOW, "wait_type": "CXPACKET", "server_name": "lab-z"})
         self.assertTrue(is_error)
         self.assertIn("no recording of get_wait_trend for server lab-z", text)
-        text, is_error = self.lite.call("get_wait_trend", WINDOW)
-        self.assertTrue(is_error, "a call with no wait type has no recording on a change night")
+        got, is_error = self.lite.call("get_wait_trend", WINDOW)
+        self.assertFalse(is_error)
+        self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "wait_type"}))
 
     def test_each_wait_type_of_the_night_answers_its_own_trend(self):
         seen = set()
@@ -169,11 +171,12 @@ class TheOtherNights(unittest.TestCase):
         self.addCleanup(lite.close)
         window = json.loads((REPLAY / "nights" / "lab-night-1" / "night.json").read_text(encoding="utf-8"))
         arguments = {"server_name": "lab-a", "hours_back": window["hours_back"], "as_of": window["as_of"]}
-        recorded = json.loads((REPLAY / "nights" / "lab-night-1" / "get_wait_trend.json").read_text(encoding="utf-8"))["lab-a"]
-        self.assertEqual(lite.call("get_wait_trend", arguments), (recorded, False))
-        # A wait type in the call changes nothing here: the key of this night is the server.
-        self.assertEqual(lite.call("get_wait_trend", {**arguments, "wait_type": "WRITELOG"}), (recorded, False))
-        self.assertNotIn("wait_type", {t["name"]: t for t in lite.tools()}["get_wait_trend"]["inputSchema"]["properties"])
+        recorded = json.loads((REPLAY / "nights" / "lab-night-1" / "get_wait_trend.json").read_text(encoding="utf-8"))
+        # The key of every night is `<server>/<wait type>` (#185): the wait type picks the recording.
+        self.assertEqual(lite.call("get_wait_trend", {**arguments, "wait_type": "SOS_SCHEDULER_YIELD"}),
+                         (recorded["lab-a/SOS_SCHEDULER_YIELD"], False))
+        self.assertEqual(lite.call("get_wait_trend", {**arguments, "wait_type": "WRITELOG"})[0]["status"], "empty")
+        self.assertIn("wait_type", {t["name"]: t for t in lite.tools()}["get_wait_trend"]["inputSchema"]["properties"])
 
 
 def copy_night(tmp):

@@ -889,14 +889,15 @@ class ReadsOfTheMorningCheck(unittest.TestCase):
         self.assertEqual({h: (v == before if h < started else v == after if h > started else before < v < after)
                           for h, v in cpu.items()}, {h: True for h in cpu})
 
-        # get_wait_stats against get_wait_trend, for the two servers that have a story.
-        for server in ("lab-a", "lab-b"):
-            with self.subTest(server=server):
-                totals = {w["wait_type"]: w["wait_time_ms"] for w in get("get_wait_stats", server)["waits"]}
-                summed = {}
-                for b in get("get_wait_trend", server)["buckets"]:
-                    summed[b["wait_type"]] = summed.get(b["wait_type"], 0) + b["wait_time_ms"]
-                self.assertEqual(summed, totals)
+        # get_wait_stats against get_wait_trend (#185: one answer for each wait type, a rate for each bucket), for the servers
+        # of the night. A rate is rounded to 3 places, so a wait type sums to its total within half a thousandth per second.
+        for server in SERVERS:
+            for wait in get("get_wait_stats", server)["waits"]:
+                with self.subTest(server=server, wait_type=wait["wait_type"]):
+                    trend = get("get_wait_trend", server, wait_type=wait["wait_type"])
+                    seconds = trend["bucket_minutes"] * 60
+                    self.assertAlmostEqual(sum(p["wait_time_ms_per_second"] for p in trend["trend"]) * seconds,
+                                           wait["wait_time_ms"], delta=0.0005 * seconds * len(trend["trend"]))
 
     def entries_of_the_night(self):
         """The servers of the build step's input, from the recorded Lite through the client of the step runner."""
@@ -1355,10 +1356,10 @@ class Plants(unittest.TestCase):
             doc["lab-b"]["buckets"].sort(key=lambda b: b["hour"])
 
         def no_wait_trend(doc):
-            doc["lab-a"] = {"status": "empty", "message": "No wait trend rows in the window."}
+            doc["lab-a/SOS_SCHEDULER_YIELD"]["trend"] = []
 
         def wait_trend_short(doc):
-            doc["lab-b"]["buckets"][0]["wait_time_ms"] += 1
+            doc["lab-b/PAGEIOLATCH_SH"]["trend"][0]["wait_time_ms_per_second"] += 1
 
         plants = [
             ("N4: the Query Store trend stays at the baseline all night", "get_query_store_duration_trend", at_baseline),
@@ -1371,7 +1372,7 @@ class Plants(unittest.TestCase):
             ("the lock wait trend holds one report", "get_lock_wait_trend", lock_trend_of_one_report),
             ("the object locking holds one report", "get_object_locking", object_with_one_wait),
             ("the blocking trend puts the sessions in another hour", "get_blocking_trend", blocking_trend_in_another_hour),
-            ("get_wait_trend is empty for lab-a", "get_wait_trend", no_wait_trend),
+            ("get_wait_trend has no points for the wait of lab-a", "get_wait_trend", no_wait_trend),
             ("get_wait_trend does not sum to get_wait_stats for lab-b", "get_wait_trend", wait_trend_short),
         ]
         for what, name, change in plants:
