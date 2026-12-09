@@ -21,6 +21,7 @@ MODES = ("not_served", "bad_input")
 mode = sys.argv[1] if sys.argv[1:] else ""
 if mode not in MODES:
     sys.exit("usage: python engines/oncall/tests/submit_declines.py " + " | ".join(MODES))
+del sys.argv[1:]  # the step reads its own command line, and the mode is not an input file
 if mode == "not_served":
     oc.ask = lambda name, arguments, call, list_tools, token: ("not_served", None)
 else:
