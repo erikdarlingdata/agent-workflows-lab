@@ -486,19 +486,25 @@ class LiteReplay:
     engines/lite-replay refuses a call that asks for another window, wrong_window). Three checks catch what the file can
     show, each an `error` answer of that call: an answer that names its `hours_back` must name the one the call asked
     for; a call for one server whose tool has a map of servers and no entry for that server is an error, never the whole
-    map; and a tool's one answer is given to every call of that tool, so an answer that names a `server` text other than
-    the call's is an error too, not the rows of one server filed under another (#58). The name is compared as the
+    map (a map is a dict with none of OWN_ANSWER_KEYS and a key that is a server of the file's own list_servers, by its
+    server name or display name; a file with no list_servers rows has the kinds of the values decide, and a dict with
+    no listed key still is one when the kinds say so and one of its objects names another server, #86); and a
+    tool's one answer is given to every call of that tool, so an answer that names a `server` text other than the
+    call's is an error too, not the rows of one server filed under another (#58). The name is compared as the
     morning check compares server names (controls.name_key: no spaces at the ends, case folded), and the call's server
     has two names: its server name and its display name from the file's own list_servers, because Lite writes `server`
     of get_server_config and get_query_store_health from the display name when the server has one. An answer of
     get_collector_schedules names its server in `server_name`, which is read when the answer has no `server`. A null
-    `server`, a fleet answer, a status answer with no `server` and a call with no server go on."""
+    `server`, a fleet answer, a status answer with no `server` or `server_name` and a call with no server go on."""
 
     # The keys of an answer that is one server's own, or the fleet's: a dict with one of them is not a map of servers.
-    OWN_ANSWER_KEYS = ("status", "server", "servers", "hours_back")
+    OWN_ANSWER_KEYS = ("status", "server", "server_name", "servers", "hours_back")
 
     def __init__(self, path):
         self.answers = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(self.answers, dict):
+            # One `stopped` line from the CLI, not an AttributeError at the first call (#86).
+            raise ValueError("the replay file is not a JSON object")
         # server_name -> display_name from the file's own list_servers; none when it has no list_servers or its `servers`
         # is not a list (the server name is then the only name).
         self.display = {}
@@ -507,6 +513,8 @@ class LiteReplay:
         for row in servers if isinstance(servers, list) else ():
             if isinstance(row, dict) and isinstance(row.get("server_name"), str):
                 self.display[row["server_name"]] = row.get("display_name")
+        # The names of the listed servers as name_key reads them, for is_map.
+        self.listed = {self.name_key(n) for pair in self.display.items() for n in pair} - {None}
 
     @staticmethod
     def name_key(name):
@@ -514,22 +522,47 @@ class LiteReplay:
         name that is not text or is blank (copied, not imported: this engine imports no code of that one)."""
         return name.strip().casefold() if isinstance(name, str) and name.strip() else None
 
-    @classmethod
-    def is_map(cls, a):
-        """A dict with none of OWN_ANSWER_KEYS whose values are all objects or null, or where the objects outnumber the
-        values of any other kind (a recorded result can be a text or a list beside the objects)."""
-        if not a or any(k in a for k in cls.OWN_ANSWER_KEYS):
+    def is_map(self, a):
+        """A dict with none of OWN_ANSWER_KEYS and a key that is a server of the file's own list_servers, the server
+        name or the display name compared with name_key (#86): the keys say it, not the kinds of the values, so a map
+        with a tie, a minority of objects, lists or a text for values is a map, and a one-server answer such as
+        {"summary": {...}, "totals": {...}} or {"data": {...}} is not. A file with no list_servers rows has no server
+        to match, and there the kinds decide: the values are all objects or null, or the objects outnumber all the other
+        values together, null not counted (a recorded result can be a text or a list beside the objects)."""
+        if not a or any(k in a for k in self.OWN_ANSWER_KEYS):
             return False
+        if self.listed:
+            return any(self.name_key(k) in self.listed for k in a)
         objects = sum(isinstance(v, dict) for v in a.values())
         others = sum(not (isinstance(v, dict) or v is None) for v in a.values())
         return others == 0 or objects > others
+
+    def holds_other(self, a, server):
+        """The second test of a map, for a file with list_servers rows: a dict that the key rule reads as no map (no key
+        is a listed server) but the kinds rule reads as a map, and one of whose objects names a server other than the
+        call's, is a map of servers that lacks the call's server, not the call's own answer (#86). Main refused it, and
+        the whole dict would put the rows of the other servers under this one. An object that names no server, or the
+        call's, or null, does not count, so {"data": {"rows": []}} stays an answer of one server."""
+        if not self.listed or any(k in a for k in self.OWN_ANSWER_KEYS):
+            return False
+        objects = sum(isinstance(v, dict) for v in a.values())
+        others = sum(not (isinstance(v, dict) or v is None) for v in a.values())
+        if not (others == 0 or objects > others):
+            return False
+        own = {self.name_key(server), self.name_key(self.display.get(server))} - {None}
+        for v in a.values():
+            if isinstance(v, dict):
+                named = v.get("server") if "server" in v else v.get("server_name")
+                if named is not None and self.name_key(named) not in own:
+                    return True
+        return False
 
     def __call__(self, tool, args):
         a = self.answers.get(tool, {"status": "error", "message": f"no replay answer for {tool}"})
         server = args.get("server_name")
         if isinstance(a, dict) and server in a:
             a = a[server]
-        elif isinstance(a, dict) and isinstance(server, str) and self.is_map(a):
+        elif isinstance(a, dict) and isinstance(server, str) and (self.is_map(a) or self.holds_other(a, server)):
             return {"status": "error", "message": f"no replay answer for {tool} for server {server}"}
         named = None
         if isinstance(a, dict):
