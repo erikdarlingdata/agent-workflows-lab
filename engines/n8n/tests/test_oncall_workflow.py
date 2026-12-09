@@ -130,7 +130,24 @@ def where(got, want, path="row"):
     return f"{path}: expected {json.dumps(want, sort_keys=True)[:240]}, got {json.dumps(got, sort_keys=True)[:240]}"
 
 
+def canon(value):
+    """The value with every text that holds a JSON object or list replaced by what it parses to. JavaScript writes 3.0 as 3, so a
+    claim that went through n8n has `3` in a field that holds JSON text (the `detail` of the finding) where Python wrote `3.0`: the
+    two texts are the same document."""
+    if isinstance(value, dict):
+        return {k: canon(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [canon(v) for v in value]
+    if isinstance(value, str) and value[:1] in "{[":
+        try:
+            return canon(json.loads(value))
+        except ValueError:
+            return value
+    return value
+
+
 def differences(label, got, want):
+    got, want = canon(got), canon(want)
     return [] if got == want else [f"{label}: " + where(got, want)]
 
 
