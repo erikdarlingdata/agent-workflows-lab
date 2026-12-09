@@ -163,12 +163,15 @@ class WindowOfTheNight(unittest.TestCase):
     hours of it. A peak of days earlier must not back a claim about last night."""
     SERVER = "test-server-1"
 
-    def run_calls(self, *calls, window=True):
-        """check_input on the case with these calls, each a (tool, input without server_name, result). Returns the output."""
+    def run_calls(self, *calls, window=True, edit_window=None):
+        """check_input on the case with these calls, each a (tool, input without server_name, result). Returns the output.
+        edit_window is called with the `investigate.finding` dict of the finding, to change its window keys."""
         case = cb.load(cb.MC / "cases" / "check_input" / "builds-data-from-the-slice-and-tool-results.json")
         doc = json.loads(json.dumps(case["input"]))
         if not window:
             del doc["finding"]["investigate"]
+        elif edit_window:
+            edit_window(doc["finding"]["investigate"]["finding"])
         doc["investigation"]["tool_data"] = [
             {"tool": tool, "input": dict(given, server_name=self.SERVER), "result": result, "is_error": False}
             for tool, given, result in calls]
@@ -196,6 +199,42 @@ class WindowOfTheNight(unittest.TestCase):
                 out = self.run_calls(("get_blocking_stats", {"as_of": NIGHT["as_of"], "hours_back": hours}, {"n": 1}))
                 self.assertEqual((out["messages"], self.kept(out)), (
                     ["the call to get_blocking_stats was left out of the data: its hours_back is not the hours of the window"], []))
+
+    def test_a_hours_back_of_thousands_of_digits_is_left_out_and_named_and_does_not_stop_the_step(self):
+        # PR 77 review, L1. Python refuses int() of a string of more than 4300 digits, and that ValueError stopped the step for the
+        # whole finding. The string is no window of the night, so the call is left out like any other hours_back that is not.
+        message = "the call to get_blocking_stats was left out of the data: its hours_back is not the hours of the window"
+        for digits in (4300, 4301, 4400):
+            with self.subTest(digits=digits):
+                out = self.run_calls(("get_blocking_stats", {"as_of": NIGHT["as_of"], "hours_back": "1" + "0" * (digits - 1)}, {"n": 1}),
+                                     ("get_blocking_stats", NIGHT, {"n": 2}))
+                self.assertEqual((out["status"], out["messages"], self.kept(out)), ("ok", [message], [2]))
+
+    def test_true_is_not_one_hour_and_digits_outside_ascii_are_not_hours(self):
+        # PR 77 review, L2. True == 1 in Python, so on a window of 1 hour a flag would read as the window without the guard on bool.
+        # The two digits are written with chr(): int() and a \d match read both as 6, and this check takes ASCII digits only.
+        message = "the call to get_blocking_stats was left out of the data: its hours_back is not the hours of the window"
+        one_hour = lambda inner: inner.update(window_start="2026-01-15T05:00:00Z", window_end=NIGHT["as_of"])  # noqa: E731
+        as_of = NIGHT["as_of"]
+        out = self.run_calls(("get_blocking_stats", {"as_of": as_of, "hours_back": 1}, {"n": 1}), edit_window=one_hour)
+        self.assertEqual((out["messages"], self.kept(out)), ([], [1]), "the control: 1 is the window of 1 hour")
+        out = self.run_calls(("get_blocking_stats", {"as_of": as_of, "hours_back": True}, {"n": 1}), edit_window=one_hour)
+        self.assertEqual((out["messages"], self.kept(out)), ([message], []))
+        for six in (chr(0x0666), chr(0xFF16)):
+            with self.subTest(six=hex(ord(six))):
+                self.assertEqual(int(six), 6)
+                out = self.run_calls(("get_blocking_stats", {"as_of": as_of, "hours_back": six}, {"n": 1}))
+                self.assertEqual((out["messages"], self.kept(out)), ([message], []))
+
+    def test_a_finding_with_one_window_key_absent_has_an_unreadable_window_and_every_call_is_left_out(self):
+        # PR 77 review, L2. The finding has a window when either key is there (`or`). With one key absent the window does not read,
+        # so the calls are left out. With `and` the finding would read as having no window and every call would be kept.
+        message = ("the call to get_blocking_stats was left out of the data: "
+                   "the window of the finding does not read as two times with a zone")
+        for key in ("window_start", "window_end"):
+            with self.subTest(absent=key):
+                out = self.run_calls(("get_blocking_stats", NIGHT, {"n": 1}), edit_window=lambda inner, key=key: inner.pop(key))
+                self.assertEqual((out["messages"], self.kept(out)), ([message], []))
 
     def test_an_as_of_of_another_time_is_left_out_and_named(self):
         # A time with no zone is left out: it is UTC on one machine and local time on another (PR 59 review).

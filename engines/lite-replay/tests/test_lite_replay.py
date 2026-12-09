@@ -329,6 +329,19 @@ class Protocol(unittest.TestCase):
                                         {"Authorization": "Bearer " + TOKEN})
         self.assertEqual((status, data), (202, b""))
 
+    def test_an_integer_id_past_the_digit_limit_of_the_parser_is_400_with_32700_and_one_at_the_limit_is_echoed(self):
+        # PR 84 review, Low 1. The parser refuses an integer of more than 4300 digits, so the body is not read as JSON and gets
+        # the answer of any body that is not. An integer of exactly the limit is read and echoed. A Python with no limit (3.10 before
+        # 3.10.7) reads both, so the case needs the limit that this interpreter has.
+        limit = getattr(sys, "get_int_max_str_digits", lambda: 0)()
+        if not limit:
+            self.skipTest("this Python has no limit on the digits of an integer")
+        template = '{"jsonrpc":"2.0","method":"ping","id":%s}'
+        status, doc = self.post_text(template % ("1" * (limit + 1)))
+        self.assertEqual((status, doc["error"]["code"]), (400, -32700))
+        status, doc = self.post_text(template % ("1" * limit))
+        self.assertEqual((status, doc), (200, {"jsonrpc": "2.0", "id": int("1" * limit), "result": {}}))
+
     def test_a_deep_name_or_server_name_in_a_call_is_answered_and_the_connection_is_not_dropped(self):
         # PR 53 review, L1, the paths other than the id. A tool name that nests deep is shown in the unknown-tool text, and a
         # server_name that nests deep is not a text, so it is read as no server. Neither may drop the connection.
