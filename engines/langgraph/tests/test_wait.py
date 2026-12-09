@@ -69,6 +69,8 @@ Plants, each caught by the cases named:
   `with` of call_log.append): call-log-append.
 - both opens of call_log.append in one `with` statement, the lock taken and given up inside it (so the file closes
   after the unlock): call-log-append.
+- the call log's lock taken shared (`fcntl.LOCK_SH` in call_log.lock; on Windows a `LockFileEx` call without
+  `LOCKFILE_EXCLUSIVE_LOCK`): call-log-append.
 
 It prints one FLAG line for each point and exits 1 if one fails.
 """
@@ -363,8 +365,10 @@ def hold_self_check():
 # the end, then the write) and held between the two until the test sends a byte. A file object keeps what it is given
 # and writes it when it closes, so the stand-in keeps the text in write() and moves to the end and writes in __exit__:
 # a lock given up before the file closes is given up before the write. It sends "s" when it holds there. At the call
-# log's lock (call_log.lock, where the file has one) it first tries the lock without waiting: it sends "L" when it got
-# it at once, and "l" when another open holds it, and then waits for it.
+# log's lock (call_log.lock, where the file has one) it first takes a shared lock without waiting and gives it back at
+# once, with flock or UnlockFileEx itself (not call_log.unlock, so a plant there cannot reach the probe): it sends "L"
+# when that worked (no other open holds the lock exclusively), and "l" when another open holds it exclusively. Then it
+# takes the lock through call_log.lock either way, so each call runs the lock under test.
 APPEND_CHILD = r"""
 import builtins, ctypes, os, runpy, socket, sys
 here, port, name = sys.argv[1], int(sys.argv[2]), sys.argv[3]
@@ -408,20 +412,23 @@ if call_log is not None:
 
     def took(f):
         if os.name == "nt":
-            return bool(call_log._kernel32.LockFileEx(call_log.msvcrt.get_osfhandle(f.fileno()), 0x3, 0, 1, 0,
-                                                      ctypes.byref(call_log._Overlapped())))
+            h = call_log.msvcrt.get_osfhandle(f.fileno())
+            # 0x1: LOCKFILE_FAIL_IMMEDIATELY alone, a shared lock that does not wait
+            if not call_log._kernel32.LockFileEx(h, 0x1, 0, 1, 0, ctypes.byref(call_log._Overlapped())):
+                return False
+            if not call_log._kernel32.UnlockFileEx(h, 0, 1, 0, ctypes.byref(call_log._Overlapped())):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return True
         try:
-            call_log.fcntl.flock(f.fileno(), call_log.fcntl.LOCK_EX | call_log.fcntl.LOCK_NB)
+            call_log.fcntl.flock(f.fileno(), call_log.fcntl.LOCK_SH | call_log.fcntl.LOCK_NB)
         except BlockingIOError:
             return False
+        call_log.fcntl.flock(f.fileno(), call_log.fcntl.LOCK_UN)
         return True
 
     def lock(f):
-        if took(f):
-            sig.sendall(b"L")
-        else:
-            sig.sendall(b"l")
-            real_lock(f)
+        sig.sendall(b"L" if took(f) else b"l")
+        real_lock(f)
 
     call_log.lock = lock
 sys.argv = [os.path.join(here, "record_step.py"), name, sys.executable, "-c", "print('{}')"]
@@ -435,9 +442,11 @@ except SystemExit as e:
 def call_log_self_check():
     """(good, text): two calls whose appends to calls.jsonl come at once, in the order that loses a line where the move
     to the end and the write are two steps (Windows, #719): A moves to the end and is held; B starts and either moves to
-    the same end ("s"), or takes the lock at once ("L": A gave it up before its write) and is let move to the same end,
-    or waits for the lock A holds ("l"); A writes; B writes. Both lines must be in the log, A's first. With no lock B writes its longer line at A's offset, over A's: the log holds B's line only, as wait-end
-    lost its fixes write (steps=[check-resume, decide] with rc 0 and next [])."""
+    the same end ("s"), or finds no exclusive lock held ("L": A gave it up before its write, or took it shared) and is
+    let move to the same end, or waits for the lock A holds ("l"); A writes; B writes. Both lines must be in the log,
+    A's first, and the order must be Lsls (B found the lock held). With no lock B writes its longer line at A's offset,
+    over A's: the log holds B's line only, as wait-end lost its fixes write (steps=[check-resume, decide] with rc 0 and
+    next [])."""
     d = Path(tempfile.mkdtemp(prefix="lg-calllog-"))
     srv = socket.create_server(("127.0.0.1", 0))
     srv.settimeout(120)
@@ -483,7 +492,7 @@ def call_log_self_check():
             if p.poll() is None:
                 p.kill()
         srv.close()
-    return steps == ["call-a", "call-b"], f"order={''.join(seen)} steps={steps} err={err!r}"
+    return steps == ["call-a", "call-b"] and "".join(seen) == "Lsls", f"order={''.join(seen)} steps={steps} err={err!r}"
 
 
 def step_floor(time_res, mono_res):
