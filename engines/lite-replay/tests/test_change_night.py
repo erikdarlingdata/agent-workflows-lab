@@ -1,0 +1,358 @@
+"""Test of the change night of lite_replay.py (#174): lab-change-1, one server with one recorded change, the reads that the change
+review makes for it, the wait type key of get_wait_trend, and the rules by which the replay refuses a change night whose
+recordings do not agree with each other.
+
+    python -B -m unittest discover -s engines/lite-replay/tests
+
+Every server is on 127.0.0.1 with port 0, and the edited copies of the night are in a temporary folder. No test calls a model,
+a SQL Server, Lite or any port of the lab's other services. A plant is a defective copy of one rule that the case of that rule
+must reject (see Plants).
+"""
+import http.client
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPLAY = HERE.parent
+ROOT = REPLAY.parent.parent
+sys.path.insert(0, str(REPLAY))
+sys.path.insert(0, str(ROOT / "components" / "change-samples"))
+sys.dont_write_bytecode = True
+import lite_replay  # noqa: E402
+import change_samples  # noqa: E402
+
+NIGHT = "lab-change-1"
+NIGHT_DIR = REPLAY / "nights" / NIGHT
+SERVER = "lab-f"
+WINDOW = {"server_name": SERVER, "hours_back": 48, "as_of": "2026-03-10T12:00:00Z"}
+CHECK_SCRIPT = ROOT / "components" / "change-significance" / "change_significance.py"
+CHANGE_READS = ("get_server_config_changes", "get_database_config_changes", "get_trace_flag_changes", "get_memory_trend")
+
+
+def recording(name):
+    return json.loads((NIGHT_DIR / (name + ".json")).read_text(encoding="utf-8"))
+
+
+class Running:
+    """A replay on a free port, served from a thread."""
+
+    def __init__(self, replay):
+        self.replay = replay
+        self.server = lite_replay.make_server(replay, 0)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def rpc(self, method, params=None):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", "/", body=body, headers={"Content-Type": "application/json", "Authorization": "Bearer t"})
+            return json.loads(conn.getresponse().read())
+        finally:
+            conn.close()
+
+    def call(self, name, arguments):
+        """(parsed text of the tool result, isError)."""
+        result = self.rpc("tools/call", {"name": name, "arguments": arguments})["result"]
+        text = result["content"][0]["text"]
+        return (text if result["isError"] else json.loads(text)), result["isError"]
+
+    def tools(self):
+        return self.rpc("tools/list")["result"]["tools"]
+
+
+class TheNight(unittest.TestCase):
+    replay_class = lite_replay.Replay
+
+    def setUp(self):
+        self.lite = Running(self.replay_class(NIGHT))
+        self.addCleanup(self.lite.close)
+
+    def test_tools_list_adds_the_change_reads_and_the_wait_type_to_the_wait_trend(self):
+        tools = {t["name"]: t for t in self.lite.tools()}
+        names = [t["name"] for t in self.lite.tools()]
+        self.assertEqual(len(names), len(set(names)), "a tool is listed once")
+        base = lite_replay.load_tools()
+        self.assertTrue({t["name"] for t in base} <= set(tools), "every tool of tools.json is still there")
+        for name in CHANGE_READS:
+            self.assertIn(name, tools)
+        self.assertIn("wait_type", tools["get_wait_trend"]["inputSchema"]["properties"])
+        self.assertEqual(len(names), len({t["name"] for t in base} | set(CHANGE_READS)))
+
+    def test_each_recording_answers_its_call(self):
+        calls = 0
+        for path in sorted(NIGHT_DIR.glob("*.json")):
+            if path.name in ("night.json", "change.json"):
+                continue
+            for key, value in json.loads(path.read_text(encoding="utf-8")).items():
+                arguments = {} if key == "_" else dict(WINDOW)
+                if "/" in key:
+                    server, second = key.split("/")
+                    arguments.update(server_name=server, **{"wait_type" if path.stem == "get_wait_trend" else "collector_name": second})
+                if path.stem == "get_query_store_duration_trend":
+                    arguments["query_id"] = 5101
+                with self.subTest(tool=path.stem, key=key):
+                    got, is_error = self.lite.call(path.stem, arguments)
+                    self.assertFalse(is_error)
+                    self.assertEqual(got, value)
+                    calls += 1
+        self.assertGreaterEqual(calls, 20)
+
+    def test_the_change_read_answers_the_recorded_change_and_the_others_answer_empty(self):
+        got, _ = self.lite.call("get_server_config_changes", WINDOW)
+        self.assertEqual([(c["configuration_name"], c["old_value_in_use"], c["new_value_in_use"]) for c in got["changes"]],
+                         [("cost threshold for parallelism", 50, 5)])
+        self.assertEqual((got["changes"][0]["change_time"][:19], got["changes"][0]["previous_capture_time"][:19]),
+                         ("2026-03-09T20:00:00", "2026-03-09T19:00:00"))
+        for name in ("get_database_config_changes", "get_trace_flag_changes"):
+            self.assertEqual(self.lite.call(name, WINDOW)[0]["status"], "empty")
+
+    def test_a_wait_type_the_night_lacks_answers_empty_and_a_server_it_lacks_has_no_recording(self):
+        got, is_error = self.lite.call("get_wait_trend", {**WINDOW, "wait_type": "WRITELOG"})
+        self.assertFalse(is_error)
+        self.assertEqual(got["status"], "empty")
+        self.assertIn("WRITELOG", got["message"])
+        self.assertEqual(got["hints"]["window_truncated"], False)
+        text, is_error = self.lite.call("get_wait_trend", {**WINDOW, "wait_type": "CXPACKET", "server_name": "lab-z"})
+        self.assertTrue(is_error)
+        self.assertIn("no recording of get_wait_trend for server lab-z", text)
+        text, is_error = self.lite.call("get_wait_trend", WINDOW)
+        self.assertTrue(is_error, "a call with no wait type has no recording on a change night")
+
+    def test_each_wait_type_of_the_night_answers_its_own_trend(self):
+        seen = set()
+        for wait_type in ("CXPACKET", "PAGEIOLATCH_SH", "SOS_SCHEDULER_YIELD"):
+            got, _ = self.lite.call("get_wait_trend", {**WINDOW, "wait_type": wait_type})
+            self.assertEqual(got["wait_type"], wait_type)
+            seen.add(got["trend"][-1]["wait_time_ms_per_second"] // 50)
+        self.assertEqual(len(seen), 3, "the three trends are three different series")
+
+    def test_the_samples_of_the_night_give_one_worse_metric_and_three_unchanged(self):
+        stats, _ = self.lite.call("get_wait_stats", WINDOW)
+        self.assertEqual([w["wait_type"] for w in stats["waits"]], ["SOS_SCHEDULER_YIELD", "CXPACKET", "PAGEIOLATCH_SH"])
+        trends = {w["wait_type"]: self.lite.call("get_wait_trend", {**WINDOW, "wait_type": w["wait_type"]})[0] for w in stats["waits"]}
+        store, _ = self.lite.call("get_query_store_duration_trend", {**WINDOW, "query_id": 5101})
+        windows = {"baseline": {"start": "2026-03-08T20:00:00Z", "end": "2026-03-09T08:00:00Z"},
+                   "current": {"start": "2026-03-09T20:00:00Z", "end": "2026-03-10T02:00:00Z"},
+                   "confirm": {"start": "2026-03-10T02:00:00Z", "end": "2026-03-10T08:00:00Z"}}
+        got = change_samples.evaluate({"windows": windows, "answers": {"wait_stats": stats, "wait_trend": trends,
+                                                                       "query_store_duration_trend": store}})
+        self.assertEqual((got["status"], got["continue"], len(got["metrics"])), ("ok", True, 4), got["reasons"])
+        decisions = {}
+        for metric in got["metrics"]:
+            run = subprocess.run([sys.executable, str(CHECK_SCRIPT)], input=json.dumps(metric).encode("utf-8"), capture_output=True)
+            decisions[metric["metric"]["name"]] = json.loads(run.stdout.decode("utf-8"))["decision"]
+        self.assertEqual(decisions, {"wait_time_ms_per_second:SOS_SCHEDULER_YIELD": "no_change",
+                                     "wait_time_ms_per_second:CXPACKET": "regression",
+                                     "wait_time_ms_per_second:PAGEIOLATCH_SH": "no_change",
+                                     "query_store_elapsed_ms_per_second": "no_change"})
+
+
+class TheOtherNights(unittest.TestCase):
+    def test_a_night_with_no_marker_keeps_its_tools_and_its_answers(self):
+        for night, extra in (("lab-night-1", 0), ("lab-incident-1", 3)):
+            with self.subTest(night=night):
+                replay = lite_replay.Replay(night)
+                self.assertIsNone(replay.change)
+                self.assertEqual(replay.tools, lite_replay.load_tools() + lite_replay.load_investigation_tools()[:extra])
+        lite = Running(lite_replay.Replay("lab-night-1"))
+        self.addCleanup(lite.close)
+        window = json.loads((REPLAY / "nights" / "lab-night-1" / "night.json").read_text(encoding="utf-8"))
+        arguments = {"server_name": "lab-a", "hours_back": window["hours_back"], "as_of": window["as_of"]}
+        recorded = json.loads((REPLAY / "nights" / "lab-night-1" / "get_wait_trend.json").read_text(encoding="utf-8"))["lab-a"]
+        self.assertEqual(lite.call("get_wait_trend", arguments), (recorded, False))
+        # A wait type in the call changes nothing here: the key of this night is the server.
+        self.assertEqual(lite.call("get_wait_trend", {**arguments, "wait_type": "WRITELOG"}), (recorded, False))
+        self.assertNotIn("wait_type", {t["name"]: t for t in lite.tools()}["get_wait_trend"]["inputSchema"]["properties"])
+
+
+def copy_night(tmp):
+    folder = Path(tmp) / "n"
+    shutil.copytree(NIGHT_DIR, folder)
+    return folder
+
+
+def edit(folder, name, change):
+    path = folder / (name + ".json")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    change(doc)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def trend_without(index):
+    return lambda doc: doc[SERVER].__getitem__("trend").pop(index)
+
+
+# The refusals: each rule of CHANGE_RULES has the edits that break it and a phrase of the message that must name the rule.
+RULES = {
+    "one_server": [
+        ("a second server in list_servers", lambda d: edit(d, "list_servers", lambda doc: doc["_"]["servers"].append(
+            {"server_name": "lab-g", "display_name": None, "engine": "SQL Server", "enabled": True})), "must list the one server"),
+        ("a recording keyed by another server", lambda d: edit(d, "get_memory_trend", lambda doc: doc.update({"lab-g": doc[SERVER]})),
+         "a recording is keyed by"),
+    ],
+    "one_change": [
+        ("the change time of the read is not the marker's", lambda d: edit(d, "get_server_config_changes", lambda doc: doc[SERVER][
+            "changes"][0].update(change_time="2026-03-09T21:00:00.0000000Z")), "is not the one of change.json"),
+        ("the previous capture is three hours before", lambda d: edit(d, "get_server_config_changes", lambda doc: doc[SERVER][
+            "changes"][0].update(previous_capture_time="2026-03-09T17:00:00.0000000Z")), "at most two hours"),
+        ("the value in use did not change", lambda d: edit(d, "get_server_config_changes", lambda doc: doc[SERVER][
+            "changes"][0].update(new_value_in_use=50)), "does not change value_in_use"),
+        ("two changes", lambda d: edit(d, "get_server_config_changes", lambda doc: doc[SERVER]["changes"].append(
+            doc[SERVER]["changes"][0])), "exactly one change"),
+        ("the change is before the run window", lambda d: (
+            edit(d, "get_server_config_changes", lambda doc: doc[SERVER]["changes"][0].update(
+                change_time="2026-03-01T20:00:00.0000000Z", previous_capture_time="2026-03-01T19:00:00.0000000Z")),
+            edit(d, "change", lambda doc: doc.update(change_time="2026-03-01T20:00:00Z"))), "outside the run window"),
+    ],
+    "capture_times": [
+        ("no run at the previous capture", lambda d: edit(d, "get_collection_log", lambda doc: doc[SERVER + "/server_config"][
+            "runs"].__delitem__(slice(None)) or doc[SERVER + "/server_config"]["runs"].append(
+                {"collector": "server_config", "collection_time": "2026-03-09T20:00:00.0000000", "status": "SUCCESS"})),
+         "must hold a run at previous_capture_time"),
+        ("a run between the two", lambda d: edit(d, "get_collection_log", lambda doc: doc[SERVER + "/server_config"]["runs"].append(
+            {"collector": "server_config", "collection_time": "2026-03-09T19:30:00.0000000", "status": "SUCCESS"})),
+         "holds a run between"),
+        ("a schedule that is not the gap", lambda d: edit(d, "get_collector_schedules", lambda doc: doc[SERVER + "/server_config"][
+            "code_default"].update(frequency_minutes=30)), "is not the length of the gap"),
+    ],
+    "wait_types": [
+        ("a wait type of the stats has no trend", lambda d: edit(d, "get_wait_trend", lambda doc: doc.pop(SERVER + "/CXPACKET")),
+         "must be the same wait types"),
+        ("a trend for a wait type that the stats lack", lambda d: edit(d, "get_wait_trend", lambda doc: doc.update(
+            {SERVER + "/WRITELOG": {**doc[SERVER + "/CXPACKET"], "wait_type": "WRITELOG"}})), "must be the same wait types"),
+        ("a trend that says it is for another wait type", lambda d: edit(d, "get_wait_trend", lambda doc: doc[
+            SERVER + "/CXPACKET"].update(wait_type="WRITELOG")), "says it is for WRITELOG"),
+    ],
+    "wait_totals": [
+        ("a total that is not the trend's sum", lambda d: edit(d, "get_wait_stats", lambda doc: doc[SERVER]["waits"][1].update(
+            total_wait_time_ms=doc[SERVER]["waits"][1]["total_wait_time_ms"] + 1000)), "sums to"),
+    ],
+    "points_in_window": [
+        ("a hole in the Query Store series", lambda d: edit(d, "get_query_store_duration_trend", trend_without(10)),
+         "not one span apart"),
+        ("a Query Store series that runs past as_of", lambda d: edit(d, "get_query_store_duration_trend", lambda doc: doc[SERVER][
+            "trend"].append({"time": "2026-03-10T12:00:00.0000000", "elapsed_ms_per_second": 120})), "inside the run window"),
+        ("a Query Store series with one point", lambda d: edit(d, "get_query_store_duration_trend", lambda doc: doc[SERVER].update(
+            trend=doc[SERVER]["trend"][:1])), "at least two points"),
+    ],
+}
+
+
+class Refusals(unittest.TestCase):
+    """A change night whose recordings disagree is refused at start, one case for each rule of CHANGE_RULES."""
+
+    replay_class = lite_replay.Replay
+
+    def assert_refused(self, rule):
+        for what, change, words in RULES[rule]:
+            with self.subTest(what=what):
+                with tempfile.TemporaryDirectory() as tmp:
+                    folder = copy_night(tmp)
+                    change(folder)
+                    with self.assertRaises(ValueError) as caught:
+                        self.replay_class("n", tmp)
+                self.assertIn(words, str(caught.exception))
+                self.assertIn("does not agree with itself", str(caught.exception))
+
+    def test_the_night_as_recorded_starts(self):
+        replay = self.replay_class(NIGHT)
+        self.assertEqual(replay.change["server"], SERVER)
+
+    def test_one_server(self):
+        self.assert_refused("one_server")
+
+    def test_one_change(self):
+        self.assert_refused("one_change")
+
+    def test_capture_times(self):
+        self.assert_refused("capture_times")
+
+    def test_wait_types(self):
+        self.assert_refused("wait_types")
+
+    def test_wait_totals(self):
+        self.assert_refused("wait_totals")
+
+    def test_points_in_window(self):
+        self.assert_refused("points_in_window")
+
+    def test_every_rule_of_the_replay_has_cases(self):
+        self.assertEqual([r.__name__ for r in lite_replay.CHANGE_RULES], ["rule_" + name for name in RULES])
+
+    def test_a_marker_or_a_missing_read_is_refused_by_name(self):
+        cases = [
+            ("a marker that is not an object", lambda d: (d / "change.json").write_text("[]", encoding="utf-8"), "must be a JSON object"),
+            ("a marker with no server", lambda d: edit(d, "change", lambda doc: doc.pop("server")), "needs a server"),
+            ("a marker with a time that is not one", lambda d: edit(d, "change", lambda doc: doc.update(change_time="soon")),
+             "needs a change_time"),
+            ("no recording of the wait stats", lambda d: (d / "get_wait_stats.json").unlink(), "needs a recording of get_wait_stats"),
+        ]
+        for what, change, words in cases:
+            with self.subTest(what=what):
+                with tempfile.TemporaryDirectory() as tmp:
+                    folder = copy_night(tmp)
+                    change(folder)
+                    with self.assertRaises(ValueError) as caught:
+                        lite_replay.Replay("n", tmp)
+                self.assertIn(words, str(caught.exception))
+
+
+class Plants(unittest.TestCase):
+    """Each rule of the change night has a defective copy here. The case that guards the rule must fail on it, and the same case
+    passes on the unchanged replay in the classes above."""
+
+    @staticmethod
+    def without(rule_name):
+        return type("Without_" + rule_name, (lite_replay.Replay,), {"change_rules": tuple(
+            r for r in lite_replay.CHANGE_RULES if r.__name__ != "rule_" + rule_name)})
+
+    class KeyedByServerOnly(lite_replay.Replay):
+        def wait_trend(self, server, wait_type):
+            return None, server
+
+    class NoEmptyForAnotherWaitType(lite_replay.Replay):
+        def wait_trend(self, server, wait_type):
+            text, found = super().wait_trend(server, wait_type)
+            return (None, found) if text is not None and json.loads(text).get("status") == "empty" else (text, found)
+
+    class AnyWaitTypeGetsTheFirstTrend(lite_replay.Replay):
+        def wait_trend(self, server, wait_type):
+            table = self.recorded["get_wait_trend"]
+            return json.dumps(table[sorted(k for k in table if k.startswith(server + "/"))[0]]), server
+
+    @staticmethod
+    def caught(case_class, method, replay_class):
+        case = type("Plant", (case_class,), {"replay_class": replay_class})(method)
+        result = unittest.TestResult()
+        case.run(result)
+        return not result.wasSuccessful()
+
+    def test_each_plant_fails_its_case(self):
+        plants = [(f"the rule {name} is left out", self.without(name), Refusals, "test_" + name) for name in RULES]
+        plants += [
+            ("the wait trend is keyed by the server only", self.KeyedByServerOnly, TheNight, "test_each_recording_answers_its_call"),
+            ("a wait type the night lacks has no recording", self.NoEmptyForAnotherWaitType, TheNight,
+             "test_a_wait_type_the_night_lacks_answers_empty_and_a_server_it_lacks_has_no_recording"),
+            ("every wait type gets the first trend", self.AnyWaitTypeGetsTheFirstTrend, TheNight,
+             "test_each_wait_type_of_the_night_answers_its_own_trend"),
+        ]
+        for what, replay_class, case_class, method in plants:
+            with self.subTest(plant=what):
+                self.assertTrue(self.caught(case_class, method, replay_class), "the case passed on the plant")
+        for _, _, case_class, method in plants:
+            self.assertFalse(self.caught(case_class, method, lite_replay.Replay), f"{method} fails on the real replay")
+
+
+if __name__ == "__main__":
+    unittest.main()

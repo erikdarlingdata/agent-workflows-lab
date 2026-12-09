@@ -1,0 +1,23 @@
+{
+ "lab-f": {
+  "server": "lab-f",
+  "hours_back": 48,
+  "effective_start": "2026-03-08T12:00:00.0000000Z",
+  "window_truncated": false,
+  "truncation_note": null,
+  "waits": [
+   {
+    "wait_type": "SOS_SCHEDULER_YIELD",
+    "total_wait_time_ms": 51838200
+   },
+   {
+    "wait_type": "CXPACKET",
+    "total_wait_time_ms": 34558200
+   },
+   {
+    "wait_type": "PAGEIOLATCH_SH",
+    "total_wait_time_ms": 25918200
+   }
+  ]
+ }
+}

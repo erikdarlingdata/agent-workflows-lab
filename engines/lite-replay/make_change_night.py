@@ -97,7 +97,7 @@ def recordings():
               "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "is_dynamic": "Yes", "is_advanced": "Yes",
               "previous_capture_time": z(PREVIOUS), "change_description": f"{SETTING} changed from 50 to 5"}
     out = {
-        "night": {"as_of": z(AS_OF), "hours_back": HOURS_BACK, "query_id": QUERY_ID,
+        "night": {"as_of": AS_OF.strftime("%Y-%m-%dT%H:%M:%SZ"), "hours_back": HOURS_BACK, "query_id": QUERY_ID,
                   "captured_at": (AS_OF - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")},
         "change": {"server": SERVER, "setting": SETTING, "change_time": z(CHANGE)},
         "list_servers": {"_": {"servers": [{"server_name": SERVER, "display_name": None, "engine": "SQL Server", "enabled": True}]}},
@@ -123,7 +123,8 @@ def main(argv):
     folder.mkdir(parents=True, exist_ok=True)
     for name, doc in recordings().items():
         file_name = {"night": "night.json", "change": "change.json"}.get(name, name + ".json")
-        (folder / file_name).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+        with open(folder / file_name, "w", encoding="utf-8", newline="\n") as f:  # LF on every host
+            f.write(json.dumps(doc, indent=1) + "\n")
     return 0
 
 

@@ -1,0 +1,12 @@
+{
+ "_": {
+  "servers": [
+   {
+    "server_name": "lab-f",
+    "display_name": null,
+    "engine": "SQL Server",
+    "enabled": true
+   }
+  ]
+ }
+}
