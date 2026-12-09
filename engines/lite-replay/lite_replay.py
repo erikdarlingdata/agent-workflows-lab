@@ -111,7 +111,7 @@ def load_night(night, nights_dir=None, tools=None):
             raise ValueError(f"{path.name} must be a JSON object that maps a server name to a result")
         recorded[path.stem] = doc
     if not recorded:
-        # A folder with no recording would start, say "26 tools" and answer every call with no recording.
+        # A folder with no recording would start, say "30 tools" and answer every call with no recording.
         raise ValueError(f"the night folder {folder} holds no recording")
     return recorded
 

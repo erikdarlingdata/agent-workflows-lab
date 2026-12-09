@@ -71,7 +71,7 @@ The order below is the order of the sections that it names. Run each command fro
    On Windows, in a Command Prompt or in PowerShell, run `py -3.12 engines\lite-replay\lite_replay.py --port 5151`. The first line says the night, the number of tools and the address:
 
    ```
-   lite-replay: night lab-night-1, 26 tools, listening on http://127.0.0.1:5151/ (test data only)
+   lite-replay: night lab-night-1, 30 tools, listening on http://127.0.0.1:5151/ (test data only)
    ```
 
 2. Make a runner config file outside the repository, with one command. It copies the runner's config to `~/n8n-first-run-config.json` and changes four keys in the copy. The runner starts `claude_command` from an empty folder, so the command gives it the full path of the repository, and both Python paths are full paths of the Python that runs this command. The replay accepts any token, but its token command must print one:
