@@ -1930,9 +1930,9 @@ def resume_new_file(d, port):
         path = make(f"rn-win-{label.split()[0]}-{len(label)}.sqlite")
         moved_or_not(f"windows, {label}", path, command, want, win=win)
         if label == "rights give Users read":
-            # The file's own rights are read before limit_to_user resets them.
+            # The file's own rights are read, and nothing else is done to the old file: no reset, no limit.
             names = [c[2] for c in win.calls if c[1] == str(path.resolve())]
-            if names[:2] != ["/save", "/reset"]:
+            if names != ["/save"]:
                 bad.append(f"windows, order of the calls on the file: {names}")
     # A side file refuses the move, and the old file's rights are not touched (no reset, no limit), so the second resume, with
     # the side file gone, reads them again and moves the night. The fake keeps one set of rights for every file, so the second
