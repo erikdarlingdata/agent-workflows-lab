@@ -1,0 +1,536 @@
+"""A reference driver of the change review flow, as test code (#147 sections 2 and 6, #191, #193).
+
+It runs the steps through the step runner's run_step in the order of #147 section 2: run window, start_run, the server list, the
+change reads, the gate of the `server_config` log, change-candidates, then for each set that is not too_recent begin_step, the sample
+reads, the two gates of step 8, change-samples, the significance checks, change-verdict, change-note, the note file and finish_step,
+then the run report and finish_run. Every step is the real step. What the driver stands in for:
+
+* Lite is a replay of lab-change-1 (engines/lite-replay), one fresh replay for each run, with the night folder changed by the case.
+* The ledger is a recording stub (LedgerStub), the one of the on-call driver. The driver sends it the calls of engines/change-review/
+  cr_ledger.py (start_run, begin_step, finish_step) and the finish_run of ledger_step.pick_run_status, and records each answer.
+* The agent steps (12 and 13) are left out: `agent` of change-note is null, so a note says that no explanation was written. They have
+  their own tests (components/investigation-step, change-note).
+* The components change-candidates, change-samples, change-verdict and change-note have no entry in steps.json, so the driver adds
+  one for each, and runs the two write steps through write_to.py so that no file lands under reports/.
+
+Where #147 has no word the driver uses cr_ledger's: `ledger_failed` for a ledger call that was not answered ok, and `step_failed` for
+a step that gave no output. Every ledger answer is read. A finish_step that the ledger refuses ends the set ledger_failed and the run
+sends finish_run failed (#193), and the step key stays started. A step that died with no output sends no finish_step.
+
+`plants` is a set of names for the defective copies of single rules that test_change_review_flow.py runs. They are the only place the
+driver does something other than the rules above.
+"""
+import copy
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+CHANGE_REVIEW = HERE.parent
+ROOT = CHANGE_REVIEW.parent.parent
+sys.path.insert(0, str(CHANGE_REVIEW))
+sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
+sys.path.insert(0, str(ROOT / "engines" / "step-runner"))
+import cr_common as cr  # noqa: E402
+import cr_ledger  # noqa: E402
+import ledger_step  # noqa: E402  (engines/morning-check, which cr_common puts on the path)
+import claude_cli  # noqa: E402
+import lite_replay  # noqa: E402
+import step_runner  # noqa: E402
+
+NIGHT = "lab-change-1"
+NIGHT_DIR = ROOT / "engines" / "lite-replay" / "nights" / NIGHT
+TOKEN = "change-review-test-token"
+WORKFLOW = cr_ledger.WORKFLOW
+STEPS_FILE = ROOT / "engines" / "step-runner" / "steps-no-server.json"
+PARITY = HERE / "parity.json"
+LOCAL_STEPS = {
+    "change-candidates": ["python", "components/change-candidates/change_candidates.py"],
+    "change-samples": ["python", "components/change-samples/change_samples.py"],
+    "change-verdict": ["python", "components/change-verdict/change_verdict.py"],
+    "change-note": ["python", "components/change-note/change_note.py"],
+}
+GATE_COLLECTORS = ["server_config"]
+
+
+class LedgerError(Exception):
+    """An error of a ledger procedure, with its number."""
+
+
+class LedgerStub:
+    """A recording stand-in for the run ledger, with the decisions of components/run-ledger/README.md: start_run (started, restarted,
+    resumed, already_succeeded), begin_step (go, already_done, in_progress, stale; a take over stores the limit of the caller),
+    finish_step, and finish_run (50022 for succeeded or incomplete while a step of the run is started). `now` is a number of seconds
+    that a test advances. Every call and its answer (or its error) is in `calls`."""
+
+    def __init__(self):
+        self.calls = []
+        self.now = 0.0
+        self.runs = {}
+        self.failing = set()  # the names of calls that raise an error, for a test of a ledger that is down
+        self.steps = {}
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def call(self, body):
+        body = copy.deepcopy(body)
+        try:
+            if body["call"] in self.failing:
+                raise LedgerError("50000 the ledger is down")
+            answer = getattr(self, "do_" + body["call"])(body)
+        except LedgerError as e:
+            self.calls.append({"call": body, "answer": {"status": "error", "message": str(e)}})
+            raise
+        self.calls.append({"call": body, "answer": answer})
+        return answer
+
+    def do_start_run(self, body):
+        key = body["run_key"]
+        before = self.runs.get(key)
+        decision = {None: "started", "started": "resumed", "succeeded": "already_succeeded"}.get(before, "restarted")
+        if decision != "already_succeeded":
+            self.runs[key] = "started"
+        return {"status": "ok", "decision": decision}
+
+    def do_begin_step(self, body):
+        key = body["effect_key"]
+        step = self.steps.get(key)
+        if step is None or step["status"] == "failed":
+            decision = "go"
+        elif step["status"] == "finished":
+            decision = "already_done"
+        elif self.now - step["began"] < step["stale_after"]:
+            decision = "in_progress"
+        else:
+            decision = "go" if body.get("take_over_stale") == 1 else "stale"
+        attempts = (step["attempts"] if step else 0) + (1 if decision == "go" else 0)
+        if decision == "go":
+            self.steps[key] = {"status": "started", "run_key": body["run_key"], "attempts": attempts, "began": self.now,
+                               "stale_after": body["stale_after_seconds"]}
+        return {"status": "ok", "decision": decision, "attempts": attempts}
+
+    def do_finish_step(self, body):
+        step = self.steps.get(body["effect_key"])
+        if step is None or step["attempts"] != body["attempt"] or step["status"] != "started":
+            raise LedgerError("50041 this attempt does not hold the claim")
+        step["status"] = body["step_status"]
+        return {"status": "ok", "changed": 1}
+
+    def do_finish_run(self, body):
+        key = body["run_key"]
+        if key not in self.runs:
+            raise LedgerError("50021 no such run")
+        started = [k for k, s in self.steps.items() if s["run_key"] == key and s["status"] == "started"]
+        if body["run_status"] in ("succeeded", "incomplete") and started:
+            raise LedgerError("50022 the run has a started step")
+        self.runs[key] = body["run_status"]
+        return {"status": "ok", "changed": 1}
+
+
+def edit_json(path, change):
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    change(doc)
+    path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+
+
+def without_marker(night_dir):
+    """The agreement checks of a change night run only when change.json is there. A night that is changed past them has none."""
+    (night_dir / "change.json").unlink()
+
+
+def with_server_start(text):
+    def mutate(night_dir):
+        edit_json(night_dir / "change.json", lambda doc: doc.update(server_start=text))
+    return mutate
+
+
+def with_change_at(change_time, previous):
+    """The one server_config change at another time, in the marker and in the recording (so the night still agrees with itself)."""
+    def mutate(night_dir):
+        edit_json(night_dir / "change.json", lambda doc: doc.update(change_time=change_time))
+
+        def change(doc):
+            row = doc["lab-f"]["changes"][0]
+            row["change_time"], row["previous_capture_time"] = change_time, previous
+        edit_json(night_dir / "get_server_config_changes.json", change)
+    return mutate
+
+
+def empty_answer(tool):
+    return {"lab-f": {"status": "empty", "message": f"No changes detected in the last 48 hours ({tool}).",
+                      "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": False, "truncation_note": None}}}
+
+
+def with_no_servers(night_dir):
+    without_marker(night_dir)
+    edit_json(night_dir / "list_servers.json", lambda doc: doc["_"].update(servers=[]))
+
+
+def with_no_change(night_dir):
+    without_marker(night_dir)
+    (night_dir / "get_server_config_changes.json").write_text(json.dumps(empty_answer("server_config")), encoding="utf-8")
+
+
+def with_no_trace_flag_read(night_dir):
+    """A change read that has no recording, so Lite answers an error for it: the changes could not be read."""
+    without_marker(night_dir)
+    (night_dir / "get_trace_flag_changes.json").unlink()
+
+
+def with_log_gap(collector, first, last):
+    """Runs of the collector's log from `first` to `last` (collection times as text, inclusive) are missing: a gap that the gate sees."""
+    def mutate(night_dir):
+        def change(doc):
+            log = doc["lab-f/" + collector]
+            log["runs"] = [r for r in log["runs"] if not first <= r["collection_time"] <= last]
+            log["run_count"] = len(log["runs"])
+        edit_json(night_dir / "get_collection_log.json", change)
+    return mutate
+
+
+def with_trace_flag(night_dir):
+    """A trace flag set at the time of the change: a second set that cannot be placed, because a trace flag row has no earlier capture."""
+    def change(doc):
+        doc["lab-f"] = {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z",
+                        "window_truncated": False, "truncation_note": None, "change_count": 1,
+                        "changes": [{"change_time": "2026-03-09T20:00:00.0000000Z", "trace_flag": 1117, "enabled": True}]}
+    edit_json(night_dir / "get_trace_flag_changes.json", change)
+
+
+class Case:
+    """One case of the fixture: its name and how the night folder is changed."""
+
+    def __init__(self, name, mutate=None):
+        self.name, self.mutate = name, mutate
+
+
+CASES = [
+    Case("noted"),
+    Case("restart-inside-the-span", mutate=with_server_start("2026-03-09T20:30:00Z")),
+    Case("start-before-the-span", mutate=with_server_start("2026-03-09T10:00:00Z")),
+    Case("no-server", mutate=with_no_servers),
+    Case("changes-not-watched-read", mutate=with_no_trace_flag_read),
+    Case("changes-not-watched-gate", mutate=with_log_gap("server_config", "2026-03-09T00:00:00", "2026-03-09T12:00:00")),
+    Case("no-change", mutate=with_no_change),
+    Case("too-recent", mutate=with_change_at("2026-03-10T02:00:00.0000000Z", "2026-03-10T01:00:00.0000000Z")),
+    Case("too-old", mutate=with_change_at("2026-03-09T08:00:00.0000000Z", "2026-03-09T07:00:00.0000000Z")),
+    Case("cannot-place", mutate=with_trace_flag),
+    Case("current-gate-fails", mutate=with_log_gap("wait_stats", "2026-03-09T22:00:00", "2026-03-10T03:00:00")),
+]
+
+
+@contextmanager
+def environment(case, tmp, kind="note", reports=None):
+    """A fresh replay of the change night for the case, a runner config that points at it, and the steps. Yields a dict with the url,
+    the steps and the folders. `kind` is the first argument of write_to.py for the note step (note, or note-dies). `reports` is a
+    folder that outlives the run, so a second run sees the files of the first."""
+    nights = tmp / "nights"
+    shutil.copytree(NIGHT_DIR, nights / NIGHT)
+    if case.mutate:
+        case.mutate(nights / NIGHT)
+    server = lite_replay.make_server(lite_replay.Replay(NIGHT, nights_dir=nights), 0)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    runner_config = tmp / "runner.json"
+    runner_config.write_text(json.dumps({
+        "lite_mcp_url": url, "lite_token_command": [sys.executable, "-c", f"print('{TOKEN}')"],
+        "claude_command": [sys.executable, "-c", "pass"], "model": "replay"}), encoding="utf-8")
+    steps = step_runner.load_steps(STEPS_FILE)
+    for name, command in LOCAL_STEPS.items():
+        steps[name] = {"name": name, "command": command, "timeout_seconds": 60}
+    for name, mode in (("change-review-write-note", kind), ("change-review-write-run-report", "report")):
+        steps[name] = {**steps[name], "command": ["python", "engines/change-review/tests/write_to.py", mode]}
+    reports = Path(reports) if reports else tmp / "reports"
+    env = {"CR_NOTE_DIR": str(reports / "notes"), "CR_RUN_REPORT_DIR": str(reports / "runs")}
+    try:
+        with mock.patch.dict(os.environ, env):
+            yield {"url": url, "steps": steps, "runner_config": runner_config, "reports": reports, "tmp": tmp, "case": case}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def lite_call(env, name, arguments):
+    return claude_cli.call_lite_tool(env["url"], TOKEN, name, arguments)
+
+
+def gate_of(out):
+    """The {status, continue} of a gate step's answer: what change-candidates and change-verdict read."""
+    out = out or {}
+    return {"status": out.get("status") or "error", "continue": out.get("continue") is True}
+
+
+def run_flow(env, ledger, execution_id, plants=(), engine=None):
+    """One run of the flow. Returns {calls, outcome, run_status, run_key, sets}: `calls` is the ordered list of {step, body, answer,
+    continue} (a call of Lite that the driver makes itself has the step name `lite:<tool>` and continue null)."""
+    run = {"calls": [], "outcome": None, "run_status": None, "run_key": None, "sets": []}
+    state = {"started": False, "servers": [], "sets": [], "skipped": [], "outcomes": [], "stop": None, "as_of": None}
+    steps = env["steps"]
+
+    def step(name, body):
+        http_status, doc = step_runner.run_step(steps[name], name, json.dumps(body).encode("utf-8"), ROOT,
+                                                config_path=env["runner_config"])
+        if http_status != 200:
+            raise RuntimeError(f"step {name} gave {http_status}: {doc.get('error')}")
+        run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc["continue"]})
+        state["last"] = doc
+        return doc["output"]
+
+    def ledger_call(body):
+        """The answer of a ledger call that was answered, or None for an error. A call whose answer is not an object with status ok
+        is never a pass (cr_ledger.read_answer)."""
+        try:
+            return ledger.call({**body, "run_key": run["run_key"]})
+        except LedgerError:
+            return None
+
+    def end_run(forced=None):
+        """Writes the run report, then finish_run with the word of ledger_step.pick_run_status (or `forced`)."""
+        stop, outcomes = state["stop"], None if state["stop"] else list(state["outcomes"])
+        written = step("change-review-write-run-report", {
+            "run_key": run["run_key"], "as_of": state["as_of"], "outcome": stop["outcome"] if stop else None,
+            "servers": state["servers"], "sets": state["sets"], "skipped": state["skipped"]})
+        last = state["last"]
+        report = {"exit_code": last["exit_code"], "output": written}
+        word = forced or state.get("forced") or cr_ledger.run_end(stop, report, outcomes)
+        if "success_end_always" in plants:
+            word = "succeeded"
+        if ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": word}) is not None:
+            run["run_status"] = word
+        return run
+
+    def server_end(server, word):
+        """A server that ends before any set is reviewed: its word is the outcome. The run goes on with the next server."""
+        state["servers"].append({"server": server, "outcome": word})
+        state["outcomes"].append(word)
+        return True
+
+    def serve(server):
+        """The steps of one server. Returns False when the whole run must end (a ledger failure, a note that was not written)."""
+        changes = step("change-review-read-changes", {"server": server, "as_of": state["as_of"], "window_hours": hours})
+        if not (changes or {}).get("continue"):
+            return server_end(server, (changes or {}).get("outcome") or "step_failed")
+        mapped = step("morning-check-lite-to-gate", {
+            "server": server, "window_end": state["as_of"], "window_hours": hours, "collectors": GATE_COLLECTORS,
+            "collection_logs": changes["collection_logs"], "schedules": changes["schedules"]})
+        if not (mapped or {}).get("gate_input"):
+            return server_end(server, "changes_not_watched")
+        gate = step("collection-health-gate", mapped["gate_input"])
+        found = step("change-candidates", {"server": server, "as_of": state["as_of"], "window_hours": hours, "gate": gate_of(gate),
+                                           "answers": changes["answers"]})
+        if "gate_ignored_by_candidates" in plants and found and found.get("outcome") == "changes_not_watched":
+            return server_end(server, "no_change")
+        if not (found or {}).get("continue"):
+            return server_end(server, (found or {}).get("outcome") or "step_failed")
+        state["servers"].append({"server": server, "outcome": "reviewed"})
+        state["skipped"] += [{"server": server, "source": s["source"], "change_time": s["change_time"], "reason": s["reason"]}
+                             for s in found["skipped"]]
+        for item in found["sets"]:
+            if not review(server, item):
+                return False
+        return True
+
+    def gate_entry(entry):
+        mapped = step("morning-check-lite-to-gate", entry)
+        if not (mapped or {}).get("gate_input"):
+            return {"status": "error", "continue": False}
+        return gate_of(step("collection-health-gate", mapped["gate_input"]))
+
+    def review(server, item):
+        """One set: begin_step, the reads and checks, the note, finish_step. Returns False when the run must end."""
+        key = item["change_key"]
+
+        def done(outcome):
+            state["sets"].append({"server": server, "change_key": key, "state": item["state"], "outcome": outcome})
+            state["outcomes"].append(outcome)
+            return outcome not in ("ledger_failed", "write_failed", "step_failed", "bad_input")
+
+        if item["state"] == "too_recent" and "begin_step_for_too_recent" not in plants:
+            return done("too_recent")
+        began = ledger_call(cr_ledger.begin_step_body(run["run_key"], key, cr.load_config()))
+        decision = cr_ledger.begin_decision(began)
+        if decision[1] is not True:
+            word = decision[2]
+            if not (word == "held" and "held_goes_on" in plants) and not (word == "already_reviewed" and "already_done_writes" in plants):
+                return done(word)
+        analysis = {"server": server, "as_of": state["as_of"], "set": item}
+        gates = None
+        if item["state"] == "ready":
+            reads = step("change-review-read-samples", {"server": server, "as_of": state["as_of"], "window_hours": hours,
+                                                        "windows": item["windows"]})
+            if not (reads or {}).get("continue"):
+                return done("step_failed")
+            gates = {"baseline": gate_entry(reads["gate_entries"]["baseline"]),
+                     "current_confirm": gate_entry(reads["gate_entries"]["current_confirm"])}
+            analysis.update(gates=gates, server_start=reads["server_start"])
+            if all(g["continue"] for g in gates.values()) or "gate_ignored" in plants:
+                samples = step("change-samples", {"windows": item["windows"], "answers": reads["answers"]})
+                checked = step("change-review-significance", {"metrics": (samples or {}).get("metrics")}) if samples else None
+                if not (samples or {}).get("continue") or not (checked or {}).get("continue"):
+                    return done("step_failed")
+                analysis.update(samples=samples, results=checked["results"])
+        verdict = step("change-verdict", analysis)
+        if (verdict or {}).get("status") != "ok":
+            return done("step_failed")
+        note = step("change-note", {"server": server, "as_of": state["as_of"], "set": item, "gates": gates, "verdict": verdict,
+                                    "agent": None})
+        if (note or {}).get("status") != "ok":
+            return done("step_failed")
+        written = step("change-review-write-note", {"server": server, "change_key": key, "note": note["note"],
+                                                    "markdown": note["markdown"]})
+        word = cr_ledger.finish_step_word(written)
+        if written is None and "died_sends_failed" in plants:
+            word = "failed"
+        if word and began is not None:
+            finished = ledger_call({"call": "finish_step", "workflow_name": WORKFLOW, "effect_key": cr_ledger.effect_key(key),
+                                    "attempt": began["attempts"], "step_status": word})
+            refused = cr_ledger.after_finish_step(finished)
+            if "finish_step_failure_ignored" in plants:
+                refused = None
+            if refused:
+                state["forced"] = refused[1]
+                run["message"] = f"finish_step {word} for {cr_ledger.effect_key(key)} failed, so the step stays begun"
+                return done(refused[0][2]) and False
+        if (written or {}).get("continue") is True:
+            return done(written["outcome"])
+        return done((written or {}).get("outcome") or "step_failed")
+
+    window_body = {"window_end": lite_replay_as_of(), "execution_id": execution_id}
+    if engine:
+        window_body["engine"] = engine
+    window = step("change-review-run-window", window_body)
+    if not (window or {}).get("continue"):
+        run["outcome"] = (window or {}).get("outcome") or "step_failed"
+        return run
+    run["run_key"] = execution_id if "bare_run_key" in plants else window["ledger_run_key"]
+    state["as_of"], hours = window["as_of"], window["window_hours"]
+
+    started = ledger_call({"call": "start_run", "workflow_name": WORKFLOW, "started_by": window["started_by"]})
+    decision = cr_ledger.start_decision(started)
+    if decision[0] != "ok" and "failed_start_run_goes_on" not in plants:
+        run["outcome"] = decision[2]  # ledger_failed: no run row, so no run report and no finish_run
+        return run
+    if decision[2] == "already_succeeded":
+        run["outcome"] = "already_succeeded"
+        if "already_succeeded_fails" in plants:
+            state["outcomes"].append("step_failed")
+            return end_run()
+        return run
+
+    listing = lite_call(env, "list_servers", {})
+    run["calls"].append({"step": "lite:list_servers", "body": {}, "answer": listing, "continue": None})
+    listed = step("morning-check-list-servers", {"list": listing})
+    if not (listed or {}).get("continue"):
+        word = "no_server" if (listed or {}).get("status") == "empty" else "step_failed"
+        run["outcome"] = word
+        state["stop"] = {"step": "morning-check-list-servers", "status": (listed or {}).get("status") or "error", "outcome": word}
+        return end_run()
+
+    for entry in listed["servers"]:
+        if not serve(entry["server"]):
+            break
+    run["outcome"] = state["outcomes"][-1] if state["outcomes"] else None
+    return end_run()
+
+
+def lite_replay_as_of():
+    """The end of the one window that the night holds, as the engine passes it (a replay night is a window_end of the run)."""
+    return json.loads((NIGHT_DIR / "night.json").read_text(encoding="utf-8"))["as_of"]
+
+
+def normalized(value, execution_id, tmp):
+    """The value with the execution id, the temporary folder and the figures that differ run to run replaced."""
+    tmp_text = str(tmp)
+    variants = {tmp_text, tmp_text.replace("\\", "/"), tmp_text.replace("\\", "\\\\")}
+
+    def walk(item):
+        if isinstance(item, dict):
+            return {k: ("<normalized>" if k in ("cost_usd", "duration_ms") and isinstance(v, (int, float)) else walk(v))
+                    for k, v in item.items()}
+        if isinstance(item, list):
+            return [walk(v) for v in item]
+        if isinstance(item, str):
+            text = item.replace(execution_id, "<execution_id>")
+            for variant in sorted(variants, key=len, reverse=True):
+                text = text.replace(variant, "<tmp>")
+            return text
+        return item
+    return walk(value)
+
+
+def read_files(folder):
+    """{relative path: text} of every file under the folder, the paths with forward slashes."""
+    return {p.relative_to(folder).as_posix(): p.read_text(encoding="utf-8") for p in sorted(Path(folder).rglob("*")) if p.is_file()}
+
+
+def play(case, plants=(), ledger=None, execution_id=None, after=None, reports=None, dying_note=False, engine=None):
+    """Runs the case once from a fresh replay and returns its row: the calls, the end, the run key, the ledger calls and the files that
+    the two write steps placed. `after` is a function of (env, ledger) that runs a flow first on the same replay and the same ledger
+    (an earlier run of the night), and the row is the run that follows it. `reports` is a folder that outlives the run. `dying_note`
+    runs the note step through write_to.py note-dies: it places the files and its process ends with code 9 before it prints."""
+    execution_id = execution_id or uuid.uuid4().hex
+    ledger = ledger or LedgerStub()
+    with tempfile.TemporaryDirectory() as folder, environment(case, Path(folder), "note-dies" if dying_note else "note", reports) as env:
+        if after:
+            after(env, ledger)
+            ledger.calls.clear()
+        run = run_flow(env, ledger, execution_id, plants, engine)
+        saved = env["reports"]
+        row = {"calls": run["calls"], "outcome": run["outcome"], "run_status": run["run_status"], "run_key": run["run_key"],
+               "ledger": ledger.calls, "notes": read_files(saved / "notes") if (saved / "notes").is_dir() else {},
+               "run_report": read_files(saved / "runs") if (saved / "runs").is_dir() else {}}
+        if "message" in run:
+            row["message"] = run["message"]  # only a run that ends on a refused finish_step has one, so no row of the fixture changes
+        return normalized(row, execution_id, env["tmp"])
+
+
+def second_run_setup(env, ledger):
+    run_flow(env, ledger, "setuprun", ())
+
+
+def compact(value, limit=1500):
+    """The value with each part whose JSON text is longer than `limit` characters replaced by its length and SHA-256, so the fixture
+    stays a file that a person can review: the reads of Lite (logs, trends) and the whole notes are checked by their digest."""
+    def walk(item):
+        if isinstance(item, dict):
+            item = {k: walk(v) for k, v in item.items()}
+        elif isinstance(item, list):
+            item = [walk(v) for v in item]
+        text = json.dumps(item, sort_keys=True, ensure_ascii=True)
+        if len(text) > limit and not (isinstance(item, dict) and set(item) == {"bytes", "sha256"}):
+            return {"bytes": len(text), "sha256": hashlib.sha256(text.encode("ascii")).hexdigest()}
+        return item
+    return walk(value)
+
+
+def rows():
+    """The rows of the fixture, whole: the eleven cases, and a second run of the night after a first one."""
+    out = {c.name: play(c) for c in CASES}
+    out["second-run-already-reviewed"] = play(CASES[0], after=second_run_setup)
+    return out
+
+
+def generate(whole=None):
+    """The whole fixture (compact). `whole` is the output of rows() when the caller has it already."""
+    return {"format": 1, "night": NIGHT, "engine": "n8n", "workflow_name": WORKFLOW,
+            "cases": {name: compact(row) for name, row in (whole or rows()).items()}}
+
+
+def dump(doc):
+    return json.dumps(doc, indent=1, sort_keys=True, ensure_ascii=True) + "\n"
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--print"]:
+        sys.stdout.buffer.write(dump(generate()).encode("ascii"))
+    else:
+        sys.exit("usage: python engines/change-review/tests/flow_driver.py --print > engines/change-review/tests/parity.json")
