@@ -32,9 +32,9 @@ on:
         # Quoted: unquoted yes and no read as booleans, and a run started with windows=yes is refused.
         options: ["auto", "yes", "no"]
         default: auto
-  # Sunday 06:00 UTC: every file, with Windows.
+  # Every day at 06:00 UTC: every file, with Windows. The alarm job at the end opens or updates an issue when this run is not green.
   schedule:
-    - cron: "0 6 * * 0"
+    - cron: "0 6 * * *"
 
 # A new push to a pull request cancels the run it replaces. Every other run has a group of its own and is never cancelled.
 concurrency:
@@ -152,7 +152,7 @@ jobs:
           EXPECTED_PYTHON: ${{ matrix.python }}
         run: python tools/ci_select.py run $FILES
 
-  # The merge run only (#554): a push to main, the weekly run, and a manual run with windows yes. A pull request and a push to
+  # The merge run only (#554): a push to main, the daily run, and a manual run with windows yes. A pull request and a push to
   # train/** never start it, because a Windows minute costs more than a Linux one (a train's Windows proof is a run on the lab test
   # machine). The same test is in the WINDOWS_RUN
   # line of ci-ok, so a skipped job is not read as one the plan asked for.
@@ -369,3 +369,46 @@ jobs:
           python3 tools/ci_select.py check --plan "$PLAN_RESULT" --linux "$LINUX_RESULT" --windows "$WINDOWS_RESULT" --sql "$SQL_RESULT"
           --linux-run "$LINUX_RUN" --windows-run "$WINDOWS_RUN" --sql-run "$SQL_RUN" --inline-run "$INLINE_RUN" --inline-ran "$INLINE_RAN"
           --selected "$SELECTED" --docs-only "$DOCS_ONLY" --linux-jobs "$LINUX_JOBS" --windows-jobs "$WINDOWS_JOBS" --jobs-file "$JOBS_FILE"
+
+  # The alarm. Nothing else flags a push to main or a daily run that is red or cancelled, so this job opens one issue with a fixed
+  # title, or adds a comment to it while it is open, when ci-ok did not succeed (failure, cancelled and skipped all count). It runs
+  # for the schedule and for a push to main only, never for a pull request (a fork can open one) and never for a manual run or a push
+  # to a train branch. workflow_run is not used: it fires for the runs of fork pull requests, and its branch filter matches a fork's
+  # branch named main. The only write is issues: write on this job, and the text it writes is the workflow name, the event name, the
+  # short commit, the result and the run address, each read from env and none from a commit message, a branch name or a pull request.
+  # The group serialises two alarms, so two reds that land together do not each open the issue.
+  alarm:
+    needs: [ci-ok]
+    if: >-
+      always() && needs.ci-ok.result != 'success'
+      && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: ci-alarm-issue
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open the alarm issue or comment on it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ALARM_TITLE: "CI: a main or nightly run is not green"
+          WORKFLOW: ${{ github.workflow }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          NEEDED: ci-ok
+          RESULT: ${{ needs.ci-ok.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="$(printf 'Workflow: %s\nEvent: %s\nCommit: %s\nResult of %s: %s\nRun: %s\n' "$WORKFLOW" "$EVENT" "${SHA:0:7}" "$NEEDED" "$RESULT" "$RUN_URL")"
+          open="$(gh issue list --state open --limit 500 --json number,title --jq '.[] | select(.title == env.ALARM_TITLE) | .number')"
+          number="${open%%$'\n'*}"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$ALARM_TITLE" --body "$body"
+          fi

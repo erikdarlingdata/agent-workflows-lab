@@ -2,7 +2,7 @@
 
     python tools/timed_files.py run        # three passes of each timed case, as .github/workflows/repeat-timed.yml does
     python tools/timed_files.py list       # one `path::Class.method` for each timed case
-    python tools/timed_files.py gate <result>   # exit 0 only when <result> is success: the last job of repeat-timed.yml
+    python tools/timed_files.py gate <result>   # exit 0 only when <result> is success: the repeat-ok job of repeat-timed.yml
 
 A case bounded by time.monotonic, time.perf_counter or time.process_time, or the _ns form of the first two (a wait that must end by a deadline, a call that must
 return in under a second) can pass on a quiet machine and fail on a loaded one, so the repeat job runs each of them three times in a
@@ -39,7 +39,7 @@ HOOKS = ("setUp", "tearDown", "setUpClass", "tearDownClass")
 MODULE_HOOKS = ("setUpModule", "tearDownModule")
 
 # Test files that read a clock and have no case to run alone, with the reason. Each is a script with one main() and no case ids,
-# so a timed point of it cannot be run by itself. ci.yml runs each of them on every ready event, on 3.10 and 3.13.
+# so a timed point of it cannot be run by itself. ci.yml runs each of them in its shards (the repeat of repeat-timed.yml runs only the cases that have ids).
 NOT_ALONE = {
     "engines/langgraph/tests/test_http_answers.py": "a script with one main() and no case ids",
     "engines/langgraph/tests/test_listen_answer.py": "a script with one main() and no case ids",
@@ -405,7 +405,7 @@ def gate_command(result, out=print):
     if result == "success":
         out("repeat: success")
         return 0
-    out(f"repeat error: the repeat job ended as {result!r} and not as 'success', so a ready pull request is not green")
+    out(f"repeat error: the repeat job ended as {result!r} and not as 'success', so the daily repeat is not green")
     return 1
 
 
