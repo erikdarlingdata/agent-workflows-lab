@@ -104,7 +104,7 @@ def case_any_change_that_is_not_top_level_documentation_runs_every_file(m):
     problems = []
     for path in ("components/fix-test/install.sql", "components/query-variants/check_variants.py", "engines/morning-check/mc_common.py",
                  "engines/windmill/README.md", "components/investigation-step/prompt.md", "components/new-step/step.py",
-                 "prompts/field-contributor-1.md", "tools/deny_check.py", ".gitignore", "LICENSE", "somewhere/else.txt"):
+                 "components/new-step/notes.md", "tools/deny_check.py", ".gitignore", "LICENSE", "somewhere/else.txt"):
         problems += is_exactly("change to " + path, chosen(m, [path], "changed"), sorted(TESTS))
     problems += is_exactly("documentation next to code", chosen(m, ["README.md", "engines/step-runner/steps.json"], "changed"), sorted(TESTS))
     return problems
@@ -137,7 +137,7 @@ def case_the_plant_tool_self_test_runs_for_a_change_in_its_folder_and_in_the_ful
 
 
 def case_the_schedule_runs_full_with_windows_and_a_manual_run_takes_its_inputs(m):
-    """The weekly run is scope full with Windows. A manual run with no inputs is changed and auto. Its inputs are kept."""
+    """The daily run is scope full with Windows. A manual run with no inputs is changed and auto. Its inputs are kept."""
     problems = is_exactly("schedule", m.settings_for("schedule", "", ""), ("full", "yes"))
     problems += is_exactly("manual, defaults", m.settings_for("workflow_dispatch", "", ""), ("changed", "auto"))
     problems += is_exactly("manual, inputs", m.settings_for("workflow_dispatch", "full", "no"), ("full", "no"))
@@ -304,7 +304,7 @@ def case_the_plan_outputs_of_a_docs_only_run_start_no_job(m):
 
 
 def case_the_schedule_plan_starts_the_linux_windows_and_sql_jobs(m):
-    """The weekly run is full with Windows: Linux shards, Windows shards and the sql job, and nothing inline."""
+    """The daily run is full with Windows: Linux shards, Windows shards and the sql job, and nothing inline."""
     code, out = run_plan(m, "schedule", "", "", ["README.md"])
     keys = ("linux_run", "windows_run", "sql_run", "inline_run", "sql")
     return is_exactly("exit code", code, 0) + is_exactly("outputs", [out[k] for k in keys], ["true", "true", "true", "false", " ".join([EVENTS, RACE])])
@@ -602,7 +602,7 @@ def matrix_of(out, os_name):
 
 def case_four_pythons_run_on_the_schedule_and_a_manual_full_run_3_13_on_a_push_and_3_10_on_every_pull_request_event(m):
     """Linux gets 3.10, 3.11, 3.12 and 3.13 for each shard, as parallel jobs with the Python in the name and the pinned requirements
-    file for 3.10 only, for the weekly schedule and a manual run with scope full. A push (to main or to a train branch) gets 3.13
+    file for 3.10 only, for the daily schedule and a manual run with scope full. A push (to main or to a train branch) gets 3.13
     alone. Every pull request event gets 3.10 alone, ready_for_review included, and so does a manual run with scope changed. Windows (named by the plan for every run that has Windows files, started only on the merge run) gets 3.13 for a push and
     3.10 and 3.13 for the rest. The plan names every job (#554)."""
     problems = []

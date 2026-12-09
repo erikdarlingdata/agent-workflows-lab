@@ -2652,8 +2652,8 @@ INSTALL_PLANTS = [
     ("@right_names is not in the parameter list", "install", "@right_names nvarchar(max) OUTPUT, ", ""),
     ("the text of 50110 leaves out the names", "install", "ISNULL(N' (' + @right_names + N')', N'')", "N''"),
     ("the rights of public are read on every class", "install", "WHERE sp.class = 100 AND", "WHERE"),
-    ("the roles are not read for TAKE OWNERSHIP", "install", "OR HAS_PERMS_BY_NAME(r.name, N''SERVER ROLE'', N''TAKE OWNERSHIP'') = 1", "OR 1 = 0"),
-    ("the roles are read for another right", "install", "N''SERVER ROLE'', N''ALTER'') = 1", "N''SERVER ROLE'', N''VIEW DEFINITION'') = 1"),
+    ("the roles are not read for TAKE OWNERSHIP", "install", "OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''TAKE OWNERSHIP''), 1) = 1", "OR 1 = 0"),
+    ("the roles are read for another right", "install", "N''SERVER ROLE'', N''ALTER''), 1) = 1", "N''SERVER ROLE'', N''VIEW DEFINITION''), 1) = 1"),
     ("the live test checks fixed roles too", "live", "r.is_fixed_role = 0", "r.is_fixed_role = 1"),
     # From field-1's review of PR 70 (#72, plant Q5): the NULL test is the first IF before a THROW 50112, so a second one after it, on
     # @right_names, which is NULL for every good account, stops every good account and the compare of the first one does not see it.
@@ -2661,6 +2661,36 @@ INSTALL_PLANTS = [
      "THROW 50112, N'A check of the account returned no answer.', 1; END; END TRY",
      "THROW 50112, N'A check of the account returned no answer.', 1; END; IF @right_names IS NULL BEGIN THROW 50112, N'No names.', 1; END; END TRY"),
     ("the live test decides without @alterable_roles", "live", "OR @alterable_roles > 0 THEN 1", "THEN 1"),
+    # From the first review of PR 31 (round 1, F4 and F5). The first four lose QUOTENAME, one at each call, the next two lose ISNULL, the next
+    # is the login ALTER of F5 (the account could reset the password of that login), then the CATCH pieces and the password variable.
+    ("the name of the IMPERSONATE call is not quoted", "install", "HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''IMPERSONATE'')", "HAS_PERMS_BY_NAME(p.name, N''LOGIN'', N''IMPERSONATE'')"),
+    ("the name of the login ALTER call is not quoted", "install", "HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''ALTER'')", "HAS_PERMS_BY_NAME(p.name, N''LOGIN'', N''ALTER'')"),
+    ("the name of the role ALTER call is not quoted", "install", "HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''ALTER'')", "HAS_PERMS_BY_NAME(r.name, N''SERVER ROLE'', N''ALTER'')"),
+    ("the name of the TAKE OWNERSHIP call is not quoted", "install", "HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''TAKE OWNERSHIP'')", "HAS_PERMS_BY_NAME(r.name, N''SERVER ROLE'', N''TAKE OWNERSHIP'')"),
+    ("a call that gives no answer for IMPERSONATE does not count", "install", "ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''IMPERSONATE''), 1) = 1", "HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''IMPERSONATE'') = 1"),
+    ("a call that gives no answer for the login ALTER does not count", "install", "ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''ALTER''), 1) = 1", "HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''ALTER'') = 1"),
+    ("the logins are not read for ALTER", "install", "OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''ALTER''), 1) = 1", ""),
+    ("the check batch does not revert in its own scope", "install", "BEGIN CATCH REVERT; THROW; END CATCH;", "BEGIN CATCH THROW; END CATCH;"),
+    ("the CATCH of the proxy block is gone", "install", "END TRY BEGIN CATCH SELECT @caught_message = ERROR_MESSAGE();", "END TRY BEGIN CATCH THROW; END CATCH; BEGIN CATCH SELECT @caught_message = ERROR_MESSAGE();"),
+    ("the revert loop of the CATCH has no cap", "install", "AND @revert_passes < 8 AND", "AND"),
+    ("the revert loop goes on after a REVERT that raised", "install", "AND @revert_error IS NULL BEGIN", "BEGIN"),
+    ("the revert loop never runs", "install", "WHILE SUSER_SNAME() <> ORIGINAL_LOGIN() AND @revert_passes < 8", "WHILE 1 = 0 AND @revert_passes < 8"),
+    # From field-1's review of PR 31 at da1161a (the plants that passed the suite).
+    ("the CATCH rethrows a fixed error", "install", "END CATCH; END; THROW; END CATCH;", "END CATCH; END; THROW 50000, N'x', 1; END CATCH;"),
+    ("the login that this run made is never remembered", "install", "SELECT @made_login = 1;", "SELECT @made_login = 0;"),
+    ("the drop does nothing", "install", "N'DROP LOGIN '", "N'SELECT 1 '"),
+    ("the password is built into the batch that makes the login", "install", "N'CREATE LOGIN ' + QUOTENAME(@proxy_account) + N' FROM WINDOWS;'",
+     "N'CREATE LOGIN ' + QUOTENAME(@proxy_account) + N' FROM WINDOWS;' + N'$(proxy_password)'"),
+    ("the CATCH does not stop when the session is still not the original login", "install", "THROW 50113, @message, 1;", "PRINT @message;"),
+    ("the CATCH drops the login whether or not this run made it", "install", "IF @made_login = 1 BEGIN SELECT @sql = N'DROP LOGIN '", "IF 1 = 1 BEGIN SELECT @sql = N'DROP LOGIN '"),
+    ("the CATCH does not rethrow the error that was caught", "install", "END CATCH; END; THROW; END CATCH;", "END CATCH; END; END CATCH;"),
+    ("a failed drop names no login", "install", "PRINT @message; END CATCH; END; THROW;", "END CATCH; END; THROW;"),
+    ("a test of the password is back in front of the credential", "install", "BEGIN IF EXISTS ( SELECT 1/0 FROM sys.credentials AS c",
+     "BEGIN IF N'$(proxy_password)' = N'' BEGIN THROW 50106, N'The password is empty.', 1; END; IF EXISTS ( SELECT 1/0 FROM sys.credentials AS c"),
+    ("the new credential gets no password", "install", "CREATE CREDENTIAL missed_run_alarm_credential WITH IDENTITY = N'$(proxy_account)', SECRET = N'$(proxy_password)'",
+     "CREATE CREDENTIAL missed_run_alarm_credential WITH IDENTITY = N'$(proxy_account)', SECRET = N'x'"),
+    ("the changed credential gets no password", "install", "ALTER CREDENTIAL missed_run_alarm_credential WITH IDENTITY = N'$(proxy_account)', SECRET = N'$(proxy_password)'",
+     "ALTER CREDENTIAL missed_run_alarm_credential WITH IDENTITY = N'$(proxy_account)', SECRET = N'x'"),
 ]
 
 
@@ -2951,9 +2981,9 @@ def throw_problems(install):
 def install_problems(install, live):
     """What is wrong with the wiring of the proxy rights check, in the single-spaced text of the install script and the live test."""
     problems = []
-    check = re.search(r"@sql = N'( DECLARE @counted TABLE.*? REVERT; )';", install)
+    check = re.search(r"@sql = N'( DECLARE @counted TABLE.*? END CATCH; )';", install)
     parameters = re.search(r"N'(@account sysname[^']*)'", install)
-    copy = re.search(r"@check_sql nvarchar\(max\) = N'( DECLARE @counted TABLE.*? REVERT; )',", live)
+    copy = re.search(r"@check_sql nvarchar\(max\) = N'( DECLARE @counted TABLE.*? END CATCH; )',", live)
     if not check or not parameters:
         return ["the check batch or its parameter list is not in the install script"]
     if not copy:
@@ -2987,9 +3017,9 @@ def install_problems(install, live):
         problems.append("the text of 50110 does not hold the names of the rights")
     if "FOR XML PATH(N''''), TYPE" not in install:
         problems.append("the names of the rights are not built with FOR XML PATH")
-    if "N''SERVER ROLE'', N''ALTER'') = 1" not in check.group(1):
+    if "N''SERVER ROLE'', N''ALTER''), 1) = 1" not in check.group(1):
         problems.append("the user-defined server roles are not read for ALTER")
-    if "N''SERVER ROLE'', N''TAKE OWNERSHIP'') = 1" not in check.group(1):
+    if "N''SERVER ROLE'', N''TAKE OWNERSHIP''), 1) = 1" not in check.group(1):
         problems.append("the user-defined server roles are not read for TAKE OWNERSHIP")
     if "sp.class = 100" not in check.group(1):
         problems.append("the rights of public are not read on the server class")
@@ -2997,6 +3027,42 @@ def install_problems(install, live):
         problems.append("the check batch of the live test is not the one of the install script")
     if parameters.group(1) not in live:
         problems.append("the parameter list of the live test is not the one of the install script")
+    problems.extend(round_one_problems(install, check.group(1)))
+    return problems
+
+
+# The four calls of HAS_PERMS_BY_NAME that read a name from sys.server_principals: the column, the class, the right. The name goes in through
+# QUOTENAME, so a dot in it is not read as the separator of a multi-part name, and a call that gives no answer counts as a right (ISNULL, 1).
+NAME_CALLS = (("p.name", "LOGIN", "IMPERSONATE"), ("p.name", "LOGIN", "ALTER"), ("r.name", "SERVER ROLE", "ALTER"), ("r.name", "SERVER ROLE", "TAKE OWNERSHIP"))
+# The catch of the proxy block, in three pieces: the revert with its cap, the drop of a login that this run made, and the rethrow.
+CATCH_REVERT = re.compile(
+    r"END TRY BEGIN CATCH SELECT @caught_message = ERROR_MESSAGE\(\); WHILE SUSER_SNAME\(\) <> ORIGINAL_LOGIN\(\) AND @revert_passes < 8 AND @revert_error IS NULL BEGIN "
+    r"SELECT @revert_passes = @revert_passes \+ 1; BEGIN TRY REVERT; END TRY BEGIN CATCH .*? END CATCH; END; "
+    r"IF SUSER_SNAME\(\) <> ORIGINAL_LOGIN\(\) BEGIN .*? THROW 50113, @message, 1; END; ")
+CATCH_DROP = re.compile(
+    r"IF @made_login = 1 BEGIN SELECT @sql = N'DROP LOGIN ' \+ QUOTENAME\(@proxy_account\) \+ N';'; BEGIN TRY EXECUTE sys\.sp_executesql @sql; "
+    r"END TRY BEGIN CATCH SELECT @message = N'The login ' \+ QUOTENAME\(@proxy_account\) \+ N'[^']*'; PRINT @message; END CATCH; END; THROW; END CATCH;")
+
+
+def round_one_problems(install, check):
+    """The checks that the first review of PR 31 asked for, in the single-spaced text of the install script and of its check batch."""
+    problems = []
+    for column, kind, right in NAME_CALLS:
+        call = f"HAS_PERMS_BY_NAME(QUOTENAME({column}), N''{kind}'', N''{right}'')"
+        if call not in check:
+            problems.append(f"the name {column} is not quoted with QUOTENAME for {right} on {kind}, or the call is not there")
+        elif f"ISNULL({call}, 1) = 1" not in check:
+            problems.append(f"{right} on {kind} is not ISNULL(..., 1) = 1, so a check that gives no answer does not count as a right")
+    if not check.endswith("BEGIN CATCH REVERT; THROW; END CATCH; "):
+        problems.append("the check batch does not revert and rethrow in its own scope when an error comes after EXECUTE AS")
+    if not CATCH_REVERT.search(install):
+        problems.append("the CATCH of the proxy block does not revert with a cap of 8 passes and stop when the session is not the original login")
+    if not re.search(r"FROM WINDOWS;'; EXECUTE sys\.sp_executesql @sql; SELECT @made_login = 1; END;", install):
+        problems.append("the login that this run makes is not remembered in @made_login, so the CATCH never drops it")
+    if not CATCH_DROP.search(install):
+        problems.append("the CATCH of the proxy block does not drop a login made by this run, name it when the drop fails, and rethrow")
+    if install.count("$(proxy_password)") != 2 or install.count("SECRET = N'$(proxy_password)'") != 2:
+        problems.append("the password variable is not in the code exactly twice, both as SECRET = N'<variable>'")
     return problems
 
 
@@ -3006,6 +3072,12 @@ class InstallScriptTests(unittest.TestCase):
 
     def test_every_answer_of_the_rights_check_comes_back_and_is_used(self):
         self.assertEqual(install_problems(single_spaced(INSTALL), single_spaced(LIVE_TEST)), [])
+
+    def test_a_comment_does_not_hold_the_password_variable(self):
+        # sqlcmd puts the value in a comment too, so the raw text, comments and all, holds the variable in the two credential statements only.
+        raw = raw_text(INSTALL)
+        self.assertEqual(raw.count("$(proxy_password)"), 2)
+        self.assertNotEqual(raw.replace("GO\n", "GO\n-- $(proxy_password)\n", 1).count("$(proxy_password)"), 2)
 
     def test_the_set_lines_leave_both_options_on_for_the_check_batch(self):
         self.assertEqual(set_problems(raw_text(INSTALL), raw_text(LIVE_TEST)), [])
@@ -3119,6 +3191,122 @@ class InstallScriptTests(unittest.TestCase):
                 planted = text.replace(old, new)
                 found = install_problems(planted, live) if where == "install" else install_problems(install, planted)
                 self.assertTrue(found, f"the planted defect '{what}' passed")
+
+
+WRAPPER = os.path.join(os.path.dirname(HERE), "install_missed_run_alarm.ps1")
+# The stub that stands in for sqlcmd: it records its arguments and whether proxy_password, and the right value, is in its environment, and exits
+# with the code in STUB_EXIT. The password of the tests is a test value.
+STUB_PY = """import json, os, sys
+with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({"args": sys.argv[1:], "has_password": "proxy_password" in os.environ,
+                             "password_is_right": os.environ.get("proxy_password") == os.environ.get("STUB_EXPECT")}) + "\\n")
+sys.exit(int(os.environ.get("STUB_EXIT", "0")))
+"""
+TEST_PASSWORD = "Test-pw 123"
+POWERSHELL_COMMAND = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
+
+
+def run_wrapper(wrapper, account, given=None, stub_exit=0, input_text=""):
+    """Run the wrapper in Windows PowerShell with a stub sqlcmd first on the PATH. Returns the exit code, the stderr text and the calls that the
+    stub recorded. password is the value of proxy_password in the environment, or None for a variable that is not set. The child runs
+    with -NonInteractive, so an unset password is a refusal here. The path where a person types the answer is not run: a try with a piped answer
+    and no -NonInteractive did not return."""
+    with tempfile.TemporaryDirectory() as folder:
+        stub_dir = os.path.join(folder, "stub")
+        os.mkdir(stub_dir)
+        with open(os.path.join(stub_dir, "stub.py"), "w", encoding="utf-8", newline="") as handle:
+            handle.write(STUB_PY)
+        with open(os.path.join(stub_dir, "sqlcmd.cmd"), "w", encoding="utf-8", newline="") as handle:
+            handle.write(f'@echo off\r\n"{sys.executable}" "{os.path.join(stub_dir, "stub.py")}" %*\r\nexit /b %errorlevel%\r\n')
+        log = os.path.join(folder, "calls.jsonl")
+        env = dict(os.environ)
+        # A child powershell.exe 5.1 breaks on the PSModulePath of a PowerShell 7 parent, so it gets its own default.
+        env.pop("PSModulePath", None)
+        env.pop("proxy_password", None)
+        env.update({"PATH": stub_dir + os.pathsep + env.get("PATH", ""), "STUB_LOG": log, "STUB_EXIT": str(stub_exit), "STUB_EXPECT": TEST_PASSWORD})
+        if given is not None:
+            env["proxy_password"] = given
+        done = subprocess.run(
+            POWERSHELL_COMMAND + [wrapper, "-Server", "testserver", "-PythonPath", "C:\\Program Files\\Python312\\python.exe",
+                                  "-AlarmFolder", "C:\\ProgramData\\AlarmHost", "-ProxyAccount", account],
+            input=input_text, capture_output=True, text=True, env=env, timeout=120)
+        calls = []
+        if os.path.exists(log):
+            with open(log, encoding="utf-8") as handle:
+                calls = [json.loads(line) for line in handle if line.strip()]
+        return done.returncode, done.stderr, calls
+
+
+def wrapper_problems(wrapper):
+    """What is wrong with the wrapper, as a list of problems. Each line of the contract is one run against the stub."""
+    problems = []
+    account = "TESTDOMAIN\\alarm_proxy"
+    # No password in the environment and nothing to read: it refuses, with exit code 1, and never calls sqlcmd.
+    for password in (None, ""):
+        code, stderr, calls = run_wrapper(wrapper, account, given=password)
+        if code != 1 or calls or "empty" not in stderr:
+            problems.append(f"password {'unset' if password is None else 'empty'}: exit {code}, {len(calls)} calls, stderr {stderr.strip()[:80]!r}, wanted exit 1, no call and a message")
+    # A password with a single quote cannot go in the credential batch, so it is refused the same way.
+    code, stderr, calls = run_wrapper(wrapper, account, given="it's")
+    if code != 1 or calls:
+        problems.append(f"password with a single quote: exit {code}, {len(calls)} calls, wanted exit 1 and no call")
+    # A password in the environment: one call, with the password in the environment of sqlcmd and nowhere in its arguments.
+    code, stderr, calls = run_wrapper(wrapper, account, given=TEST_PASSWORD, stub_exit=0)
+    if code != 0 or len(calls) != 1:
+        problems.append(f"password set: exit {code}, {len(calls)} calls, wanted exit 0 and one call")
+    elif not (calls[0]["has_password"] and calls[0]["password_is_right"]):
+        problems.append("password set: the stub did not get the password in its environment")
+    elif any(TEST_PASSWORD in arg or "proxy_password" in arg for arg in calls[0]["args"]) or TEST_PASSWORD in stderr:
+        problems.append("password set: the password or its name is on the command line or in the output")
+    else:
+        args = calls[0]["args"]
+        for wanted in ("-b", "-E"):
+            if wanted not in args:
+                problems.append(f"password set: sqlcmd got no {wanted}")
+        for wanted in ("python_path=C:\\Program Files\\Python312\\python.exe", "alarm_folder=C:\\ProgramData\\AlarmHost", f"proxy_account={account}", "testserver"):
+            if wanted not in args:
+                problems.append(f"password set: sqlcmd got no {wanted}")
+    # The exit code of sqlcmd comes back.
+    code, stderr, calls = run_wrapper(wrapper, account, given=TEST_PASSWORD, stub_exit=3)
+    if code != 3:
+        problems.append(f"sqlcmd exit 3: the wrapper exited {code}")
+    # none and remove need no password: no refusal, and the stub gets the variable defined as a placeholder text, never a real password.
+    for word in ("none", "remove"):
+        code, stderr, calls = run_wrapper(wrapper, word, given=None, stub_exit=5)
+        if code != 5 or len(calls) != 1 or not calls[0]["has_password"] or calls[0]["password_is_right"]:
+            problems.append(f"{word}: exit {code}, {len(calls)} calls, wanted exit 5 (the stub's) and one call with the variable defined as a placeholder")
+    return problems
+
+
+# Each plant is (what, old text, new text) in the wrapper. The text is in the wrapper once.
+WRAPPER_PLANTS = [
+    ("an empty password does not stop", "Stop-Install 'The password of the proxy account is empty", "Write-Host 'The password of the proxy account is empty"),
+    ("a single quote does not stop", "Stop-Install 'The password of the proxy account holds", "Write-Host 'The password of the proxy account holds"),
+    ("the password goes to sqlcmd on the command line", '"proxy_account=$ProxyAccount"', '"proxy_account=$ProxyAccount" "proxy_pass' + 'word=$password"'),
+    ("-b is not passed", "-E -b -i", "-E -i"),
+    ("the exit code of sqlcmd is lost", "exit $exitCode", "exit 0"),
+    ("none asks for a password", "($ProxyAccount -ne 'none') -and ($ProxyAccount -ne 'remove')", "$true"),
+]
+
+
+@unittest.skipUnless(os.name == "nt", "the wrapper is a PowerShell script that the tests run in Windows PowerShell, with a stub sqlcmd.cmd")
+class InstallWrapperTests(unittest.TestCase):
+    """install_missed_run_alarm.ps1 is the check that the install script cannot make, because a test of the password in T-SQL puts the password
+    in the text of its own statement. The tests run it with a stub sqlcmd (PR 31, round 1, F1)."""
+
+    def test_the_wrapper_keeps_its_contract(self):
+        self.assertEqual(wrapper_problems(WRAPPER), [])
+
+    def test_each_planted_defect_in_the_wrapper_is_found(self):
+        original = raw_text(WRAPPER)
+        with tempfile.TemporaryDirectory() as folder:
+            for number, (what, old, new) in enumerate(WRAPPER_PLANTS):
+                with self.subTest(defect=what):
+                    self.assertEqual(original.count(old), 1, old)
+                    planted = os.path.join(folder, f"wrapper_{number}.ps1")
+                    with open(planted, "w", encoding="utf-8", newline="") as handle:
+                        handle.write(original.replace(old, new))
+                    self.assertTrue(wrapper_problems(planted), f"the planted defect '{what}' passed")
 
 
 if __name__ == "__main__":
