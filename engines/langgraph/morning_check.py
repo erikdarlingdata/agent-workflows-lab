@@ -1007,7 +1007,7 @@ def json_object_file(path, flag):
     if not isinstance(doc, dict):
         return None, f"{flag} is not a JSON object"
     try:
-        WrittenLastSaver.serde.dumps_typed({"checkpoint": {"channel_values": {"value": doc}}})
+        SqliteSaver.serde.dumps_typed({"checkpoint": {"channel_values": {"value": doc}}})
     except Exception as e:  # the serializers raise their own types (TypeError, a msgpack error, RecursionError)
         return None, f"{flag} cannot be saved in the checkpoint: {type(e).__name__}"
     return doc, None
