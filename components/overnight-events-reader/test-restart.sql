@@ -582,6 +582,22 @@ SELECT
     SELECT
         @s = CONVERT(nvarchar(30), @since_case, 126) + N'Z';
 
+    /*
+    The reader answers precondition for a @since after its own clock ("@since is in the
+    future"), and this @since is 400 ms (1650 ms where the bound is 1500) after the
+    start, so the clock has to be past it before the call. Nothing above waits on the
+    clock: the 2 second WAITFOR is a timer wait, and the three calls of restart 1 only
+    took time because the reader read the old first file slowly (#4). On the Linux build
+    of the CI container the tick count runs ahead of the clock (the gain of the INFO
+    line, about 55 s in the run that failed here), and that run called the reader before
+    the clock was past @since_case and read precondition (CI run 48332404806). The
+    wait is on SYSUTCDATETIME(), the clock the reader reads.
+    */
+    WHILE SYSUTCDATETIME() <= DATEADD(MILLISECOND, 100, @since_case)
+    BEGIN
+        WAITFOR DELAY '00:00:00.020';
+    END;
+
     EXECUTE dbo.overnight_events_reader
         @since = @s,
         @output = 'none',
