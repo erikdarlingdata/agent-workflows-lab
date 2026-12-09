@@ -7,13 +7,15 @@ test instance, never on a production server, as a member of sysadmin, in any dat
 It makes throwaway logins and one throwaway user-defined server role, all named with the
 prefix awl_pcheck_. It runs the check batch of the install script against each login, and
 checks the answers and the decision: a plain login passes, and a login with IMPERSONATE on
-sa, with CONTROL on sa, with ALTER, CONTROL or TAKE OWNERSHIP on a server role that holds CONTROL SERVER, or
+sa, with CONTROL on sa, with ALTER on another login, with ALTER, CONTROL or TAKE OWNERSHIP on a server role that holds CONTROL SERVER, or
 with VIEW SERVER STATE stops, and so does a right on a login or a server role that has a dot in its name. Then it drops everything it made, also when a check fails.
 It touches nothing else: sa only gets a grant to a throwaway login, and the grant goes when
 the login is dropped.
 
 The first pass is one more case: it forces an error between EXECUTE AS and REVERT, which leaves the session running as the
-test login, and checks that the test reverts and still drops every principal it made (#68). The script sets QUOTED_IDENTIFIER
+test login, and checks that the test reverts and still drops every principal it made (#68). The last pass breaks the check batch
+itself after its EXECUTE AS, and checks that the batch reverts in its own scope, so the error arrives with the session as the
+original login. The script sets QUOTED_IDENTIFIER
 and ANSI_NULLS ON itself, because sqlcmd 18 starts with them OFF and the check batch needs them ON.
 
 SQL generates each password and nothing prints it. The logins are made with CHECK_POLICY = OFF.
@@ -101,85 +103,96 @@ DECLARE
 
             EXECUTE AS LOGIN = @account;
 
-            INSERT
-                @counted
-            (
-                permission_name
-            )
-            SELECT
-                mp.permission_name
-            FROM sys.fn_my_permissions(NULL, N''SERVER'') AS mp
-            WHERE mp.permission_name <> N''CONNECT SQL''
-            AND   NOT EXISTS
-            (
+            BEGIN TRY
+                INSERT
+                    @counted
+                (
+                    permission_name
+                )
                 SELECT
-                    1/0
-                FROM sys.server_permissions AS sp
-                WHERE sp.class = 100
-                AND   sp.grantee_principal_id = SUSER_ID(N''public'')
-                AND   sp.state IN (N''G'', N''W'')
-                AND   sp.permission_name = mp.permission_name COLLATE DATABASE_DEFAULT
-            );
-
-            SELECT
-                @is_sysadmin = IS_SRVROLEMEMBER(N''sysadmin''),
-                @has_control = HAS_PERMS_BY_NAME(NULL, NULL, N''CONTROL SERVER''),
-                @other_roles =
+                    mp.permission_name
+                FROM sys.fn_my_permissions(NULL, N''SERVER'') AS mp
+                WHERE mp.permission_name <> N''CONNECT SQL''
+                AND   NOT EXISTS
                 (
                     SELECT
-                        COUNT_BIG(*)
-                    FROM sys.login_token AS lt
-                    WHERE lt.type = N''SERVER ROLE''
-                    AND   lt.name <> N''public''
-                ),
-                @other_rights =
-                (
-                    SELECT
-                        COUNT_BIG(*)
-                    FROM @counted AS c
-                ),
-                @right_names =
-                STUFF
-                (
-                    (
-                        SELECT
-                            N'', '' + c.permission_name
-                        FROM @counted AS c
-                        ORDER BY
-                            c.permission_name
-                        FOR XML
-                            PATH(N''''),
-                            TYPE
-                    ).value(N''.'', N''nvarchar(max)''),
-                    1,
-                    2,
-                    N''''
-                ),
-                @impersonable =
-                (
-                    SELECT
-                        COUNT_BIG(*)
-                    FROM sys.server_principals AS p
-                    WHERE p.type IN (N''S'', N''U'', N''G'')
-                    AND   p.principal_id <> SUSER_ID()
-                    AND   ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''IMPERSONATE''), 1) = 1
-                ),
-                @alterable_roles =
-                (
-                    SELECT
-                        COUNT_BIG(*)
-                    FROM sys.server_principals AS r
-                    WHERE r.type = N''R''
-                    AND   r.is_fixed_role = 0
-                    AND   r.name <> N''public''
-                    AND
-                    (
-                        ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''ALTER''), 1) = 1
-                        OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''TAKE OWNERSHIP''), 1) = 1
-                    )
+                        1/0
+                    FROM sys.server_permissions AS sp
+                    WHERE sp.class = 100
+                    AND   sp.grantee_principal_id = SUSER_ID(N''public'')
+                    AND   sp.state IN (N''G'', N''W'')
+                    AND   sp.permission_name = mp.permission_name COLLATE DATABASE_DEFAULT
                 );
 
-            REVERT;
+                SELECT
+                    @is_sysadmin = IS_SRVROLEMEMBER(N''sysadmin''),
+                    @has_control = HAS_PERMS_BY_NAME(NULL, NULL, N''CONTROL SERVER''),
+                    @other_roles =
+                    (
+                        SELECT
+                            COUNT_BIG(*)
+                        FROM sys.login_token AS lt
+                        WHERE lt.type = N''SERVER ROLE''
+                        AND   lt.name <> N''public''
+                    ),
+                    @other_rights =
+                    (
+                        SELECT
+                            COUNT_BIG(*)
+                        FROM @counted AS c
+                    ),
+                    @right_names =
+                    STUFF
+                    (
+                        (
+                            SELECT
+                                N'', '' + c.permission_name
+                            FROM @counted AS c
+                            ORDER BY
+                                c.permission_name
+                            FOR XML
+                                PATH(N''''),
+                                TYPE
+                        ).value(N''.'', N''nvarchar(max)''),
+                        1,
+                        2,
+                        N''''
+                    ),
+                    @impersonable =
+                    (
+                        SELECT
+                            COUNT_BIG(*)
+                        FROM sys.server_principals AS p
+                        WHERE p.type IN (N''S'', N''U'', N''G'')
+                        AND   p.principal_id <> SUSER_ID()
+                        AND
+                        (
+                            ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''IMPERSONATE''), 1) = 1
+                            OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''ALTER''), 1) = 1
+                        )
+                    ),
+                    @alterable_roles =
+                    (
+                        SELECT
+                            COUNT_BIG(*)
+                        FROM sys.server_principals AS r
+                        WHERE r.type = N''R''
+                        AND   r.is_fixed_role = 0
+                        AND   r.name <> N''public''
+                        AND
+                        (
+                            ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''ALTER''), 1) = 1
+                            OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''TAKE OWNERSHIP''), 1) = 1
+                        )
+                    );
+
+                REVERT;
+            END TRY
+            BEGIN CATCH
+                REVERT;
+
+                THROW;
+            END CATCH;
             ',
     @sql nvarchar(max) = N'',
     @failure nvarchar(2048) = NULL,
@@ -188,6 +201,7 @@ DECLARE
     @phase integer = 1,
     @error_number integer = NULL,
     @case_count integer = 0,
+    @session_login sysname = NULL,
     @login sysname = NULL,
     @case_name sysname = NULL,
     @password nvarchar(200) = NULL,
@@ -250,15 +264,17 @@ VALUES
     (6, N'VIEW SERVER STATE stops and the right is named', @prefix + N'view_state', 1, 0, 0, 1, 100, 0, 0, N'%VIEW SERVER STATE%'),
     (7, N'TAKE OWNERSHIP on a role that holds CONTROL SERVER stops', @prefix + N'role_owner', 1, 0, 0, 0, 0, 0, 1, NULL),
     (8, N'IMPERSONATE on a login with a dot in its name stops', @prefix + N'imp_dot', 1, 0, 0, 0, 0, 1, 0, NULL),
-    (9, N'ALTER on a role with a dot in its name stops', @prefix + N'role_dot_alter', 1, 0, 0, 0, 0, 0, 1, NULL);
+    (9, N'ALTER on a role with a dot in its name stops', @prefix + N'role_dot_alter', 1, 0, 0, 0, 0, 0, 1, NULL),
+    (10, N'ALTER on another login stops', @prefix + N'login_alter', 1, 0, 0, 0, 0, 1, 0, NULL);
 
 SELECT
     @case_count = COUNT_BIG(*)
 FROM @cases AS c;
 
-/* Two passes. Pass 1 forces an error between EXECUTE AS and REVERT and checks that the cleanup still drops everything.
-   Pass 2 runs the cases. Each pass makes its principals and drops them. */
-WHILE @phase <= 2
+/* Three passes. Pass 1 forces an error between EXECUTE AS and REVERT and checks that the cleanup still drops everything.
+   Pass 2 runs the cases. Pass 3 breaks the check batch after its EXECUTE AS and checks that the batch reverted itself, so the
+   error arrives here with the session as the original login. Each pass makes its principals and drops them. */
+WHILE @phase <= 3
 BEGIN
     /* Start clean: remove what an earlier run of this test left */
     EXECUTE sys.sp_executesql
@@ -370,6 +386,22 @@ BEGIN
         EXECUTE sys.sp_executesql
             @sql;
 
+        /* ALTER on a login lets the account reset the password of that login, so it counts like IMPERSONATE. The target is a login
+           with a plain name, and a second one is the account that holds the right. */
+        SELECT
+            @password = CONVERT(nvarchar(36), NEWID()) + N'-' + CONVERT(nvarchar(36), NEWID()),
+            @sql = N'CREATE LOGIN ' + QUOTENAME(@prefix + N'target') + N' WITH PASSWORD = N''' + @password + N''', CHECK_POLICY = OFF;';
+
+        EXECUTE sys.sp_executesql
+            @sql;
+
+        SELECT
+            @password = NULL,
+            @sql = N'GRANT ALTER ON LOGIN::' + QUOTENAME(@prefix + N'target') + N' TO ' + QUOTENAME(@prefix + N'login_alter') + N';';
+
+        EXECUTE sys.sp_executesql
+            @sql;
+
         IF @phase = 1
         BEGIN
             /* The forced case: an error between EXECUTE AS and REVERT leaves the session running as the test login. The CATCH below must
@@ -381,6 +413,38 @@ BEGIN
                 N'EXECUTE AS LOGIN = @account; THROW 51020, N''forced error while impersonating'', 1;',
                 N'@account sysname',
                 @account = @login;
+        END
+        ELSE IF @phase = 3
+        BEGIN
+            /* An error inside the check batch, after EXECUTE AS: the batch must revert in its own scope, so the session is the original
+               login when the error arrives here. The CATCH below records the login before it reverts anything. The check batch is
+               changed to a text that fails with error 245 (a conversion that cannot work). */
+            SELECT
+                @login = @prefix + N'plain',
+                @sql =
+                    REPLACE
+                    (
+                        @check_sql,
+                        N'WHERE mp.permission_name <> N''CONNECT SQL''',
+                        N'WHERE mp.permission_name <> CONVERT(integer, N''x'')'
+                    );
+
+            IF @sql = @check_sql
+            BEGIN
+                THROW 51096, N'The check batch has no text that this case can break.', 1;
+            END;
+
+            EXECUTE master.sys.sp_executesql
+                @sql,
+                N'@account sysname, @is_sysadmin integer OUTPUT, @has_control integer OUTPUT, @other_roles bigint OUTPUT, @other_rights bigint OUTPUT, @right_names nvarchar(max) OUTPUT, @impersonable bigint OUTPUT, @alterable_roles bigint OUTPUT',
+                @account = @login,
+                @is_sysadmin = @is_sysadmin OUTPUT,
+                @has_control = @has_control OUTPUT,
+                @other_roles = @other_roles OUTPUT,
+                @other_rights = @other_rights OUTPUT,
+                @right_names = @right_names OUTPUT,
+                @impersonable = @impersonable OUTPUT,
+                @alterable_roles = @alterable_roles OUTPUT;
         END
         ELSE
         BEGIN
@@ -475,7 +539,8 @@ BEGIN
     BEGIN CATCH
         SELECT
             @failure = ERROR_MESSAGE(),
-            @error_number = ERROR_NUMBER();
+            @error_number = ERROR_NUMBER(),
+            @session_login = SUSER_SNAME();
 
         /* An error between EXECUTE AS and REVERT leaves the session as the test login. Revert before the cleanup, which must run as the
            login that started the session (#68) */
@@ -529,7 +594,32 @@ BEGIN
 
         SELECT
             @failure = NULL,
-            @error_number = NULL;
+            @error_number = NULL,
+            @session_login = NULL;
+    END
+    ELSE IF @phase = 3
+    BEGIN
+        /* The broken check batch must have failed with its own error (245), and the session must already have been the original login
+           when that error reached the CATCH: the batch reverts in its own scope, and the cleanup left nothing. */
+        IF @failure IS NULL
+        OR @error_number IS NULL
+        OR @error_number <> 245
+        OR @leftover IS NULL
+        OR @leftover <> 0
+        OR @session_login IS NULL
+        OR @session_login <> ORIGINAL_LOGIN()
+        BEGIN
+            SELECT
+                @problem =
+                    N'Case an error inside the check batch: the error was ' + ISNULL(CONVERT(nvarchar(20), @error_number), N'NULL') +
+                    N' (expected 245), principals left ' + ISNULL(CONVERT(nvarchar(20), @leftover), N'NULL') +
+                    N' (expected 0), the session login when the error arrived was ' + ISNULL(@session_login, N'NULL') +
+                    N' (expected ' + ISNULL(ORIGINAL_LOGIN(), N'NULL') + N').';
+
+            THROW 51095, @problem, 1;
+        END;
+
+        PRINT N'passed: an error inside the check batch reverts in the batch itself';
     END
     ELSE
     BEGIN

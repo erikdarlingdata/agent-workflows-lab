@@ -21,7 +21,10 @@ made once and then left alone, so a schedule that someone changed by hand stays 
 A rerun does not change whether the job is enabled.
 
     sqlcmd -S <server> -d AgentWorkflowsLab -E -b -i install_missed_run_alarm.sql ^
-        -v python_path="C:\Program Files\Python312\python.exe" alarm_folder="C:\ProgramData\AlarmHost" proxy_account="none" proxy_password=""
+        -v python_path="C:\Program Files\Python312\python.exe" alarm_folder="C:\ProgramData\AlarmHost" proxy_account="none"
+
+With a proxy, install through install_missed_run_alarm.ps1 (next to this file): it asks for the
+password, refuses an empty one, and hands it to sqlcmd through the environment only.
 
 python_path     the python.exe that runs the step (Python 3.10 or later)
 alarm_folder    the folder that holds run_alarm.py, alarm.py, alarm-host.json and schedules.json.
@@ -35,15 +38,18 @@ proxy_account   a Windows account (DOMAIN\name or MACHINE\name) that already exi
                 back to the Agent service account. Remove takes the proxy off on purpose.
                 It is never empty, because an empty identity is a syntax error in the
                 credential batch below.
-proxy_password  the password of that account. Empty with none or remove. With a proxy, set it in the
-                environment of the sqlcmd session and leave it off the command line. It may not
-                hold a single quote. The script does not check that it is set: a check in the
+proxy_password  the password of that account. Not given with none or remove. With a proxy, set it in
+                the environment of the sqlcmd session and never on the command line: a value given
+                with -v wins over the environment, so an empty one there becomes the secret. It may
+                not hold a single quote. The script does not check that it is set: a check in the
                 script would put the password in the text of its own statement, where an Extended
-                Events session that records batch text holds it. Run a step before sqlcmd that
-                stops when the variable is empty or not set, because the Go sqlcmd (v1.9.0)
+                Events session that records batch text holds it. The check is a step before sqlcmd
+                that stops when the variable is empty or not set, because the Go sqlcmd (v1.9.0)
                 leaves the name of an unset variable in the text, and the credential would get
-                that text as its secret. In a command prompt:
-                    if not defined proxy_password (echo Set proxy_password first) else sqlcmd ...
+                that text as its secret, so the install would report success and every run of the
+                job would fail at the proxy logon. install_missed_run_alarm.ps1 is that step. In a
+                command prompt, with no wrapper, put this on its own line before sqlcmd:
+                    if not defined proxy_password (echo Set proxy_password first & exit /b 1)
                 It appears in one batch only, the one that holds
                 CREATE CREDENTIAL or ALTER CREDENTIAL. The engine keeps that batch out of the
                 plan cache and the query statistics. An Extended Events session or a trace
@@ -56,7 +62,7 @@ a proxy, the step runs as the proxy account, and the script gives that account's
 EXECUTE on dbo.run_ledger_read_runs through the role run_ledger_reader, and nothing else. The
 script never creates a Windows account. It stops when the login is in sysadmin or any other
 server role, or holds CONTROL SERVER or any other server right that public does not hold,
-or can impersonate another login, or can ALTER, CONTROL or take ownership of a user-defined server role, also
+or can impersonate another login, or can ALTER another login (it could reset that login's password), or can ALTER, CONTROL or take ownership of a user-defined server role, also
 through a Windows group: it reads those rights by running as the account. When it cannot run
 as the account it stops with 50112. The account needs "Log on as a batch job", read access to alarm_folder, and modify access to the
 subfolder state only.
@@ -192,7 +198,10 @@ DECLARE
     @right_names nvarchar(max) = NULL,
     @impersonable bigint = NULL,
     @alterable_roles bigint = NULL,
-    @made_login bit = 0;
+    @made_login bit = 0,
+    @caught_message nvarchar(4000) = NULL,
+    @revert_passes integer = 0,
+    @revert_error nvarchar(4000) = NULL;
 
 IF @proxy_account NOT IN (N'none', N'remove')
 BEGIN
@@ -254,85 +263,96 @@ BEGIN
 
                 EXECUTE AS LOGIN = @account;
 
-                INSERT
-                    @counted
-                (
-                    permission_name
-                )
-                SELECT
-                    mp.permission_name
-                FROM sys.fn_my_permissions(NULL, N''SERVER'') AS mp
-                WHERE mp.permission_name <> N''CONNECT SQL''
-                AND   NOT EXISTS
-                (
+                BEGIN TRY
+                    INSERT
+                        @counted
+                    (
+                        permission_name
+                    )
                     SELECT
-                        1/0
-                    FROM sys.server_permissions AS sp
-                    WHERE sp.class = 100
-                    AND   sp.grantee_principal_id = SUSER_ID(N''public'')
-                    AND   sp.state IN (N''G'', N''W'')
-                    AND   sp.permission_name = mp.permission_name COLLATE DATABASE_DEFAULT
-                );
-
-                SELECT
-                    @is_sysadmin = IS_SRVROLEMEMBER(N''sysadmin''),
-                    @has_control = HAS_PERMS_BY_NAME(NULL, NULL, N''CONTROL SERVER''),
-                    @other_roles =
+                        mp.permission_name
+                    FROM sys.fn_my_permissions(NULL, N''SERVER'') AS mp
+                    WHERE mp.permission_name <> N''CONNECT SQL''
+                    AND   NOT EXISTS
                     (
                         SELECT
-                            COUNT_BIG(*)
-                        FROM sys.login_token AS lt
-                        WHERE lt.type = N''SERVER ROLE''
-                        AND   lt.name <> N''public''
-                    ),
-                    @other_rights =
-                    (
-                        SELECT
-                            COUNT_BIG(*)
-                        FROM @counted AS c
-                    ),
-                    @right_names =
-                    STUFF
-                    (
-                        (
-                            SELECT
-                                N'', '' + c.permission_name
-                            FROM @counted AS c
-                            ORDER BY
-                                c.permission_name
-                            FOR XML
-                                PATH(N''''),
-                                TYPE
-                        ).value(N''.'', N''nvarchar(max)''),
-                        1,
-                        2,
-                        N''''
-                    ),
-                    @impersonable =
-                    (
-                        SELECT
-                            COUNT_BIG(*)
-                        FROM sys.server_principals AS p
-                        WHERE p.type IN (N''S'', N''U'', N''G'')
-                        AND   p.principal_id <> SUSER_ID()
-                        AND   ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''IMPERSONATE''), 1) = 1
-                    ),
-                    @alterable_roles =
-                    (
-                        SELECT
-                            COUNT_BIG(*)
-                        FROM sys.server_principals AS r
-                        WHERE r.type = N''R''
-                        AND   r.is_fixed_role = 0
-                        AND   r.name <> N''public''
-                        AND
-                        (
-                            ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''ALTER''), 1) = 1
-                            OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''TAKE OWNERSHIP''), 1) = 1
-                        )
+                            1/0
+                        FROM sys.server_permissions AS sp
+                        WHERE sp.class = 100
+                        AND   sp.grantee_principal_id = SUSER_ID(N''public'')
+                        AND   sp.state IN (N''G'', N''W'')
+                        AND   sp.permission_name = mp.permission_name COLLATE DATABASE_DEFAULT
                     );
 
-                REVERT;
+                    SELECT
+                        @is_sysadmin = IS_SRVROLEMEMBER(N''sysadmin''),
+                        @has_control = HAS_PERMS_BY_NAME(NULL, NULL, N''CONTROL SERVER''),
+                        @other_roles =
+                        (
+                            SELECT
+                                COUNT_BIG(*)
+                            FROM sys.login_token AS lt
+                            WHERE lt.type = N''SERVER ROLE''
+                            AND   lt.name <> N''public''
+                        ),
+                        @other_rights =
+                        (
+                            SELECT
+                                COUNT_BIG(*)
+                            FROM @counted AS c
+                        ),
+                        @right_names =
+                        STUFF
+                        (
+                            (
+                                SELECT
+                                    N'', '' + c.permission_name
+                                FROM @counted AS c
+                                ORDER BY
+                                    c.permission_name
+                                FOR XML
+                                    PATH(N''''),
+                                    TYPE
+                            ).value(N''.'', N''nvarchar(max)''),
+                            1,
+                            2,
+                            N''''
+                        ),
+                        @impersonable =
+                        (
+                            SELECT
+                                COUNT_BIG(*)
+                            FROM sys.server_principals AS p
+                            WHERE p.type IN (N''S'', N''U'', N''G'')
+                            AND   p.principal_id <> SUSER_ID()
+                            AND
+                            (
+                                ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''IMPERSONATE''), 1) = 1
+                                OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''ALTER''), 1) = 1
+                            )
+                        ),
+                        @alterable_roles =
+                        (
+                            SELECT
+                                COUNT_BIG(*)
+                            FROM sys.server_principals AS r
+                            WHERE r.type = N''R''
+                            AND   r.is_fixed_role = 0
+                            AND   r.name <> N''public''
+                            AND
+                            (
+                                ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''ALTER''), 1) = 1
+                                OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''TAKE OWNERSHIP''), 1) = 1
+                            )
+                        );
+
+                    REVERT;
+                END TRY
+                BEGIN CATCH
+                    REVERT;
+
+                    THROW;
+                END CATCH;
                 ';
 
         BEGIN TRY
@@ -420,13 +440,42 @@ BEGIN
     END TRY
     BEGIN CATCH
         /*
-        An error between EXECUTE AS and REVERT leaves this session running as the account, and
-        a login cannot be dropped from there, so revert first. THROW with no arguments then raises
-        the error that was caught, with its own number and text.
+        The check batch reverts itself on an error, in its own scope and in master, where it
+        became the account. This is the second line of defence: a login cannot be dropped while
+        the session runs as the account, so revert first. The loop stops after 8 passes, because
+        a REVERT that fails or does nothing would never end it, and a session that is still not
+        the original login stops with a clear error. THROW with no arguments then raises the error
+        that was caught, with its own number and text.
         */
+        SELECT
+            @caught_message = ERROR_MESSAGE();
+
         WHILE SUSER_SNAME() <> ORIGINAL_LOGIN()
+        AND   @revert_passes < 8
         BEGIN
-            REVERT;
+            SELECT
+                @revert_passes = @revert_passes + 1;
+
+            BEGIN TRY
+                REVERT;
+            END TRY
+            BEGIN CATCH
+                SELECT
+                    @revert_error = ERROR_MESSAGE();
+            END CATCH;
+        END;
+
+        IF SUSER_SNAME() <> ORIGINAL_LOGIN()
+        BEGIN
+            SELECT
+                @message =
+                    N'The script could not stop running as ' +
+                    ISNULL(SUSER_SNAME(), N'NULL') +
+                    N' after 8 tries, so it stops here and does not go on. Reconnect and run it again. The error that was caught: ' +
+                    ISNULL(@caught_message, N'NULL') +
+                    ISNULL(N' The error of REVERT: ' + @revert_error, N'');
+
+            THROW 50113, @message, 1;
         END;
 
         IF @made_login = 1
@@ -437,8 +486,23 @@ BEGIN
                     QUOTENAME(@proxy_account) +
                     N';';
 
-            EXECUTE sys.sp_executesql
-                @sql;
+            /*
+            A login that cannot be dropped (for example it has a live session) stays, and the error
+            that matters is the one that was caught, so say which login is left and rethrow that one.
+            */
+            BEGIN TRY
+                EXECUTE sys.sp_executesql
+                    @sql;
+            END TRY
+            BEGIN CATCH
+                SELECT
+                    @message =
+                        N'The login ' +
+                        QUOTENAME(@proxy_account) +
+                        N' was made by this run and could not be dropped. Drop it by hand.';
+
+                PRINT @message;
+            END CATCH;
         END;
 
         THROW;
