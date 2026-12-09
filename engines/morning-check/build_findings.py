@@ -27,6 +27,8 @@ Output: status, continue, window, findings, nothing_found, could_not_check, not_
                       judged this window. An answer for an input with no valid window has no `window`.
     findings          one for each server and category that has rows, with the data slice of that finding only:
                       {id, kind, server, category, investigate, data, slice_truncated, coverage_complete, coverage_reasons}.
+                      `investigate.finding` carries the display_name of the entry, as text or null (blank is null), so that
+                      the step runner counts a call made with the display name as a call for the server (#85).
                       coverage_complete is false, with the reasons, when the control shows that Lite did not see the
                       whole window: the finding stays, its rows may be only part of what happened. `investigate` is the body for
                       investigation-step, and `data` is what the number check gets with the tool data of that run.
@@ -231,7 +233,12 @@ def run(doc, config, token_reader=None):
                 cut = payload.get("truncated") is True
                 detail = f"Lite returned {len(rows)} {label} for this server in the window"
                 detail += (", and the page was cut at its row limit, so there may be more." if cut else ".")
-                finding = {"finding": {"id": f"{kind}-{slug(server, set())}", "kind": kind, "server": server, "detail": detail}}
+                # The display name goes into the finding as text or null, so that the step runner takes a call made with it as a
+                # call for this server (#85). display_name_clash has refused a display name that is another entry's name.
+                shown = entry.get("display_name")
+                finding = {"finding": {"id": f"{kind}-{slug(server, set())}", "kind": kind, "server": server,
+                                       "display_name": shown if isinstance(shown, str) and shown.strip() else None,
+                                       "detail": detail}}
                 finding["finding"]["window_start"], finding["finding"]["window_end"] = window
                 # A real finding is never dropped. When the control shows that Lite did not see the whole window, the
                 # finding says so, because the rows may be only part of what happened.

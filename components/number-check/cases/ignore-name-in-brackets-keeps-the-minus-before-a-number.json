@@ -1,5 +1,5 @@
 {
-  "description": "A name in brackets keeps its closing bracket when blanked. In 'On [Orders2024]-5 rows.' the bracket stands before the hyphen, so the hyphen is a minus and the number is -5. The data holds 5, so -5 is unsupported, as it is with the name in place.",
+  "description": "A name in brackets has its bracket characters blanked to spaces, so the text after the name reads as it did before. In 'On [Orders2024]-5 rows.' the closing bracket becomes a space and the hyphen after it still reads as a minus, so the number is -5. The data holds 5, so -5 is unsupported, as it is with the name in place.",
   "input": {
     "data": {
       "rows": 5

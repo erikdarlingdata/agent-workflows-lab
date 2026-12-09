@@ -488,8 +488,8 @@ class LiteReplay:
     for; a call for one server whose tool has a map of servers and no entry for that server is an error, never the whole
     map (a map is a dict with none of OWN_ANSWER_KEYS and a key that is a server of the file's own list_servers, by its
     server name or display name; a file with no list_servers rows has the kinds of the values decide, and a dict with
-    no listed key still is one when the kinds say so and one of its objects names another server, #86); and a
-    tool's one answer is given to every call of that tool, so an answer that names a `server` text other than the
+    no listed key still is one when the kinds say so and one of its objects has a non-null `server` that is not the
+    call's, #86); and a tool's one answer is given to every call of that tool, so an answer that names a `server` text other than the
     call's is an error too, not the rows of one server filed under another (#58). The name is compared as the
     morning check compares server names (controls.name_key: no spaces at the ends, case folded), and the call's server
     has two names: its server name and its display name from the file's own list_servers, because Lite writes `server`
@@ -539,10 +539,12 @@ class LiteReplay:
 
     def holds_other(self, a, server):
         """The second test of a map, for a file with list_servers rows: a dict that the key rule reads as no map (no key
-        is a listed server) but the kinds rule reads as a map, and one of whose objects names a server other than the
-        call's, is a map of servers that lacks the call's server, not the call's own answer (#86). Main refused it, and
-        the whole dict would put the rows of the other servers under this one. An object that names no server, or the
-        call's, or null, does not count, so {"data": {"rows": []}} stays an answer of one server."""
+        is a listed server) but the kinds rule reads as a map, and one of whose objects has a `server` (its `server_name`,
+        when it has no `server`) that is not null and not the call's, is a map of servers that lacks the call's server, not
+        the call's own answer (#86). That value counts whatever it is: another server's name, a blank text, a number or a
+        list (name_key reads none of those as the call's name). Main refused such a dict, and the whole dict would put the
+        rows of the other servers under this one. An object with no such key, or with the call's name, or null, does not
+        count, so {"data": {"rows": []}} stays an answer of one server."""
         if not self.listed or any(k in a for k in self.OWN_ANSWER_KEYS):
             return False
         objects = sum(isinstance(v, dict) for v in a.values())
@@ -1126,8 +1128,11 @@ def checkpoint_file(path, command):
         if command != "state" and target.parent.is_dir():
             reason = posix_folder_reason(target.parent)
             if reason:
+                # The 0700 hint only for a mode reason (#103): the user cannot change the mode of a folder that another
+                # account owns, so the hint there would name a step that cannot be done.
+                fix = ", or set the folder to 0700" if reason.startswith("its mode") else ""
                 raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
-                                        f"({reason}). Give --checkpoints a file in a folder under your own profile")
+                                        f"({reason}). Give --checkpoints a file in a folder under your own profile{fix}")
         # A resume leaves a readable file as it is (keep_wide): the move below is its fix, and narrowing first would make a
         # refused move followed by a second resume look private (#87).
         readable = narrow_existing_file(target, keep_wide=command == "resume")
@@ -1225,6 +1230,17 @@ class NewFileChanged(OSError):
     """The file at the new file's name is not the one new_night_file made (its type name is what the `stopped` line shows)."""
 
 
+class SideFileStays(OSError):
+    """The old file's -wal or -shm name is still there after the copy (args[0] is that name). Unlike the other failures of
+    new_night_file, its `stopped` line names the side file and the step: a bare type name would leave out which file it is
+    and what to do about it."""
+
+    HINT = ("Another process has the old file open (usually a `resume --listen` of another night): stop that process and "
+            "run again, and do not delete the side file while it runs. When no process has the file open, a -shm can be "
+            "deleted, but a -wal is never deleted, because it can hold the last rows of a stopped night. A file that this "
+            "account cannot write (mode 0400, for example) keeps its -wal: set the file to 0600 so the next run folds it in")
+
+
 def new_night_file(path):
     """`run` on a checkpoint file that is there: the night gets a new file, moved over the old name (#58). Rights are checked
     when a handle opens, so an account that held a read entry on the old file can open it before the run and keep the
@@ -1239,7 +1255,9 @@ def new_night_file(path):
     its owner is checked on its own and the old file is left as it is, so that a refusal here leaves it readable and the
     next resume moves it again.
     Any failure (the copy, a side file that is still there, the move: on Windows another open handle makes the replace fail) is CheckpointRefused,
-    with the new file gone, before any token is written, and the run never goes on with the old file.
+    with the new file gone, before any token is written, and the run never goes on with the old file. The `stopped` line
+    of those failures shows the error's type name, except for a side file that stays (SideFileStays), whose line names the
+    file and the step.
     Linux and macOS, in a folder that another account can write: SQLite opens the new file by name for the whole copy, and
     that account could put a file of its own at the name meanwhile, which the move would install as the checkpoint. So the
     file at the name is compared (device, inode, owner) with the one private_file made, just before the move, and refused
@@ -1265,7 +1283,7 @@ def new_night_file(path):
         # not deleted. A stopped night's -wal (no connection open) is gone once the copy's connection has closed.
         for side in ("-wal", "-shm"):
             if os.path.lexists(f"{path}{side}"):
-                raise FileExistsError(f"{path.name}{side} is still there: the old file is open in another process")
+                raise SideFileStays(f"{path}{side}")
         if os.name != "nt":
             now = os.lstat(new)
             # An inode number can be reused after an unlink and re-create, so the owner is what tells that file apart.
@@ -1278,8 +1296,11 @@ def new_night_file(path):
                 leftover.unlink(missing_ok=True)
             except OSError:
                 pass
+        # One `stopped` line. A side file that stays names the file and the step (SideFileStays.HINT), every other failure
+        # (the copy, the move, NewFileChanged) shows its type name only.
+        why = f"{e.args[0]} is still there. {SideFileStays.HINT}" if isinstance(e, SideFileStays) else type(e).__name__
         raise CheckpointRefused(f"Checkpoint file not opened: {path} could not be replaced by a new file for this night: "
-                                f"{type(e).__name__}") from None
+                                f"{why}") from None
     if os.name != "nt":
         narrow_existing_file(path)
 

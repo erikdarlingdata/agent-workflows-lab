@@ -103,10 +103,11 @@ def run_of(*names, final=None):
     return Run("\n".join(json.dumps(e) for e in events))
 
 
-def run_with_results(*calls, final=None):
+def run_with_results(*calls, final=None, display_name=None):
     """A run whose stream has these calls of the lite server, each a (tool, server_name, error) with error true for a
     result that has is_error, false for one that worked and None for no result block at all, then the answer call. A
-    fourth item is the text of the result block, which is READ_ANSWER when it is left out."""
+    fourth item is the text of the result block, which is READ_ANSWER when it is left out. A display_name is put in the
+    finding of the input, as build_findings does for a server that has one (#85)."""
     events = [{"type": "system", "subtype": "init"}]
     for i, (tool, server, error, *text) in enumerate(calls):
         events.append({"type": "assistant", "message": {"content": [
@@ -117,7 +118,8 @@ def run_with_results(*calls, final=None):
                 block["is_error"] = True
             events.append({"type": "user", "message": {"content": [block]}})
     events += [named_events(claude_cli.ANSWER_TOOL), final or cli_doc()]
-    return Run("\n".join(json.dumps(e) for e in events))
+    extra = {} if display_name is None else {"raw_input": json.dumps({"finding": {**FINDING, "display_name": display_name}})}
+    return Run("\n".join(json.dumps(e) for e in events), **extra)
 
 
 def component_copy(tmp, **files):
@@ -1133,6 +1135,70 @@ class RunWithFakes(unittest.TestCase):
         # A good call for another server is still no read of this one, however the other name is spelled.
         r = run_with_results(("get_blocking_stats", "TEST-SERVER-2", False), ("get_blocking_stats", "TEST-SERVER-1", True))
         self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", failed))
+
+    def test_a_call_made_with_the_display_name_is_a_call_for_the_finding_s_server(self):
+        # #85: Lite takes the display name of a server in server_name, and list_servers answers with it, so an agent can call
+        # a tool for test-server-1 as "Test Server One". The finding carries the display name, and the call counts as this
+        # server's: a failed one is no longer another server's, and a good one is a read of this server.
+        shown = "Test Server One"
+        unread = ["the agent called get_query_store_regressions for this server and every call failed, so that part was not read "
+                  "and the write-up does not say so"]
+        stats = ("get_blocking_stats", "test-server-1", False)
+        for spelling in (shown, "test server one ", "\tTEST SERVER ONE\n"):
+            with self.subTest(uncited=spelling):
+                r = run_with_results(stats, ("get_query_store_regressions", spelling, True), display_name=shown)
+                self.assertEqual((r.out["status"], r.out["continue"], r.out["messages"]), ("unavailable", True, unread))
+        # The same call with a finding that has no display name is another server's call, as before.
+        r = run_with_results(stats, ("get_query_store_regressions", shown, True))
+        self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+
+    def test_a_cited_call_that_worked_with_the_display_name_is_a_read_of_this_server(self):
+        shown = "Test Server One"
+        r = run_with_results(("get_blocking_stats", shown, False), display_name=shown)
+        self.assertEqual((r.out["status"], r.out["continue"], r.out["messages"]), ("ok", True, []))
+        # Without the display name in the finding the same run names the tool as another server's.
+        r = run_with_results(("get_blocking_stats", shown, False))
+        self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [
+            "the write-up cites get_blocking_stats, which the agent did not call for this server, so that part is not checked"]))
+
+    def test_a_cited_call_that_failed_with_the_display_name_is_counted_as_failed(self):
+        shown = "Test Server One"
+        failed = ["the write-up cites get_blocking_stats, whose call failed, so that part is not checked"]
+        r = run_with_results(("get_blocking_stats", shown, True), display_name=shown)
+        self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", failed))
+        # A good call with the server name beside it is a read, and a good call with the display name is one too.
+        r = run_with_results(("get_blocking_stats", shown, True), ("get_blocking_stats", "test-server-1", False), display_name=shown)
+        self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+        r = run_with_results(("get_blocking_stats", "test-server-1", True), ("get_blocking_stats", shown, False), display_name=shown)
+        self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+
+    def test_the_display_name_of_another_server_is_another_server_s_name(self):
+        shown, other = "Test Server One", "Test Server Two"
+        # A failed call made as the other server does not count against this one, and a good one is no read of this one.
+        r = run_with_results(("get_blocking_stats", "test-server-1", False), ("get_query_store_regressions", other, True),
+                             display_name=shown)
+        self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+        r = run_with_results(("get_blocking_stats", other, False), display_name=shown)
+        self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [
+            "the write-up cites get_blocking_stats, which the agent did not call for this server, so that part is not checked"]))
+        # Another server's server name too, and a name that only holds the display name.
+        for name in ("test-server-2", "Test Server One Two", "xTest Server One"):
+            with self.subTest(name=name):
+                r = run_with_results(("get_blocking_stats", "test-server-1", False), ("get_query_store_regressions", name, True),
+                                     display_name=shown)
+                self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+
+    def test_a_display_name_that_is_no_text_adds_no_name(self):
+        calls = [("get_x", "Test Server One", True), ("get_y", None, True)]
+        for display in (None, "", "  ", 7, ["Test Server One"], {"a": 1}):
+            with self.subTest(display=display):
+                self.assertEqual(claude_cli.failures_for_server(calls, "test-server-1", display), {"get_y": [True]})
+                self.assertEqual(claude_cli.cited_for_other_servers_only(
+                    {"evidence": [{"tool": "get_x"}]}, [("get_x", "Test Server One", False)], "test-server-1", display), ["get_x"])
+        # The display name is a name beside the server name, so the server name still counts, and so does the same name twice.
+        self.assertEqual(claude_cli.failures_for_server(calls, "test-server-1", "TEST SERVER ONE"), {"get_x": [True], "get_y": [True]})
+        self.assertEqual(claude_cli.failures_for_server([("get_x", "test-server-1", True)], "test-server-1", " Test-Server-1"),
+                         {"get_x": [True]})
 
     def test_a_server_name_is_compared_as_a_stripped_and_case_folded_text(self):
         # str.lower() leaves U+00DF as it is and casefold() makes it ss, which is what name_key does.
@@ -4186,8 +4252,28 @@ RUNNER_PLANTS = [
     ("one failed call is enough though a later call worked", '    return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in mine and all(mine[t])))',
      '    return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in mine and any(mine[t])))',
      "RunWithFakes.test_a_cited_tool_with_a_failed_call_and_then_a_good_one_stays_ok"),
-    ("a call on another server counts as a call for the finding's server", '    return called_key == key\n',
+    ("a call on another server counts as a call for the finding's server", '    return called_key in keys\n',
      '    return True\n', "RunWithFakes.test_a_call_on_another_server_is_not_a_call_for_the_finding_s_server"),
+    # #85 (a call made with the display name of the finding's server)
+    ("the display name is not a name of the finding's server", '    return {_server_key(server), _server_key(display_name)} - {None}\n',
+     '    return {_server_key(server)} - {None}\n',
+     "RunWithFakes.test_a_call_made_with_the_display_name_is_a_call_for_the_finding_s_server"),
+    ("the display name is not a name of the finding's server for a cited call that worked", '    return {_server_key(server), _server_key(display_name)} - {None}\n',
+     '    return {_server_key(server)} - {None}\n',
+     "RunWithFakes.test_a_cited_call_that_worked_with_the_display_name_is_a_read_of_this_server"),
+    ("the display name is not a name of the finding's server for a cited call that failed", '    return {_server_key(server), _server_key(display_name)} - {None}\n',
+     '    return {_server_key(server)} - {None}\n',
+     "RunWithFakes.test_a_cited_call_that_failed_with_the_display_name_is_counted_as_failed"),
+    ("the display name of another server is a name of the finding's server", '    return {_server_key(server), _server_key(display_name)} - {None}\n',
+     '    return {_server_key(server), _server_key(display_name), _server_key("Test Server Two")} - {None}\n',
+     "RunWithFakes.test_the_display_name_of_another_server_is_another_server_s_name"),
+    ("a display name that is no text is read as text", '    return {_server_key(server), _server_key(display_name)} - {None}\n',
+     '    return {_server_key(server), (display_name.strip().casefold() if display_name else None)} - {None}\n',
+     "RunWithFakes.test_a_display_name_that_is_no_text_adds_no_name"),
+    ("the runner does not read the display name of the finding",
+     '        finding_display = finding.get("display_name") if isinstance(finding, dict) else None\n',
+     '        finding_display = None\n',
+     "RunWithFakes.test_a_cited_call_that_worked_with_the_display_name_is_a_read_of_this_server"),
     ("a call with no server_name is not for the finding's server", '    if called_server is None:\n        return True\n',
      '    if called_server is None:\n        return False\n', "RunWithFakes.test_a_call_with_no_server_name_is_for_the_finding_s_server"),
     ("a good call with a blank server_name is a read of the finding's server", '    if called_key is None:\n        return failed\n',

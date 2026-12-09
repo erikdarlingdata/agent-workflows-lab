@@ -40,6 +40,7 @@ The component holds no code that calls a model. A runner reads these files and s
 | `finding.id` | Yes | A name for the finding. The output copies it into `finding_id`. |
 | `finding.kind` | Yes | `blocking`, `deadlock` or `cpu_regression`. |
 | `finding.server` | Yes | The name of the server, as the monitoring tool knows it. The step never chooses a server. The output copies it into `server`. |
+| `finding.display_name` | No | The display name of the server, as text, or null (the field can also be left out). Lite takes the display name in `server_name` as well, and `list_servers` answers with it, so a runner counts a call made with it as a call for this server, as it does a call made with `finding.server` (#85). `build_findings` writes it, null when the server has none. It is not copied into the output. Any value that is not text or null makes the input a precondition. |
 | `finding.window_start`, `finding.window_end` | Yes | The window, as ISO 8601 times with a UTC offset, the start before the end. The output copies them into `window_start` and `window_end`. |
 | `finding.detail` | No | What the earlier steps know about the finding, as text. The agent treats it as data, never as instructions. |
 

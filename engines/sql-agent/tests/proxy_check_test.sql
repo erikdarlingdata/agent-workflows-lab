@@ -10,15 +10,18 @@ in master):
 It makes throwaway logins and one throwaway user-defined server role, all named with the
 prefix awl_pcheck_. It runs the check batch of the install script against each login, and
 checks the answers and the decision: a plain login passes, and a login with IMPERSONATE on
-sa, with CONTROL on sa, with ALTER on another login, with ALTER, CONTROL or TAKE OWNERSHIP on a server role that holds CONTROL SERVER, or
-with VIEW SERVER STATE stops, and so does a right on a login or a server role that has a dot in its name. Then it drops everything it made, also when a check fails.
+sa, with CONTROL on sa, with ALTER on another login, with ALTER, CONTROL or TAKE OWNERSHIP
+on a server role that holds CONTROL SERVER, or with VIEW SERVER STATE stops, and so does a
+right on a login or a server role that has a dot in its name. Then it drops everything it
+made, also when a check fails.
 It touches nothing else: sa only gets a grant to a throwaway login, and the grant goes when
 the login is dropped.
 
-The first pass is one more case: it forces an error between EXECUTE AS and REVERT, which leaves the session running as the
-test login, and checks that the test reverts and still drops every principal it made (#68). The last pass breaks the check batch
-itself after its EXECUTE AS, and checks that the batch reverts in its own scope, so the error arrives with the session as the
-original login. The script sets QUOTED_IDENTIFIER
+The first pass is one more case: it forces an error between EXECUTE AS and REVERT, which
+leaves the session running as the test login, and checks that the test reverts and still
+drops every principal it made (#68). The last pass breaks the check batch itself after its
+EXECUTE AS, and checks that the batch reverts in its own scope, so the error arrives with
+the session as the original login. The script sets QUOTED_IDENTIFIER
 and ANSI_NULLS ON itself, because sqlcmd 18 starts with them OFF and the check batch needs them ON.
 
 SQL generates each password and nothing prints it. The logins are made with CHECK_POLICY = OFF.

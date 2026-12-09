@@ -1104,6 +1104,8 @@ REFUSAL_LAST = "only the account that runs the job and administrators may change
 JOB_SID = "S-1-5-21-1-2-3-1001"
 # What icacls /save writes for a folder made under a drive root with the defaults of Windows: Users and Authenticated Users can change it.
 DEFAULT_FOLDER_SDDL = "D:AI(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)(A;OICIID;0x1200a9;;;BU)(A;ID;0x1301bf;;;AU)(A;OICIIOID;SDGXGWGR;;;AU)"
+# The same defaults as icacls writes them for a folder that inherits the drive root: Users hold list and delete child as LC and DC.
+LC_DC_FOLDER_SDDL = "D:AI(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)(A;CIID;LC;;;BU)(A;CIID;DC;;;BU)"
 HARD_FOLDER_SDDL = f"D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;{JOB_SID})"
 MODIFY_FOLDER_SDDL = f"D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;{JOB_SID})"
 INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
@@ -1614,6 +1616,8 @@ def case_windows_rights_of_a_default_folder_are_read():
         ("Users can change the rights", "D:PAI(A;;WD;;;BU)", JOB_SID, ["BU"]),
         ("Users can take ownership", "D:PAI(A;;WO;;;BU)", JOB_SID, ["BU"]),
         ("Users can add a folder", "D:PAI(A;;0x4;;;BU)", JOB_SID, ["BU"]),
+        ("Users hold LC", "D:PAI(A;CIID;LC;;;BU)", JOB_SID, ["BU"]),
+        ("Users hold DC", "D:PAI(A;CIID;DC;;;BU)", JOB_SID, ["BU"]),
         ("Users have every right", "D:PAI(A;;GA;;;BU)", JOB_SID, ["BU"]),
         ("two accounts, in the order listed", "D:PAI(A;;FW;;;BU)(A;;FA;;;AU)", JOB_SID, ["BU", "AU"]),
         ("a SID that begins with the one of the update installer can write", f"D:PAI(A;;FA;;;{INSTALLER_LOOKALIKE})", JOB_SID, [INSTALLER_LOOKALIKE]),
@@ -1704,6 +1708,14 @@ def case_windows_rights_are_read_with_icacls():
         *[(f"a default folder whose name starts with {label}", acl_tools(DEFAULT_FOLDER_SDDL, name_line=first + "AlarmHost"), "it can be changed by AU")
           for label, first in (("a Cyrillic letter", chr(0x0416)), ("a CJK character", chr(0x4E2D)), ("an emoji", chr(0x1F600)),
                                ("U+0100", chr(0x0100)), ("a control character", chr(0x01)))],
+        # UTF-16 with a big-endian mark (FE FF) is read through the mark, as the text of icacls with a mark always was (PR 89 field-1 L1).
+        ("a hard folder as UTF-16-BE with a mark", acl_tools(None, raw=b"\xfe\xff" + f"C:\\AlarmHost\r\n{HARD_FOLDER_SDDL}\r\n\r\n".encode("utf-16-be")), None),
+        ("a default folder as UTF-16-BE with a mark", acl_tools(None, raw=b"\xfe\xff" + f"C:\\AlarmHost\r\n{DEFAULT_FOLDER_SDDL}\r\n\r\n".encode("utf-16-be")), "it can be changed by AU"),
+        # LC and DC are the entries that a folder under a drive root carries for Users: list and delete child, which are write bits (PR 89 field-1 L2).
+        # Each entry is one writer, so Users is named once for each of the two.
+        ("a folder whose Users entries are LC and DC", acl_tools(LC_DC_FOLDER_SDDL), "it can be changed by BU, BU"),
+        ("a folder whose only Users entry is LC", acl_tools(LC_DC_FOLDER_SDDL.replace("(A;CIID;DC;;;BU)", "")), "it can be changed by BU"),
+        ("a folder whose only Users entry is DC", acl_tools(LC_DC_FOLDER_SDDL.replace("(A;CIID;LC;;;BU)", "")), "it can be changed by BU"),
         ("a name line and no DACL line", acl_tools(None, raw="D:\\AlarmHost\r\n\r\n".encode("utf-16-le")), "its rights could not be read: icacls wrote no DACL"),
         ("whoami fails", acl_tools(MODIFY_FOLDER_SDDL, whoami=None), f"it can be changed by {JOB_SID}"),
         ("whoami is missing", acl_tools(MODIFY_FOLDER_SDDL, missing=("whoami",)), f"it can be changed by {JOB_SID}"),
