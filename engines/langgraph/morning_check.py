@@ -1087,30 +1087,45 @@ def checkpoint_file(path, command):
       `run` makes is (private_file), and refused when that fails. `state` writes nothing and is not checked.
     - `run` on a file that is there, after the checks above: the night gets a new file, moved over the old name
       (new_night_file), so an account that opened the old file earlier does not see the token that is written later.
+    - `resume` (and `resume --listen`) on a file that was readable by other accounts before the checks above narrowed it
+      (#87): the same new file, before any token is written, as an older engine's file can have a handle that another
+      account opened earlier. Linux and macOS read this from the mode bits (narrow_existing_file says it narrowed the file),
+      Windows from the file's own rights, read before limit_to_user resets them; rights that cannot be read count as
+      readable. A resume that new_night_file refuses is one `stopped` line, with no token written. A file that was private
+      already (every file made by this engine) is resumed in place, and `state` never moves the file.
     Anything that is not a regular file (a folder given by a slip) is left to SQLite, which fails with its own line."""
     mode = "rwc" if command == "run" else "rw"
     target = Path(path).expanduser().resolve()
+    readable = False
     if os.name == "nt":
         if command != "state" and target.parent.is_dir():
             reason = windows_folder_reason(target.parent)
             if reason:
                 raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
                                         f"({reason}). Give --checkpoints a file in a folder under your own profile")
-        if command != "state" and target.is_file() and not limit_to_user(target):
-            raise CheckpointRefused(f"Checkpoint file not opened: {target} is there and could not be limited to the current "
-                                    "user")
+        if command != "state" and target.is_file():
+            # #87: limit_to_user resets the file's rights, so what other accounts could read is read first. A reason of any
+            # kind counts, the one for rights that could not be read too: the safe side is a new file, and limit_to_user
+            # refuses when icacls fails.
+            if command == "resume":
+                readable = windows_folder_reason(target, of_file=True) is not None
+            if not limit_to_user(target):
+                raise CheckpointRefused(f"Checkpoint file not opened: {target} is there and could not be limited to the current "
+                                        "user")
     else:
         if command != "state" and target.parent.is_dir():
             reason = posix_folder_reason(target.parent)
             if reason:
                 raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
                                         f"({reason}). Give --checkpoints a file in a folder under your own profile")
-        narrow_existing_file(target)
+        readable = narrow_existing_file(target)
     if command == "run":
         if target.is_file():
             new_night_file(target)
         else:
             private_file(target)
+    elif command == "resume" and readable and target.is_file():
+        new_night_file(target)
     uri = f"{target.as_uri()}?mode={mode}"
     return sqlite3.connect(uri, uri=True, check_same_thread=False)
 
@@ -1138,13 +1153,16 @@ def narrow_existing_file(path):
     readable by its group or others. One owned by this account is set to 0600 with one warning on stderr, and one owned by
     another account is refused: its owner can read it and change its rights. A file that is not there is left to SQLite,
     and so is a path that is not a regular file (a folder given by a slip such as `--checkpoints ~`): its mode is not the
-    engine's to change, and SQLite fails on it with its own line."""
+    engine's to change, and SQLite fails on it with its own line.
+    True when the file was readable by other accounts (and is now 0600), False otherwise: checkpoint_file moves a `resume`
+    night to a new file on a True, as a handle that another account opened while the file was readable stays on the
+    old file (#87)."""
     try:
         info = os.stat(path)
     except OSError:
-        return
+        return False
     if not stat.S_ISREG(info.st_mode):
-        return
+        return False
     if info.st_uid != os.geteuid():
         raise CheckpointRefused(f"Checkpoint file not opened: {path} is owned by another account")
     if info.st_mode & 0o077:
@@ -1155,6 +1173,8 @@ def narrow_existing_file(path):
                                     f"could not be set to 0600: {type(e).__name__}") from None
         sys.stderr.write(f"warning: {path} was readable by other accounts (mode {oct(info.st_mode & 0o777)}), "
                          "its mode is now 0600\n")
+        return True
+    return False
 
 
 def private_file(path):

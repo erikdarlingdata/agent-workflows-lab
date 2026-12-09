@@ -65,6 +65,11 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
   held open end at once (a whole read would wait out the 60 s timeout), and an endless stream is read only to near the cap
   (a stub server on 127.0.0.1 sends each). The largest size passed to `read` while a small-chunked answer is read is
   at most 65536 (the response is wrapped to record it).
+- checkpoint-resume-new-file (#87): `resume` of a checkpoint file that other accounts could read gives the night a new file
+  before the token is written, so an early handle (POSIX) or a second name for the old file never holds it; a file that was
+  private already is resumed in place, `state` never moves the file, and a move that is refused is one `stopped` line, no
+  token and the old file as it was. The Windows rows read the rights before the reset; the POSIX branch also runs on Windows
+  with a wrapped os; the real-mode rows on a mode of 0644 run on Linux and macOS only.
 """
 
 import http.server
@@ -1669,6 +1674,238 @@ def answer_cap():
     return ok
 
 
+class WideFileOs(PosixOs):
+    """PosixOs, with the one regular file that was there at `identity` (device, inode) read by stat as mode `mode` until
+    chmod runs on it: a file made by an older engine under a wide umask, on a system whose stat has no mode (Windows). Any
+    other regular file (the new file) reads as 0600, as private_file makes it."""
+
+    def __init__(self, mode, identity):
+        super().__init__()
+        self.mode, self.identity, self.narrowed = mode, identity, False
+
+    def stat(self, path, *args, **kwargs):
+        info = super().stat(path, *args, **kwargs)
+        if not stat.S_ISREG(info.st_mode):
+            return info
+        wide = (info.st_dev, info.st_ino) == self.identity and not self.narrowed
+        fields = list(info)
+        fields[0] = stat.S_IFREG | (self.mode if wide else 0o600)
+        return os.stat_result(fields)
+
+    def chmod(self, path, mode, *args, **kwargs):
+        self.narrowed = True
+        return os.chmod(path, mode, *args, **kwargs)
+
+
+class FirstReadFails(FakeWindows):
+    """FakeWindows whose first `icacls /save` of a file fails (the rights cannot be told), and every later call works."""
+
+    failed = False
+
+    def run(self, args, **kw):
+        if len(args) > 3 and args[2] == "/save" and not os.path.isdir(str(args[1])) and not self.failed:
+            self.failed = True
+            self.calls.append([os.path.basename(str(args[0]).replace("\\", "/")).lower(), *map(str, args[1:])])
+            return subprocess.CompletedProcess(args, 5, b"", b"")
+        return super().run(args, **kw)
+
+
+def resume_new_file(d, port):
+    """#87: `resume` (and so `resume --listen`) of a checkpoint file that other accounts could read gives the night a new file,
+    as `run` does, before the approver's token is written, so a handle that another account opened earlier stays on the old
+    file. A file that was private already is resumed in place, and `state` never moves the file. Rows:
+    - real engine, Linux and macOS (CI only, the lab machine is Windows): a file at 0644 with an early handle open gets a new
+      file (another inode, mode 0600), and the handle does not read the token; a file at 0600 is resumed in place.
+    - real engine, Windows (real icacls): a private file is resumed in place; a file with an entry that gives Users read, with
+      a handle open on it, is refused with one `stopped` line, nothing written and the old file as it was (an open handle
+      makes the replace fail); with no handle open it gets a new file, and a second name for the old file (a hard link, in
+      place of the early handle) never holds the token.
+    - POSIX branch on every system (WideFileOs reads a mode that a wide umask gave): 0644 moves, 0600 stays, `state` stays,
+      and a side file that is still there (another process has the file open) is one refusal with no token written.
+    - Windows branch on every system (FakeWindows): rights that give Users read move the night, and the file's rights are read
+      before the reset; rights that could not be told move it too; private rights stay; a side file refuses the move."""
+    import contextlib
+    import io
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    bad = []
+    hex_token = os.urandom(8).hex()
+    token = "Bearer made-up-token-" + hex_token
+    needle = hex_token.encode()
+    approval = d / "approval-resume-new.json"
+    approval.write_text(json.dumps({"jwt_payload": {}, "authorization": token}), encoding="utf-8")
+
+    def identity(path):
+        info = os.stat(path)
+        return (info.st_dev, info.st_ino)
+
+    def held(path):
+        wal = Path(f"{path}-wal")
+        return path.read_bytes() + (wal.read_bytes() if wal.exists() else b"")
+
+    def night(name):
+        path = d / name
+        rc, st, _, err = engine(d, port, "run", "--thread", "cpd", "--request", str(d / "request-cpd.json"), checkpoints=path,
+                                lite="cpd")
+        if not (rc == 0 and st.get("next") == ["wait_for_approval"]):
+            bad.append(f"{name}: the night did not wait: rc={rc} {json.dumps(st)[:80]} err={err[-80:]!r}")
+        return path
+
+    def resume(path):
+        return engine(d, port, "resume", "--thread", "cpd", "--approval", str(approval), checkpoints=path, lite="cpd")
+
+    if os.name != "nt":
+        # Real mode bits, real handle: the branch the CI shards on Linux run.
+        wide = night("rn-wide.sqlite")
+        wide.chmod(0o644)
+        before = identity(wide)
+        with open(wide, "rb") as early:
+            rc, st, _, err = resume(wide)
+            early.seek(0)
+            seen = early.read()
+        info = wide.stat()
+        if not (rc == 0 and identity(wide) != before and needle not in seen and needle in held(wide)
+                and stat.S_IMODE(info.st_mode) == 0o600 and err.count("warning:") == 1):
+            bad.append(f"0644 file: rc={rc} moved={identity(wide) != before} early_handle_saw_token={needle in seen} "
+                       f"in_file={needle in held(wide)} mode={oct(stat.S_IMODE(info.st_mode))} err={err[-80:]!r}")
+        if sorted(p.name for p in d.glob("rn-wide.sqlite*")) != ["rn-wide.sqlite"]:
+            bad.append(f"0644 file, files left: {sorted(p.name for p in d.glob('rn-wide.sqlite*'))}")
+        private = night("rn-private.sqlite")
+        before = identity(private)
+        rc, st, _, err = resume(private)
+        if not (rc == 0 and identity(private) == before and needle in held(private) and "warning" not in err):
+            bad.append(f"0600 file: rc={rc} in_place={identity(private) == before} in_file={needle in held(private)} "
+                       f"err={err[-80:]!r}")
+    else:
+        private = night("rn-private.sqlite")
+        before = identity(private)
+        rc, st, _, err = resume(private)
+        if not (rc == 0 and identity(private) == before and needle in held(private) and limited_to_user(private)):
+            bad.append(f"private file: rc={rc} in_place={identity(private) == before} in_file={needle in held(private)} "
+                       f"err={err[-80:]!r}")
+        users = night("rn-users.sqlite")
+        grant = ["icacls", str(users), "/grant", "*S-1-5-32-545:(R)"]
+        if subprocess.run(grant, capture_output=True).returncode != 0:
+            bad.append("the grant of read to Users failed, so the Windows rows prove nothing")
+        before, content = identity(users), users.read_bytes()
+        with open(users, "rb"):
+            rc, st, out, err = resume(users)
+        said = st.get("stopped", "")
+        if not (rc == 1 and said.startswith("Checkpoint file not opened") and "Traceback" not in err
+                and len(out.strip().splitlines()) == 1 and identity(users) == before and users.read_bytes() == content
+                and needle not in held(users)
+                and sorted(p.name for p in d.glob("rn-users.sqlite*")) == ["rn-users.sqlite"]):
+            bad.append(f"handle open: rc={rc} stopped={said[:100]!r} in_place={identity(users) == before} "
+                       f"token_written={needle in held(users)}")
+        # The refused try limited the file. Granted again with no handle open, the move is made, and the old file (kept by a
+        # second name, as an early handle would keep it) never holds the token.
+        subprocess.run(grant, capture_output=True)
+        aside = d / "rn-users.sqlite.old"
+        os.link(users, aside)
+        rc, st, _, err = resume(users)
+        if not (rc == 0 and identity(users) != before and needle in held(users) and needle not in held(aside)
+                and limited_to_user(users)):
+            bad.append(f"no handle: rc={rc} moved={identity(users) != before} in_file={needle in held(users)} "
+                       f"old_file_has_token={needle in held(aside)} stopped={st.get('stopped', '')[:100]!r}")
+
+    def make(name, rows=("night",)):
+        path = d / name
+        db = sqlite3.connect(str(path))
+        db.execute("CREATE TABLE t (x)")
+        db.executemany("INSERT INTO t VALUES (?)", [(r,) for r in rows])
+        db.commit()
+        db.close()
+        return path
+
+    def rows_of(path):
+        db = sqlite3.connect(str(path))
+        try:
+            return [r[0] for r in db.execute("SELECT x FROM t ORDER BY rowid")]
+        finally:
+            db.close()
+
+    def open_resume(path, command, os_fake=None, win=None):
+        """checkpoint_file with a fake os (POSIX branch) or a fake icacls (Windows branch), then the token written as the
+        graph writes it: (what checkpoint_file raised, or None)."""
+        real = mc.subprocess, mc.os, mc.windows_owner
+        if win is not None:
+            mc.subprocess = types.SimpleNamespace(run=win.run, SubprocessError=subprocess.SubprocessError)
+            mc.windows_owner = win.owner_of
+            if os.name != "nt":
+                mc.os = NtOs()
+        if os_fake is not None:
+            mc.os = os_fake
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                conn = mc.checkpoint_file(path, command)
+            conn.execute("INSERT INTO t VALUES (?)", (token,))
+            conn.commit()
+            conn.close()
+            return None
+        except mc.CheckpointRefused as e:
+            return e
+        finally:
+            mc.subprocess, mc.os, mc.windows_owner = real
+
+    def moved_or_not(label, path, command, want_moved, **fakes):
+        """One row: the night moves to a new file (a second name keeps the old file, as an early handle would, and never
+        holds the token) or stays in place (both names hold it). open_resume writes the token for `state` too, to show the
+        file stayed the same one."""
+        aside = Path(f"{path}.old")
+        before = identity(path)
+        os.link(path, aside)
+        got = open_resume(path, command, **fakes)
+        moved = identity(path) != before
+        wrote = token in rows_of(path)
+        old_has = token in rows_of(aside)
+        aside.unlink()
+        ok = got is None and moved == want_moved and wrote and old_has == (not moved)
+        if not ok:
+            bad.append(f"{label}: got={got!r} moved={moved} token_in_file={wrote} token_in_old_file={old_has}")
+        return got
+
+    # POSIX branch on every system.
+    wide = make("rn-fake-wide.sqlite")
+    moved_or_not("posix 0644 resume", wide, "resume", True, os_fake=WideFileOs(0o644, identity(wide)))
+    wide = make("rn-fake-wide-group.sqlite")
+    moved_or_not("posix 0640 resume", wide, "resume", True, os_fake=WideFileOs(0o640, identity(wide)))
+    wide = make("rn-fake-0600.sqlite")
+    moved_or_not("posix 0600 resume", wide, "resume", False, os_fake=WideFileOs(0o600, identity(wide)))
+    wide = make("rn-fake-state.sqlite")
+    moved_or_not("posix 0644 state", wide, "state", False, os_fake=WideFileOs(0o644, identity(wide)))
+    # A side file that is still there stands for another process that has the old file open: one refusal, no token, rows kept.
+    wide = make("rn-fake-side.sqlite")
+    Path(f"{wide}-shm").write_bytes(b"x")
+    before = identity(wide)
+    got = open_resume(wide, "resume", os_fake=WideFileOs(0o644, before))
+    if not (isinstance(got, mc.CheckpointRefused) and str(got).startswith("Checkpoint file not opened")
+            and len(str(got).splitlines()) == 1 and identity(wide) == before and rows_of(wide) == ["night"]
+            and sorted(p.name for p in d.glob("rn-fake-side.sqlite*")) == ["rn-fake-side.sqlite", "rn-fake-side.sqlite-shm"]):
+        bad.append(f"posix side file: got={got!r} rows={rows_of(wide)}")
+    # Windows branch on every system.
+    readable = f"D:PAI(A;;FA;;;{FAKE_SID})(A;;0x1200a9;;;BU)"
+    for label, command, win, want in (("rights give Users read", "resume", FakeWindows(file_sddl=readable), True),
+                                      ("rights could not be told", "resume", FirstReadFails(), True),
+                                      ("rights are private", "resume", FakeWindows(), False),
+                                      ("state", "state", FakeWindows(file_sddl=readable), False)):
+        path = make(f"rn-win-{label.split()[0]}-{len(label)}.sqlite")
+        moved_or_not(f"windows, {label}", path, command, want, win=win)
+        if label == "rights give Users read":
+            # The file's own rights are read before limit_to_user resets them.
+            names = [c[2] for c in win.calls if c[1] == str(path.resolve())]
+            if names[:2] != ["/save", "/reset"]:
+                bad.append(f"windows, order of the calls on the file: {names}")
+    path = make("rn-win-side.sqlite")
+    Path(f"{path}-shm").write_bytes(b"x")
+    before = identity(path)
+    got = open_resume(path, "resume", win=FakeWindows(file_sddl=readable))
+    if not (isinstance(got, mc.CheckpointRefused) and str(got).startswith("Checkpoint file not opened")
+            and len(str(got).splitlines()) == 1 and identity(path) == before and rows_of(path) == ["night"]):
+        bad.append(f"windows side file: got={got!r} rows={rows_of(path)}")
+    print(f"FLAG checkpoint-resume-new-file {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:700]}")
+    return not bad
+
+
 def main():
     d = Path(tempfile.mkdtemp(prefix="lg-cli-guards-"))
     runner, port = c.start(d)
@@ -1691,6 +1928,7 @@ def main():
         case("checkpoint-existing-file-fake", lambda: existing_file_fake(d))
         case("checkpoint-existing-file", lambda: existing_file_windows(d, port))
         case("checkpoint-new-file", lambda: new_file(d, port))
+        case("checkpoint-resume-new-file", lambda: resume_new_file(d, port))
         case("checkpoint-folder-posix", lambda: posix_folder(d))
         case("checkpoint-limit-failure", lambda: limit_failure(d))
         case("sddl-readers", sddl_readers)
@@ -1703,7 +1941,7 @@ def main():
     finally:
         runner.terminate()
         runner.wait(timeout=15)
-    return 0 if all(results.values()) and len(results) == 15 else 1
+    return 0 if all(results.values()) and len(results) == 16 else 1
 
 
 if __name__ == "__main__":
