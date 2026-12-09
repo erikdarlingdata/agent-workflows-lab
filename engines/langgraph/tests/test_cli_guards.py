@@ -462,16 +462,24 @@ def main():
         print("FLAG setup FAIL: the runner did not answer /health")
         return 1
     results = {}
+
+    def case(name, run):
+        # An engine that lacks what a case needs is a FAIL line of that case, and the cases after it still run.
+        try:
+            results[name] = run()
+        except Exception as e:
+            print(f"FLAG {name} FAIL: {type(e).__name__}: {str(e)[:160]}")
+            results[name] = False
     try:
-        results["checkpoint-private"] = private(d, port)
-        results["checkpoint-folder"] = checkpoint_folder(d, port)
-        results["checkpoint-limit-failure"] = limit_failure(d)
-        results["sddl-readers"] = sddl_readers()
-        results["lite-required"] = lite_required(d, port)
-        results["approval-file-refused"] = approval_file_refused(d, port)
-        results["request-file-refused"] = request_file_refused(d, port)
-        results["json-file-limits"] = json_file_limits(d)
-        results["answer-cap"] = answer_cap()
+        case("checkpoint-private", lambda: private(d, port))
+        case("checkpoint-folder", lambda: checkpoint_folder(d, port))
+        case("checkpoint-limit-failure", lambda: limit_failure(d))
+        case("sddl-readers", sddl_readers)
+        case("lite-required", lambda: lite_required(d, port))
+        case("approval-file-refused", lambda: approval_file_refused(d, port))
+        case("request-file-refused", lambda: request_file_refused(d, port))
+        case("json-file-limits", lambda: json_file_limits(d))
+        case("answer-cap", answer_cap)
     finally:
         runner.terminate()
         runner.wait(timeout=15)
