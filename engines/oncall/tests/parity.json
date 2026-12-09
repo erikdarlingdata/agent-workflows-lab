@@ -129,36 +129,12 @@
      "step": "oncall-claim"
     }
    ],
-   "ledger": [
-    {
-     "answer": {
-      "decision": "started",
-      "status": "ok"
-     },
-     "call": {
-      "call": "start_run",
-      "run_key": "step-runner:<execution_id>",
-      "workflow_name": "oncall"
-     }
-    },
-    {
-     "answer": {
-      "changed": 1,
-      "status": "ok"
-     },
-     "call": {
-      "call": "finish_run",
-      "run_key": "step-runner:<execution_id>",
-      "run_status": "succeeded",
-      "workflow_name": "oncall"
-     }
-    }
-   ],
+   "ledger": [],
    "outcome": "claim_refused",
    "report_json": null,
    "report_md": null,
    "run_key": "step-runner:<execution_id>",
-   "run_status": "succeeded",
+   "run_status": null,
    "submit_file": null
   },
   "collector-gap": {
@@ -8460,31 +8436,7 @@
      "step": "investigation-request-pick"
     }
    ],
-   "ledger": [
-    {
-     "answer": {
-      "decision": "started",
-      "status": "ok"
-     },
-     "call": {
-      "call": "start_run",
-      "run_key": "step-runner:<execution_id>",
-      "workflow_name": "oncall"
-     }
-    },
-    {
-     "answer": {
-      "changed": 1,
-      "status": "ok"
-     },
-     "call": {
-      "call": "finish_run",
-      "run_key": "step-runner:<execution_id>",
-      "run_status": "succeeded",
-      "workflow_name": "oncall"
-     }
-    }
-   ],
+   "ledger": [],
    "outcome": "no_request",
    "report_json": {
     "proposed_fix": null,
@@ -8506,7 +8458,7 @@
    },
    "report_md": "# On-call report 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\n\n- Verdict: real\n- Server: lab-f\n- Family: blocking\n- First metric: Blocking Detected\n\n## Root cause\n\n> Lite returned 4 blocked process reports for lab-f in the hour before the claim. One session was the head blocker in all of them, sleeping inside an open transaction, and the longest wait was 67300 ms.\n\n## Summary\n\n> Lite returned 4 blocked process reports for lab-f in the hour before the claim. One session was the head blocker in all of them, sleeping inside an open transaction, and the longest wait was 67300 ms.\n\n## Evidence\n\n- get_blocked_process_reports: reports_returned=4 (verified)\n- get_blocking_stats: max_wait_ms=67300 (verified)\n",
    "run_key": "step-runner:<execution_id>",
-   "run_status": "succeeded",
+   "run_status": null,
    "submit_file": {
     "claim_id": "c2f81d36-9e47-4a05-b1d8-60a7e3f25c19",
     "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{\"server_name\":\"lab-f\",\"hours_back\":1,\"as_of\":\"2026-02-03T14:21:00.000000Z\"},\"key_numbers\":\"reports_returned=4\",\"basis\":\"verified\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{\"server_name\":\"lab-f\",\"hours_back\":1,\"as_of\":\"2026-02-03T14:21:00.000000Z\"},\"key_numbers\":\"max_wait_ms=67300\",\"basis\":\"verified\"}]",
