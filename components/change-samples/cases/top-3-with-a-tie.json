@@ -1,0 +1,146 @@
+{
+  "why": "Three wait types tie at 500 for the second place, and the answer lists them out of order. The top three are WAIT_A, then WAIT_B and WAIT_C by name. WAIT_D and WAIT_E are not judged.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T08:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T08:00:00Z"},
+      "confirm": {"start": "2026-03-10T08:00:00Z", "end": "2026-03-10T13:00:00Z"}
+    },
+    "answers": {
+      "wait_stats": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "wait_types_returned": 5,
+        "truncated": false,
+        "order": "total_wait_time_ms_desc",
+        "waits": [
+          {"wait_type": "WAIT_D", "total_wait_time_ms": 500, "waiting_tasks": 10},
+          {"wait_type": "WAIT_C", "total_wait_time_ms": 500, "waiting_tasks": 10},
+          {"wait_type": "WAIT_E", "total_wait_time_ms": 100, "waiting_tasks": 10},
+          {"wait_type": "WAIT_B", "total_wait_time_ms": 500, "waiting_tasks": 10},
+          {"wait_type": "WAIT_A", "total_wait_time_ms": 900, "waiting_tasks": 10}
+        ]
+      },
+      "wait_trend": {
+        "WAIT_D": {
+          "server": "lab-f",
+          "wait_type": "WAIT_D",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 100, "signal_wait_time_ms_per_second": 10.0, "peak_wait_time_ms_per_second": 110},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 110, "signal_wait_time_ms_per_second": 11.0, "peak_wait_time_ms_per_second": 120},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 120, "signal_wait_time_ms_per_second": 12.0, "peak_wait_time_ms_per_second": 130}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        },
+        "WAIT_C": {
+          "server": "lab-f",
+          "wait_type": "WAIT_C",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 101, "signal_wait_time_ms_per_second": 10.1, "peak_wait_time_ms_per_second": 111},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 111, "signal_wait_time_ms_per_second": 11.1, "peak_wait_time_ms_per_second": 121},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 121, "signal_wait_time_ms_per_second": 12.1, "peak_wait_time_ms_per_second": 131}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        },
+        "WAIT_E": {
+          "server": "lab-f",
+          "wait_type": "WAIT_E",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 102, "signal_wait_time_ms_per_second": 10.2, "peak_wait_time_ms_per_second": 112},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 112, "signal_wait_time_ms_per_second": 11.2, "peak_wait_time_ms_per_second": 122},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 122, "signal_wait_time_ms_per_second": 12.2, "peak_wait_time_ms_per_second": 132}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        },
+        "WAIT_B": {
+          "server": "lab-f",
+          "wait_type": "WAIT_B",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 103, "signal_wait_time_ms_per_second": 10.3, "peak_wait_time_ms_per_second": 113},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 113, "signal_wait_time_ms_per_second": 11.3, "peak_wait_time_ms_per_second": 123},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 123, "signal_wait_time_ms_per_second": 12.3, "peak_wait_time_ms_per_second": 133}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        },
+        "WAIT_A": {
+          "server": "lab-f",
+          "wait_type": "WAIT_A",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 104, "signal_wait_time_ms_per_second": 10.4, "peak_wait_time_ms_per_second": 114},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 114, "signal_wait_time_ms_per_second": 11.4, "peak_wait_time_ms_per_second": 124},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 124, "signal_wait_time_ms_per_second": 12.4, "peak_wait_time_ms_per_second": 134}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        }
+      },
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {"time": "2026-03-09T03:00:00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-09T04:00:00Z", "value": 205, "elapsed_ms_per_second": 205, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 210},
+          {"time": "2026-03-10T03:00:00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
+          {"time": "2026-03-10T08:00:00Z", "value": 212, "elapsed_ms_per_second": 212, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 217}
+        ],
+        "effective_start": "2026-03-09T03:00:00.0000000",
+        "window_truncated": false
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "outcomes": [
+      {"name": "wait_time_ms_per_second:WAIT_A", "status": "ok"},
+      {"name": "wait_time_ms_per_second:WAIT_B", "status": "ok"},
+      {"name": "wait_time_ms_per_second:WAIT_C", "status": "ok"},
+      {"name": "query_store_elapsed_ms_per_second", "status": "ok"}
+    ],
+    "metrics": [
+      {
+        "metric": {"name": "wait_time_ms_per_second:WAIT_A", "unit": "ms"},
+        "baseline": [104],
+        "current": [114],
+        "confirm": [124],
+        "thresholds": {"min_absolute": 50, "min_relative": 0.2, "min_samples": 10}
+      },
+      {
+        "metric": {"name": "wait_time_ms_per_second:WAIT_B", "unit": "ms"},
+        "baseline": [103],
+        "current": [113],
+        "confirm": [123],
+        "thresholds": {"min_absolute": 50, "min_relative": 0.2, "min_samples": 10}
+      },
+      {
+        "metric": {"name": "wait_time_ms_per_second:WAIT_C", "unit": "ms"},
+        "baseline": [101],
+        "current": [111],
+        "confirm": [121],
+        "thresholds": {"min_absolute": 50, "min_relative": 0.2, "min_samples": 10}
+      },
+      {
+        "metric": {"name": "query_store_elapsed_ms_per_second", "unit": "ms"},
+        "baseline": [210, 205],
+        "current": [211],
+        "confirm": [212],
+        "thresholds": {"min_absolute": 50, "min_samples": 5}
+      }
+    ]
+  }
+}

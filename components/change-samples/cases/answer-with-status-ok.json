@@ -1,0 +1,124 @@
+{
+  "why": "An answer that says status ok is data, as an answer with no status is. It is not an unknown word.",
+  "input": {
+    "windows": {
+      "baseline": {
+        "start": "2026-03-09T03:00:00Z",
+        "end": "2026-03-09T08:00:00Z"
+      },
+      "current": {
+        "start": "2026-03-10T03:00:00Z",
+        "end": "2026-03-10T08:00:00Z"
+      },
+      "confirm": {
+        "start": "2026-03-10T08:00:00Z",
+        "end": "2026-03-10T13:00:00Z"
+      }
+    },
+    "answers": {
+      "wait_stats": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "wait_types_returned": 1,
+        "truncated": false,
+        "order": "total_wait_time_ms_desc",
+        "waits": [
+          {
+            "wait_type": "CXPACKET",
+            "total_wait_time_ms": 1000,
+            "waiting_tasks": 10
+          }
+        ],
+        "status": "ok"
+      },
+      "wait_trend": {
+        "CXPACKET": {
+          "server": "lab-f",
+          "wait_type": "CXPACKET",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {
+              "time": "2026-03-09T03:00:00.0000000",
+              "wait_time_ms_per_second": 101,
+              "signal_wait_time_ms_per_second": 10.1,
+              "peak_wait_time_ms_per_second": 111
+            },
+            {
+              "time": "2026-03-10T03:00:00.0000000",
+              "wait_time_ms_per_second": 102,
+              "signal_wait_time_ms_per_second": 10.2,
+              "peak_wait_time_ms_per_second": 112
+            },
+            {
+              "time": "2026-03-10T08:00:00.0000000",
+              "wait_time_ms_per_second": 103,
+              "signal_wait_time_ms_per_second": 10.3,
+              "peak_wait_time_ms_per_second": 113
+            }
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false,
+          "status": "ok"
+        }
+      },
+      "query_store_duration_trend": {
+        "status": "not_collected",
+        "message": "This engine cannot run Query Store."
+      }
+    }
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": true,
+    "outcomes": [
+      {
+        "name": "wait_time_ms_per_second:CXPACKET",
+        "status": "ok",
+        "windows": {
+          "baseline": {
+            "samples": 1,
+            "dropped_partial": 0,
+            "dropped_null": 0
+          },
+          "current": {
+            "samples": 1,
+            "dropped_partial": 0,
+            "dropped_null": 0
+          },
+          "confirm": {
+            "samples": 1,
+            "dropped_partial": 0,
+            "dropped_null": 0
+          }
+        }
+      },
+      {
+        "name": "query_store_elapsed_ms_per_second",
+        "status": "not_collected"
+      }
+    ],
+    "metrics": [
+      {
+        "metric": {
+          "name": "wait_time_ms_per_second:CXPACKET",
+          "unit": "ms"
+        },
+        "baseline": [
+          101
+        ],
+        "current": [
+          102
+        ],
+        "confirm": [
+          103
+        ],
+        "thresholds": {
+          "min_absolute": 50,
+          "min_relative": 0.2,
+          "min_samples": 10
+        }
+      }
+    ]
+  }
+}

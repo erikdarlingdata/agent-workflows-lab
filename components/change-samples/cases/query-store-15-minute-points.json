@@ -1,0 +1,626 @@
+{
+  "why": "A Query Store series of 15-minute points. The span is read from the answer, so every point of a 5-hour window counts (the last one ends at the window end), and min_samples is 20, which covers 300 minutes. The config does not set it.",
+  "input": {
+    "windows": {
+      "baseline": {
+        "start": "2026-03-09T03:00:00Z",
+        "end": "2026-03-09T08:00:00Z"
+      },
+      "current": {
+        "start": "2026-03-10T03:00:00Z",
+        "end": "2026-03-10T08:00:00Z"
+      },
+      "confirm": {
+        "start": "2026-03-10T08:00:00Z",
+        "end": "2026-03-10T13:00:00Z"
+      }
+    },
+    "answers": {
+      "wait_stats": {
+        "waits": []
+      },
+      "wait_trend": {},
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {
+            "time": "2026-03-09T03:00:00Z",
+            "value": 200,
+            "elapsed_ms_per_second": 200,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 205
+          },
+          {
+            "time": "2026-03-09T03:15:00Z",
+            "value": 207,
+            "elapsed_ms_per_second": 207,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 212
+          },
+          {
+            "time": "2026-03-09T03:30:00Z",
+            "value": 203,
+            "elapsed_ms_per_second": 203,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 208
+          },
+          {
+            "time": "2026-03-09T03:45:00Z",
+            "value": 210,
+            "elapsed_ms_per_second": 210,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 215
+          },
+          {
+            "time": "2026-03-09T04:00:00Z",
+            "value": 206,
+            "elapsed_ms_per_second": 206,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 211
+          },
+          {
+            "time": "2026-03-09T04:15:00Z",
+            "value": 202,
+            "elapsed_ms_per_second": 202,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 207
+          },
+          {
+            "time": "2026-03-09T04:30:00Z",
+            "value": 209,
+            "elapsed_ms_per_second": 209,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 214
+          },
+          {
+            "time": "2026-03-09T04:45:00Z",
+            "value": 205,
+            "elapsed_ms_per_second": 205,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 210
+          },
+          {
+            "time": "2026-03-09T05:00:00Z",
+            "value": 201,
+            "elapsed_ms_per_second": 201,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 206
+          },
+          {
+            "time": "2026-03-09T05:15:00Z",
+            "value": 208,
+            "elapsed_ms_per_second": 208,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 213
+          },
+          {
+            "time": "2026-03-09T05:30:00Z",
+            "value": 204,
+            "elapsed_ms_per_second": 204,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 209
+          },
+          {
+            "time": "2026-03-09T05:45:00Z",
+            "value": 200,
+            "elapsed_ms_per_second": 200,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 205
+          },
+          {
+            "time": "2026-03-09T06:00:00Z",
+            "value": 207,
+            "elapsed_ms_per_second": 207,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 212
+          },
+          {
+            "time": "2026-03-09T06:15:00Z",
+            "value": 203,
+            "elapsed_ms_per_second": 203,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 208
+          },
+          {
+            "time": "2026-03-09T06:30:00Z",
+            "value": 210,
+            "elapsed_ms_per_second": 210,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 215
+          },
+          {
+            "time": "2026-03-09T06:45:00Z",
+            "value": 206,
+            "elapsed_ms_per_second": 206,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 211
+          },
+          {
+            "time": "2026-03-09T07:00:00Z",
+            "value": 202,
+            "elapsed_ms_per_second": 202,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 207
+          },
+          {
+            "time": "2026-03-09T07:15:00Z",
+            "value": 209,
+            "elapsed_ms_per_second": 209,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 214
+          },
+          {
+            "time": "2026-03-09T07:30:00Z",
+            "value": 205,
+            "elapsed_ms_per_second": 205,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 210
+          },
+          {
+            "time": "2026-03-09T07:45:00Z",
+            "value": 201,
+            "elapsed_ms_per_second": 201,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 206
+          },
+          {
+            "time": "2026-03-10T03:00:00Z",
+            "value": 202,
+            "elapsed_ms_per_second": 202,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 207
+          },
+          {
+            "time": "2026-03-10T03:15:00Z",
+            "value": 209,
+            "elapsed_ms_per_second": 209,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 214
+          },
+          {
+            "time": "2026-03-10T03:30:00Z",
+            "value": 205,
+            "elapsed_ms_per_second": 205,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 210
+          },
+          {
+            "time": "2026-03-10T03:45:00Z",
+            "value": 212,
+            "elapsed_ms_per_second": 212,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 217
+          },
+          {
+            "time": "2026-03-10T04:00:00Z",
+            "value": 208,
+            "elapsed_ms_per_second": 208,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 213
+          },
+          {
+            "time": "2026-03-10T04:15:00Z",
+            "value": 204,
+            "elapsed_ms_per_second": 204,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 209
+          },
+          {
+            "time": "2026-03-10T04:30:00Z",
+            "value": 211,
+            "elapsed_ms_per_second": 211,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 216
+          },
+          {
+            "time": "2026-03-10T04:45:00Z",
+            "value": 207,
+            "elapsed_ms_per_second": 207,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 212
+          },
+          {
+            "time": "2026-03-10T05:00:00Z",
+            "value": 203,
+            "elapsed_ms_per_second": 203,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 208
+          },
+          {
+            "time": "2026-03-10T05:15:00Z",
+            "value": 210,
+            "elapsed_ms_per_second": 210,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 215
+          },
+          {
+            "time": "2026-03-10T05:30:00Z",
+            "value": 206,
+            "elapsed_ms_per_second": 206,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 211
+          },
+          {
+            "time": "2026-03-10T05:45:00Z",
+            "value": 202,
+            "elapsed_ms_per_second": 202,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 207
+          },
+          {
+            "time": "2026-03-10T06:00:00Z",
+            "value": 209,
+            "elapsed_ms_per_second": 209,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 214
+          },
+          {
+            "time": "2026-03-10T06:15:00Z",
+            "value": 205,
+            "elapsed_ms_per_second": 205,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 210
+          },
+          {
+            "time": "2026-03-10T06:30:00Z",
+            "value": 212,
+            "elapsed_ms_per_second": 212,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 217
+          },
+          {
+            "time": "2026-03-10T06:45:00Z",
+            "value": 208,
+            "elapsed_ms_per_second": 208,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 213
+          },
+          {
+            "time": "2026-03-10T07:00:00Z",
+            "value": 204,
+            "elapsed_ms_per_second": 204,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 209
+          },
+          {
+            "time": "2026-03-10T07:15:00Z",
+            "value": 211,
+            "elapsed_ms_per_second": 211,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 216
+          },
+          {
+            "time": "2026-03-10T07:30:00Z",
+            "value": 207,
+            "elapsed_ms_per_second": 207,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 212
+          },
+          {
+            "time": "2026-03-10T07:45:00Z",
+            "value": 203,
+            "elapsed_ms_per_second": 203,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 208
+          },
+          {
+            "time": "2026-03-10T08:00:00Z",
+            "value": 201,
+            "elapsed_ms_per_second": 201,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 206
+          },
+          {
+            "time": "2026-03-10T08:15:00Z",
+            "value": 208,
+            "elapsed_ms_per_second": 208,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 213
+          },
+          {
+            "time": "2026-03-10T08:30:00Z",
+            "value": 204,
+            "elapsed_ms_per_second": 204,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 209
+          },
+          {
+            "time": "2026-03-10T08:45:00Z",
+            "value": 211,
+            "elapsed_ms_per_second": 211,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 216
+          },
+          {
+            "time": "2026-03-10T09:00:00Z",
+            "value": 207,
+            "elapsed_ms_per_second": 207,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 212
+          },
+          {
+            "time": "2026-03-10T09:15:00Z",
+            "value": 203,
+            "elapsed_ms_per_second": 203,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 208
+          },
+          {
+            "time": "2026-03-10T09:30:00Z",
+            "value": 210,
+            "elapsed_ms_per_second": 210,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 215
+          },
+          {
+            "time": "2026-03-10T09:45:00Z",
+            "value": 206,
+            "elapsed_ms_per_second": 206,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 211
+          },
+          {
+            "time": "2026-03-10T10:00:00Z",
+            "value": 202,
+            "elapsed_ms_per_second": 202,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 207
+          },
+          {
+            "time": "2026-03-10T10:15:00Z",
+            "value": 209,
+            "elapsed_ms_per_second": 209,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 214
+          },
+          {
+            "time": "2026-03-10T10:30:00Z",
+            "value": 205,
+            "elapsed_ms_per_second": 205,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 210
+          },
+          {
+            "time": "2026-03-10T10:45:00Z",
+            "value": 201,
+            "elapsed_ms_per_second": 201,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 206
+          },
+          {
+            "time": "2026-03-10T11:00:00Z",
+            "value": 208,
+            "elapsed_ms_per_second": 208,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 213
+          },
+          {
+            "time": "2026-03-10T11:15:00Z",
+            "value": 204,
+            "elapsed_ms_per_second": 204,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 209
+          },
+          {
+            "time": "2026-03-10T11:30:00Z",
+            "value": 211,
+            "elapsed_ms_per_second": 211,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 216
+          },
+          {
+            "time": "2026-03-10T11:45:00Z",
+            "value": 207,
+            "elapsed_ms_per_second": 207,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 212
+          },
+          {
+            "time": "2026-03-10T12:00:00Z",
+            "value": 203,
+            "elapsed_ms_per_second": 203,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 208
+          },
+          {
+            "time": "2026-03-10T12:15:00Z",
+            "value": 210,
+            "elapsed_ms_per_second": 210,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 215
+          },
+          {
+            "time": "2026-03-10T12:30:00Z",
+            "value": 206,
+            "elapsed_ms_per_second": 206,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 211
+          },
+          {
+            "time": "2026-03-10T12:45:00Z",
+            "value": 202,
+            "elapsed_ms_per_second": 202,
+            "execution_count": 100,
+            "executions_per_second": 0.03,
+            "peak_elapsed_ms_per_second": 207
+          }
+        ],
+        "effective_start": "2026-03-09T03:00:00.0000000",
+        "window_truncated": false
+      }
+    }
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": true,
+    "outcomes": [
+      {
+        "name": "wait_time_ms_per_second",
+        "status": "not_collected",
+        "reasons_mention": [
+          "lists no wait type"
+        ]
+      },
+      {
+        "name": "query_store_elapsed_ms_per_second",
+        "status": "ok",
+        "windows": {
+          "baseline": {
+            "samples": 20,
+            "dropped_partial": 0,
+            "dropped_null": 0
+          },
+          "current": {
+            "samples": 20,
+            "dropped_partial": 0,
+            "dropped_null": 0
+          },
+          "confirm": {
+            "samples": 20,
+            "dropped_partial": 0,
+            "dropped_null": 0
+          }
+        }
+      }
+    ],
+    "metrics": [
+      {
+        "metric": {
+          "name": "query_store_elapsed_ms_per_second",
+          "unit": "ms"
+        },
+        "baseline": [
+          200,
+          207,
+          203,
+          210,
+          206,
+          202,
+          209,
+          205,
+          201,
+          208,
+          204,
+          200,
+          207,
+          203,
+          210,
+          206,
+          202,
+          209,
+          205,
+          201
+        ],
+        "current": [
+          202,
+          209,
+          205,
+          212,
+          208,
+          204,
+          211,
+          207,
+          203,
+          210,
+          206,
+          202,
+          209,
+          205,
+          212,
+          208,
+          204,
+          211,
+          207,
+          203
+        ],
+        "confirm": [
+          201,
+          208,
+          204,
+          211,
+          207,
+          203,
+          210,
+          206,
+          202,
+          209,
+          205,
+          201,
+          208,
+          204,
+          211,
+          207,
+          203,
+          210,
+          206,
+          202
+        ],
+        "thresholds": {
+          "min_absolute": 50,
+          "min_samples": 20
+        }
+      }
+    ]
+  }
+}

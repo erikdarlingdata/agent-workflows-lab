@@ -1,0 +1,96 @@
+{
+  "why": "A null rate is dropped and never read as 0.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T08:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T08:00:00Z"},
+      "confirm": {"start": "2026-03-10T08:00:00Z", "end": "2026-03-10T13:00:00Z"}
+    },
+    "answers": {
+      "wait_stats": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "wait_types_returned": 1,
+        "truncated": false,
+        "order": "total_wait_time_ms_desc",
+        "waits": [
+          {"wait_type": "CXPACKET", "total_wait_time_ms": 100, "waiting_tasks": 10}
+        ]
+      },
+      "wait_trend": {
+        "CXPACKET": {
+          "server": "lab-f",
+          "wait_type": "CXPACKET",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 100, "signal_wait_time_ms_per_second": 10.0, "peak_wait_time_ms_per_second": 110},
+            {"time": "2026-03-09T03:30:00.0000000", "wait_time_ms_per_second": null},
+            {"time": "2026-03-09T04:00:00.0000000", "wait_time_ms_per_second": 102, "signal_wait_time_ms_per_second": 10.2, "peak_wait_time_ms_per_second": 112},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 200, "signal_wait_time_ms_per_second": 20.0, "peak_wait_time_ms_per_second": 210},
+            {"time": "2026-03-10T03:30:00.0000000", "wait_time_ms_per_second": null},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 205, "signal_wait_time_ms_per_second": 20.5, "peak_wait_time_ms_per_second": 215}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        }
+      },
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {"time": "2026-03-09T03:00:00Z", "value": null, "elapsed_ms_per_second": null, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": null},
+          {"time": "2026-03-09T04:00:00Z", "value": 205, "elapsed_ms_per_second": 205, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 210},
+          {"time": "2026-03-10T03:00:00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-10T08:00:00Z", "value": 212, "elapsed_ms_per_second": 212, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 217}
+        ],
+        "effective_start": "2026-03-09T03:00:00.0000000",
+        "window_truncated": false
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "outcomes": [
+      {
+        "name": "wait_time_ms_per_second:CXPACKET",
+        "status": "ok",
+        "windows": {
+          "baseline": {"samples": 2, "dropped_partial": 0, "dropped_null": 1},
+          "current": {"samples": 1, "dropped_partial": 0, "dropped_null": 1},
+          "confirm": {"samples": 1, "dropped_partial": 0, "dropped_null": 0}
+        },
+        "reasons_mention": [
+          "dropped 1 null"
+        ]
+      },
+      {
+        "name": "query_store_elapsed_ms_per_second",
+        "status": "ok",
+        "windows": {
+          "baseline": {"samples": 1, "dropped_partial": 0, "dropped_null": 1},
+          "current": {"samples": 1, "dropped_partial": 0, "dropped_null": 0},
+          "confirm": {"samples": 1, "dropped_partial": 0, "dropped_null": 0}
+        }
+      }
+    ],
+    "metrics": [
+      {
+        "metric": {"name": "wait_time_ms_per_second:CXPACKET", "unit": "ms"},
+        "baseline": [100, 102],
+        "current": [200],
+        "confirm": [205],
+        "thresholds": {"min_absolute": 50, "min_relative": 0.2, "min_samples": 10}
+      },
+      {
+        "metric": {"name": "query_store_elapsed_ms_per_second", "unit": "ms"},
+        "baseline": [205],
+        "current": [210],
+        "confirm": [212],
+        "thresholds": {"min_absolute": 50, "min_samples": 5}
+      }
+    ]
+  }
+}

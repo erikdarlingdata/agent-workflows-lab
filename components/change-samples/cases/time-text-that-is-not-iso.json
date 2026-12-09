@@ -1,0 +1,131 @@
+{
+  "why": "A time with Arabic-Indic digits, a time with no-break spaces around it and a time with the offset -00:00 are not read. The first two are not ISO 8601 text, and -00:00 is not Z or +00:00. Each metric is a precondition.",
+  "input": {
+    "windows": {
+      "baseline": {
+        "start": "2026-03-09T03:00:00Z",
+        "end": "2026-03-09T08:00:00Z"
+      },
+      "current": {
+        "start": "2026-03-10T03:00:00Z",
+        "end": "2026-03-10T08:00:00Z"
+      },
+      "confirm": {
+        "start": "2026-03-10T08:00:00Z",
+        "end": "2026-03-10T13:00:00Z"
+      }
+    },
+    "answers": {
+      "wait_stats": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "wait_types_returned": 3,
+        "truncated": false,
+        "order": "total_wait_time_ms_desc",
+        "waits": [
+          {
+            "wait_type": "CXPACKET",
+            "total_wait_time_ms": 1000,
+            "waiting_tasks": 10
+          },
+          {
+            "wait_type": "PAGEIOLATCH_SH",
+            "total_wait_time_ms": 999,
+            "waiting_tasks": 10
+          },
+          {
+            "wait_type": "SOS_SCHEDULER_YIELD",
+            "total_wait_time_ms": 998,
+            "waiting_tasks": 10
+          }
+        ]
+      },
+      "wait_trend": {
+        "CXPACKET": {
+          "server": "lab-f",
+          "wait_type": "CXPACKET",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {
+              "time": "\u0662\u0660\u0662\u0666-03-09T03:00:00",
+              "wait_time_ms_per_second": 101,
+              "signal_wait_time_ms_per_second": 10.1,
+              "peak_wait_time_ms_per_second": 111
+            }
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        },
+        "PAGEIOLATCH_SH": {
+          "server": "lab-f",
+          "wait_type": "PAGEIOLATCH_SH",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {
+              "time": "\u00a02026-03-09T03:00:00\u00a0",
+              "wait_time_ms_per_second": 101,
+              "signal_wait_time_ms_per_second": 10.1,
+              "peak_wait_time_ms_per_second": 111
+            }
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        },
+        "SOS_SCHEDULER_YIELD": {
+          "server": "lab-f",
+          "wait_type": "SOS_SCHEDULER_YIELD",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {
+              "time": "2026-03-09T03:00:00-00:00",
+              "wait_time_ms_per_second": 101,
+              "signal_wait_time_ms_per_second": 10.1,
+              "peak_wait_time_ms_per_second": 111
+            }
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": false
+        }
+      },
+      "query_store_duration_trend": {
+        "status": "not_collected",
+        "message": "This engine cannot run Query Store."
+      }
+    }
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": true,
+    "metrics": [],
+    "outcomes": [
+      {
+        "name": "wait_time_ms_per_second:CXPACKET",
+        "status": "precondition",
+        "reasons_mention": [
+          "is not an ISO 8601 time"
+        ]
+      },
+      {
+        "name": "wait_time_ms_per_second:PAGEIOLATCH_SH",
+        "status": "precondition",
+        "reasons_mention": [
+          "is not an ISO 8601 time"
+        ]
+      },
+      {
+        "name": "wait_time_ms_per_second:SOS_SCHEDULER_YIELD",
+        "status": "precondition",
+        "reasons_mention": [
+          "is not UTC"
+        ]
+      },
+      {
+        "name": "query_store_elapsed_ms_per_second",
+        "status": "not_collected"
+      }
+    ]
+  }
+}
