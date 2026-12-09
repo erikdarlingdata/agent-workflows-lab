@@ -388,15 +388,17 @@ def hidden_gate_result(result, token):
 
 def hidden_gate_window(value, token):
     """window_start or window_end of a gate with the token hidden (#705). None stays None, and a text that mc_common.parse_time reads as a
-    time stays as it is, so a token that could not be read does not turn a good window into NOT_SHOWN. Anything else is hidden as the
-    status is, so a string, a list or an object that holds the token is not copied as given."""
+    time stays as it is when the token could not be read (None), so that does not turn a good window into NOT_SHOWN. A time is searched
+    for the token like any other text (#12): a token made only of digits can sit in the fraction of a time that a hand-written gate
+    holds, and a time with no token in it comes back as given. Anything else is hidden as the status is, so a string, a list or an
+    object that holds the token is not copied as given."""
     if value is None:
         return None
     try:
         mc.parse_time(value)
     except ValueError:
         return hidden_gate_text(value, token)
-    return value
+    return value if token is None else hidden_gate_text(value, token)
 
 
 def hidden_gates(r, token):

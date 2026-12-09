@@ -2929,6 +2929,23 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
         got = json.loads(js)["collection_health"][0]["window_end"] if js else None
         if got != f'["{mc_common.NOT_SHOWN}"]':
             found.append(f"a list with a token that could not be read: {got!r}")
+        # #12: a digits-only stand-in token that is the fraction of a time that parse_time reads is hidden there too. A time with no
+        # token in it, and a time when the token could not be read, are as given.
+        digits = "4815162"
+        for field in ("window_start", "window_end"):
+            for given, wanted in ((f"2026-01-15T03:00:00.{digits}Z", "2026-01-15T03:00:00.[hidden]Z"),
+                                  (f"2026-01-15T03:00:00.{digits}+00:00", "2026-01-15T03:00:00.[hidden]+00:00"),
+                                  ("2026-01-15T03:00:00.1234567Z", "2026-01-15T03:00:00.1234567Z"),
+                                  ("2026-01-15T03:00:00Z", "2026-01-15T03:00:00Z")):
+                _, _, js = self.report({"status": "error", "continue": False, field: given}, lambda: digits)
+                got = json.loads(js)["collection_health"][0][field] if js else None
+                if got != wanted or (wanted != given and digits in js):
+                    found.append(f"a time in {field} with the token {digits} in its fraction: {given!r} gave {got!r}")
+            gate = {"status": "error", "continue": False, field: f"2026-01-15T03:00:00.{digits}Z"}
+            _, _, js = self.report(gate, unreadable)
+            got = json.loads(js)["collection_health"][0][field] if js else None
+            if got != f"2026-01-15T03:00:00.{digits}Z":
+                found.append(f"a time in {field} with a token that could not be read: {got!r}")
         return found
 
     def time_problems(self):
@@ -3048,6 +3065,15 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
                 g["result"] = write_report.hidden_gate_result(g["result"], token)
                 g["messages"] = write_report.hidden_gate_messages(g["messages"], token)
             return r
+        def time_kept_as_given(value, token):
+            """#12: the window of the old code, where a text that parse_time reads as a time is not searched for the token."""
+            if value is None:
+                return None
+            try:
+                mc_common.parse_time(value)
+            except ValueError:
+                return write_report.hidden_gate_text(value, token)
+            return value
         without_the_second_search = cb.planted(
             "mc_common.py", "        return hidden_with_one_level_undone(text, pattern)\n",
             "        return re.sub(pattern, \"[hidden]\", text, flags=re.IGNORECASE)\n")
@@ -3079,6 +3105,8 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
             ("a number, a bool or null is not searched (#705)", write_report, "hidden_in", never_searches_a_scalar, ["number_problems"]),
             ("the window fields of a gate are copied as given (#705)", write_report, "hidden_gates", gates_without_the_windows,
              ["window_problems"]),
+            ("a window time that parse_time reads is not searched for the token (#12)", write_report, "hidden_gate_window",
+             time_kept_as_given, ["window_problems"]),
             ("the pattern of the token is built again for each string (#705)", mc_common, "split_token_regex",
              mc_common.split_token_regex.__wrapped__, ["time_problems"]),
             ("the token command may wait as long as the step", mc_common, "TOKEN_SECONDS", 25, ["hang_problems"]),
