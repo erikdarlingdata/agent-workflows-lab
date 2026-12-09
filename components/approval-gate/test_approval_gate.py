@@ -21,6 +21,7 @@ input the gate cannot read or that is incomplete.
 """
 import copy
 import glob
+import hashlib
 import io
 import json
 import os
@@ -132,6 +133,15 @@ NON_ASCII_STATEMENT = "UPDATE dbo.Users SET Location = N'Zürich → Genève' WH
 NON_ASCII_REQUEST = dict(REQUEST_INPUT, action={
     "kind": "run_sql_on_copy", "target": "StackOverflow2013 copy", "payload": {"statement": NON_ASCII_STATEMENT},
 })
+
+
+def shown_payload(shows):
+    """The payload that the approver reads in the shown text, read back from its JSON. The shown text writes each character
+    outside ASCII as an escape, so the text is compared after it is read, not as it is spelled."""
+    lines = shows.split("\n")
+    start = lines.index("Exactly this payload:") + 1
+    end = next(k for k, line in enumerate(lines) if line.startswith("Payload hash: "))
+    return json.loads("\n".join(lines[start:end]))
 
 # Each answer that does not count, and the one reason the gate must give. The gate
 # did its job when it refused these, so each is ok with continue false.
@@ -461,7 +471,7 @@ def command_line_problems():
         code, out = run_main("request", json.dumps(NON_ASCII_REQUEST, ensure_ascii=False).encode("utf-8"), "cp1252")
     except Exception as problem:  # a crash or output that is not UTF-8 is a problem, not a test error
         return problems + [f"request with a non-ASCII payload in code page 1252: {problem.__class__.__name__}"]
-    if code != 0 or NON_ASCII_STATEMENT not in out.get("shows", ""):
+    if code != 0 or shown_payload(out.get("shows", "")) != NON_ASCII_REQUEST["action"]["payload"]:
         problems.append(f"request with a non-ASCII payload in code page 1252: the approver sees {out.get('shows')!r}")
     if out.get("request", {}).get("payload_hash") != approval_gate.payload_hash(NON_ASCII_REQUEST["action"]):
         problems.append("request with a non-ASCII payload in code page 1252: the hash is not the hash of the action")
@@ -758,6 +768,34 @@ class RequestTests(unittest.TestCase):
     def test_an_action_that_could_print_as_another_action_is_refused(self):
         self.assertEqual(hidden_problems(), [])
 
+    def test_the_shown_payload_has_no_character_outside_ascii_and_the_signed_hash_is_unchanged(self):
+        # Hebrew letters (a right-to-left run), a Hangul filler, a braille blank and a Khmer vowel sign are in no category that
+        # hidden_characters refuses, so the shown text had to carry them as escapes for the approver to see them.
+        statement = "SELECT N'" + "".join(chr(c) for c in (0x5d0, 0x5d1, 0x5d2)) + "' AS a; -- " + chr(0x3164) + chr(0x2800) + chr(0x17b4) + " DROP TABLE dbo.Posts;"
+        action = dict(SELECT_ONE, payload={"statement": statement, "note": "café"})
+        got = approval_gate.request(dict(REQUEST_INPUT, action=action))
+        self.assertEqual((got["status"], got["reasons"]), ("ok", []))
+        shows = got["shows"]
+        self.assertTrue(shows.isascii(), shows)
+        self.assertEqual(shown_payload(shows), action["payload"])
+        canonical = json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        self.assertEqual(got["request"]["payload_hash"], hashlib.sha256(canonical.encode("utf-8")).hexdigest())
+
+    def test_the_shown_kind_and_target_have_no_character_outside_ascii_and_the_signed_hash_is_unchanged(self):
+        # A Hangul filler and a braille blank in the kind, a run of Hebrew letters and a Cyrillic letter in the target: none is in a
+        # category that hidden_characters refuses, so the shown kind and target carry them as escapes, as the payload does.
+        kind = "run_sql_on_copy" + chr(0x3164) + chr(0x2800)
+        target = "Server" + chr(0x5d0) + chr(0x5d1) + chr(0x5d2) + chr(0x430)
+        action = dict(SELECT_ONE, kind=kind, target=target)
+        got = approval_gate.request(dict(REQUEST_INPUT, action=action))
+        self.assertEqual((got["status"], got["reasons"]), ("ok", []))
+        shows = got["shows"]
+        self.assertTrue(shows.isascii(), shows)
+        by_label = dict(line.split(": ", 1) for line in shows.split("\n") if line.startswith(("Kind: ", "Target: ")))
+        self.assertEqual((json.loads(by_label["Kind"]), json.loads(by_label["Target"])), (kind, target))
+        canonical = json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        self.assertEqual(got["request"]["payload_hash"], hashlib.sha256(canonical.encode("utf-8")).hexdigest())
+
     def test_an_action_with_a_key_that_is_never_shown_and_a_request_with_no_link_are_refused(self):
         self.assertEqual(request_input_problems(), [])
 
@@ -908,7 +946,7 @@ class CommandLineTests(unittest.TestCase):
         stdin = json.dumps(NON_ASCII_REQUEST, ensure_ascii=False).encode("utf-8")
         code, out = self.run_gate("request", stdin, encoding="cp1252")
         self.assertEqual(code, 0, out)
-        self.assertIn(NON_ASCII_STATEMENT, out["shows"])
+        self.assertEqual(shown_payload(out["shows"])["statement"], NON_ASCII_STATEMENT)
         self.assertEqual(out["request"]["payload_hash"], approval_gate.payload_hash(NON_ASCII_REQUEST["action"]))
 
     def test_a_non_ascii_payload_in_a_file_survives_a_cp1252_host(self):
@@ -919,7 +957,7 @@ class CommandLineTests(unittest.TestCase):
                     f.write(json.dumps(NON_ASCII_REQUEST, ensure_ascii=False))
                 code, out = self.run_gate("request", b"", path, encoding="cp1252")
                 self.assertEqual(code, 0, out)
-                self.assertIn(NON_ASCII_STATEMENT, out["shows"])
+                self.assertEqual(shown_payload(out["shows"])["statement"], NON_ASCII_STATEMENT)
                 self.assertEqual(
                     out["request"]["payload_hash"], approval_gate.payload_hash(NON_ASCII_REQUEST["action"])
                 )
