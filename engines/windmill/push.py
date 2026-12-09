@@ -2,7 +2,7 @@
 
 The wmill CLI needs Node.js 19 or later, so this script does the same push with the standard library:
 
-    python engines/windmill/push.py push                  the flow and its schedule (the schedule is saved switched off)
+    python engines/windmill/push.py push                  the flow and its schedule (new: off, old: kept)
     python engines/windmill/push.py push --dry-run         lists what it would push, and pushes nothing
     python engines/windmill/push.py variable <path> --value-file <file> [--secret]
                                                            one variable, with its value read from a file outside the repo
@@ -950,10 +950,16 @@ def push(api, dry_run, out):
         if api.call("GET", api.w(f"/schedules/exists/{path}")) is True:
             api.call("POST", api.w(f"/schedules/update/{path}"),
                      {k: v for k, v in body.items() if k not in ("script_path", "is_flow")})
+            # A schedule that is already there keeps its switch (#49): a student may have switched it on in Windmill, and
+            # a push must not turn it off again. The line says what the switch is now.
+            current = api.call("GET", api.w(f"/schedules/get/{path}"))
+            state = current.get("enabled") if isinstance(current, dict) else None
+            shown = "not read" if not isinstance(state, bool) else str(state)
+            out.write(f"schedule {path} pushed (enabled: {shown}, left as it is)\n")
         else:
             api.call("POST", api.w("/schedules/create"), {"path": path, **body, "enabled": False})
-        api.call("POST", api.w(f"/schedules/setenabled/{path}"), {"enabled": bool(schedule.get("enabled"))})
-        out.write(f"schedule {path} pushed (enabled: {bool(schedule.get('enabled'))})\n")
+            api.call("POST", api.w(f"/schedules/setenabled/{path}"), {"enabled": bool(schedule.get("enabled"))})
+            out.write(f"schedule {path} pushed (enabled: {bool(schedule.get('enabled'))})\n")
     time.sleep(3)
 
 
