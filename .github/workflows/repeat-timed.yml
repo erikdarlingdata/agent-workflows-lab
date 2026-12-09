@@ -5,7 +5,7 @@
 # run, not whole files, in one job: a job bills at least a minute however short it is. tools/timed_files.py finds the methods (a test
 # method whose body, or a helper it names, reads time.monotonic, time.perf_counter or time.process_time) and runs them, and any pass
 # that fails fails the job.
-# The five LangGraph scripts have no case ids and cannot run alone (NOT_ALONE in tools/timed_files.py): ci.yml runs them as part of
+# The six LangGraph scripts and the overnight events script have no case ids and cannot run alone (NOT_ALONE in tools/timed_files.py): ci.yml runs them as part of
 # its shards.
 # The job repeat-ok fails unless the repeat job succeeded, so a repeat that failed, was cancelled or never started is not read as a
 # pass. The last job, alarm, opens or updates one issue when repeat-ok did not succeed on the daily run (see the alarm job of ci.yml,
