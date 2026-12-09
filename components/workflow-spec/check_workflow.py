@@ -1,0 +1,695 @@
+"""workflow-spec: check a workflow file (schema 1) before an engine reads it.
+
+usage: python components/workflow-spec/check_workflow.py <workflow file>
+
+The checker reads one file and writes one JSON document to standard output. The
+exit code is 0 when that document says "continue": true, and 1 otherwise.
+README.md holds the file format and the contract.
+
+    status      ok when the file was read and judged, precondition when it could not be
+                read (no file, not JSON, wrong arguments or a names file that is missing),
+                error when the checker itself failed
+    continue    true when the file has no problem
+    reasons     one line for each problem, or for each reason the file was not read.
+                A line starts with the name of the rule that refused: "<rule>: <where>: <why>"
+
+Each rule is a small function, so that the test can plant a defect in one rule
+and prove that a case catches it. Python 3.10 or later, standard library only.
+"""
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+STEPS_FILE = os.path.join(ROOT, "engines", "step-runner", "steps.json")
+TOOLS_FILES = (
+    os.path.join(ROOT, "engines", "lite-replay", "tools.json"),
+    os.path.join(ROOT, "engines", "lite-replay", "tools-investigation.json"),
+)
+
+IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+CRON_FIELD = re.compile(r"^[0-9A-Za-z*/,-]+$")
+
+# The built-in values of a path. $run.<key> is the other one: a key of `input`.
+# $run_key is GW3 of #148: <engine>:<execution_id>.
+DOLLAR_VALUES = ("$engine", "$execution_id", "$run_key", "$run_at", "$now", "$resume_url")
+
+FILE_KEYS = ("schema", "workflow", "trigger", "input", "parts", "report", "ledger", "approval")
+REQUIRED_KEYS = ("schema", "workflow", "trigger", "parts", "report", "ledger")
+TRIGGER_KEYS = ("schedule", "poll_minutes", "manual")
+LEDGER_KEYS = ("step", "start_after", "run_key")
+APPROVAL_KEYS = ("after", "check", "decide", "then")
+ENTRY_KEYS = ("id", "step", "tool", "for_each", "as", "do", "key", "collect", "in", "when", "on_false", "tries", "effect")
+KINDS = ("step", "tool", "for_each")
+EFFECT_KEYS = ("key", "around")
+ON_FALSE_WORDS = ("stop", "go_on")
+
+# The order of rule 1 of #148: parts, report, finish_run, approval. A section reads the ids of the sections before it.
+SECTIONS = ("parts", "report", "then")
+SECTIONS_BEFORE = {"parts": (), "report": ("parts",), "then": ("parts", "report")}
+# The approval step whose answer `then` reads, as `decide.output.approved` (GW16).
+DECIDE_ID = "decide"
+
+
+def shown(value):
+    """A short form of a value for a reason."""
+    text = repr(value)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+def reason(rule, where, text):
+    return f"{rule}: {where}: {text}"
+
+
+def is_int(value):
+    return type(value) is int
+
+
+def describe(label, index, entry):
+    """Where an entry is: `parts[2] (gate)`."""
+    name = entry.get("id") if isinstance(entry, dict) else None
+    return f"{label}[{index}] ({name})" if isinstance(name, str) else f"{label}[{index}]"
+
+
+def entries_of(value):
+    """The entries of a list, and nothing for a value that is not a list (file-shape reports that)."""
+    return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+
+
+def all_entries(doc):
+    """Every entry of the file with where it is, in file order: (where, entry), nested entries after their loop."""
+    found = []
+
+    def visit(entries, label):
+        if not isinstance(entries, list):
+            return
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                found.append((f"{label}[{index}]", entry))
+                continue
+            where = describe(label, index, entry)
+            found.append((where, entry))
+            if "for_each" in entry:
+                visit(entry.get("do"), f"{where}.do")
+
+    visit(doc.get("parts"), "parts")
+    visit(doc.get("report"), "report")
+    approval = doc.get("approval")
+    if isinstance(approval, dict):
+        visit(approval.get("then"), "approval.then")
+    return found
+
+
+# ---------------------------------------------------------------- the names files
+
+
+def read_names(path, key):
+    with open(path, encoding="utf-8") as handle:
+        doc = json.load(handle)
+    return {item["name"] for item in doc[key]}
+
+
+def load_names():
+    """The step names of steps.json and the tool names of both Lite files."""
+    steps = read_names(STEPS_FILE, "steps")
+    tools = set()
+    for path in TOOLS_FILES:
+        tools |= read_names(path, "tools")
+    return steps, tools
+
+
+# ---------------------------------------------------------------- the shape of the file
+
+
+def check_file_shape(doc):
+    """The top-level keys, schema 1, the workflow name, and the shape of input, ledger and approval."""
+    rule = "file-shape"
+    problems = []
+    if not isinstance(doc, dict):
+        return [reason(rule, "file", f"the file is not a JSON object: {shown(doc)}")]
+    for key in doc:
+        if key not in FILE_KEYS:
+            problems.append(reason(rule, key, "is not a key of schema 1"))
+    for key in REQUIRED_KEYS:
+        if key not in doc:
+            problems.append(reason(rule, key, "is required and missing"))
+    if "schema" in doc and not (is_int(doc["schema"]) and doc["schema"] == 1):
+        problems.append(reason(rule, "schema", f"must be 1, got {shown(doc['schema'])}"))
+    if "workflow" in doc and not (isinstance(doc["workflow"], str) and doc["workflow"].strip()):
+        problems.append(reason(rule, "workflow", f"must be a non-empty string, got {shown(doc['workflow'])}"))
+    for key in ("parts", "report"):
+        if key in doc and not isinstance(doc[key], list):
+            problems.append(reason(rule, key, f"must be a list of entries, got {shown(doc[key])}"))
+    if "input" in doc:
+        keys = doc["input"]
+        if not isinstance(keys, list) or not all(isinstance(k, str) and IDENT.match(k) for k in keys):
+            problems.append(reason(rule, "input", f"must be a list of key names, got {shown(keys)}"))
+        elif len(set(keys)) != len(keys):
+            problems.append(reason(rule, "input", "names a key twice"))
+    if "ledger" in doc:
+        problems += object_keys_problems(rule, "ledger", doc["ledger"], LEDGER_KEYS, text_keys=LEDGER_KEYS)
+    if "approval" in doc:
+        problems += object_keys_problems(rule, "approval", doc["approval"], APPROVAL_KEYS, text_keys=("after", "check", "decide"))
+        approval = doc["approval"]
+        if isinstance(approval, dict) and "then" in approval and not isinstance(approval["then"], list):
+            problems.append(reason(rule, "approval.then", f"must be a list of entries, got {shown(approval['then'])}"))
+    return problems
+
+
+def object_keys_problems(rule, label, value, keys, text_keys):
+    """An object that has exactly these keys, and text in the text keys."""
+    if not isinstance(value, dict):
+        return [reason(rule, label, f"must be an object, got {shown(value)}")]
+    problems = []
+    for key in value:
+        if key not in keys:
+            problems.append(reason(rule, f"{label}.{key}", "is not a key of this object"))
+    for key in keys:
+        if key not in value:
+            problems.append(reason(rule, f"{label}.{key}", "is required and missing"))
+        elif key in text_keys and not (isinstance(value[key], str) and value[key]):
+            problems.append(reason(rule, f"{label}.{key}", f"must be a non-empty string, got {shown(value[key])}"))
+    return problems
+
+
+def check_trigger(trigger):
+    """A trigger is a cron schedule (UTC, five fields) or poll_minutes, and may allow a manual run."""
+    rule = "trigger"
+    if not isinstance(trigger, dict):
+        return [reason(rule, "trigger", f"must be an object, got {shown(trigger)}")]
+    problems = []
+    for key in trigger:
+        if key not in TRIGGER_KEYS:
+            problems.append(reason(rule, f"trigger.{key}", "is not a key of a trigger"))
+    given = [key for key in ("schedule", "poll_minutes") if key in trigger]
+    if len(given) != 1:
+        problems.append(reason(rule, "trigger", f"needs exactly one of schedule and poll_minutes, has {len(given)}"))
+    if "schedule" in trigger:
+        value = trigger["schedule"]
+        fields = value.split() if isinstance(value, str) else []
+        if len(fields) != 5 or not all(CRON_FIELD.match(field) for field in fields):
+            problems.append(reason(rule, "trigger.schedule", f"must be a cron line of five fields, got {shown(value)}"))
+    if "poll_minutes" in trigger:
+        value = trigger["poll_minutes"]
+        if not (is_int(value) and value >= 1):
+            problems.append(reason(rule, "trigger.poll_minutes", f"must be a whole number of 1 or more, got {shown(value)}"))
+    if "manual" in trigger and not isinstance(trigger["manual"], bool):
+        problems.append(reason(rule, "trigger.manual", f"must be true or false, got {shown(trigger['manual'])}"))
+    return problems
+
+
+# ---------------------------------------------------------------- one entry
+
+
+def check_entry_kind(entry, where):
+    """An entry is an object with a valid id, exactly one of step, tool and for_each, and no key of another shape."""
+    rule = "entry-kind"
+    if not isinstance(entry, dict):
+        return [reason(rule, where, f"an entry is an object, got {shown(entry)}")]
+    problems = []
+    name = entry.get("id")
+    if not (isinstance(name, str) and IDENT.match(name)):
+        problems.append(reason(rule, where, f"id must be letters, digits and _ and not start with a digit, got {shown(name)}"))
+    kinds = [kind for kind in KINDS if kind in entry]
+    if len(kinds) != 1:
+        problems.append(reason(rule, where, f"needs exactly one of step, tool and for_each, has {len(kinds)}"))
+    for key in entry:
+        if key not in ENTRY_KEYS:
+            problems.append(reason(rule, where, f"{key} is not a key of an entry"))
+    for kind in ("step", "tool"):
+        if kind in entry and not (isinstance(entry[kind], str) and entry[kind]):
+            problems.append(reason(rule, where, f"{kind} must be a name, got {shown(entry[kind])}"))
+    return problems
+
+
+def check_unique_ids(doc):
+    """Every id is unique across the whole file, nested entries and the approval step `decide` included."""
+    rule = "unique-id"
+    seen = {}
+    problems = []
+    if isinstance(doc.get("approval"), dict):
+        seen[DECIDE_ID] = "the approval step"
+    for where, entry in all_entries(doc):
+        name = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(name, str):
+            continue
+        if name in seen:
+            problems.append(reason(rule, where, f"id {name} is already used by {seen[name]}"))
+        else:
+            seen[name] = where
+    return problems
+
+
+def check_step_name(name, steps, where):
+    """A step names an entry of engines/step-runner/steps.json."""
+    if isinstance(name, str) and name in steps:
+        return []
+    return [reason("step-name", where, f"step {shown(name)} is not in steps.json")]
+
+
+def check_tool_name(name, tools, where):
+    """A tool names a Lite read of engines/lite-replay/tools.json or tools-investigation.json."""
+    if isinstance(name, str) and name in tools:
+        return []
+    return [reason("tool-name", where, f"tool {shown(name)} is not in tools.json or tools-investigation.json")]
+
+
+def check_on_false(entry, where):
+    """on_false is stop (the default) or go_on."""
+    if "on_false" in entry and entry["on_false"] not in ON_FALSE_WORDS:
+        return [reason("on-false-word", where, f"on_false must be stop or go_on, got {shown(entry['on_false'])}")]
+    return []
+
+
+def check_tries(entry, where):
+    """tries is a whole number of 1 or more, and only on a step entry."""
+    if "tries" not in entry:
+        return []
+    problems = []
+    if "step" not in entry:
+        problems.append(reason("tries-only-on-step", where, "tries is only for a step entry"))
+    if not (is_int(entry["tries"]) and entry["tries"] >= 1):
+        problems.append(reason("tries-only-on-step", where, f"tries must be a whole number of 1 or more, got {shown(entry['tries'])}"))
+    return problems
+
+
+def check_for_each_shape(entry, where, used_ids):
+    """A for_each entry has `as` (a name no id uses) and `do` (a list). as, do, key and collect belong to no other entry."""
+    rule = "for-each-shape"
+    if "for_each" not in entry:
+        return [reason(rule, where, f"{key} is only for a for_each entry") for key in ("as", "do", "key", "collect") if key in entry]
+    problems = []
+    name = entry.get("as")
+    if not (isinstance(name, str) and IDENT.match(name)):
+        problems.append(reason(rule, where, f"as must name the item, got {shown(name)}"))
+    elif name in used_ids:
+        problems.append(reason(rule, where, f"as {name} is also an id of this file"))
+    if not isinstance(entry.get("do"), list):
+        problems.append(reason(rule, where, f"do must be a list of entries, got {shown(entry.get('do'))}"))
+    return problems
+
+
+def check_nested_for_each(entry, where):
+    """No for_each inside the do list of a for_each (GW15)."""
+    if "for_each" not in entry or not isinstance(entry.get("do"), list):
+        return []
+    problems = []
+    for index, inner in enumerate(entry["do"]):
+        if isinstance(inner, dict) and "for_each" in inner:
+            problems.append(reason("nested-for-each", describe(f"{where}.do", index, inner), "a for_each inside a for_each is refused, loop once over flat rows"))
+    return problems
+
+
+# ---------------------------------------------------------------- paths and scope
+
+
+def dollar_value_problem(path, input_keys):
+    """None for an allowed $ value, else why not. $run needs a key of `input`, a built-in value has no fields."""
+    root, _, rest = path.partition(".")
+    if root == "$run":
+        if rest in input_keys:
+            return None
+        return f"{path} needs $run.<key> with a key of input"
+    if root in DOLLAR_VALUES:
+        return None if not rest else f"{root} has no fields"
+    return f"{root} is not a value of the file: the values are {', '.join(DOLLAR_VALUES)} and $run.<key>"
+
+
+def exports_of(entry):
+    """The names an entry makes readable to the entries after it: its id, and for a loop only its own id."""
+    name = entry.get("id")
+    return [(name, kind_of(entry))] if isinstance(name, str) else []
+
+
+def kind_of(entry):
+    for kind in KINDS:
+        if kind in entry:
+            return kind
+    return "step"
+
+
+def readable_in_list(entries, index):
+    """The ids of the entries that run before entries[index] in its own list."""
+    names = {}
+    for entry in entries[:index]:
+        if isinstance(entry, dict):
+            for name, kind in exports_of(entry):
+                names[name] = kind
+    return names
+
+
+def scope_at(entries, index, outer):
+    """What an entry can read: the outer names, and the entries before it in its list."""
+    scope = dict(outer)
+    scope.update(readable_in_list(entries, index))
+    return scope
+
+
+def sections_before(section):
+    return SECTIONS_BEFORE[section]
+
+
+def outer_scope(doc, section):
+    """The ids that a section reads from the sections before it (a whole list of each: they ran first)."""
+    scope = {}
+    for earlier in sections_before(section):
+        entries = list_of_section(doc, earlier)
+        scope.update(scope_at(entries, len(entries), {}))
+    if section == "then":
+        scope[DECIDE_ID] = "decide"
+    return scope
+
+
+def list_of_section(doc, section):
+    if section == "then":
+        approval = doc.get("approval")
+        return approval.get("then") if isinstance(approval, dict) and isinstance(approval.get("then"), list) else []
+    return doc.get(section) if isinstance(doc.get(section), list) else []
+
+
+def section_of_where(where):
+    if where.startswith("approval.then"):
+        return "then"
+    return "report" if where.startswith("report") else "parts"
+
+
+def unreadable(name, ctx, where, role, text):
+    """The reason for a name that is not readable here: section-order when it is in a later section, else the role."""
+    section = ctx.section_of.get(name)
+    if section is not None and SECTIONS.index(section) > SECTIONS.index(ctx.current_section):
+        return reason("section-order", where, f"{text}, and {name} is in {section}, which runs after {ctx.current_section}")
+    return reason(role, where, text)
+
+
+def resolve_path(path, scope, ctx, where, role):
+    """Problems of one path: a $ value the file allows, or `<name>.field` where name is readable here."""
+    if not isinstance(path, str):
+        return [reason(role, where, f"a path is text, got {shown(path)}")]
+    if path.startswith("$"):
+        why = dollar_value_problem(path, ctx.input_keys)
+        return [] if why is None else [reason("dollar-values", where, why)]
+    if not all(IDENT.match(part) for part in path.split(".")):
+        return [reason(role, where, f"{shown(path)} is not a path: name.field, $run.<key> or a $ value")]
+    root = path.split(".")[0]
+    if root in scope:
+        return []
+    if root in ctx.everywhere:
+        return [unreadable(root, ctx, where, role, f"{path} reads {root}, which does not run earlier in this list or an outer one")]
+    return [reason(role, where, f"{path} reads {root}, which is not an id or an as name of this file")]
+
+
+class Context:
+    """What the path rules need: the ids of the whole file and their sections, and the keys of input."""
+
+    def __init__(self, doc):
+        self.ids = set()
+        self.everywhere = {}
+        self.section_of = {}
+        self.current_section = "parts"
+        for where, entry in all_entries(doc):
+            if isinstance(entry, dict):
+                for name, kind in exports_of(entry):
+                    self.ids.add(name)
+                    self.everywhere[name] = kind
+                    self.section_of[name] = section_of_where(where)
+                if isinstance(entry.get("as"), str):
+                    self.everywhere.setdefault(entry["as"], "as")
+        if isinstance(doc.get("approval"), dict):
+            self.ids.add(DECIDE_ID)
+            self.everywhere[DECIDE_ID] = "decide"
+            self.section_of[DECIDE_ID] = "then"
+        keys = doc.get("input")
+        self.input_keys = set(keys) if isinstance(keys, list) else set()
+
+
+def check_in(entry, where, scope, ctx):
+    """in is one path for the whole body, or a map of keys to paths and {"value": ...} constants."""
+    role = "path-in"
+    if "in" not in entry:
+        return []
+    body = entry["in"]
+    if isinstance(body, str):
+        return resolve_path(body, scope, ctx, f"{where} in", role)
+    if not isinstance(body, dict):
+        return [reason(role, where, f"in must be a path or a map of paths, got {shown(body)}")]
+    problems = []
+    for key, value in body.items():
+        here = f"{where} in.{key}"
+        if not key:
+            problems.append(reason(role, where, "in has an empty key"))
+        elif isinstance(value, dict):
+            if list(value) != ["value"]:
+                problems.append(reason(role, here, f'a constant is {{"value": ...}}, got {shown(value)}'))
+        else:
+            problems += resolve_path(value, scope, ctx, here, role)
+    return problems
+
+
+def check_when(entry, where, scope, ctx):
+    """when is the id of an earlier step: it must continue for this entry to run. A tool or a loop never branches."""
+    role = "path-when"
+    if "when" not in entry:
+        return []
+    target = entry["when"]
+    if not (isinstance(target, str) and IDENT.match(target)):
+        return [reason(role, where, f"when must be an id, got {shown(target)}")]
+    if target not in scope:
+        if target in ctx.everywhere:
+            return [unreadable(target, ctx, where, role, f"when {target} does not run earlier in this list or an outer one")]
+        return [reason(role, where, f"when {target} is not an id of this file")]
+    if scope[target] not in ("step", "decide"):
+        return [reason(role, where, f"when {target} is a {scope[target]}, and only a step has a continue to branch on")]
+    return []
+
+
+def check_for_each_path(entry, where, scope, ctx):
+    """The list that a for_each loops over is a path to something that ran earlier."""
+    if "for_each" not in entry:
+        return []
+    return resolve_path(entry["for_each"], scope, ctx, f"{where} for_each", "path-for-each")
+
+
+def check_key(entry, where, scope, ctx):
+    """key is a path of the item (or of what ran before the loop) that names each item's record."""
+    if "key" not in entry or "for_each" not in entry:
+        return []
+    return resolve_path(entry["key"], scope, ctx, f"{where} key", "path-key")
+
+
+def check_collect(entry, where):
+    """collect is the id of an entry in the loop's own do list."""
+    role = "path-collect"
+    if "collect" not in entry or "for_each" not in entry:
+        return []
+    inner = [e.get("id") for e in entries_of(entry.get("do"))]
+    if entry["collect"] not in inner:
+        return [reason(role, where, f"collect {shown(entry['collect'])} is not an id in this loop's do list")]
+    return []
+
+
+def check_effect(entry, index, entries, outer, where, ctx):
+    """effect: {key, around}. around names the entries just before this one, in order, in one list.
+    The key is claimed before the first of them, so it reads only what ran before that one."""
+    role = "path-effect"
+    if "effect" not in entry:
+        return []
+    effect = entry["effect"]
+    if not isinstance(effect, dict) or set(effect) != set(EFFECT_KEYS):
+        return [reason(role, where, f"effect is {{key, around}}, got {shown(effect)}")]
+    around = effect["around"]
+    if not (isinstance(around, list) and around and all(isinstance(name, str) for name in around)):
+        return [reason(role, where, f"effect.around must be a list of ids, got {shown(around)}")]
+    ids = [e.get("id") if isinstance(e, dict) else None for e in entries]
+    positions = [ids.index(name) if name in ids else None for name in around]
+    if any(position is None or position >= index for position in positions):
+        return [reason(role, where, f"effect.around {around} must name entries of this list that run earlier")]
+    if positions != list(range(positions[0], positions[0] + len(positions))):
+        return [reason(role, where, f"effect.around {around} must be one run of entries, in list order, with none between")]
+    scope = scope_at(entries, positions[0], outer)
+    return resolve_path(effect["key"], scope, ctx, f"{where} effect.key", role)
+
+
+# ---------------------------------------------------------------- the whole file
+
+
+def check_names(doc, steps, tools):
+    """Every step and tool of an entry, and the steps of ledger and approval, is a name that exists."""
+    problems = []
+    for where, entry in all_entries(doc):
+        if not isinstance(entry, dict):
+            continue
+        if isinstance(entry.get("step"), str):
+            problems += check_step_name(entry["step"], steps, where)
+        if isinstance(entry.get("tool"), str):
+            problems += check_tool_name(entry["tool"], tools, where)
+    ledger = doc.get("ledger")
+    if isinstance(ledger, dict) and isinstance(ledger.get("step"), str):
+        problems += check_step_name(ledger["step"], steps, "ledger.step")
+    approval = doc.get("approval")
+    if isinstance(approval, dict):
+        for key in ("check", "decide"):
+            if isinstance(approval.get(key), str):
+                problems += check_step_name(approval[key], steps, f"approval.{key}")
+    return problems
+
+
+def check_entries(doc, ctx):
+    """The rules of one entry, for every entry of the file."""
+    problems = []
+    used_ids = ctx.ids
+    for where, entry in all_entries(doc):
+        problems += check_entry_kind(entry, where)
+        if not isinstance(entry, dict):
+            continue
+        problems += check_on_false(entry, where)
+        problems += check_tries(entry, where)
+        problems += check_for_each_shape(entry, where, used_ids)
+        problems += check_nested_for_each(entry, where)
+    return problems
+
+
+def walk_list(entries, label, outer, ctx):
+    """The path rules for one list of entries, and for the do list of each loop in it."""
+    problems = []
+    if not isinstance(entries, list):
+        return problems
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            continue
+        where = describe(label, index, entry)
+        scope = scope_at(entries, index, outer)
+        problems += check_in(entry, where, scope, ctx)
+        problems += check_when(entry, where, scope, ctx)
+        problems += check_effect(entry, index, entries, outer, where, ctx)
+        if "for_each" in entry:
+            problems += check_for_each_path(entry, where, scope, ctx)
+            inner = dict(scope)
+            if isinstance(entry.get("as"), str):
+                inner[entry["as"]] = "as"
+            problems += check_key(entry, where, inner, ctx)
+            problems += check_collect(entry, where)
+            problems += walk_list(entry.get("do"), f"{where}.do", inner, ctx)
+    return problems
+
+
+def check_paths(doc, ctx):
+    problems = []
+    for section in SECTIONS:
+        label = "approval.then" if section == "then" else section
+        ctx.current_section = section
+        problems += walk_list(list_of_section(doc, section), label, outer_scope(doc, section), ctx)
+    return problems
+
+
+def check_start_after(doc):
+    """ledger.start_after is the id of a step in parts, not inside a loop: start_run runs after it continues."""
+    ledger = doc.get("ledger")
+    if not isinstance(ledger, dict) or not isinstance(ledger.get("start_after"), str):
+        return []
+    name = ledger["start_after"]
+    rule = "ledger-start-after"
+    for entry in entries_of(doc.get("parts")):
+        if entry.get("id") == name:
+            if "step" in entry:
+                return []
+            return [reason(rule, "ledger.start_after", f"{name} is a {kind_of(entry)}, and start_run waits for the continue of a step")]
+    found_elsewhere = any(isinstance(e, dict) and e.get("id") == name for _, e in all_entries(doc))
+    where = "in report, in approval.then or inside a loop, where it runs after start_run" if found_elsewhere else "not an id of this file"
+    return [reason(rule, "ledger.start_after", f"{name} is not an entry of parts: {where}")]
+
+
+def check_run_key(doc, ctx):
+    """ledger.run_key is a path that start_run can read: a $ value, or what ran up to start_after."""
+    role = "path-run-key"
+    ledger = doc.get("ledger")
+    if not isinstance(ledger, dict) or "run_key" not in ledger:
+        return []
+    parts = doc.get("parts") if isinstance(doc.get("parts"), list) else []
+    ids = [e.get("id") if isinstance(e, dict) else None for e in parts]
+    start = ledger.get("start_after")
+    index = ids.index(start) + 1 if start in ids else 0
+    scope = scope_at(parts, index, {})
+    ctx.current_section = "parts"
+    return resolve_path(ledger["run_key"], scope, ctx, "ledger.run_key", role)
+
+
+def check_approval_after(doc):
+    """approval.after is the id of a step in parts or report: the one an engine may call again for each wait (GW16)."""
+    approval = doc.get("approval")
+    if not isinstance(approval, dict) or not isinstance(approval.get("after"), str):
+        return []
+    name = approval["after"]
+    rule = "approval-after"
+    for section in ("parts", "report"):
+        for entry in entries_of(doc.get(section)):
+            if entry.get("id") == name:
+                if "step" in entry:
+                    return []
+                return [reason(rule, "approval.after", f"{name} is a {kind_of(entry)}, and the wait calls a step again")]
+    return [reason(rule, "approval.after", f"{name} is not a step in parts or report")]
+
+
+def evaluate(doc, steps, tools):
+    """The reasons that a workflow file is refused, in the order of the rules. An empty list is a valid file."""
+    problems = check_file_shape(doc)
+    if not isinstance(doc, dict):
+        return problems
+    if "trigger" in doc:
+        problems += check_trigger(doc["trigger"])
+    ctx = Context(doc)
+    problems += check_entries(doc, ctx)
+    problems += check_unique_ids(doc)
+    problems += check_names(doc, steps, tools)
+    problems += check_paths(doc, ctx)
+    problems += check_start_after(doc)
+    problems += check_run_key(doc, ctx)
+    problems += check_approval_after(doc)
+    return problems
+
+
+# ---------------------------------------------------------------- the command line
+
+
+def answer(status, reasons):
+    return {"status": status, "continue": status == "ok" and not reasons, "reasons": reasons}
+
+
+def decode(data):
+    """Text from bytes in UTF-8 or UTF-16, which PowerShell 5 writes with a redirect."""
+    if data.startswith(b"\xff\xfe") or data.startswith(b"\xfe\xff"):
+        return data.decode("utf-16")
+    return data.decode("utf-8-sig")
+
+
+def main(argv=None, stdout=None, names=None):
+    argv = sys.argv if argv is None else argv
+    stdout = sys.stdout if stdout is None else stdout
+    try:
+        if len(argv) != 2:
+            output = answer("precondition", ["usage: python check_workflow.py <workflow file>"])
+        else:
+            try:
+                with open(argv[1], "rb") as handle:
+                    text = decode(handle.read())
+                doc = json.loads(text)
+            except OSError as error:
+                output = answer("precondition", [f"cannot read the file: {error.strerror}"])
+            except ValueError as error:
+                output = answer("precondition", [f"the file is not JSON: {error}"])
+            else:
+                try:
+                    steps, tools = names if names is not None else load_names()
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    output = answer("precondition", [f"cannot read the names of steps and tools: {type(error).__name__}"])
+                else:
+                    output = answer("ok", evaluate(doc, steps, tools))
+    except Exception as error:
+        output = answer("error", [f"the check failed: {type(error).__name__}: {error}"])
+    stdout.write(json.dumps(output, indent=2) + "\n")
+    return 0 if output["continue"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

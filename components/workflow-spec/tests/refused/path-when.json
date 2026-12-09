@@ -1,0 +1,14 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "list", "tool": "list_servers"},
+  {"id": "first", "step": "number-check", "when": "list"},
+  {"id": "second", "step": "number-check", "when": "third"},
+  {"id": "third", "step": "number-check", "when": "nothing"}
+ ],
+ "report": []
+}
