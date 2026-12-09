@@ -10,6 +10,9 @@ Input (JSON object):
     collectors       optional list of the collector names to expect. The default is expected_collectors of config.json.
     collection_logs  {collector: the answer of get_collection_log for that collector}
     schedules        {collector: the answer of get_collector_schedules for that collector and server}
+    logs             instead of those two (#168): {collector: {"schedule": the answer of get_collector_schedules, "log": the
+                     answer of get_collection_log, "server": optional}}. It gives the same gate_input as the two objects it
+                     holds. A value whose `server` is another server is left out. Both shapes in one input is a precondition.
 
 Output: status, continue, server, gate_input (the body for the gate), messages.
     ok            gate_input is ready and no read failed.
@@ -60,6 +63,20 @@ def word_of(status):
     if status in mc.WORST_FIRST:
         return status
     return "unavailable" if status == "empty" else "error"
+
+
+def keyed_answers(keyed, server):
+    """(collection_logs, schedules) of today's shape from the keyed `logs`, or None when `keyed` is not an object of objects.
+    `logs` is {collector: {"schedule": the get_collector_schedules answer, "log": the get_collection_log answer}}, which is what
+    the `key` of a loop over collectors collects (#148, GW15). A value may name a `server`: one that is not this server is
+    left out, so the collection of a loop over all servers gives each server its own values. A value with no `server` is this
+    server's. A collector with no `schedule` or no `log` in its value gets the read error of a missing answer."""
+    if not isinstance(keyed, dict) or not all(isinstance(v, dict) for v in keyed.values()):
+        return None
+    key = controls.name_key(server)
+    mine = {c: v for c, v in keyed.items() if "server" not in v or controls.name_key(v["server"]) == key}
+    return ({c: v["log"] for c, v in mine.items() if "log" in v},
+            {c: v["schedule"] for c, v in mine.items() if "schedule" in v})
 
 
 def run_rows(source, page, window_start, token=""):
@@ -116,6 +133,16 @@ def run(doc, config, token_reader=None):
         return {"status": "precondition", "continue": False, "messages": [str(e)]}
     collectors = doc.get("collectors", config["expected_collectors"])
     logs, schedules = doc.get("collection_logs"), doc.get("schedules")
+    if "logs" in doc:
+        # The keyed shape (#168): one value for the server, keyed by collector. Today's two objects stay as they were.
+        if "collection_logs" in doc or "schedules" in doc:
+            return {"status": "precondition", "continue": False,
+                    "messages": ["give logs, or collection_logs and schedules, not both"]}
+        keyed = keyed_answers(doc["logs"], server)
+        if keyed is None:
+            return {"status": "precondition", "continue": False,
+                    "messages": ["logs must be an object of {collector: {schedule, log}}"]}
+        logs, schedules = keyed
     if (not isinstance(collectors, list) or not collectors or not all(isinstance(c, str) and c for c in collectors)
             or not isinstance(logs, dict) or not isinstance(schedules, dict)):
         return {"status": "precondition", "continue": False,

@@ -702,5 +702,72 @@ class StatusNotText(unittest.TestCase):
                                     f"the planted defect {description!r} passed every check")
 
 
+def keyed_of(doc):
+    """The input `doc` of today's shape (collection_logs and schedules) as the keyed shape (#168): one value for each collector
+    that either object has, with the schedule and the log it holds."""
+    keyed = {}
+    for source, field in ((doc["schedules"], "schedule"), (doc["collection_logs"], "log")):
+        for collector, answer in source.items():
+            keyed.setdefault(collector, {})[field] = answer
+    return {**{k: v for k, v in doc.items() if k not in ("collection_logs", "schedules")}, "logs": keyed}
+
+
+class KeyedLogs(unittest.TestCase):
+    """The keyed `logs` of #168 and today's two objects give the same entry (#148, part 2a: no wiring changes)."""
+
+    def test_every_case_of_todays_shape_gives_the_same_output_keyed(self):
+        compared = 0
+        for path in cb.cases("lite_to_gate"):
+            case = cb.load(path)
+            doc = case["input"]
+            if not (isinstance(doc.get("collection_logs"), dict) and isinstance(doc.get("schedules"), dict)):
+                continue
+            with self.subTest(case=path.stem):
+                config = {**CONFIG, **case.get("config", {})}
+                self.assertEqual(lite_to_gate.run(keyed_of(copy.deepcopy(doc)), config), lite_to_gate.run(doc, config))
+                compared += 1
+        self.assertGreaterEqual(compared, 20)
+
+    def test_the_gate_reads_the_keyed_output_as_it_reads_todays(self):
+        case = cb.load(cb.MC / "cases" / "lite_to_gate" / "healthy-night-maps-every-field.json")
+        outputs = [lite_to_gate.run(keyed_of(copy.deepcopy(case["input"])), CONFIG), lite_to_gate.run(case["input"], CONFIG)]
+        gates = [subprocess.run([sys.executable, str(GATE)], input=json.dumps(o["gate_input"]).encode(), capture_output=True).stdout
+                 for o in outputs]
+        self.assertEqual(gates[0], gates[1])
+        self.assertEqual(json.loads(gates[0])["status"], "ok")
+
+    def test_the_command_line_reads_the_keyed_shape(self):
+        case = cb.load(cb.MC / "cases" / "lite_to_gate" / "keyed-logs-give-the-gate-input-of-the-two-objects.json")
+        code, out = cb.run_command_line("lite_to_gate.py", case["input"])
+        self.assertEqual((code, out["status"]), (0, "ok"))
+
+    KEYED_PLANTS = [
+        ("a value of another server is kept", 'mine = {c: v for c, v in keyed.items() if "server" not in v or controls.name_key(v["server"]) == key}',
+         "mine = dict(keyed)", "keyed-values-of-another-server-are-left-out"),
+        ("the server is compared as written, not by the name rule", 'controls.name_key(v["server"]) == key',
+         'v["server"] == server', "keyed-values-of-another-server-are-left-out"),
+        ("the two shapes in one input are accepted", 'if "collection_logs" in doc or "schedules" in doc:', "if False:",
+         "keyed-logs-and-the-two-objects-together-are-a-precondition"),
+        ("a value that is not an object is accepted", "if not isinstance(keyed, dict) or not all(isinstance(v, dict) for v in keyed.values()):",
+         "if not isinstance(keyed, dict):", "keyed-logs-that-are-not-an-object-of-objects-are-a-precondition"),
+        ("the log is read from the schedule", 'return ({c: v["log"] for c, v in mine.items() if "log" in v},',
+         'return ({c: v["schedule"] for c, v in mine.items() if "schedule" in v},', "keyed-logs-give-the-gate-input-of-the-two-objects"),
+        ("a missing log reads as an empty answer", '{c: v["log"] for c, v in mine.items() if "log" in v}',
+         '{c: v.get("log", {}) for c, v in mine.items()}', "a-keyed-value-with-no-log-is-a-read-error-for-the-log"),
+    ]
+
+    def test_each_planted_defect_fails_the_case_that_names_it(self):
+        for description, old, new, name in self.KEYED_PLANTS:
+            with self.subTest(defect=description):
+                case = cb.load(cb.MC / "cases" / "lite_to_gate" / f"{name}.json")
+                self.assertIsNone(cb.mismatch(case["expect"], lite_to_gate.run(case["input"], CONFIG)), name)
+                plant = cb.planted("lite_to_gate.py", old, new)
+                try:
+                    caught = cb.mismatch(case["expect"], plant.run(case["input"], CONFIG)) is not None
+                except Exception:
+                    caught = True
+                self.assertTrue(caught, f"the planted defect {description!r} passed {name}")
+
+
 if __name__ == "__main__":
     unittest.main()

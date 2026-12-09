@@ -1,0 +1,5 @@
+{
+ "description": "An input with no list is a precondition with continue false, and it has no servers key to read.",
+ "input": {"collectors": ["deadlocks"]},
+ "expect": {"status": "precondition", "continue": false, "messages": ["list is required"]}
+}

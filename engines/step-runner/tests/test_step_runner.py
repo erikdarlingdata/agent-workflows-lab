@@ -1572,7 +1572,7 @@ class StepsFile(unittest.TestCase):
             "approval-check-resume", "collection-health-gate", "fix-test", "investigation-step", "morning-check-approval-decide",
             "morning-check-build-approvals", "morning-check-build-findings",
             "morning-check-check-input", "morning-check-finding-history", "morning-check-lite-to-gate",
-            "morning-check-read-collection-log",
+            "morning-check-list-servers", "morning-check-read-collection-log",
             "morning-check-run-ledger", "morning-check-run-window", "morning-check-variants-input",
             "morning-check-write-report", "morning-check-write-report-with-ledger", "number-check", "query-variants",
             "query-variants-check"])

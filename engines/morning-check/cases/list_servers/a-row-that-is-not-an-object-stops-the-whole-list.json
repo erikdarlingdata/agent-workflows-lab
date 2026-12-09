@@ -1,0 +1,14 @@
+{
+ "description": "A row that is not an object stops the list with status error and no server.",
+ "input": {
+  "list": {"servers": [{"server_name": "test-a", "display_name": null}, "test-b"]},
+  "collectors": ["deadlocks"]
+ },
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "servers": [],
+  "rows": [],
+  "messages": ["list_servers gave a row that names no server, so no server was read"]
+ }
+}

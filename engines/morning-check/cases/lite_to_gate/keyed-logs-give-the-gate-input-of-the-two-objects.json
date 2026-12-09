@@ -1,0 +1,29 @@
+{
+ "description": "logs keyed by collector, each with its schedule and log (#168), give the gate input that collection_logs and schedules give for the same answers: the same expected source, the same run, no read error.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": ["deadlocks"],
+  "logs": {
+   "deadlocks": {
+    "schedule": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}},
+    "log": {"runs": [{"collector": "deadlocks", "collection_time": "2026-01-15T05:55:00", "status": "SUCCESS"}]}
+   }
+  }
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "server": "test-server-1",
+  "gate_input": {
+   "window_start": "2026-01-15T00:00:00Z",
+   "window_end": "2026-01-15T06:00:00Z",
+   "as_of": "2026-01-15T06:00:30Z",
+   "expected": [{"source": "deadlocks", "max_gap_seconds": 900}],
+   "runs": [{"source": "deadlocks", "ran_at": "2026-01-15T05:55:00Z", "succeeded": true}],
+   "read_errors": []
+  }
+ }
+}

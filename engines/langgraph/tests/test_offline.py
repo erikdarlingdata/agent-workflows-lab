@@ -346,7 +346,18 @@ def night_case(results):
         print(f"FLAG night {'PASS' if results['night'] else 'FAIL'}: rc={p.returncode} next={st.get('next')} "
               f"findings={found} approval_requests={asked} log_servers={servers} "
               f"st={json.dumps(st)[:160]!r} err={p.stderr[-200:]!r}")
-        window_call = next((c for c in cs if c["step"] == "morning-check-run-window"), None) or {}
+        # #168 (part 2a of #148): the servers that the graph read, in its order, are the server list of
+        # morning-check-list-servers on the answer of list_servers that the replay gave.
+        sys.path.insert(0, str(ROOT / "engines" / "morning-check"))
+        import list_servers  # noqa: E402
+        import mc_common  # noqa: E402
+        night_list = json.loads((ROOT / "engines" / "lite-replay" / "nights" / "lab-night-1" / "list_servers.json")
+                                .read_text(encoding="utf-8"))["_"]
+        listed = [s["server"] for s in list_servers.run({"list": night_list}, mc_common.load_config())["servers"]]
+        gate_order = [(c["body"] or {}).get("server") for c in cs if c["step"] == "morning-check-lite-to-gate"]
+        results["night list_servers"] = bool(listed) and gate_order == listed
+        print(f"FLAG night list_servers {'PASS' if results['night list_servers'] else 'FAIL'}: step={listed} graph={gate_order}")
+        window_call =next((c for c in cs if c["step"] == "morning-check-run-window"), None) or {}
         window_out = window_call.get("answer") or {}  # record_step.py records the step's own output
         ledger_key = window_out.get("ledger_run_key") or ""
         # #321: the ledger run key starts with the engine's name, so a ledger run of the graph does not read as n8n's.

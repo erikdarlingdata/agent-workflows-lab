@@ -1,0 +1,5 @@
+{
+ "description": "An empty collectors list is a precondition: the flat rows would be empty and no server would be read.",
+ "input": {"list": {"servers": [{"server_name": "test-a", "display_name": null}]}, "collectors": []},
+ "expect": {"status": "precondition", "continue": false, "messages": ["collectors must be a list of names"]}
+}

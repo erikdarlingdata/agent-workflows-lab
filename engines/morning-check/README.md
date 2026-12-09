@@ -30,6 +30,23 @@ Out: `window_end` (such as `2026-12-05T06:00:00Z`), `window_hours`, `run_key` (s
 - `ledger_run_key` is `<engine>-<execution id>-<time of the run>`, such as `windmill-100-20261205T070003Z`, or null without an `execution_id`. The engine is the `engine` input, so two engines that count their execution ids from 1 never meet one key. An `engine` that is not `n8n`, `windmill` or `langgraph` gives `precondition` with `continue` false and no window. The n8n wiring sends no `engine`, so its keys are the ones it had.
 - The hour is UTC. The workflow that calls this step runs at 07:00 UTC, which must stay after `window_end_hour_utc` (6), so that the window that ends at 06:00 has passed.
 
+### `list_servers.py` (`morning-check-list-servers`)
+
+Lite's `list_servers` answer to the servers the morning check reads, and to the flat rows of a workflow file (#168, part 2a of #148). No wiring calls it yet: n8n, LangGraph and Windmill still parse the list in their own nodes, and their server lists equal this step's on the nights of `engines/lite-replay` (the parity rows of `tests/test_list_servers.py` for n8n and Windmill, the `night list_servers` point of `engines/langgraph/tests/test_offline.py` for LangGraph).
+
+| In | Meaning |
+|---|---|
+| `list` | The answer of `list_servers`, as the object, a string that holds it, or the text block of an MCP client step. |
+| `collectors` | Optional. The collectors of the run window (`expected_collectors` of `morning-check-run-window`). Default `expected_collectors` of `config.json`. |
+
+Out: `status`, `continue`, `servers`, `rows`, `messages`.
+
+- `ok` (`continue` true): `servers` is `[{server, display_name}]` in Lite's order, and `rows` is `[{server, display_name, collector}]`, one for each server and each collector, server by server. The rows are flat so that a workflow file loops over them once, with no loop inside a loop (GW15 on #148). A `display_name` that is not text is `null`.
+- `empty` (`continue` false): an empty list, or Lite's own `empty`. `servers` and `rows` are empty.
+- Lite's `unavailable`, `not_collected`, `precondition` and `error` stay as they are, with `continue` false and the message `list_servers answered <word>: <Lite's message>`. Lite's refusals (`invalid`, `refused`), an answer that is not JSON, one with no `servers` list and a word that Lite does not document are `error`. Lite's token is hidden in Lite's message, and the message is cut at 200 characters after its escapes, as `build_findings` reads an answer (#457).
+- `error` also when a row is not an object or names no server (no text with a character that is not white space). The Windmill flow stops on such a list, and so does this step, so no server is dropped without a word. n8n and LangGraph read such a row differently today, and the parity rows say nothing of it.
+- `precondition`: no `list`, or `collectors` that is not a list of names.
+
 ### `lite_to_gate.py` (runner name `morning-check-lite-to-gate`)
 
 One server, from Lite's collection log and schedules to the input of `collection-health-gate`.
@@ -42,6 +59,7 @@ One server, from Lite's collection log and schedules to the input of `collection
 | `collectors` | Optional. Default `expected_collectors` of `config.json`: `blocked_process_report`, `dmv_blocking_snapshot`, `deadlocks`, `query_store`. Leave out a collector that does not run on this kind of server. |
 | `collection_logs` | `{collector: get_collection_log answer}`, one call for each collector with `collector_name`, `server_name`, `limit` 1000, `hours_back` and `as_of`. |
 | `schedules` | `{collector: get_collector_schedules answer}`, one call for each collector with `collector_name` and `server_name`. |
+| `logs` | Instead of `collection_logs` and `schedules` (#168): `{collector: {"schedule": the get_collector_schedules answer, "log": the get_collection_log answer, "server": optional}}`, the keyed collection of a loop over the collectors of one server. It gives the same `gate_input` as the two objects it holds (`tests/test_lite_to_gate.py` checks every case of today's shape both ways). A value whose `server` is another server is left out (compared by the name rule of `controls.name_key`), so a collection that holds every server's values gives each server its own. Both shapes in one input, or a `logs` that is not an object of objects, is a `precondition`. A value with no `schedule` or no `log` is a read error for that answer, as a missing entry is. |
 
 Out: `gate_input` (send it to the gate as it is), `server`, `messages`.
 
@@ -369,6 +387,7 @@ Lite cuts a collection log page at about 32 KB, whatever `limit` says. A collect
 ```
 python engines/morning-check/tests/test_run_window.py
 python engines/morning-check/tests/test_lite_to_gate.py
+python engines/morning-check/tests/test_list_servers.py
 python engines/morning-check/tests/test_read_collection_log.py
 python engines/morning-check/tests/test_build_findings.py
 python engines/morning-check/tests/test_controls.py

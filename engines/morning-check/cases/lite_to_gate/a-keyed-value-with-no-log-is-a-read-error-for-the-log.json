@@ -1,0 +1,22 @@
+{
+ "description": "A keyed value that holds a schedule and no log is a read error for the log only, as a collection_logs with no entry for the collector is.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": ["deadlocks"],
+  "logs": {
+   "deadlocks": {"schedule": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}}}
+  }
+ },
+ "expect": {
+  "status": "unavailable",
+  "continue": true,
+  "gate_input": {
+   "expected": [{"source": "deadlocks", "max_gap_seconds": 900}],
+   "runs": [],
+   "read_errors": [{"source": "deadlocks", "message": "no get_collection_log answer was given"}]
+  }
+ }
+}

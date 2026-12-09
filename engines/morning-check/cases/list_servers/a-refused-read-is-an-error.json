@@ -1,0 +1,11 @@
+{
+ "description": "Lite's refusal words (invalid, refused) are not among the runner's six words, so a refused read is status error with continue false.",
+ "input": {"list": {"status": "invalid", "message": "The call was refused."}, "collectors": ["deadlocks"]},
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "servers": [],
+  "rows": [],
+  "messages": ["list_servers answered invalid: The call was refused."]
+ }
+}
