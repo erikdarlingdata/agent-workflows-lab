@@ -62,6 +62,7 @@ jobs:
       windows_run: ${{ steps.plan.outputs.windows_run }}
       windows_jobs: ${{ steps.plan.outputs.windows_jobs }}
       sql: ${{ steps.plan.outputs.sql }}
+      sql_count: ${{ steps.plan.outputs.sql_count }}
       sql_run: ${{ steps.plan.outputs.sql_run }}
       sql_restart: ${{ steps.plan.outputs.sql_restart }}
       inline_run: ${{ steps.plan.outputs.inline_run }}
@@ -126,6 +127,7 @@ jobs:
         env:
           CI_TEST_FILES: ${{ steps.plan.outputs.inline_files }}
           EXPECTED_PYTHON: "3.10"
+          CI_TEST_COUNT: ${{ steps.plan.outputs.inline_count }}
         run: python tools/ci_select.py run
       # Reached only when the inline run passed, so ci-ok can tell a run that was asked for and never happened.
       - id: inline_done
@@ -160,6 +162,7 @@ jobs:
       - env:
           CI_TEST_FILES: ${{ matrix.files }}
           EXPECTED_PYTHON: ${{ matrix.python }}
+          CI_TEST_COUNT: ${{ matrix.count }}
         run: python tools/ci_select.py run
 
   # The merge run only (#554): a push to main, the daily run, and a manual run with windows yes. A pull request and a push to
@@ -196,6 +199,7 @@ jobs:
         env:
           CI_TEST_FILES: ${{ matrix.files }}
           EXPECTED_PYTHON: ${{ matrix.python }}
+          CI_TEST_COUNT: ${{ matrix.count }}
         run: python tools/ci_select.py run
 
   # The two files that run their server cases on a real SQL Server, with SQL Agent on, in a container with a password made for
@@ -252,6 +256,7 @@ jobs:
           RUN_LEDGER_RUNNER: sqlcmd -S 127.0.0.1 -d AgentWorkflowsLab -U sa -C -b -h -1 -W -s | -Q {query}
           CI_TEST_FILES: ${{ needs.plan.outputs.sql }}
           EXPECTED_PYTHON: "3.10"
+          CI_TEST_COUNT: ${{ needs.plan.outputs.sql_count }}
         run: python tools/ci_select.py run
       # The four T-SQL test files (#587). Each runs with sqlcmd -b from the root of the repository (run-ledger's test.sql reads
       # install.sql with :r, a path from the folder sqlcmd runs in) and fails on a non-zero exit or when its last line is not
