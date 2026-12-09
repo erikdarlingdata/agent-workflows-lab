@@ -97,6 +97,7 @@ UNSET = object()
 # ---------------------------------------------------------------- normalizing
 
 INSTANT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z")
+TMP_PATH = re.compile(r"<tmp>[\w\\/.-]*")
 HEX_ID = re.compile(r"\b[0-9a-f]{16,}\b")
 JWT = re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+")
 PORT = re.compile(r"(127\.0\.0\.1|localhost):\d+")
@@ -126,6 +127,8 @@ def normalize(value, folders, now, key=None):
     for folder in folders:
         for form in {str(folder), str(folder).replace("\\", "/"), str(folder).replace("\\", "\\\\")}:
             value = value.replace(form, "<tmp>")
+    # A path below the folder has the separator of the box that ran it: the same text on every box.
+    value = TMP_PATH.sub(lambda m: m.group(0).replace("\\", "/"), value)
     value = INSTANT.sub(lambda m: "<time>" if volatile(m.group(0), now) else m.group(0), value)
     value = JWT.sub("<jwt>", value)
     value = LEDGER_KEY.sub("<ledger-run-key>", value)
@@ -512,6 +515,14 @@ def check_all(fixture_text, fresh):
     ok = flag("workflow-fixture-generated", check_generated(fixture_text, fresh_text) and not workflow_problems(WORKFLOWS),
               f"same text as --print: {fixture_text == fresh_text}, servers not lab-: {server_problems(fixture)[:3]}, "
               f"workflow files: {workflow_problems(WORKFLOWS)[:3]}")
+    if fixture_text != fresh_text:
+        # The first line that differs, for a box whose rows are not the committed ones.
+        old, new = fixture_text.splitlines(), fresh_text.splitlines()
+        i = next((n for n, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+        a, b = (old[i] if i < len(old) else ""), (new[i] if i < len(new) else "")
+        k = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        print(f"first difference: line {i + 1}, column {k}\n  committed: {a[max(0, k - 150):k + 250]}\n  now:       {b[max(0, k - 150):k + 250]}",
+              flush=True)
     reach = reach_problems(fixture) + night_problems(fixture)
     ok &= flag("workflow-fixture-reach", not reach, f"{len(fixture['cases'])} cases, missing: {reach[:4]}")
     wrong = envelope_problems(fresh["_cases"])
