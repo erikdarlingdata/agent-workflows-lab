@@ -1,0 +1,712 @@
+"""The morning-check parity fixture of the generic workflow (#179, part 4 of #148): `python engines/langgraph/tests/test_workflow_parity.py`,
+and `... --print [path]` to write the fixture again (to `path`, or to stdout between FIXTURE-BEGIN and FIXTURE-END).
+
+The fixture is workflows/tests/morning-check.parity.json. It is printed from today's hand-built LangGraph graph, run through
+tests/test_offline.py's runner copy with tests/record_step.py in front of each real step, on the recorded night `lab-night-1` of
+engines/lite-replay, and every engine that reads it must give the same rows (GW10 of #148). A case is one run of the graph: the
+night itself (an approval that ends the wait), a wait of two rounds (a refused answer, then a signed one), a wait that ran
+out, and one planted stop for each id of the workflow (a step that answers `continue` false, so the run takes the way of a stop).
+A fixed seed (SEED) picks the status word of each stop and the item that stops. A case holds:
+- rows: one for each call, in the order the calls ended: `(case, n, kind, step, body, status, continue, answer)`. A `step` row is
+  the runner's envelope of the call (`status` and `continue` of its top level, `answer` its output, and `error` when it has one),
+  as the test's recording proxy in front of the runner sees it. A `tool` row is a Lite tool call (`step` is the tool, `body` its
+  arguments, `answer` Lite's answer, `continue` null: a tool never branches), as the replay server of the night sees it;
+- files: what the real steps wrote (the reports folder), and ledger: the calls of the run ledger.
+Ids, times, ports and folders are normalized (normalize), so the file is the same on every box.
+
+It prints one FLAG line for each point and exits 1 if one fails:
+- workflow-fixture-generated: the committed file is the text that --print writes now, every `server` in it starts with `lab-`
+  (GW12: it holds no name of a real server), and no committed workflows/*.json holds a `families` or `collectors` value (they come
+  from a settings step, GW12; the folder has no workflow file before part 5);
+- workflow-fixture-reach: a stop at every id, a stop in a `for_each` item that leaves its other items running, a stop in `report`,
+  a skipped `when`, a wait that ends with a signed answer and one that ends because it ran out (GW16: and a case with two rounds),
+  and a row for each Lite tool of the morning check;
+- workflow-record-envelope: each row of calls.jsonl that record_step.py wrote has the `status` and `continue` of the envelope
+  that the runner gave the graph for that call;
+- workflow-volatile-fractions: normalize reads a stamp of the run's own clock the same for a fraction of 0 to 6 digits, and
+  for Python 3.10's fromisoformat (3 or 6 digits only), which the point runs under on every Python;
+- workflow-plant-*: a plant for each rule, which the rule must catch: a fixture with one row edited, a `server` of `prod-1`, a
+  workflow file with a collectors value, a fixture with the stop at one id removed, a fixture with a Lite tool call left out,
+  a fixture with a start_run, gate, write or tool row changed (workflow-plant-night-*, caught by the reach point's reader), and
+  the bare fromisoformat in volatile (workflow-plant-volatile-bare-parse).
+"""
+
+import argparse
+import concurrent.futures
+import datetime
+import hashlib
+import http.server
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import test_offline as t  # noqa: E402
+
+ROOT = t.ROOT
+FIXTURE = ROOT / "workflows" / "tests" / "morning-check.parity.json"
+WORKFLOWS = ROOT / "workflows"
+SEED = 179
+LIMIT = 3000  # bytes of canonical JSON, over which a body, an answer or a file is kept as its digest (shrink)
+NIGHT = "lab-night-1"
+WORKERS = 4
+LITE_TOOLS = ["list_servers", "get_collector_schedules", "get_blocked_process_reports", "get_deadlocks",
+              "get_query_store_regressions", "get_server_config", "get_query_store_health"]
+LEDGER_STEPS = ("morning-check-run-ledger", "run-ledger")
+SERVERS = ["lab-a", "lab-b", "lab-c", "lab-d", "lab-e"]
+FINDINGS = ["blocking-lab-b", "cpu_regression-lab-a"]
+# number-check gets the numbers of a finding and no id: the blocked process reports of the first and the query id of the second.
+NUMBER_ITEMS = ['"blocked_spid"', '"query_id"']
+FAILING = ["error", "unavailable", "precondition", "not_collected"]
+CLEAN = ["ok", "empty"]
+# The workflow's ids of #148 section 3 that a step can stop, with the runner step each one calls and the part of the run it is in.
+# `items` is the list that the stop is picked from for a step in a for_each (the body of the call holds the text), `phase` is
+# where the stop is reached: "run" is the first process of the graph, "resume" the process that ends the wait.
+IDS = [
+    ("window", "morning-check-run-window", None, "run"),
+    ("log", "morning-check-read-collection-log", SERVERS, "run"),
+    ("to_gate", "morning-check-lite-to-gate", SERVERS, "run"),
+    ("gate", "collection-health-gate", SERVERS, "run"),
+    ("build", "morning-check-build-findings", None, "run"),
+    ("investigation", "investigation-step", FINDINGS, "run"),
+    ("check_input", "morning-check-check-input", FINDINGS, "run"),
+    ("number_check", "number-check", NUMBER_ITEMS, "run"),
+    ("variants_input", "morning-check-variants-input", None, "run"),
+    ("variants", "query-variants", None, "run"),
+    ("vcheck", "query-variants-check", None, "run"),
+    ("approvals", "morning-check-build-approvals", None, "run"),
+    ("history", "morning-check-finding-history", None, "run"),
+    ("write", "morning-check-write-report-with-ledger", None, "run"),
+    ("check", "approval-check-resume", None, "resume"),
+    ("decide", "morning-check-approval-decide", None, "resume"),
+    ("fix_test", "fix-test", None, "resume"),
+    ("fixes", "morning-check-write-report", None, "resume"),
+]
+STEP_OF = {i: s for i, s, _, _ in IDS}
+ITEM_IDS = {"log", "to_gate", "gate", "investigation", "check_input", "number_check"}  # more than one item in the night
+# `when` ids: a stop here skips every step of the list that reads it.
+SKIPPED_AFTER = {"build": "investigation-step", "variants_input": "query-variants"}
+UNSET = object()
+
+
+# ---------------------------------------------------------------- normalizing
+
+INSTANT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z")
+TMP_PATH = re.compile(r"<tmp>[\w\\/.-]*")
+HEX_ID = re.compile(r"\b[0-9a-f]{16,}\b")
+JWT = re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+")
+PORT = re.compile(r"(127\.0\.0\.1|localhost):\d+")
+LEDGER_KEY = re.compile(r"langgraph-[\w-]+")
+TIME_KEYS = {"iat", "exp", "nbf", "duration_ms", "elapsed_ms", "elapsed_seconds"}
+
+
+REAL_FROMISOFORMAT = datetime.datetime.fromisoformat
+INSTANT_PARTS = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?Z")
+
+
+def volatile(instant, now):
+    """True for a time that the run read from its own clock (within a week of it), false for one of the recorded night.
+
+    The stamp is read by its shape, not by datetime.fromisoformat: approval_gate.iso_exact strips the trailing zeros of the
+    fraction, so a stamp has 0 to 6 digits of it, and Python 3.10's fromisoformat takes only 3 or 6 (about 1 stamp in 10 has 5),
+    so the answer would depend on the Python version."""
+    m = INSTANT_PARTS.fullmatch(instant)
+    if not m:
+        return False
+    *whole, fraction = m.groups()
+    try:
+        when = datetime.datetime(*map(int, whole), int(((fraction or "") + "000000")[:6]), tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return False
+    return abs((now - when).total_seconds()) < 7 * 86400
+
+
+def normalize(value, folders, now, key=None):
+    """`value` with the ids, times, ports and folders of one run replaced by fixed words (R8 of #126)."""
+    if isinstance(value, dict):
+        return {k: normalize(v, folders, now, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [normalize(v, folders, now) for v in value]
+    if key in TIME_KEYS and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return "<time>"
+    if not isinstance(value, str):
+        return value
+    for folder in folders:
+        for form in {str(folder), str(folder).replace("\\", "/"), str(folder).replace("\\", "\\\\")}:
+            value = value.replace(form, "<tmp>")
+    # A path below the folder has the separator of the box that ran it: the same text on every box.
+    value = TMP_PATH.sub(lambda m: m.group(0).replace("\\", "/"), value)
+    value = INSTANT.sub(lambda m: "<time>" if volatile(m.group(0), now) else m.group(0), value)
+    value = JWT.sub("<jwt>", value)
+    value = LEDGER_KEY.sub("<ledger-run-key>", value)
+    value = PORT.sub(r"\1:<port>", value)
+    return HEX_ID.sub("<id>", value)
+
+
+def canon(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def shrink(value):
+    """A body, answer or file over LIMIT bytes of canonical JSON, as its digest: {"sha256", "bytes"}, the scalars of its top level
+    (a status, a count, a flag: what a reader branches on), and the ids of its `findings`. The digest is of the normalized
+    value, so an engine that gives the same value gives the same digest, and the fixture stays a few hundred kilobytes (a night's
+    logs, gate inputs and report bodies are over a megabyte for each case)."""
+    text = canon(value)
+    if len(text) <= LIMIT:
+        return value
+    digest = {"sha256": hashlib.sha256(text.encode("ascii")).hexdigest(), "bytes": len(text)}
+    if isinstance(value, dict):
+        digest["scalars"] = {k: v for k, v in value.items() if v is None or isinstance(v, (bool, int, float))
+                             or (isinstance(v, str) and len(v) <= 200)}
+        if isinstance(value.get("findings"), list):
+            digest["findings"] = [f.get("id") if isinstance(f, dict) else f for f in value["findings"]]
+    return digest
+
+
+# ---------------------------------------------------------------- one case
+
+class Events:
+    """The calls of one case in the order they ended: step calls from the proxy, Lite tool calls from the replay server."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = []
+
+    def add(self, item):
+        with self.lock:
+            self.items.append(item)
+
+
+def recording_replay(lite_replay, events):
+    class Recording(lite_replay.Replay):
+        def call(self, request_id, params):
+            response = super().call(request_id, params)
+            result = (response or {}).get("result") or {}
+            texts = [b.get("text") for b in result.get("content") or [] if isinstance(b, dict)]
+            try:
+                answer = json.loads(texts[0])
+            except (IndexError, TypeError, ValueError):
+                answer = {"status": "error", "message": texts[0] if texts else None}
+            events.add({"kind": "tool", "step": params.get("name"), "body": params.get("arguments"), "answer": answer,
+                        "status": answer.get("status") if isinstance(answer, dict) else None, "continue": None})
+            return response
+
+    return Recording(NIGHT)
+
+
+def make_proxy(runner_port, key, events):
+    """A server in front of the runner that passes every call on and records the runner's envelope."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            req = urllib.request.Request(f"http://127.0.0.1:{runner_port}{self.path}", raw, method="POST",
+                                         headers={"Content-Type": "application/json", "X-Step-Runner-Key": key})
+            try:
+                with urllib.request.urlopen(req, timeout=300) as resp:
+                    code, data = resp.status, resp.read()
+            except urllib.error.HTTPError as e:
+                code, data = e.code, e.read()
+            try:
+                envelope = json.loads(data)
+            except ValueError:
+                envelope = {"status": "error", "continue": False, "error": "not JSON"}
+            try:
+                body = json.loads(raw or "null")
+            except ValueError:
+                body = None
+            envelope = envelope if isinstance(envelope, dict) else {}
+            row = {"kind": "step", "step": self.path.rsplit("/", 1)[-1], "body": body, "status": envelope.get("status"),
+                   "continue": envelope.get("continue"), "answer": envelope.get("output")}
+            if "error" in envelope:
+                row["error"] = envelope["error"]
+            events.add(row)
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, fmt, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def field(value, key):
+    """`key` of a body or answer, whole or as its digest (the scalars of the top level are kept in a digest)."""
+    if not isinstance(value, dict):
+        return None
+    return value.get(key, (value.get("scalars") or {}).get(key))
+
+
+def snapshot(repo, folders, now):
+    """What the real steps wrote: each file of the reports folder, JSON as a value and the rest as lines."""
+    found = {}
+    reports = repo / "engines" / "morning-check" / "reports"
+    for f in sorted(p for p in reports.rglob("*") if p.is_file()) if reports.exists() else []:
+        text = f.read_text(encoding="utf-8")
+        try:
+            content = json.loads(text) if f.suffix == ".json" else text.splitlines()
+        except ValueError:
+            content = text.splitlines()
+        found[f.relative_to(reports).as_posix()] = shrink(normalize(content, folders, now))
+    return found
+
+
+def graph_args(d, proxy_port, lite_url, command, thread, *extra):
+    return [sys.executable, str(t.ENGINE / "morning_check.py"), command, "--thread", thread, "--checkpoints",
+            str(d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{proxy_port}", "--key-file", str(d / "key"),
+            "--steps", str(d / "steps.json"), "--lite-url", lite_url, *extra]
+
+
+def run_case(name, plant, resume):
+    """One case: the night on its own runner and replay server, with `plant` = (step, word, contains) or None, and `resume` one
+    of None, "signed" (the wait ends with the signed answer), "two-rounds" (a refused answer, then the signed one) and "ran-out"
+    (the wait's end has passed, so the process that resumes it reads the wait as run out). Returns the case's dict."""
+    sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
+    import lite_replay  # noqa: E402
+    events = Events()
+    lite =lite_replay.make_server(recording_replay(lite_replay, events), 0)
+    threading.Thread(target=lite.serve_forever, daemon=True).start()
+    lite_url = f"http://127.0.0.1:{lite.server_address[1]}/"
+    d = Path(tempfile.mkdtemp(prefix="lg-parity-"))
+    repo = t.copy_runner_root(d)
+    shipped = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
+    real = t.REAL + t.NIGHT_NEW
+    steps = []
+    for s in shipped:
+        if s["name"] in real:
+            command = [sys.executable, str(t.HERE / "record_step.py"), s["name"], sys.executable, *s["command"][1:]]
+        else:
+            command = [sys.executable, str(t.HERE / "stub_step.py"), s["name"]]
+        if plant and plant[0] == s["name"]:
+            command = [sys.executable, str(HERE / "stop_step.py"), plant[1], plant[2], *command]
+        steps.append({"name": s["name"], "timeout_seconds": s["timeout_seconds"], "command": command})
+    (d / "steps.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+    config = json.loads((repo / "engines" / "step-runner" / "config.json").read_text(encoding="utf-8"))
+    config.update({"lite_mcp_url": lite_url, "lite_token_command": [sys.executable, "-c", f"print('{t.NIGHT_TOKEN}')"],
+                   "claude_command": [sys.executable, str(ROOT / "engines" / "lite-replay" / "replay_claude.py")],
+                   "model": "replay"})
+    (d / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    public_key = t.make_keys(d)
+    (d / "home" / ".step-runner").mkdir(parents=True, exist_ok=True)
+    (d / "home" / ".step-runner" / "fix-test.json").write_text(json.dumps(
+        {**t.SETTINGS, "server": "lab-copy", "copy_of": "StackOverflow2013", "result_dir": str(d / "home" / "fix-results"),
+         "approver_public_key": str(public_key)}), encoding="utf-8")
+    (d / "request.json").write_text(json.dumps({"window_end": t.NIGHT_END}), encoding="utf-8")
+    port = t.free_port()
+    thread = re.sub("[^a-z0-9]", "", name.lower())[:40]
+    case = {"case": name, "runs": []}
+    with open(d / "runner.log", "w") as log:
+        runner = subprocess.Popen([sys.executable, "engines/step-runner/step_runner.py", "--port", str(port), "--steps",
+                                   str(d / "steps.json"), "--key-file", str(d / "key"), "--config", str(d / "config.json")],
+                                  cwd=repo, env=t.home_env(d / "home", STUB_DIR=str(d), LITE_REPLAY_NIGHT=NIGHT),
+                                  stdout=subprocess.DEVNULL, stderr=log)
+    proxy = None
+    try:
+        if not t.wait_health(port, d):
+            raise RuntimeError(f"{name}: the runner did not answer /health")
+        proxy = make_proxy(port, (d / "key").read_text().strip(), events)
+        pport = proxy.server_address[1]
+        env = {**os.environ, "LITE_MCP_TOKEN": t.NIGHT_TOKEN}
+
+        def process(label, argv):
+            p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=900, env=env)
+            last = (p.stdout.strip().splitlines() or ["{}"])[-1]
+            try:
+                said = json.loads(last)
+            except ValueError:
+                said = {"unparsed": last[-200:]}
+            case["runs"].append({"process": label, "exit": p.returncode, "next": said.get("next"),
+                                 "stopped": said.get("stopped")})
+
+        process("run", graph_args(d, pport, lite_url, "run", thread, "--request", str(d / "request.json")))
+        window = t.NIGHT_END
+        if resume == "two-rounds":
+            process("resume-refused", graph_args(d, pport, lite_url, "resume", thread, "--approval",
+                                                 str(t.approve(d, thread, name="refused", signed=False, window_end=window))))
+        if resume in ("signed", "two-rounds"):
+            process("resume-signed", graph_args(d, pport, lite_url, "resume", thread, "--approval",
+                                                str(t.approve(d, thread, window_end=window))))
+        elif resume == "ran-out":
+            # The clock of the wait is the wall clock, and wait_until is minutes after the build: the process that resumes
+            # reads that end as passed, as it does when the box waited that long.
+            (d / "ran_out.py").write_text(
+                "import sys\nsys.path.insert(0, sys.argv[1])\nimport morning_check as mc\n"
+                "mc.wait_ran_out = lambda wait_until: True\nsys.exit(mc.main_or_stopped(sys.argv[2:]))\n", encoding="utf-8")
+            argv = graph_args(d, pport, lite_url, "resume", thread, "--approval",
+                              str(t.approve(d, thread, name="late", signed=False, window_end=window)))
+            process("resume-ran-out", [sys.executable, str(d / "ran_out.py"), str(t.ENGINE), *argv[2:]])
+    finally:
+        if proxy:
+            proxy.shutdown()
+            proxy.server_close()
+        runner.terminate()
+        runner.wait(timeout=15)
+        lite.shutdown()
+        lite.server_close()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    folders = [d, tempfile.gettempdir()]
+    rows = []
+    for n, item in enumerate(events.items, 1):
+        row = {"case": name, "n": n, **item}
+        row = normalize(row, folders, now)
+        rows.append({**row, "body": shrink(row["body"]), "answer": shrink(row.get("answer"))})
+    case["files"] = snapshot(repo, folders, now)
+    case["ledger"] = [{"call": field(r["body"], "call"), "run_status": field(r["body"], "run_status"), "status": r["status"]}
+                      for r in rows if r["kind"] == "step" and r["step"] in LEDGER_STEPS]
+    case["rows"] = rows
+    # record_step.py's own rows of the case, for the envelope check: (step, status, continue) of each, in call order.
+    case["_recorded"] = [(c["step"], c.get("status", UNSET), c.get("continue", UNSET)) for c in t.calls(d) if c.get("real")]
+    case["_envelopes"] = [(r["step"], r["status"], r["continue"]) for r in events.items if r["kind"] == "step"]
+    return case
+
+
+# ---------------------------------------------------------------- the fixture
+
+def plan():
+    """The cases, in order: the three that end the wait, then one stop for each id. The seed picks each stop's status word (a
+    failure or a clean end) and the item of a stop in a for_each."""
+    rng = random.Random(SEED)
+    cases = [("lab-night-1", None, "signed"), ("wait-two-rounds", None, "two-rounds"), ("wait-ran-out", None, "ran-out")]
+    for id_, step, items, phase in IDS:
+        word = rng.choice(FAILING + CLEAN)
+        contains = f'"server": "{rng.choice(items)}"' if items is SERVERS else rng.choice(items) if items else "-"
+        cases.append((f"stop-{id_}", (step, word, contains), "signed" if phase == "resume" else None))
+    return cases
+
+
+def generate():
+    """The cases of the fixture, from today's graph."""
+    with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
+        cases = list(pool.map(lambda c: run_case(*c), plan()))
+    return {"schema": 1, "seed": SEED, "night": NIGHT, "cases": [{k: v for k, v in c.items() if not k.startswith("_")} for c in cases],
+            "_cases": cases}
+
+
+def dump(fixture):
+    """The file's text: one row, one file and one run on each line, so a change reads as a change of rows."""
+    def lines(items):
+        return "[\n" + ",\n".join("   " + canon(i) for i in items) + "\n  ]" if items else "[]"
+
+    parts = []
+    for c in fixture["cases"]:
+        files = "{\n" + ",\n".join(f"   {json.dumps(k)}: {canon(v)}" for k, v in sorted(c["files"].items())) + "\n  }" if c["files"] else "{}"
+        parts.append(" {\n  \"case\": " + json.dumps(c["case"]) + ",\n  \"runs\": " + lines(c["runs"]) + ",\n  \"ledger\": "
+                     + lines(c["ledger"]) + ",\n  \"files\": " + files + ",\n  \"rows\": " + lines(c["rows"]) + "\n }")
+    return ('{\n"schema": 1,\n"seed": ' + str(fixture["seed"]) + ',\n"night": ' + json.dumps(fixture["night"]) + ',\n"cases": [\n'
+            + ",\n".join(parts) + "\n]\n}\n")
+
+
+# ---------------------------------------------------------------- the checks
+
+def walk(value, key=None):
+    """Every (key, value) pair of a JSON value, at any depth."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield k, v
+            yield from walk(v, k)
+    elif isinstance(value, list):
+        for v in value:
+            yield from walk(v, key)
+
+
+def server_problems(fixture):
+    """GW12: the `server` values that do not start with `lab-`."""
+    return sorted({str(v) for k, v in walk(fixture) if k == "server" and not (isinstance(v, str) and v.startswith("lab-"))})
+
+
+def workflow_problems(folder):
+    """GW12: the committed workflow files (folder/*.json) that hold a `families` or `collectors` value (a key of that name that reads a step's output holds none), as 'file: key'."""
+    bad = []
+    for f in sorted(Path(folder).glob("*.json")) if Path(folder).is_dir() else []:
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            bad.append(f"{f.name}: not JSON")
+            continue
+        bad += [f"{f.name}: {k}" for k in ("families", "collectors") if any(key == k and not is_reference(v) for key, v in walk(doc))]
+    return bad
+
+
+def is_reference(value):
+    """A dotted path to a step's output (`SO.families`, `settings.output.collectors`), which is how a workflow reads the values of
+    a settings step (GW12). A list, a number, or a word without a dot is a value that the file holds."""
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value) is not None
+
+
+def reach_problems(fixture):
+    """What the fixture does not reach, one text for each."""
+    cases = {c["case"]: c for c in fixture["cases"]}
+    missing = []
+
+    def rows(case, step=None):
+        return [r for r in cases.get(case, {}).get("rows", []) if r["kind"] == "step" and (step is None or r["step"] == step)]
+
+    for id_, step, _, _ in IDS:
+        stops = [r for r in rows(f"stop-{id_}", step) if r["continue"] is False]
+        if not stops:
+            missing.append(f"no stop at {id_}")
+        elif id_ in ITEM_IDS and not [r for r in rows(f"stop-{id_}", step) if r["continue"] is True]:
+            missing.append(f"the stop at {id_} is in no item, or it stops the other items")
+    ledger = [r["call"] for r in cases.get("stop-write", {}).get("ledger", [])]
+    if "finish_run" not in ledger:
+        missing.append("no finish_run after the stop in report")
+    for id_, later in SKIPPED_AFTER.items():
+        if f"stop-{id_}" not in cases or rows(f"stop-{id_}", later):
+            missing.append(f"no skipped when after {id_} ({later} ran)")
+    decides = [r["body"] for r in rows("lab-night-1", "morning-check-approval-decide")]
+    if not any(b and field(b, "wait_ran_out") is False and field(b, "authorization") for b in decides):
+        missing.append("no wait that ends with a signed answer")
+    if not any(r["body"] and field(r["body"], "wait_ran_out") is True for r in rows("wait-ran-out", "morning-check-approval-decide")):
+        missing.append("no wait that ran out")
+    checks = [r["answer"] for r in rows("wait-two-rounds", "approval-check-resume")]
+    if [bool(field(a, "resume")) for a in checks] != [False, True]:
+        missing.append("the case with two rounds is not a refused answer, then a signed one")
+    tools = {r["step"] for c in fixture["cases"] for r in c["rows"] if r["kind"] == "tool"}
+    missing += [f"no row of the Lite tool {tool}" for tool in LITE_TOOLS if tool not in tools]
+    return missing
+
+
+def night_problems(fixture):
+    """The lab-night-1 points of section 5 of #148 that the rows of the night give."""
+    c = next((c for c in fixture["cases"] if c["case"] == "lab-night-1"), None)
+    if c is None:
+        return ["no case lab-night-1"]
+    step = lambda name: [r for r in c["rows"] if r["kind"] == "step" and r["step"] == name]  # noqa: E731
+    bad = []
+    ledger = [(r["call"], r["run_status"]) for r in c["ledger"]]
+    if ledger[:1] != [("start_run", None)] or ("finish_run", "incomplete") not in ledger:
+        bad.append(f"ledger {ledger}")
+    starts = [r for r in step("morning-check-run-ledger") if (r["body"] or {}).get("call") == "start_run"]
+    if len(starts) != 1 or (starts[0]["status"], starts[0]["continue"]) != ("ok", True):
+        bad.append(f"start_run {[(r['status'], r['continue']) for r in starts]}")
+    gates = {(r["body"] or {}).get("server") for r in step("morning-check-read-collection-log")}
+    if gates != set(SERVERS):
+        bad.append(f"logs of {sorted(gates, key=str)}")
+    # One gate row for each server, in the order of SERVERS (the loop runs them one after the other): the fourth, lab-d, is the
+    # one that stops (not_collected, continue false) and the loop goes on with lab-e.
+    answered = [(r["status"], r["continue"]) for r in step("collection-health-gate")]
+    if answered != [("ok", True)] * 3 + [("not_collected", False), ("ok", True)]:
+        bad.append(f"gates {answered}")
+    builds = step("morning-check-build-findings")
+    found = sorted(f.get("id") if isinstance(f, dict) else f for f in ((builds[0]["answer"] or {}).get("findings") or [])) if builds else []
+    if not builds or builds[0]["status"] != "not_collected" or found != sorted(FINDINGS) or builds[0]["continue"] is not True:
+        bad.append(f"build {builds[0]['status'] if builds else None} {found}")
+    inv = step("investigation-step")
+    if not inv or not all(r["status"] == "ok" and '"model": "replay"' in json.dumps(r["answer"]) for r in inv):
+        bad.append("investigation")
+    writes = step("morning-check-write-report-with-ledger")
+    if not writes or field(writes[0]["answer"], "findings_complete") is not False or writes[0]["continue"] is not True:
+        bad.append("write findings_complete or continue")
+    # A tool never branches: every Lite tool row of the fixture has a null `continue`.
+    branching = sorted({r["step"] for case in fixture["cases"] for r in case["rows"] if r["kind"] == "tool" and r["continue"] is not None})
+    if branching:
+        bad.append(f"tool rows with a continue: {branching}")
+    return bad
+
+
+def envelope_problems(cases):
+    """record_step.py's rows (in call order) against the runner's envelope of the same calls, as (step, status, continue)."""
+    bad = []
+    for c in cases:
+        # A planted stop answers before record_step.py runs, so the recorded calls are some of the envelopes, not all.
+        left = list(c["_envelopes"])
+        for row in c["_recorded"]:
+            if row in left:
+                left.remove(row)
+            else:
+                bad.append(f"{c['case']}:{row[0]}")
+    return sorted(set(bad))
+
+
+def flag(name, ok, detail):
+    print(f"FLAG {name} {'PASS' if ok else 'FAIL'}: {detail}", flush=True)
+    return ok
+
+
+def check_generated(text, fresh_text):
+    return text == fresh_text and not server_problems(json.loads(text))
+
+
+def check_all(fixture_text, fresh):
+    """Every point, for the committed text of the fixture and the cases that the graph gave now."""
+    fresh_text = dump(fresh)
+    fixture = json.loads(fixture_text)
+    ok = flag("workflow-fixture-generated", check_generated(fixture_text, fresh_text) and not workflow_problems(WORKFLOWS),
+              f"same text as --print: {fixture_text == fresh_text}, servers not lab-: {server_problems(fixture)[:3]}, "
+              f"workflow files: {workflow_problems(WORKFLOWS)[:3]}")
+    if fixture_text != fresh_text:
+        # The first line that differs, for a box whose rows are not the committed ones.
+        old, new = fixture_text.splitlines(), fresh_text.splitlines()
+        i = next((n for n, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+        a, b = (old[i] if i < len(old) else ""), (new[i] if i < len(new) else "")
+        k = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        print(f"first difference: line {i + 1}, column {k}\n  committed: {a[max(0, k - 150):k + 250]}\n  now:       {b[max(0, k - 150):k + 250]}",
+              flush=True)
+    reach = reach_problems(fixture) + night_problems(fixture)
+    ok &= flag("workflow-fixture-reach", not reach, f"{len(fixture['cases'])} cases, missing: {reach[:4]}")
+    wrong = envelope_problems(fresh["_cases"])
+    ok &= flag("workflow-record-envelope", not wrong and any(c["_recorded"] for c in fresh["_cases"]),
+               f"differ: {wrong[:3]}")
+    # The plants. Each edits the committed text or a copy of it, and the rule it belongs to must fail.
+    edited = json.loads(fixture_text)
+    edited["cases"][0]["rows"][0]["status"] = "planted"
+    ok &= flag("workflow-plant-edited-row", not check_generated(dump(edited), fresh_text), "one row edited, so the text differs")
+    prod = json.loads(fixture_text)
+    row = next(r for r in prod["cases"][0]["rows"] if isinstance(r.get("body"), dict) and "server" in r["body"])
+    row["body"]["server"] = "prod-1"
+    ok &= flag("workflow-plant-server", server_problems(prod) == ["prod-1"], f"server problems: {server_problems(prod)}")
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "morning-check.json").write_text(json.dumps({"schema": 1, "families": ["blocking"]}), encoding="utf-8")
+        (Path(folder) / "oncall.json").write_text(json.dumps({"schema": 1, "parts": [{"in": {"collectors": []}}]}), encoding="utf-8")
+        (Path(folder) / "clean.json").write_text(json.dumps({"schema": 1}), encoding="utf-8")
+        # A key of that name that reads a step's output is no value (GW12), a word is one.
+        (Path(folder) / "reads.json").write_text(json.dumps({"schema": 1, "in": {"families": "SO.families", "collectors": "SO.collectors"}}),
+                                                 encoding="utf-8")
+        (Path(folder) / "word.json").write_text(json.dumps({"schema": 1, "in": {"families": "blocking"}}), encoding="utf-8")
+        planted = workflow_problems(folder)
+        ok &= flag("workflow-plant-workflow-file", planted == ["morning-check.json: families", "oncall.json: collectors", "word.json: families"],
+                   f"problems: {planted}")
+    for id_ in ("gate", "write"):
+        short = json.loads(fixture_text)
+        short["cases"] = [c for c in short["cases"] if c["case"] != f"stop-{id_}"]
+        ok &= flag(f"workflow-plant-no-stop-{id_}", any(f"no stop at {id_}" in m for m in reach_problems(short)),
+                   f"reach: {reach_problems(short)[:2]}")
+    bare = json.loads(fixture_text)
+    gone = next(r for r in bare["cases"][0]["rows"] if r["kind"] == "tool" and r["step"] == "get_server_config")
+    for c in bare["cases"]:
+        c["rows"] = [r for r in c["rows"] if not (r["kind"] == "tool" and r["step"] == gone["step"])]
+    ok &= flag("workflow-plant-tool-call-left-out",
+               not check_generated(dump(bare), fresh_text) and any("get_server_config" in m for m in reach_problems(bare)),
+               f"reach: {reach_problems(bare)[:2]}")
+    ok &= night_plants(fixture_text)
+    ok &= volatile_points()
+    return ok
+
+
+def night_plants(fixture_text):
+    """Plants for the points of lab-night-1 that night_problems reads: each edits a copy of the committed rows, and the reach
+    point (night_problems, not the compare with --print) must name it."""
+    def rows(fixture, step):
+        return [r for r in fixture["cases"][0]["rows"] if r["kind"] == "step" and r["step"] == step]
+
+    def start_run_stops(f):
+        next(r for r in rows(f, "morning-check-run-ledger") if r["body"]["call"] == "start_run")["continue"] = False
+
+    def gate_continue_flipped(f):
+        rows(f, "collection-health-gate")[3]["continue"] = True
+
+    def gate_status_changed(f):
+        rows(f, "collection-health-gate")[0]["status"] = "error"
+
+    def gate_row_dropped(f):
+        f["cases"][0]["rows"].remove(rows(f, "collection-health-gate")[1])
+
+    def gate_rows_swapped(f):
+        listed = f["cases"][0]["rows"]
+        a, b = (listed.index(r) for r in rows(f, "collection-health-gate")[3:5])
+        listed[a], listed[b] = listed[b], listed[a]
+
+    def write_stops(f):
+        rows(f, "morning-check-write-report-with-ledger")[0]["continue"] = False
+
+    def tool_branches(f):
+        next(r for c in f["cases"] for r in c["rows"] if r["kind"] == "tool")["continue"] = True
+
+    plants = [("start-run-continue", start_run_stops, "start_run"), ("gate-continue", gate_continue_flipped, "gates"),
+              ("gate-status", gate_status_changed, "gates"), ("gate-row-dropped", gate_row_dropped, "gates"),
+              ("gate-rows-swapped", gate_rows_swapped, "gates"), ("write-continue", write_stops, "write findings_complete or continue"),
+              ("tool-continue", tool_branches, "tool rows with a continue")]
+    ok = True
+    for name, mutate, expect in plants:
+        copy = json.loads(fixture_text)
+        mutate(copy)
+        found = night_problems(copy)
+        ok &= flag(f"workflow-plant-night-{name}", any(m.startswith(expect) for m in found), f"night: {found[:2]}")
+    return ok
+
+
+def ten_fromisoformat(text):
+    """Python 3.10's datetime.fromisoformat for a time: a fraction of 3 or 6 digits only (3.11 takes any length)."""
+    m = re.search(r"\.(\d+)", text)
+    if m and len(m.group(1)) not in (3, 6):
+        raise ValueError(f"Invalid isoformat string: {text!r}")
+    return REAL_FROMISOFORMAT(text)
+
+
+def bare_volatile(instant, now):
+    """The plant: volatile as it was, one datetime.fromisoformat for the stamp."""
+    try:
+        when = datetime.datetime.fromisoformat(instant.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return abs((now - when).total_seconds()) < 7 * 86400
+
+
+def volatile_problems(fn, now):
+    """The stamps that `fn` misreads: a stamp of the run's own clock, a time of the recorded night, each with no fraction and
+    with a fraction of 1 to 6 digits (what iso_exact writes). `fn` runs with datetime.fromisoformat as Python 3.10 has it, so
+    the points do not depend on the Python that runs them."""
+    micro = "123456"
+    live, recorded = now - datetime.timedelta(hours=1), datetime.datetime(2026, 1, 15, 6, 0, 0, tzinfo=datetime.timezone.utc)
+    shim = type("datetime", (), {"datetime": type("datetime", (datetime.datetime,), {"fromisoformat": staticmethod(ten_fromisoformat)}),
+                                 "timezone": datetime.timezone, "timedelta": datetime.timedelta})
+    wrong = []
+    for digits in range(0, 7):
+        fraction = "." + micro[:digits] if digits else ""
+        for label, moment, want in (("live", live, True), ("recorded", recorded, False)):
+            text = moment.strftime("%Y-%m-%dT%H:%M:%S") + fraction + "Z"
+            # By hand, not unittest.mock.patch.dict: the CI runner fails a file that imports unittest and prints no Ran line (#558).
+            original = globals()["datetime"]
+            globals()["datetime"] = shim
+            try:
+                got = fn(text, now)
+            finally:
+                globals()["datetime"] = original
+            if got is not want:
+                wrong.append(f"{label} {digits}")
+    return wrong
+
+
+def volatile_points():
+    """volatile reads a stamp by its shape: the same answer for 0 to 6 digits of fraction on every Python version, and the plant
+    (the bare fromisoformat, read as 3.10 reads it) is caught."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    wrong, planted = volatile_problems(volatile, now), volatile_problems(bare_volatile, now)
+    ok = flag("workflow-volatile-fractions", not wrong, f"misread: {wrong[:4]}")
+    ok &= flag("workflow-plant-volatile-bare-parse", bool(planted), f"misread by the bare parse: {planted[:4]}")
+    return ok
+
+
+def main(argv):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--print", dest="print_to", nargs="?", const="-", help="write the fixture to a file, or to stdout")
+    args = parser.parse_args(argv[1:])
+    fresh = generate()
+    if args.print_to:
+        text = dump(fresh)
+        if args.print_to == "-":
+            print("FIXTURE-BEGIN\n" + text + "FIXTURE-END", flush=True)
+        else:
+            Path(args.print_to).write_text(text, encoding="utf-8", newline="\n")
+        return 0
+    text = FIXTURE.read_text(encoding="utf-8")  # a Windows checkout's CRLF reads as the LF that --print writes
+    return 0 if check_all(text, fresh) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
