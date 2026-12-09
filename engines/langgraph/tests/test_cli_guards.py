@@ -7,12 +7,14 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
 - checkpoint-private: `run` makes a checkpoint file that is not there with mode 0600, under a umask of 022, and its
   journal files too when they are there; a file that is there and owned by this account is set to 0600 with one warning
   on stderr, by `run` and by `state`, and a private one is left alone with no warning. Windows has no mode: there the case
-  reads what `icacls` lists for the file (no inherited entry, one entry, the user's).
+  reads what `icacls /save` writes for the file (the user's entry, no inherited entry, and no account but the user,
+  System, Administrators and Owner Rights).
 - checkpoint-folder (Windows): a folder that gives Authenticated Users read is refused for `run` and `resume` with one
   `stopped` line that names a folder under your own profile, no file is made and no step runs; after the entry is removed
   the same folder runs. checkpoint-limit-failure (Windows): a new file that icacls cannot limit (icacls missing, no SID)
   is deleted and refused. sddl-readers: which entries of a folder's rights give its files to other readers (all systems),
-  including the rights to change the rights and to take ownership.
+  including the rights to change the rights and to take ownership, and the built-in Administrator account (LA, trusted);
+  and which rights of a file count as limited to its user.
 - checkpoint-not-a-file (POSIX): a 0755 folder given as --checkpoints to `state` and to `run` keeps its mode and the
   command stops with one line (the engine narrows a regular file only).
 - checkpoint-existing-file: a checkpoint file that is there is limited to the user on Windows, for `run` and `resume`: a
@@ -104,47 +106,50 @@ def acl_diagnosis(label, path):
     print(f"ACL {label}: sddl={cut.sub('S-1-5-21-*', lines[1] if len(lines) > 1 else '(none)')[:700]}")
 
 
-def acl_probe(d):
-    """Temporary: what each step of limiting a new file does to its rights on the hosted runner."""
-    if os.name != "nt":
-        return
-    cut = re.compile(r"S-1-5-21-\d+-\d+-\d+")
-
-    def sd(p):
-        saved = Path(tempfile.mkdtemp(prefix="acl-probe-")) / "acl.txt"
-        subprocess.run(["icacls", str(p), "/save", str(saved)], capture_output=True)
-        lines = saved.read_bytes().decode("utf-16-le", "replace").splitlines() if saved.exists() else []
-        return cut.sub("S-1-5-21-*", lines[1] if len(lines) > 1 else "(none)")
-
-    def owner(p):
-        out = subprocess.run(["cmd", "/c", "dir", "/q", str(p)], capture_output=True, text=True).stdout
-        return " | ".join(" ".join(cut.sub("*", ln).split()[4:-1]) for ln in out.splitlines() if ln.endswith(p.name))
-
-    sid = windows_sid()
-    for label, make in (("os.open", lambda p: os.close(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))),
-                        ("write_bytes", lambda p: p.write_bytes(b""))):
-        a = d / f"probe-{label}.sqlite"
-        make(a)
-        print(f"PROBE {label} made: {sd(a)} owner={owner(a)}")
-        subprocess.run(["icacls", str(a), "/inheritance:r"], capture_output=True)
-        print(f"PROBE {label} after inheritance:r: {sd(a)}")
-        subprocess.run(["icacls", str(a), "/grant:r", f"*{sid}:(F)"], capture_output=True)
-        print(f"PROBE {label} after grant:r: {sd(a)}")
-        b = d / f"probe-{label}-one.sqlite"
-        make(b)
-        done = subprocess.run(["icacls", str(b), "/inheritance:r", "/grant:r", f"*{sid}:(F)"], capture_output=True)
-        print(f"PROBE {label} one call rc={done.returncode}: {sd(b)}")
-        conn = sqlite3.connect(f"{b.as_uri()}?mode=rw", uri=True)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("CREATE TABLE t (x)")
-        conn.commit()
-        conn.close()
-        print(f"PROBE {label} one call, after sqlite: {sd(b)}")
-
-
 def windows_sid():
+    """The SID of the account that runs this test (whoami /user)."""
     who = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
     return who.strip().strip('"').split('","')[-1]
+
+
+def dacl_of(path):
+    """The DACL line `icacls /save` writes for path (the line after its name line), or None."""
+    saved = Path(tempfile.mkdtemp(prefix="acl-dacl-")) / "acl.txt"
+    subprocess.run(["icacls", str(path), "/save", str(saved)], capture_output=True)
+    lines = saved.read_bytes().decode("utf-16-le", "replace").splitlines() if saved.exists() else []
+    return lines[1] if len(lines) > 1 and lines[1].startswith("D:") else None
+
+
+# Accounts that already own the machine: System, Administrators, Owner Rights (the account that owns the file) and Creator
+# Owner. A file made in a folder that Python 3.13 made with mode 0o700 (tempfile.mkdtemp does) keeps the first three as
+# entries of its own after `icacls /inheritance:r`, because that folder's rights are not marked auto-inherited, so its files get
+# copies that are not marked inherited (the hosted runner showed it, #38).
+MACHINE_OWNERS = ("SY", "BA", "OW", "CO", "S-1-5-18", "S-1-5-32-544", "S-1-3-4", "S-1-3-0")
+
+
+def file_limited(sddl, user_sid):
+    """True when the DACL of a file (as icacls /save writes it) is limited to the user: it lists the user, it has no
+    inherited entry, and every allow entry is the user's or one of MACHINE_OWNERS. The built-in Administrator account
+    (RID 500) is written LA, and counts as the user only when the user is that account."""
+    if sddl is None:
+        return False
+    me = {user_sid} | ({"LA"} if user_sid.endswith("-500") else set())
+    trustees = []
+    for body in re.findall(r"\(([^()]*)\)", sddl):
+        parts = body.split(";")
+        if len(parts) != 6:
+            return False
+        kind, flags, trustee = parts[0], parts[1], parts[5]
+        if "ID" in [flags[i:i + 2] for i in range(0, len(flags), 2)]:
+            return False
+        if kind in ("A", "OA"):
+            trustees.append(trustee)
+    return any(t in me for t in trustees) and all(t in me or t in MACHINE_OWNERS for t in trustees)
+
+
+def limited_to_user(path):
+    """file_limited for the file at path, by what icacls says about it now."""
+    return file_limited(dacl_of(path), windows_sid())
 
 
 def private(d, port):
@@ -164,10 +169,11 @@ def private(d, port):
     cannot_make = (rc0 == 1 and said == "Checkpoint file not opened: OperationalError: unable to open database file"
                    and "Traceback" not in err0)
     if os.name == "nt":
-        # The file is limited to this account by SID: no inherited entry, and one entry in all. The folder check that
-        # covers the -wal and -shm files is the checkpoint-folder case.
-        listing = icacls_listing(path)
-        limited = listing.count("(I)") == 0 and listing.count(":(") == 1 and os.environ["USERNAME"] in listing
+        # The file is limited to this account by SID: no inherited entry, its own entry, and no other account but those
+        # that own the machine (file_limited: the folder of Python 3.13's mkdtemp leaves System and Administrators entries
+        # of their own on it, so the entry count is not one there). The folder check that covers the -wal and -shm files
+        # is the checkpoint-folder case.
+        limited = limited_to_user(path)
         ok = ran and path.exists() and limited and cannot_make
         print(f"FLAG checkpoint-private {'PASS' if ok else 'FAIL'}: run={ran} file={path.exists()} limited={limited} "
               f"cannot_make={cannot_make} stderr={err[-120:]!r} (Windows has no mode, so the rights icacls lists are checked)")
@@ -408,9 +414,8 @@ def existing_file_windows(d, port):
         os.replace(made, moved)
         before = icacls_listing(moved)
         rc, st, _, err = engine(d, port, *args, checkpoints=moved, lite=lite)
-        after = icacls_listing(moved)
         brought = "(I)" in before
-        limited = after.count("(I)") == 0 and after.count(":(") == 1 and os.environ["USERNAME"] in after
+        limited = limited_to_user(moved)
         if command == "run":
             went = rc == 0 and st.get("next") == ["wait_for_approval"]
         else:
@@ -501,6 +506,23 @@ def sddl_readers():
             got = ValueError
         if got != want:
             bad.append(f"{label}: {got}")
+    # file_limited, the check of checkpoint-private on Windows: the user's own entry and no account but the user and those
+    # that own the machine. The first case is a file of Python 3.13's mkdtemp folder, as the hosted runner listed it (#38).
+    admin = "S-1-5-21-1-2-3-500"
+    limited_cases = [
+        ("user only", f"D:PAI(A;;FA;;;{me})", me, True),
+        ("the machine's owners keep an entry of their own", "D:PAI(A;;FA;;;LA)(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)", admin, True),
+        ("an inherited entry", f"D:AI(A;ID;FA;;;SY)(A;;FA;;;{me})", me, False),
+        ("authenticated users read", f"D:PAI(A;;FA;;;{me})(A;;0x1200a9;;;AU)", me, False),
+        ("another account by SID", f"D:PAI(A;;FA;;;{me})(A;;FR;;;S-1-5-21-1-2-3-1002)", me, False),
+        ("no entry of the user", "D:PAI(A;;FA;;;SY)(A;;FA;;;BA)", me, False),
+        ("LA is not the user", "D:PAI(A;;FA;;;LA)", me, False),
+        ("a deny entry is not a reader", f"D:PAI(D;;FR;;;BU)(A;;FA;;;{me})", me, True),
+        ("no DACL", None, me, False),
+    ]
+    for label, sddl, user, want in limited_cases:
+        if file_limited(sddl, user) != want:
+            bad.append(f"file_limited, {label}: want {want}")
     print(f"FLAG sddl-readers {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad, default=str)[:400]}")
     return not bad
 
@@ -800,9 +822,6 @@ def answer_cap():
 
 def main():
     d = Path(tempfile.mkdtemp(prefix="lg-cli-guards-"))
-    acl_diagnosis("start", d)  # temporary: both Pythons' folders, to read before the fix
-    acl_diagnosis("temp", tempfile.gettempdir())
-    acl_probe(d)
     runner, port = c.start(d)
     if runner is None:
         print("FLAG setup FAIL: the runner did not answer /health")
