@@ -156,11 +156,12 @@ def verdict(inv, check_input, number_check):
 
 
 def calls_left_out(check_input, number_check):
-    """The tool calls that check_input left out of the data the number check read, as the lines it gave, or [] when there
-    are none or the number check did not run. When check_input says continue, every message it has is a note of a call that
+    """The tool calls that check_input left out of the data for the number check, as the lines it gave, or [] when there
+    are none or there is no answer of the number check (the number check was called, and it ran or could not run: the
+    verdict says which, and the calls left out are true either way). When check_input says continue, every message it has is a note of a call that
     was left out (an error result, an answer that is not a JSON object, a window that is not the night, another server or none).
     The verdict says "numbers supported" for the data that was kept, and a reader must still see that a call was dropped, as a
-    number that only that call held shows as unsupported (PR 90 review). When the number check did not run, verdict already
+    number that only that call held shows as unsupported (PR 90 review). When there is no answer of the number check, verdict already
     shows check_input's messages as its detail, so this stays empty and that text is unchanged."""
     if number_check is None or not isinstance(check_input, dict) or check_input.get("continue") is not True:
         return []
@@ -815,7 +816,7 @@ def render(r):
             # number that only they held shows as unsupported. clean_reasons counts the lines past its limit ("and N more"),
             # so a long list is never cut without saying how many were left out. Tool names are Lite's text, so each line
             # is one code span as the lines above are (PR 90 review).
-            L += ["Calls left out of the data that the number check read:", ""]
+            L += ["Calls that check_input left out of the data for the number check:", ""]
             L += [f"- {code(m)}" for m in clean_reasons(f["calls_left_out"])] + [""]
         if not f["coverage_complete"]:
             # The control of build_findings showed that Lite did not see the whole window. The rows are real, and they
