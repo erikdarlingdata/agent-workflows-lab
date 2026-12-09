@@ -51,6 +51,14 @@ class TheFlow(unittest.TestCase):
                 self.assertEqual(self.rows[name], committed["cases"][name], "run flow_driver.py --print to rewrite parity.json")
         self.assertEqual({k: v for k, v in self.doc.items() if k != "cases"}, {k: v for k, v in committed.items() if k != "cases"})
 
+    def test_every_end_that_the_driver_picked_is_the_end_that_the_ledger_step_picks(self):
+        # setUpClass ran every case, so STOPS_SEEN holds each stop that the cases made. The ledger tests below add more.
+        self.assertIn(("ok", "submitted"), d.STOPS_SEEN)
+        self.assertIn(("precondition", "investigation_failed"), d.STOPS_SEEN)
+        for status, outcome in sorted(d.STOPS_SEEN, key=str):
+            with self.subTest(stop=(status, outcome)):
+                self.assertEqual(d.oc.ledger_end(status, outcome), d.ledger_step_end(status, outcome))
+
     def test_the_submitted_report_goes_in_the_order_of_r5_and_the_ledger_wraps_the_submit(self):
         row = self.rows["submitted-report"]
         steps = names(row)

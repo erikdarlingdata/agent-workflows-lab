@@ -1059,7 +1059,7 @@ def check_finish_run_new_form_oncall_outcomes_follow_r5():
         problems += word_of(f"oncall {word}", "succeeded", "outcomes", workflow="oncall", stop=None, report=None, outcomes=[word])
     problems += word_of("both submit words", "succeeded", "outcomes", workflow="oncall", stop=None, report=None,
                         outcomes=["submitted", "already_submitted", "submitted"])
-    for word in ("no_request", "claim_refused", "already_succeeded"):
+    for word in ("no_request", "claim_refused", "already_succeeded", "submit_in_progress"):
         problems += word_of(f"oncall {word}", "incomplete", "outcomes", workflow="oncall", stop=None, report=None, outcomes=[word])
     problems += word_of("an incomplete word with a submit word", "incomplete", "outcomes", workflow="oncall", stop=None, report=None,
                         outcomes=["submitted", "claim_refused"])
@@ -1834,6 +1834,8 @@ DEFECTS = [
     ("one clean outcome is enough to succeed", "outcomes_end", outcomes_succeed_when_any_is_clean,
      "check_finish_run_new_form_oncall_outcomes_follow_r5"),
     ("claim_refused is a failure for oncall", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("oncall", drop="claim_refused"),
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
+    ("submit_in_progress is a failure for oncall", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("oncall", drop="submit_in_progress"),
      "check_finish_run_new_form_oncall_outcomes_follow_r5"),
     ("submit_refused is clean for oncall", "CLEAN_OUTCOMES", clean_outcomes_with("oncall", add="submit_refused"),
      "check_finish_run_new_form_oncall_outcomes_follow_r5"),

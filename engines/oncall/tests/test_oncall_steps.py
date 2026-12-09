@@ -33,6 +33,7 @@ import oncall_write_report  # noqa: E402
 import mc_common as mc  # noqa: E402
 import claude_cli  # noqa: E402
 import lite_replay  # noqa: E402
+import ledger_step  # noqa: E402
 import lite_to_gate  # noqa: E402
 import read_collection_log  # noqa: E402
 import step_runner  # noqa: E402
@@ -424,6 +425,15 @@ class TheEnds(unittest.TestCase):
         for args, end in self.STOPS:
             with self.subTest(args=args):
                 self.assertEqual(oc.ledger_end(*args), end)
+
+    def test_ledger_end_is_the_choice_of_the_ledger_step_for_every_stop(self):
+        """The engine of a flow sends the ledger step the stop and the outcome list, and the step picks the end (#155). The flow
+        driver picks it with oc.ledger_end. The two must never differ, so the end of a stop does not depend on which one made it."""
+        for (status, outcome), end in self.STOPS:
+            with self.subTest(stop=(status, outcome)):
+                doc = {"stop": {"step": "any", "status": status, "outcome": outcome}, "report": None, "outcomes": [outcome]}
+                self.assertEqual(ledger_step.pick_run_status(doc, "oncall")[0], oc.ledger_end(status, outcome))
+                self.assertEqual(ledger_step.pick_run_status(doc, "oncall")[0], end)
 
 
 class TheRunner(unittest.TestCase):
