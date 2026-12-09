@@ -38,10 +38,18 @@ class DenyCheckTests(unittest.TestCase):
             f.write(raw)
         subprocess.run(["git", "-C", self.repo, "add", name], check=True)
 
-    def run_check(self, *extra, cwd=None):
+    def run_check(self, *extra, cwd=None, env=None):
         return subprocess.run(
             [sys.executable, SCRIPT, self.deny, *extra],
-            cwd=cwd or self.repo, capture_output=True, text=True,
+            cwd=cwd or self.repo, capture_output=True, text=True, env=env,
+        )
+
+    def stage_pointer(self, path):
+        # What a hand-staged submodule pointer looks like: a gitlink entry with no .gitmodules change.
+        subprocess.run(
+            ["git", "-C", self.repo, "update-index", "--add", "--cacheinfo",
+             f"160000,0123456789012345678901234567890123456789,{path}"],
+            check=True,
         )
 
     def test_utf16_deny_list_with_windows_line_endings_finds_a_name(self):
@@ -149,6 +157,48 @@ class DenyCheckTests(unittest.TestCase):
         )
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_name_in_a_staged_submodule_pointer_path_is_found(self):
+        self.write_deny("Contoso\n")
+        self.stage("step.sql", "SELECT 1;\n")
+        self.stage_pointer("contoso-vendor")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("deny list entry 1", result.stdout)
+        self.assertNotIn("contoso", result.stdout.casefold())
+
+    def test_only_a_submodule_pointer_staged_is_not_reported_as_nothing_staged(self):
+        self.write_deny("Contoso\n")
+        self.stage_pointer("vendor")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Nothing is staged", result.stdout)
+
+    def test_name_after_leading_nul_bytes_is_found(self):
+        # A binary file can open with NUL bytes. That says nothing about UTF-16, so the text after it is UTF-8.
+        self.write_deny("FabrikamSQL01\n")
+        self.stage_bytes("blob.bin", bytes(200) + b"runs on FabrikamSQL01\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("deny list entry 1", result.stdout)
+
+    def test_utf16_big_endian_file_without_a_bom_is_found(self):
+        self.write_deny("FabrikamSQL01\n")
+        self.stage_bytes("step.sql", "SELECT 1 FROM FabrikamSQL01;\n".encode("utf-16-be"))
+        self.assertEqual(self.run_check().returncode, 1)
+
+    def test_blobs_are_read_in_one_git_process(self):
+        self.write_deny("FabrikamSQL01\n")
+        for number in range(5):
+            self.stage(f"file{number}.sql", "SELECT 1;\n")
+        self.stage("file5.sql", "-- FabrikamSQL01\n")
+        trace = os.path.join(self.temp.name, "trace.txt")
+        result = self.run_check(env={**os.environ, "GIT_TRACE": trace})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("file5.sql: line 1: deny list entry 1", result.stdout)
+        with open(trace, encoding="utf-8", errors="replace") as f:
+            readers = [line for line in f if "git cat-file" in line]
+        self.assertEqual(len(readers), 1, readers)
 
     def test_run_from_a_subfolder_with_diff_relative_set(self):
         self.write_deny("Contoso\n")

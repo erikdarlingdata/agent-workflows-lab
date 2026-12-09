@@ -56,6 +56,8 @@ python tools/deny_check.py <path to your deny list> <path to your commit message
 
 The check reads the staged changes and each file that you name after the deny list. If it prints `Clean`, the commit is clean. If it prints a hit, remove that text before you commit. The output gives the place, the line and the number of the deny list entry, never the name itself.
 
+The check needs Git 2.28 or later. An older Git makes it stop with exit code 2 on every run, which is loud, so it never reads as clean. Run `git --version` to see which one you have.
+
 Do not use `grep` for this check. If PowerShell or Notepad saves the deny list as UTF-16, `grep` prints nothing, and a leak reads as clean.
 
 Never run lab code on the server of a client. Test on your own test instance. If you have no test instance, write that in the pull request, and the reviewer runs the test.
