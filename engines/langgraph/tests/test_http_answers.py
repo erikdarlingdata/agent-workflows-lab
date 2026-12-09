@@ -39,12 +39,15 @@ A raw socket server on 127.0.0.1 gives each answer, and a second listener on 127
   the collection log the step's own stop line (#702): the real read_collection_log, run by the runner's run_step on a
   config file that is not there, names the quoted path; a stop with no JSON object gives the last line of its stderr
   before the runner's error; a stop with no line at all gives a fixed text, never None.
-- log-line-plants-caught: each of PLANTS on its own copy of morning_check.py (the runner's error only, as before #702;
-  the stderr line skipped; None for no line) fails at least one of the three.
+- plants-caught: each of PLANTS on its own copy of morning_check.py fails its cases: the runner's error only (as
+  before #702), the stderr line skipped and None for no line each fail at least one of the three log-line cases, and a
+  drain that reads past LISTEN_DRAIN_MAX fails listen-drain-bound.
 - runner-413-cut: the runner's 413 with a body cut is an error answer that names max_body_bytes from the status.
 - listen-drain, listen-drain-bound, listen-drain-time: the listener of `resume --listen` refuses a body over
-  LISTEN_BODY_MAX before reading it, and its 413 still reaches a sender of a body past the socket buffers; a body
-  past LISTEN_DRAIN_MAX is not read whole (with the time bound raised, so only the byte bound can stop it), and a
+  LISTEN_BODY_MAX before reading it, and its 413 still reaches a sender of a body past the socket buffers; of a body
+  past LISTEN_DRAIN_MAX the listener's own socket reads come to at most the head and LISTEN_DRAIN_MAX (with the time
+  bound raised, so only the byte bound can stop it; counted at the listener, as the loopback sockets of a Windows
+  runner can take the rest of a 32 MiB body unread, #16), and a
   sender that trickles is closed within LISTEN_DRAIN_SECONDS. The end of each reply comes at once after the sender's
   last byte, not at the end of the drain (with the drain raised to 20 seconds). After each, the listener answers the
   next request.
@@ -413,9 +416,11 @@ NO_ANSWER = "the log read gave no answer: "
 # replacement)]). Each must fail at least one case of log_line_cases.
 PLANTS = [
     ("the runner's error only, the read before #702",
-     [("one_line(step_stop_line(log), 200,", 'one_line(log.get("error"), 200,')]),
-    ("the stderr line skipped", [("    if lines:\n        return lines[-1]\n", "")]),
-    ("None when no line is there", [("        return error\n    return NO_STOP_LINE\n", "        return error\n    return None\n")]),
+     [("one_line(step_stop_line(log), 200,", 'one_line(log.get("error"), 200,')], "log-line"),
+    ("the stderr line skipped", [("    if lines:\n        return lines[-1]\n", "")], "log-line"),
+    ("None when no line is there", [("        return error\n    return NO_STOP_LINE\n", "        return error\n    return None\n")],
+     "log-line"),
+    ("the drain reads past LISTEN_DRAIN_MAX", [("                left -= len(chunk)\n", "")], "listen-drain-bound"),
 ]
 
 
@@ -484,11 +489,54 @@ def log_line_cases(m, d):
     return results
 
 
+def drain_bound_case(m):
+    """listen-drain-bound on module `m`: a POST of 32 times LISTEN_DRAIN_MAX to the listener of `resume --listen`, with
+    the time bound raised so only the byte bound can stop the body. The listener's own socket reads are counted (a
+    subclass of m.DeadlineReader, one per connection), and the case passes when the refused request's reads come to at
+    most its head and LISTEN_DRAIN_MAX and the next request gets its 404. What the client could send is not the measure:
+    the loopback sockets can take the rest of the body unread (#16). The count is read after the 404, which the one
+    listener sends only once it is done with the refused request. Gives (ok, detail)."""
+    readers = []
+
+    class Counting(m.DeadlineReader):
+        def __init__(self, sock, deadline):
+            super().__init__(sock, deadline)
+            self.read = 0
+            readers.append(self)
+
+        def readinto(self, b):
+            n = super().readinto(b)
+            self.read += n or 0
+            return n
+
+    size = 32 << 20
+    bound = len(f"POST /drain HTTP/1.1\r\nHost: x\r\nContent-Length: {size}\r\n\r\n") + m.LISTEN_DRAIN_MAX
+    listener = m.AnswerServer(0, "/drain", lambda answer: (_ for _ in ()).throw(AssertionError("resumed")))
+    lport = listener.server_address[1]
+    threading.Thread(target=listener.serve_forever, daemon=True).start()
+    reader, drain = m.DeadlineReader, m.LISTEN_DRAIN_SECONDS
+    try:
+        m.DeadlineReader, m.LISTEN_DRAIN_SECONDS = Counting, 60.0
+        try:
+            got, sent, _ = big_post(lport, size)
+        finally:
+            m.LISTEN_DRAIN_SECONDS = drain
+        after = big_post(lport, 10, path="/other")[0]
+    finally:
+        m.DeadlineReader = reader
+        listener.shutdown()
+        listener.server_close()
+    read = readers[0].read if len(readers) == 2 else None
+    return (read is not None and read <= bound and after == 404,
+            f"status={got} sent={sent} of {size} listener_read={read} bound={bound} connections={len(readers)} next={after}")
+
+
 def plants_caught(d):
-    """Each of PLANTS on its own copy of morning_check.py fails at least one case of log_line_cases (#702)."""
+    """Each of PLANTS on its own copy of morning_check.py fails its cases: a log-line plant at least one case of
+    log_line_cases (#702), the drain plant listen-drain-bound (#16)."""
     source = (HERE.parent / "morning_check.py").read_text(encoding="utf-8")
     missed = []
-    for i, (description, changes) in enumerate(PLANTS):
+    for i, (description, changes, case) in enumerate(PLANTS):
         text = source
         for old, new in changes:
             text = text.replace(old, new) if text.count(old) == 1 else None
@@ -503,12 +551,15 @@ def plants_caught(d):
         spec = importlib.util.spec_from_file_location(f"morning_check_plant_{i}", path)
         planted = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(planted)
-        failed = [k for k, (ok, _) in log_line_cases(planted, d / f"plant-{i}").items() if not ok]
+        if case == "listen-drain-bound":
+            failed = [] if drain_bound_case(planted)[0] else [case]
+        else:
+            failed = [k for k, (ok, _) in log_line_cases(planted, d / f"plant-{i}").items() if not ok]
         print(f"  plant {description}: fails {', '.join(failed) or 'no case'}", flush=True)
         if not failed:
             missed.append(description)
-    return ("log-line-plants-caught", bool(PLANTS) and not missed,
-            f"{len(PLANTS) - len(missed)} of {len(PLANTS)} plants fail a log-line case; missed={missed}")
+    return ("plants-caught", bool(PLANTS) and not missed,
+            f"{len(PLANTS) - len(missed)} of {len(PLANTS)} plants fail their case; missed={missed}")
 
 
 def main():
@@ -965,16 +1016,8 @@ def main():
                  and after_took is not None and after_took < 5,
                  f"status={got} sent={sent} end_after={None if took is None else round(took, 1)}s next={after} "
                  f"next_end_after={None if after_took is None else round(after_took, 1)}s")
-            # 32 times LISTEN_DRAIN_MAX, a fixed size, so a larger bound shows as a body read whole. The time bound is
-            # raised for this case, so only the byte bound can stop the body.
-            size = 32 << 20
-            mc.LISTEN_DRAIN_SECONDS = 60.0
-            try:
-                got, sent, took = big_post(lport, size)
-            finally:
-                mc.LISTEN_DRAIN_SECONDS = drain
-            after = big_post(lport, 10, path="/other")[0]
-            flag("listen-drain-bound", sent < size and after == 404, f"status={got} sent={sent} of {size} next={after}")
+            # 32 times LISTEN_DRAIN_MAX, on a listener of its own, with the listener's reads counted.
+            flag("listen-drain-bound", *drain_bound_case(mc))
             got, sent, took = big_post(lport, 200000, send=1000, trickle=True)
             after = big_post(lport, 10, path="/other")[0]
             flag("listen-drain-time", got == 413 and took is not None and took < mc.LISTEN_DRAIN_SECONDS + 3 and after == 404,

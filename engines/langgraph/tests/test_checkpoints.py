@@ -31,6 +31,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import call_log  # noqa: E402
 import test_offline as t  # noqa: E402
 
 # Nights of this file, oldest first; its temporary folder is its own, so they do not meet the nights of test_offline.py.
@@ -237,8 +238,7 @@ class LiteServer(http.server.BaseHTTPRequestHandler):
         a = self.server.answers.get(tool, {"status": "error", "message": f"no replay answer for {tool}"})
         if isinstance(a, dict) and args.get("server_name") in a:
             a = a[args["server_name"]]
-        with open(self.server.calls, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"step": f"lite {tool}", "body": args}) + "\n")
+        call_log.append({"step": f"lite {tool}", "body": args}, self.server.calls.parent, self.server.calls.name)
         raw = json.dumps({"jsonrpc": "2.0", "id": doc.get("id"),
                           "result": {"content": [{"type": "text", "text": json.dumps(a)}]}}).encode("utf-8")
         self.send_response(200)

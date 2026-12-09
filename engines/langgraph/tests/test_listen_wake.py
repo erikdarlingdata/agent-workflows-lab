@@ -22,6 +22,10 @@ runner and steps.
   check-resume call of B, no decide), and A's wake ends A as expired. With one flag for the whole process, B would
   take the refused answer as the end of its wait (410, decide with no token) with over a minute of its wait to go.
   Night B's wait is longer (LONG), so B's clock is still well before its wait_until at that POST.
+- reads-append: two threads of this process write a line to one reads file at once (note, as the threads of `--two` and
+  the processes of one night do), with the append made as Windows makes it (a move to the end, then the write, held
+  between the two by the test): both lines reach the file, the first one's first. note writes through call_log.append,
+  so the second thread waits for the lock the first holds and moves to the end after the first line.
 
 Plants, each caught by the cases named:
 - one flag for the process put back (a module dict that `listen` sets around the wake): two-listeners.
@@ -30,13 +34,17 @@ Plants, each caught by the cases named:
 - the second read put back (`wait_ran_out(wait_until)` alone in wait_for_approval): wake-after-step-back.
 - the flag True by default: marker-not-from-answers, plain-resume-by-clock, two-listeners.
 - the flag also taken from the answer (`or answer.get("ran_out") is True`): marker-not-from-answers.
+- note's plain append put back (`with open(reads, "a", ...) as f: f.write(...)`): reads-append.
 
 It prints one FLAG line for each case and exits 1 if one fails.
 """
+import builtins
 import contextvars
 import datetime
 import http.client
 import json
+import os
+import queue
 import socket
 import subprocess
 import sys
@@ -48,11 +56,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import call_log  # noqa: E402
 import test_offline as t  # noqa: E402
 
 MINE = {"twoslow": "2026-11-26T06:00:00Z", "twoother": "2026-11-27T06:00:00Z", "wakeagain": "2026-11-28T06:00:00Z",
         "wakehttp": "2026-11-29T06:00:00Z", "wakeplain": "2026-11-30T06:00:00Z"}
-CASES = 4
+CASES = 5
 LONG = 2.0  # minutes: night B of two-listeners, so that its wait_until is 120 + 60 seconds after its build
 # wait_until is 60 seconds after expires_at, so a listener AHEAD wakes 2 seconds after the requests expired: decide
 # then reads them expired. PAST is a clock well after wait_until.
@@ -61,6 +70,14 @@ EARLY = 3600.0
 NEVER = 10 ** 6
 CHECK, DECIDE, WRITE = "approval-check-resume", "morning-check-approval-decide", "morning-check-write-report"
 WAITS = ["wait_for_approval"]
+
+
+def note(reads, record):
+    """Appends `record` as one JSON line to the reads file `reads`, under its lock (call_log.append): the two threads of
+    `--two`, and the processes of one night, write to one file, and on Windows a plain append is a move to the end and a
+    write that another writer can come between."""
+    reads = Path(reads)
+    call_log.append(record, reads.parent, reads.name)
 
 
 def clocked(m, ahead, early, reads):
@@ -75,8 +92,7 @@ def clocked(m, ahead, early, reads):
             got = real.now(tz) + datetime.timedelta(seconds=ahead)
             if sys._getframe(1).f_code.co_name == "wait_ran_out":
                 count[0] += 1
-                with open(reads, "a", encoding="utf-8") as f:
-                    f.write(json.dumps({"read": count[0], "at": time.monotonic()}) + "\n")
+                note(reads, {"read": count[0], "at": time.monotonic()})
                 if count[0] <= early:
                     got -= datetime.timedelta(seconds=EARLY)
             return got
@@ -98,8 +114,7 @@ def engine(argv):
     finally:
         wake = getattr(m, "LISTENER_WAKE", None)
         after = wake.get() if isinstance(wake, contextvars.ContextVar) else (wake or {}).get("ran_out")
-        with open(reads, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"marker_after": after}) + "\n")
+        note(reads, {"marker_after": after})
 
 
 def two(argv):
@@ -130,8 +145,7 @@ def two(argv):
     for th in threads.values():
         th.start()
     threads["a"].join(300)
-    with open(reads, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"a_exit": done.get("a", "still running")}) + "\n")
+    note(reads, {"a_exit": done.get("a", "still running")})
     threads["b"].join(300)
     return 0
 
@@ -214,6 +228,82 @@ def flag(results, name, ok, detail):
     print(f"FLAG {name} {'PASS' if ok else 'FAIL'}: {detail}")
 
 
+def append_self_check():
+    """(good, text): two notes to one reads file at once, from threads a and b of this process, with the append made as
+    Windows makes it (a move to the end, then the write) and held between the two until the test lets it go. a moves to
+    the end and is held; b starts and either says "l" just before it takes the lock (call_log.lock) or moves to the
+    same end ("s"); a writes; b writes. Both lines must be in the file, a's first. With a plain append b writes its
+    longer line at a's offset, over a's, and the file holds b's line only."""
+    d = Path(tempfile.mkdtemp(prefix="lg-wake-append-"))
+    reads = d / "reads-check.jsonl"
+    said = {"a": queue.Queue(), "b": queue.Queue()}
+    go = {"a": threading.Event(), "b": threading.Event()}
+    real_open, real_lock, seen = builtins.open, call_log.lock, []
+
+    class EndThenWrite:
+        def __init__(self, who):
+            self.who, self.text = who, []
+            self.fd = os.open(reads, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0))
+
+        def write(self, text):
+            self.text.append(text)
+            return len(text)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            try:
+                os.lseek(self.fd, 0, os.SEEK_END)
+                said[self.who].put("s")
+                go[self.who].wait(60)
+                os.write(self.fd, "".join(self.text).encode("utf-8"))
+            finally:
+                os.close(self.fd)
+
+    def opener(file, mode="r", *args, **kwargs):
+        who = threading.current_thread().name
+        if who in said and "a" in mode and Path(file) == reads:
+            return EndThenWrite(who)
+        return real_open(file, mode, *args, **kwargs)
+
+    def lock(f):
+        if threading.current_thread().name in said:
+            said[threading.current_thread().name].put("l")
+        real_lock(f)
+
+    def held(who):
+        while True:
+            word = said[who].get(timeout=60)
+            seen.append(word)
+            if word != "l":
+                return word
+
+    builtins.open, call_log.lock = opener, lock
+    try:
+        a = threading.Thread(target=note, args=(reads, {"who": "a"}), name="a", daemon=True)
+        a.start()
+        held("a")
+        b = threading.Thread(target=note, args=(reads, {"who": "b", "pad": "b" * 400}), name="b", daemon=True)
+        b.start()
+        first_b = said["b"].get(timeout=60)
+        seen.append(first_b)
+        go["a"].set()
+        a.join(60)
+        if first_b == "l":
+            held("b")
+        go["b"].set()
+        b.join(60)
+        lines = [json.loads(x)["who"] for x in reads.read_text(encoding="utf-8").splitlines() if x.strip()]
+    except (queue.Empty, OSError, ValueError, KeyError) as e:
+        lines = type(e).__name__
+    finally:
+        builtins.open, call_log.lock = real_open, real_lock
+        go["a"].set()
+        go["b"].set()
+    return lines == ["a", "b"], f"order={''.join(seen)} lines={lines}"
+
+
 def main():
     import test_wait as w
     t.NIGHTS.update(MINE)
@@ -251,6 +341,7 @@ def main():
                                   stderr=log)
     results = {}
     listeners = []
+    flag(results, "reads-append", *append_self_check())
     try:
         if not t.wait_health(port, d):
             print("FLAG wake-setup FAIL: the runner did not answer /health")
