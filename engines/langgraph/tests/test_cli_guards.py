@@ -374,6 +374,17 @@ def existing_file_fake(d):
     got = open_with(fake, fresh, "run")
     if got is not None or len(fake.limits(fresh.resolve())) != 1:
         bad.append(f"private folder on drive D: got={got!r}")
+    # #38: a folder under the profile of the built-in Administrator account lists that account as LA. The file is made, and a
+    # folder that also lists another account is still refused.
+    mine = d / "fake-administrator.sqlite"
+    fake = FakeWindows(sddl="D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;LA)")
+    got = open_with(fake, mine, "run")
+    if got is not None or len(fake.limits(mine.resolve())) != 1:
+        bad.append(f"folder of the built-in administrator: got={got!r}")
+    fake = FakeWindows(sddl="D:(A;OICI;FA;;;LA)(A;OICI;FR;;;BU)")
+    got = open_with(fake, mine, "run")
+    if not (isinstance(got, mc.CheckpointRefused) and "BU can read or change" in str(got)):
+        bad.append(f"folder of the built-in administrator that also lists users: got={got!r}")
     print(f"FLAG checkpoint-existing-file-fake {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:500]}")
     return not bad
 
@@ -471,6 +482,13 @@ def sddl_readers():
         ("take ownership by number", "D:(A;OICI;0x80000;;;BU)", ["BU"]),
         ("change rights, this folder only", "D:(A;;WD;;;BU)", []),
         ("change rights for the user", f"D:(A;OICI;WDWO;;;{me})", []),
+        # #38: the built-in Administrator account (RID 500) is written LA, by alias and not by SID, in the rights of every folder
+        # under its own profile. It is always in Administrators, so it is trusted; no other alias and no other account is.
+        ("built-in administrator account", "D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;LA)", []),
+        ("built-in administrator beside another account", "D:(A;OICI;FA;;;LA)(A;OICI;FR;;;S-1-5-21-1-2-3-1002)",
+         ["S-1-5-21-1-2-3-1002"]),
+        ("built-in administrator beside authenticated users", "D:(A;OICI;FA;;;LA)(A;OICI;0x1200a9;;;AU)", ["AU"]),
+        ("guest account", "D:(A;OICI;FR;;;LG)", ["LG"]),
         ("null DACL", "D:NO_ACCESS_CONTROL", ["Everyone"]),
         ("a right it does not know", "D:(A;OICI;CCDC;;;BU)", ValueError),
         ("no DACL", "O:BAG:BA", ValueError),
