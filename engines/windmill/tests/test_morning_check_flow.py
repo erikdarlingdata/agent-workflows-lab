@@ -116,8 +116,28 @@ def is_flow_test_file(path):
 
 # The shared fixture of the list_servers text (#7) holds generated texts, each with the test token in upper case or in a form of
 # it beside letters and digits, so a run of 32 letters and digits in both cases is in it by construction. The token is a test
-# value (LIST_TOKEN). The addresses and the hex-run checks still apply to it.
-KEY_LIKE_OK_FILES = {"list_servers_parity.json"}
+# value (LIST_TOKEN), not a key. The key-like scan still runs on the file, on each line with the token and its forms taken out
+# (token_free), so a key-shaped text that a later `--print` or an edit adds to the fixture is found. The addresses and the
+# hex-run checks apply to the whole line.
+TOKEN_FORM_FILES = {"list_servers_parity.json"}
+
+
+LIST_TOKEN = "test-lite-token-632"
+
+
+def token_forms(token):
+    """The token as the fixture writes it, as a pattern for a search in any letter case: as it is, as \\uXXXX escapes (a JSON
+    file writes each backslash twice, and a text inside a text twice more), as %XX, and as %25XX (the %XX form written again)."""
+    return [re.escape(token), "".join(rf"\\+u00{ord(c):02x}" for c in token), "".join(f"%{ord(c):02x}" for c in token),
+            "".join(f"%25{ord(c):02x}" for c in token)]
+
+
+TOKEN_FORMS = re.compile("|".join(token_forms(LIST_TOKEN)), re.IGNORECASE)
+
+
+def token_free(line):
+    """The line with the test token and its escaped, percent and doubled forms taken out, in any letter case."""
+    return TOKEN_FORMS.sub("", line)
 
 
 LONG_TOKEN = re.compile(r"[A-Za-z0-9+_=-]{32,}")
@@ -142,7 +162,7 @@ def file_problems(paths):
             where = f"{path.relative_to(ROOT)}:{number}"
             if ADDRESS.search(seen):
                 problems.append(f"{where} names an address: {line.strip()[:100]}")
-            for token in ([] if path.name in KEY_LIKE_OK_FILES else LONG_TOKEN.findall(seen)):
+            for token in LONG_TOKEN.findall(token_free(seen) if path.name in TOKEN_FORM_FILES else seen):
                 if re.search(r"[a-z]", token) and re.search(r"[A-Z]", token) and re.search(r"\d", token):
                     problems.append(f"{where} holds a key-like text: {token[:6]}...")
             if HEX_RUN.search(seen):
@@ -308,6 +328,21 @@ class Plants(unittest.TestCase):
                 found = file_problems([bad])
         self.assertTrue(any("names an address" in p for p in found), found)
         self.assertTrue(any("key-like" in p for p in found), found)
+
+    def test_the_key_scan_of_the_list_servers_fixture_leaves_out_the_test_token_only(self):
+        # #7: the fixture holds the test token in upper case beside letters. The scan takes the token and its forms out of each
+        # line, so the file stays scanned: a key-shaped text added to it, or written beside the token, is still found.
+        fixture = HERE / "list_servers_parity.json"
+        self.assertEqual(file_problems([fixture]), [])
+        key = "Ab1" * 12
+        for name, planted in (("alone", key), ("beside the token", LIST_TOKEN.upper() + key)):
+            with self.subTest(planted=name), tempfile.TemporaryDirectory() as folder:
+                copy = Path(folder) / fixture.name
+                copy.write_text(fixture.read_text(encoding="utf-8") + '{"text":"' + planted + '"}\n', encoding="utf-8")
+                with mock.patch.object(sys.modules[__name__], "ROOT", Path(folder)):
+                    found = file_problems([copy])
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("key-like", found[0])
 
 
 # (what is wrong with the plants files, the numbers in their names, the count of parts): each must be named by plant_part_problems.
