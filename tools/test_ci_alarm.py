@@ -151,7 +151,7 @@ def run_alarm(script, listed, values):
 VALUES = {"GH_TOKEN": "t", "GH_REPO": "o/r", "ALARM_TITLE": TITLE, "WORKFLOW": "ci", "EVENT": "schedule",
           "SHA": "0123456789abcdef0123456789abcdef01234567", "NEEDED": "ci-ok", "RESULT": "failure",
           "RUN_URL": "https://github.com/o/r/actions/runs/42"}
-BODY = "Workflow: ci\nEvent: schedule\nCommit: 0123456\nResult of ci-ok: failure\nRun: https://github.com/o/r/actions/runs/42\n"
+BODY = "Workflow: ci\nEvent: schedule\nCommit: 0123456\nResult of ci-ok: failure\nRun: https://github.com/o/r/actions/runs/42"
 LIST_CALL = ["issue", "list", "--state", "open", "--limit", "500", "--json", "number,title", "--jq",
              ".[] | select(.title == env.ALARM_TITLE) | .number"]
 HOSTILE = '"; touch pwned; echo "$(touch pwned2) `touch pwned3`'
