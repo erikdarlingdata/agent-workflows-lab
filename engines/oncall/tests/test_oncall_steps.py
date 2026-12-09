@@ -257,7 +257,7 @@ class TheSubmit(ReplayCase):
         """The local copy of a report, as oncall_write_report makes it, in the folder of this case."""
         out = oncall_write_report.run({"request_id": REQUEST_ID, "report": submit_args(**changes)}, CONFIG, report_dir=self.tmp / "reports")
         self.assertEqual(out["status"], "ok", out)
-        return oc.local_paths(REQUEST_ID, folder=self.tmp / "reports"), oc.local_paths(REQUEST_ID, CLAIM_ID, self.tmp / "reports")
+        return oc.local_paths(REQUEST_ID, folder=self.tmp / "reports"), oc.local_paths(REQUEST_ID, changes.get("claim_id", CLAIM_ID), self.tmp / "reports")
 
     def test_a_reported_answer_moves_the_local_copy_of_this_claim_to_the_final_files(self):
         self.claimed()
@@ -280,6 +280,52 @@ class TheSubmit(ReplayCase):
         self.assertEqual((out["outcome"], out["promoted"]), ("already_submitted", []))
         self.assertEqual([p.read_text(encoding="utf-8") for p in final.values()], ["the files of the first run"] * 2)
         self.assertFalse(any(p.exists() for p in temporary.values()))
+
+    def test_an_already_reported_answer_with_no_final_files_keeps_the_temporary_pair_and_says_so(self):
+        # The step died after Lite took the report, and an engine ran it again: the temporary pair is the only local copy, and no
+        # final file is made, because Lite's answer does not say whose report it holds (#193).
+        self.claimed()
+        self.submit()  # the report that Lite holds
+        final, temporary = self.write_local()
+        self.assertFalse(any(p.exists() for p in final.values()))
+        out = self.submit()
+        self.assertEqual((out["outcome"], out["promoted"]), ("already_submitted", []))
+        self.assertFalse(any(p.exists() for p in final.values()))
+        self.assertTrue(all(p.exists() for p in temporary.values()))
+        self.assertEqual(json.loads(temporary["json"].read_text(encoding="utf-8"))["report"], submit_args())
+        for path in temporary.values():
+            self.assertEqual(len([r for r in out["reasons"] if path.name in r and "may be another claim's" in r]), 1, out["reasons"])
+
+    def test_an_already_reported_answer_makes_no_final_file_from_a_pair_that_may_be_another_claims(self):
+        # Run A claimed the request, and Lite took its report. A died before it replaced its files, so its temporary pair is on disk.
+        # This claim is run B, which took over a stale key and got already_reported. B's pair must not become the final files, because
+        # they would then show a report that Lite does not hold (#193).
+        other = "22222222-2222-2222-2222-222222222222"
+        self.claimed()
+        self.submit(summary="run A says this")  # the report that Lite holds
+        final, a_temporary = self.write_local(claim_id=other, summary="run A says this")
+        _, b_temporary = self.write_local(summary="run B says another thing", verdict="needs_person")
+        a_text = {kind: path.read_text(encoding="utf-8") for kind, path in a_temporary.items()}
+        out = self.submit(summary="run B says another thing", verdict="needs_person")
+        self.assertEqual((out["outcome"], out["promoted"]), ("already_submitted", []))
+        self.assertFalse(any(p.exists() for p in final.values()))
+        self.assertTrue(all(p.exists() for p in b_temporary.values()))
+        self.assertEqual({kind: path.read_text(encoding="utf-8") for kind, path in a_temporary.items()}, a_text)
+        self.assertEqual(len([r for r in out["reasons"] if "may be another claim's" in r]), 2, out["reasons"])
+
+    def test_an_already_reported_answer_removes_a_temporary_file_only_when_its_final_file_is_there(self):
+        self.claimed()
+        self.submit()
+        final, temporary = self.write_local()
+        final["md"].write_text("the first run", encoding="utf-8")  # the .md final is there and the .json final is not
+        out = self.submit()
+        self.assertEqual((out["outcome"], out["promoted"]), ("already_submitted", []))
+        self.assertEqual(final["md"].read_text(encoding="utf-8"), "the first run")
+        self.assertFalse(final["json"].exists())
+        self.assertFalse(temporary["md"].exists())
+        self.assertTrue(temporary["json"].exists())
+        self.assertEqual([r for r in out["reasons"] if "kept" in r], [r for r in out["reasons"] if temporary["json"].name in r])
+        self.assertEqual(len([r for r in out["reasons"] if "kept" in r]), 1, out["reasons"])
 
     def test_an_answer_that_is_not_a_report_leaves_every_local_file_as_it_is(self):
         final, temporary = self.write_local()  # no claim: Lite answers lease_lost
@@ -505,6 +551,58 @@ class Plants(unittest.TestCase):
         return mock.patch.object(oncall_submit, "settle_local_copy", lambda request_id, claim_id, reported, *rest: real(request_id, claim_id, True, *rest))
 
     @staticmethod
+    def already_reported_deletes_the_only_copy():
+        """The settle of PR 161: on already_reported the temporary pair is removed, whether or not the final files are there."""
+        real = oncall_submit.settle_local_copy
+
+        def settle(request_id, claim_id, reported, report_dir, reasons):
+            if reported:
+                return real(request_id, claim_id, reported, report_dir, reasons)
+            for path in oc.local_paths(request_id, claim_id, report_dir).values():
+                path.unlink(missing_ok=True)
+            return []
+        return mock.patch.object(oncall_submit, "settle_local_copy", settle)
+
+    @staticmethod
+    def already_reported_moves_the_temporary_files_to_missing_final_names():
+        """The rule of the first #193 fix: on already_reported a temporary file whose final file is not there becomes the final file."""
+        real = oncall_submit.settle_local_copy
+
+        def settle(request_id, claim_id, reported, report_dir, reasons):
+            if reported:
+                return real(request_id, claim_id, reported, report_dir, reasons)
+            promoted = []
+            final, temporary = oc.local_paths(request_id, None, report_dir), oc.local_paths(request_id, claim_id, report_dir)
+            for kind, path in temporary.items():
+                if final[kind].exists():
+                    path.unlink(missing_ok=True)
+                elif path.exists():
+                    path.replace(final[kind])
+                    promoted.append(final[kind].name)
+            return promoted
+        return mock.patch.object(oncall_submit, "settle_local_copy", settle)
+
+    @staticmethod
+    def already_reported_removes_both_temporary_files_once_one_final_file_is_there():
+        real = oncall_submit.settle_local_copy
+
+        def settle(request_id, claim_id, reported, report_dir, reasons):
+            if not reported and any(p.exists() for p in oc.local_paths(request_id, None, report_dir).values()):
+                for path in oc.local_paths(request_id, claim_id, report_dir).values():
+                    path.unlink(missing_ok=True)
+                return []
+            return real(request_id, claim_id, reported, report_dir, reasons)
+        return mock.patch.object(oncall_submit, "settle_local_copy", settle)
+
+    @staticmethod
+    def already_reported_leaves_the_temporary_files():
+        real = oncall_submit.settle_local_copy
+
+        def settle(request_id, claim_id, reported, report_dir, reasons):
+            return real(request_id, claim_id, reported, report_dir, reasons) if reported else []
+        return mock.patch.object(oncall_submit, "settle_local_copy", settle)
+
+    @staticmethod
     def the_fix_is_dropped():
         return mock.patch.object(oncall_write_report, "read_fix", lambda fix: None)
 
@@ -552,11 +650,17 @@ class Plants(unittest.TestCase):
             ("the local copy goes to the final files", self.the_local_copy_goes_to_the_final_files(), TheReport, "test_the_final_files_are_never_touched_and_never_made"),
             ("the submit leaves the local copy where it is", self.the_submit_leaves_the_local_copy_where_it_is(), TheSubmit, "test_a_reported_answer_moves_the_local_copy_of_this_claim_to_the_final_files"),
             ("the submit replaces the final files on every answer", self.the_submit_replaces_the_final_files_on_every_answer(), TheSubmit, "test_an_already_reported_answer_keeps_the_final_files_and_removes_the_temporary_ones"),
+            ("already_reported deletes the only local copy", self.already_reported_deletes_the_only_copy(), TheSubmit, "test_an_already_reported_answer_with_no_final_files_keeps_the_temporary_pair_and_says_so"),
+            ("already_reported moves a temporary file to a missing final name (the first rule of #193), resent claim", self.already_reported_moves_the_temporary_files_to_missing_final_names(), TheSubmit, "test_an_already_reported_answer_with_no_final_files_keeps_the_temporary_pair_and_says_so"),
+            ("already_reported moves a temporary file to a missing final name (the first rule of #193), another claim", self.already_reported_moves_the_temporary_files_to_missing_final_names(), TheSubmit, "test_an_already_reported_answer_makes_no_final_file_from_a_pair_that_may_be_another_claims"),
+            ("already_reported moves a temporary file to a missing final name (the first rule of #193), mixed pair", self.already_reported_moves_the_temporary_files_to_missing_final_names(), TheSubmit, "test_an_already_reported_answer_removes_a_temporary_file_only_when_its_final_file_is_there"),
+            ("already_reported removes both temporary files once one final file is there", self.already_reported_removes_both_temporary_files_once_one_final_file_is_there(), TheSubmit, "test_an_already_reported_answer_removes_a_temporary_file_only_when_its_final_file_is_there"),
+            ("already_reported leaves the temporary files of a final file that is there", self.already_reported_leaves_the_temporary_files(), TheSubmit, "test_an_already_reported_answer_keeps_the_final_files_and_removes_the_temporary_ones"),
             ("the proposed fix is not written", self.the_fix_is_dropped(), TheReport, "test_the_two_files_are_written_with_the_report_and_a_fix_marked_for_a_person"),
             ("any text names a file", self.any_request_id_names_a_file(), TheReport, "test_a_request_id_that_is_not_a_guid_names_no_file"),
             ("a refused submit ends the run as a success", self.a_refused_submit_ends_the_run_as_succeeded(), TheEnds, "test_each_stop_has_the_ledger_end_of_r5"),
         ]
-        self.assertEqual(len(plants), 15)
+        self.assertEqual(len(plants), 21)
         for description, patch, case_class, method in plants:
             with self.subTest(plant=description):
                 self.assertTrue(self.caught(case_class, method, patch), f"the planted defect '{description}' passed its case")
