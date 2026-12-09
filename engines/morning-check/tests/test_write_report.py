@@ -3117,5 +3117,83 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
         self.assertEqual(cb.leaks(out), [], "the answer holds the token")
 
 
+class CallsLeftOutOfTheData(unittest.TestCase):
+    """check_input leaves a tool call out of the data for a reason it names in its messages, and the report said so only when the
+    number check did not run. With the number check run, "numbers supported" was the whole story (PR 90 review). The tool names
+    and reasons here are made up. The label, `stopped` and the text of a finding with no left-out call are as before."""
+    FINDING = "blocking-test-server-1"
+    HEADING = "### blocking-test-server-1: numbers supported"
+    NOTE = "Calls left out of the data that the number check read:"
+    LEFT_OUT = ["the call to test_tool_alpha was left out of the data: its hours_back is not the hours of the window",
+                "the call to test_tool_beta was left out of the data: its input names a different server_name"]
+
+    KEEP = object()
+
+    def report(self, check_input, number_check=KEEP):
+        doc = copy.deepcopy(FULL)
+        for g in doc["investigations"]:
+            if g["finding_id"] == self.FINDING:
+                if check_input is not None:
+                    g["check_input"] = check_input
+                if number_check is not self.KEEP:
+                    g["number_check"] = number_check
+        with tempfile.TemporaryDirectory() as tmp:
+            out = write_report.run(doc, CONFIG, report_dir=tmp)
+            return out, Path(out["md_path"]).read_text(encoding="utf-8"), json.loads(Path(out["json_path"]).read_text(encoding="utf-8"))
+
+    def finding(self, js):
+        return next(f for f in js["findings"] if f["id"] == self.FINDING)
+
+    def test_a_clean_finding_names_each_call_left_out_and_keeps_its_label(self):
+        out, md, js = self.report({"status": "ok", "continue": True, "messages": self.LEFT_OUT})
+        finding = self.finding(js)
+        self.assertEqual(out["verdicts"][self.FINDING], "numbers supported")
+        self.assertEqual((finding["verdict"], finding["stopped"]), ("numbers supported", False))
+        self.assertIn(self.HEADING, md.split("\n"))
+        self.assertEqual(finding["calls_left_out"], self.LEFT_OUT)
+        lines = md.split("\n")
+        shown = lines[lines.index(self.NOTE) + 2:][:2]
+        self.assertEqual(shown, [f"- `{m}`" for m in self.LEFT_OUT])
+
+    def test_a_finding_with_nothing_left_out_reads_as_it_did(self):
+        base_out, base_md, base_js = self.report(None)
+        for check_input in ({"status": "ok", "continue": True, "messages": []}, {"status": "ok", "continue": True}):
+            out, md, js = self.report(check_input)
+            self.assertEqual((out["verdicts"], md, js), (base_out["verdicts"], base_md, base_js))
+        self.assertNotIn("calls_left_out", self.finding(base_js))
+        self.assertNotIn(self.NOTE, base_md)
+
+    def test_a_stopped_finding_keeps_its_label_and_shows_the_note(self):
+        unsupported = {"status": "unavailable", "continue": False, "checked": 4, "unsupported": [{"number": "17", "context": "and 17 deadlocks"}],
+                       "messages": []}
+        base_out, _, base_js = self.report(None, unsupported)
+        out, md, js = self.report({"status": "ok", "continue": True, "messages": self.LEFT_OUT}, unsupported)
+        base, finding = self.finding(base_js), self.finding(js)
+        self.assertEqual((finding["verdict"], finding["stopped"]), (base["verdict"], base["stopped"]))
+        self.assertEqual((finding["verdict"], finding["stopped"]), ("stopped by the number check", True))
+        self.assertEqual(finding["calls_left_out"], self.LEFT_OUT)
+        self.assertIn(f"- `{self.LEFT_OUT[0]}`", md)
+        self.assertEqual(out["verdicts"], base_out["verdicts"])
+
+    def test_a_long_list_says_how_many_more_were_left_out(self):
+        many = [f"the call to test_tool_{n} was left out of the data: it gave an error result" for n in range(25)]
+        _, md, js = self.report({"status": "ok", "continue": True, "messages": many})
+        self.assertEqual(self.finding(js)["calls_left_out"], many)
+        self.assertIn(f"- `and {25 - (write_report.MAX_REASONS - 1)} more`", md.split("\n"))
+
+    def test_a_tool_name_with_markup_shows_as_text(self):
+        _, md, _ = self.report({"status": "ok", "continue": True,
+                                "messages": ["the call to ![i](https://example.com/p.png) was left out of the data: it gave an error result"]})
+        self.assertIn("- `the call to ![i](https://example.com/p.png) was left out of the data: it gave an error result`", md.split("\n"))
+
+    def test_a_number_check_that_did_not_run_keeps_its_detail_and_adds_no_second_list(self):
+        out, md, js = self.report({"status": "ok", "continue": True, "messages": self.LEFT_OUT}, number_check=None)
+        finding = self.finding(js)
+        self.assertEqual((finding["verdict"], finding["stopped"]), ("numbers not verified", True))
+        self.assertEqual(finding["verdict_detail"], "; ".join(self.LEFT_OUT)[:300])
+        self.assertNotIn("calls_left_out", finding)
+        self.assertNotIn(self.NOTE, md)
+
+
 if __name__ == "__main__":
     unittest.main()
