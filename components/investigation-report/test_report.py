@@ -308,7 +308,7 @@ def fallback_problems():
     clean = copy.deepcopy(CASE_INPUTS["clean-real.json"])
     blocked = copy.deepcopy(CASE_INPUTS["invented-number.json"])
     nan_input = copy.deepcopy(clean)
-    nan_input["investigation"]["tool_data"][0]["input"]["hours_back"] = float("nan")
+    nan_input["investigation"]["tool_data"][0]["input"]["limit"] = float("nan")
     expect_blocked = {"status": "ok", "continue": True, "verdict": "needs_person", "agent_text": False}
     runs = (
         ("a NaN in the input of a call", nan_input, None, None, {"status": "ok", "continue": True, "verdict": "real"}),
