@@ -1,5 +1,5 @@
 {
-  "about": "A text value and a flag are found by equality anywhere in the result.",
+  "description": "A text value and a flag are found by equality anywhere in the result.",
   "input": {
     "claim": {
       "status": "claimed",

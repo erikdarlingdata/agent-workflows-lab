@@ -1,5 +1,5 @@
 {
-  "about": "Two cited values of one tool are one entry with two field=value pairs. 17 and 17.0 are the same number.",
+  "description": "Two cited values of one tool are one entry with two field=value pairs. 17 and 17.0 are the same number.",
   "input": {
     "claim": {
       "status": "claimed",

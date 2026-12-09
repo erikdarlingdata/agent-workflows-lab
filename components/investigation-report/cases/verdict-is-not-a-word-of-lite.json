@@ -1,5 +1,5 @@
 {
-  "about": "A verdict that Lite would refuse becomes needs_person.",
+  "description": "A verdict that Lite would refuse becomes needs_person.",
   "input": {
     "claim": {
       "status": "claimed",

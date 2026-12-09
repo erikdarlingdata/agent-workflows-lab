@@ -1,5 +1,5 @@
 {
-  "about": "Unsupported numbers stop the write-up even when continue says true.",
+  "description": "Unsupported numbers stop the write-up even when continue says true.",
   "input": {
     "claim": {
       "status": "claimed",

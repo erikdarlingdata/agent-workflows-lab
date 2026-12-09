@@ -1,5 +1,5 @@
 {
-  "about": "number_check must be an object or null.",
+  "description": "number_check must be an object or null.",
   "input": {
     "claim": {
       "status": "claimed",

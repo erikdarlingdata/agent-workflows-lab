@@ -1,5 +1,5 @@
 {
-  "about": "An evidence item that is not a tool, a field and a value makes the answer unreadable.",
+  "description": "An evidence item that is not a tool, a field and a value makes the answer unreadable.",
   "input": {
     "claim": {
       "status": "claimed",

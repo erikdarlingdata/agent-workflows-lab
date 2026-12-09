@@ -1,5 +1,5 @@
 {
-  "about": "No gate output: the step does not guess that collection was healthy.",
+  "description": "No gate output: the step does not guess that collection was healthy.",
   "input": {
     "claim": {
       "status": "claimed",

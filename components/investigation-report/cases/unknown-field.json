@@ -1,5 +1,5 @@
 {
-  "about": "A field the step does not read is named, never ignored.",
+  "description": "A field the step does not read is named, never ignored.",
   "input": {
     "claim": {
       "status": "claimed",

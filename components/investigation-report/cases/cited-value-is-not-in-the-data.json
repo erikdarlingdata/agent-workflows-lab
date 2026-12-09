@@ -1,5 +1,5 @@
 {
-  "about": "The number check passed but the agent cited a value that its tool did not return: the text stays out.",
+  "description": "The number check passed but the agent cited a value that its tool did not return: the text stays out.",
   "input": {
     "claim": {
       "status": "claimed",

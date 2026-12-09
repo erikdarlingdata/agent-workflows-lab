@@ -1,5 +1,5 @@
 {
-  "about": "Every problem is listed at once.",
+  "description": "Every problem is listed at once.",
   "input": {
     "claim": {},
     "gate": [],

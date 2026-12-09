@@ -1,5 +1,5 @@
 {
-  "about": "continue false stops the write-up even with no unsupported entry.",
+  "description": "continue false stops the write-up even with no unsupported entry.",
   "input": {
     "claim": {
       "status": "claimed",

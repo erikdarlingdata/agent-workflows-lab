@@ -1,5 +1,5 @@
 {
-  "about": "A null verdict is no verdict.",
+  "description": "A null verdict is no verdict.",
   "input": {
     "claim": {
       "status": "claimed",

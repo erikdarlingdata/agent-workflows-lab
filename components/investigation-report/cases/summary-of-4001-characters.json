@@ -1,5 +1,5 @@
 {
-  "about": "One character over what Lite accepts: the text stays out.",
+  "description": "One character over what Lite accepts: the text stays out.",
   "input": {
     "claim": {
       "status": "claimed",

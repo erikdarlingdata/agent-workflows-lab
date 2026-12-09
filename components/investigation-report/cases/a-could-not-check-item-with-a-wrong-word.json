@@ -1,5 +1,5 @@
 {
-  "about": "A part with a word that is not a status word makes the answer unreadable.",
+  "description": "A part with a word that is not a status word makes the answer unreadable.",
   "input": {
     "claim": {
       "status": "claimed",

@@ -1,5 +1,5 @@
 {
-  "about": "A report with no numbers gives the number check status empty and continue true: it passed.",
+  "description": "A report with no numbers gives the number check status empty and continue true: it passed.",
   "input": {
     "claim": {
       "status": "claimed",

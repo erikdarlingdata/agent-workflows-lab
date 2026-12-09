@@ -1,5 +1,5 @@
 {
-  "about": "The only call of a cited tool failed, so its values are not data.",
+  "description": "The only call of a cited tool failed, so its values are not data.",
   "input": {
     "claim": {
       "status": "claimed",

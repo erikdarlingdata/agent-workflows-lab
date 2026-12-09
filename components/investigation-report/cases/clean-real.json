@@ -1,5 +1,5 @@
 {
-  "about": "Every part passes: the verdict of the agent and its text go out, one verified entry for each cited tool.",
+  "description": "Every part passes: the verdict of the agent and its text go out, one verified entry for each cited tool.",
   "input": {
     "claim": {
       "status": "claimed",

@@ -1,5 +1,5 @@
 {
-  "about": "The investigation could not read a part. needs_person even though the agent said false_positive. The agent's text says what it could not check, and it passed the check, so it goes out. The part is listed with its status word.",
+  "description": "The investigation could not read a part. needs_person even though the agent said false_positive. The agent's text says what it could not check, and it passed the check, so it goes out. The part is listed with its status word.",
   "input": {
     "claim": {
       "status": "claimed",

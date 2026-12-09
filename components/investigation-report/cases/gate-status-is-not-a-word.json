@@ -1,5 +1,5 @@
 {
-  "about": "A gate status that is not a status word.",
+  "description": "A gate status that is not a status word.",
   "input": {
     "claim": {
       "status": "claimed",

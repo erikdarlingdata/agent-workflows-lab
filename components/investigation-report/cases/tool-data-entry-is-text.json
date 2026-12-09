@@ -1,5 +1,5 @@
 {
-  "about": "A tool_data entry is an object.",
+  "description": "A tool_data entry is an object.",
   "input": {
     "claim": {
       "status": "claimed",

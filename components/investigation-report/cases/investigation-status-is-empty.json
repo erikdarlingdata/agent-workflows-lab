@@ -1,5 +1,5 @@
 {
-  "about": "The investigation step never answers empty.",
+  "description": "The investigation step never answers empty.",
   "input": {
     "claim": {
       "status": "claimed",

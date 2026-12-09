@@ -1,5 +1,5 @@
 {
-  "about": "The step says unavailable and its write-up says ok with nothing listed: the step status counts.",
+  "description": "The step says unavailable and its write-up says ok with nothing listed: the step status counts.",
   "input": {
     "claim": {
       "status": "claimed",

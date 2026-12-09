@@ -1,5 +1,5 @@
 {
-  "about": "The value 42 is in the answers of get_blocking_stats, and the agent cites it for get_blocked_process_reports: it is not found there.",
+  "description": "The value 42 is in the answers of get_blocking_stats, and the agent cites it for get_blocked_process_reports: it is not found there.",
   "input": {
     "claim": {
       "status": "claimed",

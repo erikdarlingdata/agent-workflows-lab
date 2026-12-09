@@ -1,5 +1,5 @@
 {
-  "about": "could_not_check has an entry while the status says ok: the verdict is needs_person.",
+  "description": "could_not_check has an entry while the status says ok: the verdict is needs_person.",
   "input": {
     "claim": {
       "status": "claimed",

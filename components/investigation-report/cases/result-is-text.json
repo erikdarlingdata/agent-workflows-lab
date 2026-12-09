@@ -1,5 +1,5 @@
 {
-  "about": "result must be an object or null.",
+  "description": "result must be an object or null.",
   "input": {
     "claim": {
       "status": "claimed",

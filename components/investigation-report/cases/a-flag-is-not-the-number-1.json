@@ -1,5 +1,5 @@
 {
-  "about": "The agent cites true where the data holds 42, or a flag where the data holds a number.",
+  "description": "The agent cites true where the data holds 42, or a flag where the data holds a number.",
   "input": {
     "claim": {
       "status": "claimed",

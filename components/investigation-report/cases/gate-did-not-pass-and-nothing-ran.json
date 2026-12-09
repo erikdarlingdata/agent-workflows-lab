@@ -1,5 +1,5 @@
 {
-  "about": "The gate stopped the run: no investigation, no check. needs_person and a fixed text that names the gate.",
+  "description": "The gate stopped the run: no investigation, no check. needs_person and a fixed text that names the gate.",
   "input": {
     "claim": {
       "status": "claimed",

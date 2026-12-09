@@ -1,5 +1,5 @@
 {
-  "about": "The agent says needs_person: the verdict and its text go out.",
+  "description": "The agent says needs_person: the verdict and its text go out.",
   "input": {
     "claim": {
       "status": "claimed",

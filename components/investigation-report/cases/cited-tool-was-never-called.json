@@ -1,5 +1,5 @@
 {
-  "about": "The agent cited a tool that has no call.",
+  "description": "The agent cited a tool that has no call.",
   "input": {
     "claim": {
       "status": "claimed",

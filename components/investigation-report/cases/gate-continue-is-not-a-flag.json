@@ -1,5 +1,5 @@
 {
-  "about": "gate.continue must be true or false.",
+  "description": "gate.continue must be true or false.",
   "input": {
     "claim": {
       "status": "claimed",

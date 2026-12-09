@@ -1,5 +1,5 @@
 {
-  "about": "claim.request_id missing.",
+  "description": "claim.request_id missing.",
   "input": {
     "claim": {
       "status": "claimed",

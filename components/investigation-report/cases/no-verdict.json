@@ -1,5 +1,5 @@
 {
-  "about": "The agent gave no verdict: needs_person. Its text passed the check, so it goes out.",
+  "description": "The agent gave no verdict: needs_person. Its text passed the check, so it goes out.",
   "input": {
     "claim": {
       "status": "claimed",

@@ -1,5 +1,5 @@
 {
-  "about": "The step says ok and its own write-up says unavailable: not every part was read.",
+  "description": "The step says ok and its own write-up says unavailable: not every part was read.",
   "input": {
     "claim": {
       "status": "claimed",

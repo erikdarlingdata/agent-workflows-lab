@@ -1,5 +1,5 @@
 {
-  "about": "The investigation answered error and there is no write-up.",
+  "description": "The investigation answered error and there is no write-up.",
   "input": {
     "claim": {
       "status": "claimed",

@@ -1,5 +1,5 @@
 {
-  "about": "The input is not an object.",
+  "description": "The input is not an object.",
   "input": [],
   "expect": {
     "status": "precondition",

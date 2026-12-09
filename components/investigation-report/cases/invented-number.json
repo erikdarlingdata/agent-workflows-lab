@@ -1,5 +1,5 @@
 {
-  "about": "The number check found a number that is not in the data: needs_person, a fixed text that names the number, and none of the agent's text or evidence values.",
+  "description": "The number check found a number that is not in the data: needs_person, a fixed text that names the number, and none of the agent's text or evidence values.",
   "input": {
     "claim": {
       "status": "claimed",

@@ -1,5 +1,5 @@
 {
-  "about": "The name of a part is the agent's text: it goes in only as a bare tool name.",
+  "description": "The name of a part is the agent's text: it goes in only as a bare tool name.",
   "input": {
     "claim": {
       "status": "claimed",

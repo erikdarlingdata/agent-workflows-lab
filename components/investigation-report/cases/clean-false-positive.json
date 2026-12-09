@@ -1,5 +1,5 @@
 {
-  "about": "false_positive goes out when every part was read and checked.",
+  "description": "false_positive goes out when every part was read and checked.",
   "input": {
     "claim": {
       "status": "claimed",

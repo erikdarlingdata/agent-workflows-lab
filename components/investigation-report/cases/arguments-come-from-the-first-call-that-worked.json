@@ -1,5 +1,5 @@
 {
-  "about": "A tool called twice, the first call failed: the arguments are those of the call that gave an answer.",
+  "description": "A tool called twice, the first call failed: the arguments are those of the call that gave an answer.",
   "input": {
     "claim": {
       "status": "claimed",

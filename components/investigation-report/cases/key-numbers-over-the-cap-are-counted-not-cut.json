@@ -1,5 +1,5 @@
 {
-  "about": "Sixty pairs do not fit in the 1,000 characters that Lite allows for a value: the ones that fit are listed, and the rest are counted.",
+  "description": "Sixty pairs do not fit in the 1,000 characters that Lite allows for a value: the ones that fit are listed, and the rest are counted.",
   "input": {
     "claim": {
       "status": "claimed",

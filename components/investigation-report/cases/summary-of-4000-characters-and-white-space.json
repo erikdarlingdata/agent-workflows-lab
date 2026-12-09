@@ -1,5 +1,5 @@
 {
-  "about": "Lite trims the summary, so 4000 characters and trailing white space go out, trimmed.",
+  "description": "Lite trims the summary, so 4000 characters and trailing white space go out, trimmed.",
   "input": {
     "claim": {
       "status": "claimed",

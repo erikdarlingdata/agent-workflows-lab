@@ -1,5 +1,5 @@
 {
-  "about": "investigation must be an object or null.",
+  "description": "investigation must be an object or null.",
   "input": {
     "claim": {
       "status": "claimed",

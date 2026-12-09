@@ -1,5 +1,5 @@
 {
-  "about": "A gate with status ok and continue false did not pass.",
+  "description": "A gate with status ok and continue false did not pass.",
   "input": {
     "claim": {
       "status": "claimed",

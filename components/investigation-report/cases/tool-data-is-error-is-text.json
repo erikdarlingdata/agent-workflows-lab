@@ -1,5 +1,5 @@
 {
-  "about": "is_error must be true or false.",
+  "description": "is_error must be true or false.",
   "input": {
     "claim": {
       "status": "claimed",

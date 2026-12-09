@@ -1,5 +1,5 @@
 {
-  "about": "The data holds true where the agent cites 1.",
+  "description": "The data holds true where the agent cites 1.",
   "input": {
     "claim": {
       "status": "claimed",

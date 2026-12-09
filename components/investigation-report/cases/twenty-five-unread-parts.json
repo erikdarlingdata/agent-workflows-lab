@@ -1,5 +1,5 @@
 {
-  "about": "The most unread parts listed in the evidence is 20, and the fixed text names 10 and counts the rest.",
+  "description": "The most unread parts listed in the evidence is 20, and the fixed text names 10 and counts the rest.",
   "input": {
     "claim": {
       "status": "claimed",

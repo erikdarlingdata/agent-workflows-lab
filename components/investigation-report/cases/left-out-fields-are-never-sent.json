@@ -1,5 +1,5 @@
 {
-  "about": "The investigation carries a proposed_fix, a note, links, queries, a follow-up time and action proposals: none of it is in the submit, which has exactly the seven arguments.",
+  "description": "The investigation carries a proposed_fix, a note, links, queries, a follow-up time and action proposals: none of it is in the submit, which has exactly the seven arguments.",
   "input": {
     "claim": {
       "status": "claimed",

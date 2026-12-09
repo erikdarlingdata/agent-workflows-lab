@@ -1,5 +1,5 @@
 {
-  "about": "The fixed text names ten numbers and counts the rest.",
+  "description": "The fixed text names ten numbers and counts the rest.",
   "input": {
     "claim": {
       "status": "claimed",

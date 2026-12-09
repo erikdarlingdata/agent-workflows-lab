@@ -1,5 +1,5 @@
 {
-  "about": "The data of the calls was cut, so the number check cannot vouch for the text.",
+  "description": "The data of the calls was cut, so the number check cannot vouch for the text.",
   "input": {
     "claim": {
       "status": "claimed",

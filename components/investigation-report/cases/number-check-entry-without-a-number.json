@@ -1,5 +1,5 @@
 {
-  "about": "Each unsupported entry has a number as text.",
+  "description": "Each unsupported entry has a number as text.",
   "input": {
     "claim": {
       "status": "claimed",

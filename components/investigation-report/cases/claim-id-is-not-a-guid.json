@@ -1,5 +1,5 @@
 {
-  "about": "claim_id must be a GUID, as Lite reads it.",
+  "description": "claim_id must be a GUID, as Lite reads it.",
   "input": {
     "claim": {
       "status": "claimed",

@@ -1,5 +1,5 @@
 {
-  "about": "The write-up has no summary text: needs_person and a fixed text, never a stop of the run.",
+  "description": "The write-up has no summary text: needs_person and a fixed text, never a stop of the run.",
   "input": {
     "claim": {
       "status": "claimed",

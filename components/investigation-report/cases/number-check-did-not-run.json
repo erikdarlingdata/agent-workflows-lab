@@ -1,5 +1,5 @@
 {
-  "about": "The investigation read and there is no number check output: nothing vouches for the text.",
+  "description": "The investigation read and there is no number check output: nothing vouches for the text.",
   "input": {
     "claim": {
       "status": "claimed",

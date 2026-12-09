@@ -1,5 +1,5 @@
 {
-  "about": "A claim answer that is not claimed.",
+  "description": "A claim answer that is not claimed.",
   "input": {
     "claim": {
       "status": "already_claimed",

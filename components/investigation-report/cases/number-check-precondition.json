@@ -1,5 +1,5 @@
 {
-  "about": "A number check that could not do its job did not pass.",
+  "description": "A number check that could not do its job did not pass.",
   "input": {
     "claim": {
       "status": "claimed",

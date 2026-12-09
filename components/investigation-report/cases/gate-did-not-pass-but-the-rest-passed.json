@@ -1,5 +1,5 @@
 {
-  "about": "The gate did not pass and the engine ran the investigation anyway. The agent's text and its numbers stay out, though the number check passed.",
+  "description": "The gate did not pass and the engine ran the investigation anyway. The agent's text and its numbers stay out, though the number check passed.",
   "input": {
     "claim": {
       "status": "claimed",

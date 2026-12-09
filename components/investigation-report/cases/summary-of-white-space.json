@@ -1,5 +1,5 @@
 {
-  "about": "A blank summary stays out. Lite refuses a missing summary.",
+  "description": "A blank summary stays out. Lite refuses a missing summary.",
   "input": {
     "claim": {
       "status": "claimed",

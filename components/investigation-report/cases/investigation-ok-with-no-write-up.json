@@ -1,5 +1,5 @@
 {
-  "about": "A step that says ok and has no write-up gives needs_person.",
+  "description": "A step that says ok and has no write-up gives needs_person.",
   "input": {
     "claim": {
       "status": "claimed",

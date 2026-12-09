@@ -1,5 +1,5 @@
 {
-  "about": "An empty read is cited as status=empty and found in the data.",
+  "description": "An empty read is cited as status=empty and found in the data.",
   "input": {
     "claim": {
       "status": "claimed",

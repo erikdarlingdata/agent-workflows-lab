@@ -1,5 +1,5 @@
 {
-  "about": "A number the check reports in a form that is not a number is not copied into the text.",
+  "description": "A number the check reports in a form that is not a number is not copied into the text.",
   "input": {
     "claim": {
       "status": "claimed",
