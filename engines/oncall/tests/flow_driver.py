@@ -433,7 +433,7 @@ def dump(doc):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--write"]:
-        PARITY.write_text(dump(generate()), encoding="utf-8", newline="\n")
+    if sys.argv[1:] == ["--print"]:
+        sys.stdout.buffer.write(dump(generate()).encode("ascii"))
     else:
-        sys.exit("usage: python engines/oncall/tests/flow_driver.py --write")
+        sys.exit("usage: python engines/oncall/tests/flow_driver.py --print > engines/oncall/tests/parity.json")

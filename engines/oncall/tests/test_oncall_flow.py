@@ -1,0 +1,185 @@
+"""Test of the reference flow of the on-call flow (#126 R2, R5, R8, #131): flow_driver.py runs the real steps through the step runner's
+run_step against a fresh replay of lab-incident-1, with a recorded model answer and a recording ledger stub, and the rows it
+makes are the shared fixture parity.json.
+
+    python -B engines/oncall/tests/test_oncall_flow.py
+
+The fixture is written by `python engines/oncall/tests/flow_driver.py --print > engines/oncall/tests/parity.json`. A test below
+checks that the driver makes the committed file again, so a change of a step, of the order or of a ledger call shows as a change of
+the file in review. The behaviour tests say each rule in words, and the plants are defective copies of single rules that must change a
+row. No case calls a model, a SQL Server or a service outside 127.0.0.1.
+"""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import flow_driver as d  # noqa: E402
+
+REQUEST_ID = json.loads((d.NIGHT_DIR / "investigation.json").read_text(encoding="utf-8"))["request_id"]
+
+
+def names(row):
+    return [c["step"] for c in row["calls"]]
+
+
+def ledger_calls(row_or_ledger):
+    ledger = row_or_ledger["ledger"] if isinstance(row_or_ledger, dict) else row_or_ledger
+    return [c["call"]["call"] for c in ledger]
+
+
+def body_of(row, step):
+    found = [c["body"] for c in row["calls"] if c["step"] == step]
+    assert len(found) == 1, (step, len(found))
+    return found[0]
+
+
+class TheFlow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.doc = d.generate()
+        cls.rows = cls.doc["cases"]
+
+    def test_the_generated_fixture_equals_the_committed_one(self):
+        committed = json.loads(d.PARITY.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(self.rows), sorted(committed["cases"]))
+        for name in self.rows:
+            with self.subTest(case=name):
+                self.assertEqual(self.rows[name], committed["cases"][name], "run flow_driver.py --print to rewrite parity.json")
+        self.assertEqual({k: v for k, v in self.doc.items() if k != "cases"}, {k: v for k, v in committed.items() if k != "cases"})
+
+    def test_the_submitted_report_goes_in_the_order_of_r5_and_the_ledger_wraps_the_submit(self):
+        row = self.rows["submitted-report"]
+        steps = names(row)
+        self.assertEqual(steps[:5], ["lite:list_investigation_requests", "investigation-request-pick", "oncall-claim",
+                                     "oncall-window", "morning-check-read-collection-log"])
+        for before, after in (("oncall-claim", "oncall-window"), ("collection-health-gate", "investigation-step"),
+                              ("investigation-step", "investigation-report"), ("investigation-report", "oncall-write-report"),
+                              ("oncall-write-report", "oncall-submit")):
+            self.assertLess(steps.index(before), steps.index(after), (before, after))
+        self.assertEqual((row["outcome"], row["run_status"]), ("submitted", "succeeded"))
+        self.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_step", "finish_run"])
+        start, begin, finish_step, finish_run = [c["call"] for c in row["ledger"]]
+        key = "step-runner:<execution_id>"
+        self.assertEqual(row["run_key"], key)
+        self.assertEqual(start, {"call": "start_run", "workflow_name": "oncall", "run_key": key})
+        self.assertEqual(begin, {"call": "begin_step", "run_key": key, "step_name": "oncall-submit",
+                                 "effect_key": f"submit:{REQUEST_ID}", "stale_after_seconds": 900, "take_over_stale": 1})
+        self.assertEqual((finish_step["effect_key"], finish_step["attempt"], finish_step["step_status"]),
+                         (f"submit:{REQUEST_ID}", 1, "finished"))
+        self.assertEqual(finish_run, {"call": "finish_run", "run_key": key, "workflow_name": "oncall", "run_status": "succeeded"})
+        # The submit is the file of the replay, and the local report is there too.
+        sent = body_of(row, "oncall-submit")["submit"]
+        self.assertEqual({k: row["submit_file"][k] for k in sent}, sent)
+        self.assertEqual((row["submit_file"]["verdict"], row["report_json"]["verdict"]), ("real", "real"))
+        self.assertIn(REQUEST_ID, row["report_md"])
+
+    def test_an_invented_number_is_needs_person_and_none_of_the_agents_text_is_sent(self):
+        row = self.rows["invented-number"]
+        self.assertEqual((row["submit_file"]["verdict"], row["outcome"]), ("needs_person", "submitted"))
+        self.assertNotIn("99999", json.dumps(row["submit_file"]))
+        self.assertNotIn("99999", row["report_md"])
+
+    def test_a_collector_gap_is_needs_person_and_the_investigation_is_never_called(self):
+        row = self.rows["collector-gap"]
+        self.assertNotIn("investigation-step", names(row))
+        gate = [c for c in row["calls"] if c["step"] == "collection-health-gate"][0]
+        self.assertFalse(gate["continue"])
+        self.assertEqual((row["submit_file"]["verdict"], row["outcome"], row["run_status"]), ("needs_person", "submitted", "succeeded"))
+
+    def test_an_already_claimed_request_stops_cleanly_and_no_model_call_is_made(self):
+        row = self.rows["already-claimed"]
+        self.assertEqual((row["outcome"], row["run_status"]), ("claim_refused", "succeeded"))
+        self.assertEqual(names(row)[-1], "oncall-claim")
+        self.assertFalse(set(names(row)) & {"investigation-step", "oncall-submit", "oncall-write-report"})
+        self.assertEqual(ledger_calls(row), ["start_run", "finish_run"])
+        self.assertEqual((row["submit_file"], row["report_md"], row["report_json"]), (None, None, None))
+
+    def test_a_tool_that_is_not_read_only_in_the_allow_list_stops_the_run_before_any_report(self):
+        row = self.rows["correct-tool-allowed"]
+        failed = [c for c in row["calls"] if c["step"] == "investigation-step"][0]
+        self.assertFalse(failed["continue"])
+        self.assertEqual(failed["answer"]["status"], "precondition")
+        self.assertEqual((row["outcome"], row["run_status"]), ("investigation_failed", "incomplete"))
+        self.assertFalse(set(names(row)) & {"investigation-report", "oncall-write-report", "oncall-submit"})
+        self.assertEqual((row["submit_file"], row["report_md"]), (None, None))
+        self.assertEqual(ledger_calls(row), ["start_run", "finish_run"])
+
+    def test_a_number_of_an_earlier_report_in_the_brief_is_not_data(self):
+        row = self.rows["earlier-report-number"]
+        claim = [c for c in row["calls"] if c["step"] == "oncall-claim"][0]["answer"]["claim"]
+        self.assertIn("88888", json.dumps(claim["brief"]["earlier_reports"]))
+        self.assertEqual(row["submit_file"]["verdict"], "needs_person")
+        self.assertNotIn("88888", json.dumps(row["submit_file"]))
+
+    def test_a_second_run_with_no_open_request_is_a_clean_stop_and_a_success(self):
+        row = self.rows["second-run-no-open-request"]
+        self.assertEqual(names(row), ["lite:list_investigation_requests", "investigation-request-pick"])
+        self.assertEqual((row["outcome"], row["run_status"]), ("no_request", "succeeded"))
+        self.assertEqual(ledger_calls(row), ["start_run", "finish_run"])
+        self.assertEqual(row["submit_file"]["verdict"], "real")  # the report of the run before it is still the only one
+
+
+def takeover(plants=()):
+    """A submit that fails, a run at once, and a run after the stale limit, on one ledger. Each run has a fresh replay."""
+    ledger = d.LedgerStub()
+    first = d.play(d.CASES[0], plants, ledger, dead_submit=True)
+    second = d.play(d.CASES[0], plants, ledger)
+    ledger.advance(901)
+    third = d.play(d.CASES[0], plants, ledger)
+    decisions = [c["answer"]["decision"] for c in ledger.calls if c["call"]["call"] == "begin_step"]
+    finished = [c["call"] for c in ledger.calls if c["call"]["call"] == "finish_step"]
+    return [(r["outcome"], r["run_status"]) for r in (first, second, third)], decisions, finished, third
+
+
+class TheLedger(unittest.TestCase):
+    def test_already_succeeded_from_start_run_is_a_clean_end_with_no_step_and_no_finish_run(self):
+        ledger = d.LedgerStub()
+        ledger.runs["step-runner:run-7"] = "succeeded"
+        row = d.play(d.CASES[0], ledger=ledger, execution_id="run-7")
+        self.assertEqual((row["outcome"], row["calls"], row["run_status"]), ("already_succeeded", [], None))
+        self.assertEqual([c["answer"]["decision"] for c in ledger.calls], ["already_succeeded"])
+
+    def test_a_failed_submit_ends_the_run_failed_and_leaves_the_key_begun_until_a_later_run_takes_it_over(self):
+        ends, decisions, finished, third = takeover()
+        self.assertEqual(ends, [("submit_failed", "failed"), ("submit_in_progress", "incomplete"), ("submitted", "succeeded")])
+        self.assertEqual(decisions, ["go", "in_progress", "go"])
+        self.assertEqual([(c["attempt"], c["step_status"]) for c in finished], [(2, "finished")])
+        self.assertEqual([c["answer"]["status"] for c in third["calls"] if c["step"] == "oncall-submit"], ["ok"])
+        self.assertEqual([c["answer"]["lite_status"] for c in third["calls"] if c["step"] == "oncall-submit"], ["reported"])
+
+
+PLANTS = [("submit_before_write", "submitted-report"), ("no_effect_key", "submitted-report"), ("stale_300", "submitted-report"),
+          ("bare_run_key", "submitted-report"), ("success_end_always", "correct-tool-allowed"), ("gate_ignored", "collector-gap")]
+
+
+class Plants(unittest.TestCase):
+    """Each rule has a defective copy in the driver (a plant). The row that it changes must differ from the committed fixture, and the
+    two rules that no row of the fixture shows are caught by the cases of TheLedger."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.committed = json.loads(d.PARITY.read_text(encoding="utf-8"))["cases"]
+        cls.cases = {c.name: c for c in d.CASES}
+
+    def test_each_plant_changes_its_row_of_the_fixture(self):
+        for plant, name in PLANTS:
+            with self.subTest(plant=plant, case=name):
+                row = d.play(self.cases[name], plants={plant})
+                self.assertNotEqual(row, self.committed[name])
+
+    def test_a_failed_submit_that_frees_the_key_is_caught_by_the_takeover_case(self):
+        _, decisions, _, _ = takeover({"failed_submit_finishes_step"})
+        self.assertNotEqual(decisions, ["go", "in_progress", "go"])
+
+    def test_already_succeeded_that_ends_as_a_failure_is_caught(self):
+        ledger = d.LedgerStub()
+        ledger.runs["step-runner:run-7"] = "succeeded"
+        row = d.play(d.CASES[0], plants={"already_succeeded_fails"}, ledger=ledger, execution_id="run-7")
+        self.assertNotEqual(row["run_status"], None)
+
+
+if __name__ == "__main__":
+    unittest.main()
