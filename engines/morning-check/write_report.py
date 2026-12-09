@@ -155,6 +155,19 @@ def verdict(inv, check_input, number_check):
     return "number check could not run", True, "; ".join(str(m) for m in why)[:300]
 
 
+def calls_left_out(check_input, number_check):
+    """The tool calls that check_input left out of the data the number check read, as the lines it gave, or [] when there
+    are none or the number check did not run. When check_input says continue, every message it has is a note of a call that
+    was left out (an error result, an answer that is not a JSON object, a window that is not the night, another server or none).
+    The verdict says "numbers supported" for the data that was kept, and a reader must still see that a call was dropped, as a
+    number that only that call held shows as unsupported (PR 90 review). When the number check did not run, verdict already
+    shows check_input's messages as its detail, so this stays empty and that text is unchanged."""
+    if number_check is None or not isinstance(check_input, dict) or check_input.get("continue") is not True:
+        return []
+    messages = check_input.get("messages")
+    return [str(m) for m in messages] if isinstance(messages, list) else []
+
+
 def coverage_reasons(f):
     """The reasons the build gave for a gap in the control, and one more when it gave no coverage flag at all."""
     reasons = [str(x) for x in f["coverage_reasons"]] if isinstance(f.get("coverage_reasons"), list) else []
@@ -468,6 +481,7 @@ def analyse(doc):
         # (claude_cli.scrub). A finding whose investigation is ok, or has no message, gets no key (#537).
         messages = (inv or {}).get("messages")
         said = [str(m) for m in messages] if (inv or {}).get("status") != "ok" and isinstance(messages, list) else []
+        left_out = calls_left_out(ci, nc)
         c = good_cost((inv or {}).get("cost_usd"))
         if c is not None:
             cost += c
@@ -475,7 +489,8 @@ def analyse(doc):
         findings.append({"id": f.get("id"), "kind": f.get("kind"), "server": f.get("server"), "verdict": label,
                          "stopped": stopped, "partly_checked": partly, "verdict_detail": detail,
                          "investigation_status": (inv or {}).get("status"),
-                         **({"investigation_messages": said} if said else {}), "slice_truncated": f.get("slice_truncated") is True,
+                         **({"investigation_messages": said} if said else {}),
+                         **({"calls_left_out": left_out} if left_out else {}), "slice_truncated": f.get("slice_truncated") is True,
                          # Only a flag that is true says the window was fully seen. A build that did not say is not trusted.
                          "coverage_complete": f.get("coverage_complete") is True,
                          "coverage_reasons": coverage_reasons(f),
@@ -795,6 +810,13 @@ def render(r):
             # write-up cites shows as text (#537).
             L += ["Not checked, as the investigation step said:", ""]
             L += [f"- {code(m)}" for m in clean_reasons(f["investigation_messages"])] + [""]
+        if f.get("calls_left_out"):
+            # The verdict above is true for the data that was kept. These calls were not read by the number check, so a
+            # number that only they held shows as unsupported. clean_reasons counts the lines past its limit ("and N more"),
+            # so a long list is never cut without saying how many were left out. Tool names are Lite's text, so each line
+            # is one code span as the lines above are (PR 90 review).
+            L += ["Calls left out of the data that the number check read:", ""]
+            L += [f"- {code(m)}" for m in clean_reasons(f["calls_left_out"])] + [""]
         if not f["coverage_complete"]:
             # The control of build_findings showed that Lite did not see the whole window. The rows are real, and they
             # may be only part of what happened in it.
