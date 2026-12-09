@@ -15,7 +15,7 @@ python3 engines/lite-replay/lite_replay.py
 The first line says the night, the number of tools and the address:
 
 ```
-lite-replay: night lab-night-1, 26 tools, listening on http://127.0.0.1:5161/ (test data only)
+lite-replay: night lab-night-1, 30 tools, listening on http://127.0.0.1:5161/ (test data only)
 ```
 
 | Flag | Default | Meaning |
@@ -90,13 +90,13 @@ A call with no recording answers a tool result with `isError` true, whose text n
 
 **Host.** The replay answers 400 to a request whose `Host` header is not `127.0.0.1` or `localhost`, with or without a port, for every method. Lite does the same (the relay `engines/n8n/lite-relay.js` says so), so an engine that works here works against Lite. The files of the lab describe only a `Host` check for Lite and none of `Origin`, so the replay checks `Host` and not `Origin`. The step runner is the one that also refuses an `Origin`.
 
-`tools.json` holds the 26 tools that the morning check calls: the MCP Client steps of the n8n workflow, the Lite read of `read_collection_log.py` and the allow list of `components/investigation-step/tools.json`. A tool of the allow list that the night has nothing for on a server (such as the trend of a server with no blocking) answers an `empty` envelope.
+`tools.json` holds the 30 tools of the morning check and of the investigation step: the MCP Client steps of the n8n workflow, the Lite read of `read_collection_log.py` and the allow list of `components/investigation-step/tools.json`. The last four of the allow list, `get_server_config_changes`, `get_database_config_changes`, `get_trace_flag_changes` and `get_memory_trend`, are reads of change review (#147). The morning check never calls them and `lab-night-1` records an `empty` answer for each server, but the step runner refuses a step whose allow list names a tool that Lite does not serve, so the list holds them. A tool of the allow list that the night has nothing for on a server (such as the trend of a server with no blocking) answers an `empty` envelope.
 
 ## The incident night
 
 `nights/lab-incident-1/` is the night of the on-call flow (#126, part 5, #132). It is one blocking incident on the server `lab-f`: session 57 holds a row lock on `dbo.Users` in database `StackOverflow2013` in an open transaction, four sessions wait on it between 14:06 and 14:12 on 2026-02-03, the alert `Blocking Detected` fires at 14:10:20 and opens one request of the family `blocking`, and the request is claimed at 14:21. All the names and numbers are made up for the lab, in the style of StackOverflow2013 and of the system views, and none of them is read from a real Lite. The reads agree with each other: the four blocked process reports, the totals of `get_blocking_stats` (4 reports, longest wait 67300 ms, one blocker), `get_object_locking` (4 lock waits, 141700 ms on `dbo.Users`), and the collection log of the three collectors of the family (`blocked_process_report`, `dmv_blocking_snapshot` and `deadlocks`, every 10 minutes, with `get_collector_schedules` for each). The blocking is over by 14:12, so the 14:20 run of the snapshot finds nothing.
 
-A night is an incident night when its folder holds `investigation.json` (`request_id`, and `reported_at`, the time that the list gives as `reported_at` once a report is in). Then `tools/list` holds the 26 tools of the morning check and, after them, the three of `tools-investigation.json`: `list_investigation_requests`, `claim_investigation_request` and `submit_investigation_report`. The night must record each of the three under the key `_`, and the replay refuses at start a night whose recordings do not agree (the list must hold the request once and open, the claimed answer must name it with a `claim_id`, a `lease_until` and a `claim_count`, the reported answer must say `reported`). `lab-night-1` has no `investigation.json`, so its `tools/list` (26 tools) and every answer of it are what they were, and a call to one of the three there is `-32602` unknown tool.
+A night is an incident night when its folder holds `investigation.json` (`request_id`, and `reported_at`, the time that the list gives as `reported_at` once a report is in). Then `tools/list` holds the 30 tools of the morning check and, after them, the three of `tools-investigation.json`: `list_investigation_requests`, `claim_investigation_request` and `submit_investigation_report`. The night must record each of the three under the key `_`, and the replay refuses at start a night whose recordings do not agree (the list must hold the request once and open, the claimed answer must name it with a `claim_id`, a `lease_until` and a `claim_count`, the reported answer must say `reported`). `lab-night-1` has no `investigation.json`, so its `tools/list` (30 tools) and every answer of it are what they were, and a call to one of the three there is `-32602` unknown tool.
 
 The window of the night is the window of the investigation: `night.json` has `as_of` 2026-02-03T14:21:00.000000Z, which is the claim time, and `hours_back` 1. The claim answer has no field named for the claim time. Its brief has `composed_at`, the time the brief is composed at the claim, and `lease_until` is the claim time plus the lease. The recording has `composed_at` equal to `as_of` (as text, so an agent that copies it into a read asks for the recorded window), and the `next_calls` of the brief carry that window.
 
@@ -114,6 +114,32 @@ The state is the claim and the report. Without `--state-file` it is held by the 
 
 The state does not follow the clock. A lease does not lapse, a request does not expire, and the claim limit of three is not modeled: the request is claimed once.
 
+## The change night
+
+`nights/lab-change-1` is the night of the change review (#147, #174). It is a night folder that also holds `change.json`, as an incident night holds `investigation.json`: the file is the opt-in. A night with no `change.json` keeps its `tools/list` and every answer as they were, so `lab-night-1` and `lab-incident-1` do not change.
+
+The night is made up. One server, `lab-f`, has one recorded change: `cost threshold for parallelism` went from 50 to 5 at 2026-03-09T20:00:00Z, and the capture before it was at 19:00:00Z. The run window is the 48 hours that end at 2026-03-10T12:00:00Z (`night.json`, `query_id` 5101). With that window the change is `ready` (it is more than 12 hours and 15 minutes before `as_of`, and less than 24 hours). The windows of the review are then 2026-03-08T20:00 to 2026-03-09T08:00 (baseline), 2026-03-09T20:00 to 2026-03-10T02:00 (current) and 2026-03-10T02:00 to 2026-03-10T08:00 (confirm). The numbers are made up, and `make_change_night.py` writes them: `CXPACKET` goes from about 100 to about 400 ms waited per second at the change and stays there, `SOS_SCHEDULER_YIELD` (about 300) and `PAGEIOLATCH_SH` (about 150) and the Query Store series (about 120 ms per second, one point per hour) do not move. Read through `components/change-samples` and `change-significance`, the night gives one `regression` and three `no_change`.
+
+| What the marker does | Detail |
+|---|---|
+| `tools/list` | Adds `tools-change.json`: `get_server_config_changes`, `get_database_config_changes`, `get_trace_flag_changes` and `get_memory_trend`, and gives `get_wait_trend` a `wait_type` argument. A tool of that file with the name of one in `tools.json` replaces it, so a night with no marker keeps the `get_wait_trend` of `tools.json`, which has none. |
+| The wait type key | A `get_wait_trend` recording is keyed `<server>/<wait type>`, so one night answers a call for each wait type (`lab-f/CXPACKET`). A wait type that the night does not hold, on a server that it does, answers an `empty` envelope. A server it does not hold, and a call with no `wait_type`, get the no-recording error. |
+| The change reads | `get_server_config_changes` answers the recorded change, with `previous_capture_time`. `get_database_config_changes` and `get_trace_flag_changes` answer `empty`: the night records one change. |
+| The samples | `get_wait_stats` (the three top waits, no more), `get_wait_trend` for each of them (15-minute buckets, 192 points) and `get_query_store_duration_trend` (hourly), each over the run window, so the baseline, current and confirm windows are cut from one answer. The collection logs and schedules are those of `server_config` (hourly), `wait_stats` (every 15 minutes) and `query_store` (hourly), with no gap. |
+
+**The rules of agreement.** At start the replay refuses a change night whose recordings do not agree with each other, with `night <name> does not agree with itself: <what>`. The rules are `CHANGE_RULES` in `lite_replay.py`, one function each. `change.json` holds the `server`, the `setting` and the `change_time` that the recordings must agree with.
+
+| Rule | The night is refused when |
+|---|---|
+| `one_server` | `list_servers` does not list the one server of `change.json`, or a recording is keyed by another server. |
+| `one_change` | `get_server_config_changes` does not hold exactly one change, with the setting and the time of `change.json`, a `value_in_use` that changed, a `previous_capture_time` before it by 2 hours at most, and a `change_time` inside the run window. |
+| `capture_times` | the `server_config` collection log lacks a run at `previous_capture_time` or at `change_time`, holds a run between them, or the schedule of the collector is not the length of that gap. |
+| `wait_types` | the wait types of `get_wait_stats` and the wait types that have a `get_wait_trend` recording are not the same, or a trend names another wait type than its key. |
+| `wait_totals` | a wait type's trend (rate times bucket length, over every point) does not sum to its total in `get_wait_stats`. |
+| `points_in_window` | a point of a wait trend or of the Query Store series is outside the run window with its whole span, or the points are not one span apart (a hole or an overlap). |
+
+A `change.json` that is not an object with a `server`, a `setting` and a `change_time`, and a change night with no recording of one of the reads above, `list_servers`, the collection log or the schedules, is refused with its own message. The windows, the state of the change (`ready`, `too_recent`) and the other nights of #147 are not part of this night: it holds the one change that is `ready`.
+
 ## What it does not do
 
 - The Lite replay runs no model. The investigation step and the query-variants step need the Claude CLI login of the seat, unless the seat turns on the recorded answers of "Recorded model answers", which are written by hand and are not a model's judgment.
@@ -130,6 +156,8 @@ python3 -B -m unittest discover -s engines/lite-replay/tests
 ```
 
 `tests/test_investigation_state.py` holds the cases of the incident night: the list, the claim twice, the submit twice with the file of the first arguments, the state of one process and of a shared state file, the reads of the night, the refusal of a night that disagrees with itself, the unchanged tools of `lab-night-1`, and a plant for each rule of the state.
+
+`tests/test_change_night.py` holds the cases of the change night: its `tools/list`, each recording answered, the wait type key and the `empty` answer, the samples read through `components/change-samples` and `change-significance`, the refusal of a night that disagrees with itself (a case for each rule), the unchanged `lab-night-1` and `lab-incident-1`, and a plant for each rule and for the wait type key.
 
 The tests start the replay on port 0, check the protocol, run the Lite read of `read_collection_log.py`, `lite_to_gate`, the gate and `build_findings` against it, and plant a defect for each rule. `tests/test_replay_claude.py` runs `claude_cli.py` with `replay_claude.py` as its CLI for both findings and for the variants, then the check-input step, the number check, the variants check and the approval request on those answers. It also plants a wrong number in a recorded answer, and a defect for each rule of the recorded CLI. No test calls a model or a SQL Server.
 

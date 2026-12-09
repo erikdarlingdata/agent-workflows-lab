@@ -1,0 +1,548 @@
+"""Test of step_records.py (#170): the build, history, report and approvals steps take the records a for_each leaves, and the shape
+each takes today.
+
+    python engines/morning-check/tests/test_step_records.py
+
+The night is lab-night-1 of engines/lite-replay, read in this process the way the LangGraph wiring reads it: the reads of each server,
+its collection logs, lite_to_gate and the collection health gate. The same night is then given to each step twice, as the entries that
+the wiring builds today and as the records of #148 section 3's file (`{srv, logs, gate, ...}`, `{f, investigation, ...}`), and the two
+outputs must be equal. PLANTS names, for each rule of step_records.py, a defect and the case that must catch it: a case that passes
+with the rule broken proves nothing, so the last test fails when one does.
+"""
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+import casebase as cb
+
+sys.path.insert(0, str(cb.MC))
+ROOT = cb.MC.parents[1]
+sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
+sys.path.insert(0, str(ROOT / "components" / "collection-health-gate"))
+import build_approvals  # noqa: E402
+import build_findings  # noqa: E402
+import controls  # noqa: E402
+import finding_history_step  # noqa: E402
+import gate  # noqa: E402
+import lite_replay  # noqa: E402
+import lite_to_gate  # noqa: E402
+import mc_common  # noqa: E402
+import read_collection_log  # noqa: E402
+import step_records  # noqa: E402
+import write_report  # noqa: E402
+
+CONFIG = mc_common.load_config()
+WINDOW_END, HOURS, KEY = "2026-01-15T06:00:00Z", 12, "2026-01-15T06Z"
+NOW = "2026-01-15T07:00:00Z"
+RUN_AT = "2026-01-15T07:00:01Z"
+URL = "http://127.0.0.1:5678/webhook-waiting/1234"
+FIX = {"what": "Read through an index.", "why": "It filters on OwnerUserId.", "how_to_test": "Compare the rows on a copy."}
+NIGHTLY_RUN = datetime(2026, 1, 15, 7, 0, tzinfo=timezone.utc)
+
+
+def setUpModule():
+    global _clock
+    _clock = mock.patch.object(controls, "now", lambda: NIGHTLY_RUN)
+    _clock.start()
+
+
+def tearDownModule():
+    _clock.stop()
+
+
+def envelope(out):
+    """The answer of the step runner for an output: what a workflow file's `<id>` is."""
+    return {"exit_code": 0 if out.get("continue") is True else 1, "status": out.get("status"), "continue": out.get("continue"),
+            "output": out}
+
+
+REPLAY = lite_replay.Replay("lab-night-1")
+
+
+def tool(name, arguments):
+    result = REPLAY.call(1, {"name": name, "arguments": arguments})["result"]
+    text = result["content"][0]["text"]
+    try:
+        return json.loads(text)
+    except ValueError:
+        return {"status": "error", "message": text}
+
+
+def read_night():
+    """(today's entries, the records of the same night, the stand-in list). The entries are what morning_check.py builds in
+    read_servers, the records what the for_each of the file leaves for the same items."""
+    listed = tool("list_servers", {})
+    entries, records = [], []
+    for row in listed["servers"]:
+        server, display = row["server_name"], row["display_name"]
+        entry = {"server": server, "display_name": display, "window_end": WINDOW_END, "window_hours": HOURS, "as_of": NOW,
+                 "collectors": [], "collection_logs": {}, "schedules": {}}
+        logs = {}
+        for collector in CONFIG["expected_collectors"]:
+            schedule = tool("get_collector_schedules", {"server_name": server, "collector_name": collector})
+            log = read_collection_log.run({"server": server, "collector": collector, "window_end": WINDOW_END,
+                                           "window_hours": HOURS}, CONFIG, call=tool)
+            entry["collectors"].append(collector)
+            entry["collection_logs"][collector] = log["collection_log"]
+            entry["schedules"][collector] = schedule
+            logs[collector] = {"c": collector, "schedule": schedule, "log": envelope(log)}
+        to_gate = lite_to_gate.run(entry, CONFIG)
+        verdict = gate.evaluate(to_gate["gate_input"])
+        today = {"server": server, "display_name": display, "gate": verdict}
+        record = {"srv": {"server": server, "display_name": display}, "logs": logs, "to_gate": envelope(to_gate),
+                  "gate": envelope(verdict)}
+        if verdict.get("continue") is True:
+            window = {"server_name": server, "hours_back": HOURS, "as_of": WINDOW_END}
+            reads = {"blocking": tool("get_blocked_process_reports", window), "deadlocks": tool("get_deadlocks", window),
+                     "query_store": tool("get_query_store_regressions", {**window, "full_text": True}),
+                     "server_config": tool("get_server_config", {"server_name": server}),
+                     "query_store_health": tool("get_query_store_health", {"server_name": server})}
+            today.update(reads, collection_logs=entry["collection_logs"])
+            record.update(reads)
+        entries.append(today)
+        records.append(record)
+    return entries, records
+
+
+ENTRIES, RECORDS = read_night()
+
+
+def entries():
+    return copy.deepcopy(ENTRIES)
+
+
+def records():
+    return copy.deepcopy(RECORDS)
+
+
+def gates_of(servers):
+    return [{"server": s["server"], "gate": s["gate"]} for s in servers]
+
+
+def build_of(servers):
+    return build_findings.run({"servers": copy.deepcopy(servers), "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
+
+
+BUILD = build_of(ENTRIES)
+
+
+def investigations_today(build=None, null_number_check=False):
+    out = []
+    for f in (build or BUILD)["findings"]:
+        inv = {"status": "ok", "continue": True, "tool_data_truncated": False,
+               "result": {"summary": "The query used more CPU.", "evidence": [{"tool": "t", "field": "f", "value": "x"}],
+                          "proposed_fix": FIX}}
+        out.append({"finding_id": f["id"], "investigation": inv, "check_input": {"status": "ok", "continue": True},
+                    "number_check": None if null_number_check else {"status": "ok", "continue": True}})
+    return out
+
+
+def investigations_records(today, build=None):
+    by_id = {f["id"]: f for f in (build or BUILD)["findings"]}
+    return [{"f": by_id[t["finding_id"]], "investigation": envelope(t["investigation"]),
+             "check_input": envelope(t["check_input"]),
+             "number_check": None if t["number_check"] is None else envelope(t["number_check"])} for t in today]
+
+
+def differences(label, left, right):
+    """A line for a pair of answers that are not equal, else nothing."""
+    a, b = json.dumps(left, sort_keys=True, default=str), json.dumps(right, sort_keys=True, default=str)
+    return [] if a == b else [f"{label}: today {a[:240]} / records {b[:240]}"]
+
+
+def folder_free(answer, folder):
+    return json.loads(json.dumps(answer).replace(json.dumps(str(folder))[1:-1], "<dir>"))
+
+
+class Folder:
+    def __init__(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.config = copy.deepcopy(CONFIG)
+        self.config["report_dir"] = str(self.dir / "reports")
+        settings = self.dir / "fix-test.json"
+        settings.write_text(json.dumps({"server": "test-instance", "database": "CopyDb", "copy_of": "StackOverflow2013",
+                                        "approver_key_owner": "test.approver"}), encoding="utf-8")
+        self.config["fix_test"]["settings_file"] = str(settings)
+
+    def close(self):
+        self._tmp.cleanup()
+
+
+def twice(call):
+    """The answer of call(folder) for two folders, with the folder left out of the text."""
+    answers = []
+    for _ in range(2):
+        f = Folder()
+        try:
+            answers.append(folder_free(call(f), f.dir))
+        finally:
+            f.close()
+    return answers
+
+
+# ---- the cases: each gives a list of problems, empty when the case passes ----
+
+def case_build_findings_night():
+    today = build_of(ENTRIES)
+    got = build_findings.run({"servers": records(), "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
+    problems = [] if today["findings"] and today["nothing_found"] else ["the night holds no finding or no clean read"]
+    return problems + differences("build-findings on the night", today, got)
+
+
+def case_build_findings_null_read():
+    recs = records()
+    recs[0]["blocking"] = None
+    today = entries()
+    del today[0]["blocking"]
+    want, got = build_of(today), build_findings.run({"servers": recs, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
+    said = any("no get_blocked_process_reports answer was given" in m for m in got["messages"])
+    return ([] if said else ["a null read is not a missing read"]) + differences("a null read", want, got)
+
+
+def case_build_findings_null_log():
+    recs = records()
+    recs[2]["logs"][CONFIG["expected_collectors"][0]]["log"] = None
+    today = entries()
+    today[2]["collection_logs"][CONFIG["expected_collectors"][0]] = {"status": "error", "message": step_records.NO_LOG}
+    return differences("a null log", build_of(today), build_findings.run(
+        {"servers": recs, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG))
+
+
+def case_build_findings_stand_in():
+    stopped = envelope({"status": "error", "continue": False, "messages": ["list_servers answered error: no Lite"]})
+    stand_in = [{"server": "(server list)", "gate": {"status": "error", "continue": False,
+                                                    "messages": ["list_servers answered error: no Lite"]}}]
+    problems = []
+    for empty in (None, [], {}):
+        got = build_findings.run({"servers": empty, "listed": stopped, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
+        problems += differences(f"the stand-in for {empty!r}", build_of(stand_in), got)
+    return problems
+
+
+def case_build_findings_empty_list():
+    went_on = envelope({"status": "ok", "continue": True, "servers": [{"server": "lab-a"}]})
+    problems = []
+    for extra in ({}, {"listed": went_on}, {"listed": None}):
+        got = build_findings.run({"servers": [], "window_end": WINDOW_END, "window_hours": HOURS, **extra}, CONFIG)
+        if got["status"] != "precondition" or got["continue"] is not False:
+            problems.append(f"an empty records list with {sorted(extra)} is {got['status']}")
+        problems += differences("an empty list", build_findings.run({"servers": [], "window_end": WINDOW_END,
+                                                                      "window_hours": HOURS}, CONFIG), got)
+    return problems
+
+
+def case_build_findings_neither_shape():
+    problems = []
+    for servers in ("lab-a", 7, [7], [{"x": 1}], [records()[0], "lab-b"], [{"srv": "lab-a"}], {"srv": {"server": "lab-a"}}):
+        got = build_findings.run({"servers": servers, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
+        if got["status"] != "precondition" or got["continue"] is not False:
+            problems.append(f"{json.dumps(servers)[:60]} was not refused: {got['status']}")
+    return problems
+
+
+def case_today_shape_kept():
+    """Today's shape reaches each step as it was: normalize gives an equal document, and the steps answer as before."""
+    doc = {"servers": entries(), "investigations": investigations_today(), "fix_tests": [{"request_id": "r", "fix_test": None}],
+           "variants_checks": {"a": {"status": "ok"}}, "build": BUILD, "history": None}
+    return differences("normalize of today's shape", doc, step_records.normalize(copy.deepcopy(doc)))
+
+
+def report_doc(servers, invs, history=None):
+    return {"window_end": WINDOW_END, "window_hours": HOURS, "run_key": KEY, "run_at": RUN_AT, "servers": servers,
+            "build": envelope(BUILD), "investigations": invs, "history": history}
+
+
+def written(doc):
+    def call(f):
+        out = write_report.run(copy.deepcopy(doc), f.config)
+        if out.get("status") != "ok":
+            return out
+        return {**out, "md": Path(out["md_path"]).read_text(encoding="utf-8"),
+                "json": json.loads(Path(out["json_path"]).read_text(encoding="utf-8"))}
+    return twice(call)[0]
+
+
+def case_write_report_night():
+    today = written(report_doc(gates_of(ENTRIES), investigations_today()))
+    got = written(report_doc(records(), investigations_records(investigations_today())))
+    problems = [] if today.get("status") == "ok" and today.get("md") else [f"the premise: today's write is {today.get('status')}"]
+    return problems + differences("write-report on the night", today, got)
+
+
+def case_write_report_null_answer():
+    today_invs = investigations_today(null_number_check=True)
+    today = written(report_doc(gates_of(ENTRIES), today_invs))
+    got = written(report_doc(records(), investigations_records(today_invs)))
+    return differences("write-report with a null number check", today, got)
+
+
+def case_write_report_stand_in():
+    stopped = envelope({"status": "error", "continue": False, "messages": ["list_servers answered error: no Lite"]})
+    stand_in = [{"server": "(server list)", "gate": {"status": "error", "continue": False,
+                                                    "messages": ["list_servers answered error: no Lite"]}}]
+    today = written({**report_doc(stand_in, []), "build": envelope(build_of(stand_in))})
+    got = written({**report_doc([], []), "listed": stopped, "build": envelope(build_of(stand_in))})
+    return differences("write-report with the stand-in server", today, got)
+
+
+def case_write_report_empty_and_neither():
+    problems = []
+    for label, doc in (("empty servers", report_doc([], [])), ("servers of no shape", report_doc("lab-a", [])),
+                       ("investigations of no shape", report_doc(gates_of(ENTRIES), "x")),
+                       ("an investigation of no shape", report_doc(gates_of(ENTRIES), [{"f": 1}, 5]))):
+        got = written(doc)
+        if got.get("status") != "precondition":
+            problems.append(f"{label} gave {got.get('status')}")
+    return problems
+
+
+def case_write_report_empty_investigations():
+    same = [differences("no investigations", written(report_doc(gates_of(ENTRIES), [])),
+                        written(report_doc(records(), [])))]
+    return [p for part in same for p in part]
+
+
+def case_fix_tests():
+    approved = [{"request_id": "r1", "decision": "approved"}, {"request_id": "r2", "decision": "approved"}]
+    fix = envelope({"status": "ok", "continue": True, "request_id": "r1"})
+    today = [{"request_id": "r1", "fix_test": fix}, {"request_id": "r2", "fix_test": None}]
+    recs = [{"a": approved[0], "fix_test": fix}, {"a": approved[1], "fix_test": None}]
+    ids = {"r1", "r2"}
+    problems = differences("fix_tests", write_report.fix_tests_by_id(today, ids),
+                           write_report.fix_tests_by_id(step_records.normalize({"fix_tests": recs})["fix_tests"], ids))
+    for neither in ("x", [{"a": 1}], [5]):
+        _, found = write_report.fix_tests_by_id(step_records.normalize({"fix_tests": neither})["fix_tests"], ids)
+        if not found:
+            problems.append(f"fix_tests {neither!r} was accepted")
+    return problems
+
+
+def case_history_night():
+    def stored(servers, invs):
+        def call(f):
+            return finding_history_step.run({"window_end": WINDOW_END, "servers": servers, "build": envelope(BUILD),
+                                             "investigations": invs}, f.config)
+        return twice(call)[0]
+    today = stored(gates_of(ENTRIES), investigations_today())
+    got = stored(records(), investigations_records(investigations_today()))
+    problems = [] if today.get("stored") is True else [f"the premise: today's history is {today.get('status')} {today.get('messages')}"]
+    problems += differences("finding-history on the night", today, got)
+    nulls = investigations_today(null_number_check=True)
+    return problems + differences("finding-history with a null answer", stored(gates_of(ENTRIES), nulls),
+                                  stored(records(), investigations_records(nulls)))
+
+
+def case_history_empty_and_neither():
+    problems = []
+    for servers in ([], "lab-a", [5]):
+        def call(f):
+            return finding_history_step.run({"window_end": WINDOW_END, "servers": servers, "build": envelope(BUILD),
+                                             "investigations": []}, f.config)
+        got = twice(call)[0]
+        if got.get("status") != "precondition":
+            problems.append(f"{servers!r} gave {got.get('status')}")
+    return problems
+
+
+def approvals_input(invs, checks):
+    return {"build": envelope(BUILD), "investigations": invs, "run_key": KEY, "variants_checks": checks, "resume_url": URL,
+            "now": NOW}
+
+
+def passed_check(fid):
+    return {"status": "ok", "continue": True, "reasons": [], "messages": [],
+            "variants": [{"variant_name": "a", "variant_sql": "SELECT 1 /* a */", "why": "Test text."}]}
+
+
+def approvals(command, doc):
+    def call(f):
+        return getattr(build_approvals, command)(copy.deepcopy(doc), f.config)
+    return twice(call)[0]
+
+
+def case_approvals_night():
+    invs = investigations_today()
+    fid = next(f["id"] for f in BUILD["findings"] if f["kind"] == "cpu_regression")
+    today = approvals("build", approvals_input(invs, {fid: passed_check(fid)}))
+    got = approvals("build", approvals_input(investigations_records(invs), {fid: envelope(passed_check(fid))}))
+    problems = [] if today.get("status") == "ok" and today.get("requests") else [f"the premise: today's build is {today}"]
+    problems += differences("build-approvals on the night", today, got)
+    prep = {"build": envelope(BUILD), "investigations": invs, "run_key": KEY}
+    prep_records = {**prep, "investigations": investigations_records(invs)}
+    want = approvals("prepare", prep)
+    problems += [] if want.get("variants_inputs") else ["the premise: prepare gives no input"]
+    return problems + differences("variants-input on the night", want, approvals("prepare", prep_records))
+
+
+def case_approvals_null_answers():
+    invs = investigations_today(null_number_check=True)
+    fid = next(f["id"] for f in BUILD["findings"] if f["kind"] == "cpu_regression")
+    problems = differences("variants-input with a null number check", approvals("prepare", {"build": envelope(BUILD),
+                           "investigations": invs, "run_key": KEY}),
+                           approvals("prepare", {"build": envelope(BUILD), "run_key": KEY,
+                                                 "investigations": investigations_records(invs)}))
+    # A null check of the variants is the missing check of today: the finding gets no request, as when the key is absent.
+    want = approvals("build", approvals_input(invs, {}))
+    return problems + differences("a null variants check", want,
+                                  approvals("build", approvals_input(investigations_records(invs), {fid: None})))
+
+
+def case_approvals_empty_and_neither():
+    problems = []
+    for label, invs in (("an empty list", []), ("a string", "x"), ("a record of no shape", [{"f": "x"}]), ("a number", [5])):
+        for command in ("prepare", "build"):
+            doc = approvals_input(invs, {})
+            if command == "prepare":
+                doc = {k: v for k, v in doc.items() if k in ("build", "investigations", "run_key")}
+            got = approvals(command, doc)
+            if label == "an empty list":
+                continue
+            if got.get("status") not in ("precondition", "error") or got.get("continue") is not False:
+                problems.append(f"{label} in {command} gave {got.get('status')}")
+    got = approvals("build", {**approvals_input([], {}), "variants_checks": [1]})
+    if got.get("status") != "precondition":
+        problems.append("variants_checks that is a list was accepted")
+    return problems
+
+
+CASES = {name[5:]: fn for name, fn in sorted(globals().items()) if name.startswith("case_")}
+
+
+# ---- the planted defects: (rule, what went wrong, target in step_records, replacement, the case that must catch it) ----
+
+def plant_entry_without_name(record):
+    entry = ORIGINAL["entry_of"](record)
+    entry["server"] = None
+    return entry
+
+
+def plant_entry_with_null_reads(record):
+    entry = ORIGINAL["entry_of"](record)
+    for key in step_records.READS:
+        entry.setdefault(key, None)
+    return entry
+
+
+def plant_entry_without_logs(record):
+    entry = ORIGINAL["entry_of"](record)
+    entry.pop("collection_logs", None)
+    return entry
+
+
+def plant_logs_that_miss_the_error(logs):
+    found = ORIGINAL["collection_logs_of"](logs)
+    return {c: v for c, v in found.items() if v.get("status") != "error"} if isinstance(found, dict) else found
+
+
+def plant_stand_in_always(listed):
+    return {"server": step_records.STAND_IN, "gate": {"status": "error", "continue": False, "messages": ["x"]}}
+
+
+def plant_no_stand_in(listed):
+    return None
+
+
+def plant_stand_in_with_status_of_the_list(listed):
+    out = ORIGINAL["stand_in_of"](listed)
+    if out:
+        out["gate"]["status"] = "precondition"
+    return out
+
+
+def plant_servers_drop_the_unreadable(doc):
+    servers = doc.get("servers")
+    if isinstance(servers, list):
+        return [step_records.entry_of(r) for r in servers if step_records.is_record(r, "srv")]
+    return ORIGINAL["servers_of"](doc)
+
+
+def plant_servers_all_records(doc):
+    servers = doc.get("servers")
+    if isinstance(servers, list):
+        return [step_records.entry_of(r) if "srv" in r else r for r in servers]
+    return ORIGINAL["servers_of"](doc)
+
+
+def plant_investigation_without_id(doc):
+    return [{**r, "finding_id": None} if "finding_id" in r else r for r in ORIGINAL["investigations_of"](doc)]
+
+
+def plant_fix_test_without_id(doc):
+    return [{**r, "request_id": None} for r in ORIGINAL["fix_tests_of"](doc)]
+
+
+def plant_fix_test_dropping_null(doc):
+    return [r for r in ORIGINAL["fix_tests_of"](doc) if r.get("fix_test") is not None]
+
+
+def plant_normalize_that_keeps_only_the_ids(doc):
+    out = ORIGINAL["normalize"](doc)
+    out["investigations"] = [{"finding_id": r.get("finding_id")} for r in out.get("investigations") or []]
+    return out
+
+
+ORIGINAL = {name: getattr(step_records, name) for name in ("entry_of", "collection_logs_of", "stand_in_of", "servers_of",
+                                                           "investigations_of", "fix_tests_of", "normalize")}
+
+PLANTS = [
+    ("server-name", "the server name of a record is not read", "entry_of", plant_entry_without_name, "build_findings_night"),
+    ("null-read-is-missing", "a null read is kept as an answer", "entry_of", plant_entry_with_null_reads, "build_findings_null_read"),
+    ("logs-keyed-by-collector", "the logs of a record are not read", "entry_of", plant_entry_without_logs, "build_findings_night"),
+    ("null-log-is-an-error", "a log that gave no answer is left out", "collection_logs_of", plant_logs_that_miss_the_error,
+     "build_findings_null_log"),
+    ("stand-in-server", "a list that held no server gets no stand-in", "stand_in_of", plant_no_stand_in, "build_findings_stand_in"),
+    ("stand-in-server", "the stand-in of the report gate is not the same", "stand_in_of", plant_stand_in_with_status_of_the_list,
+     "write_report_stand_in"),
+    ("stand-in-only-when-stopped", "a list that went on gets the stand-in", "stand_in_of", plant_stand_in_always,
+     "build_findings_empty_list"),
+    ("neither-shape-refused", "a servers entry that is no record is dropped", "servers_of", plant_servers_drop_the_unreadable,
+     "build_findings_neither_shape"),
+    ("neither-shape-refused", "a record of a list is read whatever its item", "servers_of", plant_servers_all_records,
+     "build_findings_neither_shape"),
+    ("investigation-id", "the finding id of a record is not read", "investigations_of", plant_investigation_without_id,
+     "write_report_night"),
+    ("fix-test-id", "the request id of a record is not read", "fix_tests_of", plant_fix_test_without_id, "fix_tests"),
+    ("fix-test-null", "a record whose fix test is null is dropped", "fix_tests_of", plant_fix_test_dropping_null, "fix_tests"),
+    ("today-shape-kept", "the records are mapped and the shape of today is lost", "normalize", plant_normalize_that_keeps_only_the_ids,
+     "today_shape_kept"),
+]
+
+
+def problems_of(case):
+    try:
+        return CASES[case]()
+    except Exception as e:  # a plant that breaks the step is caught too
+        return [f"{case} raised {e.__class__.__name__}: {str(e)[:120]}"]
+
+
+class Cases(unittest.TestCase):
+    def test_each_case_passes(self):
+        for name in CASES:
+            with self.subTest(case=name):
+                self.assertEqual(CASES[name](), [])
+
+    def test_each_rule_has_a_plant_and_each_plant_fails_its_case(self):
+        for rule, description, target, replacement, case in PLANTS:
+            with self.subTest(rule=rule, defect=description):
+                self.assertEqual(problems_of(case), [], f"{case} fails before the plant")
+                with mock.patch.object(step_records, target, replacement):
+                    found = problems_of(case)
+                self.assertTrue(found, f"the planted defect '{description}' passed {case}")
+        self.assertEqual(sorted({rule for rule, *_ in PLANTS}), sorted({
+            "server-name", "null-read-is-missing", "logs-keyed-by-collector", "null-log-is-an-error", "stand-in-server",
+            "stand-in-only-when-stopped", "neither-shape-refused", "investigation-id", "fix-test-id",
+            "fix-test-null", "today-shape-kept"}))
+
+    def test_a_step_that_reads_no_records_is_left_alone(self):
+        self.assertEqual(step_records.normalize({"a": 1}), {"a": 1})
+        self.assertIsNone(step_records.normalize(None))
+
+
+if __name__ == "__main__":
+    unittest.main()

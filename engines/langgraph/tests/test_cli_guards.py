@@ -2349,6 +2349,9 @@ def checkpoint_lock(d):
     bad = []
     folder = d / "lock-rows"
     folder.mkdir(exist_ok=True)
+    # checkpoint_file names the folder it resolved (Path.resolve), and on a Windows runner a temp folder given in its 8.3 short
+    # form (RUNNER~1) resolves to the long form, so the deadline row compares the line with the resolved folder (#169).
+    resolved_folder = folder.resolve()
 
     def make(name):
         path = folder / name
@@ -2429,7 +2432,7 @@ def checkpoint_lock(d):
             line = str(got)
             if not (isinstance(got, mc.CheckpointRefused) and len(line.splitlines()) == 1
                     and line.startswith("Checkpoint file not opened: another command has held the lock")
-                    and str(folder) in line and f"{mc.CHECKPOINT_LOCK_WAIT_SECONDS:g} seconds" in line
+                    and str(resolved_folder) in line and f"{mc.CHECKPOINT_LOCK_WAIT_SECONDS:g} seconds" in line
                     and "stuck" in line and clock.sleeps > 0
                     and mc.CHECKPOINT_LOCK_WAIT_SECONDS <= clock.now < mc.CHECKPOINT_LOCK_WAIT_SECONDS + 1
                     and identity(path) == before):

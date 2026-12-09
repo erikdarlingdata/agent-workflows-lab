@@ -1,0 +1,57 @@
+{
+  "why": "The points are 0.18 second apart (made up: Lite writes whole intervals). min_samples is 300 divided by the span in minutes, rounded up: exactly 100000, the most that change-significance takes. A span that needs the most it takes is still read, so the metric is judged with min_samples 100000 (it has 3 samples, so the check will call it undecided). Only a span that needs more than 100000 is too short to read.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T09:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T09:00:00Z"},
+      "confirm": {"start": "2026-03-10T09:00:00Z", "end": "2026-03-10T15:00:00Z"}
+    },
+    "answers": {
+      "wait_stats": {"waits": []},
+      "wait_trend": {},
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {"time": "2026-03-09T03:00:00.00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-09T03:00:00.18Z", "value": 205, "elapsed_ms_per_second": 205, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 210},
+          {"time": "2026-03-09T03:00:00.36Z", "value": 215, "elapsed_ms_per_second": 215, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 220},
+          {"time": "2026-03-10T03:00:00.00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
+          {"time": "2026-03-10T03:00:00.18Z", "value": 209, "elapsed_ms_per_second": 209, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 214},
+          {"time": "2026-03-10T03:00:00.36Z", "value": 214, "elapsed_ms_per_second": 214, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 219},
+          {"time": "2026-03-10T09:00:00.00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
+          {"time": "2026-03-10T09:00:00.18Z", "value": 213, "elapsed_ms_per_second": 213, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 218},
+          {"time": "2026-03-10T09:00:00.36Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215}
+        ],
+        "effective_start": "2026-03-09T03:00:00.0000000",
+        "window_truncated": false
+      }
+    }
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": true,
+    "outcomes": [
+      {"name": "wait_time_ms_per_second", "status": "not_collected", "reasons_mention": ["lists no wait type"]},
+      {
+        "name": "query_store_elapsed_ms_per_second",
+        "status": "ok",
+        "windows": {
+          "baseline": {"samples": 3, "dropped_partial": 0, "dropped_null": 0},
+          "current": {"samples": 3, "dropped_partial": 0, "dropped_null": 0},
+          "confirm": {"samples": 3, "dropped_partial": 0, "dropped_null": 0}
+        }
+      }
+    ],
+    "metrics": [
+      {
+        "metric": {"name": "query_store_elapsed_ms_per_second", "unit": "ms"},
+        "baseline": [210, 205, 215],
+        "current": [211, 209, 214],
+        "confirm": [211, 213, 210],
+        "thresholds": {"min_absolute": 50, "min_samples": 100000}
+      }
+    ]
+  }
+}

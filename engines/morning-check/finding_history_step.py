@@ -65,6 +65,7 @@ import write_report  # noqa: E402
 import finding_history  # noqa: E402
 from build_findings import CATEGORIES  # noqa: E402
 from check_input import step_output  # noqa: E402
+import step_records  # noqa: E402
 
 WORKFLOW = "morning-check"
 HISTORY_FILE = "morning-check.json"
@@ -328,6 +329,8 @@ def retired_of(config):
 
 
 def run(doc, config, report_dir=None):
+    # The records of a for_each become the shape of today first, and today's shape stays as it is (#170).
+    doc = step_records.normalize(doc)
     try:
         check_retired(config)
         key = write_report.key_of_window(doc.get("window_end"), config)
