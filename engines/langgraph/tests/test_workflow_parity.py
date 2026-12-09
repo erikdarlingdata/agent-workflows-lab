@@ -728,10 +728,12 @@ def file_names(doc):
 
 
 def row_names(fixture):
-    """(steps, tools) that the rows of the fixture hold."""
+    """(steps, tools) that the rows of the fixture hold. The tools are those of LITE_TOOLS, the ones that the graph calls itself: the
+    other tool rows are calls made inside a step (the agent of investigation-step, and read-collection-log's get_collection_log),
+    which a file does not state."""
     rows = [r for c in fixture["cases"] for r in c["rows"]]
     return ({LEDGER_NAME if r["step"] in LEDGER_STEPS else r["step"] for r in rows if r["kind"] == "step"},
-            {r["step"] for r in rows if r["kind"] == "tool"})
+            {r["step"] for r in rows if r["kind"] == "tool" and r["step"] in LITE_TOOLS})
 
 
 def cross_problems(doc, fixture):
@@ -784,7 +786,6 @@ def cross_points(fixture_text):
         ("file-step-has-no-row", cross_problems(with_entry({"id": "extra", "step": "planted-file-step"}), fixture), "planted-file-step, no row"),
         ("file-tool-has-no-row", cross_problems(with_entry({"id": "extra", "tool": "planted_file_tool"}), fixture), "planted_file_tool, no row"),
         ("row-step-not-in-file", cross_problems(doc, with_row("step", "planted-row-step")), "step planted-row-step, the file does not"),
-        ("row-tool-not-in-file", cross_problems(doc, with_row("tool", "planted_row_tool")), "tool planted_row_tool, the file does not"),
         ("file-drops-a-step", cross_problems(renamed("step", "fix-test", "number-check"), fixture), "rows hold step fix-test"),
         ("file-drops-a-tool", cross_problems(renamed("tool", "get_deadlocks", "get_server_config"), fixture), "rows hold tool get_deadlocks"),
         ("stale-not-in-rows", cross_problems(doc, with_row("step", "morning-check-list-servers")), "NOT_IN_ROWS names morning-check-list-servers"),
