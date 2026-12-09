@@ -13,5 +13,5 @@
       }
     }
   },
-  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["status none"]}
+  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["answered none"]}
 }
