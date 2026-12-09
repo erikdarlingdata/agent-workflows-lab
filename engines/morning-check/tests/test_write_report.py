@@ -3081,9 +3081,13 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
             """#12, field-2 on PR 101 (Low 1): a window time that parse_time reads is searched for the token only when `wanted` says so,
             the way a fix that was cut to the one shape of its first rows would do it."""
             def hidden(value, token):
-                if value is not None and token is not None and wanted(value):
+                if value is None:
+                    return None
+                try:
+                    mc_common.parse_time(value)
+                except ValueError:
                     return write_report.hidden_gate_text(value, token)
-                return time_kept_as_given(value, token)
+                return write_report.hidden_gate_text(value, token) if token is not None and wanted(value) else value
             return hidden
         without_the_second_search = cb.planted(
             "mc_common.py", "        return hidden_with_one_level_undone(text, pattern)\n",
