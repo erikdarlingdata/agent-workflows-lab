@@ -1,0 +1,25 @@
+{
+ "lab-f": {
+  "server": "lab-f",
+  "hours_back": 48,
+  "effective_start": "2026-03-08T12:00:00.0000000Z",
+  "window_truncated": false,
+  "truncation_note": null,
+  "change_count": 1,
+  "changes": [
+   {
+    "change_time": "2026-03-09T20:00:00.0000000Z",
+    "configuration_name": "cost threshold for parallelism",
+    "old_value_configured": 50,
+    "new_value_configured": 5,
+    "old_value_in_use": 50,
+    "new_value_in_use": 5,
+    "requires_restart": "No",
+    "is_dynamic": "Yes",
+    "is_advanced": "Yes",
+    "previous_capture_time": "2026-03-09T19:00:00.0000000Z",
+    "change_description": "cost threshold for parallelism changed from 50 to 5"
+   }
+  ]
+ }
+}
