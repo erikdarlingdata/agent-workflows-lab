@@ -89,7 +89,7 @@ The order below is the order of the sections that it names. Run each command fro
    STUB_DIR=~/n8n-first-run-out python3 engines/step-runner/step_runner.py --config ~/n8n-first-run-config.json --steps engines/step-runner/steps-no-server.json
    ```
 
-   On Windows, `~` is not your user folder in the options of the runner: a Command Prompt passes it on unchanged, the runner finds no file of that name, and it starts on its default config with no message. So write `%USERPROFILE%` in a Command Prompt and `$env:USERPROFILE` in PowerShell. First put the folder of `openssl` on the PATH of this terminal. Git for Windows ships one in `C:\Program Files\Git\mingw64\bin`. In a Command Prompt, run:
+   On Windows, `~` is not your user folder in the options of the runner: a Command Prompt passes it on unchanged, the runner finds no file of that name, and it stops at start with one line that names the path and a non-zero exit. So write `%USERPROFILE%` in a Command Prompt and `$env:USERPROFILE` in PowerShell. First put the folder of `openssl` on the PATH of this terminal. Git for Windows ships one in `C:\Program Files\Git\mingw64\bin`. In a Command Prompt, run:
 
    `set PATH=C:\Program Files\Git\mingw64\bin;%PATH%`
 
@@ -113,7 +113,7 @@ The order below is the order of the sections that it names. Run each command fro
    py -3.12 engines\step-runner\step_runner.py --config "$env:USERPROFILE\n8n-first-run-config.json" --steps engines\step-runner\steps-no-server.json
    ```
 
-   The runner prints one line to the error stream and stays running. It starts `step runner on http://127.0.0.1:5199/ in <the folder>, steps: ` and ends with `Key file: ` and the path of the key file. The list of steps holds `morning-check-run-ledger` and `morning-check-write-report-with-ledger`. A runner that has no `openssl` on the PATH writes one line that names the command and exits.
+   Run the runner on a machine where no other account can run programs (see "Start it" in `engines/step-runner/README.md`). It prints one line to the error stream and stays running. It starts `step runner on http://127.0.0.1:5199/ in <the folder>, steps: ` and ends with `Key file: ` and the path of the key file. The list of steps holds `morning-check-run-ledger` and `morning-check-write-report-with-ledger`. A runner that has no `openssl` on the PATH writes one line that names the command and exits.
 
 4. Install Docker and start the container (see "Install"), wait until it is ready, and make the owner account. Then check that the container reaches the runner (see "Start the runner"). On Linux, use the Linux `docker run` line, with the recorded Lite and the runner already running.
 

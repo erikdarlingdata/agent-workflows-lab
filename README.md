@@ -44,7 +44,6 @@ The next work is the components of the morning check. Three contributors build t
 |---|---|
 | `components/` | Workflow steps that do not depend on the workflow engine. The `README.md` in each folder is the contract of that step. |
 | `engines/` | The wiring that connects the components to one workflow engine. n8n is first. |
-| `prompts/` | The prompts for the agents that contribute components and reviews from client sites. |
 | `tools/` | Checks for contributors, such as `deny_check.py`, which looks for names from a client before each commit. |
 
 `CONTRIBUTING.md` says how to add a component and how to review one.

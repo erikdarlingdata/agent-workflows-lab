@@ -169,7 +169,7 @@ This run reads the recorded Lite of `engines/lite-replay`, and its model steps a
    STUB_DIR=~/first-run-out python3 engines/step-runner/step_runner.py --config ~/first-run-config.json --steps engines/step-runner/steps-no-server.json
    ```
 
-   Its first line starts with `step runner on http://127.0.0.1:5199/`. It stays running.
+   Its first line starts with `step runner on http://127.0.0.1:5199/`. It stays running. Run it on a machine where no other account can run programs (see "Start it" in `engines/step-runner/README.md`).
 
 4. In the third terminal, put the three values of the variables in files outside the repository. The key is in `~/.step-runner/key` already:
 
