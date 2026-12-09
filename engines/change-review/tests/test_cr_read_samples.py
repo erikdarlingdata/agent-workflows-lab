@@ -21,7 +21,7 @@ DOC = {"server": cc.SERVER, "as_of": cc.AS_OF, "window_hours": 48, "windows": cc
 
 
 def read(lite, doc=None):
-    return cr_read_samples.run(doc or DOC, cc.CONFIG, call=lite.call)
+    return cr_read_samples.run(DOC if doc is None else doc, cc.CONFIG, call=lite.call)
 
 
 class TheReads(unittest.TestCase):

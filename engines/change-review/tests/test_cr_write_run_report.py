@@ -29,7 +29,7 @@ class TheRunReport(unittest.TestCase):
         self.dir = Path(self._tmp.name)
 
     def write(self, doc=None):
-        return cr_write_run_report.run(doc or DOC, cc.CONFIG, report_dir=self.dir)
+        return cr_write_run_report.run(DOC if doc is None else doc, cc.CONFIG, report_dir=self.dir)
 
     def test_both_files_are_written_with_the_servers_the_sets_and_the_skipped_rows(self):
         out = self.write()

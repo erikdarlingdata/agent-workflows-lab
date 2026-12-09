@@ -17,6 +17,7 @@ import crcase as cc
 
 import cr_significance  # noqa: E402
 
+REAL_CHECK_ONE = cr_significance.check_one
 THRESHOLDS = {"min_absolute": 50, "min_relative": 0.2, "min_samples": 10}
 
 
@@ -61,9 +62,8 @@ class TheChecks(unittest.TestCase):
     def test_a_crash_is_undecided_for_that_metric_only(self):
         folder, path = script("import sys\nsys.exit(3)\n")
         self.addCleanup(folder.cleanup)
-        real = cr_significance.check_one
         with mock.patch.object(cr_significance, "check_one", lambda item, seconds: (
-                real(item, seconds) if item["metric"]["name"] != "rise" else self.crashed(item, path, seconds))):
+                REAL_CHECK_ONE(item, seconds) if item["metric"]["name"] != "rise" else self.crashed(item, path, seconds))):
             out = run([FLAT, RISE])
         self.assertEqual([(r["metric"]["name"], r["status"], r["decision"]) for r in out["results"]],
                          [("flat", "ok", "no_change"), ("rise", "error", "undecided")])
@@ -72,7 +72,7 @@ class TheChecks(unittest.TestCase):
     @staticmethod
     def crashed(item, path, seconds):
         with mock.patch.object(cr_significance, "CHECK", path):
-            return cr_significance.check_one(item, seconds)
+            return REAL_CHECK_ONE(item, seconds)
 
     def test_a_timeout_is_undecided(self):
         folder, path = script("import time\ntime.sleep(30)\n")

@@ -28,7 +28,7 @@ class TheNote(unittest.TestCase):
         self.folder = self.dir / cc.SERVER
 
     def write(self, doc=None):
-        return cr_write_note.run(doc or DOC, cc.CONFIG, note_dir=self.dir)
+        return cr_write_note.run(DOC if doc is None else doc, cc.CONFIG, note_dir=self.dir)
 
     def test_the_two_files_are_written_under_the_server_and_key_and_no_temporary_file_is_left(self):
         out = self.write()
@@ -143,7 +143,7 @@ class Plants(unittest.TestCase):
              "test_a_crash_before_the_move_leaves_no_file_under_the_final_name"),
             ("a note that is there is replaced", mock.patch.object(cr_write_note, "settle", replaces_a_note),
              "test_a_missing_kind_is_placed_and_the_other_one_is_not_replaced"),
-            ("a note that is there is rewritten and called noted", mock.patch.object(cr_write_note.Path, "exists", lambda self: False),
+            ("a note that is there is rewritten and called noted", mock.patch.object(Path, "exists", lambda self: False),
              "test_a_note_that_is_there_is_kept_and_the_answer_is_already_noted"),
             ("the server is the folder name as it is", mock.patch.object(cr_write_note.cr, "folder_of", folder_is_the_raw_name),
              "test_a_server_name_never_makes_a_path"),
