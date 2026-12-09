@@ -61,7 +61,7 @@ NO_SERVER_TESTS = [t for t in TESTS if t not in (RACE, EVENTS)]
 WEIGHTS = {"default_seconds": 5, "seconds": {}}
 # The Pythons, written out: four on Linux for a release (the schedule and a manual full run), the newest for a push (the merge run),
 # the oldest alone for every pull request event, ready_for_review included, and for a manual changed run. Windows runs the oldest
-# and the newest, and a push to main the newest.
+# and the newest, and a push to main and a ready pull request the newest (#173).
 FOUR = ["3.10", "3.11", "3.12", "3.13"]
 ONE = ["3.10"]
 NEWEST = ["3.13"]
@@ -916,16 +916,16 @@ def matrix_of(out, os_name):
 def case_four_pythons_run_on_the_schedule_and_a_manual_full_run_3_13_on_a_push_and_3_10_on_every_pull_request_event(m):
     """Linux gets 3.10, 3.11, 3.12 and 3.13 for each shard, as parallel jobs with the Python in the name and the pinned requirements
     file for 3.10 only, for the daily schedule and a manual run with scope full. A push (to main or to a train branch) gets 3.13
-    alone. Every pull request event gets 3.10 alone, ready_for_review included, and so does a manual run with scope changed. Windows (named by the plan for every run that has Windows files, started only on the merge run) gets 3.13 for a push and
-    3.10 and 3.13 for the rest. The plan names every job (#554)."""
+    alone. Every pull request event gets 3.10 alone, ready_for_review included, and so does a manual run with scope changed. Windows (named by the plan for every run that has Windows files) gets 3.13 for a push and a ready pull request and
+    3.10 and 3.13 for the rest. The plan names every job (#554, #173)."""
     problems = []
     pr = dict(event="pull_request", scope="", windows="", base_ref="main")
     # (what, the run, the Linux Pythons, the Windows Pythons, whether the plan has Windows files for it)
     runs = [
         ("draft push", dict(pr, draft="true", action="synchronize"), ONE, WINDOWS_PY, False),
         ("draft opened", dict(pr, draft="true", action="opened"), ONE, WINDOWS_PY, False),
-        ("ready push", dict(pr, draft="false", action="synchronize"), ONE, WINDOWS_PY, True),
-        ("marked ready", dict(pr, draft="false", action="ready_for_review"), ONE, WINDOWS_PY, True),
+        ("ready push", dict(pr, draft="false", action="synchronize"), ONE, WINDOWS_PUSH_PY, True),
+        ("marked ready", dict(pr, draft="false", action="ready_for_review"), ONE, WINDOWS_PUSH_PY, True),
         ("push to main", dict(event="push", scope="", windows="", ref_name="main", before="abc"), NEWEST, WINDOWS_PUSH_PY, True),
         ("push to a train branch", dict(event="push", scope="", windows="", ref_name="train/t-1", before="abc"), NEWEST, WINDOWS_PUSH_PY, True),
         ("schedule", dict(event="schedule", scope="", windows=""), FOUR, WINDOWS_PY, True),
@@ -968,6 +968,44 @@ def case_a_draft_pull_request_gives_python_3_10_alone_on_linux_and_no_windows_jo
     for action, wanted in (("synchronize", ONE), ("ready_for_review", ONE)):
         ready = run_plan(m, "pull_request", "", "", ["engines/step-runner/steps.json"], draft="false", base_ref="main", action=action)[1]
         problems += is_exactly("the same change, ready, " + action, sorted({j["python"] for j in matrix_of(ready, "linux")}), wanted)
+    return problems
+
+
+def case_a_ready_pull_request_runs_windows_on_3_13_and_ci_ok_asks_for_it_and_a_draft_runs_none(m):
+    """#173: the same change on a draft and on a pull request that is ready or has just been marked ready. The draft plan names no
+    Windows job and ci-ok passes without one. The ready plan names the Windows jobs on Python 3.13 alone, and ci-ok fails when one of
+    them did not succeed or never appeared in the run."""
+    change = ["engines/step-runner/steps.json"]
+    draft = run_plan(m, "pull_request", "", "", change, draft="true", base_ref="main", action="synchronize")[1]
+    problems = is_exactly("draft: Windows jobs", [draft["windows_run"], draft["windows_jobs"]], ["false", "[]"])
+    green = {"linux": (draft["linux_run"], "success"), "windows": (draft["windows_run"], "skipped"), "sql": (draft["sql_run"], "success")}
+    linux = json.loads(draft["linux_jobs"])
+    problems += is_exactly("draft: ci-ok", m.check_problems("success", green, draft["inline_run"], "", draft["selected"], draft["docs_only"],
+                                                            {"linux": linux, "windows": []}, {name: "success" for name in linux}), [])
+    for action in ("synchronize", "ready_for_review"):
+        ready = run_plan(m, "pull_request", "", "", change, draft="false", base_ref="main", action=action)[1]
+        names = json.loads(ready["windows_jobs"])
+        problems += is_exactly(f"ready, {action}: windows_run", ready["windows_run"], "true")
+        problems += is_exactly(f"ready, {action}: Python of the Windows jobs", sorted({j["python"] for j in matrix_of(ready, "windows")}), ["3.13"])
+        problems += [] if names and all(name.endswith(" py3.13") for name in names) else [f"ready, {action}: the Windows jobs are {names}"]
+        linux = json.loads(ready["linux_jobs"])
+        jobs = {"linux": (ready["linux_run"], "success"), "windows": (ready["windows_run"], "success"), "sql": (ready["sql_run"], "success")}
+        expected = {"linux": linux, "windows": names}
+        run = {name: "success" for name in linux + names}
+        problems += is_exactly(f"ready, {action}: ci-ok with Windows green", m.check_problems(
+            "success", jobs, ready["inline_run"], "", ready["selected"], ready["docs_only"], expected, run), [])
+        red = dict(run, **{names[0]: "failure"})
+        problems += is_exactly(f"ready, {action}: ci-ok with a Windows job red", m.check_problems(
+            "success", jobs, ready["inline_run"], "", ready["selected"], ready["docs_only"], expected, red),
+            [f"the windows job {names[0]} was asked for and ended failure"])
+        absent = {name: result for name, result in run.items() if name != names[0]}
+        problems += is_exactly(f"ready, {action}: ci-ok with a Windows job that never started", m.check_problems(
+            "success", jobs, ready["inline_run"], "", ready["selected"], ready["docs_only"], expected, absent),
+            [f"the windows job {names[0]} was asked for and the run has no job of that name"])
+        skipped = dict(jobs, windows=(ready["windows_run"], "skipped"))
+        problems += is_exactly(f"ready, {action}: ci-ok with the Windows job skipped", m.check_problems(
+            "success", skipped, ready["inline_run"], "", ready["selected"], ready["docs_only"], expected, run),
+            ["the windows job was asked for and ended skipped"])
     return problems
 
 
@@ -1069,7 +1107,9 @@ def case_pythons_for_gives_3_10_to_every_pull_request_event_3_13_to_a_push_and_f
     problems += is_exactly("manual changed", list(m.pythons_for("workflow_dispatch", scope="changed")), ONE)
     problems += is_exactly("manual, no scope", list(m.pythons_for("workflow_dispatch")), ONE)
     return problems + is_exactly("Windows on a push", list(m.windows_pythons_for("push")), WINDOWS_PUSH_PY) + is_exactly(
-        "Windows on a pull request", list(m.windows_pythons_for("pull_request")), WINDOWS_PY)
+        "Windows on a pull request", list(m.windows_pythons_for("pull_request")), WINDOWS_PUSH_PY) + is_exactly(
+        "Windows on the schedule", list(m.windows_pythons_for("schedule")), WINDOWS_PY) + is_exactly(
+        "Windows on a manual run", list(m.windows_pythons_for("workflow_dispatch")), WINDOWS_PY)
 
 
 PLANT_READS = ["engines/morning-check/config.json", "engines/morning-check/mc_common.py", "engines/morning-check/tests/clock_behind.py",
@@ -2117,8 +2157,8 @@ def case_every_run_step_expects_the_python_of_its_job_and_the_matrix_requirement
 PLAN_SCENARIOS = [
     # (what, the values of the workflow's expressions, the Linux Pythons, the Windows Pythons, whether the plan names Windows files)
     ("draft push", dict(event="pull_request", draft="true", action="synchronize", base_ref="main", ref_name="5/merge"), ONE, WINDOWS_PY, False),
-    ("ready push", dict(event="pull_request", draft="false", action="synchronize", base_ref="main", ref_name="5/merge"), ONE, WINDOWS_PY, True),
-    ("marked ready", dict(event="pull_request", draft="false", action="ready_for_review", base_ref="main", ref_name="5/merge"), ONE, WINDOWS_PY, True),
+    ("ready push", dict(event="pull_request", draft="false", action="synchronize", base_ref="main", ref_name="5/merge"), ONE, WINDOWS_PUSH_PY, True),
+    ("marked ready", dict(event="pull_request", draft="false", action="ready_for_review", base_ref="main", ref_name="5/merge"), ONE, WINDOWS_PUSH_PY, True),
     ("push to main", dict(event="push", ref_name="main", before="abc"), NEWEST, WINDOWS_PUSH_PY, True),
     ("schedule", dict(event="schedule", ref_name="main"), FOUR, WINDOWS_PY, True),
     ("manual full", dict(event="workflow_dispatch", scope="full", windows="auto", ref_name="fix/x"), FOUR, WINDOWS_PY, True),
@@ -2166,8 +2206,9 @@ def case_the_plan_step_passes_each_event_value_to_the_argument_the_plan_reads(m)
     return wiring_problems(workflow_text(), m)
 
 
-def case_windows_starts_on_a_push_to_main_the_schedule_and_a_manual_yes_only(m):
-    """The event test, evaluated for each event: never a pull request (ready or draft) and never a push to a train branch."""
+def case_windows_starts_on_a_pull_request_a_push_to_main_the_schedule_and_a_manual_yes_only(m):
+    """The event test, evaluated for each event: a pull request passes it (a draft has no Windows job because the plan names none,
+    which the case of the ready pull request holds) and a push to a train branch never does (#173)."""
     job = windows_event_tests()[0]
     if job is None:
         return ["the windows job's `if` was not found"]
@@ -2178,7 +2219,7 @@ def case_windows_starts_on_a_push_to_main_the_schedule_and_a_manual_yes_only(m):
         return bool(eval(python, {"__builtins__": {}}, {"event": event, "ref": ref, "windows": windows}))  # the workflow's own text
 
     wanted = [
-        ("pull_request", "refs/pull/1/merge", "", False), ("push", "refs/heads/main", "", True),
+        ("pull_request", "refs/pull/1/merge", "", True), ("push", "refs/heads/main", "", True),
         ("push", "refs/heads/train/t-1", "", False), ("schedule", "refs/heads/main", "", True),
         ("workflow_dispatch", "refs/heads/fix/x", "yes", True), ("workflow_dispatch", "refs/heads/fix/x", "auto", False),
         ("workflow_dispatch", "refs/heads/fix/x", "no", False), ("workflow_dispatch", "refs/heads/main", "", False),
@@ -2991,9 +3032,15 @@ PLANTS = [
     ("a push to a pull request runs four Pythons", "return OLDEST_PYTHONS", 'return LINUX_PYTHONS if event == "pull_request" else OLDEST_PYTHONS',
      PYTHONS_CASE),
     ("the plan ignores the scope of a manual run", "pythons_for(args.event, args.action, scope if widened else args.scope, changed)", 'pythons_for(args.event, args.action, "", changed)', PYTHONS_CASE),
-    ("a push to main runs both Windows Pythons", "return WINDOWS_PUSH_PYTHONS if event == \"push\" else WINDOWS_PYTHONS", "return WINDOWS_PYTHONS", PYTHONS_CASE),
-    ("the schedule runs the newest Windows Python only", "return WINDOWS_PUSH_PYTHONS if event == \"push\" else WINDOWS_PYTHONS",
-     "return WINDOWS_PUSH_PYTHONS if event in (\"push\", \"schedule\") else WINDOWS_PYTHONS", PYTHONS_CASE),
+    ("a push to main runs both Windows Pythons", "return WINDOWS_PUSH_PYTHONS if event in (\"push\", \"pull_request\") else WINDOWS_PYTHONS",
+     "return WINDOWS_PYTHONS", PYTHONS_CASE),
+    ("a ready pull request runs both Windows Pythons", "return WINDOWS_PUSH_PYTHONS if event in (\"push\", \"pull_request\") else WINDOWS_PYTHONS",
+     "return WINDOWS_PUSH_PYTHONS if event == \"push\" else WINDOWS_PYTHONS", PYTHONS_CASE),
+    ("a ready pull request runs both Windows Pythons, and the direct case sees it",
+     "return WINDOWS_PUSH_PYTHONS if event in (\"push\", \"pull_request\") else WINDOWS_PYTHONS",
+     "return WINDOWS_PUSH_PYTHONS if event == \"push\" else WINDOWS_PYTHONS", PYTHONS_FOR_CASE),
+    ("the schedule runs the newest Windows Python only", "return WINDOWS_PUSH_PYTHONS if event in (\"push\", \"pull_request\") else WINDOWS_PYTHONS",
+     "return WINDOWS_PUSH_PYTHONS if event in (\"push\", \"pull_request\", \"schedule\") else WINDOWS_PYTHONS", PYTHONS_CASE),
     ("the plan gives Windows the Pythons of no event", "\"windows\": windows_pythons_for(args.event)}", "\"windows\": WINDOWS_PYTHONS}", PYTHONS_CASE),
     ("a run on another Python runs its files", '    if expected and f"{sys.version_info[0]}.{sys.version_info[1]}" != expected:', "    if False:", EXPECTED_CASE),
     ("the expected Python is compared by its major only", 'f"{sys.version_info[0]}.{sys.version_info[1]}" != expected', 'str(sys.version_info[0]) != expected[:1]',
@@ -3203,7 +3250,10 @@ RUNNER_PLANTS = [
 
 # (name, the text of the workflow that it replaces, the text that goes in, the problem function that must report it)
 EVENT_TEST = ("((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || "
-              "(github.event_name == 'workflow_dispatch' && inputs.windows == 'yes'))")
+              "github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.windows == 'yes'))")
+# The same test as before #173, with no pull request in it.
+OLD_EVENT_TEST = ("((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || "
+                  "(github.event_name == 'workflow_dispatch' && inputs.windows == 'yes'))")
 HARDENING_PLANTS = [
     ("the plan job's checkout keeps the token", "          fetch-depth: 0\n          persist-credentials: false\n", "          fetch-depth: 0\n",
      checkout_problems),
@@ -3224,8 +3274,8 @@ HARDENING_PLANTS = [
     ("the sql files go into the script", 'CI_TEST_FILES: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n          CI_TEST_COUNT: ${{ needs.plan.outputs.sql_count }}\n        run: python tools/ci_select.py run',
      'EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run ${{ needs.plan.outputs.sql }}', run_expression_problems),
     # The files reach `run` as the JSON in CI_TEST_FILES and never as words on its command line.
-    ("the Linux files are words on the command line again", "          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n        run: python tools/ci_select.py run\n\n  # The merge run only",
-     "          FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n        run: python tools/ci_select.py run $FILES\n\n  # The merge run only", run_files_problems),
+    ("the Linux files are words on the command line again", "          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n        run: python tools/ci_select.py run\n\n  # A ready pull request, a push to main",
+     "          FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n          CI_TEST_COUNT: ${{ matrix.count }}\n        run: python tools/ci_select.py run $FILES\n\n  # A ready pull request, a push to main", run_files_problems),
     ("the sql files are words on the command line again", 'CI_TEST_FILES: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n          CI_TEST_COUNT: ${{ needs.plan.outputs.sql_count }}\n        run: python tools/ci_select.py run',
      'SQL_TESTS: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n          CI_TEST_COUNT: ${{ needs.plan.outputs.sql_count }}\n        run: python tools/ci_select.py run $SQL_TESTS', run_files_problems),
     ("the inline run reads no list from the environment", 'CI_TEST_FILES: ${{ steps.plan.outputs.inline_files }}', "INLINE_FILES: ${{ steps.plan.outputs.inline_files }}",
@@ -3245,10 +3295,12 @@ HARDENING_PLANTS = [
      pull_request_problems),
     ("WINDOWS_JOBS asks for Windows names on every event", "WINDOWS_JOBS: ${{ " + EVENT_TEST + " && needs.plan.outputs.windows_jobs || '[]' }}",
      "WINDOWS_JOBS: ${{ needs.plan.outputs.windows_jobs }}", windows_event_problems),
-    ("WINDOWS_JOBS asks for Windows names on a pull request", "WINDOWS_JOBS: ${{ " + EVENT_TEST + " && needs.plan.outputs.windows_jobs",
-     "WINDOWS_JOBS: ${{ (" + EVENT_TEST + " || github.event_name == 'pull_request') && needs.plan.outputs.windows_jobs", windows_event_problems),
-    ("the Windows job runs on a pull request", "&& (" + EVENT_TEST[1:-1] + ")\n    runs-on: windows-latest",
-     "&& (" + EVENT_TEST[1:-1] + " || github.event_name == 'pull_request')\n    runs-on: windows-latest", windows_event_problems),
+    ("WINDOWS_JOBS leaves the Windows names of a pull request out", "WINDOWS_JOBS: ${{ " + EVENT_TEST + " && needs.plan.outputs.windows_jobs",
+     "WINDOWS_JOBS: ${{ " + OLD_EVENT_TEST + " && needs.plan.outputs.windows_jobs", windows_event_problems),
+    ("WINDOWS_RUN leaves the Windows run of a pull request out", "WINDOWS_RUN: ${{ " + EVENT_TEST + " && needs.plan.outputs.windows_run",
+     "WINDOWS_RUN: ${{ " + OLD_EVENT_TEST + " && needs.plan.outputs.windows_run", windows_event_problems),
+    ("the Windows job does not run on a pull request", "&& " + EVENT_TEST + "\n    runs-on: windows-latest",
+     "&& " + OLD_EVENT_TEST + "\n    runs-on: windows-latest", windows_event_problems),
     ("the Linux job sets up 3.10 whatever its name says",
      "and the requirements file that goes with it.\n      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0\n        with:\n          python-version: ${{ matrix.python }}",
      "and the requirements file that goes with it.\n      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0\n        with:\n          python-version: \"3.10\"",
