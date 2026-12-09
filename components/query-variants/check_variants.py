@@ -442,9 +442,9 @@ EQUALS_AFTER = re.compile(SPACE + "*=")
 # its name.
 NUMBER = re.compile(r"(?<![\w$#@])(?:0x[0-9a-f]*|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[-+]?[0-9]*)?)", re.IGNORECASE)
 # A money constant is a currency symbol (MONEY_VALUE), an optional sign and digits with an optional decimal point, and it takes no
-# exponent, with any of the symbols. Run on SQL Server 2025: SELECT $1e1, SELECT £1e1 and SELECT €1e1 each return the column e
+# exponent, with any of the symbols. Run on SQL Server 2025: SELECT $1e1, and the same with U+00A3 POUND SIGN or U+20AC EURO SIGN in place of the $, each return the column e
 # with the value 1, so the server reads the money $1, a word e and a number 1, and SELECT $1e--1 AS a SELECT 2 AS b, and the same with
-# £, return one row and no second statement, so the two minus signs after the e are a comment. The text has read an exponent after a
+# U+00A3, return one row and no second statement, so the two minus signs after the e are a comment. The text has read an exponent after a
 # symbol other than $ before this rule: the digits after it were read as a number alone, with an exponent.
 MONEY_NUMBER = re.compile(MONEY_VALUE + r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
 # A character that a name goes on over, for the test of a $ that is part of a name: a word character, $, # or @, or a combining
@@ -547,7 +547,7 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
             # runs both statements and returns -1, and SELECT 1$--1 AS a and SELECT 0x1$--1 AS a and SELECT 1e$--1 AS a each fail
             # with Msg 102 near $-: the server ends the number at the $ and reads a money constant with a sign. A digit that is inside
             # a name (a1$--1) ended no number, so that $ is part of the name. A pound sign or another symbol is never part of a
-            # name: SELECT 1 AS a£--1 AS x fails near £- as well.
+            # name: SELECT 1 AS a, then U+00A3 POUND SIGN, then --1 AS x, fails near the pound sign and the minus as well.
             symbol = (sql[i] == "$" or sql[i] > "\x7f") and MONEY_SYMBOL.match(sql[i]) is not None
             if symbol and sql[i] == "$" and i > 0 and i != number_end and NAME_BEFORE.match(sql, i - 1):
                 symbol = False

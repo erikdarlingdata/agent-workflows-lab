@@ -129,7 +129,7 @@ REQUEST_INPUT = {
 }
 
 # A payload with characters outside ASCII, one of them outside the Windows code page 1252.
-NON_ASCII_STATEMENT = "UPDATE dbo.Users SET Location = N'Zürich → Genève' WHERE Id = -1;"
+NON_ASCII_STATEMENT = "UPDATE dbo.Users SET Location = N'Z" + chr(0xfc) + "rich " + chr(0x2192) + " Gen" + chr(0xe8) + "ve' WHERE Id = -1;"
 NON_ASCII_REQUEST = dict(REQUEST_INPUT, action={
     "kind": "run_sql_on_copy", "target": "StackOverflow2013 copy", "payload": {"statement": NON_ASCII_STATEMENT},
 })
@@ -772,7 +772,7 @@ class RequestTests(unittest.TestCase):
         # Hebrew letters (a right-to-left run), a Hangul filler, a braille blank and a Khmer vowel sign are in no category that
         # hidden_characters refuses, so the shown text had to carry them as escapes for the approver to see them.
         statement = "SELECT N'" + "".join(chr(c) for c in (0x5d0, 0x5d1, 0x5d2)) + "' AS a; -- " + chr(0x3164) + chr(0x2800) + chr(0x17b4) + " DROP TABLE dbo.Posts;"
-        action = dict(SELECT_ONE, payload={"statement": statement, "note": "café"})
+        action = dict(SELECT_ONE, payload={"statement": statement, "note": "caf" + chr(0xe9)})
         got = approval_gate.request(dict(REQUEST_INPUT, action=action))
         self.assertEqual((got["status"], got["reasons"]), ("ok", []))
         shows = got["shows"]
