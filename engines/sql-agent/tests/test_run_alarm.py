@@ -1696,6 +1696,9 @@ def case_windows_rights_are_read_with_icacls():
         # the name, so the writers of the default folder are still found, and a hard folder is still clear.
         ("a default folder on drive D", acl_tools(DEFAULT_FOLDER_SDDL, name_line="D:\\AlarmHost"), "it can be changed by AU"),
         ("a hard folder on drive D", acl_tools(HARD_FOLDER_SDDL, name_line="D:\\AlarmHost"), None),
+        # A name that holds U+0085, U+2028 or U+2029 is still one name line (#65): the DACL is the line after it.
+        *[(f"a default folder whose name holds U+{mark:04X}", acl_tools(DEFAULT_FOLDER_SDDL, name_line=f"C:\\Alarm{chr(mark)}Host"), "it can be changed by AU")
+          for mark in (0x85, 0x2028, 0x2029)],
         ("a name line and no DACL line", acl_tools(None, raw="D:\\AlarmHost\r\n\r\n".encode("utf-16-le")), "its rights could not be read: icacls wrote no DACL"),
         ("whoami fails", acl_tools(MODIFY_FOLDER_SDDL, whoami=None), f"it can be changed by {JOB_SID}"),
         ("whoami is missing", acl_tools(MODIFY_FOLDER_SDDL, missing=("whoami",)), f"it can be changed by {JOB_SID}"),
@@ -3201,17 +3204,46 @@ def stop_position_problems(install):
         elif throw > first_change:
             problems.append(f"THROW {code} comes after the first statement that changes something, so the script changes things before it stops")
     # A place in the text is not a place in the run: a stop in the proxy branch, or inside an IF, is above the first change in the text and
-    # still never runs for a proxy_account of none. Each stop is a block of its own in the check batch (the text between the first two GO),
-    # and is checked to follow the END of the block before it directly (round 2 of PR 42, low 2). A wrapper that holds both the stop and
-    # the block before it, or a RETURN, GOTO or SET NOEXEC ON earlier in the batch, is not seen by this check.
+    # still never runs for a proxy_account of none. The check batch is the text between the first two GO. Three rules together say each
+    # stop runs on every path of it (#61):
+    #   1. The stop follows the END of the block before it, so it is a block of its own (round 2 of PR 42, low 2).
+    #   2. The BEGIN/END depth from the start of the batch to the stop is 0, so no IF or loop around it can skip it. Rule 1 alone lets
+    #      a stop sit after the END of an inner IF inside a conditional, or in one conditional with the block before it.
+    #   3. The batch holds no RETURN, GOTO or NOEXEC, which would skip every stop from its first statement.
+    # Comments are gone from the single-spaced text, and the strings and the quoted names are emptied before the words are read.
+    # They do not prove that a stop's own condition is the right one: JOB_STOP and the other pins say that.
     batches = install.split(" GO ")
     if len(batches) < 3:
         problems.append("the install script has no check batch between its first two GO, so the stops cannot be checked")
         return problems
     for code, pin in (("50114", JOB_STOP), ("50115", SCHEDULE_STOP), ("50117", re.escape(LENGTH_STOP))):
-        if not re.search(r"(?:END;|END CATCH;) " + pin, batches[1]):
+        found = re.search(r"(?:END;|END CATCH;) (" + pin + ")", batches[1])
+        if not found:
             problems.append(f"THROW {code} is not a block of its own in the check batch, so it may not run on every path")
+        elif block_depth(batches[1][:found.start(1)]) != 0:
+            problems.append(f"THROW {code} is inside a BEGIN/END block of the check batch, so a condition around it may skip it on some path")
+    skips = set(re.findall(SKIP_WORDS, code_only(batches[1], keep_names=False), re.IGNORECASE))
+    for word in sorted(word.upper() for word in skips):
+        problems.append(f"the check batch holds {word}, which can skip every stop")
     return problems
+
+
+# The words that open and close a block of statements, as the check batch holds them. BEGIN TRY and BEGIN CATCH open one with their BEGIN, and
+# END TRY and END CATCH close one with their END. A CASE expression ends in END too, so it counts as an open. BEGIN TRANSACTION, BEGIN DISTRIBUTED
+# TRANSACTION, BEGIN DIALOG and BEGIN CONVERSATION are statements, not blocks, and are matched whole so that they count as nothing.
+BLOCK_WORDS = r"(?<![\w@#$.])(BEGIN\s+(?:TRAN|TRANSACTION|DISTRIBUTED|DIALOG|CONVERSATION)|BEGIN|CASE|END)(?![\w@#$])"
+# The statements that leave a batch or skip the rest of it without an IF to say so (#61).
+SKIP_WORDS = r"(?<![\w@#$.])(RETURN|GOTO|NOEXEC)(?![\w@#$])"
+
+
+def block_depth(text):
+    """The BEGIN/END depth at the end of text, with its comments, strings and quoted names taken out first: 0 at the start of a batch, one
+    more inside each BEGIN, CASE or BEGIN TRY, one less after each END (#61)."""
+    depth = 0
+    for word in re.findall(BLOCK_WORDS, code_only(text, keep_names=False), re.IGNORECASE):
+        word = word.upper()
+        depth += -1 if word == "END" else 1 if word in ("BEGIN", "CASE") else 0
+    return depth
 
 
 def move_stop_to_the_end(install, code):
@@ -3245,6 +3277,30 @@ def wrap_stop_in(install, code, condition):
     return install[:at] + f"IF {condition} BEGIN {block} END; " + install[at + len(block):].lstrip()
 
 
+def wrap_through(install, first_code, last_code, opening, closing="END;"):
+    """The text of the install script with everything from the block of THROW <first_code> to the end of the block of THROW <last_code>
+    between <opening> and <closing> (one conditional or TRY around the blocks before a stop and the stop itself)."""
+    first, last = stop_block(install, first_code)[1], stop_block(install, last_code)[1]
+    start, end = install.index(first), install.index(last) + len(last)
+    assert start < end
+    return install[:start] + f"{opening} {install[start:end]} {closing} " + install[end:].lstrip()
+
+
+def wrap_behind_inner_if(install, code, condition):
+    """The text of the install script with the block of THROW <code> after the END of an inner IF, both inside IF <condition> BEGIN ... END;
+    so the stop follows an END; and still sits inside the conditional."""
+    _, block = stop_block(install, code)
+    at = install.index(block)
+    return install[:at] + f"IF {condition} BEGIN IF 1 = 1 BEGIN PRINT 1; END; {block} END; " + install[at + len(block):].lstrip()
+
+
+def start_check_batch_with(install, statement, end_of_batch=""):
+    """The text of the install script with <statement> as the first statement of the check batch, and <end_of_batch> at its end."""
+    first_go = install.index(" GO ") + len(" GO ")
+    second_go = install.index(" GO ", first_go)
+    return install[:first_go] + statement + " " + install[first_go:second_go] + " " + end_of_batch + install[second_go:]
+
+
 SCHEDULE_ID_LOOKUP = r"DECLARE @schedule_id integer = \( SELECT s\.schedule_id FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = @schedule_name \); "
 SCHEDULE_ADD_WHEN_NEW = r"IF @schedule_id IS NULL BEGIN EXECUTE msdb\.dbo\.sp_add_schedule "
 SCHEDULE_ATTACH_TEST = (
@@ -3256,7 +3312,7 @@ SCHEDULE_ID_FROM_ADD = r"@schedule_id = @schedule_id OUTPUT; END; " + SCHEDULE_A
 
 class InstallScriptTests(unittest.TestCase):
     """No case runs the install script, so these pin the wiring of the proxy rights check (#54). The decisions themselves
-    are run by proxy_check_test.sql on a test instance, which has to be run by hand."""
+    are run by proxy_check_test.sql on a test instance, and the sql job of CI runs it."""
 
     def test_every_answer_of_the_rights_check_comes_back_and_is_used(self):
         self.assertEqual(install_problems(single_spaced(INSTALL), single_spaced(LIVE_TEST)), [])
@@ -3417,6 +3473,50 @@ class InstallScriptTests(unittest.TestCase):
                 moved = move_stop_after(install, code, "@python_exists = 1, @folder_exists = 1; END CATCH;")
                 self.assertEqual(stop_position_problems(moved), [])
 
+    def test_a_stop_that_a_conditional_or_a_jump_can_skip_is_found(self):
+        # #61: each plant follows an END; or END CATCH; directly, so it passes the rule that a stop is a block of its own, and still skips a
+        # stop on some path (a, b) or on every path (c). The install script itself is the control: it passes with no problem.
+        install = single_spaced(INSTALL)
+        self.assertEqual(stop_position_problems(install), [])
+        plants = []
+        for code in ("50114", "50115", "50117"):
+            plants.append((f"THROW {code} after the END of an inner IF inside a conditional", wrap_behind_inner_if(install, code, "1 = 0")))
+        for code in ("50114", "50115"):
+            plants.append((f"one IF around the block of 50111 through the stop of {code}", wrap_through(install, "50111", code, "IF 1 = 0 BEGIN")))
+        plants.extend((
+            ("the blocks of 50109 and 50114 in one IF on proxy_account",
+             wrap_through(install, "50109", "50114", "IF N'$(proxy_account)' <> N'none' BEGIN")),
+            ("the blocks of 50105 and 50117 in a TRY with an empty CATCH",
+             wrap_through(install, "50105", "50117", "BEGIN TRY", "END TRY BEGIN CATCH END CATCH;")),
+            ("RETURN as the first statement of the check batch", start_check_batch_with(install, "RETURN;")),
+            ("GOTO as the first statement of the check batch", start_check_batch_with(install, "GOTO finished;", "finished:")),
+            ("SET NOEXEC ON as the first statement of the check batch", start_check_batch_with(install, "SET NOEXEC ON;")),
+        ))
+        for what, planted in plants:
+            with self.subTest(plant=what):
+                self.assertNotEqual(planted, install)
+                self.assertTrue(stop_position_problems(planted), f"{what} passed")
+                self.assertTrue(job_problems(planted), f"{what} passed job_problems")
+
+    def test_words_of_the_rule_in_a_message_or_a_variable_are_not_a_problem(self):
+        # #65: BEGIN, END, CASE, RETURN, GOTO and NOEXEC in a message, and variables named @end and @return, are not blocks or jumps.
+        install = single_spaced(INSTALL)
+        text = start_check_batch_with(install, "DECLARE @end integer = 1, @return integer = 2; PRINT N'BEGIN END CASE RETURN GOTO NOEXEC'; SELECT [return], \"goto\";")
+        self.assertNotEqual(text, install)
+        self.assertEqual(stop_position_problems(text), [])
+        # A BEGIN TRANSACTION before a stop is a statement, not a block: the depth stays 0.
+        self.assertEqual(stop_position_problems(start_check_batch_with(install, "BEGIN TRANSACTION; COMMIT;")), [])
+
+    def test_the_depth_of_a_block_counts_try_catch_and_case_and_reads_no_string(self):
+        # #61: BEGIN TRY / END TRY and BEGIN CATCH / END CATCH are one block each, CASE ends in END, and a word in a string, a comment or a
+        # name is no block.
+        self.assertEqual(block_depth("BEGIN TRY SELECT 1; END TRY BEGIN CATCH SELECT 2; END CATCH;"), 0)
+        self.assertEqual(block_depth("BEGIN TRY SELECT 1; END TRY BEGIN CATCH SELECT 2;"), 1)
+        self.assertEqual(block_depth("IF 1 = 1 BEGIN IF 2 = 2 BEGIN SELECT 1; END;"), 1)
+        self.assertEqual(block_depth("SELECT CASE WHEN 1 = 1 THEN 2 END AS x; IF 1 = 1 BEGIN SELECT 1;"), 1)
+        self.assertEqual(block_depth("BEGIN TRAN; BEGIN TRANSACTION t; BEGIN DISTRIBUTED TRANSACTION; BEGIN DIALOG d; BEGIN CONVERSATION TIMER (@h); IF 1 = 1 BEGIN"), 1)
+        self.assertEqual(block_depth("SELECT N'BEGIN', [BEGIN], \"BEGIN\" /* BEGIN */ -- BEGIN\n, @begin, s.end;"), 0)
+
 
 WRAPPER = os.path.join(os.path.dirname(HERE), "install_missed_run_alarm.ps1")
 # The stub that stands in for sqlcmd: it records its arguments and whether proxy_password, and the right value, is in its environment, and exits
@@ -3432,8 +3532,8 @@ POWERSHELL_COMMAND = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Execu
 
 
 def run_wrapper(wrapper, account, given=None, stub_exit=0, input_text="", alarm_folder="C:\\ProgramData\\AlarmHost"):
-    """Run the wrapper in Windows PowerShell with a stub sqlcmd first on the PATH. Returns the exit code, the stderr text and the calls that the
-    stub recorded. password is the value of proxy_password in the environment, or None for a variable that is not set. The child runs
+    """Run the wrapper in Windows PowerShell with a stub sqlcmd first on the PATH. Returns the exit code, the stderr text, the calls that the
+    stub recorded and the stdout text. password is the value of proxy_password in the environment, or None for a variable that is not set. The child runs
     with -NonInteractive, so an unset password is a refusal here. The path where a person types the answer is not run: a try with a piped answer
     and no -NonInteractive did not return."""
     with tempfile.TemporaryDirectory() as folder:
@@ -3459,7 +3559,7 @@ def run_wrapper(wrapper, account, given=None, stub_exit=0, input_text="", alarm_
         if os.path.exists(log):
             with open(log, encoding="utf-8") as handle:
                 calls = [json.loads(line) for line in handle if line.strip()]
-        return done.returncode, done.stderr, calls
+        return done.returncode, done.stderr, calls, done.stdout
 
 
 def wrapper_problems(wrapper):
@@ -3468,20 +3568,20 @@ def wrapper_problems(wrapper):
     account = "TESTDOMAIN\\alarm_proxy"
     # No password in the environment and nothing to read: it refuses, with exit code 1, and never calls sqlcmd.
     for password in (None, ""):
-        code, stderr, calls = run_wrapper(wrapper, account, given=password)
+        code, stderr, calls, stdout = run_wrapper(wrapper, account, given=password)
         if code != 1 or calls or "empty" not in stderr:
             problems.append(f"password {'unset' if password is None else 'empty'}: exit {code}, {len(calls)} calls, stderr {stderr.strip()[:80]!r}, wanted exit 1, no call and a message")
     # A password with a single quote cannot go in the credential batch, so it is refused the same way.
-    code, stderr, calls = run_wrapper(wrapper, account, given="it's")
+    code, stderr, calls, stdout = run_wrapper(wrapper, account, given="it's")
     if code != 1 or calls:
         problems.append(f"password with a single quote: exit {code}, {len(calls)} calls, wanted exit 1 and no call")
     # A password in the environment: one call, with the password in the environment of sqlcmd and nowhere in its arguments.
-    code, stderr, calls = run_wrapper(wrapper, account, given=TEST_PASSWORD, stub_exit=0)
+    code, stderr, calls, stdout = run_wrapper(wrapper, account, given=TEST_PASSWORD, stub_exit=0)
     if code != 0 or len(calls) != 1:
         problems.append(f"password set: exit {code}, {len(calls)} calls, wanted exit 0 and one call")
     elif not (calls[0]["has_password"] and calls[0]["password_is_right"]):
         problems.append("password set: the stub did not get the password in its environment")
-    elif any(TEST_PASSWORD in arg or "proxy_password" in arg for arg in calls[0]["args"]) or TEST_PASSWORD in stderr:
+    elif any(TEST_PASSWORD in arg or "proxy_password" in arg for arg in calls[0]["args"]) or TEST_PASSWORD in stderr or TEST_PASSWORD in stdout:
         problems.append("password set: the password or its name is on the command line or in the output")
     else:
         args = calls[0]["args"]
@@ -3494,7 +3594,7 @@ def wrapper_problems(wrapper):
     # A folder with a trailing backslash reaches sqlcmd without it. With a space in the folder, Windows PowerShell 5.1 sent the quote that
     # closes the argument as part of the value, so the next argument (proxy_account) arrived glued to it and went missing (PR 31, round 2).
     for folder in ("C:\\ProgramData\\Alarm Host\\", "C:\\ProgramData\\AlarmHost\\", "C:\\ProgramData\\Alarm Host\\\\"):
-        code, stderr, calls = run_wrapper(wrapper, account, given=TEST_PASSWORD, alarm_folder=folder)
+        code, stderr, calls, stdout = run_wrapper(wrapper, account, given=TEST_PASSWORD, alarm_folder=folder)
         if code != 0 or len(calls) != 1:
             problems.append(f"folder {folder!r}: exit {code}, {len(calls)} calls, wanted exit 0 and one call")
             continue
@@ -3503,12 +3603,12 @@ def wrapper_problems(wrapper):
             if wanted not in args:
                 problems.append(f"folder {folder!r}: sqlcmd got no argument {wanted!r}, it got {args[-3:]!r}")
     # The exit code of sqlcmd comes back.
-    code, stderr, calls = run_wrapper(wrapper, account, given=TEST_PASSWORD, stub_exit=3)
+    code, stderr, calls, stdout = run_wrapper(wrapper, account, given=TEST_PASSWORD, stub_exit=3)
     if code != 3:
         problems.append(f"sqlcmd exit 3: the wrapper exited {code}")
     # none and remove need no password: no refusal, and the stub gets the variable defined as a placeholder text, never a real password.
     for word in ("none", "remove"):
-        code, stderr, calls = run_wrapper(wrapper, word, given=None, stub_exit=5)
+        code, stderr, calls, stdout = run_wrapper(wrapper, word, given=None, stub_exit=5)
         if code != 5 or len(calls) != 1 or not calls[0]["has_password"] or calls[0]["password_is_right"]:
             problems.append(f"{word}: exit {code}, {len(calls)} calls, wanted exit 5 (the stub's) and one call with the variable defined as a placeholder")
     return problems
@@ -3519,6 +3619,7 @@ WRAPPER_PLANTS = [
     ("an empty password does not stop", "Stop-Install 'The password of the proxy account is empty", "Write-Host 'The password of the proxy account is empty"),
     ("a single quote does not stop", "Stop-Install 'The password of the proxy account holds", "Write-Host 'The password of the proxy account holds"),
     ("the password goes to sqlcmd on the command line", '"proxy_account=$ProxyAccount"', '"proxy_account=$ProxyAccount" "proxy_pass' + 'word=$password"'),
+    ("the password is written to the output before sqlcmd runs", "& sqlcmd -S $Server", "Write-Host $password; & sqlcmd -S $Server"),
     ("-b is not passed", "-E -b -i", "-E -i"),
     ("a trailing backslash of the folder is kept", "$AlarmFolder = $AlarmFolder.TrimEnd('\\')", "$AlarmFolder = $AlarmFolder"),
     ("the exit code of sqlcmd is lost", "exit $exitCode", "exit 0"),
