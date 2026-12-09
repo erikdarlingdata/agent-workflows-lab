@@ -121,7 +121,7 @@ class TheRequest(IncidentCase):
                 self.assertEqual((answer["status"], answer["requests_returned"], answer["requests"]), ("empty", 0, []))
                 self.assertEqual(answer["message"], "No investigation request matches these filters.")
         self.assertEqual(self.listed(server_name=SERVER)["requests_returned"], 1)
-        self.assertEqual(self.listed(server_name="ORDERS")["requests_returned"], 1, "a partial name finds it, as in Lite")
+        self.assertEqual(self.listed(server_name="LAB")["requests_returned"], 1, "a partial name finds it, as in Lite")
         for arguments, parameter in (({"state": "done"}, "state"), ({"family": "cpu"}, "family"), ({"limit": 0}, "limit"),
                                      ({"limit": 101}, "limit"), ({"server_name": "lab-x"}, "server_name")):
             with self.subTest(arguments=arguments):
