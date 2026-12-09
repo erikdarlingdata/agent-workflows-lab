@@ -30,6 +30,14 @@ CASE_RUNNER = pathlib.Path(__file__).resolve().parent / "ci_case_runner.py"
 PASSES = 3
 # One pass of the cases of one file. The longest file of the whole suite runs in about 5 minutes, so a pass that takes longer hangs.
 PASS_TIMEOUT_SECONDS = 600
+# A fixed loop of pure Python, timed in CPU time as the bounds of the timed cases are (#21). A runner that is slow for the whole job
+# or for a while then shows in the log as a ratio to a normal runner, next to the pass that failed. It only logs: it never changes a
+# pass or a fail. It runs at the start of the job and after at most SPEED_CHECKS_AFTER_FAILURES failed passes, so a job runs it at
+# most four times, under 1 s in all on a normal runner. SPEED_REFERENCE_SECONDS is its CPU time on a normal ubuntu-24.04 runner
+# with Python 3.13, the Python of the repeat job.
+SPEED_LOOPS = 4_000_000
+SPEED_REFERENCE_SECONDS = 0.17
+SPEED_CHECKS_AFTER_FAILURES = 3
 
 # The clocks a bound is read from. time.time is not here: a wall clock can step, which is why the bounds use these. The _ns forms
 # are the same clocks in whole nanoseconds.
@@ -341,11 +349,28 @@ def say(text):
     print(text, flush=True)
 
 
-def run_all(cases, runner, passes=PASSES, out=say):
+def speed_seconds(loops=SPEED_LOOPS, clock=time.process_time):
+    """The CPU time of the fixed loop of SPEED_LOOPS steps of pure Python."""
+    start = clock()
+    total = 0
+    for number in range(loops):
+        total += number * number % 7
+    return clock() - start
+
+
+def speed_line(when, seconds, reference=SPEED_REFERENCE_SECONDS):
+    """One line of the log: the CPU time of the fixed loop and its ratio to the time on a normal runner."""
+    return f"runner speed {when}: the fixed loop took {seconds:.2f} s of CPU time, {seconds / reference:.1f} times a normal runner"
+
+
+def run_all(cases, runner, passes=PASSES, out=say, speed=None, speeds=None):
     """Run the cases of each file `passes` times in a row, and every pass even after one failed, so that one bad pass shows how many
     of the others fail. `runner(rel, ids)` is run_one. Returns ([(path, pass number, why) for each failed pass], the rows of the
-    summary table: (path, cases, passes that passed, seconds))."""
+    summary table: (path, cases, passes that passed, seconds)). With `speed`, a function such as speed_seconds, the speed of the
+    runner is logged after each of the first SPEED_CHECKS_AFTER_FAILURES failed passes, and each line is added to `speeds`."""
     failures, rows = [], []
+    speeds = [] if speeds is None else speeds
+    checked = 0
     for rel, ids in sorted(cases.items()):
         passed, spent = 0, 0.0
         for number in range(1, passes + 1):
@@ -358,6 +383,10 @@ def run_all(cases, runner, passes=PASSES, out=say):
             if problem:
                 failures.append((rel, number, problem))
                 out("\n".join(lines[-200:]))
+                if speed is not None and checked < SPEED_CHECKS_AFTER_FAILURES:
+                    checked += 1
+                    speeds.append(speed_line(f"after pass {number} of {rel}", speed()))
+                    out(speeds[-1])
             else:
                 passed += 1
                 if number == 1:
@@ -367,17 +396,19 @@ def run_all(cases, runner, passes=PASSES, out=say):
     return failures, rows
 
 
-def summary_text(failures, rows, passes=PASSES):
-    """The Markdown for the job summary: one row for each file, then each failed pass."""
+def summary_text(failures, rows, passes=PASSES, speeds=()):
+    """The Markdown for the job summary: one row for each file, then each failed pass, then each line of the speed of the runner."""
     lines = ["#### Timed cases, three passes each", "", "| file | cases | passes that passed | seconds |", "|---|---|---|---|"]
     lines += [f"| {rel} | {cases} | {passed} of {passes} | {seconds:.0f} |" for rel, cases, passed, seconds in rows]
     lines += ["", f"{sum(r[1] for r in rows)} cases, {sum(r[3] for r in rows):.0f} seconds in all."]
     if failures:
         lines += ["", "Failed passes:", ""] + [f"- {rel} pass {number}: {why}" for rel, number, why in failures]
+    if speeds:
+        lines += [""] + [f"- {line}" for line in speeds]
     return "\n".join(lines) + "\n"
 
 
-def run_command(root=ROOT, runner=None, environ=None, out=say):
+def run_command(root=ROOT, runner=None, environ=None, out=say, speed=speed_seconds):
     environ = os.environ if environ is None else environ
     problem = python_problem(environ.get("EXPECTED_PYTHON", ""))
     if problem:
@@ -389,8 +420,10 @@ def run_command(root=ROOT, runner=None, environ=None, out=say):
         out("repeat error: the tree has no timed case, so nothing ran")
         return 1
     runner = runner or (lambda rel, ids: run_one(rel, ids, root))
-    failures, rows = run_all(cases, runner, out=out)
-    text = summary_text(failures, rows)
+    speeds = [speed_line("at the start", speed())]
+    out(speeds[0])
+    failures, rows = run_all(cases, runner, out=out, speed=speed, speeds=speeds)
+    text = summary_text(failures, rows, speeds=speeds)
     out(text)
     path = environ.get("GITHUB_STEP_SUMMARY", "")
     if path:
