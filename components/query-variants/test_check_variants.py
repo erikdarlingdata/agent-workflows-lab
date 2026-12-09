@@ -48,6 +48,11 @@ G1 = ("WITH x AS (SELECT p.Id, p.Score FROM dbo.Posts AS p WHERE p.OwnerUserId =
 G2 = "SELECT p.Id\nFROM dbo.Posts AS p\nWHERE p.OwnerUserId = 22656\nORDER BY p.Score DESC\nOPTION (RECOMPILE);"
 G3 = "SELECT TOP (9223372036854775807) p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC"
 G4 = ORIGINAL + " OPTION (MAXDOP 1)"
+# Characters outside ASCII are built with chr() so that no source line holds one raw, where an invisible or combining character
+# would draw attached to its neighbour and hide what a case holds.
+POUND, EURO, YEN, FULL_DOLLAR = chr(0xa3), chr(0x20ac), chr(0xa5), chr(0xff04)
+E_ACUTE = chr(0xe9)
+COMBINING_ACUTE = chr(0x301)
 
 INPUT = {
     "finding_id": "f-1",
@@ -517,7 +522,7 @@ def cases():
     drop_wide = ORIGINAL + " OPTION (RECOMPILE)"
     ev("601-a-variant-that-leaves-out-the-originals-name-outside-ascii-is-allowed", (
         dict(INPUT, original_sql=keep_wide_original), one(drop_wide), out("ok", [v("a", drop_wide)])))
-    wide_exec = "EXEC sys.sp_executesql N'SELECT t.id FROM #ｖ AS t WHERE t.id >= @i', N'@i integer', @i = 1;"
+    wide_exec = "EXEC sys.sp_executesql N'SELECT t.id FROM #" + chr(0xff56) + " AS t WHERE t.id >= @i', N'@i integer', @i = 1;"
     ev("601-a-name-outside-ascii-in-a-quoted-part-under-exec-is-refused", (
         dict(INPUT, original_sql=wide_exec), one(wide_exec.replace("@i = 1", "@i = 2")),
         out("ok", reasons=[f"variant 'a': {r_temp('U+FF56')}"])))
@@ -557,7 +562,7 @@ def cases():
     # #601, field-2 review of PR 610, round 2 finding 1: the reasons come in the order of the rules, so the reason of rule 23 (a name with
     # no visible character) comes before the reason of rule 26 (a control character).
     ev("601-a-blank-name-and-a-control-character-get-the-name-reason-first", (
-        INPUT, ran({"variants": [v(" ", G1 + "")]}),
+        INPUT, ran({"variants": [v(" ", G1 + chr(1))]}),
         out("ok", reasons=[f"variant ' ': {R_BLANK}", f"variant ' ': {r_sql_control('U+0001')}"])))
     # #601, field-2 review of PR 610, finding 1: SQL Server reads ten characters that are no letter, digit or mark inside a name (U+203F,
     # U+2040, U+30FB, U+FE33, U+FE34, U+FE4D to U+FE4F, U+FF3F and U+FF65), so a name that one of them follows at once is not the ASCII
@@ -1049,9 +1054,9 @@ def cases():
     ev("611-an-update-of-a-global-temp-table-named-like-a-batch-table-is-no-batch-write", refused(
         G1 + ";\nUPDATE ##variants SET a = 1;", r_write("UPDATE")))
     ev("611-a-name-with-a-mark-after-a-batch-name-is-left-to-rule-25", refused(
-        G1 + ";\nUPDATE #variantś SET a = 1;", r_write("UPDATE"), r_temp("U+0301")))
+        G1 + ";\nUPDATE #variants" + COMBINING_ACUTE + " SET a = 1;", r_write("UPDATE"), r_temp("U+0301")))
     ev("611-a-name-with-a-mark-after-a-longer-name-is-no-batch-name", refused(
-        G1 + ";\nUPDATE #timingsx́ SET a = 1;", r_write("UPDATE"), r_temp("U+0301")))
+        G1 + ";\nUPDATE #timingsx" + COMBINING_ACUTE + " SET a = 1;", r_write("UPDATE"), r_temp("U+0301")))
     over_batch = "UPDATE #variants SET variant_id = 0 WHERE variant_id = 1 AND variant_id = 2"
     ev("611-a-text-over-the-limit-that-writes-a-batch-table-gets-the-length-reason-alone", refused(
         over_batch, f"the text has {len(over_batch)} characters, the limit is 60"), limits=with_limits(max_variant_chars=60))
@@ -1172,8 +1177,8 @@ def cases():
         dict(INPUT, original_sql=nolock_sql), one(join_users), out("ok", [v("a", join_users)])))
 
     # A variant name that is not ASCII can look like a name that it is not: a Cyrillic o in original, or a full-width name.
-    cyrillic, full_width = "original".replace("o", "о"), "ｏｒｉｇｉｎａｌ"
-    for label, name in (("a-cyrillic-letter", cyrillic), ("a-full-width-name", full_width), ("an-accented-letter", "café")):
+    cyrillic, full_width = "original".replace("o", chr(0x43e)), "".join(map(chr, (0xff4f, 0xff52, 0xff49, 0xff47, 0xff49, 0xff4e, 0xff41, 0xff4c)))
+    for label, name in (("a-cyrillic-letter", cyrillic), ("a-full-width-name", full_width), ("an-accented-letter", "caf" + E_ACUTE)):
         ev(f"a-variant-name-with-{label}-is-refused", (
             INPUT, ran({"variants": [v(name, G1)]}), out("ok", reasons=[f"variant {name!r}: {R_ASCII}"])))
     ev("a-name-of-ascii-and-non-ascii-white-space-at-the-ends-is-allowed", (
@@ -1604,7 +1609,7 @@ def cases():
     # #187, field-2 review of PR 183, finding 2: the word rules of the bare word (a letter outside ASCII, $ # @ inside a word,
     # a lower case n before a text, OUTPUT and NULL in lower case) and of the phrase guard (a phrase in lower case).
     ev("a-bracketed-text-after-a-bare-word-with-a-letter-outside-ascii-is-read-as-text", (
-        dict(INPUT, original_sql="EXEC dbo.RunText ñ, N'x';"), one("EXEC dbo.RunText ñ, [CHECKPOINT];"),
+        dict(INPUT, original_sql="EXEC dbo.RunText " + chr(0xf1) + ", N'x';"), one("EXEC dbo.RunText " + chr(0xf1) + ", [CHECKPOINT];"),
         out("ok", reasons=[f"variant 'a': {r_write('CHECKPOINT')}"])))
     # #198 (field-2 review of PR 186, findings 1 and 2): upper() makes SET of set with a long s (U+017F) and IF of if with a
     # dotless i (U+0131), but SQL Server reads each as a name. In the arguments of a call it is a bare word value, so the
@@ -1978,10 +1983,10 @@ def cases():
     ev("a-one-word-bracketed-text-after-a-money-value-with-a-plus-is-refused", money_call("$+1"))
     ev("a-one-word-bracketed-text-after-a-negative-money-value-is-refused", money_call("-$1"))
     ev("a-one-word-bracketed-text-after-a-lone-money-symbol-is-refused", money_call("$"))
-    ev("a-one-word-bracketed-text-after-a-pound-value-is-refused", money_call("£1"))
-    ev("a-one-word-bracketed-text-after-a-euro-value-is-refused", money_call("€1"))
-    ev("a-one-word-bracketed-text-after-a-yen-value-is-refused", money_call("¥1"))
-    ev("a-one-word-bracketed-text-after-a-full-width-dollar-value-is-refused", money_call("＄1"))
+    ev("a-one-word-bracketed-text-after-a-pound-value-is-refused", money_call(POUND + "1"))
+    ev("a-one-word-bracketed-text-after-a-euro-value-is-refused", money_call(EURO + "1"))
+    ev("a-one-word-bracketed-text-after-a-yen-value-is-refused", money_call(YEN + "1"))
+    ev("a-one-word-bracketed-text-after-a-full-width-dollar-value-is-refused", money_call(FULL_DOLLAR + "1"))
     # #136 item 1: one case for each of the 34 symbols.
     for code in MONEY_SYMBOLS:
         ev(f"a-one-word-bracketed-text-after-the-money-symbol-u{code:04x}-is-refused", money_call(chr(code) + "1"))
@@ -2002,7 +2007,7 @@ def cases():
     # its number, and that is one argument too.
     ev("a-one-word-bracketed-text-after-a-sign-and-a-space-and-a-number-is-refused", money_call("- 1"))
     ev("a-one-word-bracketed-text-after-a-sign-and-a-space-and-a-money-value-is-refused", money_call("- $1"))
-    ev("a-one-word-bracketed-text-after-a-sign-and-a-pound-value-is-refused", money_call("- £1"))
+    ev("a-one-word-bracketed-text-after-a-sign-and-a-pound-value-is-refused", money_call("- " + POUND + "1"))
     ev("a-one-word-bracketed-text-after-a-sign-and-a-comment-and-a-number-is-refused", money_call("-/**/1"))
     ev("a-one-word-bracketed-text-after-a-named-argument-with-a-sign-and-a-space-is-refused", money_call("@p = - 1"))
     ev("a-one-word-bracketed-text-after-a-plus-and-a-space-and-a-number-is-refused", money_call("+ 1"))
@@ -2105,21 +2110,21 @@ def cases():
     # rest of the line is code. $+--1 reads $+ and then a comment, so the second statement of that text does not run. A $ that ends
     # a name (a$--1) is part of the name, and the minus signs after it are a comment.
     ev("a-use-after-a-dollar-sign-and-two-minus-signs-on-one-line-is-refused", refused(after_number("$", "--1; USE master;"), R_USE))
-    ev("a-use-after-a-pound-sign-and-two-minus-signs-on-one-line-is-refused", refused(after_number("£", "--1; USE master;"), R_USE))
-    ev("a-use-after-a-euro-sign-and-two-minus-signs-on-one-line-is-refused", refused(after_number("€", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-pound-sign-and-two-minus-signs-on-one-line-is-refused", refused(after_number(POUND, "--1; USE master;"), R_USE))
+    ev("a-use-after-a-euro-sign-and-two-minus-signs-on-one-line-is-refused", refused(after_number(EURO, "--1; USE master;"), R_USE))
     ev("a-use-after-a-dollar-sign-and-a-plus-sign-and-two-minus-signs-is-a-comment", accepted(after_number("$+", "--1; USE master;")))
-    ev("a-use-after-a-pound-sign-and-a-plus-sign-and-two-minus-signs-is-a-comment", accepted(after_number("£+", "--1; USE master;")))
+    ev("a-use-after-a-pound-sign-and-a-plus-sign-and-two-minus-signs-is-a-comment", accepted(after_number(POUND + "+", "--1; USE master;")))
     ev("a-use-after-a-dollar-sign-in-a-name-and-two-minus-signs-is-a-comment", accepted(
         "SELECT p.Id AS a$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
     # PR 32 review, round 1. A $ that follows a letter and a combining mark is part of the name, as the mark is (#209, #226), so
     # the minus signs after it are a comment. Python's \w does not match a mark, so the name test reads the mark as the scanner's
     # name class does.
     ev("a-use-after-a-dollar-sign-after-a-letter-and-a-mark-and-two-minus-signs-is-a-comment", accepted(
-        "SELECT p.Id AS á$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
+        "SELECT p.Id AS a" + COMBINING_ACUTE + "$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
     ev("a-use-after-a-dollar-sign-after-a-letter-and-a-spacing-mark-and-two-minus-signs-is-a-comment", accepted(
-        "SELECT p.Id AS aः$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
+        "SELECT p.Id AS a" + chr(0x903) + "$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
     ev("a-use-after-a-dollar-sign-after-two-marks-and-two-minus-signs-is-a-comment", accepted(
-        "SELECT p.Id AS á́$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
+        "SELECT p.Id AS a" + COMBINING_ACUTE + COMBINING_ACUTE + "$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
     ev("a-use-after-a-dollar-sign-after-a-digit-inside-a-name-and-two-minus-signs-is-a-comment", accepted(
         "SELECT p.Id AS a1$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
     # The server ends a number at a $ and reads a money constant with a sign, so the minus signs are not a comment when the $
@@ -2136,15 +2141,19 @@ def cases():
     ev("a-use-after-a-bare-e-then-a-dollar-sign-and-two-minus-signs-is-refused", refused(
         after_number("1e$", "--1; USE master;"), R_USE))
     ev("a-use-after-a-pound-sign-after-a-letter-and-two-minus-signs-is-refused", refused(
-        "SELECT 1 AS a£--1; USE master;", R_USE))
-    # A money constant takes no exponent, with any symbol: SELECT $1e1, SELECT £1e1 and SELECT €1e1 each return the column e with the
-    # value 1, and SELECT $1e--1 AS a SELECT 2 AS b and the same with £ run the first statement only, so the minus signs after the
+        "SELECT 1 AS a" + POUND + "--1; USE master;", R_USE))
+    # A money constant takes no exponent, with any symbol: SELECT $1e1, and the same with U+00A3 POUND SIGN or U+20AC EURO SIGN in place of the $, each return the column e with the
+    # value 1, and SELECT $1e--1 AS a SELECT 2 AS b and the same with U+00A3 run the first statement only, so the minus signs after the
     # e are a comment.
     ev("a-use-after-a-dollar-amount-and-e-and-two-minus-signs-is-a-comment", accepted(after_number("$1e", "--1; USE master;")))
-    ev("a-use-after-a-pound-amount-and-e-and-two-minus-signs-is-a-comment", accepted(after_number("£1e", "--1; USE master;")))
-    ev("a-use-after-a-euro-amount-and-e-and-two-minus-signs-is-a-comment", accepted(after_number("€1e", "--1; USE master;")))
-    ev("a-use-right-after-a-pound-amount-and-e-is-accepted", accepted(after_number("£1e", "USE master;")))
-    ev("a-use-right-after-a-pound-amount-is-refused", refused(after_number("£1", "USE master;"), R_USE))
+    ev("a-use-after-a-pound-amount-and-e-and-two-minus-signs-is-a-comment", accepted(after_number(POUND + "1e", "--1; USE master;")))
+    ev("a-use-after-a-euro-amount-and-e-and-two-minus-signs-is-a-comment", accepted(after_number(EURO + "1e", "--1; USE master;")))
+    ev("a-use-right-after-a-pound-amount-and-e-is-accepted", accepted(after_number(POUND + "1e", "USE master;")))
+    ev("a-use-right-after-a-pound-amount-is-refused", refused(after_number(POUND + "1", "USE master;"), R_USE))
+    # PR 32 review, round 2, Low B: the sign is part of the money constant, so the e after a signed pound amount is a word of its
+    # own and the USE that follows it is joined to that word. Without the sign in the money pattern the scanner reads a lone symbol
+    # and then a number with an exponent, and refuses the USE.
+    ev("a-use-right-after-a-signed-pound-amount-and-e-is-accepted", accepted(after_number(POUND + "-1e", "USE master;")))
 
     # #134 finding 4 (field-2): digits and exponents of two characters, a letter that is not ASCII, a longer sequence name of
     # one part and a line break that does not end an OUTPUT clause.
@@ -2153,7 +2162,7 @@ def cases():
     ev("a-word-after-two-digits-inside-a-name-is-allowed", accepted(
         "SELECT p.Id AS id12use FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC;"))
     ev("a-word-after-a-digit-after-a-non-ascii-letter-is-allowed", accepted(
-        "SELECT p.Id AS é1use FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC;"))
+        "SELECT p.Id AS " + E_ACUTE + "1use FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC;"))
     ev("next-value-for-a-longer-one-part-sequence-name-with-a-dollar-is-refused", (
         dict(INPUT, original_sql="SELECT NEXT VALUE FOR Seq AS n, 1 AS x"), one("SELECT NEXT VALUE FOR Seq$2 AS n"),
         out("ok", reasons=[f"variant 'a': {R_SEQ}"])))
@@ -2559,7 +2568,7 @@ def cases():
         INPUT, ran({"variants": [v("a\x7f", G1), v("b", G3)]}),
         out("ok", [v("b", G3)], reasons=[f"variant 'a\\x7f': {r_control('U+007F')}"])))
     ev("a-name-of-a-letter-and-white-space-that-is-no-control-character-is-allowed", (
-        INPUT, ran({"variants": [v(" a　 ", G1)]}), out("ok", [v(" a　 ", G1)])))
+        INPUT, ran({"variants": [v(chr(0x2003) + "a" + chr(0x3000) + " ", G1)]}), out("ok", [v(chr(0x2003) + "a" + chr(0x3000) + " ", G1)])))
     # #490: the fix test keeps the name in a column of 100 characters and refuses a longer one every time.
     ev("a-variant-name-of-100-characters-is-allowed", (
         INPUT, ran({"variants": [v("a" * 100, G1)]}), out("ok", [v("a" * 100, G1)])))
@@ -3544,6 +3553,10 @@ PLANTS = [
     ("a money constant of a pound sign takes an exponent", MONEY_NUMBER_LINE,
      MONEY_NUMBER_LINE.replace(MONEY_NUMBER_BODY, MONEY_NUMBER_BODY + "(?:e[-+]?[0-9]*)?"),
      "a-use-after-a-pound-amount-and-e-and-two-minus-signs-is-a-comment"),
+    # PR 32 review, round 2, Low B: a money constant takes no sign in its pattern.
+    ("a money constant takes no sign", MONEY_NUMBER_LINE,
+     MONEY_NUMBER_LINE.replace(MONEY_NUMBER_BODY, MONEY_NUMBER_BODY[len("[-+]?"):]),
+     "a-use-right-after-a-signed-pound-amount-and-e-is-accepted"),
     ("only a dollar sign starts a money constant that is read as one", r'(sql[i] == "$" or sql[i] > "\x7f")', 'sql[i] == "$"',
      "a-use-after-a-pound-amount-and-e-and-two-minus-signs-is-a-comment"),
     ("a mark is no part of a name before a dollar sign", r'NAME_BEFORE = re.compile(r"[\w$#@]|" + NAME_MARK)',
@@ -5091,7 +5104,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 701)
+        self.assertGreaterEqual(len(PLANTS), 702)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:
