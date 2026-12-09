@@ -1,0 +1,13 @@
+{
+ "lab-f": {
+  "server": "lab-f",
+  "hours_back": 1,
+  "report_count": 4,
+  "max_wait_ms": 67300,
+  "distinct_blockers": 1,
+  "top_blocker": {
+   "spid": 57,
+   "query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;"
+  }
+ }
+}
