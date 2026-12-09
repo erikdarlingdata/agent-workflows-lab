@@ -759,6 +759,24 @@ PLANTS = [
         "sql",
         ((25, 51257), (25, 51259), (25, 51269)),
     ),
+    (
+        76,
+        "the deadlock part reads no start without a time zone name: with no zone name it takes create_time alone, so a window at the oldest event of the first file reads covered on an instance that has rolled its files, as it did before the file time floor of #735 (#17)",
+        "                IF @time_zone IS NULL\n                OR (@tick_gain_ms > 0 AND @tick_gain_ms < 2000000000)\n                BEGIN\n                    IF @tick_gain_ms > 0\n                    AND @tick_gain_ms < 2000000000\n                    BEGIN\n                        SELECT\n                            @sh_cand_utc = DATEADD(",
+        "                IF (@tick_gain_ms > 0 AND @tick_gain_ms < 2000000000)\n                BEGIN\n                    IF @tick_gain_ms > 0\n                    AND @tick_gain_ms < 2000000000\n                    BEGIN\n                        SELECT\n                            @sh_cand_utc = DATEADD(",
+        1,
+        "sql",
+        (25, 51271),
+    ),
+    (
+        77,
+        "the gain of the tick count over the clock takes the start of the instance as UTC, though it is local time, so a server whose clock is not UTC reads a gain that is the offset too large and the start is the current file (#17)",
+        "                                        MINUTE,\n                                        0 -\n",
+        "                                        MINUTE,\n                                        0 *\n",
+        2,
+        "sql",
+        (25, 51272),
+    ),
 ]
 
 

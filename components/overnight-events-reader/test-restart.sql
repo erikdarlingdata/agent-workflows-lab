@@ -16,7 +16,8 @@ hole. The test checks:
     a window that starts after the restart   deadlocks ok or empty, covered from
                                              @since
 The windows are placed from the start of the restarted session, not from a second
-reading of the clock (#680). That start is the later of create_time and the smaller
+reading of the clock (#680), except that where the start is create_time on a build whose
+tick count gains they are placed from the first file of the new run (#17). That start is the later of create_time and the smaller
 of c and the time in the name of the file the session writes to now, read by this
 test by the rule of the reader, which is the start the reader states. c is
 create_time plus the gain of the tick count over the clock since the instance
@@ -102,6 +103,7 @@ DECLARE
     @info nvarchar(900) = NULL,
     @zone sysname = NULL,
     @bound_ms integer = 250,
+    @window_base datetime2(3) = NULL,
     @sql nvarchar(max) = N'',
     @fail_message nvarchar(2048) = NULL;
 
@@ -487,7 +489,24 @@ SELECT
     reader that compares its start with @since 400 ms or more early while stating
     the right covered_from, which the cut to the second does not reach. Each case is
     not_collected from the restart, never ok or empty.
+
+    Where the start is create_time on a build whose tick count gains (the bound is above
+    250 ms), create_time moves in steps and read up to 946 ms after the first file of the
+    new run (#730), so a window placed from the start read here can sit after the start
+    the reader reads, and a good reader answers it covered. The windows are placed from the
+    first file of the new run there, which does not move and is not after the start the
+    reader reads by more than the 50 ms slack of the check on covered_from. Where the start
+    is the time of a file, or on Windows, the start is steady, and the windows stay placed
+    from it (#17).
     */
+    SELECT
+        @window_base =
+            CASE
+                WHEN @bound_ms > 250 AND @first_utc < @started_utc
+                THEN @first_utc
+                ELSE @started_utc
+            END;
+
     DECLARE @cases TABLE
     (
         case_name nvarchar(60) NOT NULL,
@@ -501,9 +520,9 @@ SELECT
         since_utc
     )
     VALUES
-        (N'the start of the second of the restart', DATEADD(MILLISECOND, 0 - DATEPART(MILLISECOND, @started_utc), @started_utc)),
-        (N'400 milliseconds before the restart', DATEADD(MILLISECOND, -400, @started_utc)),
-        (N'1 second before the restart', DATEADD(SECOND, -1, @started_utc));
+        (N'the start of the second of the restart', DATEADD(MILLISECOND, 0 - DATEPART(MILLISECOND, @window_base), @window_base)),
+        (N'400 milliseconds before the restart', DATEADD(MILLISECOND, -400, @window_base)),
+        (N'1 second before the restart', DATEADD(SECOND, -1, @window_base));
 
     DECLARE before_cases CURSOR LOCAL FAST_FORWARD FOR
         SELECT
