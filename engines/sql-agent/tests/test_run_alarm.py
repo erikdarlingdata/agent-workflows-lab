@@ -1712,7 +1712,10 @@ def case_windows_rights_are_read_with_icacls():
         ("a hard folder as UTF-16-BE with a mark", acl_tools(None, raw=b"\xfe\xff" + f"C:\\AlarmHost\r\n{HARD_FOLDER_SDDL}\r\n\r\n".encode("utf-16-be")), None),
         ("a default folder as UTF-16-BE with a mark", acl_tools(None, raw=b"\xfe\xff" + f"C:\\AlarmHost\r\n{DEFAULT_FOLDER_SDDL}\r\n\r\n".encode("utf-16-be")), "it can be changed by AU"),
         # LC and DC are the entries that a folder under a drive root carries for Users: list and delete child, which are write bits (PR 89 field-1 L2).
-        ("a folder whose Users entries are LC and DC", acl_tools(LC_DC_FOLDER_SDDL), "it can be changed by BU"),
+        # Each entry is one writer, so Users is named once for each of the two.
+        ("a folder whose Users entries are LC and DC", acl_tools(LC_DC_FOLDER_SDDL), "it can be changed by BU, BU"),
+        ("a folder whose only Users entry is LC", acl_tools(LC_DC_FOLDER_SDDL.replace("(A;CIID;DC;;;BU)", "")), "it can be changed by BU"),
+        ("a folder whose only Users entry is DC", acl_tools(LC_DC_FOLDER_SDDL.replace("(A;CIID;LC;;;BU)", "")), "it can be changed by BU"),
         ("a name line and no DACL line", acl_tools(None, raw="D:\\AlarmHost\r\n\r\n".encode("utf-16-le")), "its rights could not be read: icacls wrote no DACL"),
         ("whoami fails", acl_tools(MODIFY_FOLDER_SDDL, whoami=None), f"it can be changed by {JOB_SID}"),
         ("whoami is missing", acl_tools(MODIFY_FOLDER_SDDL, missing=("whoami",)), f"it can be changed by {JOB_SID}"),
