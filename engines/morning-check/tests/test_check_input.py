@@ -704,6 +704,15 @@ class SupportOfMeasuredData(unittest.TestCase):
         quoted = self.doc(result, summary="There were 2 blocked process reports on 5M.")
         self.assertEqual(self.stopped_on(quoted), [])
 
+    # #48: a name is blanked only where no token of the number reader crosses its edges.
+    def test_a_name_does_not_cut_the_head_off_a_number_that_starts_with_a_dot(self):
+        # The name `5M` is in the data and handed over. The reader takes `.5M` as one number, 500,000, and the name
+        # starts inside it, so the name is not blanked there, and the claim is read and is not the data's.
+        result = {"reports_returned": 2, "reports": [{"object_name": "5M"}]}
+        doc = self.doc(result, summary="There were 2 blocked process reports and .5M rows were read.")
+        self.assertEqual(check_input.run(doc, CONFIG)["number_check_input"]["ignore"], ["5M"])
+        self.assertEqual(self.stopped_on(doc), [".5M"])
+
     def test_a_name_over_the_length_cap_is_not_handed_over(self):
         # A name of SQL Server is at most 128 characters, so a longer text is not a name, and it is not blanked out of
         # the write-up: the digits of the quoted text stop it. A name of exactly the cap is handed over.

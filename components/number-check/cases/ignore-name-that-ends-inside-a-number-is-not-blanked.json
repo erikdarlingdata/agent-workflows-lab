@@ -1,0 +1,20 @@
+{
+  "description": "The reader takes 2,500 as one number, and the name a 2 ends inside it, so the name is not blanked and the claim 2,500 is checked against the data, which holds 500 only. Blanking it would leave ,500, and the 500 that is read would be supported (#48).",
+  "input": {
+    "data": {
+      "rows": 500
+    },
+    "ignore": [
+      "a 2"
+    ],
+    "report": "The scan read a 2,500 row table."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "2,500"
+    ]
+  }
+}

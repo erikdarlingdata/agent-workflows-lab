@@ -659,18 +659,21 @@ def read_input(doc, problems):
 
 def touches_a_word(report, start, end):
     """Whether the hit at report[start:end] is not at the edge of a word. A letter or a digit right beside it is part of
-    the word. So is a dot or a comma with a digit beyond it, because inside a number that is a decimal point or a thousands
-    separator, not the end of a word: `5k` in `2.5k` and `500 rows` in `2,500 rows` would otherwise be blanked, and the
-    `2` that is left would read as a smaller number that the data can hold. A dot or a comma with no digit beyond it (the
-    full stop after `SRV01` in `on server SRV01.`) is still an edge."""
-    if start > 0:
-        before = report[start - 1]
-        if before.isalnum() or (before in ".," and start > 1 and report[start - 2].isdigit()):
-            return True
-    if end < len(report):
-        after = report[end]
-        if after.isalnum() or (after in ".," and end + 1 < len(report) and report[end + 1].isdigit()):
-            return True
+    the word (`e 5` in `the 5`). So is a token that the number reader takes from the report as it is now (`find_tokens`)
+    and that crosses an edge of the hit: the hit is at an edge only when every token that overlaps it starts and ends
+    inside it. Blanking the hit would otherwise cut the head or the tail off that token, and the rest would read as
+    another number or as none: `5k` in `2.5k`, `.5k` or `2/5k`, `5 GB` in `.5 GB`, `500 rows` in `2,500 rows` and `a 2`
+    in `a 2,500 row table`. Where the reader takes the name as a token of its own (`5k` in `2-5k`, `2:5k`, `2+5k` or
+    `2 5k`), the hit is at an edge. A full stop after a name (`on server SRV01.`) is in no token, so it is an edge."""
+    if start > 0 and report[start - 1].isalnum():
+        return True
+    if end < len(report) and report[end].isalnum():
+        return True
+    for token in find_tokens(report):
+        if token.start < start < token.end:
+            return True  # the token crosses the start of the hit
+        if token.start < end < token.end:
+            return True  # the token crosses the end of the hit
     return False
 
 
@@ -682,10 +685,12 @@ def blank_ignored(report, ignore_texts):
     on the digits of the name. A string with no letter in it (a database named `96`) is not ignored: it would hide that
     number wherever the report writes it. A string with no digit (a database named `k`, `e` or `million`) is not ignored
     either: it has no number to hide, and blanking it would cut a magnitude, an exponent or a number word off a claim
-    (`k` would turn `5k` into 5). A hit is blanked only when it is at the edge of a word (`touches_a_word`), so a name
-    does not hide text inside another word (`e 5` in `the 5`, `96 a` in `96 active`) or the end of a number (`5k` in
-    `2.5k`, `500 rows` in `2,500 rows`). The longest string goes first, so a
-    name that holds another is blanked whole."""
+    (`k` would turn `5k` into 5). A hit is blanked only when it is at the edge of a word (`touches_a_word`): no letter or
+    digit is beside it, and no token that the number reader takes from the report, as it is just before that hit is
+    blanked, crosses either edge of it. So a name does not hide text inside another word (`e 5` in `the 5`, `96 a` in
+    `96 active`) or a part of a number (`5k` in `2.5k` or `.5k`, `500 rows` in `2,500 rows`), but it does hide a number
+    that the reader takes as a token of its own (`5k` in `2-5k`). The longest string goes first, so a name that holds
+    another is blanked whole."""
     for text in sorted(set(ignore_texts), key=len, reverse=True):
         if not (any(c.isalpha() for c in text) and any(c.isdigit() for c in text)):
             continue
