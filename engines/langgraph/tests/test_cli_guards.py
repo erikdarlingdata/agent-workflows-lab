@@ -104,6 +104,49 @@ def acl_diagnosis(label, path):
     print(f"ACL {label}: sddl={cut.sub('S-1-5-21-*', lines[1] if len(lines) > 1 else '(none)')[:700]}")
 
 
+def acl_probe(d):
+    """Temporary: what each step of limiting a new file does to its rights on the hosted runner."""
+    if os.name != "nt":
+        return
+    cut = re.compile(r"S-1-5-21-\d+-\d+-\d+")
+
+    def sd(p):
+        saved = Path(tempfile.mkdtemp(prefix="acl-probe-")) / "acl.txt"
+        subprocess.run(["icacls", str(p), "/save", str(saved)], capture_output=True)
+        lines = saved.read_bytes().decode("utf-16-le", "replace").splitlines() if saved.exists() else []
+        return cut.sub("S-1-5-21-*", lines[1] if len(lines) > 1 else "(none)")
+
+    def owner(p):
+        out = subprocess.run(["cmd", "/c", "dir", "/q", str(p)], capture_output=True, text=True).stdout
+        return " | ".join(" ".join(cut.sub("*", ln).split()[4:-1]) for ln in out.splitlines() if ln.endswith(p.name))
+
+    sid = windows_sid()
+    for label, make in (("os.open", lambda p: os.close(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))),
+                        ("write_bytes", lambda p: p.write_bytes(b""))):
+        a = d / f"probe-{label}.sqlite"
+        make(a)
+        print(f"PROBE {label} made: {sd(a)} owner={owner(a)}")
+        subprocess.run(["icacls", str(a), "/inheritance:r"], capture_output=True)
+        print(f"PROBE {label} after inheritance:r: {sd(a)}")
+        subprocess.run(["icacls", str(a), "/grant:r", f"*{sid}:(F)"], capture_output=True)
+        print(f"PROBE {label} after grant:r: {sd(a)}")
+        b = d / f"probe-{label}-one.sqlite"
+        make(b)
+        done = subprocess.run(["icacls", str(b), "/inheritance:r", "/grant:r", f"*{sid}:(F)"], capture_output=True)
+        print(f"PROBE {label} one call rc={done.returncode}: {sd(b)}")
+        conn = sqlite3.connect(f"{b.as_uri()}?mode=rw", uri=True)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE t (x)")
+        conn.commit()
+        conn.close()
+        print(f"PROBE {label} one call, after sqlite: {sd(b)}")
+
+
+def windows_sid():
+    who = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
+    return who.strip().strip('"').split('","')[-1]
+
+
 def private(d, port):
     """L1: a new checkpoint file is private to the account, and one that is there is made so."""
     path = d / "private.sqlite"
@@ -741,6 +784,7 @@ def main():
     d = Path(tempfile.mkdtemp(prefix="lg-cli-guards-"))
     acl_diagnosis("start", d)  # temporary: both Pythons' folders, to read before the fix
     acl_diagnosis("temp", tempfile.gettempdir())
+    acl_probe(d)
     runner, port = c.start(d)
     if runner is None:
         print("FLAG setup FAIL: the runner did not answer /health")
