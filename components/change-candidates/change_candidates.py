@@ -467,7 +467,8 @@ def main(argv=None, stdin=None, stdout=None):
         output = stop_document("precondition", [f"cannot read the input: {error.strerror}"])
     except Exception as error:
         output = stop_document("error", [f"the step failed: {type(error).__name__}: {error}"])
-    stdout.write(json.dumps(output, indent=2, ensure_ascii=False) + "\n")
+    # ASCII on the wire: a Windows console writes cp1252, and the key is computed from the rows, not from this text.
+    stdout.write(json.dumps(output, indent=2) + "\n")
     return 0 if output["continue"] is True else 1
 
 
