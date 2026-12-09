@@ -1757,8 +1757,10 @@ def case_windows_starts_on_a_push_to_main_the_schedule_and_a_manual_yes_only(m):
 
 
 T_SQL_FILES = ["components/quoted-identifier-check/test.sql", "components/run-ledger/test.sql",
-               "components/overnight-events-reader/test.sql", "components/overnight-events-reader/test-restart.sql"]
-T_SQL_PASSED = ["ALL CASES PASSED\n", "ALL CASES PASSED\n", "ALL CASES PASSED, 3 SKIPPED\n", "RESTART TEST PASSED\n"]
+               "components/overnight-events-reader/test.sql", "engines/sql-agent/tests/proxy_check_test.sql",
+               "components/overnight-events-reader/test-restart.sql"]
+T_SQL_PASSED = ["ALL CASES PASSED\n", "ALL CASES PASSED\n", "ALL CASES PASSED, 3 SKIPPED\n", "ALL CASES PASSED\n",
+                "RESTART TEST PASSED\n"]
 
 
 def t_sql_step_script():
@@ -1798,7 +1800,7 @@ def run_t_sql_step(outputs, restart="true"):
         return done.returncode, ran, [line for line in done.stdout.splitlines() if line.startswith("::error")]
 
 
-def case_the_t_sql_step_runs_all_four_files_and_names_each_red_one_even_when_a_file_prints_nothing(m):
+def case_the_t_sql_step_runs_all_five_files_and_names_each_red_one_even_when_a_file_prints_nothing(m):
     """A file whose output has no non-blank line must be named with ::error and must not stop the files after it: grep -v
     exits 1 there, and without `|| true` the step's -e and pipefail ended the step at that file (#587)."""
     problems = []
