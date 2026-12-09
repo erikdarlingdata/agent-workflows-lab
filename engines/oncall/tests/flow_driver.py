@@ -1,0 +1,439 @@
+"""A reference driver of the on-call flow, as test code (#126 R5, R2, R8, #131).
+
+It runs the steps through the step runner's run_step in the order of R5: pick, claim, window, the collection logs, the gate, the
+investigation, the arguments of the report, the local report, then the submit inside the effect key `submit:<request_id>`, then
+finish_run. Every step is the real step. What the driver stands in for:
+
+* Lite is a replay of lab-incident-1 (engines/lite-replay), one fresh replay for each run.
+* The model is the recorded Claude CLI of lite-replay (model_wrapper.py), with the answer that the case writes.
+* The ledger is a recording stub (LedgerStub). The live ledger is SQL Server, so the driver sends it the calls that
+  engines/morning-check/ledger_step.py takes (start_run, finish_run) and the calls of the stored procedures that no step
+  carries yet (begin_step, finish_step), and records each call and its answer. #155 moves the run_status choice into the ledger step.
+
+The ledger run starts first, so a run that stops because nothing is open is a run that ended as a success (R1). Where R1 and R5
+have no word, the driver names its own outcome: `investigation_failed` (the investigation step could not run), `ledger_failed`,
+`submit_in_progress` (begin_step answered in_progress or stale) and `step_failed` (a step gave no output).
+
+`plants` is a set of names for the defective copies of single rules that test_oncall_flow.py runs (each must change the recorded
+case). They are the only place the driver does something other than the rules above.
+"""
+import copy
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ONCALL = HERE.parent
+ROOT = ONCALL.parent.parent
+sys.path.insert(0, str(ONCALL))
+sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
+sys.path.insert(0, str(ROOT / "engines" / "step-runner"))
+import oc_common as oc  # noqa: E402
+import claude_cli  # noqa: E402
+import lite_replay  # noqa: E402
+import step_runner  # noqa: E402
+
+NIGHT = "lab-incident-1"
+NIGHT_DIR = ROOT / "engines" / "lite-replay" / "nights" / NIGHT
+TOKEN = "oncall-test-token"
+ENGINE = "step-runner"
+WORKFLOW = "oncall"
+STALE_AFTER_SECONDS = 900
+LIST_TOOL = "list_investigation_requests"
+STEPS_FILE = ROOT / "engines" / "step-runner" / "steps-no-server.json"
+PARITY = HERE / "parity.json"
+GOOD_SUMMARY = ("Lite returned 4 blocked process reports for lab-f in the hour before the claim. One session was the head blocker "
+                "in all of them, sleeping inside an open transaction, and the longest wait was {wait} ms.")
+
+
+class LedgerError(Exception):
+    """An error of a ledger procedure, with its number (50020 to 50023 for finish_run)."""
+
+
+class LedgerStub:
+    """A recording stand-in for the run ledger, with the decisions of components/run-ledger/README.md: start_run (started,
+    restarted, resumed, already_succeeded), begin_step (go, already_done, in_progress, stale; a take over stores the limit of the
+    caller), finish_step, and finish_run (50022 for succeeded or incomplete while a step of the run is started). `now` is a
+    number of seconds that a test advances. Every call and its answer (or its error) is in `calls`."""
+
+    def __init__(self):
+        self.calls = []
+        self.now = 0.0
+        self.runs = {}
+        self.steps = {}
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def call(self, body):
+        body = copy.deepcopy(body)
+        try:
+            answer = getattr(self, "do_" + body["call"])(body)
+        except LedgerError as e:
+            self.calls.append({"call": body, "answer": {"status": "error", "message": str(e)}})
+            raise
+        self.calls.append({"call": body, "answer": answer})
+        return answer
+
+    def do_start_run(self, body):
+        key = body["run_key"]
+        before = self.runs.get(key)
+        decision = {None: "started", "started": "resumed", "succeeded": "already_succeeded"}.get(before, "restarted")
+        if decision != "already_succeeded":
+            self.runs[key] = "started"
+        return {"status": "ok", "decision": decision}
+
+    def do_begin_step(self, body):
+        key = body["effect_key"]
+        step = self.steps.get(key)
+        if step is None or step["status"] == "failed":
+            decision = "go"
+        elif step["status"] == "finished":
+            decision = "already_done"
+        elif self.now - step["began"] < step["stale_after"]:
+            decision = "in_progress"
+        else:
+            decision = "go" if body.get("take_over_stale") == 1 else "stale"
+        attempts = (step["attempts"] if step else 0) + (1 if decision == "go" else 0)
+        if decision == "go":
+            self.steps[key] = {"status": "started", "run_key": body["run_key"], "attempts": attempts, "began": self.now,
+                               "stale_after": body["stale_after_seconds"]}
+        return {"status": "ok", "decision": decision, "attempts": attempts}
+
+    def do_finish_step(self, body):
+        step = self.steps.get(body["effect_key"])
+        if step is None or step["attempts"] != body["attempt"] or step["status"] != "started":
+            raise LedgerError("50041 this attempt does not hold the claim")
+        step["status"] = body["step_status"]
+        return {"status": "ok", "changed": 1}
+
+    def do_finish_run(self, body):
+        key = body["run_key"]
+        if key not in self.runs:
+            raise LedgerError("50021 no such run")
+        started = [k for k, s in self.steps.items() if s["run_key"] == key and s["status"] == "started"]
+        if body["run_status"] in ("succeeded", "incomplete") and started:
+            raise LedgerError("50022 the run has a started step")
+        self.runs[key] = body["run_status"]
+        return {"status": "ok", "changed": 1}
+
+
+class Case:
+    """One case of the fixture: how the night is changed, whether another agent claimed first, the text of the model and how the
+    allow list of the agent is changed. `model` is a function of the finding that returns the text of the answer, or None when the
+    model must not be called."""
+
+    def __init__(self, name, model=None, mutate=None, preclaim=False, tools=None):
+        self.name, self.model, self.mutate, self.preclaim, self.tools = name, model, mutate, preclaim, tools
+
+
+def edit_json(path, change):
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    change(doc)
+    path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+
+
+def with_earlier_report(night_dir):
+    def change(doc):
+        doc["_"]["brief"]["earlier_reports"] = [{"report_id": "0c4d9a6e-51b7-4e2a-8f13-a2b7d3c05e61", "unreviewed": True,
+                                                 "self_attributed": True, "verdict": "real",
+                                                 "summary": "A session held a lock and the longest wait was 88888 ms."}]
+    edit_json(night_dir / "claim_investigation_request.json", change)
+
+
+def with_collector_gap(night_dir):
+    def change(doc):
+        log = doc["lab-f/blocked_process_report"]
+        oldest = log["runs"][-1]
+        log["runs"] = [oldest]
+        log["run_count"] = 1
+        log["newest_returned_collection_time"] = log["oldest_returned_collection_time"] = oldest["collection_time"] + "Z"
+    edit_json(night_dir / "get_collection_log.json", change)
+
+
+def model_text(wait):
+    """The model's answer for a finding, from its summary and the wait it cites."""
+    def answer(finding):
+        window = {"server_name": finding["server"], "hours_back": 1, "as_of": finding["window_end"]}
+        return {"tool_calls": [{"tool": t, "arguments": window} for t in
+                               ("get_blocked_process_reports", "get_blocking_stats", "get_object_locking")],
+                "answer": {"finding_id": finding["id"], "server": finding["server"], "window_start": finding["window_start"],
+                           "window_end": finding["window_end"], "status": "ok", "verdict": "real",
+                           "summary": GOOD_SUMMARY.format(wait=wait),
+                           "evidence": [{"tool": "get_blocked_process_reports", "field": "reports_returned", "value": 4},
+                                        {"tool": "get_blocking_stats", "field": "max_wait_ms", "value": wait}]}}
+    return answer
+
+
+CASES = [
+    Case("submitted-report", model=model_text(67300)),
+    Case("invented-number", model=model_text(99999)),
+    Case("collector-gap", mutate=with_collector_gap),
+    Case("already-claimed", preclaim=True),
+    Case("correct-tool-allowed", model=model_text(67300), tools=["correct_investigation_report"]),
+    Case("earlier-report-number", model=model_text(88888), mutate=with_earlier_report),
+]
+
+
+@contextmanager
+def environment(case, tmp, tools=None):
+    """A fresh replay of the incident night for the case, a runner config that points at it, and the steps. Yields an object with
+    the folders, the url and the steps. The replay, the night folder and the model folder are all new for each call."""
+    nights = tmp / "nights"
+    shutil.copytree(NIGHT_DIR, nights / NIGHT)
+    if case.mutate:
+        case.mutate(nights / NIGHT)
+    submit_file = tmp / "submitted.json"
+    server = lite_replay.make_server(lite_replay.Replay(NIGHT, nights_dir=nights, submit_file=submit_file), 0)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    runner_config = tmp / "runner.json"
+    runner_config.write_text(json.dumps({
+        "lite_mcp_url": url, "lite_token_command": [sys.executable, "-c", f"print('{TOKEN}')"],
+        "claude_command": [sys.executable, str(HERE / "model_wrapper.py")], "model": "replay"}), encoding="utf-8")
+    steps = step_runner.load_steps(STEPS_FILE)
+    steps["oncall-write-report"] = {**steps["oncall-write-report"], "command": ["python", "engines/oncall/tests/write_report_to.py"]}
+    if case.tools:
+        component = tmp / "investigation-step"
+        shutil.copytree(ROOT / "components" / "investigation-step", component)
+        edit_json(component / "tools.json", lambda doc: doc["tools"].extend(case.tools))
+        command = list(steps["investigation-step"]["command"])
+        command[command.index("--component") + 1] = str(component)
+        steps["investigation-step"] = {**steps["investigation-step"], "command": command}
+    env = {"ONCALL_MODEL_ROOT": str(tmp / "models"), "ONCALL_REPORT_DIR": str(tmp / "reports"), "LITE_REPLAY_NIGHT": case.name}
+    try:
+        with mock.patch.dict(os.environ, env):
+            yield {"url": url, "steps": steps, "runner_config": runner_config, "submit_file": submit_file, "step_configs": {},
+                   "models": tmp / "models" / case.name / "model" / "investigation-step", "reports": tmp / "reports",
+                   "tmp": tmp, "case": case}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def lite_call(env, name, arguments):
+    return claude_cli.call_lite_tool(env["url"], TOKEN, name, arguments)
+
+
+def clean_stop(out):
+    return out is not None and out.get("status") in ("ok", "empty") and out.get("continue") is False
+
+
+def run_flow(env, ledger, execution_id, plants=()):
+    """One run of the flow. Returns {calls, outcome, run_status, run_key}: `calls` is the ordered list of {step, body, answer,
+    continue} (a call of Lite that the engine makes itself has the step name `lite:<tool>` and continue null)."""
+    run_key = execution_id if "bare_run_key" in plants else f"{ENGINE}:{execution_id}"
+    config = oc.load_config()
+    run = {"calls": [], "outcome": None, "run_status": None, "run_key": run_key}
+    state = {"claimed": False}
+
+    def step(name, body):
+        http_status, doc = step_runner.run_step(env["steps"][name], name, json.dumps(body).encode("utf-8"), ROOT,
+                                                config_path=env["step_configs"].get(name, env["runner_config"]))
+        if http_status != 200:
+            raise RuntimeError(f"step {name} gave {http_status}: {doc.get('error')}")
+        run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc["continue"]})
+        return doc["output"]
+
+    def ledger_call(body):
+        try:
+            return ledger.call({**body, "run_key": run_key})
+        except LedgerError:
+            return None
+
+    def finish(run_status, outcome):
+        if "success_end_always" in plants:
+            run_status = "succeeded"
+        run["outcome"] = outcome
+        if ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": run_status}) is not None:
+            run["run_status"] = run_status
+        return run
+
+    def stop(out):
+        out = out or {"status": "error", "outcome": "step_failed"}
+        return finish(oc.ledger_end(out["status"], out.get("outcome"), state["claimed"]), out.get("outcome"))
+
+    started = ledger_call({"call": "start_run", "workflow_name": WORKFLOW})
+    if started is None:
+        run["outcome"] = "ledger_failed"
+        return run
+    if started["decision"] == "already_succeeded":
+        run["outcome"] = "already_succeeded"
+        if "already_succeeded_fails" in plants:
+            return finish("failed", "already_succeeded")
+        return run
+
+    lists = []
+    for family in config["families"]:
+        arguments = {"state": "open", "family": family}
+        answer = lite_call(env, LIST_TOOL, arguments)
+        run["calls"].append({"step": "lite:" + LIST_TOOL, "body": arguments, "answer": answer, "continue": None})
+        lists.append(answer)
+    pick = step("investigation-request-pick", {"lists": lists, "families": config["families"]})
+    if not (pick or {}).get("continue"):
+        return stop(pick)
+    request_id = pick["request"]["request_id"]
+    if env["case"].preclaim:
+        lite_call(env, oc.CLAIM_TOOL, {"request_id": request_id, "agent_id": "another-agent"})
+    claim_out = step("oncall-claim", {"request_id": request_id})
+    if not (claim_out or {}).get("continue"):
+        return stop(claim_out)
+    state["claimed"] = True
+    claim = claim_out["claim"]
+
+    window = step("oncall-window", {"claim": claim})
+    if not (window or {}).get("continue"):
+        return stop(window)
+    entry = window["entry"]
+    for read in window["log_reads"]:
+        log = step("morning-check-read-collection-log", read)
+        entry["collection_logs"][read["collector"]] = (log or {}).get("collection_log") or {
+            "status": "error", "message": "the log read gave no answer"}
+    mapped = step("morning-check-lite-to-gate", entry)
+    if not (mapped or {}).get("gate_input"):
+        return stop(mapped)
+    gate = step("collection-health-gate", mapped["gate_input"])
+    to_finding = step("investigation-request-to-finding", {"claim": claim, "max_brief_bytes": config["max_brief_bytes"]})
+    if not (to_finding or {}).get("continue"):
+        return stop(to_finding)
+
+    investigation = number_check = None
+    if (gate or {}).get("continue") is True or "gate_ignored" in plants:
+        finding = to_finding["finding"]["finding"]
+        env["models"].mkdir(parents=True, exist_ok=True)
+        model = env["case"].model or model_text(67300)  # only a plant that skips the gate gets here with no answer written
+        (env["models"] / f"{finding['id']}.json").write_text(json.dumps(model(finding)), encoding="utf-8")
+        investigation = step("investigation-step", to_finding["finding"])
+        if (investigation or {}).get("continue") is not True and (investigation or {}).get("status") in ("error", "precondition", None):
+            return stop({"status": (investigation or {}).get("status") or "error", "outcome": "investigation_failed"})
+        if investigation.get("continue") is True:
+            checked = step("morning-check-check-input", {"finding": {"server": finding["server"], "data": to_finding["page"],
+                                                                     "investigate": to_finding["finding"]},
+                                                         "investigation": investigation})
+            if (checked or {}).get("continue") is True:
+                number_check = step("number-check", checked["number_check_input"])
+    report = step("investigation-report", {"claim": claim, "gate": gate, "number_check": number_check,
+                                           "investigation": investigation})
+    if not (report or {}).get("continue"):
+        return stop(report)
+    write_body = {"request_id": request_id, "report": report["submit"], "request": claim["brief"]["request"]}
+    effect = {"call": "begin_step", "step_name": "oncall-submit", "effect_key": f"submit:{request_id}",
+              "stale_after_seconds": 300 if "stale_300" in plants else STALE_AFTER_SECONDS,
+              "take_over_stale": 0 if "stale_300" in plants else 1}
+    submitting = {"submit": report["submit"]}
+    if "submit_before_write" in plants:
+        submitted = step("oncall-submit", submitting)
+        write = step("oncall-write-report", write_body)
+        if not (write or {}).get("continue"):
+            return stop(write)
+        return finish(oc.ledger_end(submitted["status"], submitted.get("outcome"), True), submitted.get("outcome"))
+    write = step("oncall-write-report", write_body)
+    if not (write or {}).get("continue"):
+        return stop(write)
+
+    if "no_effect_key" in plants:
+        submitted = step("oncall-submit", submitting)
+        return finish(oc.ledger_end(submitted["status"], submitted.get("outcome"), True), submitted.get("outcome"))
+    began = ledger_call(effect)
+    if began is None:
+        run["outcome"] = "ledger_failed"
+        return finish("failed", "ledger_failed")
+    if began["decision"] == "already_done":
+        return finish("succeeded", "already_submitted")
+    if began["decision"] != "go":
+        return finish("incomplete", "submit_in_progress")
+    submitted = step("oncall-submit", submitting)
+    key = {"effect_key": effect["effect_key"], "attempt": began["attempts"]}
+    if (submitted or {}).get("continue") is True:
+        ledger_call({"call": "finish_step", **key, "step_status": "finished"})
+        return stop(submitted)
+    if (submitted or {}).get("outcome") == "submit_failed":
+        # A failed call may have reached Lite, so the claim stays begun (README of run-ledger: no finish_step after an outcome that
+        # is not known). The next run takes it over after the stale limit, and Lite's own key makes the second submit safe.
+        if "failed_submit_finishes_step" in plants:
+            ledger_call({"call": "finish_step", **key, "step_status": "failed"})
+        return stop(submitted)
+    ledger_call({"call": "finish_step", **key, "step_status": "failed"})  # refused or not served: the report surely did not go
+    return stop(submitted)
+
+
+def normalized(value, execution_id, tmp):
+    """The value with the execution id, the temporary folder and the figures that differ run to run replaced."""
+    tmp_text = str(tmp)
+    variants = {tmp_text, tmp_text.replace("\\", "/"), tmp_text.replace("\\", "\\\\")}
+
+    def walk(item, key=None):
+        if isinstance(item, dict):
+            return {k: ("<normalized>" if k in ("cost_usd", "duration_ms") and isinstance(v, (int, float)) else walk(v, k))
+                    for k, v in item.items()}
+        if isinstance(item, list):
+            return [walk(v) for v in item]
+        if isinstance(item, str):
+            text = item.replace(execution_id, "<execution_id>")
+            for variant in sorted(variants, key=len, reverse=True):
+                text = text.replace(variant, "<tmp>")
+            return text
+        return item
+    return walk(value)
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def read_text(path):
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submit=False):
+    """Runs the case once from a fresh replay and returns its row of the fixture. `after` is a function of (env, ledger) that runs
+    a flow first on the same replay (the second run of a night), and the row is the run that follows it. `dead_submit` points
+    oncall-submit at a port that nothing listens on, so its call fails (outcome submit_failed)."""
+    import uuid
+    execution_id = execution_id or str(uuid.uuid4())
+    ledger = ledger or LedgerStub()
+    with tempfile.TemporaryDirectory() as folder, environment(case, Path(folder), tools=case.tools) as env:
+        if dead_submit:
+            dead = Path(folder) / "dead.json"
+            dead.write_text(json.dumps({**json.loads(env["runner_config"].read_text(encoding="utf-8")),
+                                        "lite_mcp_url": "http://127.0.0.1:9/"}), encoding="utf-8")
+            env["step_configs"]["oncall-submit"] = dead
+        if after:
+            after(env, ledger)
+            ledger.calls.clear()
+        run = run_flow(env, ledger, execution_id, plants)
+        reports = env["reports"]
+        request_id = json.loads((NIGHT_DIR / "investigation.json").read_text(encoding="utf-8"))["request_id"]
+        row = {"calls": run["calls"], "outcome": run["outcome"], "run_status": run["run_status"], "run_key": run["run_key"],
+               "submit_file": read_json(env["submit_file"]), "report_md": read_text(reports / f"{request_id}.md"),
+               "report_json": read_json(reports / f"{request_id}.json"), "ledger": ledger.calls}
+        return normalized(row, execution_id, env["tmp"])
+
+
+def second_run_setup(env, ledger):
+    run_flow(env, ledger, "setup-run")
+
+
+def generate():
+    """The whole fixture: the six cases, and a second run with no open request, each from a fresh replay."""
+    cases = {c.name: play(c) for c in CASES}
+    cases["second-run-no-open-request"] = play(CASES[0], after=second_run_setup)
+    return {"format": 1, "night": NIGHT, "engine": ENGINE, "workflow_name": WORKFLOW, "agent_id": oc.load_config()["agent_id"],
+            "cases": cases}
+
+
+def dump(doc):
+    return json.dumps(doc, indent=1, sort_keys=True, ensure_ascii=True) + "\n"
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--write"]:
+        PARITY.write_text(dump(generate()), encoding="utf-8", newline="\n")
+    else:
+        sys.exit("usage: python engines/oncall/tests/flow_driver.py --write")

@@ -114,6 +114,21 @@
       "name": "oncall-write-report",
       "command": ["python", "engines/oncall/oncall_write_report.py"],
       "timeout_seconds": 30
+    },
+    {
+      "name": "investigation-request-pick",
+      "command": ["python", "components/investigation-request/request.py", "pick"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "investigation-request-to-finding",
+      "command": ["python", "components/investigation-request/request.py", "to-finding"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "investigation-report",
+      "command": ["python", "components/investigation-report/report.py"],
+      "timeout_seconds": 30
     }
   ]
 }
