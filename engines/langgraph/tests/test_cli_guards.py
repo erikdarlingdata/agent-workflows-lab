@@ -970,7 +970,7 @@ def main():
     finally:
         runner.terminate()
         runner.wait(timeout=15)
-    return 0 if all(results.values()) and len(results) == 12 else 1
+    return 0 if all(results.values()) and len(results) == 13 else 1
 
 
 if __name__ == "__main__":
