@@ -1,0 +1,20 @@
+{
+  "description": "The reader takes 2/5 as one token, and the name a 2 ends inside it, so the name is not blanked and the claim 2/5 is checked against the data, which does not hold it. No dot or comma is beside the name, so only the token that crosses the end of the hit keeps it. Blanking it would leave the 5, and the data supports that (#48).",
+  "input": {
+    "data": {
+      "split": 5
+    },
+    "ignore": [
+      "a 2"
+    ],
+    "report": "It was a 2/5 split."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "2/5"
+    ]
+  }
+}

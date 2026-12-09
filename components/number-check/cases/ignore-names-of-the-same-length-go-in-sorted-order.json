@@ -1,0 +1,21 @@
+{
+  "description": "The names x 5k and Q1 x have the same length and overlap in the report. They go in sorted order, so Q1 x is blanked first on every run, x 5k is then not found, and the claim 5k is checked against the data, which holds 3 only. An order taken from the set would change with the hash seed of the run, and with x 5k first the 5k would be hidden (#48).",
+  "input": {
+    "data": {
+      "waits": 3
+    },
+    "ignore": [
+      "x 5k",
+      "Q1 x"
+    ],
+    "report": "On Q1 x 5k reads and 3 waits."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "5k"
+    ]
+  }
+}

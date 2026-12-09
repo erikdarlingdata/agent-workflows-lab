@@ -657,19 +657,26 @@ def read_input(doc, problems):
     return doc["data"], doc["report"], allow_texts, doc.get("numbers_required", False), ignore
 
 
-def touches_a_word(report, start, end):
+def touches_a_word(report, start, end, tokens):
     """Whether the hit at report[start:end] is not at the edge of a word. A letter or a digit right beside it is part of
-    the word (`e 5` in `the 5`). So is a token that the number reader takes from the report as it is now (`find_tokens`)
-    and that crosses an edge of the hit: the hit is at an edge only when every token that overlaps it starts and ends
-    inside it. Blanking the hit would otherwise cut the head or the tail off that token, and the rest would read as
-    another number or as none: `5k` in `2.5k`, `.5k` or `2/5k`, `5 GB` in `.5 GB`, `500 rows` in `2,500 rows` and `a 2`
-    in `a 2,500 row table`. Where the reader takes the name as a token of its own (`5k` in `2-5k`, `2:5k`, `2+5k` or
-    `2 5k`), the hit is at an edge. A full stop after a name (`on server SRV01.`) is in no token, so it is an edge."""
+    the word (`e 5` in `the 5`). So is a dot or a comma with a digit beyond it, because inside a number that is a decimal
+    point or a separator, also where the reader splits the number there (`5k` in `1,5k` or `5k.5`, `a 1` in `a 1,5 ms`).
+    So is a token of `tokens`, the tokens that the number reader (`find_tokens`) takes from the report before the first
+    hit of the name is blanked, that crosses an edge of the hit: the hit is at an edge only when every token that
+    overlaps it starts and ends inside it. Blanking the hit would otherwise cut the head or the tail off that number, and
+    the rest would read as another number or as none: `5k` in `2.5k`, `.5k`, `1,5k` or `2/5k`, `5 GB` in `.5 GB`,
+    `500 rows` in `2,500 rows` and `a 2` in `a 2,500 row table` or `a 2/5 split`. Where the reader takes the name as a
+    token of its own (`5k` in `2-5k`, `2:5k`, `2+5k` or `2 5k`), the hit is at an edge. A full stop after a name
+    (`on server SRV01.`) is in no token and has no digit after it, so it is an edge."""
     if start > 0 and report[start - 1].isalnum():
         return True
     if end < len(report) and report[end].isalnum():
         return True
-    for token in find_tokens(report):
+    if start > 1 and report[start - 1] in ".," and report[start - 2].isdigit():
+        return True  # a decimal point or a separator with a digit before it
+    if end + 1 < len(report) and report[end] in ".," and report[end + 1].isdigit():
+        return True  # a decimal point or a separator with a digit after it
+    for token in tokens:
         if token.start < start < token.end:
             return True  # the token crosses the start of the hit
         if token.start < end < token.end:
@@ -686,18 +693,22 @@ def blank_ignored(report, ignore_texts):
     number wherever the report writes it. A string with no digit (a database named `k`, `e` or `million`) is not ignored
     either: it has no number to hide, and blanking it would cut a magnitude, an exponent or a number word off a claim
     (`k` would turn `5k` into 5). A hit is blanked only when it is at the edge of a word (`touches_a_word`): no letter or
-    digit is beside it, and no token that the number reader takes from the report, as it is just before that hit is
-    blanked, crosses either edge of it. So a name does not hide text inside another word (`e 5` in `the 5`, `96 a` in
-    `96 active`) or a part of a number (`5k` in `2.5k` or `.5k`, `500 rows` in `2,500 rows`), but it does hide a number
-    that the reader takes as a token of its own (`5k` in `2-5k`). The longest string goes first, so a name that holds
-    another is blanked whole."""
-    for text in sorted(set(ignore_texts), key=len, reverse=True):
+    digit is beside it, no dot or comma with a digit beyond it is beside it, and no token that the number reader takes
+    from the report, as it is before the first hit of that name is blanked, crosses either edge of it. So a name does not
+    hide text inside another word (`e 5` in `the 5`, `96 a` in `96 active`) or a part of a number (`5k` in `2.5k`, `.5k`
+    or `1,5k`, `500 rows` in `2,500 rows`), but it does hide a number that the reader takes as a token of its own (`5k`
+    in `2-5k`). The longest string goes first, so a name that holds another is blanked whole, and two strings of the same
+    length go in sorted order, so the result does not change with the order of the list or the hash seed of the run."""
+    for text in sorted(set(ignore_texts), key=lambda name: (-len(name), name)):
         if not (any(c.isalpha() for c in text) and any(c.isdigit() for c in text)):
             continue
         start = report.find(text)
+        if start == -1:
+            continue
+        tokens = find_tokens(report)  # once per name, before its first hit is blanked
         while start != -1:
             end = start + len(text)
-            if not touches_a_word(report, start, end):
+            if not touches_a_word(report, start, end, tokens):
                 report = report[:start] + " " * len(text) + report[end:]
                 start = report.find(text, end)
             else:

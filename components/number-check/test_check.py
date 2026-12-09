@@ -30,9 +30,9 @@ CHECK = os.path.join(HERE, "check.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 179
+MIN_CASES = 182
 
-PLANTED_DEFECTS = 138
+PLANTED_DEFECTS = 140
 
 
 def load_cases():
@@ -302,19 +302,19 @@ def blanking_without(rule):
     return blank
 
 
-def word_edge_is_a_letter_or_digit_only(report, start, end):
+def word_edge_is_a_letter_or_digit_only(report, start, end, tokens):
     """The word edge of round 2: only a letter or a digit beside the hit is part of the word, so a dot or a comma inside a
     number counts as an edge."""
     return (start > 0 and report[start - 1].isalnum()) or (end < len(report) and report[end].isalnum())
 
 
-def word_edge_takes_any_dot_or_comma(report, start, end):
+def word_edge_takes_any_dot_or_comma(report, start, end, tokens):
     """A dot or a comma beside the hit is always part of the word, even a full stop at the end of a sentence."""
     return (start > 0 and (report[start - 1].isalnum() or report[start - 1] in ".,")) or (
         end < len(report) and (report[end].isalnum() or report[end] in ".,"))
 
 
-def word_edge_with_the_joiner_list(report, start, end):
+def word_edge_with_the_joiner_list(report, start, end, tokens):
     """The word edge of round 3 of PR 23 (#48): a dot or a comma with a digit beyond it joins the hit to a number, and
     nothing else does, so a number that starts with a dot or holds another joiner loses its head or its tail."""
     if start > 0 and (report[start - 1].isalnum() or (
@@ -327,16 +327,32 @@ def word_edge_with_the_joiner_list(report, start, end):
 def word_edge_without_a_token_edge(edge):
     """`touches_a_word` with one half of its token test off: a token that crosses the `start` or the `end` of the hit is
     not seen."""
-    def touches(report, start, end):
+    def touches(report, start, end, tokens):
         if (start > 0 and report[start - 1].isalnum()) or (end < len(report) and report[end].isalnum()):
             return True
-        for token in check.find_tokens(report):
+        for token in tokens:
             if edge != "start" and token.start < start < token.end:
                 return True
             if edge != "end" and token.start < end < token.end:
                 return True
         return False
     return touches
+
+
+def word_edge_without_the_dot_or_comma_test(report, start, end, tokens):
+    """`touches_a_word` with no test of a dot or a comma beside the hit: only a letter, a digit or a token across an edge
+    joins the hit to a word, so a name cuts a number that the reader splits at a decimal comma (`5k` in `1,5k`)."""
+    if (start > 0 and report[start - 1].isalnum()) or (end < len(report) and report[end].isalnum()):
+        return True
+    return any(token.start < start < token.end or token.start < end < token.end for token in tokens)
+
+
+def word_edge_without_the_end_token_test(report, start, end, tokens):
+    """`touches_a_word` with the end half of its token test off: a token that crosses the end of the hit is not seen, so
+    only a dot or a comma with a digit after it keeps a name off the head of a number (`a 2` in `a 2/5 split`)."""
+    if word_edge_with_the_joiner_list(report, start, end, tokens):
+        return True
+    return any(token.start < start < token.end for token in tokens)
 
 
 def decode_without_a_byte_order_mark(data):
@@ -814,6 +830,8 @@ DEFECTS = [
     ("only a dot or a comma joins a hit to a number", "touches_a_word", word_edge_with_the_joiner_list),
     ("a token across the start of a hit is not seen", "touches_a_word", word_edge_without_a_token_edge("start")),
     ("a token across the end of a hit is not seen", "touches_a_word", word_edge_without_a_token_edge("end")),
+    ("a dot or a comma with a digit beyond it is an edge", "touches_a_word", word_edge_without_the_dot_or_comma_test),
+    ("only a dot or a comma sees a number across the end of a hit", "touches_a_word", word_edge_without_the_end_token_test),
     ("the unsupported list stops at ten", "unsupported_entries", lambda report, missing: REAL_ENTRIES(report, missing[:10])),
     ("a UTF-8 file with a byte order mark is refused", "decode", decode_without_a_byte_order_mark),
     ("a time after T in a time stamp is read as numbers", "TOKEN_PATTERN", NO_TIME_AFTER_T),
@@ -960,6 +978,8 @@ CAUGHT_BY = {
     "only a dot or a comma joins a hit to a number": "ignore-name-does-not-cut-a-number-that-starts-with-a-dot",
     "a token across the start of a hit is not seen": "ignore-name-does-not-cut-a-number-that-starts-with-a-dot",
     "a token across the end of a hit is not seen": "ignore-name-that-ends-inside-a-number-is-not-blanked",
+    "a dot or a comma with a digit beyond it is an edge": "ignore-name-does-not-cut-a-number-with-a-decimal-comma",
+    "only a dot or a comma sees a number across the end of a hit": "ignore-name-does-not-cut-the-head-of-a-slashed-pair",
     "the unsupported list stops at ten": "many-unsupported",
     "a UTF-8 file with a byte order mark is refused": BOM_RULE,
     "a time after T in a time stamp is read as numbers": "timestamp-in-report",
