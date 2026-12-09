@@ -1620,17 +1620,16 @@
     {
      "answer": {
       "continue": true,
-      "kept": [],
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "wrote 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md, 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+       "wrote 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.md.tmp, 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.json.tmp"
       ],
       "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
       "status": "ok",
       "written": [
-       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md",
-       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.md.tmp",
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.json.tmp"
       ]
      },
      "body": {
@@ -1672,6 +1671,10 @@
       "continue": true,
       "lite_status": "reported",
       "outcome": "submitted",
+      "promoted": [
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md",
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+      ],
       "reasons": [
        "Lite answered reported for request 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4"
       ],
@@ -3226,7 +3229,7 @@
      "call": {
       "call": "finish_run",
       "run_key": "step-runner:<execution_id>",
-      "run_status": "incomplete",
+      "run_status": "failed",
       "workflow_name": "oncall"
      }
     }
@@ -3235,7 +3238,7 @@
    "report_json": null,
    "report_md": null,
    "run_key": "step-runner:<execution_id>",
-   "run_status": "incomplete",
+   "run_status": "failed",
    "submit_file": null
   },
   "earlier-report-number": {
@@ -5672,17 +5675,16 @@
     {
      "answer": {
       "continue": true,
-      "kept": [],
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "wrote 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md, 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+       "wrote 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.md.tmp, 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.json.tmp"
       ],
       "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
       "status": "ok",
       "written": [
-       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md",
-       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.md.tmp",
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.json.tmp"
       ]
      },
      "body": {
@@ -5724,6 +5726,10 @@
       "continue": true,
       "lite_status": "reported",
       "outcome": "submitted",
+      "promoted": [
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md",
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+      ],
       "reasons": [
        "Lite answered reported for request 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4"
       ],
@@ -8232,17 +8238,16 @@
     {
      "answer": {
       "continue": true,
-      "kept": [],
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "wrote 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md, 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+       "wrote 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.md.tmp, 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.json.tmp"
       ],
       "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
       "status": "ok",
       "written": [
-       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md",
-       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.md.tmp",
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.json.tmp"
       ]
      },
      "body": {
@@ -8284,6 +8289,10 @@
       "continue": true,
       "lite_status": "reported",
       "outcome": "submitted",
+      "promoted": [
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md",
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+      ],
       "reasons": [
        "Lite answered reported for request 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4"
       ],
@@ -10849,17 +10858,16 @@
     {
      "answer": {
       "continue": true,
-      "kept": [],
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "wrote 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md, 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+       "wrote 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.md.tmp, 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.json.tmp"
       ],
       "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
       "status": "ok",
       "written": [
-       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md",
-       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.md.tmp",
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.c2f81d36-9e47-4a05-b1d8-60a7e3f25c19.json.tmp"
       ]
      },
      "body": {
@@ -10901,6 +10909,10 @@
       "continue": true,
       "lite_status": "reported",
       "outcome": "submitted",
+      "promoted": [
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.md",
+       "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4.json"
+      ],
       "reasons": [
        "Lite answered reported for request 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4"
       ],
