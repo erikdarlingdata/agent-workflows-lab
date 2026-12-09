@@ -8,7 +8,7 @@ It makes throwaway logins and one throwaway user-defined server role, all named 
 prefix awl_pcheck_. It runs the check batch of the install script against each login, and
 checks the answers and the decision: a plain login passes, and a login with IMPERSONATE on
 sa, with CONTROL on sa, with ALTER, CONTROL or TAKE OWNERSHIP on a server role that holds CONTROL SERVER, or
-with VIEW SERVER STATE stops. Then it drops everything it made, also when a check fails.
+with VIEW SERVER STATE stops, and so does a right on a login or a server role that has a dot in its name. Then it drops everything it made, also when a check fails.
 It touches nothing else: sa only gets a grant to a throwaway login, and the grant goes when
 the login is dropped.
 
@@ -162,7 +162,7 @@ DECLARE
                     FROM sys.server_principals AS p
                     WHERE p.type IN (N''S'', N''U'', N''G'')
                     AND   p.principal_id <> SUSER_ID()
-                    AND   HAS_PERMS_BY_NAME(p.name, N''LOGIN'', N''IMPERSONATE'') = 1
+                    AND   ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''IMPERSONATE''), 1) = 1
                 ),
                 @alterable_roles =
                 (
@@ -174,8 +174,8 @@ DECLARE
                     AND   r.name <> N''public''
                     AND
                     (
-                        HAS_PERMS_BY_NAME(r.name, N''SERVER ROLE'', N''ALTER'') = 1
-                        OR HAS_PERMS_BY_NAME(r.name, N''SERVER ROLE'', N''TAKE OWNERSHIP'') = 1
+                        ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''ALTER''), 1) = 1
+                        OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''TAKE OWNERSHIP''), 1) = 1
                     )
                 );
 
@@ -248,7 +248,9 @@ VALUES
     (4, N'ALTER on a role that holds CONTROL SERVER stops', @prefix + N'role_alter', 1, 0, 0, 0, 0, 0, 1, NULL),
     (5, N'CONTROL on a role that holds CONTROL SERVER stops', @prefix + N'role_control', 1, 0, 0, 0, 0, 0, 1, NULL),
     (6, N'VIEW SERVER STATE stops and the right is named', @prefix + N'view_state', 1, 0, 0, 1, 100, 0, 0, N'%VIEW SERVER STATE%'),
-    (7, N'TAKE OWNERSHIP on a role that holds CONTROL SERVER stops', @prefix + N'role_owner', 1, 0, 0, 0, 0, 0, 1, NULL);
+    (7, N'TAKE OWNERSHIP on a role that holds CONTROL SERVER stops', @prefix + N'role_owner', 1, 0, 0, 0, 0, 0, 1, NULL),
+    (8, N'IMPERSONATE on a login with a dot in its name stops', @prefix + N'imp_dot', 1, 0, 0, 0, 0, 1, 0, NULL),
+    (9, N'ALTER on a role with a dot in its name stops', @prefix + N'role_dot_alter', 1, 0, 0, 0, 0, 0, 1, NULL);
 
 SELECT
     @case_count = COUNT_BIG(*)
@@ -335,6 +337,35 @@ BEGIN
 
         SELECT
             @sql = N'GRANT VIEW SERVER STATE TO ' + QUOTENAME(@prefix + N'view_state') + N';';
+
+        EXECUTE sys.sp_executesql
+            @sql;
+
+        /* A login and a role with a dot in the name, and a right on each. The check batch passes the names to
+           HAS_PERMS_BY_NAME, which reads a dot as the separator of a multi-part name, so a name that is not quoted
+           answers 0 for a right the account holds. */
+        SELECT
+            @password = CONVERT(nvarchar(36), NEWID()) + N'-' + CONVERT(nvarchar(36), NEWID()),
+            @sql = N'CREATE LOGIN ' + QUOTENAME(@prefix + N'target.dot') + N' WITH PASSWORD = N''' + @password + N''', CHECK_POLICY = OFF;';
+
+        EXECUTE sys.sp_executesql
+            @sql;
+
+        SELECT
+            @password = NULL,
+            @sql = N'CREATE SERVER ROLE ' + QUOTENAME(@prefix + N'role.dot') + N';';
+
+        EXECUTE sys.sp_executesql
+            @sql;
+
+        SELECT
+            @sql = N'GRANT IMPERSONATE ON LOGIN::' + QUOTENAME(@prefix + N'target.dot') + N' TO ' + QUOTENAME(@prefix + N'imp_dot') + N';';
+
+        EXECUTE sys.sp_executesql
+            @sql;
+
+        SELECT
+            @sql = N'GRANT ALTER ON SERVER ROLE::' + QUOTENAME(@prefix + N'role.dot') + N' TO ' + QUOTENAME(@prefix + N'role_dot_alter') + N';';
 
         EXECUTE sys.sp_executesql
             @sql;

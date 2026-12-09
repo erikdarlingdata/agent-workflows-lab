@@ -2646,8 +2646,8 @@ INSTALL_PLANTS = [
     ("@right_names is not in the parameter list", "install", "@right_names nvarchar(max) OUTPUT, ", ""),
     ("the text of 50110 leaves out the names", "install", "ISNULL(N' (' + @right_names + N')', N'')", "N''"),
     ("the rights of public are read on every class", "install", "WHERE sp.class = 100 AND", "WHERE"),
-    ("the roles are not read for TAKE OWNERSHIP", "install", "OR HAS_PERMS_BY_NAME(r.name, N''SERVER ROLE'', N''TAKE OWNERSHIP'') = 1", "OR 1 = 0"),
-    ("the roles are read for another right", "install", "N''SERVER ROLE'', N''ALTER'') = 1", "N''SERVER ROLE'', N''VIEW DEFINITION'') = 1"),
+    ("the roles are not read for TAKE OWNERSHIP", "install", "OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''TAKE OWNERSHIP''), 1) = 1", "OR 1 = 0"),
+    ("the roles are read for another right", "install", "N''SERVER ROLE'', N''ALTER''), 1) = 1", "N''SERVER ROLE'', N''VIEW DEFINITION''), 1) = 1"),
     ("the live test checks fixed roles too", "live", "r.is_fixed_role = 0", "r.is_fixed_role = 1"),
     # From field-1's review of PR 70 (#72, plant Q5): the NULL test is the first IF before a THROW 50112, so a second one after it, on
     # @right_names, which is NULL for every good account, stops every good account and the compare of the first one does not see it.
@@ -2981,9 +2981,9 @@ def install_problems(install, live):
         problems.append("the text of 50110 does not hold the names of the rights")
     if "FOR XML PATH(N''''), TYPE" not in install:
         problems.append("the names of the rights are not built with FOR XML PATH")
-    if "N''SERVER ROLE'', N''ALTER'') = 1" not in check.group(1):
+    if "N''SERVER ROLE'', N''ALTER''), 1) = 1" not in check.group(1):
         problems.append("the user-defined server roles are not read for ALTER")
-    if "N''SERVER ROLE'', N''TAKE OWNERSHIP'') = 1" not in check.group(1):
+    if "N''SERVER ROLE'', N''TAKE OWNERSHIP''), 1) = 1" not in check.group(1):
         problems.append("the user-defined server roles are not read for TAKE OWNERSHIP")
     if "sp.class = 100" not in check.group(1):
         problems.append("the rights of public are not read on the server class")

@@ -37,7 +37,14 @@ proxy_account   a Windows account (DOMAIN\name or MACHINE\name) that already exi
                 credential batch below.
 proxy_password  the password of that account. Empty with none or remove. With a proxy, set it in the
                 environment of the sqlcmd session and leave it off the command line. It may not
-                hold a single quote. It appears in one batch only, the one that holds
+                hold a single quote. The script does not check that it is set: a check in the
+                script would put the password in the text of its own statement, where an Extended
+                Events session that records batch text holds it. Run a step before sqlcmd that
+                stops when the variable is empty or not set, because the Go sqlcmd (v1.9.0)
+                leaves the name of an unset variable in the text, and the credential would get
+                that text as its secret. In a command prompt:
+                    if not defined proxy_password (echo Set proxy_password first) else sqlcmd ...
+                It appears in one batch only, the one that holds
                 CREATE CREDENTIAL or ALTER CREDENTIAL. The engine keeps that batch out of the
                 plan cache and the query statistics. An Extended Events session or a trace
                 that records batch text may see it, so run this script when none does,
@@ -184,7 +191,8 @@ DECLARE
     @other_rights bigint = NULL,
     @right_names nvarchar(max) = NULL,
     @impersonable bigint = NULL,
-    @alterable_roles bigint = NULL;
+    @alterable_roles bigint = NULL,
+    @made_login bit = 0;
 
 IF @proxy_account NOT IN (N'none', N'remove')
 BEGIN
@@ -194,206 +202,247 @@ BEGIN
     END;
 
     /*
-    The login is made from the Windows account. A name that is not a Windows account
-    fails here with the engine's own error. The script makes no Windows account.
+    From the login to the last stop of the rights check, an error ends in the CATCH at the
+    end of this block, which drops the login when this run made it, so a refused account
+    does not keep a login, and then rethrows the same error. The user and the role member
+    come after the block, so the drop never meets a user.
     */
-    IF SUSER_ID(@proxy_account) IS NULL
-    BEGIN
+    BEGIN TRY
+        /*
+        The login is made from the Windows account. A name that is not a Windows account
+        fails here with the engine's own error. The script makes no Windows account.
+        */
+        IF SUSER_ID(@proxy_account) IS NULL
+        BEGIN
+            SELECT
+                @sql =
+                    N'CREATE LOGIN ' +
+                    QUOTENAME(@proxy_account) +
+                    N' FROM WINDOWS;';
+
+            EXECUTE sys.sp_executesql
+                @sql;
+
+            SELECT
+                @made_login = 1;
+        END;
+
+        /*
+        The rights are read as the account itself. IS_SRVROLEMEMBER with a login name, and the
+        rows of sys.server_role_members and sys.server_permissions, see only what the login holds
+        in its own name, so a right that comes through a Windows group would pass. Under
+        EXECUTE AS LOGIN the engine counts the groups. The account has no user in this database
+        yet, and a login with no user here cannot run anything here, so the batch that becomes the
+        account runs in master, where guest always exists. Each result comes back in an output
+        variable, the batch reverts, and only then is anything thrown, so a stop never leaves the
+        script running as the account. When the script cannot become the account, or a check gives
+        no answer, it cannot see the rights, and it stops.
+
+        HAS_PERMS_BY_NAME takes the name of the securable as a multi-part name, so each name goes in
+        through QUOTENAME. A login or role with a dot in its name (a Windows login such as DOMAIN\first.last)
+        answers 0 when the name is not quoted, so a right on it was never counted. A check that gives
+        no answer counts as a right, so it stops the script, the same as a right found: ISNULL(..., 1).
+        */
         SELECT
             @sql =
-                N'CREATE LOGIN ' +
-                QUOTENAME(@proxy_account) +
-                N' FROM WINDOWS;';
-
-        EXECUTE sys.sp_executesql
-            @sql;
-    END;
-
-    /*
-    The rights are read as the account itself. IS_SRVROLEMEMBER with a login name, and the
-    rows of sys.server_role_members and sys.server_permissions, see only what the login holds
-    in its own name, so a right that comes through a Windows group would pass. Under
-    EXECUTE AS LOGIN the engine counts the groups. The account has no user in this database
-    yet, and a login with no user here cannot run anything here, so the batch that becomes the
-    account runs in master, where guest always exists. Each result comes back in an output
-    variable, the batch reverts, and only then is anything thrown, so a stop never leaves the
-    script running as the account. When the script cannot become the account, or a check gives
-    no answer, it cannot see the rights, and it stops.
-    */
-    SELECT
-        @sql =
-            N'
-            DECLARE
-                @counted TABLE
-            (
-                permission_name nvarchar(128) NOT NULL
-            );
-
-            EXECUTE AS LOGIN = @account;
-
-            INSERT
-                @counted
-            (
-                permission_name
-            )
-            SELECT
-                mp.permission_name
-            FROM sys.fn_my_permissions(NULL, N''SERVER'') AS mp
-            WHERE mp.permission_name <> N''CONNECT SQL''
-            AND   NOT EXISTS
-            (
-                SELECT
-                    1/0
-                FROM sys.server_permissions AS sp
-                WHERE sp.class = 100
-                AND   sp.grantee_principal_id = SUSER_ID(N''public'')
-                AND   sp.state IN (N''G'', N''W'')
-                AND   sp.permission_name = mp.permission_name COLLATE DATABASE_DEFAULT
-            );
-
-            SELECT
-                @is_sysadmin = IS_SRVROLEMEMBER(N''sysadmin''),
-                @has_control = HAS_PERMS_BY_NAME(NULL, NULL, N''CONTROL SERVER''),
-                @other_roles =
+                N'
+                DECLARE
+                    @counted TABLE
                 (
-                    SELECT
-                        COUNT_BIG(*)
-                    FROM sys.login_token AS lt
-                    WHERE lt.type = N''SERVER ROLE''
-                    AND   lt.name <> N''public''
-                ),
-                @other_rights =
-                (
-                    SELECT
-                        COUNT_BIG(*)
-                    FROM @counted AS c
-                ),
-                @right_names =
-                STUFF
-                (
-                    (
-                        SELECT
-                            N'', '' + c.permission_name
-                        FROM @counted AS c
-                        ORDER BY
-                            c.permission_name
-                        FOR XML
-                            PATH(N''''),
-                            TYPE
-                    ).value(N''.'', N''nvarchar(max)''),
-                    1,
-                    2,
-                    N''''
-                ),
-                @impersonable =
-                (
-                    SELECT
-                        COUNT_BIG(*)
-                    FROM sys.server_principals AS p
-                    WHERE p.type IN (N''S'', N''U'', N''G'')
-                    AND   p.principal_id <> SUSER_ID()
-                    AND   HAS_PERMS_BY_NAME(p.name, N''LOGIN'', N''IMPERSONATE'') = 1
-                ),
-                @alterable_roles =
-                (
-                    SELECT
-                        COUNT_BIG(*)
-                    FROM sys.server_principals AS r
-                    WHERE r.type = N''R''
-                    AND   r.is_fixed_role = 0
-                    AND   r.name <> N''public''
-                    AND
-                    (
-                        HAS_PERMS_BY_NAME(r.name, N''SERVER ROLE'', N''ALTER'') = 1
-                        OR HAS_PERMS_BY_NAME(r.name, N''SERVER ROLE'', N''TAKE OWNERSHIP'') = 1
-                    )
+                    permission_name nvarchar(128) NOT NULL
                 );
 
-            REVERT;
-            ';
+                EXECUTE AS LOGIN = @account;
 
-    BEGIN TRY
-        EXECUTE master.sys.sp_executesql
-            @sql,
-            N'@account sysname, @is_sysadmin integer OUTPUT, @has_control integer OUTPUT, @other_roles bigint OUTPUT, @other_rights bigint OUTPUT, @right_names nvarchar(max) OUTPUT, @impersonable bigint OUTPUT, @alterable_roles bigint OUTPUT',
-            @account = @proxy_account,
-            @is_sysadmin = @is_sysadmin OUTPUT,
-            @has_control = @has_control OUTPUT,
-            @other_roles = @other_roles OUTPUT,
-            @other_rights = @other_rights OUTPUT,
-            @right_names = @right_names OUTPUT,
-            @impersonable = @impersonable OUTPUT,
-            @alterable_roles = @alterable_roles OUTPUT;
+                INSERT
+                    @counted
+                (
+                    permission_name
+                )
+                SELECT
+                    mp.permission_name
+                FROM sys.fn_my_permissions(NULL, N''SERVER'') AS mp
+                WHERE mp.permission_name <> N''CONNECT SQL''
+                AND   NOT EXISTS
+                (
+                    SELECT
+                        1/0
+                    FROM sys.server_permissions AS sp
+                    WHERE sp.class = 100
+                    AND   sp.grantee_principal_id = SUSER_ID(N''public'')
+                    AND   sp.state IN (N''G'', N''W'')
+                    AND   sp.permission_name = mp.permission_name COLLATE DATABASE_DEFAULT
+                );
 
-        IF @is_sysadmin IS NULL
-        OR @has_control IS NULL
-        OR @other_roles IS NULL
-        OR @other_rights IS NULL
-        OR @impersonable IS NULL
-        OR @alterable_roles IS NULL
+                SELECT
+                    @is_sysadmin = IS_SRVROLEMEMBER(N''sysadmin''),
+                    @has_control = HAS_PERMS_BY_NAME(NULL, NULL, N''CONTROL SERVER''),
+                    @other_roles =
+                    (
+                        SELECT
+                            COUNT_BIG(*)
+                        FROM sys.login_token AS lt
+                        WHERE lt.type = N''SERVER ROLE''
+                        AND   lt.name <> N''public''
+                    ),
+                    @other_rights =
+                    (
+                        SELECT
+                            COUNT_BIG(*)
+                        FROM @counted AS c
+                    ),
+                    @right_names =
+                    STUFF
+                    (
+                        (
+                            SELECT
+                                N'', '' + c.permission_name
+                            FROM @counted AS c
+                            ORDER BY
+                                c.permission_name
+                            FOR XML
+                                PATH(N''''),
+                                TYPE
+                        ).value(N''.'', N''nvarchar(max)''),
+                        1,
+                        2,
+                        N''''
+                    ),
+                    @impersonable =
+                    (
+                        SELECT
+                            COUNT_BIG(*)
+                        FROM sys.server_principals AS p
+                        WHERE p.type IN (N''S'', N''U'', N''G'')
+                        AND   p.principal_id <> SUSER_ID()
+                        AND   ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(p.name), N''LOGIN'', N''IMPERSONATE''), 1) = 1
+                    ),
+                    @alterable_roles =
+                    (
+                        SELECT
+                            COUNT_BIG(*)
+                        FROM sys.server_principals AS r
+                        WHERE r.type = N''R''
+                        AND   r.is_fixed_role = 0
+                        AND   r.name <> N''public''
+                        AND
+                        (
+                            ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''ALTER''), 1) = 1
+                            OR ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(r.name), N''SERVER ROLE'', N''TAKE OWNERSHIP''), 1) = 1
+                        )
+                    );
+
+                REVERT;
+                ';
+
+        BEGIN TRY
+            EXECUTE master.sys.sp_executesql
+                @sql,
+                N'@account sysname, @is_sysadmin integer OUTPUT, @has_control integer OUTPUT, @other_roles bigint OUTPUT, @other_rights bigint OUTPUT, @right_names nvarchar(max) OUTPUT, @impersonable bigint OUTPUT, @alterable_roles bigint OUTPUT',
+                @account = @proxy_account,
+                @is_sysadmin = @is_sysadmin OUTPUT,
+                @has_control = @has_control OUTPUT,
+                @other_roles = @other_roles OUTPUT,
+                @other_rights = @other_rights OUTPUT,
+                @right_names = @right_names OUTPUT,
+                @impersonable = @impersonable OUTPUT,
+                @alterable_roles = @alterable_roles OUTPUT;
+
+            IF @is_sysadmin IS NULL
+            OR @has_control IS NULL
+            OR @other_roles IS NULL
+            OR @other_rights IS NULL
+            OR @impersonable IS NULL
+            OR @alterable_roles IS NULL
+            BEGIN
+                THROW 50112, N'A check of the account returned no answer.', 1;
+            END;
+        END TRY
+        BEGIN CATCH
+            SELECT
+                @message =
+                    N'The script could not see the rights of ' +
+                    @proxy_account +
+                    N', so it cannot tell whether the account holds more than the alarm needs. The engine said: ' +
+                    ERROR_MESSAGE();
+
+            THROW 50112, @message, 1;
+        END CATCH;
+
+        IF @is_sysadmin = 1
         BEGIN
-            THROW 50112, N'A check of the account returned no answer.', 1;
+            THROW 50108, N'The proxy account is a member of sysadmin, so a proxy would add no protection. Use an account with no server role.', 1;
+        END;
+
+        /*
+        Any other fixed or user server role, CONTROL SERVER, and any server right that public does
+        not hold, give the proxy more than the one procedure it needs. IMPERSONATE ANY LOGIN lets
+        the account become a sysadmin login, so a right counts even when no role holds it (#54).
+        CONNECT SQL is left out: every login holds it in its own name. fn_my_permissions lists
+        server-class rights only, and it also lists the rights that a right gives (VIEW SERVER STATE
+        gives two more), so when public holds such a right, a plain account counts the rights it gives
+        and the text below names them. A right on one login (IMPERSONATE or CONTROL on a sysadmin
+        login) has no row there. The count of other logins the account can impersonate closes that
+        case, and the count of user-defined server roles that the account can ALTER, or own with TAKE
+        OWNERSHIP, closes the same case for a role that holds CONTROL SERVER: the account can add itself
+        to it, or take it over with ALTER AUTHORIZATION and then add itself (#54). CONTROL implies both.
+        The owner of an empty role counts too, and the script stops, which is the safe direction.
+        A right on any other single securable (an endpoint, an availability group, a database) is
+        not checked.
+        */
+        IF @other_roles > 0
+        OR @has_control = 1
+        OR @other_rights > 0
+        OR @impersonable > 0
+        OR @alterable_roles > 0
+        BEGIN
+            SELECT
+                @message =
+                    N'The proxy account is in a server role, holds CONTROL SERVER, or holds a server right that public does not hold, or can impersonate another login, or can alter or own a user-defined server role, so a proxy would add more rights than the alarm needs. Use an account with no server role, no server right of its own, no right to impersonate a login and no right on a server role. Found: server roles ' +
+                    CONVERT(nvarchar(20), @other_roles) +
+                    N', CONTROL SERVER ' +
+                    CASE
+                        WHEN @has_control = 1
+                        THEN N'yes'
+                        ELSE N'no'
+                    END +
+                    N', logins it can impersonate ' +
+                    CONVERT(nvarchar(20), @impersonable) +
+                    N', user-defined server roles it can alter or own ' +
+                    CONVERT(nvarchar(20), @alterable_roles) +
+                    N', server rights ' +
+                    CONVERT(nvarchar(20), @other_rights) +
+                    ISNULL(N' (' + @right_names + N')', N'') +
+                    N'.';
+
+            THROW 50110, @message, 1;
         END;
     END TRY
     BEGIN CATCH
-        SELECT
-            @message =
-                N'The script could not see the rights of ' +
-                @proxy_account +
-                N', so it cannot tell whether the account holds more than the alarm needs. The engine said: ' +
-                ERROR_MESSAGE();
+        /*
+        An error between EXECUTE AS and REVERT leaves this session running as the account, and
+        a login cannot be dropped from there, so revert first. THROW with no arguments then raises
+        the error that was caught, with its own number and text.
+        */
+        WHILE SUSER_SNAME() <> ORIGINAL_LOGIN()
+        BEGIN
+            REVERT;
+        END;
 
-        THROW 50112, @message, 1;
+        IF @made_login = 1
+        BEGIN
+            SELECT
+                @sql =
+                    N'DROP LOGIN ' +
+                    QUOTENAME(@proxy_account) +
+                    N';';
+
+            EXECUTE sys.sp_executesql
+                @sql;
+        END;
+
+        THROW;
     END CATCH;
-
-    IF @is_sysadmin = 1
-    BEGIN
-        THROW 50108, N'The proxy account is a member of sysadmin, so a proxy would add no protection. Use an account with no server role.', 1;
-    END;
-
-    /*
-    Any other fixed or user server role, CONTROL SERVER, and any server right that public does
-    not hold, give the proxy more than the one procedure it needs. IMPERSONATE ANY LOGIN lets
-    the account become a sysadmin login, so a right counts even when no role holds it (#54).
-    CONNECT SQL is left out: every login holds it in its own name. fn_my_permissions lists
-    server-class rights only, and it also lists the rights that a right gives (VIEW SERVER STATE
-    gives two more), so when public holds such a right, a plain account counts the rights it gives
-    and the text below names them. A right on one login (IMPERSONATE or CONTROL on a sysadmin
-    login) has no row there. The count of other logins the account can impersonate closes that
-    case, and the count of user-defined server roles that the account can ALTER, or own with TAKE
-    OWNERSHIP, closes the same case for a role that holds CONTROL SERVER: the account can add itself
-    to it, or take it over with ALTER AUTHORIZATION and then add itself (#54). CONTROL implies both.
-    The owner of an empty role counts too, and the script stops, which is the safe direction.
-    A right on any other single securable (an endpoint, an availability group, a database) is
-    not checked.
-    */
-    IF @other_roles > 0
-    OR @has_control = 1
-    OR @other_rights > 0
-    OR @impersonable > 0
-    OR @alterable_roles > 0
-    BEGIN
-        SELECT
-            @message =
-                N'The proxy account is in a server role, holds CONTROL SERVER, or holds a server right that public does not hold, or can impersonate another login, or can alter or own a user-defined server role, so a proxy would add more rights than the alarm needs. Use an account with no server role, no server right of its own, no right to impersonate a login and no right on a server role. Found: server roles ' +
-                CONVERT(nvarchar(20), @other_roles) +
-                N', CONTROL SERVER ' +
-                CASE
-                    WHEN @has_control = 1
-                    THEN N'yes'
-                    ELSE N'no'
-                END +
-                N', logins it can impersonate ' +
-                CONVERT(nvarchar(20), @impersonable) +
-                N', user-defined server roles it can alter or own ' +
-                CONVERT(nvarchar(20), @alterable_roles) +
-                N', server rights ' +
-                CONVERT(nvarchar(20), @other_rights) +
-                ISNULL(N' (' + @right_names + N')', N'') +
-                N'.';
-
-        THROW 50110, @message, 1;
-    END;
 
     IF DATABASE_PRINCIPAL_ID(@proxy_account) IS NULL
     BEGIN
@@ -429,20 +478,17 @@ batch and nowhere else in the script. CREATE CREDENTIAL and ALTER CREDENTIAL are
 here, not built in a string for sp_executesql, so no other batch holds the password. A
 credential that exists gets the new identity and secret, so a rerun after a password change
 fixes the proxy. The secret is never printed.
+
+This batch holds no test of the password, on purpose. A test that compares the password with
+an empty string puts the password in the text of that IF statement, and an Extended Events
+session that records batch text then holds it. So the check that the password is set is a step
+before sqlcmd, see proxy_password in the header and the README. The Go sqlcmd leaves the name of an
+unset variable in the text, which would become the secret, so that step is not optional.
+No comment here may hold the variable in its dollar and bracket form, because sqlcmd puts the
+value in there too.
 */
 IF N'$(proxy_account)' NOT IN (N'none', N'remove')
 BEGIN
-    /*
-    A variable that is not set leaves its own reference text in the script with the Go sqlcmd, so the
-    second compare, split in two pieces so that sqlcmd does not read it as a reference, catches that
-    case (#497). Without it the credential gets that text as its secret, and every run fails to log on.
-    */
-    IF N'$(proxy_password)' = N''
-    OR N'$(proxy_password)' = N'$' + N'(proxy_password)'
-    BEGIN
-        THROW 50106, N'proxy_account is set and proxy_password is empty or not defined. Set the variable proxy_password in the environment of the sqlcmd session, with a value that is not empty, and run this again.', 1;
-    END;
-
     IF EXISTS
     (
         SELECT
