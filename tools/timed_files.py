@@ -68,14 +68,22 @@ def clock_names(tree):
             modules.update(a.asname or a.name for a in node.names if a.name == "time")
         elif isinstance(node, ast.ImportFrom) and node.module == "time" and node.level == 0:
             names.update(a.asname or a.name for a in node.names if a.name in CLOCKS)
+            # `from time import *` brings in every clock under its own name (#9).
+            if any(a.name == "*" for a in node.names):
+                names.update(CLOCKS)
     return modules, names
 
 
 def reads_a_clock(node, modules, names):
-    """True when the node uses a clock of those names, as `time.x` or as `x`. A call and a reference (`clock=time.monotonic`) both
-    count, because a bound read through the reference is as timed as a bound read by a call."""
+    """True when the node uses a clock of those names, as `time.x` or as `x`, or the clock of an event loop, as `loop.time()` (#9). A
+    call and a reference (`clock=time.monotonic`) both count, because a bound read through the reference is as timed as a bound read
+    by a call."""
     for sub in ast.walk(node):
         if isinstance(sub, ast.Attribute) and sub.attr in CLOCKS and isinstance(sub.value, ast.Name) and sub.value.id in modules:
+            return True
+        # asyncio's loop.time() is its monotonic clock. A receiver is a loop when its name says so: `loop`, `self.loop`,
+        # `asyncio.get_running_loop()`.
+        if isinstance(sub, ast.Attribute) and sub.attr == "time" and "loop" in ast.unparse(sub.value).lower():
             return True
         if isinstance(sub, ast.Name) and sub.id in names:
             return True
@@ -156,11 +164,15 @@ def timed_cases(source, siblings=()):
     classes are not cases of this file. Only the methods named test* of a
     top-level class that has a TestCase base count. A method is timed when its body, or any function it names and any function those
     name (a helper of the module, a method of `self` or `cls`, a method listed by name in a tuple or list that `self` or `cls` holds, as
-    in `getattr(self, name)()` over `self.NAMES`), reads a clock or runs a child script that does, or when a hook
+    in `getattr(self, name)()` over `self.NAMES`, when the name is a function and no string constant, #13; a method of a class of the file
+    that is named through a name that holds an instance of it, or through the class; a name that a module or class assigns a clock, a lambda or
+    a partial around one, #9), reads a clock (`from time import *` and a loop's `loop.time()` too) or runs a child script that does, or when a hook
     of its class (setUp, tearDown, setUpClass, tearDownClass) or of the module (setUpModule, tearDownModule) does, because a hook runs
     around every test it covers. A test that loops over planted defects is not one
     (loops_over_plants). Names are followed by name alone: two functions
-    that share a name are followed both, so the list errs towards more cases and never fewer."""
+    that share a name are followed both, so the list errs towards more cases and never fewer. A helper that the file reaches by another
+    path (a method of an object that a function returns, a clock kept in a dict) is not followed: a file
+    that has such a clock and no case at all still fails tools/test_timed_files.py, and a file that has other cases does not (#9)."""
     tree = ast.parse(source)
     trees = [tree] + [ast.parse(text) for text in siblings]
     modules, names = set(), set()
@@ -178,6 +190,24 @@ def timed_cases(source, siblings=()):
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     defs.setdefault(target.id, []).append(node)
+    # A name that a module or a class assigns a clock, or a lambda or a partial around one (`clock = time.perf_counter`), is a
+    # function that reads a clock: a test that calls `clock()` or `self.clock()` is timed (#9).
+    for each in trees:
+        for holder in [each] + [n for n in each.body if isinstance(n, ast.ClassDef)]:
+            for node in holder.body:
+                if isinstance(node, ast.Assign) and reads_a_clock(node.value, modules, names):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            defs.setdefault(target.id, []).append(node)
+    # The names of the classes of the files, and the names that hold an instance of one (`helper = Helper()`): `helper.wait()` names
+    # the method wait of a class of the file, as `self.wait()` does (#9).
+    classes = {n.name for each in trees for n in ast.walk(each) if isinstance(n, ast.ClassDef)}
+
+    def made_by_a_class(value):
+        return isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in classes
+
+    objects = {t.id for each in trees for n in ast.walk(each) if isinstance(n, ast.Assign) and made_by_a_class(n.value)
+               for t in n.targets if isinstance(t, ast.Name)}
 
     # A list or tuple of strings kept under a name (NAMES = ("a_problems", "b_problems")): a test that runs `getattr(self, name)()` over
     # `self.NAMES` calls each method it lists, and no `self.a_problems(` is written anywhere (#723).
@@ -205,10 +235,13 @@ def timed_cases(source, siblings=()):
         for sub in ast.walk(node):
             if isinstance(sub, ast.Name) and sub.id in defs:
                 found.add(sub.id)
-            elif isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name) and sub.value.id in ("self", "cls", *imported):
+            elif isinstance(sub, ast.Attribute) and (made_by_a_class(sub.value)
+                                                     or isinstance(sub.value, ast.Name) and sub.value.id in ("self", "cls", *imported, *classes, *objects)):
                 if sub.attr in defs:
                     found.add(sub.attr)
-                found.update(text for text in listed.get(node, {}).get(sub.attr, ()) if text in defs)
+                # Only a function can be run by its name: a string constant of the module that a tuple lists is no method (#13).
+                found.update(text for text in listed.get(node, {}).get(sub.attr, ())
+                             if any(isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef)) for d in defs.get(text, ())))
         return found
 
     # The names that reach a clock: a name is in once one of its functions reads one, then every name that names one that is in,
