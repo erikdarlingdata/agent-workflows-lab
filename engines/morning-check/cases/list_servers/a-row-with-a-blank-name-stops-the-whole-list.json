@@ -1,0 +1,17 @@
+{
+ "description": "A row whose server_name has no character but white space stops the list with status error, as the Windmill flow reads it, and no server is read: the good row before it is not given either.",
+ "input": {
+  "list": {"servers": [
+   {"server_name": "test-a", "display_name": null},
+   {"server_name": "  \t", "display_name": null}
+  ]},
+  "collectors": ["deadlocks"]
+ },
+ "expect": {
+  "status": "error",
+  "continue": false,
+  "servers": [],
+  "rows": [],
+  "messages": ["list_servers gave a row that names no server, so no server was read"]
+ }
+}

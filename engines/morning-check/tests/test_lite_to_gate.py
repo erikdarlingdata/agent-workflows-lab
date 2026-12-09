@@ -702,5 +702,94 @@ class StatusNotText(unittest.TestCase):
                                     f"the planted defect {description!r} passed every check")
 
 
+def records_of(doc):
+    """The input `doc` of today's shape (collection_logs) as the records of a for_each over the flat rows (#168, GW17 of #148):
+    `logs` is [{row: {server, display_name, collector}, log: the answer of read-collection-log}], one record for each collector
+    that collection_logs has. `schedules` stays as it is."""
+    records = [{"row": {"server": doc.get("server"), "display_name": None, "collector": collector},
+                "log": {"exit_code": 0, "status": "ok", "continue": True, "output": {"collection_log": answer}}}
+               for collector, answer in doc["collection_logs"].items()]
+    return {**{k: v for k, v in doc.items() if k != "collection_logs"}, "logs": records}
+
+
+def plant_caught(case, description, plant, name):
+    """True when the case `name` fails with `plant`, a module made from a changed copy of a file of the step."""
+    try:
+        return cb.mismatch(case["expect"], plant()) is not None
+    except Exception:
+        return True
+
+
+class RecordLogs(unittest.TestCase):
+    """The `logs` records of #168 and today's collection_logs give the same entry (#148, part 2a: no wiring changes)."""
+
+    def test_every_case_of_todays_shape_gives_the_same_output_as_records(self):
+        compared = 0
+        for path in cb.cases("lite_to_gate"):
+            case = cb.load(path)
+            doc = case["input"]
+            logs = doc.get("collection_logs")
+            # An answer that is empty or null is not a collection_log of the record: GW17 reads it as a failed read.
+            if "logs" in doc or not isinstance(logs, dict) or not all(logs.values()):
+                continue
+            with self.subTest(case=path.stem):
+                config = {**CONFIG, **case.get("config", {})}
+                self.assertEqual(lite_to_gate.run(records_of(copy.deepcopy(doc)), config), lite_to_gate.run(doc, config))
+                compared += 1
+        self.assertGreaterEqual(compared, 20)
+
+    def test_the_gate_reads_the_output_of_records_as_it_reads_todays(self):
+        case = cb.load(cb.MC / "cases" / "lite_to_gate" / "healthy-night-maps-every-field.json")
+        outputs = [lite_to_gate.run(records_of(copy.deepcopy(case["input"])), CONFIG), lite_to_gate.run(case["input"], CONFIG)]
+        gates = [subprocess.run([sys.executable, str(GATE)], input=json.dumps(o["gate_input"]).encode(), capture_output=True).stdout
+                 for o in outputs]
+        self.assertEqual(gates[0], gates[1])
+        self.assertIn("status", json.loads(gates[0]))
+
+    def test_the_command_line_reads_the_records(self):
+        case = cb.load(cb.MC / "cases" / "lite_to_gate" / "logs-records-give-the-gate-input-of-collection-logs.json")
+        code, out = cb.run_command_line("lite_to_gate.py", case["input"])
+        self.assertEqual((code, out["status"]), (0, "ok"))
+
+    # The rules of GW17 live in step_records.collection_logs_of, which this step reads `logs` through, so each plant changes
+    # the text of that file and the case of this step that names it must fail.
+    RECORD_PLANTS = [
+        ("server filter: the records of another server are kept",
+         'if key is None or controls.name_key(row.get("server")) != key or not isinstance(collector, str):',
+         "if not isinstance(collector, str):", "records-of-another-server-are-left-out"),
+        ("server filter: the server is compared as written, not by the name rule", 'controls.name_key(row.get("server")) != key',
+         'row.get("server") != server', "records-of-another-server-are-left-out"),
+        ("collector key: the records are keyed by the server", "found[collector] = given or", 'found[row.get("server")] = given or',
+         "logs-records-give-the-gate-input-of-collection-logs"),
+        ("duplicate: two records for one server and collector are accepted", "if collector in found:", "if False:",
+         "two-records-for-one-server-and-collector-are-a-precondition"),
+        ("no collection_log: a log with none reads as a clean empty log", 'given or {"status": "error", "message": NO_LOG}',
+         'given or {"runs": []}', "a-record-with-no-collection-log-is-a-failed-read"),
+        ("a list that is not records is accepted",
+         'if not isinstance(logs, list) or not all(isinstance(r, dict) and isinstance(r.get("row"), dict) for r in logs):',
+         "if not isinstance(logs, list):", "logs-that-are-not-records-are-a-precondition"),
+    ]
+
+    def test_each_planted_defect_fails_the_case_that_names_it(self):
+        for description, old, new, name in self.RECORD_PLANTS:
+            with self.subTest(defect=description):
+                case = cb.load(cb.MC / "cases" / "lite_to_gate" / f"{name}.json")
+                self.assertIsNone(cb.mismatch(case["expect"], lite_to_gate.run(case["input"], CONFIG)), name)
+                plant = cb.planted("step_records.py", old, new)
+
+                def run_planted():
+                    with mock.patch.object(lite_to_gate.step_records, "collection_logs_of", plant.collection_logs_of):
+                        return lite_to_gate.run(case["input"], CONFIG)
+                self.assertTrue(plant_caught(case, description, run_planted, name),
+                                f"the planted defect {description!r} passed {name}")
+
+    def test_logs_and_collection_logs_together_fail_without_the_check(self):
+        name = "logs-and-collection-logs-together-are-a-precondition"
+        case = cb.load(cb.MC / "cases" / "lite_to_gate" / f"{name}.json")
+        self.assertIsNone(cb.mismatch(case["expect"], lite_to_gate.run(case["input"], CONFIG)), name)
+        plant = cb.planted("lite_to_gate.py", 'if "collection_logs" in doc:\n            return', 'if False:\n            return')
+        self.assertTrue(plant_caught(case, "both accepted", lambda: plant.run(case["input"], CONFIG), name))
+
+
 if __name__ == "__main__":
     unittest.main()

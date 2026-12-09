@@ -1,0 +1,5 @@
+{
+ "description": "Collectors given as one string are a precondition, not a list of one-letter names: the rows would be a row for each letter.",
+ "input": {"list": {"servers": [{"server_name": "test-a", "display_name": null}]}, "collectors": "deadlocks"},
+ "expect": {"status": "precondition", "continue": false, "servers": [], "rows": [], "messages": ["collectors must be a list of names"]}
+}

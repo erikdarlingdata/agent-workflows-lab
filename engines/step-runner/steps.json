@@ -46,6 +46,11 @@
       "timeout_seconds": 30
     },
     {
+      "name": "morning-check-list-servers",
+      "command": ["python", "engines/morning-check/list_servers.py"],
+      "timeout_seconds": 30
+    },
+    {
       "name": "morning-check-lite-to-gate",
       "command": ["python", "engines/morning-check/lite_to_gate.py"],
       "timeout_seconds": 30

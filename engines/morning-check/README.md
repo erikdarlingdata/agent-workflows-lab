@@ -30,6 +30,23 @@ Out: `window_end` (such as `2026-12-05T06:00:00Z`), `window_hours`, `run_key` (s
 - `ledger_run_key` is `<engine>-<execution id>-<time of the run>`, such as `windmill-100-20261205T070003Z`, or null without an `execution_id`. The engine is the `engine` input, so two engines that count their execution ids from 1 never meet one key. An `engine` that is not `n8n`, `windmill` or `langgraph` gives `precondition` with `continue` false and no window. The n8n wiring sends no `engine`, so its keys are the ones it had.
 - The hour is UTC. The workflow that calls this step runs at 07:00 UTC, which must stay after `window_end_hour_utc` (6), so that the window that ends at 06:00 has passed.
 
+### `list_servers.py` (`morning-check-list-servers`)
+
+Lite's `list_servers` answer to the servers the morning check reads, and to the flat rows of a workflow file (#168, part 2a of #148). No wiring calls it yet: n8n, LangGraph and Windmill still parse the list in their own nodes, and their server lists equal this step's on the nights of `engines/lite-replay` for n8n and Windmill (the parity rows of `tests/test_list_servers.py`) and on `lab-night-1` for LangGraph (the `night list_servers` point of `engines/langgraph/tests/test_offline.py`, which reads that night only).
+
+| In | Meaning |
+|---|---|
+| `list` | The answer of `list_servers`, as the object, a string that holds it, or the text block of an MCP client step. |
+| `collectors` | Optional. The collectors of the run window (`expected_collectors` of `morning-check-run-window`). Default `expected_collectors` of `config.json`. |
+
+Out: `status`, `continue`, `servers`, `rows`, `messages`.
+
+- `ok` (`continue` true): `servers` is `[{server, display_name}]` in Lite's order, and `rows` is `[{server, display_name, collector}]`, one for each server and each collector, server by server. The rows are flat so that a workflow file loops over them once, with no loop inside a loop (GW15 on #148). A `display_name` that is not text is `null`.
+- `empty` (`continue` false): an empty list, or Lite's own `empty`. `servers` and `rows` are empty.
+- Lite's `unavailable`, `not_collected`, `precondition` and `error` stay as they are, with `continue` false and the message `list_servers answered <word>: <Lite's message>`. Lite's refusals (`invalid`, `refused`), an answer that is not JSON, one with no `servers` list and a word that Lite does not document are `error`. Lite's token is hidden in Lite's message as `build_findings` hides it (#457), and the message is cut at 200 characters after its escapes (`build_findings` cuts the same text at 300).
+- `error` also when a row is not an object or names no server (no text with a character that is not white space). The Windmill flow stops on such a list, and so does this step, so no server is dropped without a word. n8n and LangGraph read such a row differently today, and the parity rows say nothing of it.
+- `precondition`: no `list`, or `collectors` that is not a list of names.
+
 ### `lite_to_gate.py` (runner name `morning-check-lite-to-gate`)
 
 One server, from Lite's collection log and schedules to the input of `collection-health-gate`.
@@ -42,6 +59,7 @@ One server, from Lite's collection log and schedules to the input of `collection
 | `collectors` | Optional. Default `expected_collectors` of `config.json`: `blocked_process_report`, `dmv_blocking_snapshot`, `deadlocks`, `query_store`. Leave out a collector that does not run on this kind of server. |
 | `collection_logs` | `{collector: get_collection_log answer}`, one call for each collector with `collector_name`, `server_name`, `limit` 1000, `hours_back` and `as_of`. |
 | `schedules` | `{collector: get_collector_schedules answer}`, one call for each collector with `collector_name` and `server_name`. |
+| `logs` | Instead of `collection_logs` (#168, GW17 of #148): the records that a `for_each` over the flat rows of `morning-check-list-servers` leaves, `[{"row": {server, display_name, collector}, "log": the whole answer of read-collection-log}]`, for every server. The step keeps the records whose `row.server` is its `server` (compared by the name rule of `controls.name_key`) and keys them by `row.collector`. A `log` with no `collection_log` is a failed read. The `gate_input` is the one that `collection_logs` gives for the same logs (`tests/test_lite_to_gate.py` checks every case of today's shape both ways, and `tests/test_step_records.py` checks the night `lab-night-1` through this step and `step_records.normalize`). `logs` and `collection_logs` together, a `logs` that is not a list of `{row, log}` records, and two records for one server and one collector are a `precondition`. `schedules` stays its own input, `{collector: get_collector_schedules answer}`, as before. The reader is `step_records.collection_logs_of`, the one that the steps after `lite-to-gate` use for the same records. |
 
 Out: `gate_input` (send it to the gate as it is), `server`, `messages`.
 
@@ -352,12 +370,12 @@ Per-object fingerprints (one item for each table or query) come later, once the 
 
 ### The records of a `for_each` (`step_records.py`, #170)
 
-`morning-check-build-findings`, `morning-check-finding-history`, `morning-check-write-report-with-ledger`, `morning-check-write-report` and `morning-check-build-approvals` (both commands) also take the records that a `for_each` of a workflow file leaves (#148 section 2: `{<as>: item, <id>: answer or null}`, one for each item, in order). The shape each takes today stays valid, so no wiring changes. Each step calls `step_records.normalize` first, which turns the records into today's shape, and a value that is not records is left as it is, so a step that gets neither shape gives its own refusal (`precondition`, or `error` for a record of `investigations` that names no finding). The mapping, by input:
+`morning-check-build-findings`, `morning-check-finding-history`, `morning-check-write-report-with-ledger`, `morning-check-write-report` and `morning-check-build-approvals` (both commands) also take the records that a `for_each` of a workflow file leaves (#148 section 2: `{<as>: item, <id>: answer or null}`, one for each item, in order). The shape each takes today stays valid, so no wiring changes. Each step calls `step_records.normalize` first, which turns the records into today's shape, and a value that is not records is left as it is, so a step that gets neither shape gives its own refusal (`precondition`. A record of `investigations` that names no finding is `error` only in `morning-check-build-approvals prepare`, and `morning-check-write-report` and `morning-check-finding-history` answer `precondition`). The mapping, by input:
 
 | Input | Records | Today's shape |
 |---|---|---|
-| `servers` | `{srv: {server, display_name}, logs, gate, blocking, deadlocks, query_store, server_config, query_store_health}`. `logs` is the loop over the collectors, keyed by collector, and each `log` is the answer of `morning-check-read-collection-log`. `gate` is the whole answer of the runner. | `{server, display_name, gate, <the five reads>, collection_logs: {collector: collection_log}}`. A log with no answer is the read error `{status: error, message: "the log read gave no answer"}`. A read whose answer is null is left out, so it is the missing read of today (`no get_deadlocks answer was given`). |
-| `listed` | The answer of `morning-check-list-servers`. | Read only when `servers` holds no record (null, `[]` or `{}`) and `listed` did not go on: `servers` is then the stand-in server `(server list)` with an `error` gate that holds the messages of `listed`, which is what each wiring makes today. A `listed` that went on, or none, leaves the list empty, and the step refuses it as it does today. |
+| `servers` | `{srv: {server, display_name}, logs, gate, blocking, deadlocks, query_store, server_config, query_store_health}`. `logs` is the list that the flat loop of GW15 and GW17 over the rows of `morning-check-list-servers` leaves, `[{row: {server, display_name, collector}, log}]` for every server, and each `log` is the whole answer of `morning-check-read-collection-log`. The step keeps the records whose `row.server` is the server of the record (by `controls.name_key`) and keys them by `row.collector`. Two records for one server and one collector are a `precondition`. `gate` is the whole answer of the runner. | `{server, display_name, gate, <the five reads>, collection_logs: {collector: collection_log}}`. A log with no answer is the read error `{status: error, message: "the log read gave no answer"}`. A read whose answer is null is left out, so it is the missing read of today (`no get_deadlocks answer was given`). |
+| `listed` | The answer of `morning-check-list-servers`. | Read only when `servers` holds no record (null, `[]` or `{}`) and `listed` did not go on: `servers` is then the stand-in server `(server list)` with an `error` gate that holds the messages of `listed`, which is what each wiring makes today. A `listed` that went on, or none, leaves the list empty, and the step refuses it as it does today, and `normalize` adds no `servers` key to a document that has none. This is the one input whose answer changed (#170): the steps refused `servers` null, `[]` or `{}` with a `listed` that did not go on before, and the stand-in server now takes its place. |
 | `investigations` | `{f: finding, investigation, check_input, number_check}`, answers whole or null. | `{finding_id: f.id, investigation, check_input, number_check}`. A null answer stays null, which each step reads as a missing answer. |
 | `variants_checks` | `{finding_id: the answer of query-variants-check}`, what a keyed loop with `collect` leaves, whole runner answers or null. | The same object, with the output of the check as the value. The step reads a whole answer and an output alike, and null as no check, so this input has no mapping. A list is refused (`variants_checks (an object) is required`). |
 | `fix_tests` (`mode` `fixes`) | `{a: approved item, fix_test}` | `{request_id: a.request_id, fix_test}` |
@@ -384,6 +402,7 @@ Lite cuts a collection log page at about 32 KB, whatever `limit` says. A collect
 ```
 python engines/morning-check/tests/test_run_window.py
 python engines/morning-check/tests/test_lite_to_gate.py
+python engines/morning-check/tests/test_list_servers.py
 python engines/morning-check/tests/test_read_collection_log.py
 python engines/morning-check/tests/test_build_findings.py
 python engines/morning-check/tests/test_controls.py
