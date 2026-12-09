@@ -157,7 +157,7 @@ The approval step makes one request for `lab-a`. The blocking finding is not a C
 Since PR 232 the message of the step holds the reason: `the agent run failed: error_during_execution: <the reason>`, cut so that the whole message is at most 300 characters. A reason longer than that is cut in the message, and the recorded CLI run by hand with the input of the step on stdin shows it whole (this form shows a missing answer, and a call needs the MCP config of the runner). A Windows box writes `python` where the command says `python3`:
 
 ```
-python3 engines/lite-replay/replay_claude.py -p --output-format stream-json --mcp-config "{}" --system-prompt-file components/investigation-step/prompt.md < input.json
+python3 engines/lite-replay/replay_claude.py -p --model replay --output-format stream-json --mcp-config "{}" --system-prompt-file components/investigation-step/prompt.md < input.json
 ```
 
 The last line is the result event, and its `errors` list holds the reason, as the real CLI writes an `error_*` result (there is no `result` key).
