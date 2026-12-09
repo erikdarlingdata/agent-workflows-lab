@@ -71,11 +71,15 @@ class TheCalls(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertIsNone(cr_ledger.finish_step_word(answer))
 
-    def test_a_finish_step_that_was_not_answered_ok_ends_the_flow_ledger_failed(self):
+    def test_a_finish_step_that_was_not_answered_ok_ends_the_flow_ledger_failed_with_finish_run_failed(self):
         self.assertIsNone(cr_ledger.after_finish_step({"status": "ok"}))
         for answer in (None, {}, {"status": "error"}, "ok", {"status": "unavailable"}):
             with self.subTest(answer=answer):
-                self.assertEqual(cr_ledger.after_finish_step(answer), LEDGER_FAILED)
+                self.assertEqual(cr_ledger.after_finish_step(answer), (LEDGER_FAILED, "failed"))
+
+    def test_finish_run_failed_is_the_end_the_ledger_step_picks_for_a_ledger_failed_stop(self):
+        self.assertEqual(cr_ledger.run_end(stop("error", "ledger_failed"), None, None), "failed")
+        self.assertEqual(cr_ledger.run_end(stop("error", "ledger_failed"), None, ["noted"]), "failed")
 
 
 class TheEnds(unittest.TestCase):
@@ -141,7 +145,11 @@ class Plants(unittest.TestCase):
             ("a timeout frees the key", finish_failed_for_a_stop_with_a_timeout_status,
              "test_a_step_that_died_or_gave_no_outcome_sends_no_finish_step", "finish_step_word"),
             ("a failed finish_step is not read", lambda answer: None,
-             "test_a_finish_step_that_was_not_answered_ok_ends_the_flow_ledger_failed", "after_finish_step"),
+             "test_a_finish_step_that_was_not_answered_ok_ends_the_flow_ledger_failed_with_finish_run_failed", "after_finish_step"),
+            ("a failed finish_step sends no finish_run", lambda answer: None if cr_ledger.read_answer(answer) else (LEDGER_FAILED, None),
+             "test_a_finish_step_that_was_not_answered_ok_ends_the_flow_ledger_failed_with_finish_run_failed", "after_finish_step"),
+            ("a failed finish_step ends the run incomplete", lambda answer: None if cr_ledger.read_answer(answer) else (LEDGER_FAILED, "incomplete"),
+             "test_a_finish_step_that_was_not_answered_ok_ends_the_flow_ledger_failed_with_finish_run_failed", "after_finish_step"),
             ("a begin_step that is not read goes on", lambda answer: ("ok", True, None),
              "test_a_begin_step_answer_that_is_not_go_done_or_in_progress_is_ledger_failed", "begin_decision"),
             ("a held set ends the run as a success", lambda outcome: "noted" if outcome == "held" else cr_ledger.LEDGER_WORD.get(outcome, outcome),

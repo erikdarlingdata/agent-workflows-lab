@@ -15,8 +15,9 @@ The calls, in order (workflow `change-review`, the run key of cr_run_window `led
                  NOTHING for a step that gave no output (it died or timed out, and the files may be half done): the key stays begun,
                  and the reaper frees it after the stale time (components/run-ledger/README.md).
     finish_run   once, after cr_write_run_report. The word is picked by ledger_step.pick_run_status from the outcomes of the run
-                 (run_end). A finish_step that the ledger refused or did not answer ends the flow ledger_failed, with NO finish_run and
-                 no further ledger call: a finish_run while a step of the run is begun is refused with 50022.
+                 (run_end). A finish_step that the ledger refused or did not answer ends the flow ledger_failed and the flow sends
+                 finish_run `failed` (#193): the step key stays started for the reaper, and error 50022 refuses only succeeded and
+                 incomplete while a step is begun, so `failed` is accepted (run-ledger README).
 
 Every answer of the ledger is read (read_answer): one that is not an object with status ok is a failure, never a pass.
 """
@@ -42,7 +43,7 @@ def begin_step_body(run_key, change_key, config):
 
 def read_answer(answer):
     """The answer of a ledger call as an object with status ok, or None. A failed call, a refusal, a timeout and an answer that is not
-    an object are all None: the caller ends the flow ledger_failed (no finish_run after a failed finish_step)."""
+    an object are all None: the caller ends the flow ledger_failed."""
     return answer if isinstance(answer, dict) and answer.get("status") == "ok" else None
 
 
@@ -86,9 +87,10 @@ def finish_step_word(note_answer):
 
 
 def after_finish_step(answer):
-    """None when finish_step was answered ok and the flow goes on to finish_run. Else (status, continue, outcome) of ledger_failed:
-    the flow ends there with no finish_run and no further ledger call, and the run row stays open."""
-    return None if read_answer(answer) else LEDGER_FAILED
+    """None when finish_step was answered ok and the flow goes on. Else ((status, continue, outcome), run_status): the flow ends
+    ledger_failed and sends finish_run `failed` (#193). The step key stays started for the reaper, and the ledger accepts `failed`
+    while a step is begun: error 50022 refuses only succeeded and incomplete (run-ledger README)."""
+    return None if read_answer(answer) else (LEDGER_FAILED, "failed")
 
 
 # The words of one outcome list item for finish_run. ledger_step.CLEAN_OUTCOMES has noted, already_noted and too_recent for this

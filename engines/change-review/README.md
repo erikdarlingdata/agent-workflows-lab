@@ -59,7 +59,8 @@ Workflow `change-review`, run key `ledger_run_key`. `start_run` once per run, `b
 | write-note `noted` or `already_noted` | `finish_step` finished |
 | write-note `write_failed` or `bad_input` (known to have written nothing under a final name) | `finish_step` failed |
 | a step that gave no output, a crash, a timeout or any other answer | no `finish_step`: the key stays begun for the reaper |
-| a `finish_step` that was not answered ok | `ledger_failed`, no `finish_run`, no further ledger call |
+| a `finish_step` that was not answered ok | `ledger_failed`, then `finish_run` `failed` (#193). The step key stays started for the reaper: error 50022 refuses only `succeeded` and `incomplete` while a step is begun |
+| `begin_step` already_done, final note files missing | `change-review-write-note` with `already_done` true moves the `.tmp` pair to the final names with `os.replace`, and removes a `.tmp` file only when its final file is there |
 
 For `finish_run` the outcomes of the sets go through `cr_ledger.ledger_outcome`: `already_reviewed` is sent as `already_noted` and `no_change` as `too_recent`, because those are the clean words of `ledger_step.CLEAN_OUTCOMES["change-review"]`. `held` and every failure word are not clean, so the table ends that run `failed` (#147 section 6 says `incomplete` for a stop after `go` and before the note: the ledger step has no incomplete word for this workflow, and this part does not change it).
 
