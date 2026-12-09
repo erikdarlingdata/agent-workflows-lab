@@ -85,6 +85,61 @@ class WaitTrendOnEveryNight(unittest.TestCase):
                 self.assertTrue(is_error)
                 self.assertIn("no recording of get_wait_trend for server lab-z", text)
 
+    def test_the_empty_answer_is_lites_and_lists_the_wait_types_that_have_data(self):
+        """Lite's TrendPayloads.WaitTrendMiss for a wait type the collector stores: its words, and collected_wait_types, the wait
+        types of the server with data, heaviest total first (#188)."""
+        lite = self.lite("lab-change-1")
+        got, is_error = lite.call(TOOL, {"server_name": "lab-f", "wait_type": "NO_SUCH_WAIT", **self.window("lab-change-1")})
+        self.assertFalse(is_error)
+        self.assertEqual(got["status"], "empty")
+        self.assertEqual(got["message"], "No trend data for wait type 'NO_SUCH_WAIT' in the last 48h. The collector stores this wait "
+                         "type, so there was no waiting on it in this window (or the name is misspelled: hints.collected_wait_types "
+                         "lists the 3 that do have data).")
+        self.assertEqual(got["hints"]["collected_wait_types"], ["SOS_SCHEDULER_YIELD", "CXPACKET", "PAGEIOLATCH_SH"])
+        self.assertEqual(got["hints"]["window_truncated"], False)
+        # the standard night records its totals as wait_time_ms: the order is still the heaviest first
+        lite = self.lite("lab-night-1")
+        stats = read(self.folder("lab-night-1"), "get_wait_stats")["lab-b"]["waits"]
+        got, _ = lite.call(TOOL, {"server_name": "lab-b", "wait_type": "NO_SUCH_WAIT", **self.window("lab-night-1")})
+        self.assertEqual(got["hints"]["collected_wait_types"], [w["wait_type"] for w in sorted(stats, key=lambda w: -w["wait_time_ms"])])
+        self.assertIn(f"lists the {len(stats)} that do have data", got["message"])
+
+    def test_a_wait_type_with_a_slash_has_no_recording_and_a_long_one_is_cut_in_the_empty_answer(self):
+        lite = self.lite("lab-change-1")
+        window = self.window("lab-change-1")
+        text, is_error = lite.call(TOOL, {"server_name": "lab-f", "wait_type": "NO/SUCH", **window})
+        self.assertTrue(is_error)
+        self.assertIn("no recording of get_wait_trend for server lab-f", text)
+        got, _ = lite.call(TOOL, {"server_name": "lab-f", "wait_type": "X" * 200, **window})
+        self.assertEqual(got["status"], "empty")
+        self.assertIn("wait type '" + "X" * 80 + "' in", got["message"])
+
+    def test_a_call_with_no_server_name_takes_the_one_server_of_the_night_or_is_refused(self):
+        for tool in ("get_wait_stats", TOOL):
+            required = {t["name"]: t for t in lite_replay.load_tools()}[tool]["inputSchema"]["required"]
+            self.assertNotIn("server_name", required, f"Lite's {tool} takes the server_name as optional")
+        arguments = {TOOL: {"wait_type": "CXPACKET"}, "get_wait_stats": {}}.__getitem__
+        one = self.lite("lab-change-1")
+        window = self.window("lab-change-1")
+        for tool in ("get_wait_stats", TOOL):
+            named = one.call(tool, {"server_name": "lab-f", **window, **arguments(tool)})
+            self.assertFalse(named[1])
+            for what, extra in (("none", {}), ("blank", {"server_name": "  "}), ("null", {"server_name": None})):
+                with self.subTest(tool=tool, server_name=what):
+                    self.assertEqual(one.call(tool, {**window, **arguments(tool), **extra}), named)
+        many = self.lite("lab-night-1")
+        for tool in ("get_wait_stats", TOOL):
+            with self.subTest(tool=tool, night="lab-night-1"):
+                got, is_error = many.call(tool, {**self.window("lab-night-1"), **arguments(tool)})
+                self.assertFalse(is_error)
+                self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "server_name"}))
+                self.assertEqual(got["message"], "Could not resolve server. server_name is required because 5 servers are "
+                                 "monitored. Available servers:\nlab-a\nlab-b\nlab-c\nlab-d\nlab-e")
+        # a server that is named but the night lacks is still a call with no recording
+        text, is_error = many.call("get_wait_stats", {**self.window("lab-night-1"), "server_name": "lab-z"})
+        self.assertTrue(is_error)
+        self.assertIn("no recording of get_wait_stats for server lab-z", text)
+
     def test_the_rows_of_each_wait_type_sum_to_its_get_wait_stats_total(self):
         checked = 0
         for night, keys in self.trend_nights().items():
