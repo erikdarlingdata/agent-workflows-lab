@@ -1,0 +1,18 @@
+{
+  "description": "The reader takes 2 5k, with a U+0020 space, as two numbers, 2 and 5k, so the name 5k is one whole token and is blanked, and only the 2 is read. That is the limit the README states for a name that the report quotes whole (#48).",
+  "input": {
+    "data": {
+      "reads": 2
+    },
+    "ignore": [
+      "5k"
+    ],
+    "report": "There were 2 5k reads."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 1,
+    "unsupported": []
+  }
+}

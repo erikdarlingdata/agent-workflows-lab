@@ -1,0 +1,20 @@
+{
+  "description": "The reader takes 1,5k as the two tokens 1 and 5k, because it joins a comma only before a group of three digits. But the comma before the name 5k has a digit before it, so the name is part of a number and is not blanked, and the claim 5k is checked against the data, which holds 1 only. Blanking it would leave the 1, and the data supports that (#48).",
+  "input": {
+    "data": {
+      "reads": 1
+    },
+    "ignore": [
+      "5k"
+    ],
+    "report": "There were 1,5k reads."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "5k"
+    ]
+  }
+}

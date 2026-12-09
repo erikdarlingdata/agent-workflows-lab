@@ -1,0 +1,18 @@
+{
+  "description": "The reader takes 2 500, with a U+0020 space, as two numbers even with no name set, so the name 500 rows holds the whole token 500 and is blanked, and only the 2 is read. That is the limit the README states, on top of the reader's own limit that a U+0020 space ends a number (#48).",
+  "input": {
+    "data": {
+      "rows": 2
+    },
+    "ignore": [
+      "500 rows"
+    ],
+    "report": "There were 2 500 rows read."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 1,
+    "unsupported": []
+  }
+}

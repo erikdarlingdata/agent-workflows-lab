@@ -1,0 +1,20 @@
+{
+  "description": "The reader takes .5 as one number, and the name 5 GB starts inside it, so the name is not blanked and the claim .5 is checked against the data, which does not hold it. Blanking it would leave the dot, and the claim would not be read at all (#48).",
+  "input": {
+    "data": {
+      "waits": 3
+    },
+    "ignore": [
+      "5 GB"
+    ],
+    "report": "The log grew by .5 GB and had 3 waits."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      ".5"
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "description": "The reader takes .5 million as one number, 500,000, and the name 5 million starts inside it, so the name is not blanked and the claim is checked against the data, which does not hold it. Blanking it would leave the dot, and the claim would not be read at all (#48).",
+  "input": {
+    "data": {
+      "waits": 3
+    },
+    "ignore": [
+      "5 million"
+    ],
+    "report": "There were 3 waits and .5 million reads."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      ".5 million"
+    ]
+  }
+}

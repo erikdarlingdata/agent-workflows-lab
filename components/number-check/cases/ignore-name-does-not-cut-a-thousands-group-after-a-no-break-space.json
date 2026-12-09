@@ -1,0 +1,20 @@
+{
+  "description": "The reader takes 2, a no-break space U+00A0 and 500 as one token that it cannot read, and the name 500 rows starts inside it, so the name is not blanked and the token stops the report. Blanking it would leave the 2, and the data supports that (#48).",
+  "input": {
+    "data": {
+      "rows": 2
+    },
+    "ignore": [
+      "500 rows"
+    ],
+    "report": "There were 2\u00a0500 rows read."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "2 U+00A0 500"
+    ]
+  }
+}

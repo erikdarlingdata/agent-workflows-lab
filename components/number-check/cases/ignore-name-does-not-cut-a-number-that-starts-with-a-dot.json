@@ -1,0 +1,20 @@
+{
+  "description": "The reader takes .5k as one number, 500, and the name 5k starts inside it, so the name is not blanked and the claim .5k is checked against the data, which does not hold it. Blanking it would leave the dot, and the claim would not be read at all (#48).",
+  "input": {
+    "data": {
+      "waits": 3
+    },
+    "ignore": [
+      "5k"
+    ],
+    "report": "There were 3 waits and .5k reads."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      ".5k"
+    ]
+  }
+}
