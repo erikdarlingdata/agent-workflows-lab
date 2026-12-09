@@ -1,0 +1,17 @@
+{
+  "description": "Three bad rows in two reads: an hour 24, a value_in_use that is text, and a database row with no setting_name. The step lists one problem for each, and stops with precondition.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 2,
+        "changes": [
+          {"change_time": "2026-03-09T24:00:00.0000000", "configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "previous_capture_time": null},
+          {"change_time": "2026-03-09T20:00:00.0000000", "configuration_name": "max degree of parallelism", "old_value_in_use": "8", "new_value_in_use": 4, "previous_capture_time": null}
+        ]},
+      "database_config": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 1,
+        "changes": [{"change_time": "2026-03-09T20:00:00.0000000", "database_name": "StackOverflow2013", "old_value": "a", "new_value": "b", "previous_capture_time": null}]},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "precondition", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 3}
+}

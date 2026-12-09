@@ -22,9 +22,16 @@ run-ledger
     workflow_name optional, VALUE_RULE, default morning-check
     scheduled_for start_run only, optional: the time the schedule meant, with an offset or Z. Null for a manual run
     started_by    start_run only, optional: schedule, manual or retry. Default manual when scheduled_for is null, else schedule
-    run_status    finish_run only (required): succeeded, failed or incomplete (the report went out, but its list of findings
-                  was incomplete, #418)
-    Output: status, continue, call, decision (start_run), run_key, started_by (start_run), run_status (finish_run), messages.
+    run_status    finish_run, old form (required there): succeeded, failed or incomplete (the report went out, but its list of
+                  findings was incomplete, #418). The caller picked the word, and the step sends it as given.
+    stop, report, outcomes
+                  finish_run, new form (#155): `stop` is {step, status, outcome} or null, `report` the answer of the report
+                  step or null (both keys are required, null when there is none), `outcomes` an optional list of per-item
+                  outcome words (not empty). With none of the three the call is the old form. Both forms at once is a
+                  precondition. The step picks run_status by pick_run_status, one table, written in the README of the
+                  morning check (the part on the run ledger).
+    Output: status, continue, call, decision (start_run), run_key, started_by (start_run), run_status (finish_run),
+            table_row (finish_run, new form: the row of the table that gave the word), messages.
     ok            start_run gave started, restarted or resumed, or finish_run ended the run: continue is true.
                   start_run gave already_succeeded: this run key already ended as succeeded, so the work is done. The step did
                   its job, status is ok and continue is false, and nothing must run.
@@ -82,6 +89,26 @@ from write_report import findings_complete  # noqa: E402
 VALUE_RULE = re.compile(r"[A-Za-z0-9:._+-]{1,200}")
 # The end statuses that finish_run takes. incomplete (#418): the report went out, but its list of findings or its finding history has a gap (#494).
 RUN_END_STATUSES = ("succeeded", "failed", "incomplete")
+# The finish_run table (#155, part 3 of #148). The six words of CONTRIBUTING.md, as the runner gives them.
+STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
+# A stop with one of these is a clean end (GW5 on #148, R1 on #126). Any other status is a failure (GW9).
+CLEAN_STOP_STATUSES = ("ok", "empty")
+# The outcome words of an item that end the run succeeded. On-call: submitted and already_submitted (R5 on #126). Change review:
+# noted, already_noted and too_recent (CR6 and CR7 on #147).
+CLEAN_OUTCOMES = {
+    "oncall": ("submitted", "already_submitted"),
+    "change-review": ("noted", "already_noted", "too_recent"),
+}
+# The on-call words that end the run incomplete (R5 on #126): a stop after the claim and before the submit, which is an outcome whose
+# R1 row has status ok or empty (no_request, claim_refused, already_succeeded). Any other word, an unknown word included, ends it
+# failed: error, unavailable and precondition are the failures, as in oc_common.ledger_end of the on-call steps.
+INCOMPLETE_OUTCOMES = {
+    "oncall": ("no_request", "claim_refused", "already_succeeded"),
+}
+# The workflows that have a report step, which runs after start_run on every path (rule 5 of #148). For them a run with no report
+# is not a clean end.
+REPORT_WORKFLOWS = ("morning-check", "oncall")
+NEW_FORM_FIELDS = ("stop", "report", "outcomes")
 # A character that no key, name or time holds, and that a command file (.cmd) does not read as a pipe.
 COLUMN_SEPARATOR = "~"
 SQLCMD_ARGS = ["-b", "-h", "-1", "-l", "15", "-t", "30", "-s", COLUMN_SEPARATOR]
@@ -209,6 +236,78 @@ def sqlcmd_call(procedure, tsql, settings):
     return parse_row(text, procedure)
 
 
+def report_went_on(report):
+    """The report step's answer is a run that went on when the runner's exit code is 0 and its output is an object with a status
+    word and the boolean true for continue, as LangGraph's goes_on reads it (n8n's "Report written?" reads continue alone). The exit
+    code counts only as an int that is not a bool: False and 0.0 equal 0 and are not an exit code (field-1, review of PR 160)."""
+    output, code = report.get("output"), report.get("exit_code")
+    return (isinstance(code, int) and not isinstance(code, bool) and code == 0 and isinstance(output, dict) and output.get("status") in STATUS_WORDS
+            and output.get("continue") is True)
+
+
+def findings_are_complete(report):
+    """Only the boolean true counts, as in the three wirings (#418): false, null, "true", 1 and a missing field do not."""
+    return report["output"].get("findings_complete") is True
+
+
+def outcomes_end(outcomes, workflow):
+    """The end word for a list of outcomes. An empty list, an item that is not a word of the workflow, and a word that fails the run
+    all end it failed, so a stop of one item of a for_each (outcome null) ends the run failed (M1 of the review of PR 160). Else
+    incomplete when any word is an incomplete one, else succeeded."""
+    clean, incomplete = CLEAN_OUTCOMES[workflow], INCOMPLETE_OUTCOMES.get(workflow, ())
+    if not outcomes or not all(isinstance(o, str) and (o in clean or o in incomplete) for o in outcomes):
+        return "failed"
+    return "incomplete" if any(o in incomplete for o in outcomes) else "succeeded"
+
+
+def pick_run_status(doc, workflow):
+    """The word for finish_run from `stop`, `report` and `outcomes`, and the name of the table row that gave it. The first row that
+    matches wins. Raises ValueError for an input that is not valid. This is the one table, and the README of the morning check
+    lists it.
+
+      stop_failed    a stop with any status but ok or empty, a runner-made stop (error, unavailable, a 429, outcome null) included
+                     -> failed (rule 6 and GW9 of #148)
+      report_failed  a report that did not go on -> failed (the wirings end that night failed)
+      outcomes       a list of outcomes, by outcomes_end: every word in CLEAN_OUTCOMES[workflow] -> succeeded, any word in
+                     INCOMPLETE_OUTCOMES (on-call, R5 on #126) and no failing one -> incomplete, an empty list, an item that is not
+                     a word of the workflow or any other word -> failed (CR6 and CR7 on #147 for change-review)
+      report_ok      a report that went on: findings_complete the boolean true -> succeeded, otherwise incomplete (the three wirings)
+      no_report      a stop with ok or empty and no report, for a workflow with a report step (REPORT_WORKFLOWS) -> failed: the
+                     report step runs after start_run on every path, so its answer is missing
+      clean_stop     a stop with ok or empty, no report and no outcomes, for a workflow with no report step -> succeeded (GW5)
+      nothing_ran    no stop, no report and no outcomes -> failed: nothing says the run's work happened
+
+    The words are only succeeded, failed and incomplete. The ledger refuses succeeded and incomplete while the run has a started
+    step (error 50022) and refuses any other end word for a run that already ended (50023). A flow that leaves a claim started, as
+    change review does for a note that was not written, has that as a stop or an outcome that is not clean, so the table gives
+    failed there, and the ledger takes failed."""
+    stop, report, outcomes = doc.get("stop"), doc.get("report"), doc.get("outcomes")
+    if "stop" not in doc or "report" not in doc:
+        raise ValueError("stop and report are both required with the new form of finish_run, null when there is none")
+    if stop is not None and not isinstance(stop, dict):
+        raise ValueError("stop must be an object {step, status, outcome} or null")
+    if report is not None and not isinstance(report, dict):
+        raise ValueError("report must be the answer of the report step, an object, or null")
+    if outcomes is not None:
+        if workflow not in CLEAN_OUTCOMES:
+            raise ValueError("outcomes is for the workflow oncall or change-review, not " + workflow)
+        if not isinstance(outcomes, list):
+            raise ValueError("outcomes must be a list of outcome words")
+    if stop is not None and stop.get("status") not in CLEAN_STOP_STATUSES:
+        return "failed", "stop_failed"
+    if report is not None and not report_went_on(report):
+        return "failed", "report_failed"
+    if outcomes is not None:
+        return outcomes_end(outcomes, workflow), "outcomes"
+    if report is not None:
+        return ("succeeded" if findings_are_complete(report) else "incomplete"), "report_ok"
+    if stop is not None and workflow in REPORT_WORKFLOWS:
+        return "failed", "no_report"
+    if stop is not None:
+        return "succeeded", "clean_stop"
+    return "failed", "nothing_ran"
+
+
 def run_ledger(doc, config, settings=None):
     settings = settings if settings is not None else mc.load_runner_config()
     call = doc.get("call")
@@ -226,7 +325,13 @@ def run_ledger(doc, config, settings=None):
                     f"@scheduled_for = {'NULL' if scheduled_for is None else tsql_time(scheduled_for)}, "
                     f"@started_by = '{started_by}';")
         else:
-            run_status = doc.get("run_status")
+            table_row = None
+            if any(k in doc for k in NEW_FORM_FIELDS):
+                if "run_status" in doc:
+                    raise ValueError("give run_status, or stop, report and outcomes, not both")
+                run_status, table_row = pick_run_status(doc, workflow)
+            else:
+                run_status = doc.get("run_status")
             if run_status not in RUN_END_STATUSES:
                 raise ValueError("run_status must be succeeded, failed or incomplete")
             tsql = f"EXECUTE dbo.run_ledger_finish_run @run_key = {n(run_key)}, @run_status = '{run_status}';"
@@ -237,7 +342,8 @@ def run_ledger(doc, config, settings=None):
     except LedgerFailure as e:
         return stop(e.word, e.message, call=call)
     if call == "finish_run":
-        return {"status": "ok", "continue": True, "call": call, "run_key": run_key, "run_status": fields[2], "messages": []}
+        done = {"status": "ok", "continue": True, "call": call, "run_key": run_key, "run_status": fields[2], "messages": []}
+        return {**done, "table_row": table_row} if table_row else done
     decision = fields[0]
     if decision in START_DECISIONS:
         return {"status": "ok", "continue": True, "call": call, "decision": decision, "run_key": run_key,

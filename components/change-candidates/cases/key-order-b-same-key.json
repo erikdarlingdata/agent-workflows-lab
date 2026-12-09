@@ -1,0 +1,18 @@
+{
+  "description": "The rows of key-order-a in the other order, with the keys of each row written in another order too. The key is the same: the rows are sorted by their canonical JSON before they are hashed, and the order of keys inside a row changes nothing.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 2,
+        "changes": [
+          {"previous_capture_time": "2026-03-09T19:00:00.0000000", "new_value_in_use": 4, "old_value_in_use": 8, "configuration_name": "max degree of parallelism", "change_time": "2026-03-09T20:00:00.0000000"},
+          {"change_time": "2026-03-09T20:00:00.0000000", "configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "previous_capture_time": "2026-03-09T19:00:00.0000000"}
+        ]},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
+    "sets": [{"source": "server_config", "change_time": "2026-03-09T20:00:00Z", "state": "ready", "rows": 2}],
+    "same_key_as": "key-order-a-two-rows-one-set.json"}
+}

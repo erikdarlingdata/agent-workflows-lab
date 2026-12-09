@@ -1,0 +1,18 @@
+{
+  "description": "A server row and a database row at the same change_time. A set is the rows of one source, so there are two sets with two keys, and the order of sets is by change_time and then by source.",
+  "input": {
+    "server": "lab-g", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"server": "lab-g", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 1,
+        "changes": [{"change_time": "2026-03-09T19:00:00.0000000", "configuration_name": "backup compression default", "old_value_in_use": 0, "new_value_in_use": 1, "previous_capture_time": "2026-03-09T18:00:00.0000000"}]},
+      "database_config": {"server": "lab-g", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "database_name": null, "change_count": 1,
+        "changes": [{"change_time": "2026-03-09T19:00:00.0000000", "database_name": "StackOverflow2013", "setting_name": "compatibility_level", "old_value": "140", "new_value": "150", "previous_capture_time": "2026-03-09T18:30:00.0000000"}]},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
+    "sets": [
+      {"source": "database_config", "change_time": "2026-03-09T19:00:00Z", "state": "ready", "rows": 1},
+      {"source": "server_config", "change_time": "2026-03-09T19:00:00Z", "state": "ready", "rows": 1}
+    ]}
+}

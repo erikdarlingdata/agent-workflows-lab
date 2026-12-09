@@ -17,7 +17,6 @@ import json
 import math
 import os
 import re
-import statistics
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -37,6 +36,7 @@ WORST_FIRST = ("precondition", "unavailable", "not_collected", "ok")
 SPAN_SLACK_SECONDS = 1  # the gaps of one Query Store series equal its span within this
 COVER_MINUTES = 300  # a Query Store metric asks for samples that cover this many minutes of each window
 MIN_SAMPLES_FLOOR = 3  # the least min_samples that change-significance takes
+MOST_MIN_SAMPLES = 100000  # the most it takes (MOST_MIN_SAMPLES there): a span that needs more is too short to read (#163)
 MAX_DEPTH = 100  # input nested deeper than this, in arrays and objects, is not read, at the same depth on every Python
 TOO_DEEP = f"the input is nested too deeply: at most {MAX_DEPTH} levels of arrays and objects are read"
 READ_FAILURES = (OSError, ValueError, RecursionError)
@@ -377,10 +377,12 @@ def wait_span(bucket_minutes):
 
 
 def query_store_span(points, windows):
-    """(span in minutes, None) of a Query Store series, or (None, (word, why)) when the answer does not tell it (#151).
-    The points that start inside each window are sorted by time, and the span is the median of the gaps between
-    consecutive points of one window. Every such gap must equal the span, within SPAN_SLACK_SECONDS: a series of
-    mixed interval lengths has no one span, and a point cut with the wrong span would be a wrong sample."""
+    """(span in minutes, None) of a Query Store series, or (None, (word, why)) when the answer does not tell it (#151, #163).
+    The points that start inside each window are sorted by time, and the span is the smallest gap between consecutive
+    points of one window. Every gap must be a whole multiple of the span, within SPAN_SLACK_SECONDS: a series of mixed
+    interval lengths has no one span, and a point cut with the wrong span would be a wrong sample. A gap of k spans is
+    k minus 1 intervals with no executions, and Lite writes no row for such an interval (#163), so it is not a mix and
+    it adds no sample."""
     gaps = []
     for name in WINDOW_NAMES:
         window_start, window_end = windows[name]
@@ -388,12 +390,14 @@ def query_store_span(points, windows):
         gaps.extend((later - earlier).total_seconds() for earlier, later in zip(starts, starts[1:]))
     if not gaps:
         return None, ("not_collected", "the Query Store interval cannot be read from the answer: no window holds two points.")
-    span = statistics.median(gaps)
-    if any(abs(gap - span) > SPAN_SLACK_SECONDS for gap in gaps):
-        shortest, longest = min(gaps) / 60, max(gaps) / 60
+    span = min(gaps)
+    if any(abs(gap - round(gap / span) * span) > SPAN_SLACK_SECONDS for gap in gaps):
+        shortest, longest = span / 60, max(gaps) / 60
         return None, ("not_collected",
                       f"mixed Query Store interval lengths: gaps from {fmt_minutes(shortest)} to {fmt_minutes(longest)} minutes "
-                      "between the points of a window.")
+                      "between the points of a window, and not every gap is a whole number of the shortest.")
+    if query_store_min_samples(span / 60) > MOST_MIN_SAMPLES:
+        return None, ("not_collected", f"the Query Store interval is too short to read: {span:g} seconds between points.")
     return span / 60, None
 
 
@@ -417,8 +421,9 @@ def wait_thresholds(config):
     return config["waits"]
 
 
-def query_store_thresholds(config):
-    return config["query_store"]
+def query_store_thresholds(config, min_samples):
+    """The thresholds of the Query Store metric: the config's, except min_samples, which the span decides (rule 9)."""
+    return {**config["query_store"], "min_samples": min_samples}
 
 
 def judge(name, points, span_minutes, windows, honor_partial, thresholds, effective_start=None):
@@ -511,7 +516,7 @@ def query_store_metric(answers, windows, config):
         return outcome(name, "not_collected", [
             f"the Query Store interval is too long for the window: {', '.join(short)} cannot hold {min_samples} points "
             f"of {fmt_minutes(minutes)} minutes."]), None
-    return judge(name, points, minutes, windows, True, {**query_store_thresholds(config), "min_samples": min_samples}, coverage)
+    return judge(name, points, minutes, windows, True, query_store_thresholds(config, min_samples), coverage)
 
 
 def step_word(word):

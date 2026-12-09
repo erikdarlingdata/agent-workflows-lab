@@ -1,0 +1,41 @@
+{
+  "why": "Each window has points at 03:00:00 (09:00:00 for confirm), 03:14:59 and 03:29:59.001, so the gaps are 899 and 900.001 seconds. The gap of 900.001 is 1.001 seconds from the span of 899, which is just over the 1 second the step allows, so the series is mixed.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T09:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T09:00:00Z"},
+      "confirm": {"start": "2026-03-10T09:00:00Z", "end": "2026-03-10T15:00:00Z"}
+    },
+    "answers": {
+      "wait_stats": {"waits": []},
+      "wait_trend": {},
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {"time": "2026-03-09T03:00:00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-09T03:14:59Z", "value": 205, "elapsed_ms_per_second": 205, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 210},
+          {"time": "2026-03-09T03:29:59.001Z", "value": 215, "elapsed_ms_per_second": 215, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 220},
+          {"time": "2026-03-10T03:00:00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
+          {"time": "2026-03-10T03:14:59Z", "value": 209, "elapsed_ms_per_second": 209, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 214},
+          {"time": "2026-03-10T03:29:59.001Z", "value": 214, "elapsed_ms_per_second": 214, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 219},
+          {"time": "2026-03-10T09:00:00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
+          {"time": "2026-03-10T09:14:59Z", "value": 213, "elapsed_ms_per_second": 213, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 218},
+          {"time": "2026-03-10T09:29:59.001Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215}
+        ],
+        "effective_start": "2026-03-09T03:00:00.0000000",
+        "window_truncated": false
+      }
+    }
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": true,
+    "outcomes": [
+      {"name": "wait_time_ms_per_second", "status": "not_collected", "reasons_mention": ["lists no wait type"]},
+      {"name": "query_store_elapsed_ms_per_second", "status": "not_collected", "reasons_mention": ["mixed Query Store interval lengths"]}
+    ],
+    "metrics": []
+  }
+}
