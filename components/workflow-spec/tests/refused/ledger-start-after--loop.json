@@ -1,0 +1,11 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "inner", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "rows", "for_each": "window.output.rows", "as": "row", "do": [{"id": "inner", "step": "number-check", "in": "row"}]}
+ ],
+ "report": []
+}

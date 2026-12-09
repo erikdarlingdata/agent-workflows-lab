@@ -1,0 +1,11 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "l0", "for_each": "window.output.rows", "as": "i0", "do": [{"id": "l1", "for_each": "window.output.rows", "as": "i1", "do": [{"id": "l2", "for_each": "window.output.rows", "as": "i2", "do": [{"id": "l3", "for_each": "window.output.rows", "as": "i3", "do": [{"id": "l4", "for_each": "window.output.rows", "as": "i4", "do": [{"id": "l5", "for_each": "window.output.rows", "as": "i5", "do": [{"id": "l6", "for_each": "window.output.rows", "as": "i6", "do": [{"id": "l7", "for_each": "window.output.rows", "as": "i7", "do": [{"id": "l8", "for_each": "window.output.rows", "as": "i8", "do": [{"id": "l9", "for_each": "window.output.rows", "as": "i9", "do": [{"id": "l10", "for_each": "window.output.rows", "as": "i10", "do": [{"id": "l11", "for_each": "window.output.rows", "as": "i11", "do": [{"id": "l12", "for_each": "window.output.rows", "as": "i12", "do": [{"id": "l13", "for_each": "window.output.rows", "as": "i13", "do": [{"id": "l14", "for_each": "window.output.rows", "as": "i14", "do": [{"id": "l15", "for_each": "window.output.rows", "as": "i15", "do": [{"id": "l16", "for_each": "window.output.rows", "as": "i16", "do": [{"id": "l17", "for_each": "window.output.rows", "as": "i17", "do": [{"id": "l18", "for_each": "window.output.rows", "as": "i18", "do": [{"id": "l19", "for_each": "window.output.rows", "as": "i19", "do": []}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}
+ ],
+ "report": []
+}

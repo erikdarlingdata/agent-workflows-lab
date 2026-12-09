@@ -97,7 +97,7 @@ elif name == "morning-check-write-report-with-ledger":
     failed = history_failed(history_of(body.get("history")))
     a = {**ok, "md_path": str(path), "run_key": body.get("run_key"),
          "findings_complete": findings_complete(body) and not failed, "history_failed": failed}
-elif name in ("morning-check-run-ledger",):
+elif name in ("morning-check-run-ledger", "run-ledger"):
     a = ok
 else:
     sys.stderr.write(f"stub: no stub for {name}\n")
