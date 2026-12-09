@@ -8,6 +8,7 @@ and the cases that run Node.js are skipped without node.
 
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -240,9 +241,9 @@ def list_message(expr):
     return expr[expr.index("((listed, text) => "):expr.rindex("] } }")]
 
 
-def through_lite_call(results, lite=None, listing=None):
-    """What lite_call hands on for each Lite result of `results`, with LIST_TOKEN and the static inputs of `listing`, the
-    step "List servers" of the flow when it is None. `lite` is lite_call.py when it is None. A call that raises gives
+def through_lite_call(results, lite=None, listing=None, token=LIST_TOKEN):
+    """What lite_call hands on for each Lite result of `results`, with `token` (LIST_TOKEN) and the static inputs of `listing`,
+    the step "List servers" of the flow when it is None. `lite` is lite_call.py when it is None. A call that raises gives
     the name of its error."""
     lite = lite or load(FLOW_DIR / "lite_call.py", "lite_call")
     given = {k: t["value"] for k, t in transforms(listing or module(FLOW, "list_servers")).items()
@@ -255,7 +256,7 @@ def through_lite_call(results, lite=None, listing=None):
             for result in results:
                 now["answer"] = dict(result) if isinstance(result, LiteDoc) else {"result": result}
                 try:
-                    handed.append(lite.main(arguments={}, lite_url=server.url, lite_token=LIST_TOKEN, timeout_seconds=5,
+                    handed.append(lite.main(arguments={}, lite_url=server.url, lite_token=token, timeout_seconds=5,
                                             **given))
                 except Exception as failed:
                     handed.append(f"lite_call raised {type(failed).__name__}")
@@ -303,6 +304,42 @@ def list_status_problems(node, expr, lite=None, listing=None):
             problems.append(f"{name}: the expression threw {got['threw'][:100]}")
         elif got["value"] != stand_in(want):
             problems.append(f"{name}: the record is {ascii(got['value'])[:300]}")
+    return problems
+
+
+# The rows of the fixture that LangGraph's own test checks too (engines/langgraph/tests/test_list_servers_parity.py, #7): the
+# bytes that one_line, cut_whole_escapes, token_walked and read_servers of LangGraph give on generated inputs. Windmill's CI
+# does not install LangGraph, so this file reads the rows and checks lite_call.py and the flow against them.
+PARITY = pathlib.Path(__file__).with_name("list_servers_parity.json")
+
+
+def parity_problems(node, expr, lite=None):
+    """Where lite_call.py and the expression `expr` of "List servers failed" give other bytes than the fixture of LangGraph. `lite`
+    is lite_call.py when it is None. The rows of mode "lite" are results of list_servers that go through lite_call first. The rows
+    of mode "data" go to the expression as they are, and a row with a "flow_want" is one of the named exceptions, whose text the
+    flow writes in place of LangGraph's (LIST_LANGGRAPH_TEXT)."""
+    fixture = json.loads(PARITY.read_text(encoding="utf-8"))
+    lite = lite or load(FLOW_DIR / "lite_call.py", "lite_call")
+    token, problems = fixture["token"], []
+    functions = fixture["functions"]
+    for name, got in (("one_line", lambda r: lite.one_line(r["text"], r["limit"], r["token"])),
+                      ("cut_whole_escapes", lambda r: lite.cut_whole_escapes(r["text"], r["limit"])),
+                      ("token_walked", lambda r: lite.repr_text(r["value"], r["token"]))):
+        for i, row in enumerate(functions[name]):
+            if got(row) != row["want"]:
+                problems.append(f"{name}[{i}]: {ascii(got(row))[:150]} for {ascii(row['want'])[:150]}")
+    rows = fixture["list_servers"]
+    handed = iter(through_lite_call([r["result"] for r in rows if r["mode"] == "lite"], lite, token=token))
+    for row in rows:
+        listed = next(handed) if row["mode"] == "lite" else text_of(row["listed"])
+        if isinstance(listed, str):
+            problems.append(f"{row['name']}: {listed}")
+            continue
+        node.stdin.write(json.dumps({"expr": expr, "results": {"list_servers": listed}, "flow_input": {}}) + "\n")
+        node.stdin.flush()
+        got = json.loads(node.stdout.readline())
+        if got.get("value") != stand_in(row.get("flow_want", row["want"])):
+            problems.append(f"{row['name']}: {ascii(got)[:200]} for {ascii(row.get('flow_want', row['want']))[:150]}")
     return problems
 
 
@@ -418,6 +455,22 @@ LIST_STATUS_PLANTS = [
 ]
 
 
+# Changes of Windmill's side alone that the rows of the fixture must find (#7): what the port of LangGraph's text handling does in
+# lite_call.py, and what the flow's expression does with the escapes. Each is (what it changes, the changes of a text, the file).
+PARITY_PLANTS = [
+    ("the escapes taken out of one_line", lambda text: [("        piece = shown(c)\n", "        piece = c\n")], LIST_LITE_CALL),
+    ("a cut that splits an escape", lambda text: [("            return text[:m.start()]\n", "            return text[:limit]\n")],
+     LIST_LITE_CALL),
+    ("the token step taken out of one_line", lambda text: [("hidden_as_langgraph(str(text), token)[:limit]", "str(text)[:limit]")],
+     LIST_LITE_CALL),
+    ("the token step taken out of the walk", lambda text: [("            return hidden_as_langgraph(node, token)\n",
+                                                            "            return node\n")], LIST_LITE_CALL),
+    ("the depth bound of the walk one level deeper", lambda text: [("depth > WALK_DEPTH", "depth > WALK_DEPTH + 1")], LIST_LITE_CALL),
+    ("the escapes taken out of the expression", lambda expr: [(LIST_HIDDEN_TEST, "false")], None),
+    ("the cut of the expression taken out", lambda expr: [("text(listed.status, 40)", "text(listed.status, Infinity)")], None),
+]
+
+
 @unittest.skipUnless(shutil.which("node"), "the expressions of the flow are JavaScript, and node is not on the PATH")
 class ListServersStatus(unittest.TestCase):
     """#632: "List servers failed" wrote the status and the message of list_servers raw. A list was joined with commas, an
@@ -442,6 +495,30 @@ class ListServersStatus(unittest.TestCase):
     def test_an_answer_with_no_servers_gives_the_text_of_read_servers_of_langgraph(self):
         self.assertEqual(list_status_problems(self.node, self.expr), [])
         self.assertEqual(sorted(set(LIST_LANGGRAPH_TEXT) - {name for name, _, _ in LIST_STATUS_CASES}), [])
+
+    def test_the_text_of_each_row_of_the_shared_fixture_is_the_text_of_langgraph(self):
+        # #7: the literals of LIST_STATUS_CASES are checked against nothing of LangGraph's. These rows are the bytes that LangGraph
+        # gives, which its own test checks (engines/langgraph/tests/test_list_servers_parity.py).
+        self.assertEqual(parity_problems(self.node, self.expr)[:5], [])
+        exceptions = {row["name"]: row for row in json.loads(PARITY.read_text(encoding="utf-8"))["list_servers"] if "flow_want" in row}
+        self.assertEqual(sorted(exceptions), sorted(LIST_LANGGRAPH_TEXT))
+        for name, text in LIST_LANGGRAPH_TEXT.items():
+            self.assertEqual(exceptions[name]["want"], text, name)
+            self.assertEqual(exceptions[name]["flow_want"], next(want for n, _, want in LIST_STATUS_CASES if n == name), name)
+
+    def test_a_change_of_one_side_alone_fails_the_shared_fixture(self):
+        for name, changes, where in PARITY_PLANTS:
+            with self.subTest(plant=name):
+                if where == LIST_LITE_CALL:
+                    lite = planted_lite(*changes((FLOW_DIR / LIST_LITE_CALL).read_text(encoding="utf-8")))
+                    problems = parity_problems(self.node, self.expr, lite=lite)
+                else:
+                    planted = self.expr
+                    for old, new in changes(planted):
+                        self.assertIn(old, planted)
+                        planted = planted.replace(old, new)
+                    problems = parity_problems(self.node, planted)
+                self.assertTrue(problems)
 
     def test_the_record_keeps_the_token_whole_and_build_findings_hides_it(self):
         build_findings = load(ROOT / "engines" / "morning-check" / "build_findings.py", "build_findings")

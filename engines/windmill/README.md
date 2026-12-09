@@ -301,7 +301,7 @@ The test is twelve files in `tests/`. Each runs alone, and CI runs each file on 
 | `test_morning_check_flow_resume.py` | The token, the resume check and the server rows. |
 | `test_morning_check_flow_scripts.py` | The scripts of the modules. |
 | `test_morning_check_flow_wait_step.py` | `wait_step.py` and its retry. |
-| `test_morning_check_flow_list_servers.py` | The status of "List servers". |
+| `test_morning_check_flow_list_servers.py` | The status of "List servers", and the rows of `list_servers_parity.json`, the generated inputs with the text that LangGraph writes, which `lite_call.py` and the flow are checked against (LangGraph's own test of the same file is `engines/langgraph/tests/test_list_servers_parity.py`, #7). |
 | `test_morning_check_flow_semicolons.py` | The semicolon scan and "Log record". |
 | `test_morning_check_flow_push_keys.py` | The key shapes and the raw server cases of `push.py`. |
 | `test_morning_check_flow_push.py` | The cases of `push.py`, including the timed ones. |
