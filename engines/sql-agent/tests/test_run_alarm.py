@@ -3202,7 +3202,8 @@ def stop_position_problems(install):
             problems.append(f"THROW {code} comes after the first statement that changes something, so the script changes things before it stops")
     # A place in the text is not a place in the run: a stop in the proxy branch, or inside an IF, is above the first change in the text and
     # still never runs for a proxy_account of none. Each stop is a block of its own in the check batch (the text between the first two GO),
-    # which runs on every path: it follows the END of the block before it (round 2 of PR 42, low 2).
+    # and is checked to follow the END of the block before it directly (round 2 of PR 42, low 2). A wrapper that holds both the stop and
+    # the block before it, or a RETURN, GOTO or SET NOEXEC ON earlier in the batch, is not seen by this check.
     batches = install.split(" GO ")
     if len(batches) < 3:
         problems.append("the install script has no check batch between its first two GO, so the stops cannot be checked")

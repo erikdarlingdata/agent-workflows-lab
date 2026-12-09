@@ -124,7 +124,8 @@ BEGIN
     /*
     Validation: a check that cannot see every module must not say ok.
     The name of the database is quoted: HAS_PERMS_BY_NAME reads it as a name with parts, so a database
-    with a dot in its name, passed bare, gives NULL and a precondition with the wrong reason.
+    with a dot in its name, passed bare, gives 0 (a ] in the name gives NULL), and either one is a precondition
+    with the wrong reason.
     */
     IF ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME()), N'DATABASE', N'VIEW DEFINITION'), 0) = 0
     BEGIN

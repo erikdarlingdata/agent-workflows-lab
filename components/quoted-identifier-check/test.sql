@@ -810,7 +810,8 @@ GO
 /*
 Case 6b: the name of the database goes into HAS_PERMS_BY_NAME quoted. HAS_PERMS_BY_NAME reads the
 name as an object name that can have parts, so the name of a database with a dot in it, passed bare,
-is read as two parts and the call gives NULL: the check would say precondition, with the reason that
+is read as two parts and the call gives 0 (a ] in the name gives NULL): the check would say
+precondition either way, with the reason that
 the caller lacks VIEW DEFINITION, for a caller who has it. This reads the text of the procedure,
 because a database with a dot in its name is not created by this test, so no case here runs the
 check in one. That one is not run live.
