@@ -152,8 +152,8 @@ def private(d, port):
 
 
 def checkpoint_folder(d, port):
-    """L5 (Windows): a folder that gives read to an account other than the user, System and Administrators is refused for
-    `run` and `resume` with one `stopped` line before SQLite connects, and the same folder without the entry is not."""
+    """L5 (Windows): a folder that gives read, write or the change of rights to an account other than the user, System and
+    Administrators is refused for `run` and `resume` with one `stopped` line before SQLite connects, and the same folder without the entry is not."""
     if os.name != "nt":
         print("FLAG checkpoint-folder PASS: skipped, the folder rule is Windows only (checkpoint-private has the mode check)")
         return True
@@ -294,8 +294,13 @@ def existing_file_fake(d):
     fresh = d / "fake-fresh.sqlite"
     fake = FakeWindows(name="D:\\folder", sddl=FAKE_OPEN)
     got = open_with(fake, fresh, "run")
-    if not (isinstance(got, mc.CheckpointRefused) and "AU can read" in str(got)) or fresh.exists():
+    if not (isinstance(got, mc.CheckpointRefused) and "AU can read or change" in str(got)) or fresh.exists():
         bad.append(f"open folder on drive D: got={got!r} made={fresh.exists()}")
+    # A folder that gives write and not read is refused too: a grantee of write can rewrite the pending approval state.
+    fake = FakeWindows(sddl=f"D:AI(A;OICI;FW;;;BU)(A;OICI;FA;;;{FAKE_SID})")
+    got = open_with(fake, fresh, "run")
+    if not (isinstance(got, mc.CheckpointRefused) and "BU can read or change" in str(got)) or fresh.exists():
+        bad.append(f"write-only folder: got={got!r} made={fresh.exists()}")
     fake = FakeWindows(name="D:\\folder", sddl=FAKE_PRIVATE)
     got = open_with(fake, fresh, "run")
     if got is not None or len(fake.limits(fresh.resolve())) != 1:
@@ -383,7 +388,11 @@ def sddl_readers():
         ("this folder only", "D:(A;;FR;;;BU)", []),
         ("subfolders only", "D:(A;CI;FR;;;BU)", []),
         ("inherit-only, files inherit", "D:(A;OIIO;FR;;;BU)", ["BU"]),
-        ("write without read", "D:(A;OICI;FW;;;BU)", []),
+        ("write without read", "D:(A;OICI;FW;;;BU)", ["BU"]),
+        ("write data only", "D:(A;OICI;0x2;;;BU)", ["BU"]),
+        ("append data only", "D:(A;OICI;0x4;;;BU)", ["BU"]),
+        ("generic write", "D:(A;OICI;GW;;;BU)", ["BU"]),
+        ("execute and attributes only", "D:(A;OICI;FX;;;BU)", []),
         ("deny does not hide a grant", "D:(D;OICI;FA;;;BU)(A;OICI;FR;;;BU)", ["BU"]),
         ("generic read for everyone", "D:(A;OICI;GR;;;WD)", ["WD"]),
         # An account that can change the rights of its files, or take them, can give itself read.

@@ -779,11 +779,12 @@ def goes_on(answer):
             and o.get("continue") is True)
 
 
-# Rights on a Windows folder that a file made in it inherits and that read the file or let an account give itself that
-# read: read data (0x1), change the rights (0x40000), take ownership (0x80000), generic read and generic all. The rights
-# words that icacls /save writes in place of a number, as SDDL names them, are those of engines/sql-agent/run_alarm.py
-# (SDDL_RIGHTS).
-WINDOWS_READ_BITS = 0x1 | 0x40000 | 0x80000 | 0x80000000 | 0x10000000
+# Rights on a Windows folder that a file made in it inherits and that let an account read the file, rewrite it (the
+# checkpoint holds the pending approval state) or give itself either: read data (0x1), write data (0x2), append data
+# (0x4), change the rights (0x40000), take ownership (0x80000), and generic all, write and read. Linux narrows any group
+# or other bit, write included. The rights words that icacls /save writes in place of a number, as SDDL names them, are
+# those of engines/sql-agent/run_alarm.py (SDDL_RIGHTS).
+WINDOWS_REFUSED_BITS = 0x1 | 0x2 | 0x4 | 0x40000 | 0x80000 | 0x80000000 | 0x40000000 | 0x10000000
 SDDL_RIGHTS = {
     "GA": 0x10000000, "GR": 0x80000000, "GW": 0x40000000, "GX": 0x20000000,
     "FA": 0x1F01FF, "FR": 0x120089, "FW": 0x120116, "FX": 0x1200A0,
@@ -815,8 +816,8 @@ def windows_user_sid():
 
 
 def readers_in_sddl(sddl, user_sid):
-    """The trustees of the DACL in sddl (as icacls /save writes it) that a file made in the folder inherits a right to read
-    from, and that are not the user_sid account, System or Administrators, in the order they are listed. Only an allow entry
+    """The trustees of the DACL in sddl (as icacls /save writes it) that a file made in the folder inherits a right to read,
+    to write or to change the rights of (WINDOWS_REFUSED_BITS) from, and that are not the user_sid account, System or Administrators, in the order they are listed. Only an allow entry
     that files inherit (OI) counts, and one that is inherit-only still does. A deny entry is ignored, so a deny that hides a
     grant still refuses: the safe side. An object allow entry (OA) counts. A null DACL gives every account the file.
     Raises ValueError for a form it does not read."""
@@ -833,7 +834,7 @@ def readers_in_sddl(sddl, user_sid):
         if kind not in ("A", "OA") or "OI" not in [flags[i:i + 2] for i in range(0, len(flags), 2)]:
             continue
         if kind == "OA":
-            mask = WINDOWS_READ_BITS
+            mask = WINDOWS_REFUSED_BITS
         elif rights.lower().startswith("0x"):
             mask = int(rights, 16)
         else:
@@ -842,7 +843,7 @@ def readers_in_sddl(sddl, user_sid):
                 if rights[i:i + 2] not in SDDL_RIGHTS:
                     raise ValueError(f"the right {rights[i:i + 2]} is not known")
                 mask |= SDDL_RIGHTS[rights[i:i + 2]]
-        if mask & WINDOWS_READ_BITS and trustee not in READERS_TRUSTED and trustee != user_sid:
+        if mask & WINDOWS_REFUSED_BITS and trustee not in READERS_TRUSTED and trustee != user_sid:
             found.append(trustee)
     return found
 
@@ -876,7 +877,7 @@ def windows_folder_reason(folder):
         readers = readers_in_sddl(sddl, user_sid)
     except ValueError as e:
         return f"its rights could not be read: {e}"
-    return f"{', '.join(readers)} can read what is made in it" if readers else None
+    return f"{', '.join(readers)} can read or change what is made in it" if readers else None
 
 
 def checkpoint_file(path, command):
@@ -889,7 +890,7 @@ def checkpoint_file(path, command):
       account that gives its group or others any right is set to 0600 with a warning on stderr. SQLite gives its journal
       and wal files the mode of the database file, so they follow.
     - Windows, `run` and `resume` (the commands that write): the folder, and the file when it is there. SQLite makes the
-      -wal, -shm and -journal files with the rights of the folder, so a folder that gives read to an account other than
+      -wal, -shm and -journal files with the rights of the folder, so a folder that gives read, write or the change of rights to an account other than
       this user, System and Administrators is refused. A file that is there keeps the rights it had where it was made (a
       file moved from an open folder into a private one still has them), so it is limited to this user by SID, as a file
       `run` makes is (private_file), and refused when that fails. `state` writes nothing and is not checked.
