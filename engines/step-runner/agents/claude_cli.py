@@ -208,7 +208,7 @@ class FollowNoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def split_lines(text):
-    """The lines of a stream or of a server-sent event, split at "\\n" only, with a trailing "\\r" cut off. str.splitlines() also
+    """The lines of the stream of the CLI, split at "\\n" only, with a trailing "\\r" cut off. str.splitlines() also
     splits at U+0085, U+2028 and U+2029, which a JSON string may hold raw, so a line that held one was cut in two, neither half
     parsed, and the line was dropped: a dropped tool call was not counted against max_tool_calls."""
     return [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
@@ -250,8 +250,8 @@ def _mcp_post_once(url, token, method, params, timeout, deadline=None, clock=tim
             raise RuntimeError(ran_out) from None
         raise
     text = b"".join(chunks).decode("utf-8")
-    # A server-sent event ends a line with CRLF, CR or LF, and JSON cannot hold a raw CR, so the data lines are cut at all
-    # three. split_lines, which cuts at LF only, stays for the readers of the stream of the CLI.
+    # A JSON string cannot hold a raw CR, and the event-stream format ends a line at a CR, so the data lines are cut at
+    # CRLF, CR and LF. split_lines, which cuts at LF only, stays for the readers of the stream of the CLI.
     data_lines = [line[5:].strip() for line in re.split(r"\r\n|\r|\n", text) if line.startswith("data:")]
     return json.loads(data_lines[0] if data_lines else text)
 
@@ -1063,23 +1063,29 @@ def _server_key(name):
     return name.strip().casefold() if isinstance(name, str) and name.strip() else None
 
 
-def _is_this_server(called_server, key):
+def _is_this_server(called_server, key, failed=False):
     """True when a call that gave this server_name is a call for the server whose _server_key is key: a call that gave no
-    usable name (missing, blank or not text) is for this server, the safe side, and any other call is when its name is the
-    same server after the strip and the case fold. Lite reads `TEST-SERVER-1` and `test-server-1 ` as the one server, so an
-    exact compare of the text took a failed call for it as a call for another server, and an ok status stood."""
+    server_name is for this server, a call whose name is blank or not text is for this server only when it failed (the safe
+    side: a failed call counts against the server, and a call that worked names no server, so it is no read of this one),
+    and any other call is when its name is the same server after the strip and the case fold. Lite reads `TEST-SERVER-1` and
+    `test-server-1 ` as the one server, so an exact compare of the text took a failed call for it as a call for another
+    server, and an ok status stood."""
+    if called_server is None:
+        return True
     called_key = _server_key(called_server)
-    return called_key is None or called_key == key
+    if called_key is None:
+        return failed
+    return called_key == key
 
 
 def failures_for_server(calls, server):
     """{bare tool name: [failed, ...]} for the calls of read_calls that are for this server, in the order of the first call of
     each tool. A call is for this server when its server_name is the server (after a strip and a case fold, see
-    _server_key), or when it gave no usable server_name."""
+    _server_key), when it gave no server_name, or when its server_name is blank or not text and the call failed."""
     mine = {}
     key = _server_key(server)
     for name, called_server, failed in calls:
-        if _is_this_server(called_server, key):
+        if _is_this_server(called_server, key, failed):
             mine.setdefault(name, []).append(failed)
     return mine
 
@@ -1087,8 +1093,8 @@ def failures_for_server(calls, server):
 def cited_with_only_failed_calls(result, calls, server):
     """The tools that the evidence of a write-up names, each once in the order cited, that have a call for this server
     and no call for it that worked. A call is for this server when its server_name is the server (after a strip and a
-    case fold, see _server_key), or when it gave no usable server_name (missing, blank or not text, as
-    failures_for_server reads it). A tool with no call at all is left to cited_without_a_call, and a call for another server is no call of
+    case fold, see _server_key), when it gave no server_name, or when its server_name is blank or not text and the call
+    failed (as failures_for_server reads it). A tool with no call at all is left to cited_without_a_call, and a call for another server is no call of
     this one (#479)."""
     evidence = result.get("evidence") if isinstance(result, dict) else None
     cited = [e.get("tool") for e in evidence if isinstance(e, dict)] if isinstance(evidence, list) else []
@@ -1111,10 +1117,11 @@ def uncited_with_only_failed_calls(result, calls, server, tools):
 def cited_for_other_servers_only(result, calls, server):
     """The tools that the evidence of a write-up names, each once in the order cited, that the run called but never for
     this server: every call of the tool gave a server_name that is another server, compared after a strip and a case fold
-    (_server_key). A call with no server_name (missing) is for this server. A blank or non-text server_name is not: it
-    names no server of this run, so it is another server's, and a tool whose only calls gave such names is named here. A
-    tool with no call at all is left to cited_without_a_call. With no server in the finding there is nothing to tell a
-    call for another server from, so nothing is named (#479)."""
+    (_server_key). A call with no server_name (missing) is for this server. A blank or non-text server_name is for this
+    server only when its call failed (_is_this_server): a call of that kind that worked names no server of this run, so it
+    is another server's, and a tool whose only good calls gave such names is named here. A tool with no call at all is
+    left to cited_without_a_call. With no server in the finding there is nothing to tell a call for another server from,
+    so nothing is named (#479)."""
     if not isinstance(server, str):
         return []
     evidence = result.get("evidence") if isinstance(result, dict) else None
@@ -1122,12 +1129,11 @@ def cited_for_other_servers_only(result, calls, server):
     called = set()
     mine = set()
     key = _server_key(server)
-    for name, called_server, _ in calls:
+    for name, called_server, failed in calls:
         called.add(name)
-        # Only a missing name is this server's here. A blank or non-text name is another server's, as it was before the
-        # compare was folded: _is_this_server reads it as this server's, which can only silence this line (the call is
-        # one for no usable server).
-        if called_server is None or _server_key(called_server) == key:
+        # A missing name is this server's, and so is a blank or non-text one on a failed call. A blank one on a call that
+        # worked is another server's: it is no read of this server, as in failures_for_server.
+        if _is_this_server(called_server, key, failed):
             mine.add(name)
     return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in called and t not in mine))
 
