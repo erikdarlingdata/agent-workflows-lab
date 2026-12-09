@@ -222,6 +222,30 @@ class Push(unittest.TestCase):
         self.assertIs(create["enabled"], False)
         self.assertEqual(next(b for _, p, b, _ in calls if p.startswith("/api/w/lab/schedules/setenabled/")), {"enabled": False})
 
+    def test_a_push_over_a_schedule_that_is_switched_on_leaves_it_on_and_says_so(self):
+        # #49: the push set every schedule to the file's `enabled: false`, so a switch the student turned on was lost.
+        calls = []
+
+        def answer(h, path, body):
+            calls.append((h.command, path, json.loads(body) if body else None))
+            if "/exists/" in path:
+                return 200, b"true", "application/json"
+            if "/schedules/get/" in path:
+                return 200, b"{\"enabled\": true}", "application/json"
+            return 200, b"\"ok\"", "application/json"
+        server = FakeServer(answer)
+        self.addCleanup(server.close)
+        out = io.StringIO()
+        env = {"WINDMILL_URL": server.url, "WINDMILL_WORKSPACE": "lab", "WINDMILL_TOKEN": "t"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(self.push.time, "sleep"):
+            self.assertEqual(self.push.main(["push"], out), 0)
+        paths = [p for _, p, _ in calls]
+        self.assertIn("/api/w/lab/schedules/update/f/lab/morning_check_daily", paths)
+        self.assertEqual([p for p in paths if "/schedules/setenabled/" in p or "/schedules/create" in p], [])
+        line = next(l for l in out.getvalue().splitlines() if l.startswith("schedule "))
+        self.assertIn("enabled: True", line)
+        self.assertIn("left as it is", line)
+
     def test_a_variable_is_read_from_its_file_and_its_value_is_never_printed(self):
         calls = []
         server = FakeServer(lambda h, p, b: (calls.append((p, json.loads(b) if b else None)) or 200,
