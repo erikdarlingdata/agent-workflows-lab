@@ -35,7 +35,7 @@ A step's `status` is one of the runner's six words. Lite's own word is `lite_sta
 
 `claim_failed`, `window_failed`, `submit_failed`, `submit_not_served` and `write_failed` are outcomes that R1 does not list: it has no row for a call that failed or an unserved submit.
 
-`oc_common.ledger_end(status, outcome, claimed)` gives the ledger end of a stopped run (`succeeded`, `incomplete` or `failed`, R5) in one place.
+`oc_common.ledger_end(status, outcome)` gives the ledger end of a stopped run in one place, the same end as `pick_run_status` of the ledger step gives for that stop (R5): `succeeded` for `submitted` and `already_submitted` only, `incomplete` for a stop with status `ok` or `empty` after the claim and before the submit (`already_succeeded`, `submit_in_progress`), and `failed` for any status of `error`, `unavailable` or `precondition` and for any word not listed.
 
 ## The flow, and the parity fixture (R5, R2, R8)
 

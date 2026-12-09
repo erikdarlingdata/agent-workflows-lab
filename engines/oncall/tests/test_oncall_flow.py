@@ -105,7 +105,7 @@ class TheFlow(unittest.TestCase):
         failed = [c for c in row["calls"] if c["step"] == "investigation-step"][0]
         self.assertFalse(failed["continue"])
         self.assertEqual(failed["answer"]["status"], "precondition")
-        self.assertEqual((row["outcome"], row["run_status"]), ("investigation_failed", "incomplete"))
+        self.assertEqual((row["outcome"], row["run_status"]), ("investigation_failed", "failed"))
         self.assertFalse(set(names(row)) & {"investigation-report", "oncall-write-report", "oncall-submit"})
         self.assertEqual((row["submit_file"], row["report_md"]), (None, None))
         self.assertEqual(ledger_calls(row), ["start_run", "finish_run"])

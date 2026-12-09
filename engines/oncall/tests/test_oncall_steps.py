@@ -362,15 +362,28 @@ class TheReport(unittest.TestCase):
 
 
 class TheEnds(unittest.TestCase):
+    # Every stop that the flow driver can make, as (status, outcome): the answer of a step that stopped (the outcomes of
+    # engines/oncall/README.md), the three words that the driver names itself (investigation_failed, step_failed, ledger_failed)
+    # and the two ends of begin_step (already_submitted, submit_in_progress). The ends are the ruling on PR 161: only submitted
+    # and already_submitted succeed, a stop with ok or empty before the submit is incomplete, and a stop with error, unavailable
+    # or precondition, or with a word that is not listed, is failed.
+    STOPS = [
+        (("ok", "submitted"), "succeeded"), (("ok", "already_submitted"), "succeeded"),
+        (("ok", "already_succeeded"), "incomplete"), (("empty", "claim_refused"), "incomplete"),
+        (("empty", "no_request"), "incomplete"), (("ok", "submit_in_progress"), "incomplete"),
+        (("error", "submit_refused"), "failed"), (("error", "submit_failed"), "failed"), (("error", "window_failed"), "failed"),
+        (("error", "write_failed"), "failed"), (("error", "step_failed"), "failed"), (("error", "claim_failed"), "failed"),
+        (("error", "investigation_failed"), "failed"), (("error", "ledger_failed"), "failed"),
+        (("precondition", "submit_not_served"), "failed"), (("precondition", "bad_input"), "failed"),
+        (("precondition", "investigation_failed"), "failed"), (("precondition", "report_not_made"), "failed"),
+        (("precondition", "claim_not_served"), "failed"), (("precondition", None), "failed"),
+        (("unavailable", "investigation_failed"), "failed"), (("unavailable", None), "failed"),
+        (("ok", "a_word_nobody_defined"), "failed"), (("empty", None), "failed"),
+        (("error", "submitted"), "failed"), (("precondition", "already_submitted"), "failed"),
+    ]
+
     def test_each_stop_has_the_ledger_end_of_r5(self):
-        table = [(("ok", "submitted", True), "succeeded"), (("ok", "already_submitted", True), "succeeded"),
-                 (("empty", "no_request", False), "succeeded"), (("empty", "claim_refused", False), "succeeded"),
-                 (("ok", "already_succeeded", False), "succeeded"),
-                 (("error", "submit_refused", True), "failed"), (("error", "submit_failed", True), "failed"),
-                 (("error", "claim_failed", False), "failed"), (("precondition", "claim_not_served", False), "failed"),
-                 (("precondition", "submit_not_served", True), "incomplete"), (("error", "window_failed", True), "failed"),
-                 (("precondition", "bad_input", True), "incomplete")]
-        for args, end in table:
+        for args, end in self.STOPS:
             with self.subTest(args=args):
                 self.assertEqual(oc.ledger_end(*args), end)
 
@@ -448,7 +461,7 @@ class Plants(unittest.TestCase):
 
     @staticmethod
     def a_refused_submit_ends_the_run_as_succeeded():
-        return mock.patch.object(oc, "ledger_end", lambda status, outcome, claimed: "succeeded")
+        return mock.patch.object(oc, "ledger_end", lambda status, outcome: "succeeded")
 
     @staticmethod
     def the_claim_word_is_not_read():

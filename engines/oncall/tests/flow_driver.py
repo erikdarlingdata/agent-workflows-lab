@@ -260,7 +260,7 @@ def run_flow(env, ledger, execution_id, plants=()):
 
     def stop(out):
         out = out or {"status": "error", "outcome": "step_failed"}
-        return finish(oc.ledger_end(out["status"], out.get("outcome"), state["started"]), out.get("outcome"))
+        return finish(oc.ledger_end(out["status"], out.get("outcome")), out.get("outcome"))
 
     lists = []
     for family in config["families"]:
@@ -337,22 +337,22 @@ def run_flow(env, ledger, execution_id, plants=()):
         write = step("oncall-write-report", write_body)
         if not (write or {}).get("continue"):
             return stop(write)
-        return finish(oc.ledger_end(submitted["status"], submitted.get("outcome"), True), submitted.get("outcome"))
+        return finish(oc.ledger_end(submitted["status"], submitted.get("outcome")), submitted.get("outcome"))
     write = step("oncall-write-report", write_body)
     if not (write or {}).get("continue"):
         return stop(write)
 
     if "no_effect_key" in plants:
         submitted = step("oncall-submit", submitting)
-        return finish(oc.ledger_end(submitted["status"], submitted.get("outcome"), True), submitted.get("outcome"))
+        return finish(oc.ledger_end(submitted["status"], submitted.get("outcome")), submitted.get("outcome"))
     began = ledger_call(effect)
     if began is None:
         run["outcome"] = "ledger_failed"
         return finish("failed", "ledger_failed")
     if began["decision"] == "already_done":
-        return finish("succeeded", "already_submitted")
+        return finish(oc.ledger_end("ok", "already_submitted"), "already_submitted")
     if began["decision"] != "go":
-        return finish("incomplete", "submit_in_progress")
+        return finish(oc.ledger_end("ok", "submit_in_progress"), "submit_in_progress")
     submitted = step("oncall-submit", submitting)
     key = {"effect_key": effect["effect_key"], "attempt": began["attempts"]}
     if (submitted or {}).get("continue") is True:

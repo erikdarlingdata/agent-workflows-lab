@@ -27,19 +27,23 @@ CLAIM_TOOL = "claim_investigation_request"
 SUBMIT_TOOL = "submit_investigation_report"
 SCHEDULES_TOOL = "get_collector_schedules"
 
-# The one place that names the ends of the flow (#155 moves the run_status choice into the ledger step, so that later change is
-# this function and nothing else). R5 of #126 gives three: `succeeded` (submitted or already submitted), `incomplete` (a stop
-# after the claim and before the submit) and `failed` (an error). A clean stop (ok or empty, continue false) is a success (R1).
-def ledger_end(status, outcome, claimed):
-    """The ledger end of a run that a step stopped, from the status and outcome of that step. `claimed` is true once the
-    claim answered claimed. A precondition before the claim is a failure: nothing was held, and the input or the setup is wrong.
-    The run row starts only after the claim answers claimed (#131), so an engine never ends a run with `claimed` false: a stop
-    before the claim makes no ledger call."""
-    if outcome in ("submitted", "already_submitted") or status in ("ok", "empty"):
-        return "succeeded"
-    if status == "error":
+# The one place that names the ends of the flow. It gives the same end as ledger_step.pick_run_status for the same stop
+# (engines/morning-check/ledger_step.py, #155; test_ledger_end_is_the_choice_of_the_ledger_step). R5 of #126 gives three ends:
+# `succeeded` is only submitted and already_submitted. `incomplete` is a stop with status ok or empty after the claim and before
+# the submit (already_succeeded, and submit_in_progress, where another run holds the submit). `failed` is every other stop: a
+# status of error, unavailable or precondition (rule 6 of #148, M3 of the ruling on PR 160), and any word that is not listed here.
+CLEAN_OUTCOMES = ("submitted", "already_submitted")
+INCOMPLETE_OUTCOMES = ("no_request", "claim_refused", "already_succeeded", "submit_in_progress")
+
+
+def ledger_end(status, outcome):
+    """The ledger end of a run that a step stopped, from the status and outcome of that step. The run row starts only after the
+    claim answers claimed (#131), so an engine never ends a run for a stop before the claim: that makes no ledger call."""
+    if status not in ("ok", "empty"):
         return "failed"
-    return "incomplete" if claimed else "failed"
+    if outcome in CLEAN_OUTCOMES:
+        return "succeeded"
+    return "incomplete" if outcome in INCOMPLETE_OUTCOMES else "failed"
 
 
 def load_config(path=None):
