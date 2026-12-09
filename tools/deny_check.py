@@ -17,14 +17,17 @@ import subprocess
 import sys
 
 
-def read_text(path):
-    raw = open(path, "rb").read()
+def decode_text(raw):
     if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
         return raw.decode("utf-16")
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         return raw.decode("cp1252", errors="replace")
+
+
+def read_text(path):
+    return decode_text(open(path, "rb").read())
 
 
 def load_names(path):
@@ -36,17 +39,29 @@ def load_names(path):
     return names
 
 
-def staged_lines():
-    result = subprocess.run(
-        ["git", "diff", "--cached", "--no-color", "--unified=0"],
-        capture_output=True,
-    )
+def run_git(args):
+    result = subprocess.run(["git", *args], capture_output=True)
     if result.returncode != 0:
         sys.stderr.write(result.stderr.decode("utf-8", errors="replace"))
         raise SystemExit(2)
-    text = result.stdout.decode("utf-8", errors="replace")
-    # Added lines and file paths can leak a name. Removed lines cannot.
-    return [line for line in text.splitlines() if line.startswith(("+", "diff --git", "rename to", "copy to"))]
+    return result.stdout
+
+
+def staged_files():
+    """Each staged path (deleted files skipped, a rename or copy gives the new path) with its staged content.
+
+    The diff text is no use for this: git prints a UTF-16 or other binary file as one
+    "Binary files differ" line, and it quotes a path that holds a non-ASCII character.
+    The paths come NUL-separated (never quoted) and each blob is read as bytes.
+    """
+    listing = run_git(["diff", "--cached", "--name-only", "-z", "--diff-filter=d"])
+    files = []
+    for raw_path in listing.split(b"\0"):
+        if not raw_path:
+            continue
+        path = raw_path.decode("utf-8", errors="replace")
+        files.append((path, decode_text(run_git(["cat-file", "blob", ":" + path]))))
+    return files
 
 
 def scan(source, lines, names):
@@ -73,10 +88,21 @@ def main(argv):
         print("The deny list has no names, so this check would pass everything. Add your client's names.")
         return 2
 
-    lines = staged_lines()
-    if not lines and len(argv) == 2:
+    files = staged_files()
+    if not files and len(argv) == 2:
         print("Nothing is staged. Stage your changes, then run the check again.")
-    hits = scan("staged changes", lines, names)
+    hits = 0
+    for number, (path, text) in enumerate(files, start=1):
+        # A path that holds a name is never printed, so the output stays safe to paste.
+        path_hits = 0
+        for entry, name in enumerate(names, start=1):
+            if name in path.casefold():
+                print(f"staged file {number}: its path: deny list entry {entry}")
+                path_hits += 1
+        hits += path_hits
+        label = f"staged file {number}" if path_hits else f"staged file {path}"
+        # Split on \n only, so the line number is the one an editor and git show.
+        hits += scan(label, text.split("\n"), names)
     for path in argv[2:]:
         hits += scan(path, read_text(path).splitlines(), names)
 
