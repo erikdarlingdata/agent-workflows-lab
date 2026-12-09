@@ -1575,7 +1575,7 @@ class StepsFile(unittest.TestCase):
             "morning-check-lite-to-gate", "morning-check-read-collection-log",
             "morning-check-run-ledger", "morning-check-run-window", "morning-check-variants-input",
             "morning-check-write-report", "morning-check-write-report-with-ledger", "number-check", "query-variants",
-            "query-variants-check"])
+            "query-variants-check", "run-ledger"])
 
     def test_bad_entries_are_refused(self):
         good = {"name": "a", "command": ["python", "x.py"], "timeout_seconds": 5}

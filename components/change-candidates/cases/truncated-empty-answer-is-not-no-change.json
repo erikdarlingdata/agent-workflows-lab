@@ -1,0 +1,12 @@
+{
+  "description": "The database_config read is empty, but it says window_truncated is true: the store does not reach back over the whole window. An empty answer over a window that is not covered is not a true negative, so the step stops with unavailable and outcome changes_not_watched, and never reads as no_change (#147, ruling CR8).",
+  "input": {
+    "server": "lab-g", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "No database configuration changes detected in the last 48 hours.", "hints": {"effective_start": "2026-03-09T10:00:00.0000000Z", "window_truncated": true, "truncation_note": "The store holds data from 2026-03-09T10:00:00Z only."}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "unavailable", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1}
+}

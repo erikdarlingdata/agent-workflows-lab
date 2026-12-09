@@ -91,6 +91,11 @@
       "timeout_seconds": 30
     },
     {
+      "name": "run-ledger",
+      "command": ["python", "engines/langgraph/tests/stub_step.py", "run-ledger"],
+      "timeout_seconds": 90
+    },
+    {
       "name": "morning-check-run-ledger",
       "command": ["python", "engines/langgraph/tests/stub_step.py", "morning-check-run-ledger"],
       "timeout_seconds": 90

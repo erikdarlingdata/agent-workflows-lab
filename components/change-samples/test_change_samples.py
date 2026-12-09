@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -43,7 +44,7 @@ STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "
 WORST_FIRST = ("precondition", "unavailable", "not_collected", "ok")  # the status of the step: a metric's error counts as unavailable
 
 # The number of case files. A wrong path or a lost file would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 36
+CASE_COUNT = 52
 
 
 def load_cases():
@@ -261,15 +262,52 @@ def span_unread_is_an_hour(points, windows):
     return (60, None) if span is None and why and "cannot be read" in why[1] else (span, why)
 
 
-def span_from_all_points(points, windows):
-    starts = sorted(point["start"] for point in points)
-    gaps = [(later - earlier).total_seconds() for earlier, later in zip(starts, starts[1:])]
-    if not gaps:
-        return None, ("not_collected", "the Query Store interval cannot be read from the answer")
-    span = sorted(gaps)[len(gaps) // 2]
-    if any(abs(gap - span) > 1 for gap in gaps):
-        return None, ("not_collected", "mixed Query Store interval lengths")
-    return span / 60, None
+def span_reader(sort=True, inside_windows=True, reference=min, slack=1, strict=True, multiples=True, rounded=False,
+                signed=False, to_multiple=round, cap_inclusive=False, per_window=False, from_baseline=False):
+    """change_samples.query_store_span with each decision as a knob (#163, #178). With no knob changed it gives the
+    answers of the real one (a test checks that), so a planted defect is one knob turned. `signed` drops the abs() of
+    the distance from a multiple, `to_multiple` is how a gap is turned into a whole number of spans, `cap_inclusive`
+    makes a min_samples equal to the cap too short, `per_window` makes windows with different smallest gaps mixed, and
+    `from_baseline` reads the span from the baseline window alone."""
+    def read(points, windows):
+        groups = []
+        if inside_windows:
+            for name in change_samples.WINDOW_NAMES:
+                window_start, window_end = windows[name]
+                groups.append([point["start"] for point in points if window_start <= point["start"] < window_end])
+        else:
+            groups.append([point["start"] for point in points])
+        by_group = []
+        for starts in groups:
+            starts = sorted(starts) if sort else starts
+            by_group.append([(later - earlier).total_seconds() for earlier, later in zip(starts, starts[1:])])
+        gaps = [gap for group in by_group for gap in group]
+        if not gaps:
+            return None, ("not_collected", "the Query Store interval cannot be read from the answer")
+        span = reference(by_group[0] if from_baseline and by_group[0] else gaps)
+        if per_window and len({min(group) for group in by_group if group}) > 1:
+            return None, ("not_collected", "mixed Query Store interval lengths")
+        for gap in gaps:
+            off = gap - (to_multiple(gap / span) * span if multiples else span)
+            off = off if signed else abs(off)
+            if off > slack if strict else off >= slack:
+                return None, ("not_collected", "mixed Query Store interval lengths")
+        needed = change_samples.query_store_min_samples(span / 60)
+        if needed >= change_samples.MOST_MIN_SAMPLES if cap_inclusive else needed > change_samples.MOST_MIN_SAMPLES:
+            return None, ("not_collected", "the Query Store interval is too short to read")
+        return (round(span / 60) if rounded else span / 60), None
+    return read
+
+
+def first_gap(gaps):
+    return gaps[0]
+
+
+def query_store_error_without_the_read_word(name, word, why, answer, more=()):
+    one = REAL["failed_read"](name, word, why, answer, more)
+    if name == "query_store_elapsed_ms_per_second":
+        one.pop("lite_status", None)
+    return one
 
 
 def interval_in_config_is_ignored(raw, problems):
@@ -310,7 +348,8 @@ DEFECTS = [
     ("a Query Store point spans 60 minutes whatever the answer says", "query_store_span", lambda points, windows: (60, None), "query-store-15-minute-points"),
     ("a Query Store series with no gap is read as hourly", "query_store_span", span_unread_is_an_hour, "query-store-one-point-per-window"),
     ("mixed Query Store interval lengths are accepted", "SPAN_SLACK_SECONDS", 10 ** 9, "query-store-mixed-interval-lengths"),
-    ("the Query Store span is read from the gaps between all points, not inside a window", "query_store_span", span_from_all_points, "clean-set"),
+    ("the Query Store span is read from the gaps between all points, not inside a window", "query_store_span",
+     span_reader(inside_windows=False), "query-store-median-gap-is-not-the-span"),
     ("min_samples of Query Store is the 5 of the config whatever the span", "query_store_min_samples", lambda span: 5, "query-store-15-minute-points"),
     ("min_samples of Query Store has no floor of 3", "query_store_min_samples", lambda span: math.ceil(300 / span), "query-store-180-minute-points"),
     ("a Query Store window must cover 600 minutes", "COVER_MINUTES", 600, "clean-set"),
@@ -319,7 +358,7 @@ DEFECTS = [
     ("two points with the same time count twice", "repeated_time", lambda times: None, "duplicate-point-times"),
     ("the config may still set query_store_interval_minutes", "read_config", interval_in_config_is_ignored, "bad-input-lists-every-problem"),
     ("the wait thresholds are left out", "wait_thresholds", lambda config: {}, "clean-set"),
-    ("the Query Store thresholds are left out", "query_store_thresholds", lambda config: {}, "clean-set"),
+    ("the Query Store thresholds are left out", "query_store_thresholds", lambda config, min_samples: {}, "clean-set"),
     ("the wait thresholds ignore the config of the input", "wait_thresholds",
      lambda config: {"min_absolute": 50, "min_relative": 0.2, "min_samples": 10}, "config-in-the-input"),
     ("the unit is us", "UNIT", "us", "clean-set"),
@@ -360,6 +399,49 @@ DEFECTS = [
     ("Arabic-Indic digits are read in a time", "TIME", re.compile(change_samples.TIME.pattern), "time-text-that-is-not-iso"),
     ("a no-break space around a time is accepted", "parse_time", stripped_time, "time-text-that-is-not-iso"),
     ("the offset -00:00 is read as UTC", "parse_time", minus_zero_is_utc, "time-text-that-is-not-iso"),
+    # The span rules of #163: each decision of query_store_span and min_samples, one at a time.
+    ("the points are not sorted before the gaps are read", "query_store_span", span_reader(sort=False), "query-store-points-out-of-order"),
+    ("a gap of two spans is a mixed series, not a quiet interval", "query_store_span",
+     span_reader(multiples=False), "query-store-quiet-interval-is-judged"),
+    ("the span is the median gap", "query_store_span", span_reader(reference=statistics.median), "query-store-median-gap-is-not-the-span"),
+    ("the span is the mean gap", "query_store_span", span_reader(reference=statistics.mean), "query-store-median-gap-is-not-the-span"),
+    ("the span is the lower median gap", "query_store_span",
+     span_reader(reference=statistics.median_low), "query-store-median-gap-is-not-the-span"),
+    ("the span is the first gap", "query_store_span", span_reader(reference=first_gap), "query-store-median-gap-is-not-the-span"),
+    ("a gap exactly 1 second off a multiple is mixed", "query_store_span",
+     span_reader(strict=False), "query-store-gaps-one-second-apart-are-accepted"),
+    ("a gap must be exactly a multiple of the span", "query_store_span",
+     span_reader(slack=0), "query-store-gaps-one-second-apart-are-accepted"),
+    ("a gap 1.5 seconds off a multiple is accepted", "query_store_span",
+     span_reader(slack=1.5), "query-store-gaps-just-over-one-second-are-mixed"),
+    ("a gap 2 seconds off a multiple is accepted", "query_store_span",
+     span_reader(slack=2), "query-store-gaps-just-over-one-second-are-mixed"),
+    ("the span is rounded to whole minutes", "query_store_span", span_reader(rounded=True), "query-store-gaps-one-second-apart-are-accepted"),
+    ("min_samples of Query Store rounds down", "query_store_min_samples",
+     lambda span: max(3, math.floor(300 / span)), "query-store-7-minute-points"),
+    ("min_samples of Query Store rounds to the nearest", "query_store_min_samples",
+     lambda span: max(3, round(300 / span)), "query-store-11-minute-points"),
+    ("min_samples of Query Store is an integer division", "query_store_min_samples",
+     lambda span: max(3, int(300 // span)), "query-store-7-minute-points"),
+    ("a min_samples of the config wins over the one of the span", "query_store_thresholds",
+     lambda config, min_samples: {"min_samples": min_samples, **config["query_store"]}, "query-store-min-samples-of-the-config-does-not-win"),
+    ("a refused Query Store read has no lite_status", "failed_read",
+     query_store_error_without_the_read_word, "query-store-answer-invalid-keeps-lite-status"),
+    ("a span that needs more than 100000 samples goes to the check", "MOST_MIN_SAMPLES", 10 ** 12, "query-store-points-too-close-to-read"),
+    # The cases of #178: a gap that is not a whole number of spans, the edge of the 100000 cap, and a span set by another window.
+    ("the distance of a gap from its multiple of the span has a sign", "query_store_span",
+     span_reader(signed=True), "query-store-gap-of-a-span-and-a-half-is-mixed"),
+    ("a gap is cut down to a whole number of spans, not rounded", "query_store_span",
+     span_reader(to_multiple=math.floor), "query-store-gap-one-second-under-two-spans-is-accepted"),
+    ("a span that needs exactly 100000 samples is too short to read", "query_store_span",
+     span_reader(cap_inclusive=True), "query-store-points-at-the-cap-are-read"),
+    ("the cap of min_samples is 100001", "MOST_MIN_SAMPLES", 100001, "query-store-points-just-over-the-cap-are-too-close"),
+    ("the cap of min_samples is 99999", "MOST_MIN_SAMPLES", 99999, "query-store-points-at-the-cap-are-read"),
+    ("the cap of min_samples is 99998", "MOST_MIN_SAMPLES", 99998, "query-store-points-just-under-the-cap-are-read"),
+    ("windows with different smallest gaps are mixed", "query_store_span",
+     span_reader(per_window=True), "query-store-interval-changes-between-windows-is-judged"),
+    ("the span is read from the baseline window alone", "query_store_span",
+     span_reader(from_baseline=True), "query-store-interval-changes-between-windows-is-judged"),
 ]
 
 
@@ -424,7 +506,13 @@ class ContractTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 59)
+        self.assertEqual(len(DEFECTS), 84)
+
+    def test_the_span_reader_of_the_plants_with_no_knob_turned_is_the_real_one(self):
+        # The control for the plants built from span_reader: a reader that differed from the real one would be caught by
+        # every case, and the plants would prove nothing.
+        with mock.patch.object(change_samples, "query_store_span", span_reader()):
+            self.assertEqual(all_problems(), [])
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

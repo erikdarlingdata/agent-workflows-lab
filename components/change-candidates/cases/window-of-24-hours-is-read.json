@@ -1,0 +1,12 @@
+{
+  "description": "window_hours is 24, the least that reaches the oldest ready change, and all three reads answer empty with a full 24 hour window. The step reads it: empty and no_change. The floor of 24 hours is allowed, and only a shorter window is refused.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 24, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-09T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-09T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-09T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "empty", "continue": false, "outcome": "no_change", "sets": [], "reason_count": 1}
+}
