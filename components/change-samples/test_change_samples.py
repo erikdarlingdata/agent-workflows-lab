@@ -111,7 +111,7 @@ def rule_problems(got):
         if set(metric) != {"metric", "baseline", "current", "confirm", "thresholds"} or metric["metric"]["unit"] != "ms":
             found.append(f"{metric['metric']['name']} is not the input of change-significance in ms")
         for window in ("baseline", "current", "confirm"):
-            samples = metric[window]
+            samples = metric.get(window)
             if not samples or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0 for v in samples):
                 found.append(f"{metric['metric']['name']}.{window} holds a value that is not a sample")
     return found
