@@ -186,7 +186,7 @@ class Push(unittest.TestCase):
         with mock.patch.dict(os.environ, {"WINDMILL_URL": "", "WINDMILL_TOKEN": ""}):
             self.assertEqual(self.push.main(["push", "--dry-run"], out), 0)
         self.assertIn("flow     f/lab/morning_check", out.getvalue())
-        self.assertIn("schedule f/lab/morning_check_daily (enabled: False)", out.getvalue())
+        self.assertIn("schedule f/lab/morning_check_daily (new: enabled False)", out.getvalue())
 
     def test_a_push_needs_the_three_settings(self):
         out = io.StringIO()
@@ -222,29 +222,62 @@ class Push(unittest.TestCase):
         self.assertIs(create["enabled"], False)
         self.assertEqual(next(b for _, p, b, _ in calls if p.startswith("/api/w/lab/schedules/setenabled/")), {"enabled": False})
 
-    def test_a_push_over_a_schedule_that_is_switched_on_leaves_it_on_and_says_so(self):
-        # #49: the push set every schedule to the file's `enabled: false`, so a switch the student turned on was lost.
+    def push_over_a_schedule(self, get_status, get_body, schedules=None):
+        """Push over a schedule that is already there, the `schedules/get` answering get_status and get_body. Returns the
+        exit code, the calls as (path, body), the printed text and the token."""
         calls = []
+        token = "test-token-never-printed"
 
         def answer(h, path, body):
-            calls.append((h.command, path, json.loads(body) if body else None))
+            calls.append((path, json.loads(body) if body else None))
             if "/exists/" in path:
                 return 200, b"true", "application/json"
             if "/schedules/get/" in path:
-                return 200, b"{\"enabled\": true}", "application/json"
+                return get_status, get_body, "application/json"
             return 200, b"\"ok\"", "application/json"
         server = FakeServer(answer)
         self.addCleanup(server.close)
         out = io.StringIO()
-        env = {"WINDMILL_URL": server.url, "WINDMILL_WORKSPACE": "lab", "WINDMILL_TOKEN": "t"}
+        env = {"WINDMILL_URL": server.url, "WINDMILL_WORKSPACE": "lab", "WINDMILL_TOKEN": token}
         with mock.patch.dict(os.environ, env), mock.patch.object(self.push.time, "sleep"):
-            self.assertEqual(self.push.main(["push"], out), 0)
-        paths = [p for _, p, _ in calls]
-        self.assertIn("/api/w/lab/schedules/update/f/lab/morning_check_daily", paths)
-        self.assertEqual([p for p in paths if "/schedules/setenabled/" in p or "/schedules/create" in p], [])
-        line = next(l for l in out.getvalue().splitlines() if l.startswith("schedule "))
-        self.assertIn("enabled: True", line)
-        self.assertIn("left as it is", line)
+            if schedules is not None:
+                with mock.patch.object(self.push, "schedules", lambda: iter(schedules)):
+                    code = self.push.main(["push"], out)
+            else:
+                code = self.push.main(["push"], out)
+        return code, calls, out.getvalue(), token
+
+    def test_a_push_over_a_schedule_that_is_switched_on_leaves_it_on_and_says_so(self):
+        # #49: the push set every schedule to the file's `enabled: false`, so a switch the student turned on was lost.
+        # The line shows only a bool that the get answered: a switch it did not read is never named (#100 review).
+        path = "f/lab/morning_check_daily"
+        for get_body, shown in ((b"{\"enabled\": true}", "enabled: True, left as it is"),
+                                (b"{\"enabled\": false}", "enabled: False, left as it is"),
+                                (b"{\"enabled\": \"true\"}", "enabled: not read, left as it is")):
+            with self.subTest(get_body=get_body):
+                code, calls, text, _ = self.push_over_a_schedule(200, get_body)
+                self.assertEqual(code, 0)
+                paths = [p for p, _ in calls]
+                self.assertIn(f"/api/w/lab/schedules/update/{path}", paths)
+                self.assertIn(f"/api/w/lab/schedules/get/{path}", paths)
+                self.assertEqual([p for p in paths if "/schedules/setenabled/" in p or "/schedules/create" in p], [])
+                update_body = next(b for p, b in calls if p.startswith("/api/w/lab/schedules/update/"))
+                self.assertNotIn("enabled", update_body)
+                line = next(l for l in text.splitlines() if l.startswith("schedule "))
+                self.assertIn(f"pushed ({shown})", line)
+
+    def test_a_schedule_that_cannot_be_read_back_shows_not_read_and_the_push_goes_on(self):
+        # The get only informs and comes after the update was applied, so its error must not end the push (#100 review).
+        schedules = [(f"f/lab/{name}", {"schedule": "0 0 6 * * *", "timezone": "UTC", "enabled": False,
+                                        "script_path": "f/lab/morning_check", "is_flow": True, "args": {}})
+                     for name in ("morning_check_daily", "morning_check_later")]
+        code, calls, text, token = self.push_over_a_schedule(500, b"boom test-token-never-printed", schedules)
+        self.assertEqual(code, 0)
+        self.assertNotIn(token, text)
+        lines = [l for l in text.splitlines() if l.startswith("schedule ")]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all("enabled: not read, left as it is" in l for l in lines))
+        self.assertIn("/api/w/lab/schedules/update/f/lab/morning_check_later", [p for p, _ in calls])
 
     def test_a_variable_is_read_from_its_file_and_its_value_is_never_printed(self):
         calls = []
