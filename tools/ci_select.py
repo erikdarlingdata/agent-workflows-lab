@@ -21,15 +21,15 @@ What starts a run, and with which scope and windows input (settings_for), agains
   path (a run on main) runs as scope full, so it never reads the empty list as documentation only (scope_for_changes).
 - The daily schedule: scope full, windows yes.
 The plan names the Windows files of a ready pull request, a push, the schedule, and a manual run with auto or yes, but the workflow
-starts the Windows job only on a push to main, the daily schedule and a manual run with windows yes (#554). A pull request and a
-push to a train/** branch never run it.
+starts the Windows job only for a pull request (the plan names none for a draft), a push to main, the daily schedule and a manual run
+with windows yes (#554, #173). A push to a train/** branch never runs it.
 
 Pythons (pythons_for, windows_pythons_for). The Actions budget is small, so four Pythons run only where they prove a release. Linux
 runs 3.10, 3.11, 3.12 and 3.13 as parallel jobs for the daily schedule and a manual run with scope full. A push to main or to a
 train branch (the merge run) runs 3.13. Every pull request event, ready_for_review included, runs 3.10 only, except a pull request
 that changes engines/langgraph/requirements.txt or requirements-py310.txt, which runs 3.10 and 3.13 so each file is installed by a pull
-request. A manual run with scope changed runs 3.10 only (the run of a plant). Windows runs on the merge run only: a push to main runs 3.13, the daily schedule and
-a manual run with windows yes run 3.10 and 3.13. Each job is named for its shard and Python, and `check` requires each job the plan
+request. A manual run with scope changed runs 3.10 only (the run of a plant). Windows runs 3.13 alone for a ready pull request and for
+a push to main, and 3.10 and 3.13 for the daily schedule and a manual run with windows yes (#173). Each job is named for its shard and Python, and `check` requires each job the plan
 named to have succeeded. A job also gets EXPECTED_PYTHON, and `run` fails before any file when the Python it runs is another one
 (#554). A run of one Python packs its Linux files into at most 8 shards, a run of several into at most 5 (shard_cap).
 
@@ -105,9 +105,8 @@ MAX_SHARDS = 5
 MAX_SHARDS_ONE_PYTHON = 8
 SHARD_TARGET_SECONDS = 240
 # A Windows minute counts double, so the Windows files go into fewer, fuller shards. 500 s packs the Windows set at its weights in
-# tools/ci_weights.json (about 1900 s) into four shards of about 470 s, where 330 s made five (#14). Windows runs only on a push to
-# main, the daily run and a manual run, and never gates a pull request, so a longer Windows path costs no review time, and one Windows
-# job fewer per run (two fewer in the daily run, which runs two Pythons) leaves the shared Windows runner pool freer. The weights are
+# tools/ci_weights.json (about 1900 s) into four shards of about 470 s, where 330 s made five (#14). One Windows job fewer per run
+# (two fewer in the daily run, which runs two Pythons) leaves the shared Windows runner pool freer. The weights are
 # seconds on a normal runner, and a runner that is slow as a whole (#21 saw two to four times) stretches every file: 650 s made three
 # shards of about 625 s, which at twice the weight is 1250 s and misses the 20 minutes of the job before its setup, where a shard of
 # about 470 s at twice the weight is 940 s and fits with its setup (the test of the Windows plan holds that).
@@ -115,8 +114,8 @@ WINDOWS_SHARD_TARGET_SECONDS = 500
 
 # The Pythons a job runs (#554). The READMEs support 3.10 and later, and a result can differ by version (a regex, Unicode, sockets,
 # timing), and the Actions budget is small, so four Pythons run only for a release (the schedule, pythons_for), the merge run (a push)
-# runs the newest, and every pull request event runs the oldest. Windows runs the oldest and the newest, and a push to main only
-# the newest. The requirements file of 3.10 is the one pinned on 3.10, and the other file is for
+# runs the newest, and every pull request event runs the oldest. Windows runs the oldest and the newest, and a push to main and a
+# ready pull request only the newest. The requirements file of 3.10 is the one pinned on 3.10, and the other file is for
 # the rest.
 LINUX_PYTHONS = ("3.10", "3.11", "3.12", "3.13")
 OLDEST_PYTHONS = ("3.10",)
@@ -322,9 +321,9 @@ def gate_skips(changed, scope, pull_request):
 
 
 def windows_pythons_for(event):
-    """The Pythons of the Windows jobs, which run on the merge run only: a push to main runs the newest, the daily schedule and a
+    """The Pythons of the Windows jobs: a push to main and a ready pull request run the newest alone (#173), the daily schedule and a
     manual run with windows yes run the oldest and the newest."""
-    return WINDOWS_PUSH_PYTHONS if event == "push" else WINDOWS_PYTHONS
+    return WINDOWS_PUSH_PYTHONS if event in ("push", "pull_request") else WINDOWS_PYTHONS
 
 
 def requirements_for(python):
