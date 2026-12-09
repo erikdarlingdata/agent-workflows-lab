@@ -41,11 +41,12 @@ A raw socket server on 127.0.0.1 gives each answer, and a second listener on 127
   before the runner's error; a stop with no line at all gives a fixed text, never None.
 - plants-caught: each of PLANTS on its own copy of morning_check.py fails its cases: the runner's error only (as
   before #702), the stderr line skipped and None for no line each fail at least one of the three log-line cases, and a
-  drain that reads past LISTEN_DRAIN_MAX fails listen-drain-bound.
+  drain that reads past LISTEN_DRAIN_MAX and a LISTEN_DRAIN_MAX raised past 1 MiB each fail listen-drain-bound (on a
+  4 MiB body).
 - runner-413-cut: the runner's 413 with a body cut is an error answer that names max_body_bytes from the status.
 - listen-drain, listen-drain-bound, listen-drain-time: the listener of `resume --listen` refuses a body over
   LISTEN_BODY_MAX before reading it, and its 413 still reaches a sender of a body past the socket buffers; of a body
-  past LISTEN_DRAIN_MAX the listener's own socket reads come to at most the head and LISTEN_DRAIN_MAX (with the time
+  past LISTEN_DRAIN_MAX (pinned at 1 MiB) the listener's reads come to at most the head and 1 MiB (with the time
   bound raised, so only the byte bound can stop it; counted at the listener, as the loopback sockets of a Windows
   runner can take the rest of a 32 MiB body unread, #16), and a
   sender that trickles is closed within LISTEN_DRAIN_SECONDS. The end of each reply comes at once after the sender's
@@ -421,7 +422,12 @@ PLANTS = [
     ("None when no line is there", [("        return error\n    return NO_STOP_LINE\n", "        return error\n    return None\n")],
      "log-line"),
     ("the drain reads past LISTEN_DRAIN_MAX", [("                left -= len(chunk)\n", "")], "listen-drain-bound"),
+    ("LISTEN_DRAIN_MAX raised to 64 MiB", [("LISTEN_DRAIN_MAX = 1 << 20\n", "LISTEN_DRAIN_MAX = 1 << 26\n")],
+     "listen-drain-bound"),
 ]
+# The body of listen-drain-bound on a planted copy: past the pinned 1 MiB, and small, as a planted listener that reads
+# the whole body is slow on loopback.
+PLANT_DRAIN_BODY = 4 << 20
 
 
 def log_line_cases(m, d):
@@ -489,11 +495,14 @@ def log_line_cases(m, d):
     return results
 
 
-def drain_bound_case(m):
-    """listen-drain-bound on module `m`: a POST of 32 times LISTEN_DRAIN_MAX to the listener of `resume --listen`, with
-    the time bound raised so only the byte bound can stop the body. The listener's own socket reads are counted (a
-    subclass of m.DeadlineReader, one per connection), and the case passes when the refused request's reads come to at
-    most its head and LISTEN_DRAIN_MAX and the next request gets its 404. What the client could send is not the measure:
+def drain_bound_case(m, size):
+    """listen-drain-bound on module `m`: m.LISTEN_DRAIN_MAX is pinned at 1 MiB (the README's bound), checked before
+    anything is sent, so a raised constant fails the case; then a POST of `size` body bytes (32 MiB for the case, 4 MiB
+    for a plant, both past the pinned 1 MiB) to the listener of `resume --listen`, with the time bound raised so only
+    the byte bound can stop the body. The listener's reads are counted (a subclass of m.DeadlineReader, one per
+    connection), and the case passes when the refused request's reads come to at most its head and 1 MiB (the pinned
+    value, not m.LISTEN_DRAIN_MAX) and the next request gets its 404. The count covers reads through DeadlineReader
+    only: a drain that reads the socket itself is not counted. What the client could send is not the measure:
     the loopback sockets can take the rest of the body unread (#16). The count is read after the 404, which the one
     listener sends only once it is done with the refused request. Gives (ok, detail)."""
     readers = []
@@ -509,8 +518,10 @@ def drain_bound_case(m):
             self.read += n or 0
             return n
 
-    size = 32 << 20
-    bound = len(f"POST /drain HTTP/1.1\r\nHost: x\r\nContent-Length: {size}\r\n\r\n") + m.LISTEN_DRAIN_MAX
+    pinned = 1 << 20
+    if m.LISTEN_DRAIN_MAX != pinned:
+        return False, f"LISTEN_DRAIN_MAX={m.LISTEN_DRAIN_MAX}, not the pinned {pinned}: nothing sent"
+    bound = len(f"POST /drain HTTP/1.1\r\nHost: x\r\nContent-Length: {size}\r\n\r\n") + pinned
     listener = m.AnswerServer(0, "/drain", lambda answer: (_ for _ in ()).throw(AssertionError("resumed")))
     lport = listener.server_address[1]
     threading.Thread(target=listener.serve_forever, daemon=True).start()
@@ -552,7 +563,7 @@ def plants_caught(d):
         planted = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(planted)
         if case == "listen-drain-bound":
-            failed = [] if drain_bound_case(planted)[0] else [case]
+            failed = [] if drain_bound_case(planted, PLANT_DRAIN_BODY)[0] else [case]
         else:
             failed = [k for k, (ok, _) in log_line_cases(planted, d / f"plant-{i}").items() if not ok]
         print(f"  plant {description}: fails {', '.join(failed) or 'no case'}", flush=True)
@@ -1016,8 +1027,8 @@ def main():
                  and after_took is not None and after_took < 5,
                  f"status={got} sent={sent} end_after={None if took is None else round(took, 1)}s next={after} "
                  f"next_end_after={None if after_took is None else round(after_took, 1)}s")
-            # 32 times LISTEN_DRAIN_MAX, on a listener of its own, with the listener's reads counted.
-            flag("listen-drain-bound", *drain_bound_case(mc))
+            # 32 MiB, 32 times the pinned LISTEN_DRAIN_MAX, on a listener of its own, with the listener's reads counted.
+            flag("listen-drain-bound", *drain_bound_case(mc, 32 << 20))
             got, sent, took = big_post(lport, 200000, send=1000, trickle=True)
             after = big_post(lport, 10, path="/other")[0]
             flag("listen-drain-time", got == 413 and took is not None and took < mc.LISTEN_DRAIN_SECONDS + 3 and after == 404,
