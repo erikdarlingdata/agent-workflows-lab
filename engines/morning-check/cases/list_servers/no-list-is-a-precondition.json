@@ -1,0 +1,5 @@
+{
+ "description": "An input with no list is a precondition with continue false, and with servers and rows empty, as every other stop of the step has them, so a loop over rows reads nothing.",
+ "input": {"collectors": ["deadlocks"]},
+ "expect": {"status": "precondition", "continue": false, "servers": [], "rows": [], "messages": ["list is required"]}
+}

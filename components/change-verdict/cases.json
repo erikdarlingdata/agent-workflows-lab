@@ -1,0 +1,287 @@
+{
+  "_comment": "Each case is an input and what the step must answer. A case with a `base` starts from the input of that case and applies `edit`: dotted paths into it (a digit is a list index), each given a new value, or {\"$delete\": true} to remove a key or list item. The values are made-up lab data.",
+  "regression-in-both-windows": {
+    "input": {
+      "server": "lab-f",
+      "as_of": "2026-03-10T16:00:00Z",
+      "set": {
+        "change_key": "1111111111111111111111111111111111111111111111111111111111111111",
+        "source": "server_config",
+        "change_time": "2026-03-10T03:00:00Z",
+        "state": "ready",
+        "reason": null,
+        "rows": [{"configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "2026-03-10T02:00:00Z"}],
+        "windows": {
+          "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T15:00:00Z"},
+          "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T09:00:00Z"},
+          "confirm": {"start": "2026-03-10T09:00:00Z", "end": "2026-03-10T15:00:00Z"}
+        }
+      },
+      "gates": {"baseline": {"status": "ok", "continue": true}, "current_confirm": {"status": "ok", "continue": true}},
+      "samples": {
+        "status": "ok", "continue": true,
+        "outcomes": [
+          {"name": "wait_time_ms_per_second:CXPACKET", "status": "ok", "reasons": ["Samples in all three windows."]},
+          {"name": "query_store_elapsed_ms_per_second", "status": "ok", "reasons": ["Samples in all three windows."]}
+        ],
+        "metrics": [
+          {"metric": {"name": "wait_time_ms_per_second:CXPACKET", "unit": "ms"}},
+          {"metric": {"name": "query_store_elapsed_ms_per_second", "unit": "ms"}}
+        ]
+      },
+      "results": [
+        {"status": "ok", "decision": "regression", "continue": false, "reasons": ["The median of current is 400 ms against 100 ms."], "metric": {"name": "wait_time_ms_per_second:CXPACKET", "unit": "ms"},
+         "stats": {"baseline": {"samples": 24, "median": 100.0}, "current": {"samples": 24, "median": 400.0}, "confirm": {"samples": 24, "median": 410.0}, "change_absolute": 300.0, "change_relative": 3.0, "confirm_change_absolute": 310.0, "confirm_change_relative": 3.1}},
+        {"status": "ok", "decision": "regression", "continue": false, "reasons": ["The median of current is 900 ms against 300 ms."], "metric": {"name": "query_store_elapsed_ms_per_second", "unit": "ms"},
+         "stats": {"baseline": {"samples": 6, "median": 300.0}, "current": {"samples": 6, "median": 900.0}, "confirm": {"samples": 6, "median": 880.0}, "change_absolute": 600.0, "change_relative": 2.0, "confirm_change_absolute": 580.0, "confirm_change_relative": 1.9}}
+      ],
+      "server_start": "2026-02-01T00:00:00Z"
+    },
+    "expect": {"status": "ok", "continue": true, "verdict": "regression", "rule": "regression", "reasons_mention": ["CXPACKET is a regression"], "finding": {"kind": "change", "window_start": "2026-03-08T16:00:00Z", "window_end": "2026-03-10T16:00:00Z"}, "page_has_medians": true,
+               "page": {"gates": {"baseline": {"status": "ok", "continue": true}, "current_confirm": {"status": "ok", "continue": true}},
+                        "windows": {"baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T15:00:00Z"},
+                                    "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T09:00:00Z"},
+                                    "confirm": {"start": "2026-03-10T09:00:00Z", "end": "2026-03-10T15:00:00Z"}}}}
+  },
+  "one-regression-is-enough": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.1.decision": "no_change"},
+    "expect": {"status": "ok", "continue": true, "verdict": "regression", "rule": "regression", "reasons_mention": ["CXPACKET is a regression"]}
+  },
+  "regression-comes-before-watch": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.0.decision": "watch", "results.1.decision": "regression"},
+    "expect": {"status": "ok", "continue": true, "verdict": "regression", "rule": "regression"}
+  },
+  "regression-comes-before-a-metric-not-judged": {
+    "base": "regression-in-both-windows",
+    "edit": {"samples.outcomes.0.status": "not_collected", "samples.metrics.0": {"$delete": true}, "results.0": {"$delete": true}},
+    "expect": {"status": "ok", "continue": true, "verdict": "regression", "rule": "regression", "per_metric": [["wait_time_ms_per_second:CXPACKET", null], ["query_store_elapsed_ms_per_second", "regression"]]}
+  },
+  "later-worse-is-watch": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.0.decision": "watch", "results.1.decision": "no_change"},
+    "expect": {"status": "ok", "continue": true, "verdict": "watch", "rule": "watch", "reasons_mention": ["CXPACKET is watch"]}
+  },
+  "two-shapes-is-watch": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.0.decision": "no_change", "results.1.decision": "two_shapes"},
+    "expect": {"status": "ok", "continue": true, "verdict": "watch", "rule": "watch", "reasons_mention": ["query_store_elapsed_ms_per_second is two_shapes"]}
+  },
+  "no-effect-lists-the-improvement": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.0.decision": "improvement", "results.1.decision": "no_change"},
+    "expect": {"status": "ok", "continue": true, "verdict": "no effect", "rule": "no_effect", "reasons_mention": ["CXPACKET improved"], "listed": {"improvement": ["wait_time_ms_per_second:CXPACKET"], "watch": [], "not_judged": []}}
+  },
+  "no-effect-when-nothing-moved": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.0.decision": "no_change", "results.1.decision": "no_change"},
+    "expect": {"status": "ok", "continue": true, "verdict": "no effect", "rule": "no_effect", "reasons_mention": ["No metric moved"]}
+  },
+  "undecided-is-could-not-check-and-lists-the-watch": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.0.status": "not_collected", "results.0.decision": "undecided", "results.1.decision": "watch"},
+    "expect": {"status": "ok", "continue": true, "verdict": "could not check", "rule": "undecided", "reasons_mention": ["CXPACKET is undecided"], "listed": {"watch": ["query_store_elapsed_ms_per_second"], "improvement": [], "not_judged": []}}
+  },
+  "a-metric-not-collected-is-could-not-check": {
+    "base": "regression-in-both-windows",
+    "edit": {"samples.outcomes.0.status": "not_collected", "samples.metrics.0": {"$delete": true}, "results.0": {"$delete": true}, "results.0.decision": "no_change"},
+    "expect": {"status": "ok", "continue": true, "verdict": "could not check", "rule": "undecided", "reasons_mention": ["CXPACKET could not be judged (not_collected)"], "listed": {"watch": [], "improvement": [], "not_judged": ["wait_time_ms_per_second:CXPACKET"]}}
+  },
+  "a-result-that-never-came-is-undecided": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.0": {"$delete": true}, "results.0.decision": "no_change"},
+    "expect": {"status": "ok", "continue": true, "verdict": "could not check", "rule": "undecided", "reasons_mention": ["CXPACKET is undecided"], "per_metric": [["wait_time_ms_per_second:CXPACKET", "undecided"], ["query_store_elapsed_ms_per_second", "no_change"]]}
+  },
+  "the-samples-step-failed-is-could-not-check": {
+    "base": "regression-in-both-windows",
+    "edit": {"samples": {"status": "precondition", "continue": false, "outcomes": [], "metrics": []}, "results": []},
+    "expect": {"status": "ok", "continue": true, "verdict": "could not check", "rule": "undecided", "reasons_mention": ["change-samples did not run on its input (precondition)"]}
+  },
+  "the-baseline-gate-failed": {
+    "base": "regression-in-both-windows",
+    "edit": {"gates.baseline": {"status": "unavailable", "continue": false}, "samples": {"$delete": true}, "results": {"$delete": true}},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "gate_failed", "reasons_mention": ["baseline gate said unavailable"], "finding": null}
+  },
+  "the-current-and-confirm-gate-failed-with-a-regression-read": {
+    "base": "regression-in-both-windows",
+    "edit": {"gates.current_confirm": {"status": "not_collected", "continue": false}},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "gate_failed", "reasons_mention": ["current_confirm gate said not_collected"], "finding": null}
+  },
+  "the-restart-flag-makes-a-regression-could-not-check": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.rows.0.requires_restart": "Yes"},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted", "reasons_mention": ["The server restarted in the window.", "takes effect at a restart"], "finding": null, "per_metric": [["wait_time_ms_per_second:CXPACKET", "regression"], ["query_store_elapsed_ms_per_second", "regression"]], "page_has_medians": true, "restart": {"flag": true, "start_in_window": false}}
+  },
+  "the-row-lite-writes-after-the-restart-is-a-restart": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.rows.0": {"configuration_name": "user connections", "old_value_in_use": 0, "new_value_in_use": 500, "requires_restart": "No", "is_dynamic": "No", "previous_capture_time": "2026-03-10T02:00:00Z"}},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted", "reasons_mention": ["The server restarted in the window.", "takes effect at a restart"], "finding": null,
+               "restart": {"flag": true, "flagged_settings": ["user connections"], "start_in_window": false}}
+  },
+  "a-second-row-that-is-not-dynamic-is-seen": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.rows": [{"configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "2026-03-10T02:00:00Z"},
+                          {"configuration_name": "user connections", "old_value_in_use": 0, "new_value_in_use": 500, "requires_restart": "No", "is_dynamic": "No", "previous_capture_time": "2026-03-10T02:00:00Z"}]},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted", "restart": {"flag": true, "flagged_settings": ["user connections"]}}
+  },
+  "the-server-started-inside-the-current-window": {
+    "base": "regression-in-both-windows",
+    "edit": {"server_start": "2026-03-10T05:00:00Z"},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted", "reasons_mention": ["The server restarted in the window.", "started at 2026-03-10T05:00:00Z"], "restart": {"flag": false, "start_in_window": true}}
+  },
+  "the-server-started-inside-the-confirm-window": {
+    "base": "regression-in-both-windows",
+    "edit": {"server_start": "2026-03-10T11:00:00Z"},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted", "restart": {"flag": false, "start_in_window": true}}
+  },
+  "the-server-started-at-the-start-of-the-current-window": {
+    "base": "regression-in-both-windows",
+    "edit": {"server_start": "2026-03-10T03:00:00Z"},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted"}
+  },
+  "the-server-started-just-before-the-current-window": {
+    "base": "regression-in-both-windows",
+    "edit": {"server_start": "2026-03-10T02:59:59Z"},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted", "reasons_mention": ["started at 2026-03-10T02:59:59Z", "from the capture before the change (2026-03-10T02:00:00Z)"],
+               "finding": null, "restart": {"flag": false, "start_in_window": true, "counted_from": "2026-03-10T02:00:00Z"}}
+  },
+  "the-server-started-at-the-previous-capture": {
+    "base": "regression-in-both-windows",
+    "edit": {"server_start": "2026-03-10T02:00:00Z"},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted", "restart": {"flag": false, "start_in_window": true}}
+  },
+  "the-server-started-before-the-previous-capture-is-not-counted": {
+    "base": "regression-in-both-windows",
+    "edit": {"server_start": "2026-03-10T01:59:59Z"},
+    "expect": {"status": "ok", "continue": true, "verdict": "regression", "rule": "regression", "restart": {"flag": false, "start_in_window": false}}
+  },
+  "the-earliest-previous-capture-of-two-rows-counts": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.rows": [{"configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "2026-03-10T02:30:00.0000000"},
+                          {"configuration_name": "max degree of parallelism", "old_value_in_use": 0, "new_value_in_use": 4, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "2026-03-10T02:00:00"}],
+             "server_start": "2026-03-10T02:10:00Z"},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted", "restart": {"flag": false, "start_in_window": true, "counted_from": "2026-03-10T02:00:00Z"}}
+  },
+  "a-row-without-a-previous-capture-time-is-refused": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.rows.0.previous_capture_time": {"$delete": true}},
+    "expect": {"status": "precondition", "continue": false, "reasons_mention": ["set.rows[0].previous_capture_time is"]}
+  },
+  "the-server-started-at-the-end-of-the-confirm-window": {
+    "base": "regression-in-both-windows",
+    "edit": {"server_start": "2026-03-10T15:00:00Z"},
+    "expect": {"status": "ok", "continue": true, "verdict": "regression", "rule": "regression"}
+  },
+  "the-server-started-in-the-baseline-window": {
+    "base": "regression-in-both-windows",
+    "edit": {"server_start": "2026-03-09T05:00:00Z"},
+    "expect": {"status": "ok", "continue": true, "verdict": "regression", "rule": "regression"}
+  },
+  "an-unknown-start-time-is-not-a-restart": {
+    "base": "regression-in-both-windows",
+    "edit": {"server_start": null},
+    "expect": {"status": "ok", "continue": true, "verdict": "regression", "rule": "regression", "restart": {"flag": false, "start_in_window": false}}
+  },
+  "a-database-change-is-not-judged": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.source": "database_config", "set.rows": [{"database_name": "StackOverflow2013", "setting_name": "is_read_committed_snapshot_on", "previous_capture_time": "2026-03-10T02:00:00Z"}]},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "not_placed", "finding": null,
+               "reasons_mention": ["its source is database_config", "Only server_config changes are judged. Database settings and trace flags are not"]}
+  },
+  "a-trace-flag-change-is-not-judged": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.source": "trace_flags", "set.rows": [{"trace_flag": 1117}]},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "not_placed", "finding": null,
+               "reasons_mention": ["its source is trace_flags", "Only server_config changes are judged. Database settings and trace flags are not"]}
+  },
+  "a-restart-flag-on-flat-metrics-is-could-not-check": {
+    "base": "the-restart-flag-makes-a-regression-could-not-check",
+    "edit": {"results.0.decision": "no_change", "results.1.decision": "no_change"},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted", "finding": null,
+               "per_metric": [["wait_time_ms_per_second:CXPACKET", "no_change"], ["query_store_elapsed_ms_per_second", "no_change"]]}
+  },
+  "a-start-in-the-window-with-an-undecided-metric-is-a-restart": {
+    "base": "regression-in-both-windows",
+    "edit": {"server_start": "2026-03-10T05:00:00Z", "results.0.status": "not_collected", "results.0.decision": "undecided", "results.1.decision": "no_change"},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "restarted", "finding": null,
+               "per_metric": [["wait_time_ms_per_second:CXPACKET", "undecided"], ["query_store_elapsed_ms_per_second", "no_change"]]}
+  },
+  "a-gate-failure-comes-before-the-restart": {
+    "base": "the-restart-flag-makes-a-regression-could-not-check",
+    "edit": {"gates.baseline": {"status": "unavailable", "continue": false}},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "gate_failed"}
+  },
+  "a-set-too-old-is-could-not-check": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.state": "too_old", "set.reason": "The change is older than 24 hours before the run.", "gates": {"$delete": true}, "samples": {"$delete": true}, "results": {"$delete": true}, "server_start": {"$delete": true}},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "not_placed", "reasons_mention": ["it is too_old", "older than 24 hours"], "finding": null, "per_metric": [],
+               "page": {"gates": null}}
+  },
+  "a-set-too-old-with-a-failed-gate-is-not-placed": {
+    "base": "a-set-too-old-is-could-not-check",
+    "edit": {"gates": {"baseline": {"status": "unavailable", "continue": false}, "current_confirm": {"status": "ok", "continue": true}}},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "not_placed", "finding": null,
+               "page": {"gates": {"baseline": {"status": "unavailable", "continue": false}, "current_confirm": {"status": "ok", "continue": true}}}}
+  },
+  "an-undecided-metric-and-a-two-shapes-metric-list-the-watch": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.0.status": "not_collected", "results.0.decision": "undecided", "results.1.decision": "two_shapes"},
+    "expect": {"status": "ok", "continue": true, "verdict": "could not check", "rule": "undecided", "listed": {"watch": ["query_store_elapsed_ms_per_second"], "improvement": [], "not_judged": []}}
+  },
+  "a-samples-step-that-listed-no-metric-is-could-not-check": {
+    "base": "regression-in-both-windows",
+    "edit": {"samples": {"status": "ok", "continue": true, "outcomes": [], "metrics": []}, "results": []},
+    "expect": {"status": "ok", "continue": true, "verdict": "could not check", "rule": "undecided", "reasons_mention": ["change-samples listed no metric"], "per_metric": []}
+  },
+  "a-trace-flag-set-cannot-be-placed": {
+    "base": "a-set-too-old-is-could-not-check",
+    "edit": {"set.state": "cannot_place", "set.source": "trace_flags", "set.rows": [{"trace_flag": 1117}], "set.reason": "A trace flag row has no previous capture."},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "not_placed", "reasons_mention": ["it is cannot_place", "no previous capture"]}
+  },
+  "a-set-too-recent-is-refused": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.state": "too_recent", "set.reason": "The change is less than 12 hours 15 minutes old."},
+    "expect": {"status": "precondition", "continue": false, "reasons_mention": ["too_recent"]}
+  },
+  "a-gate-that-contradicts-itself-is-refused": {
+    "base": "regression-in-both-windows",
+    "edit": {"gates.baseline": {"status": "ok", "continue": false}},
+    "expect": {"status": "precondition", "continue": false, "reasons_mention": ["contradicts itself"]}
+  },
+  "a-ready-set-without-its-reads-is-refused": {
+    "base": "regression-in-both-windows",
+    "edit": {"gates": {"$delete": true}, "samples": {"$delete": true}, "results": {"$delete": true}, "server_start": {"$delete": true}},
+    "expect": {"status": "precondition", "continue": false, "reasons_mention": ["gates is required", "server_start is required", "samples is not an object", "results is not a list"]}
+  },
+  "a-result-for-a-metric-that-was-not-checked-is-refused": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.1.metric.name": "wait_time_ms_per_second:PAGEIOLATCH_SH"},
+    "expect": {"status": "precondition", "continue": false, "reasons_mention": ["PAGEIOLATCH_SH, which change-samples did not pass"]}
+  },
+  "an-ok-check-with-no-decision-is-refused": {
+    "base": "regression-in-both-windows",
+    "edit": {"results.0.decision": "undecided"},
+    "expect": {"status": "precondition", "continue": false, "reasons_mention": ["only an ok check decides"]}
+  },
+  "a-time-with-no-offset-is-refused": {
+    "base": "regression-in-both-windows",
+    "edit": {"as_of": "2026-03-10T16:00:00", "server_start": "2026-03-10T05:00:00+02:00"},
+    "expect": {"status": "precondition", "continue": false, "reasons_mention": ["as_of is", "server_start is"]}
+  },
+  "a-restart-flag-that-is-not-yes-or-no-is-refused": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.rows.0.requires_restart": {"$delete": true}},
+    "expect": {"status": "precondition", "continue": false, "reasons_mention": ["set.rows[0].requires_restart is"]}
+  },
+  "a-dynamic-flag-that-is-not-yes-or-no-is-refused": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.rows.0.is_dynamic": null},
+    "expect": {"status": "precondition", "continue": false, "reasons_mention": ["set.rows[0].is_dynamic is"]}
+  },
+  "samples-that-do-not-match-their-outcomes-are-refused": {
+    "base": "regression-in-both-windows",
+    "edit": {"samples.metrics.1": {"$delete": true}},
+    "expect": {"status": "precondition", "continue": false, "reasons_mention": ["samples.metrics are not the outcomes that are ok"]}
+  }
+}

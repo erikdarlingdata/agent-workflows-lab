@@ -1,0 +1,11 @@
+{
+ "description": "A read that Lite answered with unavailable keeps that word, with continue false and Lite's message in the text.",
+ "input": {"list": {"status": "unavailable", "message": "The store is busy."}, "collectors": ["deadlocks"]},
+ "expect": {
+  "status": "unavailable",
+  "continue": false,
+  "servers": [],
+  "rows": [],
+  "messages": ["list_servers answered unavailable: The store is busy."]
+ }
+}
