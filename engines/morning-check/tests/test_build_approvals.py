@@ -693,9 +693,11 @@ def case_a_backslash_before_a_line_break_in_the_original_of_a_wrapped_query_gets
     for text in ("(@p int)SELECT a = 'C:\\temp', b = @p", "(@p int)SELECT a = 1 -- C:\\ \n, b = @p", "(@p int)SELECT a = 1 -- C:\n\\temp, b = @p"):
         out = mod.prepare(prepare_input(with_values(text, {"@p": "(5)"})), env.config)
         assert out["no_request"] == [] and [v["original_sql"] for v in out["variants_inputs"]] == [text[len("(@p int)"):]], out
+    # A query with no list is not wrapped, so the wrapper rule does not apply. The rule that refuses a variant with the pair whatever the
+    # original holds reads the original too, so it gives the finding no request, with that rule's own reason.
     unwrapped = "SELECT a = 1 -- C:\\\n, b = 2"
-    out = mod.prepare(prepare_input([finding(rows=[row(query_text=unwrapped)])]), env.config)
-    assert out["no_request"] == [] and [v["original_sql"] for v in out["variants_inputs"]] == [unwrapped], out
+    [skipped] = mod.prepare(prepare_input([finding(rows=[row(query_text=unwrapped)])]), env.config)["no_request"]
+    assert skipped["reason"].startswith("the original query text meets a rule that the variants check always applies: the text holds a backslash"), skipped
 
 
 def case_a_backslash_before_a_line_break_in_the_parameter_list_gets_no_request(mod, env):
@@ -1305,9 +1307,10 @@ def case_the_text_of_the_original_and_the_variants_reaches_the_approver_exactly(
 
 
 def case_a_request_that_the_gate_refuses_leaves_the_other_finding_its_request(mod, env):
-    # The format character is in the original, because the variants check refuses one in a variant first (rule 19, #209).
+    # A line separator (U+2028, category Zl) is in the original. A format character would be refused earlier, by the rules of the
+    # variants check that also read the original (rule 19, #209), and no rule of that check reads a line separator.
     first, second = two_findings()
-    first["data"]["regressions"][0]["query_text"] = SQL + " /* \u202e */"
+    first["data"]["regressions"][0]["query_text"] = SQL + " /* \u2028 */"
     out = run_build(mod, env, {"cpu_regression-a": passed_check("x"), "cpu_regression-b": passed_check("y")}, findings=[first, second])
     assert [r["finding_id"] for r in out["requests"]] == ["cpu_regression-b"], out
     [refused] = out["no_request"]
