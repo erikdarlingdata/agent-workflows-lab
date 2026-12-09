@@ -1055,6 +1055,16 @@ def answer_read(content, given=None):
                for k, v in doc.items())
 
 
+def failures_for_server(calls, server):
+    """{bare tool name: [failed, ...]} for the calls of read_calls that are for this server, in the order of the first call of
+    each tool. A call is for this server when its server_name is the server, or when it gave no server_name."""
+    mine = {}
+    for name, called_server, failed in calls:
+        if called_server is None or called_server == server:
+            mine.setdefault(name, []).append(failed)
+    return mine
+
+
 def cited_with_only_failed_calls(result, calls, server):
     """The tools that the evidence of a write-up names, each once in the order cited, that have a call for this server
     and no call for it that worked. A call is for this server when its server_name is the server, or when it gave no
@@ -1062,26 +1072,20 @@ def cited_with_only_failed_calls(result, calls, server):
     this one (#479)."""
     evidence = result.get("evidence") if isinstance(result, dict) else None
     cited = [e.get("tool") for e in evidence if isinstance(e, dict)] if isinstance(evidence, list) else []
-    mine = {}
-    for name, called_server, failed in calls:
-        if called_server is None or called_server == server:
-            mine.setdefault(name, []).append(failed)
+    mine = failures_for_server(calls, server)
     return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in mine and all(mine[t])))
 
 
-def uncited_with_only_failed_calls(result, calls, server):
-    """The tools the run called for this server that the evidence does not name, each once in the order of the first call,
-    whose calls for this server all failed. cited_with_only_failed_calls looks only at the tools the write-up cites, so a
-    write-up that cites one tool that read and says ok passed while the other reads of the run (Query Store off, a refused
-    call) failed, and the status said every part was read. A call is for this server as in cited_with_only_failed_calls. A
-    tool that is cited is left to that function, so no tool is named twice."""
+def uncited_with_only_failed_calls(result, calls, server, tools):
+    """The tools of the allow list `tools` that the run called for this server and the evidence does not name, each once in
+    the order of the first call, whose calls for this server all failed. cited_with_only_failed_calls looks only at the tools
+    the write-up cites, so a write-up that cites one tool that read and says ok passed while the other reads of the run
+    (Query Store off, a refused call) failed, and the status said every part was read. A call of a tool that is not on the
+    allow list (a write tool that the CLI denied) is not a part the agent needed to read, so it is not looked at here. A tool
+    that is cited is left to cited_with_only_failed_calls, so no tool is named twice."""
     evidence = result.get("evidence") if isinstance(result, dict) else None
     cited = {e.get("tool") for e in evidence if isinstance(e, dict)} if isinstance(evidence, list) else set()
-    mine = {}
-    for name, called_server, failed in calls:
-        if called_server is None or called_server == server:
-            mine.setdefault(name, []).append(failed)
-    return [t for t, results in mine.items() if t not in cited and all(results)]
+    return [t for t, results in failures_for_server(calls, server).items() if t in tools and t not in cited and all(results)]
 
 
 def cited_for_other_servers_only(result, calls, server):
@@ -1350,7 +1354,7 @@ def run(raw_input, component_dir, config, get_token=None, list_tools=None, run_c
         failed = cited_with_only_failed_calls(out["result"], calls, finding_server) if out["continue"] else []
         # Only an ok status claims that every part was read, so only then are the tools the write-up does not cite looked at.
         # A tool the agent called for this server whose calls all failed is a part that was not read, cited or not.
-        unread = uncited_with_only_failed_calls(out["result"], calls, finding_server) if out["continue"] and out["status"] == "ok" else []
+        unread = uncited_with_only_failed_calls(out["result"], calls, finding_server, set(allowed)) if out["continue"] and out["status"] == "ok" else []
         if uncalled or elsewhere or failed or unread:
             # The write-up cites a tool that has no call, that was called only for another server, or whose calls for this
             # server all failed, so what it says that tool read is not supported. As for cut tool data below, only ok

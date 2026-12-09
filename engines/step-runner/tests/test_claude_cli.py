@@ -923,6 +923,9 @@ class RunWithFakes(unittest.TestCase):
             with self.subTest(calls=calls):
                 r = run_with_results(*calls)
                 self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+        # A write tool that the CLI denied is not a part the agent needed to read, so its failed call is left alone.
+        denied = run_with_results(stats, ("add_servers", mine, True))
+        self.assertEqual((denied.out["status"], denied.out["messages"]), ("ok", []))
         # Only ok is turned: a worse word of the agent is passed on as it is, with no message of this kind.
         worse = dict(GOOD_RESULT, status="not_collected", could_not_check=[{"part": "blocking", "tool_status": "not_collected"}])
         w = run_with_results(stats, ("get_deadlocks", mine, True), final=cli_doc(structured_output=worse))
