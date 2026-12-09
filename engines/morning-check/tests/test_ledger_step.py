@@ -1059,7 +1059,7 @@ def check_finish_run_new_form_oncall_outcomes_follow_r5():
         problems += word_of(f"oncall {word}", "succeeded", "outcomes", workflow="oncall", stop=None, report=None, outcomes=[word])
     problems += word_of("both submit words", "succeeded", "outcomes", workflow="oncall", stop=None, report=None,
                         outcomes=["submitted", "already_submitted", "submitted"])
-    for word in ("no_request", "claim_refused", "already_succeeded"):
+    for word in ("no_request", "claim_refused", "already_succeeded", "submit_in_progress"):
         problems += word_of(f"oncall {word}", "incomplete", "outcomes", workflow="oncall", stop=None, report=None, outcomes=[word])
     problems += word_of("an incomplete word with a submit word", "incomplete", "outcomes", workflow="oncall", stop=None, report=None,
                         outcomes=["submitted", "claim_refused"])
@@ -1835,6 +1835,8 @@ DEFECTS = [
      "check_finish_run_new_form_oncall_outcomes_follow_r5"),
     ("claim_refused is a failure for oncall", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("oncall", drop="claim_refused"),
      "check_finish_run_new_form_oncall_outcomes_follow_r5"),
+    ("submit_in_progress is a failure for oncall", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("oncall", drop="submit_in_progress"),
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
     ("submit_refused is clean for oncall", "CLEAN_OUTCOMES", clean_outcomes_with("oncall", add="submit_refused"),
      "check_finish_run_new_form_oncall_outcomes_follow_r5"),
     # From the review of PR 160 (field-2): M3, the on-call words of R5 on #126.
@@ -1896,7 +1898,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 106)
+        self.assertEqual(len(DEFECTS), 107)
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:

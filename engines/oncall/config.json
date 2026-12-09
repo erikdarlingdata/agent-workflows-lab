@@ -1,0 +1,7 @@
+{
+  "families": ["blocking"],
+  "poll_minutes": 1,
+  "agent_id": "lab-oncall",
+  "collectors": {"blocking": ["blocked_process_report", "dmv_blocking_snapshot", "deadlocks"]},
+  "max_brief_bytes": 8192
+}

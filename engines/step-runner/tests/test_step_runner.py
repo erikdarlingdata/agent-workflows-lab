@@ -1569,12 +1569,14 @@ class StepsFile(unittest.TestCase):
     def test_the_real_steps_file_loads(self):
         steps = step_runner.load_steps(HERE.parent / "steps.json")
         self.assertEqual(sorted(steps), [
-            "approval-check-resume", "collection-health-gate", "fix-test", "investigation-step", "morning-check-approval-decide",
+            "approval-check-resume", "collection-health-gate", "fix-test", "investigation-report", "investigation-request-pick",
+            "investigation-request-to-finding", "investigation-step", "morning-check-approval-decide",
             "morning-check-build-approvals", "morning-check-build-findings",
             "morning-check-check-input", "morning-check-finding-history", "morning-check-lite-to-gate",
             "morning-check-read-collection-log",
             "morning-check-run-ledger", "morning-check-run-window", "morning-check-variants-input",
-            "morning-check-write-report", "morning-check-write-report-with-ledger", "number-check", "query-variants",
+            "morning-check-write-report", "morning-check-write-report-with-ledger", "number-check",
+            "oncall-claim", "oncall-submit", "oncall-window", "oncall-write-report", "query-variants",
             "query-variants-check", "run-ledger"])
 
     def test_bad_entries_are_refused(self):
