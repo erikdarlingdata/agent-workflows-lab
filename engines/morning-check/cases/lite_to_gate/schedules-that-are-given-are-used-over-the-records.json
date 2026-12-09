@@ -1,0 +1,31 @@
+{
+ "description": "A schedules input that is given is used as it is (GW18 of #148 keeps the old shape): the record holds a schedule of 10 minutes and schedules says 5, and the gate input has max_gap_seconds 900.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": ["deadlocks"],
+  "schedules": {"deadlocks": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}}},
+  "logs": [
+   {
+    "row": {"server": "test-server-1", "display_name": null, "collector": "deadlocks"},
+    "schedule": {"overrides": [], "code_default": {"frequency_minutes": 10, "enabled": true}},
+    "log": {"collection_log": {"runs": [{"collector": "deadlocks", "collection_time": "2026-01-15T05:55:00", "status": "SUCCESS"}]}}
+   }
+  ]
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "server": "test-server-1",
+  "gate_input": {
+   "window_start": "2026-01-15T00:00:00Z",
+   "window_end": "2026-01-15T06:00:00Z",
+   "as_of": "2026-01-15T06:00:30Z",
+   "expected": [{"source": "deadlocks", "max_gap_seconds": 900}],
+   "runs": [{"source": "deadlocks", "ran_at": "2026-01-15T05:55:00Z", "succeeded": true}],
+   "read_errors": []
+  }
+ }
+}

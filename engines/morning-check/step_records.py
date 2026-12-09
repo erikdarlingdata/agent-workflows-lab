@@ -73,6 +73,30 @@ def collection_logs_of(logs, server):
     return found
 
 
+class MissingSchedule(ValueError):
+    """A record of the log loop that leaves no `schedule` of its own (GW18 on #148)."""
+
+
+NO_SCHEDULE = {"no_schedule": True}
+
+
+def schedules_of(logs, server):
+    """{collector: the get_collector_schedules answer} of one server, from the `schedule` of the same records as
+    collection_logs_of reads (GW18 on #148: the log loop of a workflow file leaves `{row, schedule, log}`, since a file has no
+    way to build the `schedules` map). It reads the records through collection_logs_of, with each `schedule` put where the log
+    goes, so the records of the server are kept and keyed by one rule (row.server by controls.name_key, keyed by row.collector),
+    a duplicate raises DuplicateRecord, and None means `logs` is not a list of records. A kept record whose `schedule` is
+    missing or null raises MissingSchedule."""
+    if not isinstance(logs, list):
+        return None
+    as_logs = [{**r, "log": {"collection_log": NO_SCHEDULE if r.get("schedule") is None else r["schedule"]}}
+               if isinstance(r, dict) else r for r in logs]
+    found = collection_logs_of(as_logs, server)
+    if found is not None and any(v is NO_SCHEDULE for v in found.values()):
+        raise MissingSchedule("a record of logs has no schedule, and schedules was not given")
+    return found
+
+
 def entry_of(record):
     """The entry of today's shape for one record of the server loop."""
     item = record["srv"]
