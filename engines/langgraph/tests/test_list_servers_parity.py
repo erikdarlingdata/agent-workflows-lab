@@ -20,6 +20,8 @@ exits 1 if one fails:
   token, except the four named exceptions, whose "flow_want" is the text that the flow writes (the flow keeps a token whole
   for build_findings, and leaves out whole a word that the cut would split). The Windmill case runs them without lite_call.py.
   Two more rows are kept by name (NAMED_ROWS): a status of "" and no status, which the generator may leave out.
+- parity-fixture-generated: the text of the file is what --print writes, so it holds no byte that the seed and LangGraph did not
+  make (#119: the key-like scan of the Windmill tests reads the file with the test token taken out, and trusts that).
 - parity-fixture-reach: the fixture holds rows that hide the token, rows that write an escape, and rows that the cut at
   each limit shortens, so a fixture of plain words cannot pass.
 The generated texts never put a cut inside a word of printable ASCII (the flow leaves such a word out whole, so it differs by
@@ -301,8 +303,12 @@ def differing(rows, got):
     return [(i, ascii(r["want"])[:120], ascii(g)[:120]) for i, (r, g) in enumerate(zip(rows, map(got, rows))) if g != r["want"]]
 
 
-def check(fixture):
+def check(fixture, text=None):
     ok = flag("parity-fixture-token", fixture["token"] == TOKEN, f"token={fixture['token']!r}")
+    if text is not None:
+        # #119: the file holds no byte that the seed and LangGraph did not write, which is what lets the key-like scan of the
+        # Windmill tests read it with the token taken out and nothing else.
+        ok &= flag("parity-fixture-generated", text == dump(generate()), "the file is the text of --print")
     functions = fixture["functions"]
     for name, got in (("one_line", lambda r: mc.one_line(r["text"], r["limit"], r["token"])),
                       ("cut_whole_escapes", lambda r: mc.cut_whole_escapes(r["text"], r["limit"])),
@@ -333,8 +339,8 @@ def main(argv):
         # stdout, so a run on another computer hands the file back; the markers keep the log lines out of it.
         print("FIXTURE-BEGIN\n" + dump(generate()) + "FIXTURE-END", flush=True)
         return 0
-    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    return 0 if check(fixture) else 1
+    text = FIXTURE.read_text(encoding="utf-8")  # a Windows checkout's CRLF reads as the LF that --print writes
+    return 0 if check(json.loads(text), text) else 1
 
 
 if __name__ == "__main__":
