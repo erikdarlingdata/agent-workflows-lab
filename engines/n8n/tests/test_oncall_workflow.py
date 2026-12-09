@@ -124,6 +124,9 @@ def where(got, want, path="row"):
         for i, (g, w) in enumerate(zip(got, want)):
             if g != w:
                 return where(g, w, f"{path}[{i}]")
+    if isinstance(got, str) and isinstance(want, str):
+        at = next((i for i, (g, w) in enumerate(zip(got, want)) if g != w), min(len(got), len(want)))
+        return f"{path}: the texts differ at {at}: expected {want[max(0, at - 40):at + 60]!r}, got {got[max(0, at - 40):at + 60]!r}"
     return f"{path}: expected {json.dumps(want, sort_keys=True)[:240]}, got {json.dumps(got, sort_keys=True)[:240]}"
 
 
