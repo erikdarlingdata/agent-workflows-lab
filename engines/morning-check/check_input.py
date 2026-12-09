@@ -8,7 +8,7 @@ Input (JSON object):
 
 The number check must look for the numbers of the write-up in what Lite returned, never in what the agent quoted, so
 `data` holds the data slice of the finding and the results of the Lite tool calls of the agent run for the server of
-the finding (the `server_name` of the call). The inputs of those calls are left out: a `hours_back` of 24 that the agent
+the finding (the `server_name` of the call is the server name or the display name of the finding, #85). The inputs of those calls are left out: a `hours_back` of 24 that the agent
 chose is not a measurement, and Lite repeats it at the top of its answer, so a top-level key of a result with the name and
 the value of an input of the same call is left out too (#477). The text that the monitored server collected (query text,
 application, host and login names, messages) is left out of the data as well, because a person who can run one query on the
@@ -22,7 +22,8 @@ Output: status, continue, number_check_input, messages.
                   out of the data (the names that the number check blanks out of the write-up, never as support).
                   numbers_required is always true, so a write-up with no number in it stops at the number check.
                   messages has one line for each tool call that was left out of the data because it gave an error
-                  result, its input has no server_name or names another server, or it read another window than the
+                  result, its input has no server_name or names another server (not the server name or the display
+                  name of the finding), or it read another window than the
                   night (as_of is not the end of the window, hours_back is not its hours, or either is missing, on a
                   tool that takes them), or the window of the finding does not read as two times with a zone.
     unavailable   the tool data of the run was cut (tool_data_truncated), so a check against it cannot be trusted.
@@ -30,7 +31,7 @@ Output: status, continue, number_check_input, messages.
     the word of the investigation (precondition, error, unavailable or not_collected)
                   the investigation gave no write-up, so there is nothing to check. continue is false.
     precondition  the input is not valid: a field is missing or has the wrong type, finding.server is not a non-blank
-                  string (the calls are matched to the finding by its server name), or the field of an evidence item
+                  string (the calls are matched to the finding by its server name or its display name), or the field of an evidence item
                   is not a string.
 """
 import re
@@ -410,7 +411,12 @@ def run(doc, config):
     # must not support a number in this write-up. A call with no server_name is left out, which fails closed, and each
     # call that is left out for its server gets a message, so that a stop of the number check is explained.
     # Names are compared by controls.name_key, as same_server compares them (field-1, finding 4 on #92).
-    server = controls.name_key(finding["server"])
+    # A call is for this server when its server_name is the server name or the display name of the finding: Lite takes either
+    # in server_name, and list_servers answers with both, so the agent can call a tool for `lab-a` as `Lab A` (#85). The step
+    # runner counts such a call for the server too (_server_keys in agents/claude_cli.py). build_findings refuses a display name
+    # that is the name of another entry (display_name_clash), so the second key is never another server's. A display name that
+    # is not text or is blank gives no key (controls.name_key), so a finding without one is matched by its server name alone.
+    servers = {controls.name_key(finding["server"]), controls.name_key(finding.get("display_name"))} - {None}
     window = night_window(finding)
     results, messages, names = [], [], []
     for t in inv["tool_data"]:
@@ -423,12 +429,13 @@ def run(doc, config):
             continue
         given = t.get("input")
         named = controls.name_key(given.get("server_name")) if isinstance(given, dict) else None
-        if named is not None and named == server and is_text_answer(t.get("result")):
+        mine = named is not None and named in servers
+        if mine and is_text_answer(t.get("result")):
             # Text, a list or a number: the investigation step calls an answer that is not an object one that could not
             # be checked, so the write-up has no claim to support from it.
             messages.append(f"the call to {tool} was left out of the data: its answer is not a JSON object")
             continue
-        if named is not None and named == server and window is not None and tool not in TOOLS_WITHOUT_WINDOW:
+        if mine and window is not None and tool not in TOOLS_WITHOUT_WINDOW:
             # A call for another window (or with no window given) says nothing of this night: a peak of days earlier could
             # back a number about last night. The investigation step's prompt tells the agent to pass the window of the input.
             # A window of the finding that does not read leaves every call of a tool that takes one out.
@@ -437,7 +444,7 @@ def run(doc, config):
             if wrong:
                 messages.append(f"the call to {tool} was left out of the data: {wrong}")
                 continue
-        if named is not None and named == server:
+        if mine:
             results.append(without_collected_text(without_echoed_inputs(t.get("result"), given), names))
             continue
         reason = "its input has no server_name" if named is None else "its input names a different server_name"
