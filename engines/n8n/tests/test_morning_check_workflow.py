@@ -3107,12 +3107,14 @@ LOG_STOP_CASES = [
     ("a line past the cut", {"output": {"messages": ["z" * 1300]}}, LOG_NO_ANSWER + "z" * 1224),
     # Blank messages as str.strip of Python sees them, and the characters it does not (U+FEFF, U+200B), as in LangGraph.
     ("messages of the characters around the blank test",
-     {"output": {"messages": ["one", " ", " ", "\u0085", "\x1c", "\x1d", "\x1e", "\x1f", "\x0b", "\x0c", "﻿", "​", "two"]}},
-     LOG_NO_ANSWER + "one; ﻿; ​; two"),
+     {"output": {"messages": ["one", "\u00a0", "\u2028", "\u0085", "\x1c", "\x1d", "\x1e", "\x1f", "\x0b", "\x0c", "\ufeff", "\u200b", "two"]}},
+     LOG_NO_ANSWER + "one; \ufeff; \u200b; two"),
     ("two messages and a blank one", {"output": {"messages": ["one", " \u3000", 3, "two"]}}, LOG_NO_ANSWER + "one; two"),
     ("no messages and a stderr tail", {"output": None, "error": "the step wrote no JSON object",
                                       "stderr_tail": "Traceback (most recent call last):\n  File \"x\"\nValueError: why\u2028\n\n"},
      LOG_NO_ANSWER + "ValueError: why"),
+    # A stderr_tail that is not text is not read as a tail: the fixed text, not "5" and not a failure of the expression.
+    ("a stderr tail that is not a string", {"output": None, "stderr_tail": 5}, LOG_NO_ANSWER + NO_STOP_LINE),
     ("no messages, no tail and an error", {"output": {"messages": []}, "stderr_tail": " \n", "error": "runner error"},
      LOG_NO_ANSWER + "runner error"),
     ("an error that is an object with a message, as a call that threw gives it", {"error": {"message": "the call threw"}},
@@ -3184,20 +3186,47 @@ class LogReadStopLine(unittest.TestCase):
                                          + (LOG_NO_ANSWER + "x" * start + "[hidden] and more text")[:200]])
                 self.assertNotIn(token[:4], shown[0])  # no part of the token, not even its first characters
 
+    def test_astral_characters_before_a_long_token_do_not_cut_the_token_at_the_cut_of_log_record(self):
+        # field-1's round 2 review: `.slice(0, 1224)` counts UTF-16 units, and a character past U+FFFF is two of them, so 150 of them
+        # before a token of 1024 characters cut the token at 924, lite_to_gate did not find it whole, and the gate message showed its start.
+        # The cut counts code points, as the Windmill flow does.
+        import lite_to_gate  # noqa: E402  (the step behind "Map to gate input")
+        astral = chr(0x1F600)
+        # (astral characters before the token, length of the token): 140 and 1000 is the shape of issue 118.
+        shapes = [(0, 1024), (150, 1024), (190, 1024), (140, 1000)]
+        tokens = [("Q-token-" + "0123456789abcdef" * 64)[:size] for _, size in shapes]
+        answers = [{"status": "error", "continue": False, "output": {"messages": [astral * n + t + " and more text"]}}
+                   for (n, _), t in zip(shapes, tokens)]
+        schedule = {"overrides": [], "code_default": {"enabled": True, "frequency_minutes": 2, "retention_days": 30}}
+        for (n, size), token, one in zip(shapes, tokens, self.logs(answers)):
+            with self.subTest(astral_characters=n, token_length=size):
+                self.assertIn(token, one["value"]["message"])  # the cut keeps the whole token
+                out = lite_to_gate.run({"server": "test-server-1", "window_end": "2026-12-05T06:00:00Z", "window_hours": 6,
+                                        "as_of": "2026-12-05T06:30:00Z", "collectors": ["blocked_process_report"],
+                                        "collection_logs": {"blocked_process_report": one["value"]},
+                                        "schedules": {"blocked_process_report": schedule}}, CONFIG, token_reader=lambda: token)
+                shown = [e["message"] for e in out["gate_input"]["read_errors"]]
+                self.assertEqual(shown, ["get_collection_log answered error: "
+                                         + (LOG_NO_ANSWER + astral * n + "[hidden] and more text")[:200]])
+                self.assertNotIn("Q", shown[0])  # no part of the token (the text of the gate has no capital Q)
+
     def test_blank_and_break_characters_are_those_of_python_str_strip_and_splitlines(self):
         """The blank test and the line breaks of the stop line are Python's, as step_stop_line of LangGraph has them. Python decides
         here which characters are blank and which break a line, so a character missing from a class of the expression is found."""
         chars = [chr(c) for c in range(0x10000) if not 0xd800 <= c <= 0xdfff]
         blanks = [c for c in chars if c.strip() == ""]
         breaks = [c for c in chars if ("a" + c + "b").splitlines() == ["a", "b"]]
-        kept = ["﻿", "​", "᠎", "⁠", "\x00", "‌"]
-        self.assertTrue(set("  \u0085\x1c\x1f\x0b\x0c　") <= set(blanks) and set(" \u0085\x1c\x1e\x0b\x0c") <= set(breaks))
+        kept = ["\ufeff", "\u200b", "\u180e", "\u2060", "\x00", "\u200c"]
+        self.assertTrue(set("\u00a0\u2028\u0085\x1c\x1f\x0b\x0c\u3000") <= set(blanks) and set("\u2029\u0085\x1c\x1e\x0b\x0c") <= set(breaks))
         cases = ([("a blank message " + ascii(c), {"output": {"messages": ["one", c, "two"]}}, LOG_NO_ANSWER + "one; two") for c in blanks]
                  + [("a blank error " + ascii(c), {"output": {"messages": []}, "error": c}, LOG_NO_ANSWER + NO_STOP_LINE) for c in blanks]
                  + [("a break in the tail " + ascii(c), {"stderr_tail": "first" + c + "last"}, LOG_NO_ANSWER + "last") for c in breaks]
                  + [("a message that is not blank " + ascii(c), {"output": {"messages": ["one", c, "two"]}}, LOG_NO_ANSWER + "one; " + c + "; two")
                     for c in kept]
-                 + [("an error that is not blank " + ascii(c), {"error": c}, LOG_NO_ANSWER + c) for c in kept])
+                 + [("an error that is not blank " + ascii(c), {"error": c}, LOG_NO_ANSWER + c) for c in kept]
+                 # A character that Python does not break a line at (U+FEFF among them) leaves the tail as one line.
+                 + [("no break in the tail " + ascii(c), {"stderr_tail": "first" + c + "last"}, LOG_NO_ANSWER + "first" + c + "last")
+                    for c in kept])
         got = self.logs([answer for _, answer, _ in cases])
         problems = [f"{name}: {ascii(one)[:120]}" for (name, _, want), one in zip(cases, got)
                     if one != {"value": {"status": "error", "message": want}}]
