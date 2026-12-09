@@ -76,6 +76,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mc_common as mc  # noqa: E402
+import step_records  # noqa: E402
 import write_report  # noqa: E402
 from write_report import findings_complete  # noqa: E402
 
@@ -322,6 +323,8 @@ def write_report_with_ledger(doc, config, settings=None, report_dir=None, token_
     already_done call takes it from the json on disk, because that call keeps the report of the first attempt, and the
     build of this call is not in that report. The same two sources give `history_failed` (write_report.history_failed), and the
     answer's `findings_complete` is true only when the findings are complete and the history did not fail (#494 item 5)."""
+    # The records of a for_each become the shape of today first, and today's shape stays as it is (#170).
+    doc = step_records.normalize(doc)
     out = claim_and_write(doc, config, settings, report_dir, token_reader)
     complete = out["findings_complete"] if "findings_complete" in out else findings_complete(doc)
     failed = out["history_failed"] if "history_failed" in out else write_report.history_failed(write_report.history_of(doc.get("history")))

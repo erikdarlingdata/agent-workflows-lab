@@ -72,6 +72,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mc_common as mc  # noqa: E402
 from check_input import step_output  # noqa: E402
+import step_records  # noqa: E402
 
 import write_report as wr  # noqa: E402
 
@@ -804,6 +805,8 @@ def derive(doc, config, path=None):
 
 
 def prepare(doc, config):
+    # The records of a for_each become the shape of today first, and today's shape stays as it is (#170).
+    doc = step_records.normalize(doc)
     d, err = derive(doc, config)
     if err:
         return err
@@ -971,6 +974,8 @@ def make_requests(doc, config, path):
 
 
 def build(doc, config, report_dir=None):
+    # The records of a for_each become the shape of today first, and today's shape stays as it is (#170).
+    doc = step_records.normalize(doc)
     # Only the run key is needed to find the approval path. A report_dir in the input is refused by make_requests, after the path
     # is known, so the earlier approval file of the night is moved aside as for every other bad input (issue 127).
     problem = window_key_problem(doc)
