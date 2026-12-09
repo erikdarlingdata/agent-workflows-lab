@@ -572,6 +572,10 @@ class LiteMCP:
                 raw = resp.read(LITE_ANSWER_MAX_BYTES + 1)
             if len(raw) > LITE_ANSWER_MAX_BYTES:
                 return {"status": "error", "message": f"Lite's answer to {tool} is over {LITE_ANSWER_MAX_BYTES} bytes"}
+            # read() with no size raises IncompleteRead for a body shorter than its Content-Length, and read(size) does
+            # not: the bytes still owed are left in `length`, so the same error is raised here.
+            if getattr(resp, "length", None):
+                raise http.client.IncompleteRead(raw, resp.length)
             text = raw.decode("utf-8")
         except urllib.error.HTTPError as e:
             return {"status": "error", "message": f"Lite answered {e.code} to {tool}"}
