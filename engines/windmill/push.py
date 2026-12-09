@@ -465,7 +465,8 @@ def read_both(reading, text, at, seen, runs):
 
 # The finder of a text split by a run of format characters or written as escapes: the functions of
 # engines/morning-check/mc_common.py from format_characters to split_token_regex, as they are there (#620). push.py
-# uses the standard library only, so test_morning_check_flow.py checks that both give the same patterns.
+# uses the standard library only, so the case split-same-as-mc-common of tests/flow_support.py checks that both give the
+# same patterns. test_morning_check_flow_split_token.py runs it.
 @functools.lru_cache(maxsize=None)
 def format_characters():
     """The code points of Unicode category Cf in the Unicode data of this Python, as a tuple. Only the planes that hold any
@@ -648,11 +649,13 @@ def split_fits(secret):
     key or a token, whose first SHOWN characters hold no written form of a format character, such as the text \\u200b or
     %E2%80%8B, in any letter case. In a text that holds such a form, a run of the finder between two characters and the
     characters of the text can read the same text, so a match that fails takes time that grows about 15 times with each
-    2 more such forms. The same rule is split_fits of f/lab/morning_check.flow/lite_call.py. Here the text also has at most
-    SPLIT_MAX characters, because hide() compiles the pattern for each answer."""
+    2 more such forms. The check reads the u of \\u and \\U in either letter case, as the finder reads the text, so the
+    text \\U200B counts too. The same rule is split_fits of f/lab/morning_check.flow/lite_call.py. Here the text also has
+    at most SPLIT_MAX characters, because hide() compiles the pattern for each answer."""
     if len(secret) > SPLIT_MAX:
         return False
-    return bool(KEY_SHAPE.fullmatch(secret)) and re.search(format_run_unit(), secret[:SHOWN], re.IGNORECASE) is None
+    return (bool(KEY_SHAPE.fullmatch(secret))
+            and re.search(format_run_unit().replace("(?-i:", "(?:"), secret[:SHOWN], re.IGNORECASE) is None)
 
 
 def split_pattern(secrets, text):

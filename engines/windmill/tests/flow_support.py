@@ -3936,8 +3936,8 @@ SPLIT_WRITTEN_RUN_TOKEN = "a" + "\\u200b" * 12 + "z"
 
 
 def split_time_cases():
-    """(what, token, unit, characters, end): the time shapes of PR 634, two of \\/ (#698) and one of a token that holds
-    the written forms of a run. The text is the unit repeated to the count of characters, then the end. Only a text
+    """(what, token, unit, characters, end): the time shapes of PR 634, two of \\/ (#698) and two of a token that holds
+    the written forms of a run, the second with the u of each in upper case. The text is the unit repeated to the count of characters, then the end. Only a text
     that holds the token as it is holds it. The case of one run of 200,000 backslashes is the one of the review of PR
     714: with many short runs, a slash read as one or more backslashes and a slash passed."""
     t, miss = SPLIT_TOKEN, SPLIT_TOKEN[:-1]
@@ -3970,12 +3970,14 @@ def split_time_cases():
         ("a run of \\U000e0001 escapes, a Q and the token 01Q", "01Q", "\\U000e0001" * 20_000, 200_000, "Q"),
         ("a run of \\u200b escapes and a token that starts with u200b", "u200b3f9a2c", "\\u200b" * 33_333, 200_000, ""),
         ("a run of \\u200b escapes and a token that starts with a backslash", "\\u200bQ1x", "\\u200b" * 33_333, 200_000, ""),
-        # split_fits keeps the finder off the token above, which holds the text of an escape of U+200B. The token here
-        # reads the same text in another letter case but holds no escape, so it gets the finder, and only the look-ahead
-        # at the start of a form guards it.
+        # split_fits keeps the finder off the token above, which holds the text of an escape of U+200B. It keeps it off
+        # the token here too, which writes the u in upper case: the finder reads the token in either letter case, so the
+        # token reads the same text (erik-session's review of PR 18).
         ("a run of \\u200b escapes and the token \\U200BQ1x", "\\U200BQ1x", "\\u200b" * 33_333, 200_000, ""),
         ("a run of %E2%80%8B and a token that starts with %80%8B", "%80%8BQ1x", "%E2%80%8B" * 22_222, 200_000, ""),
         ("a token that holds 12 written zero width spaces", SPLIT_WRITTEN_RUN_TOKEN, "a" + "\\u200b" * 24 + "y", 146, ""),
+        ("a token that writes U+200B 12 times as \\U200B", SPLIT_WRITTEN_RUN_TOKEN.replace("\\u200b", "\\U200B"),
+         "a" + "\\u200b" * 24 + "y", 146, ""),
     ]
 
 
@@ -4030,16 +4032,18 @@ def split_time(mod, kind, path, only):
 def split_cap(mod, kind, path, only):
     """push.py reads a token or a value of at most SPLIT_MAX characters, and SPLIT_MAX is 64 or less, with the split
     finder. A longer one gets no split pattern, so a hide() of the cut echo of 160 backslashes of time_problems compiles
-    none. A short text that holds a written form of a format character does not fit either. The token of the time case
-    of 12 such forms is past the cap, so in push.py only this check keeps that rule. lite_call.py builds its patterns
-    once for each call and has no such cap."""
+    none. A short text that holds a written form of a format character does not fit either, also with the u of the
+    escape in upper case (erik-session's review of PR 18). The tokens of the time cases of 12 such forms are past the
+    cap, so in push.py only this check keeps that rule. lite_call.py builds its patterns once for each call and has no
+    such cap."""
     if kind != "push":
         return True, "no cap in lite_call.py"
     cap = mod.SPLIT_MAX
     got = (cap <= 64, mod.split_fits("a" * cap), mod.split_fits("a" * (cap + 1)),
-           mod.split_pattern(["\\" * 160 + "q"], "\\" * 100) is None, mod.split_fits("a\\u200bz"))
-    return got == (True, True, False, True, False), (f"SPLIT_MAX {cap}; 64 or less, a text at the cap fits, one past it "
-                                                     f"fits, no pattern for 160 backslashes, a written form fits: {got}")
+           mod.split_pattern(["\\" * 160 + "q"], "\\" * 100) is None, mod.split_fits("a\\u200bz"), mod.split_fits("a\\U200Bz"))
+    return got == (True, True, False, True, False, False), (
+        f"SPLIT_MAX {cap}; 64 or less, a text at the cap fits, one past it fits, no pattern for 160 backslashes, a written "
+        f"form fits, a written form with a capital U fits: {got}")
 
 
 SPLIT_CASES = {"split-shapes-hidden": split_shapes_hidden, "split-backslash-at-end": split_backslash_at_end,
@@ -4578,13 +4582,16 @@ PUSH_PLANTS = [(secret_problems, "if holds_a_key(path) and not secret:", "if Fal
                (push_split_problems, 'INSIDE_A_UNIT = frozenset("0123456789abcdefABCDEFuU%\\\\")',
                 'INSIDE_A_UNIT = frozenset("0123456789abdefABCDEFuU%\\\\")', "split-same-as-mc-common"),
                (push_split_problems,
-                "    return bool(KEY_SHAPE.fullmatch(secret)) and re.search(format_run_unit(), secret[:SHOWN], re.IGNORECASE) is None\n",
-                "    return bool(KEY_SHAPE.fullmatch(secret))\n", "split-cap"),
+                '            and re.search(format_run_unit().replace("(?-i:", "(?:"), secret[:SHOWN], re.IGNORECASE) is None)\n',
+                "            )\n", "split-cap"),
                # The cap of the split finder in hide(): taken out, one character short, and raised past 64.
                (push_split_problems, "    if len(secret) > SPLIT_MAX:\n", "    if False:\n", "split-cap"),
                (push_split_problems, "    if len(secret) > SPLIT_MAX:\n", "    if len(secret) >= SPLIT_MAX:\n",
                 "split-cap"),
-               (push_split_problems, "SPLIT_MAX = 64\n", "SPLIT_MAX = 160\n", "split-cap")]
+               (push_split_problems, "SPLIT_MAX = 64\n", "SPLIT_MAX = 160\n", "split-cap"),
+               # split_fits with the u of an escape read in one letter case: a text that holds \\U200B fits.
+               (push_split_problems, 'format_run_unit().replace("(?-i:", "(?:"), secret[:SHOWN]',
+                "format_run_unit(), secret[:SHOWN]", "split-cap")]
 
 
 def check_push_plants(test, plants):

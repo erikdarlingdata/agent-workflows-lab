@@ -96,12 +96,16 @@ SPLIT_PLANTS = [
      "split-time:each copy of a token prefix followed by 400"),
     ("every look-behind left out", [(LOOK_BEHINDS, "for k in ())\n")],
      "split-time:a run of \\u200b escapes and a token that starts with 0b"),
+    # split_fits now keeps the finder off each token whose start a form of the text can be read as, so no time case of
+    # this engine needs the look-ahead of distance 0. The mirror of mc_common.py still holds it.
     ("a match may start at the first character of a form",
-     [('    return "(?!" + longer_than(1) + ")" + "".join(', '    return "".join(')],
-     "split-time:a run of \\u200b escapes and the token \\U200BQ1x"),
+     [('    return "(?!" + longer_than(1) + ")" + "".join(', '    return "".join(')], "split-same-as-mc-common"),
     ("split_fits taken out, so a token that holds written format characters gets the finder",
-     [("    return bool(TOKEN_SHAPE.fullmatch(token)) and re.search(format_run_unit(), token, re.IGNORECASE) is None\n",
-       "    return bool(TOKEN_SHAPE.fullmatch(token))\n")], "split-time:a token that holds 12"),
+     [('    return bool(TOKEN_SHAPE.fullmatch(token)) and re.search(format_run_unit().replace("(?-i:", "(?:"), token, '
+       're.IGNORECASE) is None\n', "    return bool(TOKEN_SHAPE.fullmatch(token))\n")], "split-time:a token that holds 12"),
+    ("split_fits reads the u of an escape in one letter case, so a token that holds \\U200B gets the finder",
+     [('format_run_unit().replace("(?-i:", "(?:"), token', "format_run_unit(), token")],
+     "split-time:a token that writes U+200B 12 times"),
 ]
 
 

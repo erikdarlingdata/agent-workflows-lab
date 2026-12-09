@@ -58,7 +58,8 @@ def shown(text):
 
 # The finder of a token split by a run of format characters or written as escapes: the functions of
 # engines/morning-check/mc_common.py from format_characters to split_token_regex, as they are there (#620). The
-# script cannot import mc_common, so test_morning_check_flow.py checks that both give the same patterns.
+# script cannot import mc_common, so the case split-same-as-mc-common of tests/flow_support.py checks that both give the
+# same patterns. test_morning_check_flow_split_token.py runs it.
 @functools.lru_cache(maxsize=None)
 def format_characters():
     """The code points of Unicode category Cf in the Unicode data of this Python, as a tuple. Only the planes that hold any
@@ -231,8 +232,11 @@ def split_fits(token):
     \\U000e0001 or %E2%80%8B, in any letter case (#620). This rule is Windmill's own. In a token that holds such a form,
     a run of split_token_regex between two characters and the characters of the token can read the same text, so a
     search that fails takes time that grows about 15 times with each 2 more such forms: 12 of them took 15 s of CPU time
-    on a text of 146 characters. Such a token is found in the forms of this engine and as it is, as before #620."""
-    return bool(TOKEN_SHAPE.fullmatch(token)) and re.search(format_run_unit(), token, re.IGNORECASE) is None
+    on a text of 146 characters. Such a token is found in the forms of this engine and as it is, as before #620. The
+    check reads the u of \\u and \\U in either letter case, with the locks of ESCAPE_U and ESCAPE_BIG_U taken off. The
+    finder reads each character of the token in either letter case, so a token that holds the text \\U200B reads the
+    text \\u200b, and 12 such forms took 16 s too (erik-session's review of PR 18)."""
+    return bool(TOKEN_SHAPE.fullmatch(token)) and re.search(format_run_unit().replace("(?-i:", "(?:"), token, re.IGNORECASE) is None
 
 
 def tail_pattern(token):
