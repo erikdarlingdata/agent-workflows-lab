@@ -24,9 +24,12 @@ def ledger_calls(row):
 
 def trail(row):
     """The steps of a row with their words, for the message of a failed assertion."""
-    return "\n".join(f"{c['step']}: {(c['answer'] or {}).get('status')} {(c['answer'] or {}).get('outcome')} "
-                     f"{json.dumps((c['answer'] or {}).get('reasons') or (c['answer'] or {}).get('message'))[:300]}"
-                     for c in row["calls"])
+    lines = []
+    for c in row["calls"]:
+        a = c["answer"] or {}
+        why = a.get("reasons") or a.get("messages") or a.get("message")
+        lines.append(f"{c['step']}: {a.get('status')} {a.get('outcome')} {json.dumps(why)[:400]}")
+    return "\n".join(lines)
 
 
 class TheFirstCase(unittest.TestCase):
