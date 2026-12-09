@@ -87,6 +87,11 @@ def is_exactly(what, got, want):
     return [] if got == want else [f"{what}: got {got!r}, wanted {want!r}"]
 
 
+def as_json(files):
+    """A list of test files as the plan writes it for a job: one line of JSON, no spaces."""
+    return json.dumps(list(files), separators=(",", ":"))
+
+
 def chosen(m, changed, scope, tests=TESTS):
     return sorted(m.select(changed, tests, scope)[0])
 
@@ -159,8 +164,34 @@ def case_an_unreadable_change_runs_every_file(m):
     return is_exactly("unreadable change", chosen(m, None, "changed"), sorted(TESTS))
 
 
+def case_a_manual_run_that_finds_no_changed_path_runs_as_scope_full_and_no_other_event_does(m):
+    """A manual run on main is counted from main itself and finds no changed path: it runs every file on four Pythons, as scope full
+    does, with the input empty too, and says why in the summary. A manual run that lists a documentation change still runs none, and
+    an empty change on a pull request or a push is still documentation only (select itself reads no event)."""
+    problems = is_exactly("widened", m.scope_for_changes("workflow_dispatch", "changed", []), ("full", True))
+    problems += is_exactly("input empty", m.scope_for_changes("workflow_dispatch", "", []), ("full", True))
+    problems += is_exactly("already full", m.scope_for_changes("workflow_dispatch", "full", []), ("full", False))
+    problems += is_exactly("a documentation change", m.scope_for_changes("workflow_dispatch", "changed", ["README.md"]), ("changed", False))
+    problems += is_exactly("unreadable", m.scope_for_changes("workflow_dispatch", "changed", None), ("changed", False))
+    for scope in ("changed", ""):
+        code, out = run_plan(m, "workflow_dispatch", scope, "auto", [])
+        what = f"manual run, scope {scope!r}, no changed path"
+        problems += is_exactly(what + ": exit code", code, 0) + is_exactly(what + ": selected", out["selected"], str(len(TESTS)))
+        problems += is_exactly(what + ": docs_only", out["docs_only"], "false") + is_exactly(what + ": linux_run", out["linux_run"], "true")
+        problems += is_exactly(what + ": Pythons", sorted({j["python"] for j in matrix_of(out, "linux")}), FOUR)
+        problems += [] if "no changed path" in " ".join(SUMMARY_SEEN) else [what + ": the summary does not say why"]
+    code, out = run_plan(m, "workflow_dispatch", "changed", "auto", ["README.md"])
+    problems += is_exactly("manual run, documentation change: selected", out["selected"], "0")
+    for what, settings in (("pull request", dict(event="pull_request", draft="false", base_ref="main")),
+                           ("push to main", dict(event="push", ref_name="main", before="abc"))):
+        code, out = run_plan(m, scope="", windows="", changed=[], **settings)
+        problems += is_exactly(what + ", no changed path: selected", out["selected"], "0") + is_exactly(what + ": docs_only", out["docs_only"], "true")
+    return problems
+
+
 def case_a_change_that_is_only_top_level_documentation_runs_no_test_file(m):
-    """Every changed path a .md file in the top folder, or no change at all: no file runs, and the plan says documentation."""
+    """Every changed path a .md file in the top folder, or no change at all: no file runs, and the plan says documentation. This is
+    the selection itself, which reads no event: a manual run with no changed path never gets here, it runs as scope full."""
     problems = []
     for changed in (["README.md"], ["CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md"], []):
         problems += is_exactly("selected for " + repr(changed), chosen(m, changed, "changed"), [])
@@ -292,7 +323,7 @@ def case_the_plan_outputs_start_one_job_for_a_small_run(m):
     code, out = run_plan(m, "pull_request", "", "", ["components/number-check/check.py"], draft="true", base_ref="main", tests=NO_SERVER_TESTS)
     keys = ("linux_run", "windows_run", "sql_run", "inline_run", "inline_files", "inline_pip", "selected", "docs_only")
     return is_exactly("exit code", code, 0) + is_exactly("outputs", [out[k] for k in keys], [
-        "false", "false", "false", "true", " ".join(sorted(NO_SERVER_TESTS)), "true", str(len(NO_SERVER_TESTS)), "false"])
+        "false", "false", "false", "true", as_json(sorted(NO_SERVER_TESTS)), "true", str(len(NO_SERVER_TESTS)), "false"])
 
 
 def case_the_plan_outputs_of_a_docs_only_run_start_no_job(m):
@@ -300,14 +331,14 @@ def case_the_plan_outputs_of_a_docs_only_run_start_no_job(m):
     code, out = run_plan(m, "workflow_dispatch", "changed", "auto", ["README.md", "CONTRIBUTING.md"])
     keys = ("linux_run", "windows_run", "sql_run", "inline_run", "inline_files", "inline_pip", "selected", "docs_only")
     return is_exactly("exit code", code, 0) + is_exactly("outputs", [out[k] for k in keys],
-                                                          ["false", "false", "false", "false", "", "false", "0", "true"])
+                                                          ["false", "false", "false", "false", "[]", "false", "0", "true"])
 
 
 def case_the_schedule_plan_starts_the_linux_windows_and_sql_jobs(m):
     """The daily run is full with Windows: Linux shards, Windows shards and the sql job, and nothing inline."""
     code, out = run_plan(m, "schedule", "", "", ["README.md"])
     keys = ("linux_run", "windows_run", "sql_run", "inline_run", "sql")
-    return is_exactly("exit code", code, 0) + is_exactly("outputs", [out[k] for k in keys], ["true", "true", "true", "false", " ".join([EVENTS, RACE])])
+    return is_exactly("exit code", code, 0) + is_exactly("outputs", [out[k] for k in keys], ["true", "true", "true", "false", as_json([EVENTS, RACE])])
 
 
 def case_a_draft_pull_request_runs_linux_only_and_a_ready_one_adds_the_windows_files(m):
@@ -518,7 +549,7 @@ def case_the_plan_of_a_code_change_on_the_tree_selects_every_file_and_passes_ci_
     code, out = run_plan(m, "workflow_dispatch", "changed", "auto", ["engines/step-runner/steps.json"], tests=None)
     # Every file but the selector's own cases, which the plan job runs and no shard does.
     problems = is_exactly("exit code", code, 0) + is_exactly("selected", out["selected"], str(len(tree_test_files()) - 1))
-    problems += is_exactly("sql", out["sql"], " ".join(sorted(m.SQL_FILES)))
+    problems += is_exactly("sql", out["sql"], as_json(sorted(m.SQL_FILES)))
     jobs = {"linux": (out["linux_run"], "success"), "windows": (out["windows_run"], "success"), "sql": (out["sql_run"], "success")}
     problems += is_exactly("ci-ok problems", m.check_problems("success", jobs, out["inline_run"], "true" if out["inline_run"] == "true" else "",
                                                               out["selected"], out["docs_only"]), [])
@@ -531,6 +562,73 @@ def case_a_plan_that_selects_no_file_for_a_code_change_fails_ci_ok(m):
     jobs = {"linux": (out["linux_run"], "skipped"), "windows": (out["windows_run"], "skipped"), "sql": (out["sql_run"], "skipped")}
     got = m.check_problems("success", jobs, out["inline_run"], "", out["selected"], out["docs_only"])
     return is_exactly("exit code", code, 0) + is_exactly("ci-ok problems", got, ["a change that is not documentation selected no test file"])
+
+
+UNSAFE_TEST_PATHS = [("pkg/test_a b.py", "white space"), ("pkg/test_a\tb.py", "white space"), ("my dir/test_x.py", "white space"),
+                     ("pkg/test_a*.py", "a glob character"), ("pkg/test_a?.py", "a glob character"), ("pkg/test_a[1].py", "a glob character"),
+                     ("pkg/test_a]b.py", "a glob character"), ("-h/test_x.py", "a part that starts with -"),
+                     ("pkg/--help/test_x.py", "a part that starts with -"), ("pkg/-test_x.py", "a part that starts with -")]
+
+
+def case_the_plan_refuses_a_test_path_with_white_space_a_glob_character_or_a_part_that_starts_with_a_dash(m):
+    """Such a path is split, expanded or read as an option by a shell that is handed a list of words, so the plan fails and names
+    it, as it does for a file with an odd name: exit 1, one error line for the path, no output written. A path with a dash inside a
+    name and ordinary paths pass."""
+    problems = []
+    for rel, why in UNSAFE_TEST_PATHS:
+        code, err, outputs, _ = tree_plan(m, [], find_test_files=lambda rel=rel: ["pkg/test_ok.py", rel])
+        problems += is_exactly(f"{rel!r}: exit code", code, 1) + is_exactly(f"{rel!r}: stderr", len(err), 1)
+        problems += [] if err and repr(rel) in err[0] and why in err[0] else [f"{rel!r}: the error line does not name it and say {why!r}: {err}"]
+        problems += is_exactly(f"{rel!r}: outputs", outputs, "")
+    code, err, outputs, _ = tree_plan(m, [], find_test_files=lambda: ["pkg/test_ok.py", "my-pkg/sub-dir/test_a-b.py", "pkg/test_a_b.py"])
+    return problems + is_exactly("ordinary paths: exit code", code, 0) + is_exactly("ordinary paths: stderr", err, [])
+
+
+def case_run_reads_its_files_from_the_json_in_ci_test_files_so_a_path_is_never_split(m):
+    """The files are a JSON list in CI_TEST_FILES: a name with a space, and a name that reads as an option, run as the one file each is,
+    in the order given, and the run ends with the count of the files it was given."""
+    names = ["has space.py", "--help.py", "plain.py"]
+    scripts = {name: "print('fine')\n" for name in names}
+    code, text, _ = run_files(m, scripts, environ={"CI_TEST_FILES": as_json(names)})
+    lines = [line.split(" rc=0 ")[0] for line in text.splitlines()]
+    problems = is_exactly("exit code", code, 0) + is_exactly("lines", lines[:3], [f"OK   {name}" for name in names])
+    return problems + [] if text.splitlines() and text.splitlines()[-1].startswith("TOTAL files=3 skipped_files=0 failed=0") else problems + [
+        "the last line is not the TOTAL of three files: " + text]
+
+
+def case_run_refuses_a_list_that_is_missing_malformed_empty_repeating_or_given_twice_and_runs_no_file(m):
+    """Each of these ends with exit 1, a `ci run error` line and no file run (no OK line)."""
+    one = {"ok.py": "print('fine')\n"}
+    problems = []
+    for what, environ, positional in (
+            ("no list at all", {}, []), ("an empty variable", {"CI_TEST_FILES": ""}, []), ("not JSON", {"CI_TEST_FILES": "ok.py"}, []),
+            ("an object", {"CI_TEST_FILES": '{"ok.py": 1}'}, []), ("an empty list", {"CI_TEST_FILES": "[]"}, []),
+            ("a number in the list", {"CI_TEST_FILES": '["ok.py", 3]'}, []), ("an empty name", {"CI_TEST_FILES": '["ok.py", ""]'}, []),
+            ("a name twice", {"CI_TEST_FILES": '["ok.py", "ok.py"]'}, []),
+            ("the list and a command line", {"CI_TEST_FILES": '["ok.py"]'}, ["ok.py"])):
+        code, text, _ = run_files(m, one, environ=environ, positional=positional)
+        problems += is_exactly(what + ": exit code", code, 1)
+        problems += [] if text.startswith("ci run error: ") and "no file ran" in text and "OK   " not in text else [what + ": output " + repr(text)]
+    return problems
+
+
+def case_run_fails_when_the_files_it_handled_are_not_the_files_it_was_given(m):
+    """A file that the loop passed over (the stand-in removes the next file from the list while the first one runs) ends the run with
+    exit 1 and a line that names both lists, though every file it ran passed."""
+    names = ["a.py", "b.py", "c.py"]
+    listed = list(names)
+    real = m.run_one
+
+    def removes_the_next_file(rel, env):
+        if rel == "a.py":
+            listed.remove("b.py")
+        return real(rel, env)
+
+    code, text, _ = run_files(m, {name: "print('fine')\n" for name in names}, positional=[], environ={"CI_TEST_FILES": as_json(names)},
+                              given_files=lambda positional: (listed, ""), run_one=removes_the_next_file)
+    problems = is_exactly("exit code", code, 1)
+    return problems + ([] if "ci run error: the run handled ['a.py', 'c.py'] and was given ['a.py', 'b.py', 'c.py']" in text else [
+        "the run did not name the lists: " + repr(text)])
 
 
 # ---- ci-ok
@@ -678,10 +776,10 @@ PULL_REQUESTS = [
 
 def plan_files(out):
     """Every test file that a plan's outputs send to a job: the Linux and Windows shards, the plan job and the sql job."""
-    names = set(out["inline_files"].split()) | set(out["sql"].split())
+    names = set(json.loads(out["inline_files"])) | set(json.loads(out["sql"]))
     for os_name in ("linux", "windows"):
         for job in matrix_of(out, os_name):
-            names |= set(job["files"].split())
+            names |= set(json.loads(job["files"]))
     return names
 
 
@@ -1558,6 +1656,54 @@ def python_problems(text):
     return problems + ([] if found else ["the workflow has no ci_select.py run step, so the case checks nothing"])
 
 
+def selector_python_problems(text):
+    """The job with the step "Cases of the selector" has a setup-python step before it, and the last one before it sets up Python
+    3.10, the lab minimum: without it the cases run on the runner's own python3, and a 3.10 break shows nowhere."""
+    for steps in job_steps(text):
+        names = [s["keys"].get("name", ("",))[0] for s in steps]
+        if "Cases of the selector" not in names:
+            continue
+        before = steps[:names.index("Cases of the selector")]
+        setups = [mapping(s["keys"].get("with", ("", []))[1]) for s in before if s["keys"].get("uses", ("",))[0].startswith("actions/setup-python@")]
+        if not setups:
+            return ["the cases of the selector have no setup-python step before them"]
+        version = setups[-1].get("python-version", "").strip("\"'")
+        return [] if version == "3.10" else [f"the cases of the selector run on Python {version!r}, wanted '3.10'"]
+    return ["the workflow has no step named Cases of the selector, so the case checks nothing"]
+
+
+def run_files_problems(text):
+    """Each step that runs `ci_select.py run` names no file on its command line and takes the list as the JSON in its env value
+    CI_TEST_FILES, so no shell splits a test path (a path with white space is two words, and one that reads as an option is not a file)."""
+    problems = []
+    found = 0
+    for steps in job_steps(text):
+        for step in steps:
+            keys = step["keys"]
+            if "run" not in keys:
+                continue
+            script = " ".join([keys["run"][0]] + keys["run"][1])
+            match = re.search(r"ci_select\.py run(.*)$", script)
+            if not match:
+                continue
+            found += 1
+            if match.group(1).strip():
+                problems.append(f"the run at line {step['line']} names files on its command line: {match.group(1).strip()!r}")
+            if not mapping(keys.get("env", ("", []))[1]).get("CI_TEST_FILES"):
+                problems.append(f"the run at line {step['line']} has no CI_TEST_FILES in its env")
+    return problems + ([] if found else ["the workflow has no ci_select.py run step, so the case checks nothing"])
+
+
+def case_the_plan_job_sets_up_python_3_10_before_the_cases_of_the_selector(m):
+    """A removed, moved or changed setup-python step of the plan job is reported (the cases of the selector are their only run)."""
+    return selector_python_problems(workflow_text())
+
+
+def case_every_run_step_gets_its_files_as_json_in_the_environment_and_none_on_the_command_line(m):
+    """The four calls of `ci_select.py run` (plan job, Linux, Windows, sql) pass the list through CI_TEST_FILES."""
+    return run_files_problems(workflow_text())
+
+
 def run_expression_problems(text):
     """Each `${{ }}` that sits in a run script (inline, or a | or > block). A value reaches a script through an env value: the
     shell then reads it as data, never as part of the script."""
@@ -1829,8 +1975,10 @@ def case_the_t_sql_step_runs_all_four_files_and_names_each_red_one_even_when_a_f
 
 # ---- running files
 
-def run_files(m, scripts, environ=None, **patches):
-    """(exit code, printed text, the summary) of run_command on small scripts in a folder of their own."""
+def run_files(m, scripts, environ=None, positional=None, **patches):
+    """(exit code, printed text, the summary) of run_command on small scripts in a folder of their own. The scripts are named on the
+    command line unless environ gives CI_TEST_FILES (the workflow's way) or positional lists the names to put there."""
+    named = list(scripts) if positional is None and "CI_TEST_FILES" not in (environ or {}) else list(positional or [])
     with tempfile.TemporaryDirectory() as folder:
         root = pathlib.Path(folder)
         for name, text in scripts.items():
@@ -1842,7 +1990,7 @@ def run_files(m, scripts, environ=None, **patches):
         with mock.patch.object(m, "ROOT", root), mock.patch.dict(os.environ, base), contextlib.redirect_stdout(out),                 contextlib.ExitStack() as stack:
             for name, value in patches.items():
                 stack.enter_context(mock.patch.object(m, name, value))
-            code = m.run_command(argparse.Namespace(files=list(scripts)))
+            code = m.run_command(argparse.Namespace(files=named))
         return code, out.getvalue(), summary.read_text(encoding="utf-8") if summary.exists() else ""
 
 
@@ -2390,8 +2538,14 @@ PLANTS = [
     ("an inline run also starts the Linux job", "[] if inline else linux_shards", "linux_shards", "case_a_small_linux_run_is_run_inside_the_plan_job"),
     ("the inline run is not announced", 'write_output("inline_run", "true" if plan["inline"] else "false")', 'write_output("inline_run", "false")',
      "case_the_plan_outputs_start_one_job_for_a_small_run"),
-    ("the inline files are not written", 'write_output("inline_files", " ".join(plan["inline"]))', 'write_output("inline_files", "")',
+    ("the inline files are not written", 'write_output("inline_files", file_list_json(plan["inline"]))', 'write_output("inline_files", "")',
      "case_the_plan_outputs_start_one_job_for_a_small_run"),
+    ("the inline files are written as words", 'write_output("inline_files", file_list_json(plan["inline"]))', 'write_output("inline_files", " ".join(plan["inline"]))',
+     "case_the_plan_outputs_start_one_job_for_a_small_run"),
+    ("the sql files are written as words", 'write_output("sql", file_list_json(plan["sql"]))', 'write_output("sql", " ".join(plan["sql"]))',
+     "case_the_schedule_plan_starts_the_linux_windows_and_sql_jobs"),
+    ("the shard files are written as words", '"files": file_list_json(files)', '"files": " ".join(files)',
+     "case_every_file_a_pull_request_skips_is_still_selected_on_a_push_a_manual_run_and_the_schedule"),
     ("the inline run never installs LangGraph", 'write_output("inline_pip", "true" if any(needs_langgraph(f) for f in plan["inline"]) else "false")',
      'write_output("inline_pip", "false")', "case_the_plan_outputs_start_one_job_for_a_small_run"),
     ("a docs-only plan starts the Linux job", 'return [], "no test file: only documentation changed" if changed',
@@ -2440,7 +2594,7 @@ PLANTS = [
      REQUIREMENTS_CASE),
     ("a push runs both Pythons for a requirements change", 'if event == "push":\n        return NEWEST_PYTHONS',
      'if event == "push":\n        return REQUIREMENTS_PYTHONS if requirements_changed(changed) else NEWEST_PYTHONS', REQUIREMENTS_CASE),
-    ("the plan gives pythons_for no changed paths", "pythons_for(args.event, args.action, args.scope, changed)",
+    ("the plan gives pythons_for no changed paths", "pythons_for(args.event, args.action, scope if widened else args.scope, changed)",
      "pythons_for(args.event, args.action, args.scope)", REQUIREMENTS_CASE),
     ("the py310 requirements file does not count", "REQUIREMENTS_FILES = (REQUIREMENTS_PY310, REQUIREMENTS_OTHER)",
      "REQUIREMENTS_FILES = (REQUIREMENTS_OTHER,)", REQUIREMENTS_CASE),
@@ -2463,7 +2617,7 @@ PLANTS = [
      RESTART_CASE),
     ("the plan never writes the restart output", 'write_output("sql_restart", "true" if plan["sql_restart"] else "false")',
      'write_output("sql_restart", "true")', RESTART_CASE),
-    ("the plan job does not take the selector cases out of the shards", "tests = shardable_test_files(find_test_files())", "tests = find_test_files()",
+    ("the plan job does not take the selector cases out of the shards", "tests = shardable_test_files(found)", "tests = found",
      SELECTOR_SHARD_CASE),
     ("find_test_files leaves out the selector cases", FIND_HEAD, FIND_HEAD + "    return [f for f in find_test_files_all(root) if f not in NOT_SHARDED]\n\n\ndef find_test_files_all(root=ROOT):\n",
      SELECTOR_SHARD_CASE),
@@ -2473,7 +2627,7 @@ PLANTS = [
     ("every manual run runs four Pythons", '(event == "workflow_dispatch" and scope == "full")', 'event == "workflow_dispatch"', PYTHONS_CASE),
     ("a push to a pull request runs four Pythons", "return OLDEST_PYTHONS", 'return LINUX_PYTHONS if event == "pull_request" else OLDEST_PYTHONS',
      PYTHONS_CASE),
-    ("the plan ignores the scope of a manual run", "pythons_for(args.event, args.action, args.scope, changed)", 'pythons_for(args.event, args.action, "", changed)', PYTHONS_CASE),
+    ("the plan ignores the scope of a manual run", "pythons_for(args.event, args.action, scope if widened else args.scope, changed)", 'pythons_for(args.event, args.action, "", changed)', PYTHONS_CASE),
     ("a push to main runs both Windows Pythons", "return WINDOWS_PUSH_PYTHONS if event == \"push\" else WINDOWS_PYTHONS", "return WINDOWS_PYTHONS", PYTHONS_CASE),
     ("the schedule runs the newest Windows Python only", "return WINDOWS_PUSH_PYTHONS if event == \"push\" else WINDOWS_PYTHONS",
      "return WINDOWS_PUSH_PYTHONS if event in (\"push\", \"schedule\") else WINDOWS_PYTHONS", PYTHONS_CASE),
@@ -2572,6 +2726,38 @@ PLANTS = [
      "case_the_check_command_exits_one_and_names_the_job"),
     ("ci-ok reads the Linux result from the Windows argument", '"linux": (args.linux_run, args.linux)', '"linux": (args.linux_run, args.windows)',
      "case_the_check_command_exits_one_and_names_the_job"),
+    ("a manual run with no changed path is not widened", '    if event == "workflow_dispatch" and scope != "full" and changed == []:', "    if False:",
+     "case_a_manual_run_that_finds_no_changed_path_runs_as_scope_full_and_no_other_event_does"),
+    ("a manual run with no changed path is widened on every event", '    if event == "workflow_dispatch" and scope != "full" and changed == []:',
+     '    if changed == []:', "case_a_manual_run_that_finds_no_changed_path_runs_as_scope_full_and_no_other_event_does"),
+    ("a widened run keeps the Pythons of scope changed", "scope if widened else args.scope", "args.scope",
+     "case_a_manual_run_that_finds_no_changed_path_runs_as_scope_full_and_no_other_event_does"),
+    ("a widened run does not say why", '        plan["why"] = "every file: a manual run found no changed path, so it runs as scope full"\n', "        pass\n",
+     "case_a_manual_run_that_finds_no_changed_path_runs_as_scope_full_and_no_other_event_does"),
+    ("the plan passes a test path with an unsafe name", "    if unsafe:\n        return 1", "    if False:\n        return 1",
+     "case_the_plan_refuses_a_test_path_with_white_space_a_glob_character_or_a_part_that_starts_with_a_dash"),
+    ("white space is not refused", "    if any(c.isspace() for c in rel):", "    if False:",
+     "case_the_plan_refuses_a_test_path_with_white_space_a_glob_character_or_a_part_that_starts_with_a_dash"),
+    ("a closing bracket is not refused", 'any(c in "*?[]" for c in rel)', 'any(c in "*?[" for c in rel)',
+     "case_the_plan_refuses_a_test_path_with_white_space_a_glob_character_or_a_part_that_starts_with_a_dash"),
+    ("a glob character is not refused", 'any(c in "*?[]" for c in rel)', "False",
+     "case_the_plan_refuses_a_test_path_with_white_space_a_glob_character_or_a_part_that_starts_with_a_dash"),
+    ("only the first part of a path may not start with a dash", 'any(part.startswith("-") for part in rel.split("/"))', 'rel.startswith("-")',
+     "case_the_plan_refuses_a_test_path_with_white_space_a_glob_character_or_a_part_that_starts_with_a_dash"),
+    ("a name with a dash inside is refused", 'any(part.startswith("-") for part in rel.split("/"))', 'any("-" in part for part in rel.split("/"))',
+     "case_the_plan_refuses_a_test_path_with_white_space_a_glob_character_or_a_part_that_starts_with_a_dash"),
+    ("run ignores CI_TEST_FILES", "    text = os.environ.get(FILES_ENV)", "    text = None",
+     "case_run_reads_its_files_from_the_json_in_ci_test_files_so_a_path_is_never_split"),
+    ("run reads an empty list", ' or not files or not all(isinstance(f, str) and f for f in files)', " or not all(isinstance(f, str) and f for f in files)",
+     "case_run_refuses_a_list_that_is_missing_malformed_empty_repeating_or_given_twice_and_runs_no_file"),
+    ("run reads a name that is not a string or is empty", " or not files or not all(isinstance(f, str) and f for f in files)", " or not files",
+     "case_run_refuses_a_list_that_is_missing_malformed_empty_repeating_or_given_twice_and_runs_no_file"),
+    ("run reads a file twice", "    if len(set(files)) != len(files):", "    if False:",
+     "case_run_refuses_a_list_that_is_missing_malformed_empty_repeating_or_given_twice_and_runs_no_file"),
+    ("run takes the list and the command line together", '    if positional:\n        return [], f"files were given on the command line', '    if False:\n        return [], f"files were given on the command line',
+     "case_run_refuses_a_list_that_is_missing_malformed_empty_repeating_or_given_twice_and_runs_no_file"),
+    ("run does not compare the files it handled with the files it was given", "    if handled != given:", "    if False:",
+     "case_run_fails_when_the_files_it_handled_are_not_the_files_it_was_given"),
 ]
 
 
@@ -2642,14 +2828,21 @@ HARDENING_PLANTS = [
      "      - uses: actions/setup-python", checkout_problems),
     ("the ci-ok checkout keeps the token", "        with:\n          persist-credentials: false\n      # The jobs of this run",
      "      # The jobs of this run", checkout_problems),
-    ("the Linux files go into the script", "      - env:\n          FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n        run: python tools/ci_select.py run $FILES",
+    ("the Linux files go into the script", "      - env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n        run: python tools/ci_select.py run",
      "      - run: python tools/ci_select.py run ${{ matrix.files }}", run_expression_problems),
-    ("the Windows files go into the script", "      - shell: bash\n        env:\n          FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n        run: python tools/ci_select.py run $FILES",
+    ("the Windows files go into the script", "      - shell: bash\n        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n        run: python tools/ci_select.py run",
      "      - shell: bash\n        run: python tools/ci_select.py run ${{ matrix.files }}", run_expression_problems),
-    ("the inline files go into the script", "run: python tools/ci_select.py run $INLINE_FILES",
-     "run: python tools/ci_select.py run ${{ steps.plan.outputs.inline_files }}", run_expression_problems),
-    ("the sql files go into the script", "run: python tools/ci_select.py run $SQL_TESTS", "run: python tools/ci_select.py run ${{ needs.plan.outputs.sql }}",
-     run_expression_problems),
+    ("the inline files go into the script", 'CI_TEST_FILES: ${{ steps.plan.outputs.inline_files }}\n          EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run',
+     'EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run ${{ steps.plan.outputs.inline_files }}', run_expression_problems),
+    ("the sql files go into the script", 'CI_TEST_FILES: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run',
+     'EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run ${{ needs.plan.outputs.sql }}', run_expression_problems),
+    # The files reach `run` as the JSON in CI_TEST_FILES and never as words on its command line.
+    ("the Linux files are words on the command line again", "          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n        run: python tools/ci_select.py run\n\n  # The merge run only",
+     "          FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n        run: python tools/ci_select.py run $FILES\n\n  # The merge run only", run_files_problems),
+    ("the sql files are words on the command line again", 'CI_TEST_FILES: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run',
+     'SQL_TESTS: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run $SQL_TESTS', run_files_problems),
+    ("the inline run reads no list from the environment", 'CI_TEST_FILES: ${{ steps.plan.outputs.inline_files }}', "INLINE_FILES: ${{ steps.plan.outputs.inline_files }}",
+     run_files_problems),
     ("the repository goes into the script of a block", 'reads=1\n          gh api --paginate "repos/$REPOSITORY/', 'reads=1\n          gh api --paginate "repos/${{ github.repository }}/',
      run_expression_problems),
     ("a result goes into the folded script of ci-ok", '--plan "$PLAN_RESULT"', '--plan "${{ needs.plan.result }}"', run_expression_problems),
@@ -2677,14 +2870,23 @@ HARDENING_PLANTS = [
      "from the matrix).\n      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0\n        with:\n          python-version: ${{ matrix.python }}",
      "from the matrix).\n      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0\n        with:\n          python-version: \"3.13\"",
      python_problems),
-    ("the Linux run does not expect its Python", "      - env:\n          FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n",
-     "      - env:\n          FILES: ${{ matrix.files }}\n", python_problems),
-    ("the Windows run does not expect its Python", "        env:\n          FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n",
-     "        env:\n          FILES: ${{ matrix.files }}\n", python_problems),
-    ("the inline run expects another Python", '          EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run $INLINE_FILES',
-     '          EXPECTED_PYTHON: "3.11"\n        run: python tools/ci_select.py run $INLINE_FILES', python_problems),
-    ("the sql run does not expect its Python", '          EXPECTED_PYTHON: "3.10"\n        run: python tools/ci_select.py run $SQL_TESTS',
-     "        run: python tools/ci_select.py run $SQL_TESTS", python_problems),
+    ("the Linux run does not expect its Python", "      - env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n",
+     "      - env:\n          CI_TEST_FILES: ${{ matrix.files }}\n", python_problems),
+    ("the Windows run does not expect its Python", "        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n          EXPECTED_PYTHON: ${{ matrix.python }}\n",
+     "        env:\n          CI_TEST_FILES: ${{ matrix.files }}\n", python_problems),
+    ("the inline run expects another Python", 'CI_TEST_FILES: ${{ steps.plan.outputs.inline_files }}\n          EXPECTED_PYTHON: "3.10"',
+     'CI_TEST_FILES: ${{ steps.plan.outputs.inline_files }}\n          EXPECTED_PYTHON: "3.11"', python_problems),
+    ("the sql run does not expect its Python", 'CI_TEST_FILES: ${{ needs.plan.outputs.sql }}\n          EXPECTED_PYTHON: "3.10"',
+     "CI_TEST_FILES: ${{ needs.plan.outputs.sql }}", python_problems),
+    # The first setup-python of the plan job sets the Python that the cases of the selector run on (3.10, the lab minimum).
+    ("the plan job has no setup-python before the cases of the selector",
+     '      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0\n        with:\n          python-version: "3.10"\n      - name: Cases of the selector',
+     "      - name: Cases of the selector", selector_python_problems),
+    ("the cases of the selector run on another Python", '          python-version: "3.10"\n      - name: Cases of the selector',
+     '          python-version: "3.11"\n      - name: Cases of the selector', selector_python_problems),
+    ("the setup-python of the plan job comes after the cases of the selector",
+     '      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0\n        with:\n          python-version: "3.10"\n      - name: Cases of the selector',
+     '      - name: Cases of the selector\n      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0\n        with:\n          python-version: "3.10"\n      - name: Cases moved', selector_python_problems),
     ("the Linux job installs one requirements file for every Python", "      - if: matrix.pip\n        env:\n          REQUIREMENTS: ${{ matrix.requirements }}\n",
      "      - if: matrix.pip\n        env:\n          REQUIREMENTS: engines/langgraph/requirements.txt\n", python_problems),
     ("the plan step passes the draft flag false", '--draft "$DRAFT"', '--draft "false"', wiring_problems),
