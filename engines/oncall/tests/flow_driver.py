@@ -202,8 +202,8 @@ def environment(case, tmp, tools=None, reports=None):
         "lite_mcp_url": url, "lite_token_command": [sys.executable, "-c", f"print('{TOKEN}')"],
         "claude_command": [sys.executable, str(HERE / "model_wrapper.py")], "model": "replay"}), encoding="utf-8")
     steps = step_runner.load_steps(STEPS_FILE)
-    for name, module in (("oncall-write-report", "oncall_write_report"), ("oncall-submit", "oncall_submit")):
-        steps[name] = {**steps[name], "command": ["python", "engines/oncall/tests/with_report_dir.py", module]}
+    for name, wrapper in (("oncall-write-report", "write_report_to.py"), ("oncall-submit", "submit_to.py")):
+        steps[name] = {**steps[name], "command": ["python", "engines/oncall/tests/" + wrapper]}
     reports = Path(reports) if reports else tmp / "reports"
     if case.tools:
         component = tmp / "investigation-step"
