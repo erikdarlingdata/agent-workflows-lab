@@ -1,0 +1,57 @@
+{
+  "note": "Yesterday the source was named lab-a/deadlock. Today the workflow names it Lab-A/deadlock, the same server in another letter case, and reads it clean with nothing found. Its open item is resolved. Without the case folding, the item would stay not checked until the old name is retired.",
+  "input": {
+    "workflow": "morning-check",
+    "run_key": "morning-check:2026-01-13",
+    "checked_at": "2026-01-13T07:05:00Z",
+    "sources": {
+      "Lab-A/deadlock": {
+        "status": "ok"
+      }
+    },
+    "findings": [],
+    "history": {
+      "workflow": "morning-check",
+      "version": 1,
+      "runs": [
+        {
+          "run_key": "morning-check:2026-01-12",
+          "checked_at": "2026-01-12T07:05:00Z",
+          "sources": {
+            "lab-a/deadlock": "ok"
+          }
+        }
+      ],
+      "items": {
+        "lab-a/deadlock|deadlock|lab-a": {
+          "source": "lab-a/deadlock",
+          "title": "Deadlock on dbo.Posts",
+          "state": "open",
+          "first_seen": "2026-01-12T07:05:00Z",
+          "open_since": "2026-01-12T07:05:00Z",
+          "last_seen": "2026-01-12T07:05:00Z",
+          "resolved_at": null,
+          "seen_in": [
+            "morning-check:2026-01-12"
+          ]
+        }
+      },
+      "before_last_run": null
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "complete": true,
+    "new": [],
+    "back": [],
+    "not_checked": [],
+    "chronic": [],
+    "resolved": [
+      "lab-a/deadlock|deadlock|lab-a"
+    ],
+    "reasons": [],
+    "report": [
+      "Resolved: Deadlock on dbo.Posts (lab-a/deadlock)."
+    ]
+  }
+}

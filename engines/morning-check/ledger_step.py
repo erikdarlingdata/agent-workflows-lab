@@ -45,7 +45,7 @@ write-report-with-ledger
     or `not_collected` with `stored` false), and `findings_complete`: true when
     the build went on (write_report.build_went_on: the step runner's whole answer with the exit code that mc_common.main gives
     for the output, 0 for `continue` true and 1 for false, so a clean night is exit code 1 and is complete, or a bare output,
-    with a status of ok or empty and `continue` a boolean, true for ok) and no pair of server and category of `servers` is
+    with a status of ok or empty and `continue` a boolean, true for ok, and for empty no finding in `findings`) and no pair of server and category of `servers` is
     missing from the four lists of the build (write_report.findings_gap), false for any other build, including a build with status ok that did not go on and one that is not an object (#418, #431, #430 item 8).
     For an already_done answer it is read from the report on disk, which that call keeps: true when the json holds
     `findings_complete` the boolean true, false when the json cannot be read or has no such field. The findings part of it is the
@@ -66,6 +66,7 @@ write-report-with-ledger
     If finish_step fails after a write, the report is on disk and the claim stays started: status error, continue false.
 """
 import json
+import locale
 import os
 import re
 import shutil
@@ -135,10 +136,16 @@ def read_password(settings):
     if not (isinstance(command, list) and command and all(isinstance(c, str) for c in command)):
         raise LedgerFailure("precondition", "ledger_login is set, so ledger_password_command must be a command as a list")
     try:
-        r = subprocess.run(command, capture_output=True, text=True, timeout=PASSWORD_COMMAND_TIMEOUT_SECONDS)
+        r = subprocess.run(command, capture_output=True, timeout=PASSWORD_COMMAND_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise LedgerFailure("unavailable", f"the ledger password command did not run: {e.__class__.__name__}") from None
-    lines = r.stdout.strip().splitlines()
+    try:
+        # Bytes, decoded here with the encoding that text=True used: text=True would raise a UnicodeDecodeError that names a
+        # byte of the output and its place, and the step would put that text in its messages.
+        text = r.stdout.decode(locale.getpreferredencoding(False))
+    except UnicodeDecodeError:
+        raise LedgerFailure("unavailable", "the ledger password command gave output that could not be decoded") from None
+    lines = text.strip().splitlines()
     if r.returncode != 0 or not lines or not lines[0].strip():
         raise LedgerFailure("unavailable", f"the ledger password command gave no password (exit code {r.returncode})")
     return lines[0].strip()

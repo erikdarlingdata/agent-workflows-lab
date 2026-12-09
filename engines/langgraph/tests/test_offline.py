@@ -490,13 +490,18 @@ def first_run(steps_text, settings_file=False):
             tests = [(e.get("outcome"), (e.get("fix_test") or {}).get("status"), (e.get("fix_test") or {}).get("variants"))
                      for e in entries]
             ran = [c for c in calls(d)[before:] if c["step"] == "fix-test"]
+            # The reason of the stub (stub_step.py, NO_FIX_TEST), under the Fix test line of the fixes report (PR 29 review, field-1 L2).
+            reason = "this steps file has no fix test (steps-no-server.json); nothing ran"
+            reasons = [(e.get("fix_test") or {}).get("reasons") for e in entries]
+            shown = "Fix test: status `precondition`, run now.\n\n- `" + reason + "`"
             good = (paused and p2.returncode == 0 and len(ran) == 1 and tests == [("approved", "precondition", [])]
+                    and reasons == [[reason]] and shown in fixes_md
                     and "No fix test ran a variant." in fixes_md and "ran each approved variant" not in fixes_md
                     and "Rows of the harness" not in fixes_md)
             return good, (f"paused={paused} rc={p.returncode}/{p2.returncode} fix_test_calls={len(ran)} entries={tests} "
                           f"no_run_line={'No fix test ran a variant.' in fixes_md} md={fixes_md[:300]!r} err={p2.stderr[-200:]!r}")
         cs = calls(d)
-        ledger =[((c["body"] or {}).get("call"), (c["body"] or {}).get("run_status")) for c in cs
+        ledger = [((c["body"] or {}).get("call"), (c["body"] or {}).get("run_status")) for c in cs
                   if c["step"] == "morning-check-run-ledger"]
         # The key of the window that ends at NIGHT_END (write_report.key_of_window), the file name of its report.
         report_json = repo / "engines" / "morning-check" / "reports" / "2026-01-15T06Z.json"

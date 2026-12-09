@@ -258,6 +258,21 @@ def check_a_login_with_no_password_command_is_a_precondition():
                           ("precondition", False, ["ledger_login is set, so ledger_password_command must be a command as a list"], []))
 
 
+def check_a_password_with_an_undecodable_byte_names_no_byte_and_no_position():
+    """From the wave's code review: text=True made the decode error of the password command's output the step's message, and
+    that text names the byte and its place. The byte 0x81 is refused by UTF-8 and by cp1252. The step stops, runs no sqlcmd,
+    and its answer holds neither the byte nor a position."""
+    code = "import sys; sys.stdout.buffer.write(b'pass\\x81word\\n')"
+    with fake_ledger() as folder:
+        out = ledger({"call": "start_run", "run_key": RUN}, dict(SETTINGS, ledger_password_command=[sys.executable, "-c", code]))
+        problems = is_exactly("the stop", (out["status"], out["continue"], procedures(folder)), ("unavailable", False, []))
+    text = json.dumps(out)
+    for part in ("0x81", "position", "byte", "codec"):
+        if part in text:
+            problems.append(f"the answer holds {part!r}: {text}")
+    return problems
+
+
 def check_a_go_writes_the_report_and_ends_the_claim_as_finished():
     with fake_ledger() as folder:
         out = write(folder, folder)
