@@ -13,7 +13,9 @@ finish_run. Every step is the real step. What the driver stands in for:
 The ledger run starts right after the claim answers claimed (Lite's claim is the lock, R2), so a poll with no open request and a
 refused claim, and any error before the claim, make no ledger call and end clean with no finish_run (R1). Where R1 and R5
 have no word, the driver names its own outcome: `investigation_failed` (the investigation step could not run), `ledger_failed`,
-`submit_in_progress` (begin_step answered in_progress or stale) and `step_failed` (a step gave no output).
+`submit_in_progress` (begin_step answered in_progress or stale) and `step_failed` (a step gave no output). A step that the
+runner timed out or could not start makes run_step answer with a status other than 200, and the driver raises: no ledger call follows,
+so a begun key stays begun.
 
 `plants` is a set of names for the defective copies of single rules that test_oncall_flow.py runs (each must change the recorded
 case). They are the only place the driver does something other than the rules above.
@@ -224,6 +226,9 @@ def environment(case, tmp, tools=None, reports=None):
         server.server_close()
 
 
+# The ends of the submit after which the driver frees the effect key with finish_step failed: the report surely did not go.
+FREED_AFTER = ("submit_refused", "submit_not_served", "bad_input")
+
 # Every (status, outcome) that the driver gave to ledger_end in this process, so a test can check each one against the ledger step.
 STOPS_SEEN = set()
 
@@ -342,6 +347,8 @@ def run_flow(env, ledger, execution_id, plants=()):
             return stop({"status": (investigation or {}).get("status") or "error", "outcome": "investigation_failed"})
         if "unavailable_skips_report" in plants and (investigation or {}).get("status") == "unavailable":
             return finish("failed", "investigation_unavailable")  # the plant: an unavailable answer ends the run with no report
+        if "not_collected_skips_report" in plants and (investigation or {}).get("status") == "not_collected":
+            return finish("failed", "investigation_not_collected")  # the plant: a not_collected answer ends the run with no report
         if investigation.get("continue") is True:
             checked = step("morning-check-check-input", {"finding": {"server": finding["server"], "data": to_finding["page"],
                                                                      "investigate": to_finding["finding"]},
@@ -373,24 +380,40 @@ def run_flow(env, ledger, execution_id, plants=()):
     began = ledger_call(effect)
     if began is None:
         run["outcome"] = "ledger_failed"
-        return finish(end_of("error", "ledger_failed"), "ledger_failed")
+        return finish("incomplete" if "failed_begin_step_incomplete" in plants else end_of("error", "ledger_failed"), "ledger_failed")
     if began["decision"] == "already_done" and "already_done_submits" not in plants:
         return finish(end_of("ok", "already_submitted"), "already_submitted")
     if began["decision"] not in ("go", "already_done"):
         return finish(end_of("ok", "submit_in_progress"), "submit_in_progress")
     submitted = step("oncall-submit", submitting)
     key = {"effect_key": effect["effect_key"], "attempt": began["attempts"]}
+
+    def finish_the_step(step_status):
+        """Sends finish_step and reads its answer. A ledger that refuses it leaves the key begun, and finish_run succeeded or
+        incomplete would be refused with 50022 while a step is started, so the flow ends ledger_failed with no further ledger call:
+        the run row stays open (README of run-ledger). Returns the run when it ended so, else None."""
+        if ledger_call({"call": "finish_step", **key, "step_status": step_status}) is None and "finish_step_failure_ignored" not in plants:
+            run["outcome"] = "ledger_failed"
+            run["message"] = f"finish_step {step_status} for {effect['step_name']} ({effect['effect_key']}) failed, so the step stays begun"
+            return run
+        return None
+
+    outcome = (submitted or {}).get("outcome")
     if (submitted or {}).get("continue") is True:
-        ledger_call({"call": "finish_step", **key, "step_status": "finished"})
-        return stop(submitted)
-    if (submitted or {}).get("outcome") == "submit_failed":
-        # A failed call may have reached Lite, so the claim stays begun (README of run-ledger: no finish_step after an outcome that
-        # is not known). The next run takes it over after the stale limit, and Lite's own key makes the second submit safe.
-        if "failed_submit_finishes_step" in plants:
-            ledger_call({"call": "finish_step", **key, "step_status": "failed"})
-        return stop(submitted)
-    if "no_finish_step_after_refusal" not in plants:
-        ledger_call({"call": "finish_step", **key, "step_status": "failed"})  # refused or not served: the report surely did not go
+        return finish_the_step("finished") or stop(submitted)
+    # The effect key is freed (finish_step failed) only when the report surely did not go: Lite refused it, did not serve the tool, or
+    # the input was bad, so no call was made. Any other end (a failed call, a step that gave no output, a step that died after Lite
+    # answered) may have reached Lite, so the key stays begun (README of run-ledger: no finish_step after an outcome that is not
+    # known). The next run takes it over after the stale limit, and Lite's own key makes the second submit safe.
+    freed = outcome in FREED_AFTER
+    if "no_finish_step_after_refusal" in plants:
+        freed = False
+    if "old_submit_mapping" in plants:
+        freed = outcome != "submit_failed"
+    if "failed_submit_finishes_step" in plants and outcome == "submit_failed":
+        freed = True
+    if freed:
+        return finish_the_step("failed") or stop(submitted)
     return stop(submitted)
 
 
@@ -422,17 +445,21 @@ def read_text(path):
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
-def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submit=False, reports=None, refused_submit=False):
+def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submit=False, reports=None, refused_submit=False,
+         dying_submit=False):
     """Runs the case once from a fresh replay and returns its row of the fixture. `after` is a function of (env, ledger) that runs
     a flow first on the same replay (the second run of a night), and the row is the run that follows it. `dead_submit` points
     oncall-submit at a port that nothing listens on, so its call fails (outcome submit_failed). `refused_submit` points it at a
     second replay that holds no claim, so Lite answers lease_lost (outcome submit_refused). `reports` is a report folder that
-    outlives the run, so a second run of a takeover sees the files of the first."""
+    outlives the run, so a second run of a takeover sees the files of the first. `dying_submit` runs oncall-submit through
+    submit_dies.py: it calls Lite, which holds the report, and the process ends with code 9 before it prints (no output)."""
     import uuid
     execution_id = execution_id or str(uuid.uuid4())
     ledger = ledger or LedgerStub()
     with tempfile.TemporaryDirectory() as folder, environment(case, Path(folder), tools=case.tools, reports=reports) as env:
         other = None
+        if dying_submit:
+            env["steps"]["oncall-submit"] = {**env["steps"]["oncall-submit"], "command": ["python", "engines/oncall/tests/submit_dies.py"]}
         if dead_submit or refused_submit:
             url = "http://127.0.0.1:9/"
             if refused_submit:
@@ -462,6 +489,8 @@ def play_in(env, case, plants, ledger, execution_id, after):
     row = {"calls": run["calls"], "outcome": run["outcome"], "run_status": run["run_status"], "run_key": run["run_key"],
            "submit_file": read_json(env["submit_file"]), "report_md": read_text(reports / f"{request_id}.md"),
            "report_json": read_json(reports / f"{request_id}.json"), "ledger": ledger.calls}
+    if "message" in run:
+        row["message"] = run["message"]  # only a run that ends on a failed finish_step has one, so no row of the fixture changes
     return normalized(row, execution_id, env["tmp"])
 
 

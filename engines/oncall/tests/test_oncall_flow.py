@@ -37,16 +37,19 @@ def body_of(row, step):
     return found[0]
 
 
-def unread(finding):
-    """The model's answer when it called no tool: a part could not be read, so the investigation step gives the word unavailable."""
-    return {"tool_calls": [], "answer": {
-        "finding_id": finding["id"], "server": finding["server"], "window_start": finding["window_start"],
-        "window_end": finding["window_end"], "status": "unavailable", "verdict": "needs_person",
-        "summary": "No tool was called, so the blocking could not be checked.", "evidence": [],
-        "could_not_check": [{"part": "blocking", "tool_status": "not_called"}]}}
+def unread_as(word):
+    def unread(finding):
+        """The model's answer when it called no tool: a part could not be read, so the investigation step gives the word `word`."""
+        return {"tool_calls": [], "answer": {
+            "finding_id": finding["id"], "server": finding["server"], "window_start": finding["window_start"],
+            "window_end": finding["window_end"], "status": word, "verdict": "needs_person",
+            "summary": "No tool was called, so the blocking could not be checked.", "evidence": [],
+            "could_not_check": [{"part": "blocking", "tool_status": "not_called"}]}}
+    return unread
 
 
-UNAVAILABLE = d.Case("investigation-unavailable", model=unread)  # not a case of the fixture
+UNAVAILABLE = d.Case("investigation-unavailable", model=unread_as("unavailable"))  # not a case of the fixture
+NOT_COLLECTED = d.Case("investigation-not-collected", model=unread_as("not_collected"))  # nor this one
 
 
 class TheFlow(unittest.TestCase):
@@ -156,6 +159,16 @@ class TheFlow(unittest.TestCase):
         self.assertEqual(row["run_status"], d.oc.ledger_end("ok", "submitted"))
         self.assertEqual(row["ledger"][-1]["call"]["run_status"], row["run_status"])
 
+    def test_an_investigation_that_answers_not_collected_still_writes_and_submits_a_report(self):
+        row = d.play(NOT_COLLECTED)
+        asked = [c for c in row["calls"] if c["step"] == "investigation-step"]
+        self.assertEqual(len(asked), 1)
+        self.assertTrue(asked[0]["continue"])
+        self.assertEqual(asked[0]["answer"]["status"], "not_collected")
+        self.assertEqual(names(row)[-3:], ["investigation-report", "oncall-write-report", "oncall-submit"])
+        self.assertEqual((row["outcome"], row["run_status"]), ("submitted", "succeeded"))
+        self.assertEqual(row["report_json"]["report"], row["submit_file"])
+
     def test_a_second_run_with_no_open_request_is_a_clean_stop_with_no_ledger_call(self):
         row = self.rows["second-run-no-open-request"]
         self.assertEqual(names(row), ["lite:list_investigation_requests", "investigation-request-pick"])
@@ -233,6 +246,53 @@ class TheLedger(unittest.TestCase):
         self.assertEqual(names(row)[-1], "oncall-claim")
         self.assertEqual(ledger_calls(row), ["start_run"])
 
+    def test_a_submit_that_dies_after_lite_answered_leaves_the_key_begun_and_the_row_open(self):
+        # The step calls Lite, which holds the report, and the process ends before it prints. Whether the report went is not known, so
+        # no finish_step is sent (run-ledger README): a failed one would free the key and say that the report did not go.
+        ledger = d.LedgerStub()
+        first = d.play(d.CASES[0], ledger=ledger, dying_submit=True)
+        asked = [c for c in first["calls"] if c["step"] == "oncall-submit"]
+        self.assertEqual([(c["answer"], c["continue"]) for c in asked], [(None, False)])
+        self.assertIsNotNone(first["submit_file"])  # Lite holds the report
+        self.assertEqual((first["outcome"], first["run_status"]), ("step_failed", "failed"))
+        self.assertEqual(ledger_calls(first), ["start_run", "begin_step", "finish_run"])
+        self.assertEqual(ledger.steps[f"submit:{REQUEST_ID}"]["status"], "started")
+        # The next run goes by the README of run-ledger: in progress at once, a takeover after the stale limit.
+        second = d.play(d.CASES[0], ledger=ledger)
+        self.assertEqual((second["outcome"], second["run_status"]), ("submit_in_progress", "incomplete"))
+        ledger.advance(901)
+        third = d.play(d.CASES[0], ledger=ledger)
+        self.assertEqual([c["answer"]["decision"] for c in ledger.calls if c["call"]["call"] == "begin_step"], ["go", "in_progress", "go"])
+        self.assertEqual((third["outcome"], third["run_status"]), ("submitted", "succeeded"))
+
+    def test_a_ledger_that_refuses_finish_step_after_the_submit_ends_ledger_failed_with_no_finish_run(self):
+        ledger = d.LedgerStub()
+        ledger.failing = {"finish_step"}
+        row = d.play(d.CASES[0], ledger=ledger)
+        self.assertEqual((row["outcome"], row["run_status"]), ("ledger_failed", None))
+        self.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_step"])  # no finish_run, which 50022 would refuse
+        self.assertIn("finish_step", row["message"])
+        self.assertIn(f"submit:{REQUEST_ID}", row["message"])
+        self.assertIsNotNone(row["submit_file"])
+        self.assertEqual(ledger.steps[f"submit:{REQUEST_ID}"]["status"], "started")
+
+    def test_a_ledger_that_refuses_finish_step_after_a_refused_submit_ends_ledger_failed_too(self):
+        ledger = d.LedgerStub()
+        ledger.failing = {"finish_step"}
+        row = d.play(d.CASES[0], ledger=ledger, refused_submit=True)
+        self.assertEqual((row["outcome"], row["run_status"]), ("ledger_failed", None))
+        self.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_step"])
+
+    def test_a_ledger_that_cannot_begin_the_step_ends_the_run_failed_with_no_submit(self):
+        ledger = d.LedgerStub()
+        ledger.failing = {"begin_step"}
+        row = d.play(d.CASES[0], ledger=ledger)
+        self.assertEqual((row["outcome"], row["run_status"]), ("ledger_failed", d.oc.ledger_end("error", "ledger_failed")))
+        self.assertEqual(row["run_status"], "failed")
+        self.assertNotIn("oncall-submit", names(row))
+        self.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_run"])
+        self.assertEqual(row["ledger"][-1]["call"]["run_status"], "failed")
+
 
 PLANTS = [("submit_before_write", "submitted-report"), ("no_effect_key", "submitted-report"), ("stale_300", "submitted-report"),
           ("bare_run_key", "submitted-report"), ("success_end_always", "correct-tool-allowed"), ("gate_ignored", "collector-gap")]
@@ -285,6 +345,30 @@ class Plants(unittest.TestCase):
         ledger.runs["step-runner:run-7"] = "succeeded"
         row = d.play(d.CASES[0], plants={"already_succeeded_fails"}, ledger=ledger, execution_id="run-7")
         self.assertNotEqual(row["run_status"], None)
+
+    def test_a_submit_with_no_output_that_frees_the_key_is_caught(self):
+        ledger = d.LedgerStub()
+        first = d.play(d.CASES[0], {"old_submit_mapping"}, ledger, dying_submit=True)
+        self.assertIn("finish_step", ledger_calls(first))
+        second = d.play(d.CASES[0], {"old_submit_mapping"}, ledger)
+        self.assertNotEqual(second["outcome"], "submit_in_progress")
+
+    def test_a_finish_step_that_is_not_read_is_caught(self):
+        ledger = d.LedgerStub()
+        ledger.failing = {"finish_step"}
+        row = d.play(d.CASES[0], {"finish_step_failure_ignored"}, ledger)
+        self.assertIn("finish_run", ledger_calls(row))
+        self.assertIsNone(row["run_status"])  # the stub refuses it with 50022, as the ledger does, and the row stays started
+
+    def test_a_failed_begin_step_that_ends_incomplete_is_caught(self):
+        ledger = d.LedgerStub()
+        ledger.failing = {"begin_step"}
+        row = d.play(d.CASES[0], {"failed_begin_step_incomplete"}, ledger)
+        self.assertNotEqual(row["run_status"], d.oc.ledger_end("error", "ledger_failed"))
+
+    def test_a_run_that_skips_the_report_for_a_not_collected_investigation_is_caught(self):
+        row = d.play(NOT_COLLECTED, {"not_collected_skips_report"})
+        self.assertNotIn("oncall-submit", names(row))
 
 
 if __name__ == "__main__":

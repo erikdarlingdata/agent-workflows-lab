@@ -322,7 +322,7 @@ class TheSubmit(ReplayCase):
 
     def test_input_that_is_not_valid_is_a_precondition_and_makes_no_call(self):
         for doc in ({}, {"submit": []}, {"submit": {"request_id": "x", "claim_id": "c"}}, {"submit": submit_args(claim_id="")},
-                    {"submit": submit_args(), "extra": 1}):
+                    {"submit": submit_args(claim_id="../x")}, {"submit": submit_args(), "extra": 1}):
             with self.subTest(doc=str(doc)[:60]):
                 out = oncall_submit.run(doc, CONFIG, call=self.lite.call, list_tools=self.lite.list_tools)
                 self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"))
