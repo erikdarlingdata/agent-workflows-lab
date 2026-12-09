@@ -663,10 +663,22 @@ def blank_ignored(report, ignore_texts):
     object, a login) that the workflow left out of the data because a person on the monitored server chose it, so its digits
     must not support a number. It is never used as support, and it only keeps a write-up that quotes the name from stopping
     on the digits of the name. A string with no letter in it (a database named `96`) is not ignored: it would hide that
-    number wherever the report writes it. The longest string goes first, so a name that holds another is blanked whole."""
+    number wherever the report writes it. A string with no digit (a database named `k`, `e` or `million`) is not ignored
+    either: it has no number to hide, and blanking it would cut a magnitude, an exponent or a number word off a claim
+    (`k` would turn `5k` into 5). A hit is blanked only when no letter or digit is directly before or after it, so a name
+    does not hide text inside another word (`e 5` in `the 5`, `96 a` in `96 active`). The longest string goes first, so a
+    name that holds another is blanked whole."""
     for text in sorted(set(ignore_texts), key=len, reverse=True):
-        if text in report and any(c.isalpha() for c in text):
-            report = report.replace(text, " " * len(text))
+        if not (any(c.isalpha() for c in text) and any(c.isdigit() for c in text)):
+            continue
+        start = report.find(text)
+        while start != -1:
+            end = start + len(text)
+            if not (start > 0 and report[start - 1].isalnum()) and not (end < len(report) and report[end].isalnum()):
+                report = report[:start] + " " * len(text) + report[end:]
+                start = report.find(text, end)
+            else:
+                start = report.find(text, start + 1)
     return report
 
 

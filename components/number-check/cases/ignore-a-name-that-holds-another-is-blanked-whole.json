@@ -1,0 +1,19 @@
+{
+  "description": "Two names where one holds the other: Q1 and Q1 2024. The longest goes first, so the report that quotes Q1 2024 is not left with 2024 to stop on. A name beside punctuation is still blanked, and the 7 is still checked.",
+  "input": {
+    "data": {
+      "scans": 7
+    },
+    "ignore": [
+      "Q1",
+      "Q1 2024"
+    ],
+    "report": "Quarter (Q1 2024), then Q1, had 7 scans."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "checked": 1,
+    "unsupported": []
+  }
+}

@@ -677,6 +677,43 @@ class SupportOfMeasuredData(unittest.TestCase):
         self.assertEqual(self.stopped_on(both), [])
         self.assertEqual(check_input.run(both, CONFIG)["number_check_input"]["ignore"], ["Sales 2024 archive", "Orders 2025"])
 
+    # Round 2 of PR 23: the blanking of a name stays inside the name.
+    def test_a_name_with_no_digit_hides_no_magnitude_of_a_claim(self):
+        # The name `M` is in the data and handed over, and the 2M of the write-up is 2,000,000 and not the 2 of the data.
+        result = {"reports_returned": 2, "reports": [{"object_name": "M"}]}
+        doc = self.doc(result, summary="There were 2M blocked process reports.")
+        self.assertEqual(check_input.run(doc, CONFIG)["number_check_input"]["ignore"], ["M"])
+        self.assertEqual(self.stopped_on(doc), ["2M"])
+
+    def test_a_name_does_not_hide_the_number_of_a_word_that_ends_in_it(self):
+        # The name `e 5` ends the word `the`, so the 5 of `the 5 longest waits` is a claim of its own.
+        result = {"reports_returned": 2, "reports": [{"object_name": "e 5"}]}
+        doc = self.doc(result, summary="There were 2 blocked process reports, and the 5 longest waits were on one table.")
+        self.assertEqual(check_input.run(doc, CONFIG)["number_check_input"]["ignore"], ["e 5"])
+        self.assertEqual(self.stopped_on(doc), ["5 longest"])
+
+    def test_a_name_over_the_length_cap_is_not_handed_over(self):
+        # A name of SQL Server is at most 128 characters, so a longer text is not a name, and it is not blanked out of
+        # the write-up: the digits of the quoted text stop it. A name of exactly the cap is handed over.
+        at_cap = "Sales 2024 " + "a" * (check_input.MAX_NAME_LENGTH - len("Sales 2024 "))
+        over = at_cap + "a"
+        self.assertEqual(len(at_cap), check_input.MAX_NAME_LENGTH)
+        short = self.doc({"reports_returned": 2, "reports": [{"database_name": at_cap}]},
+                         summary=f"There were 2 blocked process reports in the {at_cap} database.")
+        self.assertEqual(check_input.run(short, CONFIG)["number_check_input"]["ignore"], [at_cap])
+        self.assertEqual(self.stopped_on(short), [])
+        long = self.doc({"reports_returned": 2, "reports": [{"database_name": over}]},
+                        summary=f"There were 2 blocked process reports in the {over} database.")
+        self.assertNotIn("ignore", check_input.run(long, CONFIG)["number_check_input"])
+        self.assertEqual(len(self.stopped_on(long)), 1)
+
+    def test_two_names_where_one_holds_the_other_are_blanked_whole(self):
+        # `Q1` is first in the data. If the shortest name went first, `Q1 2024` would be left as 2024 and stop the write-up.
+        result = {"reports_returned": 2, "reports": [{"object_names": ["Q1", "Q1 2024"]}]}
+        doc = self.doc(result, summary="There were 2 blocked process reports on Q1 2024 and on Q1.")
+        self.assertEqual(check_input.run(doc, CONFIG)["number_check_input"]["ignore"], ["Q1", "Q1 2024"])
+        self.assertEqual(self.stopped_on(doc), [])
+
     def test_only_a_name_is_handed_over_to_be_ignored_and_a_name_with_no_letter_hides_nothing(self):
         text = self.doc({"reports_returned": 2, "reports": [{"query_text": "SELECT 4711 FROM Sales 2024", "database_name": "96"}]},
                         summary="There were 2 blocked process reports and 96 percent CPU.")
@@ -1220,6 +1257,11 @@ def names_not_handed_over(value, names=None):
     return REAL_WITHOUT_TEXT(value)
 
 
+def names_with_no_length_cap(value, names=None):
+    with mock.patch.object(check_input, "MAX_NAME_LENGTH", 10 ** 9):
+        return REAL_WITHOUT_TEXT(value, names)
+
+
 def _without_nulls(value):
     if isinstance(value, dict):
         return {k: _without_nulls(v) for k, v in value.items()}
@@ -1561,6 +1603,8 @@ MEASURED_PLANTS = [
      "test_a_write_up_that_quotes_a_name_with_digits_is_not_stopped_on_them_and_the_name_is_still_no_support"),
     ("_is_name_key", REAL_IS_KEY, "test_only_a_name_is_handed_over_to_be_ignored_and_a_name_with_no_letter_hides_nothing"),
     ("without_collected_text", list_strings_leave_no_null, "test_a_list_of_names_keeps_its_count_as_support"),
+    # Round 2 of PR 23.
+    ("without_collected_text", names_with_no_length_cap, "test_a_name_over_the_length_cap_is_not_handed_over"),
     ("is_collected_text_key", lambda key: REAL_IS_KEY(key) and key.strip().lower() != "detail",
      "test_a_number_in_the_detail_of_a_status_envelope_is_stopped"),
     ("is_collected_text_key", lambda key: REAL_IS_KEY(key) and key.strip().lower() != "error",

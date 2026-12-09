@@ -1,0 +1,20 @@
+{
+  "description": "A name with no digit in it (an object named million) is not blanked, so the word of 3 million stays and the claim is 3,000,000. The data holds 3 only.",
+  "input": {
+    "data": {
+      "scans": 3
+    },
+    "ignore": [
+      "million"
+    ],
+    "report": "There were 3 million scans."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "3 million"
+    ]
+  }
+}
