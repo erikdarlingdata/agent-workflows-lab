@@ -203,12 +203,13 @@ def rs256(d, signing_input):
     return base64.urlsafe_b64encode(p.stdout).rstrip(b"=").decode("ascii")
 
 
-def approve(d, thread, name=None, signed=True, other_request=False):
+def approve(d, thread, name=None, signed=True, other_request=False, window_end=None):
     """The approver's answer to every request that the real build step made for the night of `thread`, as
     {jwt_payload, authorization}: the claims of claims() in test_approval_decide.py, in a token signed with the test
     approver's key. other_request names a request of no wait; signed=False leaves a signature the key did not make.
-    Written to approval-<name or thread>.json, and the path is returned."""
-    key = key_of(NIGHTS[thread])
+    Written to approval-<name or thread>.json, and the path is returned. `window_end` names the night when it is not
+    one of NIGHTS (the recorded night of the first run)."""
+    key = key_of(window_end or NIGHTS[thread])
     built = [c for c in calls(d) if c["step"] == "morning-check-build-approvals" and (c["body"] or {}).get("run_key") == key]
     requests = [r["request"] for r in ((built[-1]["answer"] or {}).get("requests") or [])] if built else []
     now = int(time.time())
@@ -402,8 +403,13 @@ def night_case(results):
         server.server_close()
 
 
-def first_run(steps_text):
-    """The first run of the README ("First run" of engines/langgraph/README.md) on the steps file `steps_text`: the recorded Lite
+def first_run(steps_text, settings_file=False):
+    """With `settings_file` the home of the run holds a fix test settings file (a student who set up the full night earlier),
+    the build step is recorded, the night pauses for the approval of `cpu_regression-lab-a`, and the run resumes with the
+    approver's signed answer: it holds when the fix test step ran, the report of the fixes says that no fix test ran a
+    variant and holds none of the stub's rows, and the entry of the request has status `precondition`.
+
+    The first run of the README ("First run" of engines/langgraph/README.md) on the steps file `steps_text`: the recorded Lite
     of engines/lite-replay, a runner config with its four keys, the request of the recorded night (only `window_end`, the trigger is left to the engine,
     which sends `webhook`), a runner that starts from a folder holding the real steps and `tests/stub_step.py`, with STUB_DIR in its
     environment, and a home with no fix test settings file. Returns (the point holds, what it saw). It holds when `run`
@@ -422,13 +428,26 @@ def first_run(steps_text):
     (repo / "engines" / "langgraph" / "tests").mkdir(parents=True)
     for helper in ("stub_step.py", "call_log.py"):  # stub_step.py appends its call through call_log.py
         shutil.copy2(HERE / helper, repo / "engines" / "langgraph" / "tests" / helper)
+    (d / "home").mkdir()
+    if settings_file:
+        # The settings file of the full night, in the home of the run (the `fix_test.settings_file` of morning-check/config.json
+        # is ~/.step-runner/fix-test.json). copy_of is the database of the regression in the recorded night.
+        public_key = make_keys(d)
+        (d / "home" / ".step-runner").mkdir()
+        (d / "home" / ".step-runner" / "fix-test.json").write_text(
+            json.dumps({**SETTINGS, "copy_of": "StackOverflow2013", "result_dir": str(d / "home" / "fix-results"),
+                        "approver_public_key": str(public_key)}), encoding="utf-8")
+        recorded = json.loads(steps_text)  # the build step is recorded, as in main(), so the approver's answer can be built
+        for s in recorded["steps"]:
+            if s["name"] == "morning-check-build-approvals":
+                s["command"] = [sys.executable, str(HERE / "record_step.py"), s["name"], sys.executable, *s["command"][1:]]
+        steps_text = json.dumps(recorded)
     (d / "steps.json").write_text(steps_text, encoding="utf-8")
     config = json.loads((repo / "engines" / "step-runner" / "config.json").read_text(encoding="utf-8"))
     config.update({"lite_mcp_url": lite_url, "lite_token_command": [sys.executable, "-c", f"print('{NIGHT_TOKEN}')"],
                    "claude_command": [sys.executable, str(ROOT / "engines" / "lite-replay" / "replay_claude.py")],
                    "model": "replay"})
     (d / "config.json").write_text(json.dumps(config), encoding="utf-8")
-    (d / "home").mkdir()
     (d / "request.json").write_text(json.dumps({"window_end": NIGHT_END}), encoding="utf-8")
     port = free_port()
     with open(d / "runner.log", "w") as log:
@@ -449,8 +468,35 @@ def first_run(steps_text):
             st = json.loads(last)
         except ValueError:
             st = {"unparsed": last[-200:]}
+        if settings_file:
+            paused = p.returncode == 0 and st.get("next") == ["wait_for_approval"]
+            before = len(calls(d))
+            approval = approve(d, "firstrun", window_end=NIGHT_END)
+            p2 = subprocess.run([sys.executable, str(ENGINE / "morning_check.py"), "resume", "--thread", "firstrun",
+                                 "--checkpoints", str(d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{port}",
+                                 "--key-file", str(d / "key"), "--steps", str(d / "steps.json"), "--lite-url", lite_url,
+                                 "--approval", str(approval)], cwd=ROOT, capture_output=True, text=True, timeout=900,
+                                env={**os.environ, "LITE_MCP_TOKEN": NIGHT_TOKEN})
+            reports = repo / "engines" / "morning-check" / "reports"
+            try:
+                fixes = json.loads((reports / "2026-01-15T06Z.fixes.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                fixes = {}
+            try:
+                fixes_md = (reports / "2026-01-15T06Z.fixes.md").read_text(encoding="utf-8")
+            except OSError:
+                fixes_md = ""
+            entries = fixes.get("entries") or []
+            tests = [(e.get("outcome"), (e.get("fix_test") or {}).get("status"), (e.get("fix_test") or {}).get("variants"))
+                     for e in entries]
+            ran = [c for c in calls(d)[before:] if c["step"] == "fix-test"]
+            good = (paused and p2.returncode == 0 and len(ran) == 1 and tests == [("approved", "precondition", [])]
+                    and "No fix test ran a variant." in fixes_md and "ran each approved variant" not in fixes_md
+                    and "Rows of the harness" not in fixes_md)
+            return good, (f"paused={paused} rc={p.returncode}/{p2.returncode} fix_test_calls={len(ran)} entries={tests} "
+                          f"no_run_line={'No fix test ran a variant.' in fixes_md} md={fixes_md[:300]!r} err={p2.stderr[-200:]!r}")
         cs = calls(d)
-        ledger = [((c["body"] or {}).get("call"), (c["body"] or {}).get("run_status")) for c in cs
+        ledger =[((c["body"] or {}).get("call"), (c["body"] or {}).get("run_status")) for c in cs
                   if c["step"] == "morning-check-run-ledger"]
         # The key of the window that ends at NIGHT_END (write_report.key_of_window), the file name of its report.
         report_json = repo / "engines" / "morning-check" / "reports" / "2026-01-15T06Z.json"
@@ -484,7 +530,7 @@ def shipped_steps_problems(shipped, real):
     when the files follow each other."""
     stub = "engines/langgraph/tests/stub_step.py"
     changed = {"morning-check-run-ledger": ["python", stub, "morning-check-run-ledger"],
-               "fix-test": ["python", stub, "fix-test"],
+               "fix-test": ["python", stub, "fix-test", "none"],  # the answer that says no fix test ran
                "morning-check-write-report-with-ledger": ["python", "engines/morning-check/write_report.py"]}
     expected = json.loads(json.dumps(real))
     for s in expected.get("steps") or []:
@@ -533,6 +579,10 @@ def first_run_case(results):
     results["first run plant report"] = not plant_good
     print(f"FLAG first run plant report {'PASS' if not plant_good else 'FAIL'}: the report step on the stub "
           f"{'fails the first run' if not plant_good else 'still passes it'}: {plant_seen}")
+    good, seen = first_run(shipped, settings_file=True)
+    results["first run settings file"] = good
+    print(f"FLAG first run settings file {'PASS' if good else 'FAIL'}: a home with a fix test settings file and an approved "
+          f"request: {seen}")
     problems = shipped_steps_problems(json.loads(shipped), real_doc)
     results["first run steps file"] = problems == []
     print(f"FLAG first run steps file {'PASS' if not problems else 'FAIL'}: problems={problems}")
@@ -831,7 +881,7 @@ def main():
     # 8. The first run of the README, on the shipped steps file with no SQL Server, and its plant.
     first_run_case(results)
     home_env_everywhere(results)
-    return 0 if all(results.values()) and len(results) == 17 + len(REAL) + len(NIGHT_NEW) else 1
+    return 0 if all(results.values()) and len(results) == 18 + len(REAL) + len(NIGHT_NEW) else 1
 
 
 if __name__ == "__main__":

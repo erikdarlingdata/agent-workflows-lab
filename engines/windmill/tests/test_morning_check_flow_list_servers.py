@@ -51,6 +51,15 @@ class LiteAnswer(dict):
     servers", and the expression reads what lite_call hands on (#653)."""
 
 
+class LiteDoc(LiteAnswer):
+    """A whole answer of Lite, sent as it is and not as its result, such as an error beside a result (#696)."""
+
+
+def data_of(listed, **more):
+    """The result of Lite with one text block that holds `listed` as JSON, read as data."""
+    return LiteAnswer(content=[{"type": "text", "text": json.dumps(listed)}], **more)
+
+
 def is_error_of(text, is_error=True):
     """The result of Lite with isError and one text block that holds `text`."""
     return LiteAnswer(content=[{"type": "text", "text": text}], isError=is_error)
@@ -73,6 +82,14 @@ LIST_TOKEN_PERCENT = "".join(f"%{b:02x}" for b in LIST_TOKEN.encode("ascii"))
 
 
 LIST_TOKEN_ESCAPES_TWICE = LIST_TOKEN_ESCAPES.replace("\\", "\\\\")
+
+
+# The token split by a zero width space, as the finder of #620 reads it.
+LIST_TOKEN_SPLIT = LIST_TOKEN[:9] + "\u200b" + LIST_TOKEN[9:]
+
+
+# The forms of the token that the result of List servers may hold in no place (#696).
+LIST_TOKEN_FORMS = (LIST_TOKEN, LIST_TOKEN_ESCAPES, LIST_TOKEN_PERCENT, LIST_TOKEN_SPLIT, LIST_TOKEN[:9] + "\\u200b" + LIST_TOKEN[9:])
 
 
 # The text of LangGraph's token_walked for a value nested too deep.
@@ -175,6 +192,18 @@ LIST_STATUS_CASES = [
     # JSON nested past the depth of the parser raises RecursionError, not ValueError, as in deep-json-text of LangGraph.
     ("deep-json-text", LiteAnswer(content=[{"type": "text", "text": "[" * 100000 + "]" * 100000}]),
      ANSWERED + "error: the text of list_servers is not JSON"),
+    # #696: the result of the step is a step result that anyone who can open the run can read, so lite_call hides the
+    # token on each path, with the finder of one_line. On main, a result read as data and the message of an error beside
+    # a result kept the token in the forms that token_regex misses, and a result read as data kept it as it is too.
+    ("data-token", data_of({"status": "error", "message": " and ".join((LIST_TOKEN, LIST_TOKEN_PERCENT, LIST_TOKEN_ESCAPES_TWICE))}),
+     ANSWERED + "error: [hidden] and [hidden] and [hidden]"),
+    ("data-token-no-is-error", data_of({"status": "error", "message": "Bearer " + LIST_TOKEN_SPLIT}, isError=False),
+     ANSWERED + "error: Bearer [hidden]"),
+    ("data-token-key", data_of({"status": {LIST_TOKEN.upper(): LIST_TOKEN_ESCAPES_TWICE}, "message": "m"}), LIST_NOT_TEXT),
+    ("refused-beside-result",
+     LiteDoc(error={"code": -32001, "message": "Bearer " + LIST_TOKEN_PERCENT + " or " + LIST_TOKEN_ESCAPES_TWICE},
+             result={"content": []}),
+     "list_servers failed: Lite refused the call of list_servers: -32001 Bearer [hidden] or [hidden]"),
 ]
 
 
@@ -219,12 +248,12 @@ def through_lite_call(results, lite=None, listing=None):
     given = {k: t["value"] for k, t in transforms(listing or module(FLOW, "list_servers")).items()
              if t["type"] == "static" and k not in ("lite_url", "lite_token", "timeout_seconds")}
     now, handed = {}, []
-    server = FakeServer(lambda h, p, b: (200, json.dumps({"jsonrpc": "2.0", "id": 1, "result": now["result"]}).encode(),
+    server = FakeServer(lambda h, p, b: (200, json.dumps({"jsonrpc": "2.0", "id": 1, **now["answer"]}).encode(),
                                          "application/json"))
     try:
         with mock.patch.dict(os.environ, NO_PROXY):
             for result in results:
-                now["result"] = result
+                now["answer"] = dict(result) if isinstance(result, LiteDoc) else {"result": result}
                 try:
                     handed.append(lite.main(arguments={}, lite_url=server.url, lite_token=LIST_TOKEN, timeout_seconds=5,
                                             **given))
@@ -241,7 +270,12 @@ def list_records(node, expr, lite=None, listing=None):
     answers, handed = [], iter(through_lite_call([listed for _, listed, _ in LIST_STATUS_CASES if isinstance(listed, LiteAnswer)],
                                                  lite, listing))
     for _, listed, _ in LIST_STATUS_CASES:
-        listed = next(handed) if isinstance(listed, LiteAnswer) else listed
+        if isinstance(listed, LiteAnswer):
+            listed = next(handed)
+            forms = [form for form in LIST_TOKEN_FORMS if any(form.lower() in s.lower() for s in strings_of(listed))]
+            if forms:
+                answers.append({"threw": f"the result of List servers holds the token as {ascii(forms[0])}"})
+                continue
         if isinstance(listed, str):
             answers.append({"threw": listed})
             continue
@@ -249,6 +283,15 @@ def list_records(node, expr, lite=None, listing=None):
         node.stdin.flush()
         answers.append(json.loads(node.stdout.readline()))
     return answers
+
+
+def strings_of(value):
+    """Each string of a value: itself, each key and each string of an item of an object or a list, at any depth."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for key, item in value.items() for s in strings_of(key) + strings_of(item)]
+    return [s for item in value for s in strings_of(item)] if isinstance(value, list) else []
 
 
 def list_status_problems(node, expr, lite=None, listing=None):
@@ -356,6 +399,22 @@ LIST_STATUS_PLANTS = [
      "is-error-cut", LIST_LITE_CALL),
     ("the cut at 200 taken out", lambda text: [("return cut_whole_escapes(one_line(said, 300, token), 200)",
                                                 "return one_line(said, 300, token)")], "is-error-word-cut", LIST_LITE_CALL),
+    # #696: the token step of each path of the result.
+    ("a result read as data handed on as Lite gave it, the reading of main",
+     lambda text: [("        return token_hidden(result, lite_token)\n", "        return result\n")], "data-token", LIST_LITE_CALL),
+    ("the token step of the other Lite calls on a result read as data",
+     lambda text: [("                item = hidden_as_langgraph(item, token)\n", "                item = without_token(item, token)\n")],
+     "data-token", LIST_LITE_CALL),
+    ("the walk of a result read as data stops at the top",
+     lambda text: [("                todo.append(item)\n            node[hidden_as_langgraph(place, token)",
+                    "                pass\n            node[hidden_as_langgraph(place, token)")], "data-token-no-is-error",
+     LIST_LITE_CALL),
+    ("the keys of a result read as data left as Lite gave them",
+     lambda text: [("node[hidden_as_langgraph(place, token) if isinstance(node, dict) else place] = item", "node[place] = item")],
+     "data-token-key", LIST_LITE_CALL),
+    ("the message of an error beside a result with the token step of the other Lite calls, the reading of main",
+     lambda text: [("refusal_text(doc['error'], lite_token, is_error_fails is True)", "refusal_text(doc['error'], lite_token)")],
+     "refused-beside-result", LIST_LITE_CALL),
 ]
 
 

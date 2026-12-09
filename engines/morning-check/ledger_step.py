@@ -43,9 +43,10 @@ write-report-with-ledger
     Output: the output of write_report.py, and `ledger` {decision, attempts, holder_run_key}, and `history_failed` (true when the
     history step ran and did not leave a history, by write_report.history_failed: a `precondition`, an `error`, or `unavailable`
     or `not_collected` with `stored` false), and `findings_complete`: true when
-    the build went on (the step runner's whole answer with exit code 0, or a bare output, with a status of ok or empty and
-    `continue` a boolean, true for ok) and no server of `servers` is missing from every list of the build, false for any
-    other build, including a build with status ok that did not go on and one that is not an object (#418, #431, #430 item 8).
+    the build went on (write_report.build_went_on: the step runner's whole answer with the exit code that mc_common.main gives
+    for the output, 0 for `continue` true and 1 for false, so a clean night is exit code 1 and is complete, or a bare output,
+    with a status of ok or empty and `continue` a boolean, true for ok) and no pair of server and category of `servers` is
+    missing from the four lists of the build (write_report.findings_gap), false for any other build, including a build with status ok that did not go on and one that is not an object (#418, #431, #430 item 8).
     For an already_done answer it is read from the report on disk, which that call keeps: true when the json holds
     `findings_complete` the boolean true, false when the json cannot be read or has no such field. The findings part of it is the
     rule of the banner "The list of findings is incomplete". The field is on every answer of this step. The last

@@ -10,7 +10,9 @@ components:
   `one()` in components/query-variants/test_check_variants.py, and the variant is that file's G1 rewrite of its ORIGINAL
   (the same text as SQL in engines/morning-check/tests/test_build_approvals.py, which the test's Lite replay holds);
 - fix-test answers in the shape of `fix_test_output()` in engines/morning-check/tests/test_write_report_fixes.py, with
-  that file's ROW1 and ROW2, for the request and run key of its body;
+  that file's ROW1 and ROW2, for the request and run key of its body. `stub_step.py fix-test none` is the other fix-test
+  answer: status `precondition`, continue false, no variants, so a report written from it says that no fix test ran a
+  variant (steps-no-server.json uses it, because the first run runs no query and its report must not say that one did);
 - the report write with the ledger writes the body it got to a file, which stands for the report, and answers
   `findings_complete` as ledger_step.py does: true only when that body's build is complete by write_report.py's own rule
   and that body's history did not fail by its history_failed (#418, #494), with `history_failed` beside it.
@@ -25,6 +27,7 @@ from pathlib import Path
 import call_log
 
 name = sys.argv[1]
+NO_FIX_TEST = name == "fix-test" and sys.argv[2:] == ["none"]  # `stub_step.py fix-test none`: see the fix-test answer below
 body = json.loads(sys.stdin.read() or "null")
 d = Path(os.environ["STUB_DIR"])
 call_log.append({"step": name, "body": body}, d)  # under the call log's lock (#719)
@@ -75,6 +78,12 @@ elif name == "investigation-step":
 elif name == "query-variants":
     a = {**ok, "result": {"variants": [{"variant_name": "a", "variant_sql": G1, "why": "Test why."}]}, "cost_usd": 0.01,
          "messages": []}
+elif name == "fix-test" and NO_FIX_TEST:
+    # The first-run steps file (steps-no-server.json) has no fix test. The answer is the one a fix test gives when its
+    # settings stop it, so the record says that no fix test ran a variant, whatever the student's own settings file holds.
+    a = {"status": "precondition", "continue": False, "already_done": False,
+         "reasons": ["this steps file has no fix test (steps-no-server.json); nothing ran"], "variants": [], "matching": [],
+         "run_key": body.get("run_key"), "request_id": body.get("request_id")}
 elif name == "fix-test":
     a = {**ok, "already_done": False, "reasons": [], "variants": [ROW1, ROW2], "matching": [2],
          "run_key": body.get("run_key"), "request_id": body.get("request_id")}
