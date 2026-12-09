@@ -33,6 +33,11 @@ class DenyCheckTests(unittest.TestCase):
             f.write(text)
         subprocess.run(["git", "-C", self.repo, "add", name], check=True)
 
+    def stage_bytes(self, name, raw):
+        with open(os.path.join(self.repo, name), "wb") as f:
+            f.write(raw)
+        subprocess.run(["git", "-C", self.repo, "add", name], check=True)
+
     def run_check(self, *extra):
         return subprocess.run(
             [sys.executable, SCRIPT, self.deny, *extra],
@@ -78,6 +83,54 @@ class DenyCheckTests(unittest.TestCase):
     def test_clean_change_passes(self):
         self.write_deny("Contoso\n")
         self.stage("step.sql", "SELECT 1 FROM sys.databases;\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_staged_utf16_file_with_a_name_is_found(self):
+        # PowerShell 5 writes UTF-16 for ">". Git shows such a file as "Binary files differ".
+        self.write_deny("FabrikamSQL01\n")
+        text = "SELECT 1 FROM FabrikamSQL01.master.sys.databases;\r\n"
+        self.stage_bytes("step.sql", b"\xff\xfe" + text.encode("utf-16-le"))
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("deny list entry 1", result.stdout)
+
+    def test_name_with_an_accent_in_a_staged_path_is_found(self):
+        # Git quotes a path that holds a non-ASCII character, so the diff text never matched it.
+        self.write_deny("café\n")
+        self.stage("café-notes.md", "nothing here\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("deny list entry 1", result.stdout)
+        self.assertNotIn("caf", result.stdout.casefold())
+
+    def test_hit_is_reported_at_its_line_in_the_file(self):
+        self.write_deny("FabrikamSQL01\n")
+        lines = ["line one"] * 6 + ["runs on FabrikamSQL01"] + ["line eight"] * 3
+        self.stage("a.sql", "SELECT 1;\n")
+        self.stage("notes.md", "\n".join(lines) + "\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("notes.md: line 7: deny list entry 1", result.stdout)
+        self.assertEqual(result.stdout.count("deny list entry"), 1, result.stdout)
+
+    def test_clean_utf16_file_and_accented_path_pass(self):
+        self.write_deny("Contoso\n")
+        self.stage_bytes("café.sql", b"\xff\xfe" + "SELECT 1;\r\n".encode("utf-16-le"))
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Clean", result.stdout)
+
+    def test_deleted_file_is_not_scanned(self):
+        self.write_deny("Contoso\n")
+        self.stage("old.md", "Contoso\n")
+        subprocess.run(
+            ["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
+             "commit", "-q", "-m", "seed"],
+            check=True,
+        )
+        subprocess.run(["git", "-C", self.repo, "rm", "-q", "old.md"], check=True)
+        self.stage("new.md", "SELECT 1;\n")
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stdout)
 
