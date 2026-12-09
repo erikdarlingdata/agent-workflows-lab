@@ -1,6 +1,6 @@
 {
-  "description": "A renewed claim answers with a new lease and no brief. The step claims once and never renews, so a renewed answer is not a claim to work: status precondition, no finding.",
+  "description": "A renewed claim answers with a new lease and no brief. The step claims once and never renews, so a renewed answer is a refused claim: a clean stop, status empty, no finding.",
   "step": "to-finding",
   "input": {"claim": {"status": "renewed", "request_id": "e2000000-0000-0000-0000-000000000001", "claim_id": "d2000000-0000-0000-0000-000000000001", "lease_until": "2026-01-15T10:35:30Z"}},
-  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["renewed"]}
+  "expect": {"status": "empty", "outcome": "claim_refused", "no_finding": true, "reasons_contain": ["renewed"]}
 }

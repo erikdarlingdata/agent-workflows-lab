@@ -2,17 +2,42 @@
   "description": "The oldest open request is neither the first nor the last row, so a pick by list position of either end is wrong.",
   "step": "pick",
   "input": {
-    "list": {
-      "status": "ok",
-      "requests_returned": 3,
-      "truncated": false,
-      "requests": [
-        {"request_id": "a2000000-0000-0000-0000-000000000001", "server_name": "test-server-1", "family": "blocking", "state": "open", "opened_at": "2026-01-15T10:20:00Z"},
-        {"request_id": "a2000000-0000-0000-0000-000000000002", "server_name": "test-server-1", "family": "blocking", "state": "open", "opened_at": "2026-01-15T10:00:00Z"},
-        {"request_id": "a2000000-0000-0000-0000-000000000003", "server_name": "test-server-1", "family": "blocking", "state": "open", "opened_at": "2026-01-15T10:10:00Z"}
-      ]
-    },
-    "families": ["blocking"]
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 3,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "a2000000-0000-0000-0000-000000000001",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:20:00Z"
+          },
+          {
+            "request_id": "a2000000-0000-0000-0000-000000000002",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00Z"
+          },
+          {
+            "request_id": "a2000000-0000-0000-0000-000000000003",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:10:00Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
   },
-  "expect": {"status": "ok", "request_id": "a2000000-0000-0000-0000-000000000002"}
+  "expect": {
+    "status": "ok",
+    "request_id": "a2000000-0000-0000-0000-000000000002"
+  }
 }

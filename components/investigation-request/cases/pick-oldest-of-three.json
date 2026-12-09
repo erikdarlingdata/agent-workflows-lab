@@ -2,21 +2,58 @@
   "description": "Lite lists the newest first. The oldest open request is the last row, so a pick of the first row or of the newest one is wrong.",
   "step": "pick",
   "input": {
-    "list": {
-      "status": "ok",
-      "requests_returned": 3,
-      "truncated": false,
-      "requests": [
-        {"request_id": "a1000000-0000-0000-0000-000000000003", "server_id": 1, "server_name": "test-server-1", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 1, "state": "open", "opened_at": "2026-01-15T10:30:00.0000000Z", "claim_count": 0},
-        {"request_id": "a1000000-0000-0000-0000-000000000002", "server_id": 1, "server_name": "test-server-1", "family": "blocking", "first_metric": "Blocking Wait Time", "alert_count": 2, "state": "open", "opened_at": "2026-01-15T10:15:00.0000000Z", "claim_count": 0},
-        {"request_id": "a1000000-0000-0000-0000-000000000001", "server_id": 1, "server_name": "test-server-1", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 4, "state": "open", "opened_at": "2026-01-15T10:00:00.0000000Z", "claim_count": 0}
-      ]
-    },
-    "families": ["blocking"]
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 3,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "a1000000-0000-0000-0000-000000000003",
+            "server_id": 1,
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "first_metric": "Blocking Detected",
+            "alert_count": 1,
+            "state": "open",
+            "opened_at": "2026-01-15T10:30:00.0000000Z",
+            "claim_count": 0
+          },
+          {
+            "request_id": "a1000000-0000-0000-0000-000000000002",
+            "server_id": 1,
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "first_metric": "Blocking Wait Time",
+            "alert_count": 2,
+            "state": "open",
+            "opened_at": "2026-01-15T10:15:00.0000000Z",
+            "claim_count": 0
+          },
+          {
+            "request_id": "a1000000-0000-0000-0000-000000000001",
+            "server_id": 1,
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "first_metric": "Blocking Detected",
+            "alert_count": 4,
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00.0000000Z",
+            "claim_count": 0
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
   },
   "expect": {
     "status": "ok",
     "request_id": "a1000000-0000-0000-0000-000000000001",
-    "reasons_contain": ["picked a1000000-0000-0000-0000-000000000001", "oldest of 3"]
+    "reasons_contain": [
+      "picked a1000000-0000-0000-0000-000000000001",
+      "oldest of 3"
+    ]
   }
 }

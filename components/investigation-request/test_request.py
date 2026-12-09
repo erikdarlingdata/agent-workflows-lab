@@ -29,9 +29,9 @@ REQUEST = os.path.join(HERE, "request.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass, so the count
 # is checked too.
-MIN_CASES = 47
+MIN_CASES = 50
 
-PLANTED_DEFECTS = 43
+PLANTED_DEFECTS = 44
 
 LIMIT = 8192  # the default of the contract, written here so that a change of the default fails a check
 
@@ -65,8 +65,16 @@ def case_problems(case, output):
     problems = []
     if output.get("status") != expect["status"]:
         problems.append(f"status is {output.get('status')!r}, expected {expect['status']!r}: {output.get('reasons')!r}")
-    if output.get("status") not in ("ok", "empty", "precondition"):
-        problems.append(f"status {output.get('status')!r} is not one of ok, empty, precondition")
+    if output.get("status") not in ("ok", "empty", "unavailable", "not_collected", "precondition", "error"):
+        problems.append(f"status {output.get('status')!r} is not one of the runner's six words")
+    # R1 of #126: continue is true only for ok, and every stop has an outcome.
+    if output.get("continue") is not (output.get("status") == "ok"):
+        problems.append(f"continue is {output.get('continue')!r} with status {output.get('status')!r}")
+    if (output.get("outcome") is None) != (output.get("status") == "ok"):
+        problems.append(f"outcome is {output.get('outcome')!r} with status {output.get('status')!r}")
+    for key in ("outcome", "lite_status"):
+        if key in expect and output.get(key) != expect[key]:
+            problems.append(f"{key} is {output.get(key)!r}, expected {expect[key]!r}")
     reasons = output.get("reasons")
     if not isinstance(reasons, list) or not reasons or not all(isinstance(line, str) and line for line in reasons):
         problems.append(f"reasons is {reasons!r}, expected a list of lines")
@@ -108,6 +116,9 @@ def case_problems(case, output):
             problems.append("the detail text of the finding is not the page")
     except (KeyError, ValueError, TypeError):
         problems.append("the detail text of the finding is not JSON")
+    for key in ("window_start", "window_end"):
+        if output.get(key) != inner.get(key):
+            problems.append(f"{key} of the output is {output.get(key)!r}, the finding has {inner.get(key)!r}")
     if "page_keys" in expect and sorted(page) != expect["page_keys"]:
         problems.append(f"page keys are {sorted(page)!r}, expected {expect['page_keys']!r}")
     if "cut" in expect and output.get("cut") is not expect["cut"]:
@@ -297,23 +308,31 @@ def sorted_by(key, reverse=False):
 
 def pick_with_list_status(replacement):
     def plant(doc):
-        if isinstance(doc.get("list"), dict) and doc["list"].get("status") not in ("ok", "empty"):
+        answers = doc.get("lists")
+        if isinstance(answers, list) and any(isinstance(a, dict) and a.get("status") not in ("ok", "empty") for a in answers):
             return replacement(doc)
         return ORIGINAL["pick"](doc)
     return plant
 
 
 def pick_reading_rows_whatever_the_status(doc):
-    answer = doc.get("list")
-    if isinstance(answer, dict) and "requests" in answer:
-        doc = dict(doc, list=dict(answer, status="ok"))
+    answers = doc.get("lists")
+    if isinstance(answers, list):
+        doc = dict(doc, lists=[dict(a, status="ok") if isinstance(a, dict) and "requests" in a else a for a in answers])
     return ORIGINAL["pick"](doc)
 
 
 def pick_forgetting_truncated(doc):
-    answer = doc.get("list")
-    if isinstance(answer, dict):
-        doc = dict(doc, list={key: value for key, value in answer.items() if key != "truncated"})
+    answers = doc.get("lists")
+    if isinstance(answers, list):
+        doc = dict(doc, lists=[{k: v for k, v in a.items() if k != "truncated"} if isinstance(a, dict) else a for a in answers])
+    return ORIGINAL["pick"](doc)
+
+
+def pick_reading_only_the_first_list(doc):
+    answers = doc.get("lists")
+    if isinstance(answers, list):
+        doc = dict(doc, lists=answers[:1])
     return ORIGINAL["pick"](doc)
 
 
@@ -322,6 +341,13 @@ def pick_with_empty_as_precondition(doc):
     if output["status"] == "empty":
         output["status"] = "precondition"
     return output
+
+
+def to_finding_with_refusal_as_precondition(doc):
+    claim = doc.get("claim")
+    if isinstance(claim, dict) and isinstance(claim.get("status"), str) and claim["status"] != "claimed":
+        return request.result("precondition", ["refused"], False, "bad_input", **request.empty_fields("to-finding"))
+    return ORIGINAL["to_finding"](doc)
 
 
 def parse_time_without_microseconds(value, where):
@@ -408,6 +434,10 @@ def set_value(key, value):
     return change
 
 
+def set_window_end_to_the_second(output, brief):
+    output["finding"]["finding"]["window_end"] = output["window_end"] = output["window_end"].split(".")[0] + "Z"
+
+
 def page_is_uncut(output, brief):
     output["page"] = uncut(brief)
 
@@ -431,7 +461,8 @@ DEFECTS = [
     ("a request of any state is picked", "is_open", lambda row: True),
     ("a request of any family is picked", "in_families", lambda row, families: True),
     ("a list answer that is not ok reads as an empty queue", "pick",
-     pick_with_list_status(lambda doc: request.result("empty", ["no request"], request=None))),
+     pick_with_list_status(lambda doc: request.result("empty", ["no request"], False, "no_request", request=None))),
+    ("only the first list answer is read", "pick", pick_reading_only_the_first_list),
     ("the rows beside a list status that is not ok are read", "pick", pick_reading_rows_whatever_the_status),
     ("an empty queue stops with precondition", "pick", pick_with_empty_as_precondition),
     ("a family that Lite does not have is accepted", "read_families", lambda value: value),
@@ -462,8 +493,8 @@ DEFECTS = [
     ("the page is the brief before the cut", "to_finding", to_finding_with(page_is_uncut)),
     ("the detail text is the brief before the cut", "to_finding", to_finding_with(detail_is_uncut)),
     ("an answer that is not claimed gives a finding", "to_finding", to_finding_for_any_status),
-    ("already_claimed is a failure", "NOTHING_TO_CLAIM", ()),
-    ("a failure of the claim is an empty result", "NOTHING_TO_CLAIM", request.NOTHING_TO_CLAIM + ("error", "invalid", "renewed")),
+    ("a refused claim is a precondition", "to_finding", to_finding_with_refusal_as_precondition),
+    ("the window end is cut to the second", "to_finding", to_finding_with(set_window_end_to_the_second)),
     ("a kept section that is not a list is accepted", "to_finding", to_finding_with_lists_forced),
 ]
 
@@ -539,7 +570,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_a_list_that_was_not_read_exits_1(self):
         code, output = self.run_step("pick", stdin=case_text(self.case("pick-error-list-is-not-empty.json")).encode("utf-8"))
-        self.assertEqual((code, output["status"]), (1, "precondition"))
+        self.assertEqual((code, output["status"], output["outcome"]), (1, "error", "could_not_list"))
 
     def test_a_claim_gives_a_finding_and_exits_0(self):
         code, output = self.run_step("to-finding", stdin=case_text(self.case("to-finding-blocking.json")).encode("utf-8"))

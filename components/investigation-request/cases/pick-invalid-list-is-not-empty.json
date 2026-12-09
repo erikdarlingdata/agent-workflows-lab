@@ -2,8 +2,26 @@
   "description": "Lite's refusal (status invalid, a filter it did not accept) is not an empty queue: status precondition, no request.",
   "step": "pick",
   "input": {
-    "list": {"status": "invalid", "message": "Invalid family value 'blokcing'.", "hints": {"parameter": "family"}},
-    "families": ["blocking"]
+    "lists": [
+      {
+        "status": "invalid",
+        "message": "Invalid family value 'blokcing'.",
+        "hints": {
+          "parameter": "family"
+        }
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
   },
-  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["status invalid"]}
+  "expect": {
+    "status": "error",
+    "request_id": null,
+    "reasons_contain": [
+      "status invalid"
+    ],
+    "outcome": "could_not_list",
+    "lite_status": "invalid"
+  }
 }

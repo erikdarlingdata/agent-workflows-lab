@@ -15,5 +15,5 @@
       }
     }
   },
-  "expect": {"status": "empty", "no_finding": true, "reasons_contain": ["already_claimed"]}
+  "expect": {"status": "empty", "outcome": "claim_refused", "no_finding": true, "reasons_contain": ["already_claimed"]}
 }

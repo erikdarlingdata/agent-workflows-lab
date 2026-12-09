@@ -2,8 +2,22 @@
   "description": "An empty families list would match nothing: status precondition.",
   "step": "pick",
   "input": {
-    "list": {"status": "empty", "requests_returned": 0, "truncated": false, "requests": []},
+    "lists": [
+      {
+        "status": "empty",
+        "requests_returned": 0,
+        "truncated": false,
+        "requests": []
+      }
+    ],
     "families": []
   },
-  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["at least one family"]}
+  "expect": {
+    "status": "precondition",
+    "request_id": null,
+    "reasons_contain": [
+      "at least one family"
+    ],
+    "outcome": "bad_input"
+  }
 }

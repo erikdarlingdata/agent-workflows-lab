@@ -3,10 +3,13 @@
     python components/investigation-request/request.py pick [input.json]
     python components/investigation-request/request.py to-finding [input.json]
 
-pick        input {"list": <answer of list_investigation_requests>, "families": ["blocking"]}
-            output status, request (the oldest open request of those families, or null), reasons.
+pick        input {"lists": [<answer of list_investigation_requests, one for each family>], "families": ["blocking"]}
+            output status, lite_status, continue, outcome, request (the oldest open request of those families, or null), reasons.
 to-finding  input {"claim": <answer of claim_investigation_request>, "max_brief_bytes": 8192}
-            output status, finding (the input of investigation-step), page (the data for number-check), cut, omitted, reasons.
+            output status, lite_status, continue, outcome, finding (the input of investigation-step), page (the data for
+            number-check), window_start, window_end, cut, omitted, reasons.
+
+status is one of the runner's six words. The word that Lite answered is lite_status, and a stop has an outcome (#126, R1).
 
 The field names are the ones Lite's two answers carry. The README holds the contract.
 """
@@ -31,10 +34,6 @@ CUT_ORDER = ("hints", "findings", "alerts")
 DEFAULT_MAX_BRIEF_BYTES = 8192
 WINDOW_HOURS = 1
 DEADLOCK_METRIC = "Deadlocks Detected"
-
-# list_investigation_requests answers `empty` when nothing matches, and claim_investigation_request answers these three when the
-# request is held, closed or gone. Each is a true "nothing to work on". Every other word is a failure to read or to claim.
-NOTHING_TO_CLAIM = ("already_claimed", "not_open", "not_found")
 
 TIME_PATTERN = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:[0-5]\d)$")
 
@@ -87,8 +86,10 @@ def check_fields(doc, required, optional=()):
         raise InputProblem("; ".join(problems))
 
 
-def result(status, reasons, **fields):
-    return {"status": status, **fields, "reasons": reasons}
+def result(status, reasons, cont, outcome=None, lite_status=None, **fields):
+    """status is one of the runner's six words (#126, R1). lite_status is the word of Lite's answer, outcome says why a run
+    stops (null when it goes on), and continue says whether the run goes on."""
+    return {"status": status, "lite_status": lite_status, "continue": cont, "outcome": outcome, **fields, "reasons": reasons}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -104,12 +105,10 @@ def read_families(value):
     return value
 
 
-def request_rows(answer):
-    """The rows of an `ok` list answer. A list answer with another status, or with no list of rows, is no source of a request."""
-    rows = answer.get("requests")
-    if not isinstance(rows, list):
-        raise InputProblem("list.requests is not a list")
-    return rows
+def unreadable_status(failed):
+    """The status of a pick that could not read every list. Lite's `unavailable` is `unavailable`. Every other word (error,
+    invalid, no status, a word this step does not know) is `error`: one of those means the read did not complete."""
+    return "unavailable" if all(answer.get("status") == "unavailable" for answer in failed) else "error"
 
 
 def is_open(row):
@@ -127,36 +126,49 @@ def oldest_first(candidates):
 
 
 def pick(doc):
-    check_fields(doc, ("list", "families"))
+    check_fields(doc, ("lists", "families"))
     families = read_families(doc["families"])
-    answer = doc["list"]
-    if not isinstance(answer, dict):
-        raise InputProblem("list must be the answer of list_investigation_requests, a JSON object")
-    answered = answer.get("status")
-    if answered == "empty":
-        return result("empty", ["Lite lists no investigation request for these filters."], request=None)
-    if answered != "ok":
-        # unavailable, error, invalid, a missing status or a word that this step does not know: nothing was read, so no
-        # request can be picked, and "no request" would hide a failed read.
-        word = answered if isinstance(answered, str) else "none"
-        raise InputProblem(f"the list answer has status {word}, not ok, so no request can be picked")
-    rows = request_rows(answer)
+    answers = doc["lists"]
+    if not isinstance(answers, list) or not answers:
+        raise InputProblem("lists must be a list with the answer of list_investigation_requests for each family")
+    for index, answer in enumerate(answers):
+        if not isinstance(answer, dict):
+            raise InputProblem(f"lists[{index}] must be the answer of list_investigation_requests, a JSON object")
+
+    # An answer other than ok or empty (unavailable, error, invalid, no status) means that the read did not complete. The
+    # request that it would have shown may be the oldest, so nothing is picked from the other answers, and "no request" would
+    # hide a failed read.
+    failed = [answer for answer in answers if answer.get("status") not in ("ok", "empty")]
+    if failed:
+        word = failed[0].get("status") if isinstance(failed[0].get("status"), str) else None
+        return result(unreadable_status(failed), [f"Lite did not list the requests: {len(failed)} of {len(answers)} list answer(s) "
+                                                  f"are not ok or empty, the first has status {word or 'none'}"],
+                      False, "could_not_list", word, request=None)
+    # An empty answer has no rows, whatever else it holds. The status of the pick is ok when any answer is.
+    lite_status = "ok" if any(answer["status"] == "ok" for answer in answers) else "empty"
 
     candidates = []
     skipped_state = skipped_family = 0
-    for index, row in enumerate(rows):
-        if not isinstance(row, dict):
-            raise InputProblem(f"list.requests[{index}] is not an object")
-        if not is_open(row):
-            skipped_state += 1
+    for list_index, answer in enumerate(answers):
+        if answer["status"] != "ok":
             continue
-        if not in_families(row, families):
-            skipped_family += 1
-            continue
-        if not is_name(row.get("request_id")):
-            raise InputProblem(f"list.requests[{index}].request_id is missing or not a name")
-        opened_at = parse_time(row.get("opened_at"), f"list.requests[{index}].opened_at")
-        candidates.append((opened_at.astimezone(timezone.utc), row["request_id"], row))
+        rows = answer.get("requests")
+        if not isinstance(rows, list):
+            raise InputProblem(f"lists[{list_index}].requests is not a list")
+        for index, row in enumerate(rows):
+            where = f"lists[{list_index}].requests[{index}]"
+            if not isinstance(row, dict):
+                raise InputProblem(f"{where} is not an object")
+            if not is_open(row):
+                skipped_state += 1
+                continue
+            if not in_families(row, families):
+                skipped_family += 1
+                continue
+            if not is_name(row.get("request_id")):
+                raise InputProblem(f"{where}.request_id is missing or not a name")
+            opened_at = parse_time(row.get("opened_at"), f"{where}.opened_at")
+            candidates.append((opened_at.astimezone(timezone.utc), row["request_id"], row))
 
     reasons = []
     if skipped_state:
@@ -164,14 +176,14 @@ def pick(doc):
     if skipped_family:
         reasons.append(f"{skipped_family} request(s) skipped because their family is not one of {', '.join(families)}")
     if not candidates:
-        return result("empty", ["no open request of " + ", ".join(families)] + reasons, request=None)
+        return result("empty", ["no open request of " + ", ".join(families)] + reasons, False, "no_request", lite_status, request=None)
 
     opened_at, request_id, row = oldest_first(candidates)[0]
     reasons.insert(0, f"picked {request_id}, opened at {row['opened_at']}, the oldest of {len(candidates)} open request(s)")
-    if answer.get("truncated") is True:
+    if any(answer.get("truncated") is True for answer in answers):
         # Lite lists the newest first and drops the oldest past its limit, so an older open request may be missing here.
-        reasons.append("the list was truncated, so an older open request may exist that this answer does not show")
-    return result("ok", reasons, request=row)
+        reasons.append("a list was truncated, so an older open request may exist that the answers do not show")
+    return result("ok", reasons, True, None, lite_status, request=row)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -215,8 +227,10 @@ def cut_brief(brief, limit):
     return kept, omitted
 
 
-def window_end_text(composed_at):
-    return composed_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def window_start_text(start):
+    """The start of the window in UTC, with the fraction of a second when there is one."""
+    start = start.astimezone(timezone.utc)
+    return start.strftime("%Y-%m-%dT%H:%M:%S") + (f".{start.microsecond:06d}" if start.microsecond else "") + "Z"
 
 
 def finding_kind(request):
@@ -231,11 +245,11 @@ def to_finding(doc):
         raise InputProblem("claim must be the answer of claim_investigation_request, a JSON object")
     claimed = claim.get("status")
     if claimed != "claimed":
-        word = claimed if isinstance(claimed, str) else "none"
-        reasons = [f"the claim answered {word}, not claimed, so there is no finding and the agent is not started"]
-        if word in NOTHING_TO_CLAIM:
-            return result("empty", reasons, finding=None, page=None, cut=False, omitted={})
-        raise InputProblem(reasons[0])
+        if not is_name(claimed):
+            raise InputProblem("claim.status is missing: this is not an answer of claim_investigation_request")
+        # already_claimed or any other refusal (not_open, not_found, renewed, error, invalid): the run ends as a clean stop.
+        return result("empty", [f"the claim answered {claimed}, not claimed, so there is no finding and the agent is not started"],
+                      False, "claim_refused", claimed, **empty_fields("to-finding"))
 
     if not is_name(claim.get("request_id")):
         raise InputProblem("claim.request_id is missing or not a name")
@@ -250,8 +264,12 @@ def to_finding(doc):
     for name in KEPT_SECTIONS[1:]:
         if name in brief and not isinstance(brief[name], list):
             raise InputProblem(f"claim.brief.{name} is not a list")
-    # The brief is composed at claim time, so its time is the end of the window the agent reads.
+    # The window ends at brief.composed_at, copied as Lite wrote it. Lite composes the brief when it takes the claim
+    # (InvestigationBriefComposer.ComposeAsync reads its clock at that call), and no other field of the claim answer is
+    # the claim time: lease_until is the claim time plus the lease. The step reads no clock.
     window_end = parse_time(brief.get("composed_at"), "claim.brief.composed_at")
+    window_end_text = brief["composed_at"]
+    window_start = window_start_text(window_end - timedelta(hours=WINDOW_HOURS))
 
     kept, omitted = cut_brief(brief, limit)
     display_name = request.get("display_name")
@@ -261,8 +279,8 @@ def to_finding(doc):
         "source": "alert",
         "server": request["server"],
         "display_name": display_name if isinstance(display_name, str) else None,
-        "window_start": window_end_text(window_end - timedelta(hours=WINDOW_HOURS)),
-        "window_end": window_end_text(window_end),
+        "window_start": window_start,
+        "window_end": window_end_text,
         # The one cut of the brief, as text for the agent. The page below is the same object, so what the agent was given
         # and what the number check reads as data cannot differ.
         "detail": compact(kept),
@@ -270,7 +288,8 @@ def to_finding(doc):
     reasons = [f"finding {finding['id']} of kind {finding['kind']} from the brief of {request['server']}"]
     if omitted:
         reasons.append("the brief was cut to " + str(limit) + " bytes: " + ", ".join(f"{count} {name}" for name, count in omitted.items()) + " dropped")
-    return result("ok", reasons, finding={"finding": finding}, page=kept, cut=bool(omitted), omitted=omitted)
+    return result("ok", reasons, True, None, "claimed", finding={"finding": finding}, page=kept,
+                  window_start=window_start, window_end=window_end_text, cut=bool(omitted), omitted=omitted)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -286,7 +305,9 @@ def step_function(step):
 
 
 def empty_fields(step):
-    return {"request": None} if step == "pick" else {"finding": None, "page": None, "cut": False, "omitted": {}}
+    if step == "pick":
+        return {"request": None}
+    return {"finding": None, "page": None, "window_start": None, "window_end": None, "cut": False, "omitted": {}}
 
 
 def decode(data):
@@ -307,9 +328,9 @@ def run(step, text):
             raise InputProblem(f"the input is not JSON: {error}") from None
         return step_function(step)(doc)
     except InputProblem as problem:
-        return result("precondition", [str(problem)], **empty_fields(step))
+        return result("precondition", [str(problem)], False, "bad_input", **empty_fields(step))
     except Exception as error:
-        return result("error", [f"the step failed: {type(error).__name__}: {error}"], **empty_fields(step))
+        return result("error", [f"the step failed: {type(error).__name__}: {error}"], False, "step_failed", **empty_fields(step))
 
 
 def main(argv=None, stdin=None, stdout=None):
@@ -318,7 +339,7 @@ def main(argv=None, stdin=None, stdout=None):
     stdout = sys.stdout if stdout is None else stdout
     step = argv[1] if len(argv) > 1 else None
     if step not in STEP_NAMES or len(argv) > 3:
-        output = result("precondition", ["usage: python request.py pick|to-finding [input.json]"], request=None)
+        output = result("precondition", ["usage: python request.py pick|to-finding [input.json]"], False, "bad_input", request=None)
     else:
         try:
             if len(argv) == 3:
@@ -328,7 +349,7 @@ def main(argv=None, stdin=None, stdout=None):
                 data = stdin.buffer.read() if hasattr(stdin, "buffer") else stdin.read()
             output = run(step, data)
         except OSError as error:
-            output = result("precondition", [f"cannot read the input: {error.strerror}"], **empty_fields(step))
+            output = result("precondition", [f"cannot read the input: {error.strerror}"], False, "bad_input", **empty_fields(step))
     stdout.write(json.dumps(output, indent=2) + "\n")
     return 0 if output["status"] in ("ok", "empty") else 1
 

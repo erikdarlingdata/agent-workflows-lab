@@ -2,16 +2,38 @@
   "description": "A candidate row with no opened_at cannot be put in order, so the step does not pick: status precondition naming the row.",
   "step": "pick",
   "input": {
-    "list": {
-      "status": "ok",
-      "requests_returned": 2,
-      "truncated": false,
-      "requests": [
-        {"request_id": "b4000000-0000-0000-0000-000000000001", "server_name": "test-server-1", "family": "blocking", "state": "open", "opened_at": "2026-01-15T10:00:00Z"},
-        {"request_id": "b4000000-0000-0000-0000-000000000002", "server_name": "test-server-1", "family": "blocking", "state": "open"}
-      ]
-    },
-    "families": ["blocking"]
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 2,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "b4000000-0000-0000-0000-000000000001",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00Z"
+          },
+          {
+            "request_id": "b4000000-0000-0000-0000-000000000002",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
   },
-  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["list.requests[1].opened_at"]}
+  "expect": {
+    "status": "precondition",
+    "request_id": null,
+    "reasons_contain": [
+      "lists[0].requests[1].opened_at"
+    ],
+    "outcome": "bad_input"
+  }
 }

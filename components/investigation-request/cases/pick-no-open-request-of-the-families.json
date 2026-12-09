@@ -2,20 +2,42 @@
   "description": "The list holds rows, and none of them is an open request of the config's families. Status empty, and the reasons say what was skipped.",
   "step": "pick",
   "input": {
-    "list": {
-      "status": "ok",
-      "requests_returned": 2,
-      "truncated": false,
-      "requests": [
-        {"request_id": "b1000000-0000-0000-0000-000000000001", "server_name": "test-server-1", "family": "resources", "state": "open", "opened_at": "2026-01-15T10:00:00Z"},
-        {"request_id": "b1000000-0000-0000-0000-000000000002", "server_name": "test-server-1", "family": "blocking", "state": "claimed", "opened_at": "2026-01-15T10:05:00Z"}
-      ]
-    },
-    "families": ["blocking"]
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 2,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "b1000000-0000-0000-0000-000000000001",
+            "server_name": "test-server-1",
+            "family": "resources",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00Z"
+          },
+          {
+            "request_id": "b1000000-0000-0000-0000-000000000002",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "claimed",
+            "opened_at": "2026-01-15T10:05:00Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
   },
   "expect": {
     "status": "empty",
     "request_id": null,
-    "reasons_contain": ["no open request of blocking", "1 request(s) skipped because their state is not open", "1 request(s) skipped because their family"]
+    "reasons_contain": [
+      "no open request of blocking",
+      "1 request(s) skipped because their state is not open",
+      "1 request(s) skipped because their family"
+    ],
+    "outcome": "no_request",
+    "lite_status": "ok"
   }
 }

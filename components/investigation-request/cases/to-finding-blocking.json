@@ -12,7 +12,7 @@
       "report_formats": [1],
       "brief": {
         "brief_format": 1,
-        "composed_at": "2026-01-15T10:20:30.1234567Z",
+        "composed_at": "2026-01-15T10:20:30.123456Z",
         "data_detail": "full",
         "request": {"id": "c1000000-0000-0000-0000-000000000001", "server": "test-server-1", "display_name": "Test Server 1", "engine": "sqlserver", "family": "blocking", "first_metric": "Blocking Detected", "state": "claimed", "expires_at": "2026-01-15T14:00:00.0000000Z", "alert_count": 2},
         "alerts": [
@@ -35,8 +35,8 @@
       "source": "alert",
       "server": "test-server-1",
       "display_name": "Test Server 1",
-      "window_start": "2026-01-15T09:20:30Z",
-      "window_end": "2026-01-15T10:20:30Z"
+      "window_start": "2026-01-15T09:20:30.123456Z",
+      "window_end": "2026-01-15T10:20:30.123456Z"
     },
     "page_keys": ["alerts", "findings", "hints", "request"]
   }

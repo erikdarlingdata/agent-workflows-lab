@@ -2,9 +2,25 @@
   "description": "A field that the step does not read is refused, so a setting that the step ignored (a limit on the age of a request, say) cannot look as if it applied.",
   "step": "pick",
   "input": {
-    "list": {"status": "empty", "requests_returned": 0, "truncated": false, "requests": []},
-    "families": ["blocking"],
+    "lists": [
+      {
+        "status": "empty",
+        "requests_returned": 0,
+        "truncated": false,
+        "requests": []
+      }
+    ],
+    "families": [
+      "blocking"
+    ],
     "max_age_minutes": 30
   },
-  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["max_age_minutes is not a field of this step"]}
+  "expect": {
+    "status": "precondition",
+    "request_id": null,
+    "reasons_contain": [
+      "max_age_minutes is not a field of this step"
+    ],
+    "outcome": "bad_input"
+  }
 }

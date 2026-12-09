@@ -2,15 +2,32 @@
   "description": "A time with no UTC offset reads as UTC on one computer and as local time on another, so it is a precondition.",
   "step": "pick",
   "input": {
-    "list": {
-      "status": "ok",
-      "requests_returned": 1,
-      "truncated": false,
-      "requests": [
-        {"request_id": "b5000000-0000-0000-0000-000000000001", "server_name": "test-server-1", "family": "blocking", "state": "open", "opened_at": "2026-01-15T10:00:00"}
-      ]
-    },
-    "families": ["blocking"]
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 1,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "b5000000-0000-0000-0000-000000000001",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
   },
-  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["list.requests[0].opened_at"]}
+  "expect": {
+    "status": "precondition",
+    "request_id": null,
+    "reasons_contain": [
+      "lists[0].requests[0].opened_at"
+    ],
+    "outcome": "bad_input"
+  }
 }

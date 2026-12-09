@@ -2,8 +2,24 @@
   "description": "A family that Lite does not have is a typo in the config. It would match nothing and end every poll as no request, so it is a precondition.",
   "step": "pick",
   "input": {
-    "list": {"status": "empty", "requests_returned": 0, "truncated": false, "requests": []},
-    "families": ["blokcing"]
+    "lists": [
+      {
+        "status": "empty",
+        "requests_returned": 0,
+        "truncated": false,
+        "requests": []
+      }
+    ],
+    "families": [
+      "blokcing"
+    ]
   },
-  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["blokcing"]}
+  "expect": {
+    "status": "precondition",
+    "request_id": null,
+    "reasons_contain": [
+      "blokcing"
+    ],
+    "outcome": "bad_input"
+  }
 }
