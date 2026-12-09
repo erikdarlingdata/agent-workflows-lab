@@ -1,0 +1,18 @@
+{
+  "description": "A trace flag set has no previous_capture_time, so it can never be placed. Its time still decides first: 6 hours before as_of it is too_recent and waits, and 40 hours before as_of it is too_old.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 2,
+        "changes": [
+          {"change_time": "2026-03-10T06:00:00.0000000", "trace_flag": 3226},
+          {"change_time": "2026-03-08T20:00:00.0000000", "trace_flag": 2371}
+        ]}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
+    "sets": [{"source": "trace_flags", "change_time": "2026-03-08T20:00:00Z", "state": "too_old", "rows": 1}, {"source": "trace_flags", "change_time": "2026-03-10T06:00:00Z", "state": "too_recent", "rows": 1}],
+    "counts": {"ready": 0, "too_recent": 1, "too_old": 1, "cannot_place": 0}}
+}

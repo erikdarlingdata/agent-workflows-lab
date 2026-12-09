@@ -1,0 +1,13 @@
+{
+  "description": "The server_config read holds a ready change and says window_truncated is true, with an effective_start at the window start. The flag alone stops the step with unavailable: the rows are not judged, because changes in the missing hours are unseen and a set may be split or incomplete.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": true, "truncation_note": "The answer was cut.", "change_count": 1,
+        "changes": [{"change_time": "2026-03-09T20:00:00.0000000", "configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "previous_capture_time": "2026-03-09T19:00:00.0000000"}]},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "unavailable", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1}
+}

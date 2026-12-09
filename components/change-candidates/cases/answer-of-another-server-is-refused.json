@@ -1,0 +1,13 @@
+{
+  "description": "The database_config answer is for lab-g and the run is for lab-f. Rows of another server never join a set of this one: precondition, no set.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"server": "lab-g", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "database_name": null, "change_count": 1,
+        "changes": [{"change_time": "2026-03-09T19:00:00.0000000", "database_name": "StackOverflow2013", "setting_name": "compatibility_level", "old_value": "140", "new_value": "150", "previous_capture_time": "2026-03-09T18:30:00.0000000"}]},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "precondition", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1}
+}
