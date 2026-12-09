@@ -206,7 +206,7 @@ def finish_step_refused(test, plants=()):
     ledger.failing = {"finish_step"}
     row = d.play(d.CASES[0], plants, ledger, execution_id="run-9")
     test.assertEqual((row["outcome"], row["run_status"]), ("ledger_failed", "failed"))
-    # finish_run goes with failed, which 50022 does not refuse, and the step key stays started for the reaper
+    # finish_run goes with failed, which 50022 does not refuse, and the step key stays started, for a person to clear or for a later run to take over after the stale limit
     test.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_step", "finish_run"])
     test.assertEqual(row["ledger"][-1]["call"]["run_status"], d.oc.ledger_end("error", "ledger_failed"))
     test.assertEqual(ledger.runs["step-runner:run-9"], "failed")  # the run row is ended, not left running
@@ -315,7 +315,7 @@ class TheLedger(unittest.TestCase):
 
     def test_a_second_run_on_the_same_lite_after_a_submit_that_died_finds_no_open_request(self):
         # Lite took the report before the step died, so its request is reported: the next poll finds nothing open and the run stops
-        # at no_request with no ledger call. The key stays begun for the reaper, and a run reaches it again only when the request is
+        # at no_request with no ledger call. The key stays begun, for a person to clear or for a later run to take over after the stale limit, and a run reaches it again only when the request is
         # open again (the takeover cases above use a fresh replay for each run to stand for that).
         ledger = d.LedgerStub()
         died = []

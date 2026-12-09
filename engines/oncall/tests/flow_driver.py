@@ -391,8 +391,8 @@ def run_flow(env, ledger, execution_id, plants=()):
     def finish_the_step(step_status):
         """Sends finish_step and reads its answer. A ledger that refuses it leaves the key begun, and finish_run succeeded or
         incomplete would be refused with 50022 while a step is started, so the flow ends ledger_failed and the run ends failed, the
-        word that 50022 does not refuse (README of run-ledger: pass failed for a failed workflow). The step key stays started for the
-        reaper (#193). Returns the run when it ended so, else None."""
+        word that 50022 does not refuse (README of run-ledger: pass failed for a failed workflow). The step key stays started, for a person to clear or for a later run to take over after the stale limit
+        (#193). Returns the run when it ended so, else None."""
         if ledger_call({"call": "finish_step", **key, "step_status": step_status}) is None and "finish_step_failure_ignored" not in plants:
             run["message"] = f"finish_step {step_status} for {effect['step_name']} ({effect['effect_key']}) failed, so the step stays begun"
             if "finish_step_failure_sends_no_finish_run" in plants:  # the plant: the ruling of PR 161, no finish_run
