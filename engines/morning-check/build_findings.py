@@ -66,6 +66,7 @@ import mc_common as mc  # noqa: E402
 import controls  # noqa: E402
 import claude_cli  # noqa: E402
 from check_input import step_output  # noqa: E402
+import step_records  # noqa: E402
 
 # Order of the categories, and of the findings when there are more than max_findings.
 CATEGORIES = (
@@ -173,6 +174,8 @@ def message_name(server):
 def run(doc, config, token_reader=None):
     """token_reader takes no argument and gives Lite's token, or raises. The command line passes runner_token. Without one,
     no token is hidden, as for a test that calls run."""
+    # The records of a for_each become the shape of today first, and today's shape stays as it is (#170).
+    doc = step_records.normalize(doc)
     servers = doc.get("servers")
     if not isinstance(servers, list) or not servers or not all(
             isinstance(s, dict) and isinstance(s.get("server"), str) and s["server"].strip() for s in servers):

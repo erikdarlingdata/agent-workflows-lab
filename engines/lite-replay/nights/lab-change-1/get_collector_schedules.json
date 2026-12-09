@@ -1,0 +1,29 @@
+{
+ "lab-f/server_config": {
+  "server_name": "lab-f",
+  "collector_name": "server_config",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 60,
+   "enabled": true
+  }
+ },
+ "lab-f/wait_stats": {
+  "server_name": "lab-f",
+  "collector_name": "wait_stats",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 15,
+   "enabled": true
+  }
+ },
+ "lab-f/query_store": {
+  "server_name": "lab-f",
+  "collector_name": "query_store",
+  "overrides": [],
+  "code_default": {
+   "frequency_minutes": 60,
+   "enabled": true
+  }
+ }
+}

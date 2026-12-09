@@ -350,6 +350,21 @@ Storage: `<report_dir>/history/morning-check.json`. Only a history that is not `
 
 Per-object fingerprints (one item for each table or query) come later, once the row fields of Lite are checked. When they arrive, an incomplete read (`coverage_complete` false on a finding, which the step does not read today) must map to a source status that is not a clean read, or objects missing from it would be `resolved`.
 
+### The records of a `for_each` (`step_records.py`, #170)
+
+`morning-check-build-findings`, `morning-check-finding-history`, `morning-check-write-report-with-ledger`, `morning-check-write-report` and `morning-check-build-approvals` (both commands) also take the records that a `for_each` of a workflow file leaves (#148 section 2: `{<as>: item, <id>: answer or null}`, one for each item, in order). The shape each takes today stays valid, so no wiring changes. Each step calls `step_records.normalize` first, which turns the records into today's shape, and a value that is not records is left as it is, so a step that gets neither shape gives its own refusal (`precondition`, or `error` for a record of `investigations` that names no finding). The mapping, by input:
+
+| Input | Records | Today's shape |
+|---|---|---|
+| `servers` | `{srv: {server, display_name}, logs, gate, blocking, deadlocks, query_store, server_config, query_store_health}`. `logs` is the loop over the collectors, keyed by collector, and each `log` is the answer of `morning-check-read-collection-log`. `gate` is the whole answer of the runner. | `{server, display_name, gate, <the five reads>, collection_logs: {collector: collection_log}}`. A log with no answer is the read error `{status: error, message: "the log read gave no answer"}`. A read whose answer is null is left out, so it is the missing read of today (`no get_deadlocks answer was given`). |
+| `listed` | The answer of `morning-check-list-servers`. | Read only when `servers` holds no record (null, `[]` or `{}`) and `listed` did not go on: `servers` is then the stand-in server `(server list)` with an `error` gate that holds the messages of `listed`, which is what each wiring makes today. A `listed` that went on, or none, leaves the list empty, and the step refuses it as it does today. |
+| `investigations` | `{f: finding, investigation, check_input, number_check}`, answers whole or null. | `{finding_id: f.id, investigation, check_input, number_check}`. A null answer stays null, which each step reads as a missing answer. |
+| `variants_checks` | `{finding_id: the answer of query-variants-check}`, what a keyed loop with `collect` leaves, whole runner answers or null. | The same object, with the output of the check as the value. The step reads a whole answer and an output alike, and null as no check, so this input has no mapping. A list is refused (`variants_checks (an object) is required`). |
+| `fix_tests` (`mode` `fixes`) | `{a: approved item, fix_test}` | `{request_id: a.request_id, fix_test}` |
+| `build`, `history`, `approvals`, `decide` | Whole answers of the runner, as today. | |
+
+`engines/morning-check/tests/test_step_records.py` runs the night `lab-night-1` through both shapes for each step and requires equal output, with a null answer, an empty list and an input of neither shape, and plants one defect for each rule of the module.
+
 ## The order n8n calls them in
 
 1. Set the window with `morning-check-run-window`: `window_end` (the latest `window_end_hour_utc` of `config.json`, on the hour, not the time of the run), `window_hours` (the one of `config.json`, 12, and no other) and the run key. `as_of` (now) is set by the wiring. The run key is the key of that window (`2026-12-05T06Z`), so a rerun of the same night reads the same window and meets the same key. The run ledger is checked right after "Settings" (see "Run ledger" below), so that the run is recorded and a call of the very same run that already ended as `succeeded` stops. A second run of the same night does not stop there, because every run has its own ledger key (the engine, the execution id and the time, see "Run ledger" below): its investigations run and cost money again, and only the report write answers `already_done` and keeps the first report.

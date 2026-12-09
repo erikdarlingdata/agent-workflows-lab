@@ -602,6 +602,110 @@
      "server_name"
     ]
    }
+  },
+  {
+   "name": "get_server_config_changes",
+   "description": "The server settings that changed in a window, with the old and new values.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_database_config_changes",
+   "description": "The database settings that changed in a window, with the old and new values.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     },
+     "database_name": {
+      "type": "string",
+      "description": "Limit to one database."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_trace_flag_changes",
+   "description": "The trace flags that were turned on or off in a window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
+  },
+  {
+   "name": "get_memory_trend",
+   "description": "Memory use over a window, in time buckets.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     },
+     "hours_back": {
+      "type": "integer",
+      "description": "How many hours back from as_of."
+     },
+     "as_of": {
+      "type": "string",
+      "description": "The end of the window, an ISO 8601 time."
+     },
+     "bucket_minutes": {
+      "type": "integer",
+      "description": "The width of a bucket in minutes."
+     }
+    },
+    "required": [
+     "server_name"
+    ]
+   }
   }
  ]
 }

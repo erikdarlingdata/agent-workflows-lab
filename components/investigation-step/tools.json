@@ -22,6 +22,10 @@
     "get_query_duration_trend",
     "get_procedure_duration_trend",
     "get_wait_stats",
-    "get_wait_trend"
+    "get_wait_trend",
+    "get_server_config_changes",
+    "get_database_config_changes",
+    "get_trace_flag_changes",
+    "get_memory_trend"
   ]
 }
