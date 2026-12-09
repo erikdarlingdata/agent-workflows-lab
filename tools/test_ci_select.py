@@ -2282,7 +2282,7 @@ PLANTS = [
     ("a documentation-only change runs the Windows set", WINDOWS_RETURN, "return [f for f in WINDOWS_SET]", "case_windows_runs_no_file_for_documentation_only"),
     ("WINDOWS_SET loses test_wait.py", '    "engines/langgraph/tests/test_wait.py",\n', "", WINDOWS_PIN),
     ("WINDOWS_SET loses test_run_alarm.py", '    "engines/sql-agent/tests/test_run_alarm.py",\n', "", WINDOWS_PIN),
-    ("WINDOWS_SET loses the third plants file of the flow test", '    "engines/windmill/tests/test_morning_check_flow_push_plants_3.py",\n))', "))",
+    ("WINDOWS_SET loses the third plants file of the flow test", '    "engines/windmill/tests/test_morning_check_flow_push_plants_3.py",\n', "",
      "case_every_file_of_the_windmill_flow_test_is_in_the_windows_set"),
     ("the packer puts every file into one shard", "    shards = [[0, []] for _ in range(count)]\n", "    shards = [[0, []]]\n",
      "case_the_two_slowest_files_are_not_packed_into_one_linux_shard_by_the_weights_of_the_tree"),

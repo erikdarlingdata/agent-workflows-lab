@@ -141,11 +141,7 @@ SQL_FILES = ("components/overnight-events-reader/test_events.py", "components/ru
 # engines/windmill (planted_push asserts that its anchor appears once in push.py). The restart test of the events reader stops and
 # starts system_health, and runs on a pull request only when it changes the reader or the workflow (the image pin, the install
 # steps). A push to main, a push to a train branch, a manual run and the weekly schedule run both.
-WINDMILL_PLANT_FILES = (
-    "engines/windmill/tests/test_morning_check_flow_push_plants_1.py",
-    "engines/windmill/tests/test_morning_check_flow_push_plants_2.py",
-    "engines/windmill/tests/test_morning_check_flow_push_plants_3.py",
-)
+WINDMILL_PLANT_FILES = tuple(f"engines/windmill/tests/test_morning_check_flow_push_plants_{n}.py" for n in (1, 2, 3))
 WINDMILL_FOLDER = "engines/windmill/"
 SQL_RESTART_FILE = "components/overnight-events-reader/test-restart.sql"
 SQL_RESTART_FOLDER = "components/overnight-events-reader/"
