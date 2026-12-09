@@ -6,8 +6,11 @@ running. It refuses any other database name.
 It changes the test instance while it runs, and puts every change back at the
 end, also when a case fails:
     jobs named oer-test-...           made, run and deleted with their history
-                                      (three of them get history rows that the
-                                      test writes into msdb.dbo.sysjobhistory)
+                                      (five of them get history rows that the
+                                      test writes into msdb.dbo.sysjobhistory,
+                                      and case 32 keeps a scratch table
+                                      dbo.oer_test_history_kept, dropped at the
+                                      end)
     sessions oer_test_dropped_events  made, started, dropped (case 17), and
     and oer_test_dropped_buffers      their small event files stay in the log
                                       folder as well
@@ -6828,6 +6831,9 @@ WITH
             @skipped += 1;
 
         RAISERROR(N'SKIP case 31 (#11): the pushed timestamp_utc filter was not checked: on this build a bound 100 ns below the oldest event gives %I64d rows and a bound at it gives %I64d, so the bound is ignored or reads wrong, and no filtered read is judged here', 0, 1, @xn_below, @xn_at) WITH NOWAIT;
+
+        /* The line plant_defects.py reads (plant 82): on this build the bound taken out reads what the bound reads */
+        RAISERROR(N'NOTE case 31 (#11): this build ignores a pushed timestamp_utc bound, so a read with the bound taken out cannot be told from the read with it', 0, 1) WITH NOWAIT;
     END;
     ELSE
     BEGIN

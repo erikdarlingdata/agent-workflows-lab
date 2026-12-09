@@ -807,6 +807,31 @@ PLANTS = [
         "sql",
         (32, 51293),
     ),
+    (
+        81,
+        "the pushed bound of the oldest-time read of a session of more than one partition is turned to >= (plant P3 of the review of PR 111): the read keeps the rows at or after the first row, not at or before it, so it keeps another count or none and the whole-file fallback runs (#11)",
+        "WHERE f.timestamp_utc <= @sh_first_time;",
+        "WHERE f.timestamp_utc >= @sh_first_time;",
+        2,
+        "sql",
+        # Case 31 reads the filtered read through a copy that counts its rows, and expects the count of the rows
+        # at or before the first row. On a build that ignores both <= and >= the count is the same, so the plant
+        # would pass there and be reported NOT CAUGHT: none of the builds measured does (the 2022 build keeps
+        # no row for >=).
+        (31, 51287),
+    ),
+    (
+        82,
+        "the pushed bound of the oldest-time read of a session of more than one partition is taken out (plant P11out): the read keeps every row, which is what a build that ignores the bound keeps with it, so only a build where the bound filters can tell the two apart (#11)",
+        "WHERE f.timestamp_utc <= @sh_first_time;",
+        "WHERE 1 = 1;",
+        2,
+        "sql",
+        # Where the build filters the bound, the copy of case 31 counts all rows, not the rows at or before
+        # the first row, and fails with error 51287. Where the build ignores the bound, both reads keep every
+        # row and the plant passes: NOT APPLICABLE ON THIS BUILD, by the NOTE that case 31 prints.
+        (31, 51287),
+    ),
 ]
 
 
@@ -822,6 +847,7 @@ NOT_APPLICABLE = {
     14: "writes the deadlock on the & tables as valid XML",
     15: "writes the deadlock on the & tables as valid XML",
     24: "writes the deadlock on the & tables as valid XML",
+    82: "ignores a pushed timestamp_utc bound",
     64: "compares f.file_name without case",
     65: "compares f.file_name without case",
 }
