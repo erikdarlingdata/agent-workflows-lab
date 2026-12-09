@@ -1134,9 +1134,14 @@ def checkpoint_file(path, command):
         if command != "state" and target.parent.is_dir():
             reason = posix_folder_reason(target.parent)
             if reason:
-                # The 0700 hint only for a mode reason (#103): the user cannot change the mode of a folder that another
-                # account owns, so the hint there would name a step that cannot be done.
-                fix = ", or set the folder to 0700" if reason.startswith("its mode") else ""
+                # The 0700 hint only for a folder that this user owns (#103, N2 of the review of #97): the mode of a folder
+                # that another account owns (/tmp, or a 0775 folder of someone else) is not the user's to change, so the
+                # hint there would name a step that cannot be done, and the mode reason is checked before the owner.
+                try:
+                    mine = os.stat(target.parent).st_uid == os.geteuid()
+                except OSError:
+                    mine = False
+                fix = ", or set the folder to 0700" if reason.startswith("its mode") and mine else ""
                 raise CheckpointRefused(f"Checkpoint file not opened: its folder {target.parent} is open to other accounts "
                                         f"({reason}). Give --checkpoints a file in a folder under your own profile{fix}")
         # No command narrows a readable file in place (keep_wide, #87): the move below is its fix for `run` and `resume`,
@@ -1270,7 +1275,8 @@ class SideFileStays(OSError):
     HINT = ("Another process has the old file open (usually a `resume --listen` of another night): stop that process and "
             "run again, and do not delete the side file while it runs. When no process has the file open, a -shm can be "
             "deleted, but a -wal is never deleted, because it can hold the last rows of a stopped night. A file that this "
-            "account cannot write (mode 0400, for example) keeps its -wal: set the file to 0600 so the next run folds it in")
+            "account cannot write (mode 0400, for example) keeps its -wal: give this account write on it (chmod u+w, not "
+            "chmod 0600) so the next run folds it in")
 
 
 def new_night_file(path):

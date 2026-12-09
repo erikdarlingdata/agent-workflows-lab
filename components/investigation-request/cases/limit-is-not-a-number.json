@@ -1,0 +1,6 @@
+{
+  "description": "max_brief_bytes as text is a precondition, so a config with a typo cannot turn the cut off.",
+  "step": "to-finding",
+  "input": {"max_brief_bytes": "8192", "claim": {"status": "not_found"}},
+  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["max_brief_bytes"]}
+}

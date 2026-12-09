@@ -1,0 +1,17 @@
+{
+  "description": "The answers of two families are two lists. The oldest open request is picked across both, and it is in the second one. One answer is empty, and lite_status is ok because the other holds a request.",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {"status": "ok", "requests_returned": 1, "truncated": false, "requests": [
+        {"request_id": "b7000000-0000-0000-0000-000000000001", "server_name": "test-server-1", "family": "blocking", "state": "open", "opened_at": "2026-01-15T10:30:00Z"}
+      ]},
+      {"status": "ok", "requests_returned": 1, "truncated": false, "requests": [
+        {"request_id": "b7000000-0000-0000-0000-000000000002", "server_name": "test-server-1", "family": "jobs", "state": "open", "opened_at": "2026-01-15T10:00:00Z"}
+      ]},
+      {"status": "empty", "requests_returned": 0, "truncated": false, "requests": []}
+    ],
+    "families": ["blocking", "jobs", "resources"]
+  },
+  "expect": {"status": "ok", "request_id": "b7000000-0000-0000-0000-000000000002", "lite_status": "ok"}
+}

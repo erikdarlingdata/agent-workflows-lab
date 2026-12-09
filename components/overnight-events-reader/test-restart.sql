@@ -480,7 +480,21 @@ SELECT
         THROW 51208, N'restart: system_health has no create_time in sys.dm_xe_sessions after the restart, so the start cannot be read.', 1;
     END;
 
-    WAITFOR DELAY '00:00:02';
+    /*
+    Restart 2 below reads a window that starts 1 second before its call, and the reader
+    answers not_collected for it when that @since is before the start (the session did not
+    run then). So the clock has to be at least 1 second plus the bound past the start
+    read here (the reader's start can differ from this one by the bound), with 100 ms to
+    spare, before that call. The wait here was a 2 second WAITFOR, a timer wait that can
+    end early by the clock where the tick count gains on it (#17): with it at 0 a correct
+    reader failed restart 2 with 51207, not_collected. The loop reads SYSUTCDATETIME(), the
+    clock the reader takes its now from, so a wait that ends early only goes round again.
+    The calls of restart 1 and 1b after it only add time.
+    */
+    WHILE SYSUTCDATETIME() < DATEADD(MILLISECOND, 1100 + @bound_ms, @started_utc)
+    BEGIN
+        WAITFOR DELAY '00:00:00.020';
+    END;
 
     /*
     Windows that start before the restart: the files reach back past @since, the
@@ -497,7 +511,9 @@ SELECT
     first file of the new run there, which does not move and is not after the start the
     reader reads by more than the 50 ms slack of the check on covered_from. Where the start
     is the time of a file, or on Windows, the start is steady, and the windows stay placed
-    from it (#17).
+    from it (#17). The placement from the first file runs only on such a build: create_time is
+    read from sys.dm_xe_sessions, which the test cannot move, so no run forces it and a
+    log shows it only in the INFO line (bound 1500 ms, start from create_time).
     */
     SELECT
         @window_base =
@@ -600,6 +616,26 @@ SELECT
 
     SELECT
         @s = CONVERT(nvarchar(30), @since_case, 126) + N'Z';
+
+    /*
+    The reader answers precondition for a @since after its own clock ("@since is in the
+    future"), and this @since is 400 ms (1650 ms where the bound is 1500) after the
+    start, so the clock has to be past it before the call. The wait before restart 1 (1100 ms
+    plus the bound past the start) already covers it, and this loop is the guard that stays if
+    either offset changes. Before that wait existed, the only time spent was the 2 second
+    WAITFOR, a timer wait, and the three calls of restart 1. On the Linux build of the CI
+    container the tick count can run ahead of the clock (the gain of the INFO line), and in
+    a CI run with a gain of about 55 s the window started 1650 ms after the start and this call
+    read precondition, so it came before the clock was past @since_case (run 48332404806).
+    The window is placed from the start read here, which can read late where create_time is
+    the start (900 ms late in a repro of #17): the window then sits further after the true start,
+    never before the start the reader reads, and the clock wait above keeps it in the past (#17).
+    The wait is on SYSUTCDATETIME(), the clock the reader reads.
+    */
+    WHILE SYSUTCDATETIME() <= DATEADD(MILLISECOND, 100, @since_case)
+    BEGIN
+        WAITFOR DELAY '00:00:00.020';
+    END;
 
     EXECUTE dbo.overnight_events_reader
         @since = @s,

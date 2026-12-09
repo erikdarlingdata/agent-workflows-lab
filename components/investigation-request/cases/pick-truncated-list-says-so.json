@@ -1,0 +1,32 @@
+{
+  "description": "Lite lists the newest first and drops the oldest past its limit. A truncated list may hold no older request than the one picked, so the reasons say so.",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 1,
+        "truncated": true,
+        "requests": [
+          {
+            "request_id": "a9000000-0000-0000-0000-000000000001",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:30:00Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "request_id": "a9000000-0000-0000-0000-000000000001",
+    "reasons_contain": [
+      "was truncated"
+    ]
+  }
+}

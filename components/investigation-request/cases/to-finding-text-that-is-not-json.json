@@ -1,0 +1,6 @@
+{
+  "description": "Input that is not JSON is a precondition with a JSON answer.",
+  "step": "to-finding",
+  "input_text": "[1, 2",
+  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["the input is not JSON"]}
+}

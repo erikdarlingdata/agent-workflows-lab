@@ -1,0 +1,17 @@
+{
+  "description": "Without composed_at the end of the window is not known, and the step never reads a clock to make one: status precondition, no finding.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "e5000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "request": {"id": "e5000000-0000-0000-0000-000000000001", "server": "test-server-1", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 1},
+        "alerts": [],
+        "findings": []
+      }
+    }
+  },
+  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["claim.brief.composed_at"]}
+}

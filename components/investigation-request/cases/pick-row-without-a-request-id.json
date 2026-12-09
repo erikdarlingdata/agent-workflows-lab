@@ -1,0 +1,32 @@
+{
+  "description": "A candidate row with no request_id cannot be claimed: status precondition.",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 1,
+        "truncated": false,
+        "requests": [
+          {
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
+  },
+  "expect": {
+    "status": "precondition",
+    "request_id": null,
+    "reasons_contain": [
+      "lists[0].requests[0].request_id"
+    ],
+    "outcome": "bad_input"
+  }
+}

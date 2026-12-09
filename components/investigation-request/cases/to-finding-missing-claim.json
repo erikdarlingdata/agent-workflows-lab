@@ -1,0 +1,6 @@
+{
+  "description": "No claim answer at all is a precondition.",
+  "step": "to-finding",
+  "input": {"max_brief_bytes": 8192},
+  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["claim is missing"]}
+}

@@ -1,0 +1,13 @@
+{
+  "description": "NaN is not JSON, and Python's reader takes it unless it is told not to. A number that is not a number would reach the output as a document that other readers refuse: status precondition.",
+  "step": "pick",
+  "input_text": "{\"lists\": [{\"status\": \"ok\", \"requests\": [{\"request_id\": \"b6000000-0000-0000-0000-000000000001\", \"family\": \"blocking\", \"state\": \"open\", \"opened_at\": \"2026-01-15T10:00:00Z\", \"alert_count\": NaN}]}], \"families\": [\"blocking\"]}",
+  "expect": {
+    "status": "precondition",
+    "request_id": null,
+    "reasons_contain": [
+      "the input is not JSON"
+    ],
+    "outcome": "bad_input"
+  }
+}

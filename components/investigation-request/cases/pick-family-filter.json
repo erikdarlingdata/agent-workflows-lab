@@ -1,0 +1,46 @@
+{
+  "description": "An older open request of another family is not picked: the config names the families a run may work.",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 3,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "a3000000-0000-0000-0000-000000000001",
+            "server_name": "test-server-1",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:30:00Z"
+          },
+          {
+            "request_id": "a3000000-0000-0000-0000-000000000002",
+            "server_name": "test-server-1",
+            "family": "resources",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00Z"
+          },
+          {
+            "request_id": "a3000000-0000-0000-0000-000000000003",
+            "server_name": "test-server-1",
+            "family": "jobs",
+            "state": "open",
+            "opened_at": "2026-01-15T10:05:00Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "request_id": "a3000000-0000-0000-0000-000000000001",
+    "reasons_contain": [
+      "2 request(s) skipped because their family is not one of blocking"
+    ]
+  }
+}

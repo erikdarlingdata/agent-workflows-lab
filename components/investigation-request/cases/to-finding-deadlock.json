@@ -1,0 +1,21 @@
+{
+  "description": "A request whose first metric is Deadlocks Detected gives a finding of kind deadlock.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c2000000-0000-0000-0000-000000000001",
+      "claim_id": "d2000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {"id": "c2000000-0000-0000-0000-000000000001", "server": "test-server-1", "family": "blocking", "first_metric": "Deadlocks Detected", "alert_count": 1},
+        "alerts": [
+          {"alert_time": "2026-01-15T10:19:00Z", "metric": "Deadlocks Detected", "current_value": 2, "threshold_value": 1, "muted": false, "detail_text": "2 deadlocks in the last minute", "context": []}
+        ],
+        "findings": []
+      }
+    }
+  },
+  "expect": {"status": "ok", "finding": {"kind": "deadlock", "source": "alert"}}
+}

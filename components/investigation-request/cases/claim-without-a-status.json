@@ -1,0 +1,17 @@
+{
+  "description": "An answer with a brief and no status word is not a claim answer of Lite, and the step does not guess that it was a claim: status precondition, no finding.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "request_id": "e3000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {"id": "e3000000-0000-0000-0000-000000000001", "server": "test-server-1", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 1},
+        "alerts": [],
+        "findings": []
+      }
+    }
+  },
+  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["claim.status is missing"]}
+}
