@@ -45,6 +45,8 @@ CLOCKS = ("monotonic", "monotonic_ns", "perf_counter", "perf_counter_ns", "proce
 # What unittest runs around every test of a class, and what it runs around every test of a module.
 HOOKS = ("setUp", "tearDown", "setUpClass", "tearDownClass")
 MODULE_HOOKS = ("setUpModule", "tearDownModule")
+# What a with runs around its block.
+ENTER_EXIT = ("__enter__", "__exit__", "__aenter__", "__aexit__")
 
 # Test files that read a clock and have no case to run alone, with the reason. Each is a script with one main() and no case ids,
 # so a timed point of it cannot be run by itself. ci.yml runs the LangGraph scripts in its shards and the overnight events script in its sql job (the repeat of repeat-timed.yml runs only the cases that have ids).
@@ -74,16 +76,49 @@ def clock_names(tree):
     return modules, names
 
 
-def reads_a_clock(node, modules, names):
+def bound_names(target):
+    """The names that an assignment target binds: `h` for `h`, `h` for `self.h`, and each of those in a tuple, a list or a star
+    (#114). An attribute is read by its last name alone, as the helpers are everywhere in this module."""
+    if isinstance(target, ast.Name):
+        return {target.id}
+    if isinstance(target, ast.Attribute):
+        return {target.attr}
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return set().union(*(bound_names(e) for e in target.elts)) if target.elts else set()
+    if isinstance(target, ast.Starred):
+        return bound_names(target.value)
+    return set()
+
+
+def loop_names(tree):
+    """The names that hold an event loop in the tree: a name assigned a value that says `loop` (`ev = asyncio.get_event_loop()`,
+    `self.ev = self.loop`), so that `ev.time()` is a clock too (#114)."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if "loop" in ast.unparse(value).lower():
+            for target in targets:
+                found |= bound_names(target)
+    return found
+
+
+def reads_a_clock(node, modules, names, loops=None):
     """True when the node uses a clock of those names, as `time.x` or as `x`, or the clock of an event loop, as `loop.time()` (#9). A
     call and a reference (`clock=time.monotonic`) both count, because a bound read through the reference is as timed as a bound read
-    by a call."""
+    by a call. The `loops` are the names that hold an event loop (loop_names of the node when None)."""
+    loops = loop_names(node) if loops is None else loops
     for sub in ast.walk(node):
         if isinstance(sub, ast.Attribute) and sub.attr in CLOCKS and isinstance(sub.value, ast.Name) and sub.value.id in modules:
             return True
         # asyncio's loop.time() is its monotonic clock. A receiver is a loop when its name says so: `loop`, `self.loop`,
-        # `asyncio.get_running_loop()`.
-        if isinstance(sub, ast.Attribute) and sub.attr == "time" and "loop" in ast.unparse(sub.value).lower():
+        # `asyncio.get_running_loop()`, or when it is a name that was assigned one (#114).
+        if isinstance(sub, ast.Attribute) and sub.attr == "time" and ("loop" in ast.unparse(sub.value).lower()
+                                                                      or bool(bound_names(sub.value) & loops)):
             return True
         if isinstance(sub, ast.Name) and sub.id in names:
             return True
@@ -158,6 +193,19 @@ def imported_siblings(source, folder, seen=None):
     return found
 
 
+def own_statements(body):
+    """The statements of a body and those inside its if, try, with, for, while and match blocks, but not those of a function or a
+    class: what a module or a class runs when it is made (#114)."""
+    for node in body:
+        yield node
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for block in ("body", "orelse", "finalbody"):
+            yield from own_statements(getattr(node, block, []))
+        for part in getattr(node, "handlers", []) + getattr(node, "cases", []):
+            yield from own_statements(part.body)
+
+
 def timed_cases(source, siblings=()):
     """The test methods of a source whose bound a clock reads, as `Class.method`, sorted. The `siblings` are the sources of the modules
     that the file imports from its folder (imported_siblings): their functions and clocks are followed like the file's own, and their
@@ -166,13 +214,23 @@ def timed_cases(source, siblings=()):
     name (a helper of the module, a method of `self` or `cls`, a method listed by name in a tuple or list that `self` or `cls` holds, as
     in `getattr(self, name)()` over `self.NAMES`, when the name is a function and no string constant, #13; a method of a class of the file
     that is named through a name that holds an instance of it, or through the class; a name that a module or class assigns a clock, a lambda or
-    a partial around one, #9), reads a clock (`from time import *` and a loop's `loop.time()` too) or runs a child script that does, or when a hook
+    a partial around one, #9; an instance also when it is kept on `self` or the class, made by a with, a for, an annotation or a conditional,
+    or declared by an annotation, when it is a tuple of them, and when it is a nested class, and making one runs the `__init__` of its class
+    and a with over a call of it runs the `__enter__` and `__exit__` of its class (only a method that reads a clock itself, not one that
+    only names a helper that does); a clock alias also when it is assigned under an if or a try, with an annotation, or in a tuple, or
+    as an attribute, `self.clock = time.monotonic`; #114), reads a clock (`from time import *` and a loop's `loop.time()` too, and the
+    `time()` of a name that was assigned a value that says loop, `ev = asyncio.get_event_loop()`) or runs a child script that does, or when a hook
     of its class (setUp, tearDown, setUpClass, tearDownClass) or of the module (setUpModule, tearDownModule) does, because a hook runs
     around every test it covers. A test that loops over planted defects is not one
     (loops_over_plants). Names are followed by name alone: two functions
     that share a name are followed both, so the list errs towards more cases and never fewer. A helper that the file reaches by another
-    path (a method of an object that a function returns, a clock kept in a dict) is not followed: a file
-    that has such a clock and no case at all still fails tools/test_timed_files.py, and a file that has other cases does not (#9)."""
+    path is not followed: a method of an object that a function returns (`make().wait()`) or that a classmethod makes, an object kept in
+    a dict or reached by an index (`helpers[0].wait()`), an object that a function receives with no annotation (`def use(h): h.wait()`)
+    or with an annotation that is a string or a subscript, the `__enter__` of a with over a name that holds an instance (`with h:`), an
+    instance made by `h := Helper()`, `Helper()()`, a method named by
+    `getattr` with a string no tuple of the class lists, a clock kept in a dict or listed in a tuple (`(now, tick)`), and an event
+    loop that a with binds from a value that does not say loop (`with make_runner() as r`, then `r.time()`). A file that has such a
+    clock and no case at all still fails tools/test_timed_files.py, and a file that has other cases does not (#9, #114)."""
     tree = ast.parse(source)
     trees = [tree] + [ast.parse(text) for text in siblings]
     modules, names = set(), set()
@@ -190,24 +248,73 @@ def timed_cases(source, siblings=()):
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     defs.setdefault(target.id, []).append(node)
+    loops = set().union(*(loop_names(each) for each in trees))
     # A name that a module or a class assigns a clock, or a lambda or a partial around one (`clock = time.perf_counter`), is a
-    # function that reads a clock: a test that calls `clock()` or `self.clock()` is timed (#9).
+    # function that reads a clock: a test that calls `clock()` or `self.clock()` is timed (#9). So is a name assigned under an if or a
+    # try, with an annotation, or in a tuple, and an attribute assigned anywhere (`self.clock = time.monotonic` in an `__init__`, #114).
     for each in trees:
-        for holder in [each] + [n for n in each.body if isinstance(n, ast.ClassDef)]:
-            for node in holder.body:
-                if isinstance(node, ast.Assign) and reads_a_clock(node.value, modules, names):
-                    for target in node.targets:
-                        if isinstance(target, ast.Name):
-                            defs.setdefault(target.id, []).append(node)
-    # The names of the classes of the files, and the names that hold an instance of one (`helper = Helper()`): `helper.wait()` names
-    # the method wait of a class of the file, as `self.wait()` does (#9).
+        holder_level = set()
+        for holder in [each] + [n for n in ast.walk(each) if isinstance(n, ast.ClassDef)]:
+            holder_level.update(own_statements(holder.body))
+        for node in ast.walk(each):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets, value = [node.target], node.value
+            else:
+                continue
+            if reads_a_clock(value, modules, names, loops):
+                for target in targets:
+                    for name in bound_names(target):
+                        if node in holder_level or isinstance(target, ast.Attribute):
+                            defs.setdefault(name, []).append(node)
+    # The names of the classes of the files (a nested class too), and the names that hold an instance of one (`helper = Helper()`):
+    # `helper.wait()` names the method wait of a class of the file, as `self.wait()` does (#9). An instance is kept on `self`
+    # (`self.helper = Helper()`), made by a with, an annotation, a loop, a tuple or a conditional, or declared by an annotation (#114).
     classes = {n.name for each in trees for n in ast.walk(each) if isinstance(n, ast.ClassDef)}
 
-    def made_by_a_class(value):
-        return isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in classes
+    def names_a_class(node):
+        return isinstance(node, ast.Name) and node.id in classes or isinstance(node, ast.Attribute) and node.attr in classes
 
-    objects = {t.id for each in trees for n in ast.walk(each) if isinstance(n, ast.Assign) and made_by_a_class(n.value)
-               for t in n.targets if isinstance(t, ast.Name)}
+    def class_name(node):
+        return node.id if isinstance(node, ast.Name) else node.attr
+
+    # The methods that making an object, or a with over it, runs and that read a clock themselves, kept under `Class.method`: a name
+    # that no call spells, so that the `__init__` of one class is not followed for a test that makes another. Only a method that
+    # reads the clock itself: a `__init__` that calls a method of an imported module (`claude_cli.run(...)`) would follow every
+    # method of that name and put more than a hundred cases of one file into the repeat (#114).
+    for each in trees:
+        for cls in (n for n in ast.walk(each) if isinstance(n, ast.ClassDef)):
+            for item in cls.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name in ("__init__", *ENTER_EXIT) \
+                        and (reads_a_clock(item, modules, names, loops) or runs_a_timed_child(item)):
+                    defs.setdefault(f"{cls.name}.{item.name}", []).append(item)
+
+    def holds_an_instance(value):
+        if isinstance(value, ast.Call):
+            return names_a_class(value.func)
+        if isinstance(value, ast.IfExp):
+            return holds_an_instance(value.body) or holds_an_instance(value.orelse)
+        if isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+            return any(holds_an_instance(e) for e in value.elts)
+        return False
+
+    objects = set()
+    for each in trees:
+        for node in ast.walk(each):
+            if isinstance(node, ast.Assign) and holds_an_instance(node.value):
+                for target in node.targets:
+                    objects |= bound_names(target)
+            elif isinstance(node, ast.AnnAssign) and (names_a_class(node.annotation) or node.value is not None and holds_an_instance(node.value)):
+                objects |= bound_names(node.target)
+            elif isinstance(node, ast.arg) and node.annotation is not None and names_a_class(node.annotation):
+                objects.add(node.arg)
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    if item.optional_vars is not None and holds_an_instance(item.context_expr):
+                        objects |= bound_names(item.optional_vars)
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) and holds_an_instance(node.iter):
+                objects |= bound_names(node.target)
 
     # A list or tuple of strings kept under a name (NAMES = ("a_problems", "b_problems")): a test that runs `getattr(self, name)()` over
     # `self.NAMES` calls each method it lists, and no `self.a_problems(` is written anywhere (#723).
@@ -228,15 +335,23 @@ def timed_cases(source, siblings=()):
                 listed[node] = kept
 
     def direct(node):
-        return reads_a_clock(node, modules, names) or runs_a_timed_child(node)
+        return reads_a_clock(node, modules, names, loops) or runs_a_timed_child(node)
 
     def named_by(node):
         found = set()
         for sub in ast.walk(node):
             if isinstance(sub, ast.Name) and sub.id in defs:
                 found.add(sub.id)
-            elif isinstance(sub, ast.Attribute) and (made_by_a_class(sub.value)
-                                                     or isinstance(sub.value, ast.Name) and sub.value.id in ("self", "cls", *imported, *classes, *objects)):
+            # Making an object of a class of the file runs the `__init__` of that class, and a with over a call of it runs its
+            # `__enter__` and `__exit__` (#114).
+            elif isinstance(sub, ast.Call) and names_a_class(sub.func):
+                found.update(n for n in [f"{class_name(sub.func)}.__init__"] if n in defs)
+            elif isinstance(sub, (ast.With, ast.AsyncWith)):
+                found.update(f"{class_name(i.context_expr.func)}.{m}" for i in sub.items
+                             if isinstance(i.context_expr, ast.Call) and names_a_class(i.context_expr.func)
+                             for m in ENTER_EXIT if f"{class_name(i.context_expr.func)}.{m}" in defs)
+            elif isinstance(sub, ast.Attribute) and (holds_an_instance(sub.value) or names_a_class(sub.value) or bound_names(sub.value) & objects
+                                                     or isinstance(sub.value, ast.Name) and sub.value.id in ("self", "cls", *imported)):
                 if sub.attr in defs:
                     found.add(sub.attr)
                 # Only a function can be run by its name: a string constant of the module that a tuple lists is no method (#13).
