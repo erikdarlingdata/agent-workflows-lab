@@ -2685,6 +2685,26 @@ INSTALL_PLANTS = [
      "CREATE CREDENTIAL missed_run_alarm_credential WITH IDENTITY = N'$(proxy_account)', SECRET = N'x'"),
     ("the changed credential gets no password", "install", "ALTER CREDENTIAL missed_run_alarm_credential WITH IDENTITY = N'$(proxy_account)', SECRET = N'$(proxy_password)'",
      "ALTER CREDENTIAL missed_run_alarm_credential WITH IDENTITY = N'$(proxy_account)', SECRET = N'x'"),
+    # From field-1's review of PR 31, round 2 (Low 2): the CATCH of the REVERT loop, and the second message of 50113.
+    ("the revert loop never keeps the error of REVERT", "install", "BEGIN CATCH SELECT @revert_error = ERROR_MESSAGE(); END CATCH;", "BEGIN CATCH SELECT @revert_error = NULL; END CATCH;"),
+    ("the message of 50113 leaves out the error of REVERT", "install", "ISNULL(N' The error of REVERT: ' + @revert_error, N'')", "N''"),
+    # The job, the schedule, the proxy login and the output path that the script must not take over or cut (the review wave of 12-09).
+    ("the stop for a job of this name leaves out the owner", "install", "AND ( j.owner_sid <> 0x01 OR j.start_step_id", "AND ( j.start_step_id"),
+    ("the stop for a job of this name leaves out the start step", "install", "OR j.start_step_id <> 1 OR j.delete_level", "OR j.delete_level"),
+    ("the stop for a job of this name leaves out the delete level", "install", "OR j.delete_level <> 0 OR EXISTS", "OR EXISTS"),
+    ("the stop for a job of this name leaves out the other steps", "install", "AND js.step_id <> 1 ) ) ) BEGIN THROW 50114", "AND js.step_id <> 99 ) ) ) BEGIN THROW 50114"),
+    ("the stop for a schedule of this name leaves out the owner", "install", "AND s.owner_sid <> 0x01 AND s.owner_sid <> SUSER_SID() )", "AND 1 = 0 )"),
+    ("the stop for a schedule of this name leaves out the second schedule of that name", "install", "WHERE s.name = N'missed-run-alarm hourly' ) > 1 OR EXISTS",
+     "WHERE s.name = N'missed-run-alarm hourly' ) > 99 OR EXISTS"),
+    ("the stop for another schedule of the job is gone", "install", "AND s.name <> N'missed-run-alarm hourly' ) BEGIN THROW 50115", "AND s.name <> N'x' ) BEGIN THROW 50115"),
+    ("the stop for a disabled proxy login leaves out the disabled flag", "install", "AND sp.is_disabled = 1 )", "AND sp.is_disabled = 0 )"),
+    ("the stop for a long alarm_folder is off by one", "install", "> 200 BEGIN THROW 50117", "> 201 BEGIN THROW 50117"),
+    ("the schedule is attached by name", "install", "sp_attach_schedule @job_name = @job_name, @schedule_id = @schedule_id;",
+     "sp_attach_schedule @job_name = @job_name, @schedule_name = @schedule_name;"),
+    ("the id of a new schedule is not taken from sp_add_schedule", "install", "@schedule_id = @schedule_id OUTPUT", "@schedule_id = @schedule_id"),
+    ("the last row has no schedule_enabled", "install", ", schedule_enabled = s.enabled", ""),
+    ("a disabled job is not warned about", "install", "j.enabled = 0 ) BEGIN RAISERROR(N'Warning: the job", "j.enabled = 5 ) BEGIN RAISERROR(N'Warning: the job"),
+    ("a disabled schedule is not warned about", "install", "s.enabled = 0 ) BEGIN RAISERROR(N'Warning: the schedule", "s.enabled = 5 ) BEGIN RAISERROR(N'Warning: the schedule"),
 ]
 
 
@@ -3022,6 +3042,7 @@ def install_problems(install, live):
     if parameters.group(1) not in live:
         problems.append("the parameter list of the live test is not the one of the install script")
     problems.extend(round_one_problems(install, check.group(1)))
+    problems.extend(job_problems(install))
     return problems
 
 
@@ -3031,8 +3052,11 @@ NAME_CALLS = (("p.name", "LOGIN", "IMPERSONATE"), ("p.name", "LOGIN", "ALTER"), 
 # The catch of the proxy block, in three pieces: the revert with its cap, the drop of a login that this run made, and the rethrow.
 CATCH_REVERT = re.compile(
     r"END TRY BEGIN CATCH SELECT @caught_message = ERROR_MESSAGE\(\); WHILE SUSER_SNAME\(\) <> ORIGINAL_LOGIN\(\) AND @revert_passes < 8 AND @revert_error IS NULL BEGIN "
-    r"SELECT @revert_passes = @revert_passes \+ 1; BEGIN TRY REVERT; END TRY BEGIN CATCH .*? END CATCH; END; "
-    r"IF SUSER_SNAME\(\) <> ORIGINAL_LOGIN\(\) BEGIN .*? THROW 50113, @message, 1; END; ")
+    # The CATCH of the REVERT and the message of 50113 are matched as written, with no wildcard over them: a loop that never keeps the REVERT
+    # error (@revert_error = NULL), or a message that leaves it out, would otherwise pass (field-1's finding Low 2 on PR 31, round 2).
+    r"SELECT @revert_passes = @revert_passes \+ 1; BEGIN TRY REVERT; END TRY BEGIN CATCH SELECT @revert_error = ERROR_MESSAGE\(\); END CATCH; END; "
+    r"IF SUSER_SNAME\(\) <> ORIGINAL_LOGIN\(\) BEGIN SELECT @message = N'The script could not stop running as ' \+ ISNULL\(SUSER_SNAME\(\), N'NULL'\) \+ "
+    r"N'[^']*' \+ ISNULL\(@caught_message, N'NULL'\) \+ ISNULL\(N' The error of REVERT: ' \+ @revert_error, N''\); THROW 50113, @message, 1; END; ")
 CATCH_DROP = re.compile(
     r"IF @made_login = 1 BEGIN SELECT @sql = N'DROP LOGIN ' \+ QUOTENAME\(@proxy_account\) \+ N';'; BEGIN TRY EXECUTE sys\.sp_executesql @sql; "
     r"END TRY BEGIN CATCH SELECT @message = N'The login ' \+ QUOTENAME\(@proxy_account\) \+ N'[^']*'; PRINT @message; END CATCH; END; THROW; END CATCH;")
@@ -3057,6 +3081,46 @@ def round_one_problems(install, check):
         problems.append("the CATCH of the proxy block does not drop a login made by this run, name it when the drop fails, and rethrow")
     if install.count("$(proxy_password)") != 2 or install.count("SECRET = N'$(proxy_password)'") != 2:
         problems.append("the password variable is not in the code exactly twice, both as SECRET = N'<variable>'")
+    return problems
+
+
+JOB_STOP = (
+    r"IF EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobs AS j WHERE j\.name = N'missed-run-alarm' AND \( j\.owner_sid <> 0x01 OR j\.start_step_id <> 1 "
+    r"OR j\.delete_level <> 0 OR EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobsteps AS js WHERE js\.job_id = j\.job_id AND js\.step_id <> 1 \) \) \) "
+    r"BEGIN THROW 50114,")
+SCHEDULE_STOP = (
+    r"IF EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = N'missed-run-alarm hourly' AND s\.owner_sid <> 0x01 "
+    r"AND s\.owner_sid <> SUSER_SID\(\) \) OR \( SELECT COUNT_BIG\(\*\) FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = N'missed-run-alarm hourly' \) > 1 "
+    r"OR EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobs AS j JOIN msdb\.dbo\.sysjobschedules AS jsc ON jsc\.job_id = j\.job_id "
+    r"JOIN msdb\.dbo\.sysschedules AS s ON s\.schedule_id = jsc\.schedule_id WHERE j\.name = N'missed-run-alarm' AND s\.name <> N'missed-run-alarm hourly' \) "
+    r"BEGIN THROW 50115,")
+# The login that exists and is disabled, stopped inside the TRY of the proxy block, right after the login is made or found.
+LOGIN_STOP = (
+    r"SELECT @made_login = 1; END; IF EXISTS \( SELECT 1/0 FROM sys\.server_principals AS sp WHERE sp\.principal_id = SUSER_ID\(@proxy_account\) "
+    r"AND sp\.is_disabled = 1 \) BEGIN SELECT @message = [^;]*; THROW 50116, @message, 1; END;")
+
+
+def job_problems(install):
+    """The stops that keep the script from taking over a job or a schedule of its names that it did not make, from a proxy login that is
+    disabled and from a step output path that msdb would cut, and the schedule that is taken by its id, in the single-spaced text of the
+    install script (the review wave of 12-09). Each stop is bound to its own condition, so a THROW that is never reached does not count."""
+    problems = []
+    if not re.search(JOB_STOP, install):
+        problems.append("a job named missed-run-alarm that has another owner, step, start step or delete level does not stop with 50114")
+    if not re.search(SCHEDULE_STOP, install):
+        problems.append("a schedule of this name that belongs to another login or exists twice, or another schedule of the job, does not stop with 50115")
+    if not re.search(LOGIN_STOP, install):
+        problems.append("a disabled proxy login does not stop with 50116 before its rights are read")
+    if "IF LEN(N'$(alarm_folder)\\state\\job-output.txt') > 200 BEGIN THROW 50117," not in install:
+        problems.append("an alarm_folder that makes the output path longer than 200 characters does not stop with 50117")
+    if "@schedule_id = @schedule_id OUTPUT" not in install or "sp_attach_schedule @job_name = @job_name, @schedule_id = @schedule_id;" not in install:
+        problems.append("the schedule is not taken from sp_add_schedule and attached by its id")
+    if "schedule_enabled = s.enabled" not in install:
+        problems.append("the last row does not show schedule_enabled")
+    if not re.search(r"j\.enabled = 0 \) BEGIN RAISERROR\(N'Warning: the job [^']*', 0, 1\) WITH NOWAIT; END;", install):
+        problems.append("a disabled job is not warned about")
+    if not re.search(r"s\.enabled = 0 \) BEGIN RAISERROR\(N'Warning: the schedule [^']*', 0, 1\) WITH NOWAIT; END;", install):
+        problems.append("a disabled schedule is not warned about")
     return problems
 
 
