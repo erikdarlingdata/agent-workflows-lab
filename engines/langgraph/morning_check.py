@@ -811,6 +811,11 @@ SDDL_RIGHTS = {
     "GA": 0x10000000, "GR": 0x80000000, "GW": 0x40000000, "GX": 0x20000000,
     "FA": 0x1F01FF, "FR": 0x120089, "FW": 0x120116, "FX": 0x1200A0,
     "SD": 0x10000, "RC": 0x20000, "WD": 0x40000, "WO": 0x80000,
+    # The names of the directory service rights, which SDDL also writes for the bits of a file or a folder (0x1 to 0x100): LC is
+    # 0x4, add subdirectory, which icacls writes for the standard `Users:(CI)(AD)` entry of a drive root (without it a folder
+    # that inherits only that entry was refused as a right it does not know, #58). And the key rights.
+    "CC": 0x1, "DC": 0x2, "LC": 0x4, "SW": 0x8, "RP": 0x10, "WP": 0x20, "DT": 0x40, "LO": 0x80, "CR": 0x100,
+    "KA": 0xF003F, "KR": 0x20019, "KW": 0x20006, "KX": 0x20019,
 }
 # System, Administrators, Creator Owner (an entry that gives rights to the account that makes a file in the folder, which is
 # the current user) and Owner Rights, by name and by SID, and the built-in Administrator account (LA: RID 500 of the machine,
@@ -839,6 +844,60 @@ def windows_user_sid():
         return None
     fields = done.stdout.strip().strip('"').split('","')
     return fields[-1] if done.returncode == 0 and len(fields) == 2 and fields[-1].startswith("S-1-") else None
+
+
+# The owners of a folder or a file that are trusted, as SDDL writes an owner: System, Administrators and the built-in
+# Administrator account (LA), by alias and by SID, and the current user by its own SID. The owner can change the rights of
+# what it owns (and so give itself, or any account, a read entry that files made in a folder inherit), so any other owner is
+# refused. Creator Owner and Owner Rights are no owners (they are names of an entry), so an owner written so is refused too.
+OWNERS_TRUSTED = ("SY", "BA", "LA", "S-1-5-18", "S-1-5-32-544")
+
+
+def windows_owner(path):
+    """The owner of path as SDDL writes it (a two letter name such as BA, or a SID), or None when Windows does not say, as
+    `windows_owner` of engines/sql-agent/run_alarm.py (#488). icacls /save writes the DACL and not the owner, so the owner is
+    read here, by SID and so in no language."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        owner_information = 1
+        advapi.GetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                            ctypes.POINTER(wintypes.DWORD)]
+        advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+            ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+        kernel.LocalFree.argtypes = [ctypes.c_void_p]
+        needed = wintypes.DWORD(0)
+        advapi.GetFileSecurityW(path, owner_information, None, 0, ctypes.byref(needed))
+        if needed.value == 0:
+            return None
+        descriptor = ctypes.create_string_buffer(needed.value)
+        if not advapi.GetFileSecurityW(path, owner_information, descriptor, needed, ctypes.byref(needed)):
+            return None
+        text = ctypes.c_void_p()
+        if not advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, owner_information,
+                                                                           ctypes.byref(text), None):
+            return None
+        try:
+            value = ctypes.wstring_at(text.value)
+        finally:
+            kernel.LocalFree(text)
+    except (AttributeError, OSError, ValueError):
+        return None
+    found = re.match(r"^O:(S-[0-9-]+|[A-Z]{2})$", value)
+    return found.group(1) if found else None
+
+
+def owner_reason(owner, user_sid):
+    """Why the owner of a folder or file is refused, or None when it is the user's SID or one of OWNERS_TRUSTED. The match is
+    exact: a SID in lower case, a SID with another digit and an alias in lower case are other owners. None (the owner could
+    not be read) and an empty owner are refused."""
+    if not owner:
+        return "its owner could not be read"
+    if owner == user_sid or owner in OWNERS_TRUSTED:
+        return None
+    return f"{owner} owns it"
 
 
 def readers_in_sddl(sddl, user_sid, of_file=False):
@@ -888,8 +947,9 @@ def readers_in_sddl(sddl, user_sid, of_file=False):
 
 def windows_folder_reason(folder, of_file=False):
     """Why an account other than the current user, System and Administrators can read a file made in folder, or why that
-    could not be told, or None. With of_file the path is the checkpoint file itself, and the rights read are the file's
-    own (readers_in_sddl counts every allow entry of a file). SQLite makes the -wal, -shm and -journal files of the checkpoint file with the rights the
+    could not be told, or None. The owner is read too (windows_owner) and refused unless it is the user, System, Administrators
+    or the built-in Administrator account (OWNERS_TRUSTED). With of_file the path is the checkpoint file itself, and the
+    rights read are the file's own (readers_in_sddl counts every allow entry of a file). SQLite makes the -wal, -shm and -journal files of the checkpoint file with the rights the
     folder gives (they do not copy the file's own), so the folder decides who reads the night's answers and the approver's
     token while the engine runs. icacls /save writes SIDs, so the answer does not depend on the language of Windows."""
     user_sid = windows_user_sid()
@@ -903,9 +963,17 @@ def windows_folder_reason(folder, of_file=False):
             if done.returncode != 0:
                 return f"its rights could not be read: icacls exit code {done.returncode}"
             data = Path(saved).read_bytes()
-            # icacls /save writes UTF-16 with no byte order mark.
+            # icacls /save writes UTF-16-LE with no byte order mark. It is told from the bytes as a whole (a mark, or a zero
+            # byte anywhere in an even length: the DACL line is ASCII, so each of its characters has a zero high byte), not
+            # from the second byte: a leaf name that starts at U+0100 or above (Cyrillic, CJK, emoji) has no zero there (#58).
             # Split at "\n" only: str.splitlines also breaks at U+0085, U+2028 and U+2029, which a Windows name may hold.
-            lines = (data.decode("utf-16-le") if data[1:2] == b"\x00" else data.decode("utf-8-sig")).split("\n")
+            if data[:2] == b"\xff\xfe":
+                text = data.decode("utf-16")
+            elif len(data) % 2 == 0 and b"\x00" in data:
+                text = data.decode("utf-16-le")
+            else:
+                text = data.decode("utf-8-sig")
+            lines = text.split("\n")
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             return f"its rights could not be read: {type(e).__name__}"
     # icacls /save writes the name of the object (its leaf name, and an empty line for a drive root), then its DACL. The name
@@ -919,8 +987,13 @@ def windows_folder_reason(folder, of_file=False):
     except ValueError as e:
         return f"its rights could not be read: {e}"
     if of_file:
-        return f"{', '.join(readers)} can still read or change it" if readers else None
-    return f"{', '.join(readers)} can read or change what is made in it" if readers else None
+        if readers:
+            return f"{', '.join(readers)} can still read or change it"
+    elif readers:
+        return f"{', '.join(readers)} can read or change what is made in it"
+    # The owner can change the rights of what it owns, so an owner other than the user, System and Administrators is a
+    # reader of the files made in the folder (it can add an entry that they inherit) and of the file (#58).
+    return owner_reason(windows_owner(str(folder)), user_sid)
 
 
 def checkpoint_file(path, command):
@@ -937,6 +1010,8 @@ def checkpoint_file(path, command):
       this user, System and Administrators is refused. A file that is there keeps the rights it had where it was made (a
       file moved from an open folder into a private one still has them), so it is limited to this user by SID, as a file
       `run` makes is (private_file), and refused when that fails. `state` writes nothing and is not checked.
+    - `run` on a file that is there, after the checks above: the night gets a new file, moved over the old name
+      (new_night_file), so an account that opened the old file earlier does not see the token that is written later.
     Anything that is not a regular file (a folder given by a slip) is left to SQLite, which fails with its own line."""
     mode = "rwc" if command == "run" else "rw"
     target = Path(path).expanduser().resolve()
@@ -952,7 +1027,10 @@ def checkpoint_file(path, command):
     else:
         narrow_existing_file(target)
     if command == "run":
-        private_file(target)
+        if target.is_file():
+            new_night_file(target)
+        else:
+            private_file(target)
     uri = f"{target.as_uri()}?mode={mode}"
     return sqlite3.connect(uri, uri=True, check_same_thread=False)
 
@@ -1004,12 +1082,51 @@ def private_file(path):
         raise CheckpointRefused(f"Checkpoint file not made: {path} could not be limited to the current user")
 
 
+def new_night_file(path):
+    """`run` on a checkpoint file that is there: the night gets a new file, moved over the old name (#58). Rights are checked
+    when a handle opens, so an account that held a read entry on the old file can open it before the run and keep the
+    handle, and the narrowing or the limit of the old file does not stop it reading the approver's token that is written
+    later. The new file is made in the same folder by private_file (so by this user, with the checks of a file `run` makes),
+    the checkpoint is copied into it with SQLite's own backup (a copy of the bytes would leave out what a stopped night's
+    -wal file holds), the old -wal and -shm files are removed so that SQLite cannot replay them onto the new file, and the new
+    file is moved over the old name, so an early handle stays on the old file. checkpoint_file has checked the folder, and
+    the old file has been narrowed (POSIX) or limited to the user (Windows) first, which also refuses a file that another
+    account owns, as the content of such a file is not copied forward.
+    Any failure (the copy, a delete, the move: on Windows another open handle makes the replace fail) is CheckpointRefused,
+    with the new file gone, before any token is written, and the run never goes on with the old file."""
+    new = path.with_name(f"{path.name}.{os.urandom(6).hex()}.new")
+    private_file(new)
+    try:
+        source = sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True)
+        try:
+            target = sqlite3.connect(f"{new.as_uri()}?mode=rw", uri=True)
+            try:
+                source.backup(target)
+            finally:
+                target.close()
+        finally:
+            source.close()
+        for side in ("-wal", "-shm"):
+            Path(f"{path}{side}").unlink(missing_ok=True)
+        os.replace(new, path)
+    except (OSError, sqlite3.Error) as e:
+        for leftover in (new, Path(f"{new}-wal"), Path(f"{new}-shm")):
+            try:
+                leftover.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise CheckpointRefused(f"Checkpoint file not opened: {path} could not be replaced by a new file for this night: "
+                                f"{type(e).__name__}") from None
+
+
 def limit_to_user(path):
     """Leaves a file on Windows readable by the current user only, by SID (a bare user name can be a local account of that
     name, or the machine account when the task runs as SYSTEM), and System, Administrators and Owner Rights as in
     READERS_TRUSTED. `/inheritance:r /grant:r` alone drops the inherited entries and keeps the file's own entries for other
     accounts, so the file's rights are first reset (every entry becomes inherited, from a folder that checkpoint_file has
-    checked), then limited, and then read back: the file is refused when any other account still holds an allow entry.
+    checked), then limited, and then read back: the file is refused when any other account still holds an allow entry that
+    gives it a read, a write or the change of rights (Creator Owner and Owner Rights are trusted, as in READERS_TRUSTED), or
+    when its owner is not the user, System, Administrators or the built-in Administrator account (OWNERS_TRUSTED).
     True when all of it held, False when whoami gave no SID, icacls is not there or failed in any step, or another account
     still has a right (an account that cannot change the file's rights gets a False too)."""
     sid = windows_user_sid()
