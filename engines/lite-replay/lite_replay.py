@@ -348,11 +348,16 @@ class ReplayHandler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):  # a body nested past the recursion limit is refused like any other bad JSON
             self._send(400, rpc_error(None, -32700, "the request is not JSON"))
             return
-        response = self.replay.handle(request)
-        if response is None:
-            self._send(202)
-        else:
-            self._send(200, response)
+        try:
+            response = self.replay.handle(request)
+            if response is None:
+                self._send(202)
+            else:
+                self._send(200, response)
+        except RecursionError:
+            # On Python 3.10 and 3.11 an `id` that nests just under the limit parses, and the answer that echoes it is nested one
+            # level deeper, so json.dumps in _send hits the limit and nothing has been written yet. The same 400 as the parse gives.
+            self._send(400, rpc_error(None, -32700, "the request is not JSON"))
 
     def log_message(self, fmt, *args):
         pass  # the log would hold the paths of calls, and nothing reads it
