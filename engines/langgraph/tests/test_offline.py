@@ -897,7 +897,7 @@ def main():
     # 8. The first run of the README, on the shipped steps file with no SQL Server, and its plant.
     first_run_case(results)
     home_env_everywhere(results)
-    return 0 if all(results.values()) and len(results) == 18 + len(REAL) + len(NIGHT_NEW) else 1
+    return 0 if all(results.values()) and len(results) == 19 + len(REAL) + len(NIGHT_NEW) else 1
 
 
 if __name__ == "__main__":
