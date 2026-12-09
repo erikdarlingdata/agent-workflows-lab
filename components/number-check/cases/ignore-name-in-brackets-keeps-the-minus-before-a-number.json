@@ -1,0 +1,20 @@
+{
+  "description": "A name in brackets keeps its closing bracket when blanked. In 'On [Orders2024]-5 rows.' the bracket stands before the hyphen, so the hyphen is a minus and the number is -5. The data holds 5, so -5 is unsupported, as it is with the name in place.",
+  "input": {
+    "data": {
+      "rows": 5
+    },
+    "ignore": [
+      "[Orders2024]"
+    ],
+    "report": "On [Orders2024]-5 rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "-5"
+    ]
+  }
+}

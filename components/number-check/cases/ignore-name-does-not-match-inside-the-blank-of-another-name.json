@@ -1,0 +1,21 @@
+{
+  "description": "Each name is found in the report as it is written, never in the blank of another name. With the names 'Q1 _' and '_ 5k', the first is blanked in 'On Q1 _ 5k reads and 3 waits.' and the second would match the last underscore of that blank and the ' 5k' after it. The second overlaps a blank, so it is left alone and the 5k stays unsupported.",
+  "input": {
+    "data": {
+      "waits": 3
+    },
+    "ignore": [
+      "Q1 _",
+      "_ 5k"
+    ],
+    "report": "On Q1 _ 5k reads and 3 waits."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 2,
+    "unsupported": [
+      "5k"
+    ]
+  }
+}

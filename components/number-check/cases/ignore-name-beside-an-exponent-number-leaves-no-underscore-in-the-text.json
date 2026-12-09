@@ -1,0 +1,20 @@
+{
+  "description": "A blanked name must not show in the text of an unreadable number beside it. In 'Load 5e3%[Srv01] rows.' the number 5e3% cannot be read, and its text in the unsupported list and in the message is 5e3%, with no underscores from the blanked name.",
+  "input": {
+    "data": {
+      "d": 1
+    },
+    "ignore": [
+      "[Srv01]"
+    ],
+    "report": "Load 5e3%[Srv01] rows."
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "checked": 1,
+    "unsupported": [
+      "5e3%"
+    ]
+  }
+}

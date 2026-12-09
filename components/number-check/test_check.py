@@ -30,9 +30,9 @@ CHECK = os.path.join(HERE, "check.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 186
+MIN_CASES = 192
 
-PLANTED_DEFECTS = 141
+PLANTED_DEFECTS = 143
 
 
 def load_cases():
@@ -294,7 +294,8 @@ def blanking_without(rule):
                 end = start + len(text)
                 inside = (start > 0 and report[start - 1].isalnum()) or (end < len(report) and report[end].isalnum())
                 if rule == "edges" or not inside:
-                    report = report[:start] + " " * len(text) + report[end:]
+                    fill = "".join("_" if c.isalnum() or c == "_" else c for c in text)
+                    report = report[:start] + fill + report[end:]
                     start = report.find(text, end)
                 else:
                     start = report.find(text, start + 1)
@@ -302,24 +303,37 @@ def blanking_without(rule):
     return blank
 
 
-def blanking_with_spaces(report, ignore_texts):
-    """`blank_ignored` as it was before #56: the same hits, each blanked with spaces, so the text before the next number
-    reads as if the name were not there."""
-    for text in sorted(set(ignore_texts), key=lambda name: (-len(name), name)):
-        if not (any(c.isalpha() for c in text) and any(c.isdigit() for c in text)):
-            continue
-        start = report.find(text)
-        if start == -1:
-            continue
-        tokens = check.find_tokens(report)
-        while start != -1:
-            end = start + len(text)
-            if not check.touches_a_word(report, start, end, tokens):
-                report = report[:start] + " " * len(text) + report[end:]
-                start = report.find(text, end)
-            else:
-                start = report.find(text, start + 1)
-    return report
+def blanking_filled_with(fill):
+    """`blank_ignored` with the same hits and another fill for a hit, `fill(text)`, which has the length of the name."""
+    def blank(report, ignore_texts):
+        for text in sorted(set(ignore_texts), key=lambda name: (-len(name), name)):
+            if not (any(c.isalpha() for c in text) and any(c.isdigit() for c in text)):
+                continue
+            start = report.find(text)
+            if start == -1:
+                continue
+            tokens = check.find_tokens(report)
+            while start != -1:
+                end = start + len(text)
+                if not check.touches_a_word(report, start, end, tokens):
+                    report = report[:start] + fill(text) + report[end:]
+                    start = report.find(text, end)
+                else:
+                    start = report.find(text, start + 1)
+        return report
+    return blank
+
+
+# `blank_ignored` as it was before #56: each hit blanked with spaces, so the text before the next number reads as if
+# the name were not there.
+blanking_with_spaces = blanking_filled_with(lambda text: " " * len(text))
+# `blank_ignored` in the first fix of #56: an underscore for every character of the name, punctuation too, so the
+# punctuation at the edge of a name is lost from the text beside it.
+blanking_every_character = blanking_filled_with(lambda text: "_" * len(text))
+# `blank_ignored` of the first fix of #56 with the right fill: each name is looked for in the report after the longer
+# names are blanked, so a name can match inside the blank of another.
+blanking_in_the_current_report = blanking_filled_with(
+    lambda text: "".join("_" if c.isalnum() or c == "_" else c for c in text))
 
 
 def word_edge_is_a_letter_or_digit_only(report, start, end, tokens):
@@ -853,6 +867,8 @@ DEFECTS = [
     ("a dot or a comma with a digit beyond it is an edge", "touches_a_word", word_edge_without_the_dot_or_comma_test),
     ("only a dot or a comma sees a number across the end of a hit", "touches_a_word", word_edge_without_the_end_token_test),
     ("an ignored name is blanked with spaces", "blank_ignored", blanking_with_spaces),
+    ("the punctuation of an ignored name is blanked too", "blank_ignored", blanking_every_character),
+    ("a name is found inside the blank of an earlier name", "blank_ignored", blanking_in_the_current_report),
     ("the unsupported list stops at ten", "unsupported_entries", lambda report, missing: REAL_ENTRIES(report, missing[:10])),
     ("a UTF-8 file with a byte order mark is refused", "decode", decode_without_a_byte_order_mark),
     ("a time after T in a time stamp is read as numbers", "TOKEN_PATTERN", NO_TIME_AFTER_T),
@@ -1002,6 +1018,8 @@ CAUGHT_BY = {
     "a dot or a comma with a digit beyond it is an edge": "ignore-name-does-not-cut-a-number-with-a-decimal-comma",
     "only a dot or a comma sees a number across the end of a hit": "ignore-name-does-not-cut-the-head-of-a-slashed-pair",
     "an ignored name is blanked with spaces": "ignore-name-before-a-rounded-number-does-not-make-it-approximate",
+    "the punctuation of an ignored name is blanked too": "ignore-name-with-a-punctuation-edge-keeps-the-hyphen-before-a-number",
+    "a name is found inside the blank of an earlier name": "ignore-name-does-not-match-inside-the-blank-of-another-name",
     "the unsupported list stops at ten": "many-unsupported",
     "a UTF-8 file with a byte order mark is refused": BOM_RULE,
     "a time after T in a time stamp is read as numbers": "timestamp-in-report",
