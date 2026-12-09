@@ -148,7 +148,7 @@ Every run needs the run ledger, which is a table in a SQL Server: the flow calls
 
 ### First run, with no SQL Server
 
-This run reads the recorded Lite of `engines/lite-replay`, and its model steps answer from the recorded answers of that night. It uses `engines/step-runner/steps-no-server.json`. That file is `engines/step-runner/steps.json` with `morning-check-run-ledger` and `fix-test` on a stub, and with the report step on `engines/morning-check/write_report.py`, which writes the real report with no ledger. See "First run" in `engines/langgraph/README.md`. Set up the instance first ("Set up a lab instance" above and "Push the flow"). Run each command from the root of the repository, in a terminal of its own where the text says so:
+This run reads the recorded Lite of `engines/lite-replay`, and its model steps answer from the recorded answers of that night. It uses `engines/step-runner/steps-no-server.json`. That file is `engines/step-runner/steps.json` with `morning-check-run-ledger` and `fix-test` on a stub (the `fix-test` stub runs no query and answers that this steps file has no fix test, so a home that holds the fix test settings file of the full night gets a report that says no fix test ran a variant), and with the report step on `engines/morning-check/write_report.py`, which writes the real report with no ledger. See "First run" in `engines/langgraph/README.md`. Set up the instance first ("Set up a lab instance" above and "Push the flow"). Run each command from the root of the repository, in a terminal of its own where the text says so:
 
 1. Start the recorded Lite in the first terminal. It stays running, and its first line names `http://127.0.0.1:5161/`:
 
