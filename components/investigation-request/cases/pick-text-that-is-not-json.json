@@ -1,0 +1,6 @@
+{
+  "description": "Input that is not JSON is a precondition with a JSON answer.",
+  "step": "pick",
+  "input_text": "this is not json",
+  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["the input is not JSON"]}
+}

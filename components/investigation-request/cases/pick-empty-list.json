@@ -1,0 +1,9 @@
+{
+  "description": "Lite answers empty when no request matches. That is a true negative: status empty, no request.",
+  "step": "pick",
+  "input": {
+    "list": {"status": "empty", "message": "No investigation request matches these filters.", "requests_returned": 0, "truncated": false, "requests": []},
+    "families": ["blocking"]
+  },
+  "expect": {"status": "empty", "request_id": null}
+}

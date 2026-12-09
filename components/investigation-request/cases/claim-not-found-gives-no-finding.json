@@ -1,0 +1,6 @@
+{
+  "description": "The request is gone: not_found, so no finding.",
+  "step": "to-finding",
+  "input": {"claim": {"status": "not_found", "message": "request_id is not a request id."}},
+  "expect": {"status": "empty", "no_finding": true, "reasons_contain": ["not_found"]}
+}

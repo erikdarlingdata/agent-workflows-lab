@@ -1,0 +1,6 @@
+{
+  "description": "A claimed answer with no brief has nothing for the agent: status precondition, no finding.",
+  "step": "to-finding",
+  "input": {"claim": {"status": "claimed", "request_id": "e4000000-0000-0000-0000-000000000001", "claim_id": "d4000000-0000-0000-0000-000000000001"}},
+  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["claim.brief"]}
+}

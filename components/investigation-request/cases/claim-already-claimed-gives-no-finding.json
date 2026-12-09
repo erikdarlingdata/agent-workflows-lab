@@ -1,0 +1,19 @@
+{
+  "description": "Another run holds the request: the claim answers already_claimed, so there is no finding and no page, and the agent is not started. The fixture carries a brief, which Lite does not send, so that a step that built a finding whatever the status would build one here.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "already_claimed",
+      "message": "Another claim holds a live lease on this request.",
+      "request_id": "e1000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {"id": "e1000000-0000-0000-0000-000000000001", "server": "test-server-1", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 1},
+        "alerts": [],
+        "findings": []
+      }
+    }
+  },
+  "expect": {"status": "empty", "no_finding": true, "reasons_contain": ["already_claimed"]}
+}

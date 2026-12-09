@@ -1,0 +1,43 @@
+{
+  "description": "A claimed request for Blocking Detected. The finding is of kind blocking and source alert, and the window is the hour that ends when the brief was composed (the claim time). The brief holds a time with seven fractional digits, as Lite writes it. The page is the same cut as the detail text.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c1000000-0000-0000-0000-000000000001",
+      "claim_id": "d1000000-0000-0000-0000-000000000001",
+      "lease_until": "2026-01-15T10:35:30.1234567Z",
+      "claim_count": 1,
+      "brief_format": 1,
+      "report_formats": [1],
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30.1234567Z",
+        "data_detail": "full",
+        "request": {"id": "c1000000-0000-0000-0000-000000000001", "server": "test-server-1", "display_name": "Test Server 1", "engine": "sqlserver", "family": "blocking", "first_metric": "Blocking Detected", "state": "claimed", "expires_at": "2026-01-15T14:00:00.0000000Z", "alert_count": 2},
+        "alerts": [
+          {"alert_time": "2026-01-15T10:18:00.0000000Z", "metric": "Blocking Detected", "current_value": 1, "threshold_value": 1, "muted": false, "detail_text": "1 session blocked for 74 seconds", "send_error": null, "context": []}
+        ],
+        "findings": [
+          {"category": "blocking", "headline": "One session holds a lock that others wait on", "root_fact": {"key": "blocked_sessions", "value": 3}, "severity": 0.8, "confidence": 0.7, "occurrences": 2}
+        ],
+        "hints": []
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "cut": false,
+    "omitted": {},
+    "finding": {
+      "id": "c1000000-0000-0000-0000-000000000001",
+      "kind": "blocking",
+      "source": "alert",
+      "server": "test-server-1",
+      "display_name": "Test Server 1",
+      "window_start": "2026-01-15T09:20:30Z",
+      "window_end": "2026-01-15T10:20:30Z"
+    },
+    "page_keys": ["alerts", "findings", "hints", "request"]
+  }
+}

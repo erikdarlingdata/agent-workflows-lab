@@ -1,0 +1,6 @@
+{
+  "description": "Lite refused the claim (status invalid, an agent_id it does not accept): status precondition, no finding.",
+  "step": "to-finding",
+  "input": {"claim": {"status": "invalid", "message": "agent_id: 1-64 letters, digits, '.', '_', ':' or '-'.", "hints": {"parameter": "agent_id"}}},
+  "expect": {"status": "precondition", "no_finding": true, "reasons_contain": ["invalid"]}
+}

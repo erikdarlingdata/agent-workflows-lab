@@ -1,0 +1,13 @@
+{
+  "description": "An answer with rows and no status word is not a list answer of Lite. The step does not guess: status precondition, no request.",
+  "step": "pick",
+  "input": {
+    "list": {
+      "requests": [
+        {"request_id": "b3000000-0000-0000-0000-000000000001", "server_name": "test-server-1", "family": "blocking", "state": "open", "opened_at": "2026-01-15T10:00:00Z"}
+      ]
+    },
+    "families": ["blocking"]
+  },
+  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["status none"]}
+}

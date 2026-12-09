@@ -1,0 +1,15 @@
+{
+  "description": "A list that Lite could not read (status unavailable) is not an empty queue, and rows beside it are not read: status precondition, no request. The rows are in the fixture so that a pick that ignores the status would take one.",
+  "step": "pick",
+  "input": {
+    "list": {
+      "status": "unavailable",
+      "message": "The investigation store is not ready.",
+      "requests": [
+        {"request_id": "b2000000-0000-0000-0000-000000000001", "server_name": "test-server-1", "family": "blocking", "state": "open", "opened_at": "2026-01-15T10:00:00Z"}
+      ]
+    },
+    "families": ["blocking"]
+  },
+  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["status unavailable"]}
+}

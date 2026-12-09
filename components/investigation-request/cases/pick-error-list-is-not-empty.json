@@ -1,0 +1,9 @@
+{
+  "description": "Lite's failure envelope (status error, a message, no data) is not an empty queue: status precondition, no request.",
+  "step": "pick",
+  "input": {
+    "list": {"status": "error", "message": "Error during list_investigation_requests: the store did not answer", "hints": {"operation": "list_investigation_requests"}},
+    "families": ["blocking"]
+  },
+  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["status error"]}
+}

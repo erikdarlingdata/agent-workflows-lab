@@ -1,0 +1,6 @@
+{
+  "description": "No list answer at all is a precondition, never an empty queue.",
+  "step": "pick",
+  "input": {"families": ["blocking"]},
+  "expect": {"status": "precondition", "request_id": null, "reasons_contain": ["list is missing"]}
+}
