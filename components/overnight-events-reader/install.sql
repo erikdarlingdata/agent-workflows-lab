@@ -132,6 +132,7 @@ BEGIN
         @sh_oldest datetime2(3) = NULL,
         @sh_first_file nvarchar(400) = NULL,
         @sh_first_time datetime2(7) = NULL,
+        @sh_one_partition bit = 0,
         @sh_file_before nvarchar(400) = NULL,
         @sh_file_after nvarchar(400) = NULL,
         @sh_oldest_again datetime2(3) = NULL,
@@ -731,6 +732,13 @@ SELECT
                 SELECT
                     @sh_file_before = @sh_file;
 
+                /* One memory partition: the events of a file are in the order they were made (see the oldest time read below, #4) */
+                SELECT
+                    @sh_one_partition = 1
+                FROM sys.server_event_sessions AS m
+                WHERE m.name = N'system_health'
+                AND   m.memory_partition_mode_desc = N'NONE';
+
                 /*
                 The oldest event is read from the first file that holds an event, not
                 from every file (#629). Reading a column of every event of a
@@ -772,16 +780,52 @@ SELECT
                 deadlock events are not read with it, because there no row would read
                 as a quiet night.
                 */
+                /*
+                On the SQL Server 2022 and 2019 builds tested the pushed bound above
+                does not filter, so a first file of 300,000 events cost about 15
+                seconds of CPU on every call (#4). A session with one memory partition
+                (MEMORY_PARTITION_MODE = NONE, which is how system_health is made)
+                appends its events to one chain of buffers, so its events are in the
+                file in the order they were made, give or take the few events that
+                race for a buffer slot. The oldest time is then the minimum of the
+                first 1000 rows of the file, which the read stops after (a read of a
+                TOP row count does not decode the rest of the file). A race that
+                reorders events by more than 1000 rows can only make that minimum
+                later than the oldest event, never earlier, the direction the
+                coverage check already tolerates. A session with one partition for
+                each CPU or node writes its partitions out one after the other, so a
+                later buffer can hold older events: it keeps the minimum of the whole
+                first file. The partition mode is read from the catalog view of the
+                session, and a caller that cannot see that view (no row) takes the
+                whole-file read as well. A first file that gives no row falls through
+                to the reads below.
+                */
                 IF @sh_first_file IS NOT NULL
                 BEGIN
-                    SELECT TOP (1)
-                        @sh_first_time = f.timestamp_utc
-                    FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f;
+                    IF @sh_one_partition = 1
+                    BEGIN
+                        SELECT
+                            @sh_oldest = CONVERT(datetime2(3), MIN(p.timestamp_utc))
+                        FROM
+                        (
+                            SELECT TOP (1000)
+                                f.timestamp_utc
+                            FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f
+                        ) AS p;
+                    END;
 
-                    SELECT
-                        @sh_oldest = CONVERT(datetime2(3), MIN(f.timestamp_utc))
-                    FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f
-                    WHERE f.timestamp_utc <= @sh_first_time;
+                    IF @sh_one_partition = 0
+                    OR @sh_oldest IS NULL
+                    BEGIN
+                        SELECT TOP (1)
+                            @sh_first_time = f.timestamp_utc
+                        FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f;
+
+                        SELECT
+                            @sh_oldest = CONVERT(datetime2(3), MIN(f.timestamp_utc))
+                        FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f
+                        WHERE f.timestamp_utc <= @sh_first_time;
+                    END;
 
                     IF  @sh_oldest IS NULL
                     AND @sh_first_time IS NOT NULL
@@ -985,17 +1029,33 @@ SELECT
                     WHERE f.file_name LIKE @sh_own_like
                     AND   f.file_name NOT LIKE @sh_foreign_like;
 
-                    /* The minimum is taken at or before the first row of the file, as for the first read */
+                    /* The minimum is taken over the first rows of the file, or at or before its first row, as for the first read */
                     IF @sh_first_file IS NOT NULL
                     BEGIN
-                        SELECT TOP (1)
-                            @sh_first_time = f.timestamp_utc
-                        FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f;
+                        IF @sh_one_partition = 1
+                        BEGIN
+                            SELECT
+                                @sh_oldest_again = CONVERT(datetime2(3), MIN(p.timestamp_utc))
+                            FROM
+                            (
+                                SELECT TOP (1000)
+                                    f.timestamp_utc
+                                FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f
+                            ) AS p;
+                        END;
 
-                        SELECT
-                            @sh_oldest_again = CONVERT(datetime2(3), MIN(f.timestamp_utc))
-                        FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f
-                        WHERE f.timestamp_utc <= @sh_first_time;
+                        IF @sh_one_partition = 0
+                        OR @sh_oldest_again IS NULL
+                        BEGIN
+                            SELECT TOP (1)
+                                @sh_first_time = f.timestamp_utc
+                            FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f;
+
+                            SELECT
+                                @sh_oldest_again = CONVERT(datetime2(3), MIN(f.timestamp_utc))
+                            FROM sys.fn_xe_file_target_read_file(@sh_first_file, NULL, NULL, NULL) AS f
+                            WHERE f.timestamp_utc <= @sh_first_time;
+                        END;
 
                         /* A pushed filter that gives no row on a build where it is blind: read the whole first file */
                         IF  @sh_oldest_again IS NULL
