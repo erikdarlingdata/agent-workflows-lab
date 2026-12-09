@@ -375,8 +375,9 @@ def windows_reason(path):
                 return f"its rights could not be read: icacls exit code {code}"
             with open(saved, "rb") as handle:
                 data = handle.read()
-            # icacls /save writes UTF-16 with no byte order mark, which decode() takes for UTF-8.
-            lines = (data.decode("utf-16-le") if data[1:2] == b"\x00" else decode(data)).splitlines()
+            # icacls /save writes UTF-16 with no byte order mark, which decode() takes for UTF-8. The text is split at the line feed only:
+            # splitlines() also breaks at U+0085, U+2028 and U+2029, which a Windows name may hold, and that moves the DACL line (#65).
+            lines = (data.decode("utf-16-le") if data[1:2] == b"\x00" else decode(data)).split("\n")
         except UnicodeDecodeError:
             return "its rights could not be read: icacls wrote text that cannot be decoded"
         except (CommandMissing, CommandTimeout, OSError) as error:
