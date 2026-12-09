@@ -183,21 +183,24 @@ class WindowOfTheNight(unittest.TestCase):
 
     def test_the_same_time_and_the_same_hours_written_another_way_are_the_window(self):
         for as_of in ("2026-01-15T06:00:00+00:00", "2026-01-15T06:00:00.000Z", "2026-01-15T06:00:00.0000000Z", "2026-01-15T06:00Z",
-                      "2026-01-15T07:00:00+01:00", "2026-01-15T06:00:00", " 2026-01-15T06:00:00Z "):
-            for hours in (6, 6.0, "6"):
+                      "2026-01-15T07:00:00+01:00", " 2026-01-15T06:00:00Z "):
+            for hours in (6, 6.0, "6", " 6 ", "06"):
                 with self.subTest(as_of=as_of, hours=hours):
                     out = self.run_calls(("get_blocking_stats", {"as_of": as_of, "hours_back": hours}, {"n": 1}))
                     self.assertEqual((out["messages"], self.kept(out)), ([], [1]))
 
     def test_a_wider_hours_back_is_left_out_and_named(self):
-        for hours in (24, 7, 5, 6.5, True, None, "six"):
+        # "6h", "6 days", "+6", "6e0" and "6.0" read as 6 as a number, but Lite may read them as another window (PR 59 review).
+        for hours in (24, 7, 5, 6.5, True, None, "six", "6h", "6 days", "6 h", "+6", "6e0", "6.0", "-6", 6.0000001, float("nan"), [6]):
             with self.subTest(hours=hours):
                 out = self.run_calls(("get_blocking_stats", {"as_of": NIGHT["as_of"], "hours_back": hours}, {"n": 1}))
                 self.assertEqual((out["messages"], self.kept(out)), (
                     ["the call to get_blocking_stats was left out of the data: its hours_back is not the hours of the window"], []))
 
     def test_an_as_of_of_another_time_is_left_out_and_named(self):
-        for as_of in ("2026-01-14T06:00:00Z", "2026-01-15T06:00:01Z", "2026-01-15T06:00:00-01:00", "yesterday", "", None, 20260115):
+        # A time with no zone is left out: it is UTC on one machine and local time on another (PR 59 review).
+        for as_of in ("2026-01-14T06:00:00Z", "2026-01-15T06:00:01Z", "2026-01-15T06:00:00-01:00", "yesterday", "", None, 20260115,
+                      "2026-01-15T06:00:00", "2026-01-15T06:00", "2026-01-15T06:00:00.5"):
             with self.subTest(as_of=as_of):
                 out = self.run_calls(("get_blocking_stats", {"as_of": as_of, "hours_back": 6}, {"n": 1}))
                 self.assertEqual((out["messages"], self.kept(out)), (
@@ -244,6 +247,41 @@ class WindowOfTheNight(unittest.TestCase):
     def test_a_finding_with_no_window_in_its_investigate_block_has_nothing_to_compare_with(self):
         out = self.run_calls(("get_blocking_stats", {"as_of": "2026-01-01T00:00:00Z", "hours_back": 999}, {"n": 1}), window=False)
         self.assertEqual((out["messages"], self.kept(out)), ([], [1]))
+
+    def test_a_window_of_the_finding_that_does_not_read_leaves_every_call_out_and_names_it(self):
+        # The investigation step reads some of these shapes, so a finding that carries one has a window, and the calls
+        # are left out and not kept for want of a window to compare (PR 59 review).
+        message = ("the call to get_blocking_stats was left out of the data: "
+                   "the window of the finding does not read as two times with a zone")
+        for start, end in (("2026-01-15 00:00:00Z", "2026-01-15 06:00:00Z"), ("2026-01-15T00:00Z", "2026-01-15T06:00Z"),
+                           ("2026-01-15t00:00:00Z", "2026-01-15t06:00:00Z"), ("00:00+00:00", "06:00+00:00"),
+                           ("2026-01-15T00:00:00", "2026-01-15T06:00:00"), ("2026-01-15T00:00:00Z", None),
+                           (None, "2026-01-15T06:00:00Z"), ("2026-01-15T00:00:00Z", "soon")):
+            with self.subTest(start=start, end=end):
+                case = cb.load(cb.MC / "cases" / "check_input" / "builds-data-from-the-slice-and-tool-results.json")
+                doc = json.loads(json.dumps(case["input"]))
+                doc["finding"]["investigate"]["finding"].update(window_start=start, window_end=end)
+                doc["investigation"]["tool_data"] = [{"tool": "get_blocking_stats", "input": dict(NIGHT, server_name=self.SERVER),
+                                                      "result": {"n": 1}, "is_error": False}]
+                out = check_input.run(doc, CONFIG)
+                self.assertEqual((out["messages"], self.kept(out)), ([message], []))
+
+    def test_a_window_that_does_not_read_keeps_a_tool_that_takes_no_window(self):
+        case = cb.load(cb.MC / "cases" / "check_input" / "builds-data-from-the-slice-and-tool-results.json")
+        doc = json.loads(json.dumps(case["input"]))
+        doc["finding"]["investigate"]["finding"].update(window_start="2026-01-15 00:00:00Z", window_end="2026-01-15 06:00:00Z")
+        doc["investigation"]["tool_data"] = [{"tool": "get_collection_health", "input": {"server_name": self.SERVER},
+                                              "result": {"n": 1}, "is_error": False}]
+        out = check_input.run(doc, CONFIG)
+        self.assertEqual((out["messages"], self.kept(out)), ([], [1]))
+
+    def test_a_tool_name_that_is_not_text_is_left_out_with_the_window_check_and_does_not_stop_the_step(self):
+        # A hand-made tool_data row can carry a list for the tool: `in` a frozenset raised TypeError on it.
+        out = self.run_calls((["get_blocking_stats"], dict(NIGHT, hours_back=72), {"n": 1}), (["get_blocking_stats"], NIGHT, {"n": 2}))
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(self.kept(out), [2])
+        self.assertEqual(out["messages"], ["the call to ['get_blocking_stats'] was left out of the data: "
+                                           "its hours_back is not the hours of the window"])
 
 
 class ServerOfTheFinding(unittest.TestCase):
