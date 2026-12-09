@@ -124,6 +124,17 @@ def capped(reasons):
 
 # Input checks. Each one appends a line for every problem it finds.
 
+def fold(name):
+    """A source name in the form in which two names are compared: case folded, as fingerprint folds the source part of a key.
+    A server whose name changes only in letter case is the same source, so its open items are still checked by today's read
+    of it and not held as "not checked" until the old name is retired."""
+    return name.casefold()
+
+
+def folded(names):
+    return {fold(name) for name in names}
+
+
 def check_sources(sources, problems):
     if not isinstance(sources, dict):
         shape = ", not a list" if isinstance(sources, list) else ""
@@ -141,6 +152,13 @@ def check_sources(sources, problems):
             problems.append(f"sources.{name}.status is not one of {', '.join(STATUS_WORDS)}")
         else:
             statuses[name] = status
+    # Two names that differ only in letter case are one source (see fold), so today's read of it must be one status.
+    by_fold = {}
+    for name in statuses:
+        by_fold.setdefault(fold(name), []).append(name)
+    for names in by_fold.values():
+        if len(names) > 1:
+            problems.append(f"sources names {', '.join(sorted(names))}, which differ only in letter case; they are one source")
     return statuses
 
 
@@ -170,9 +188,11 @@ def check_retired(retired, statuses, findings, problems):
         problems.append("retired must be a list of source names")
         return set()
     names = set(retired)
-    for name in sorted(names & set(statuses)):
+    read = folded(statuses)
+    for name in sorted(n for n in names if fold(n) in read):
         problems.append(f"retired names {name}, which is in today's sources; a retired source is not read")
-    for name in sorted(names & {finding["source"] for finding in findings}):
+    found = folded(finding["source"] for finding in findings)
+    for name in sorted(n for n in names if fold(n) in found):
         problems.append(f"findings came from {name}, which is retired; a retired source is not read")
     return names
 
@@ -328,8 +348,9 @@ def is_clean_read(status):
 
 
 def source_status(statuses, name):
-    """The status of today's read of a source, or None when today did not read it."""
-    return statuses.get(name)
+    """The status of today's read of a source, or None when today did not read it. The name is compared case folded."""
+    key = fold(name)
+    return next((status for read, status in statuses.items() if fold(read) == key), None)
 
 
 def distinct_findings(findings):
@@ -355,7 +376,7 @@ def came_from_reasons(findings, statuses):
     lines = set()
     for finding in findings:
         fp, name = finding["fingerprint"], finding["source"]
-        status = statuses.get(name)
+        status = source_status(statuses, name)
         if status is None:
             lines.add(f"finding {fp} came from {name}, which is not in today's sources; it is recorded as seen")
         elif status != "ok":
@@ -368,7 +389,8 @@ def expected_sources(base, base_items, retired):
     A retired source is not expected."""
     expected = set(base["runs"][-1]["sources"]) if base and base["runs"] else set()
     expected |= {record["source"] for record in base_items.values() if record["state"] == "open"}
-    return expected - retired
+    names = folded(retired)
+    return {name for name in expected if fold(name) not in names}
 
 
 def unmatched_retired(base, base_items, retired):
@@ -376,16 +398,18 @@ def unmatched_retired(base, base_items, retired):
     the history. Such a name does nothing, so a misspelt name shows in the reasons."""
     known = set(base["runs"][-1]["sources"]) if base and base["runs"] else set()
     known |= {record["source"] for record in base_items.values()}
+    known = folded(known)
     return [
         f"retired names {name}, which matches no source of the last run and no item in the history, so it does nothing"
-        for name in sorted(retired - known)
+        for name in sorted(retired) if fold(name) not in known
     ]
 
 
 def split_retired(base_items, retired):
     """The items of a retired source leave the history. The open ones are listed once, as retired."""
-    kept = {fp: record for fp, record in base_items.items() if record["source"] not in retired}
-    gone = {fp: record for fp, record in base_items.items() if record["source"] in retired and record["state"] == "open"}
+    names = folded(retired)
+    kept = {fp: record for fp, record in base_items.items() if fold(record["source"]) not in names}
+    gone = {fp: record for fp, record in base_items.items() if fold(record["source"]) in names and record["state"] == "open"}
     return kept, gone
 
 
@@ -585,20 +609,22 @@ def evaluate(document):
     found_in = found_sources(findings)
 
     # A read that said empty and still sent findings contradicts itself, so it is not clean.
-    contradicted = {name for name, status in statuses.items() if status == "empty" and name in found_in}
+    found_folded = folded(found_in)
+    contradicted = {fold(name) for name, status in statuses.items() if status == "empty" and fold(name) in found_folded}
 
     def read_cleanly(name):
         status = source_status(statuses, name)
-        return status is not None and is_clean_read(status) and name not in contradicted
+        return status is not None and is_clean_read(status) and fold(name) not in contradicted
 
     reasons = []
     for name in sorted(statuses):
-        if name in contradicted:
+        if fold(name) in contradicted:
             reasons.append(f"{name}: today's read said empty but sent findings, so it does not count as a clean read")
         elif not read_cleanly(name):
             reasons.append(f"{name}: today's read was {statuses[name]}, so items from it that are missing today stay open as not checked")
     expected = expected_sources(base, base_items, retired)
-    for name in sorted(expected - set(statuses)):
+    read_today = folded(statuses)
+    for name in sorted(n for n in expected if fold(n) not in read_today):
         reasons.append(f"{name}: not in today's sources, so its items that are missing today stay open as not checked")
     reasons += retired_notes
     reasons += came_from_reasons(findings, statuses)
@@ -636,7 +662,7 @@ def evaluate(document):
                 resolved.append(dict(entry(fp, record, now), resolved_at=now))
             else:
                 record = hold_open(old, now)
-                not_checked.append(dict(entry(fp, record, now), source_status=statuses.get(old["source"])))
+                not_checked.append(dict(entry(fp, record, now), source_status=source_status(statuses, old["source"])))
         else:
             record = old
         items[fp] = record

@@ -73,6 +73,8 @@ For each read:
 
 The case `test-data/two-instances-one-read-fails.json` shows two instances.
 
+Source names are compared with their letter case folded, as the source part of a fingerprint is, so a server that is renamed only in letter case keeps its items: today's read of `Lab-A/deadlock` checks the open items of `lab-a/deadlock` (case `source-renamed-in-case.json`), and a name in `retired` matches in any case (case `retired-source-in-another-case.json`). Two names in `sources` that differ only in letter case are refused as a precondition, because they are one source and one read cannot have two statuses (case `sources-differing-only-in-case.json`).
+
 ## Output
 
 | Field | Meaning |

@@ -3105,9 +3105,14 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = write_report.run(doc, CONFIG, report_dir=tmp, token_reader=unreadable)
             read = write_report.run(copy.deepcopy(doc), CONFIG, report_dir=tempfile.mkdtemp(dir=tmp), token_reader=self.reader())
+            # PR 29 review, field-2 L1: the answer that refuses the input carries the reason too, after the refusal.
+            refused = write_report.run(dict(copy.deepcopy(doc), investigations="not a list"), CONFIG,
+                                       report_dir=tempfile.mkdtemp(dir=tmp), token_reader=unreadable)
+        reason = "Lite's token could not be read, so Lite's text is not shown: the Lite token command gave no token (exit code 1)"
         self.assertEqual(out["status"], "ok")
-        self.assertEqual(out["messages"], ["Lite's token could not be read, so Lite's text is not shown: "
-                                           "the Lite token command gave no token (exit code 1)"])
+        self.assertEqual(out["messages"], [reason])
+        self.assertEqual((refused["status"], refused["continue"], refused["messages"]),
+                         ("precondition", False, ["investigations must be a list", reason]))
         self.assertEqual(read["messages"], [], "a token that was read adds no message")
         self.assertEqual(cb.leaks(out), [], "the answer holds the token")
 
