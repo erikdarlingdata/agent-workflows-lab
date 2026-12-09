@@ -1,0 +1,18 @@
+{
+  "description": "The rows of key-order-a with one new value changed, from 4 to 2. The key differs from the key of key-order-a, so a rerun that sees a different change never takes the old note for it.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 2,
+        "changes": [
+          {"change_time": "2026-03-09T20:00:00.0000000", "configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "previous_capture_time": "2026-03-09T19:00:00.0000000"},
+          {"change_time": "2026-03-09T20:00:00.0000000", "configuration_name": "max degree of parallelism", "old_value_in_use": 8, "new_value_in_use": 2, "previous_capture_time": "2026-03-09T19:00:00.0000000"}
+        ]},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
+    "sets": [{"source": "server_config", "change_time": "2026-03-09T20:00:00Z", "state": "ready", "rows": 2}],
+    "different_key_from": "key-order-a-two-rows-one-set.json"}
+}

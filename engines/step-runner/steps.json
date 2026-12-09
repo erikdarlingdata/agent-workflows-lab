@@ -86,6 +86,11 @@
       "timeout_seconds": 30
     },
     {
+      "name": "run-ledger",
+      "command": ["python", "engines/morning-check/ledger_step.py", "run-ledger"],
+      "timeout_seconds": 90
+    },
+    {
       "name": "morning-check-run-ledger",
       "command": ["python", "engines/morning-check/ledger_step.py", "run-ledger"],
       "timeout_seconds": 90

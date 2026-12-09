@@ -1,0 +1,28 @@
+{
+  "why": "A bad input lists every problem, as change-significance does. A window time with no offset, a missing end, an answers value that is not an object, an unknown field and a bad config are all named. The config still has the Query Store interval, which the step now reads from the answer, so it is a field the step does not read. Nothing is judged and continue is false.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00", "end": "2026-03-09T08:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z"},
+      "confirm": {"start": "2026-03-10T08:00:00Z", "end": "2026-03-10T13:00:00Z"}
+    },
+    "answers": [],
+    "extra": 1,
+    "config": {"top_wait_types": 0, "query_store_interval_minutes": 60}
+  },
+  "expect": {
+    "status": "precondition",
+    "continue": false,
+    "outcomes": [],
+    "metrics": [],
+    "reasons_mention": [
+      "windows.baseline.start has no UTC offset",
+      "windows.current.end is not a time string",
+      "answers is not a JSON object",
+      "the input has a field this step does not read: extra",
+      "config.top_wait_types must be a whole number",
+      "config.waits is missing",
+      "config has a field this step does not read: query_store_interval_minutes"
+    ]
+  }
+}

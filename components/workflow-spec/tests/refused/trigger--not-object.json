@@ -1,0 +1,10 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": "daily",
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"}
+ ],
+ "report": []
+}

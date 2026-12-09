@@ -1,0 +1,11 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5, "manual": true},
+ "input": ["window_end"],
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window", "in": {"engine": "$engine", "execution_id": "$execution_id", "run_key": "$run_key", "run_at": "$run_at", "now": "$now", "resume_url": "$resume_url", "window_end": "$run.window_end"}}
+ ],
+ "report": []
+}

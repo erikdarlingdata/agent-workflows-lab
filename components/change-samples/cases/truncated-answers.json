@@ -1,0 +1,123 @@
+{
+  "why": "An answer that says window_truncated and starts its data after the baseline window starts does not cover that window. Points exist inside the window, but the metric is not_collected for it. An answer whose data starts exactly at the window start covers it, and an answer that says it is not truncated is taken as it is.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T08:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T08:00:00Z"},
+      "confirm": {"start": "2026-03-10T08:00:00Z", "end": "2026-03-10T13:00:00Z"}
+    },
+    "answers": {
+      "wait_stats": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "wait_types_returned": 3,
+        "truncated": false,
+        "order": "total_wait_time_ms_desc",
+        "waits": [
+          {"wait_type": "CXPACKET", "total_wait_time_ms": 300, "waiting_tasks": 10},
+          {"wait_type": "PAGEIOLATCH_SH", "total_wait_time_ms": 200, "waiting_tasks": 10},
+          {"wait_type": "SOS_SCHEDULER_YIELD", "total_wait_time_ms": 100, "waiting_tasks": 10}
+        ]
+      },
+      "wait_trend": {
+        "CXPACKET": {
+          "server": "lab-f",
+          "wait_type": "CXPACKET",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 101, "signal_wait_time_ms_per_second": 10.1, "peak_wait_time_ms_per_second": 111},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 102, "signal_wait_time_ms_per_second": 10.2, "peak_wait_time_ms_per_second": 112},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 103, "signal_wait_time_ms_per_second": 10.3, "peak_wait_time_ms_per_second": 113}
+          ],
+          "effective_start": "2026-03-09T05:00:00.0000000",
+          "window_truncated": false
+        },
+        "PAGEIOLATCH_SH": {
+          "server": "lab-f",
+          "wait_type": "PAGEIOLATCH_SH",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T05:00:00.0000000", "wait_time_ms_per_second": 90, "signal_wait_time_ms_per_second": 9.0, "peak_wait_time_ms_per_second": 100},
+            {"time": "2026-03-09T06:00:00.0000000", "wait_time_ms_per_second": 91, "signal_wait_time_ms_per_second": 9.1, "peak_wait_time_ms_per_second": 101},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 92, "signal_wait_time_ms_per_second": 9.2, "peak_wait_time_ms_per_second": 102},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 93, "signal_wait_time_ms_per_second": 9.3, "peak_wait_time_ms_per_second": 103}
+          ],
+          "effective_start": "2026-03-09T05:00:00.0000000",
+          "window_truncated": true
+        },
+        "SOS_SCHEDULER_YIELD": {
+          "server": "lab-f",
+          "wait_type": "SOS_SCHEDULER_YIELD",
+          "hours_back": 48,
+          "bucket_minutes": 30,
+          "trend": [
+            {"time": "2026-03-09T03:00:00.0000000", "wait_time_ms_per_second": 101, "signal_wait_time_ms_per_second": 10.1, "peak_wait_time_ms_per_second": 111},
+            {"time": "2026-03-10T03:00:00.0000000", "wait_time_ms_per_second": 102, "signal_wait_time_ms_per_second": 10.2, "peak_wait_time_ms_per_second": 112},
+            {"time": "2026-03-10T08:00:00.0000000", "wait_time_ms_per_second": 103, "signal_wait_time_ms_per_second": 10.3, "peak_wait_time_ms_per_second": 113}
+          ],
+          "effective_start": "2026-03-09T03:00:00.0000000",
+          "window_truncated": true
+        }
+      },
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {"time": "2026-03-09T04:00:00Z", "value": 205, "elapsed_ms_per_second": 205, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 210},
+          {"time": "2026-03-09T05:00:00Z", "value": 206, "elapsed_ms_per_second": 206, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 211},
+          {"time": "2026-03-10T03:00:00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-10T08:00:00Z", "value": 212, "elapsed_ms_per_second": 212, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 217}
+        ],
+        "effective_start": "2026-03-09T04:00:00.0000000",
+        "window_truncated": true
+      }
+    }
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": true,
+    "outcomes": [
+      {"name": "wait_time_ms_per_second:CXPACKET", "status": "ok"},
+      {
+        "name": "wait_time_ms_per_second:PAGEIOLATCH_SH",
+        "status": "not_collected",
+        "windows": {
+          "baseline": {"samples": 2, "dropped_partial": 0, "dropped_null": 0},
+          "current": {"samples": 1, "dropped_partial": 0, "dropped_null": 0},
+          "confirm": {"samples": 1, "dropped_partial": 0, "dropped_null": 0}
+        },
+        "reasons_mention": [
+          "baseline starts before 2026-03-09T05:00:00Z",
+          "window_truncated is true"
+        ]
+      },
+      {"name": "wait_time_ms_per_second:SOS_SCHEDULER_YIELD", "status": "ok"},
+      {
+        "name": "query_store_elapsed_ms_per_second",
+        "status": "not_collected",
+        "reasons_mention": [
+          "baseline starts before 2026-03-09T04:00:00Z"
+        ]
+      }
+    ],
+    "metrics": [
+      {
+        "metric": {"name": "wait_time_ms_per_second:CXPACKET", "unit": "ms"},
+        "baseline": [101],
+        "current": [102],
+        "confirm": [103],
+        "thresholds": {"min_absolute": 50, "min_relative": 0.2, "min_samples": 10}
+      },
+      {
+        "metric": {"name": "wait_time_ms_per_second:SOS_SCHEDULER_YIELD", "unit": "ms"},
+        "baseline": [101],
+        "current": [102],
+        "confirm": [103],
+        "thresholds": {"min_absolute": 50, "min_relative": 0.2, "min_samples": 10}
+      }
+    ]
+  }
+}

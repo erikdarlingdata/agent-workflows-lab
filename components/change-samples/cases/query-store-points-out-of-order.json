@@ -1,0 +1,63 @@
+{
+  "why": "The points of each window are listed out of time order. The gaps are read from the points sorted by time, so the span is 60 minutes. The samples keep the order they were listed in.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T08:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T08:00:00Z"},
+      "confirm": {"start": "2026-03-10T08:00:00Z", "end": "2026-03-10T13:00:00Z"}
+    },
+    "answers": {
+      "wait_stats": {"waits": []},
+      "wait_trend": {},
+      "query_store_duration_trend": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "database_name": null,
+        "trend": [
+          {"time": "2026-03-09T06:00:00Z", "value": 208, "elapsed_ms_per_second": 208, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 213},
+          {"time": "2026-03-09T03:00:00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-09T07:00:00Z", "value": 212, "elapsed_ms_per_second": 212, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 217},
+          {"time": "2026-03-09T04:00:00Z", "value": 205, "elapsed_ms_per_second": 205, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 210},
+          {"time": "2026-03-09T05:00:00Z", "value": 215, "elapsed_ms_per_second": 215, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 220},
+          {"time": "2026-03-10T07:00:00Z", "value": 213, "elapsed_ms_per_second": 213, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 218},
+          {"time": "2026-03-10T03:00:00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
+          {"time": "2026-03-10T05:00:00Z", "value": 214, "elapsed_ms_per_second": 214, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 219},
+          {"time": "2026-03-10T04:00:00Z", "value": 209, "elapsed_ms_per_second": 209, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 214},
+          {"time": "2026-03-10T06:00:00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
+          {"time": "2026-03-10T11:00:00Z", "value": 214, "elapsed_ms_per_second": 214, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 219},
+          {"time": "2026-03-10T08:00:00Z", "value": 211, "elapsed_ms_per_second": 211, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 216},
+          {"time": "2026-03-10T12:00:00Z", "value": 212, "elapsed_ms_per_second": 212, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 217},
+          {"time": "2026-03-10T10:00:00Z", "value": 210, "elapsed_ms_per_second": 210, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 215},
+          {"time": "2026-03-10T09:00:00Z", "value": 213, "elapsed_ms_per_second": 213, "execution_count": 100, "executions_per_second": 0.03, "peak_elapsed_ms_per_second": 218}
+        ],
+        "effective_start": "2026-03-09T03:00:00.0000000",
+        "window_truncated": false
+      }
+    }
+  },
+  "expect": {
+    "status": "not_collected",
+    "continue": true,
+    "outcomes": [
+      {"name": "wait_time_ms_per_second", "status": "not_collected", "reasons_mention": ["lists no wait type"]},
+      {
+        "name": "query_store_elapsed_ms_per_second",
+        "status": "ok",
+        "windows": {
+          "baseline": {"samples": 5, "dropped_partial": 0, "dropped_null": 0},
+          "current": {"samples": 5, "dropped_partial": 0, "dropped_null": 0},
+          "confirm": {"samples": 5, "dropped_partial": 0, "dropped_null": 0}
+        }
+      }
+    ],
+    "metrics": [
+      {
+        "metric": {"name": "query_store_elapsed_ms_per_second", "unit": "ms"},
+        "baseline": [208, 210, 212, 205, 215],
+        "current": [213, 211, 214, 209, 211],
+        "confirm": [214, 211, 212, 210, 213],
+        "thresholds": {"min_absolute": 50, "min_samples": 5}
+      }
+    ]
+  }
+}

@@ -1,0 +1,92 @@
+# workflow-spec
+
+A checker for a workflow file (schema 1): it reads one file and refuses it, with one reason for each problem, before an engine builds anything from it.
+
+| Field | Value |
+|---|---|
+| Kind | Check. |
+| Input | The path of one JSON file, the only argument. The file format is in "The file" below. The checker also reads `engines/step-runner/steps.json`, `engines/lite-replay/tools.json` and `engines/lite-replay/tools-investigation.json` for the names. |
+| Output | One JSON document on standard output: `status`, `continue` and `reasons`. A reason is one line, `<rule>: <where>: <why>`, where `<rule>` is a name from "The rules" below. |
+| Status words | `ok`: the file was read and judged. `continue` is true and `reasons` is empty when it has no problem, and `continue` is false with one reason for each problem when it has. `precondition`: the file could not be read (no file, not JSON, the wrong number of arguments, or a names file that cannot be read). `error`: the checker failed, and the reason names the exception. `empty`, `unavailable` and `not_collected` are never used. |
+| Changes | Nothing. |
+| Permissions | Read access to the file and to the three names files. No network, no database. |
+| Time limit | None of its own. It reads small files and runs no step. |
+| Test | `python components/workflow-spec/test_check_workflow.py`. It checks every file under `tests/valid/` (accepted) and `tests/refused/` (refused with the listed reasons), then plants one defect at a time in a rule and fails when the case that names it still passes. The exit code is 0 when `continue` is true, else 1. |
+
+## Lesson
+
+A workflow file that names a step that is not there, reads an answer that has not been made yet, or loops in a loop fails at run time, on the engine that happens to reach it first. The checker finds these in the file, once, for every engine, and says where.
+
+The checker judges the file alone. It does not run a step, read a tool answer or check a field of an answer: a path such as `build.output.findings` is checked up to its first name, `build`, and the rest is left to the step that writes the answer.
+
+## The file
+
+One table of the keys. An entry is an item of `parts`, `report`, `approval.then` or a `do` list. A key that is not in the table is refused.
+
+| Where | Key | Required | Holds |
+|---|---|---|---|
+| file | `schema` | yes | The number 1. |
+| file | `workflow` | yes | The ledger `workflow_name`, a non-empty string. |
+| file | `trigger` | yes | An object: exactly one of `schedule` (a cron line of five fields, UTC, split on a plain space: a tab, a no-break space or two spaces in a row does not separate fields) and `poll_minutes` (a whole number of 1 or more), and `manual` (true or false) if wanted. |
+| file | `input` | no | The keys of a manual run, as a list of names: `$run.<key>` reads one of them. |
+| file | `parts`, `report` | yes | Lists of entries. They run in this order, then `finish_run`, then `approval`. |
+| file | `ledger` | yes | An object with `step` (a `steps.json` name), `start_after` (the id of a step in `parts`, not inside a loop: `start_run` runs after it continues) and `run_key` (a path that can be read at that point). |
+| file | `approval` | no | An object with `after` (the id of a step in `parts` or `report`: the step an engine may call again for each wait, GW16), `check` and `decide` (`steps.json` names) and `then` (a list of entries). `decide` is the id of the decide step in `then`. |
+| entry | `id` | yes | Letters, digits and `_`, not starting with a digit, and unique in the whole file. |
+| entry | `step`, `tool`, `for_each` | one of them | `step` is a name in `steps.json`. `tool` is a name in `tools.json` or `tools-investigation.json`. `for_each` is a path to the list to loop over. |
+| entry | `in` | no | One path for the whole body, or a map of keys to paths and `{"value": ...}` constants. |
+| entry | `when` | no | The id of an earlier step. It must continue, or this entry is skipped. A tool or a loop has no `continue`, so it cannot be named. |
+| entry | `on_false` | no | `stop` (the default) or `go_on`. |
+| entry | `tries` | no | A whole number of 1 or more. Only on an entry that has `step`. |
+| entry | `effect` | no | `{"key": <path>, "around": [<ids>]}` (GW11). `around` names the entries just before this one in the same list, in list order, with none between. The key is read as it stands before the first of them. |
+| `for_each` entry | `as` | yes | The name of the item in the `do` list. No id of the file may use it. |
+| `for_each` entry | `do` | yes | A list of entries. None of them has `for_each`: a loop in a loop is refused (GW15), so a file loops once over flat rows. |
+| `for_each` entry | `key`, `collect` | no | `key` is a path that names each item's record. `collect` is the id of an entry in `do`: only that entry's answers are kept. |
+
+A path is `<id>.field`, `<as>.field`, `$run.<key>` or one of `$engine`, `$execution_id`, `$run_key`, `$run_at`, `$now` and `$resume_url`. A `$` value has no fields. `$run_key` is `<engine>:<execution_id>` (GW3). An `<id>` is readable when it runs earlier on every path: it is an entry before this one in the same list, or before the loop or section that holds this one. An entry inside a loop is readable only inside that loop, in later entries of its `do` list. The loop itself is readable after it, by its own id. The `as` name is readable only in the `do` list, and in `key`.
+
+## The rules
+
+Each rule has one valid and one refused file under `tests/`, and the test plants a defect in it.
+
+| Rule | Refuses |
+|---|---|
+| `file-shape` | A file that is not an object, a key that is not in the table, a missing required key, a `schema` other than 1, a bad `workflow`, `input`, `ledger` or `approval` object, and lists and objects nested deeper than 32 levels (see "Limits"). |
+| `trigger` | A trigger with both or neither of `schedule` and `poll_minutes`, a cron line that is not five fields separated by plain spaces, a key that a trigger does not have, a `poll_minutes` below 1, a `manual` that is not true or false. |
+| `entry-kind` | An entry that is not an object, a bad `id`, none or more than one of `step`, `tool` and `for_each`, a key that an entry does not have. |
+| `unique-id` | An id used twice, in any section or inside a loop. |
+| `step-name` | A `step`, `ledger.step`, `approval.check` or `approval.decide` that is not in `steps.json`. |
+| `tool-name` | A `tool` that is in neither Lite tools file. |
+| `on-false-word` | An `on_false` that is not `stop` or `go_on`. |
+| `tries-only-on-step` | `tries` on a tool or a loop, or below 1. |
+| `for-each-shape` | A loop with no `as`, an `as` that an id uses, a `do` that is not a list, and `as`, `do`, `key` or `collect` on an entry that is not a loop. |
+| `nested-for-each` | A `for_each` in a `do` list (GW15). |
+| `path-in` | A path in `in` that is not an earlier id, an `as` name in scope or an allowed `$` value, and a constant that is not `{"value": ...}`. |
+| `path-when` | A `when` that is not the id of an earlier step. |
+| `path-for-each` | A `for_each` path that does not point back. |
+| `path-key` | A `key` that does not point back. |
+| `path-collect` | A `collect` that is not an id in the loop's own `do` list. |
+| `path-run-key` | A `ledger.run_key` that reads anything that runs after `start_after`. |
+| `path-effect` | An `effect` that is not `{key, around}`, an `around` that is not a run of earlier entries of the list ending at the entry just before the carrier, or a `key` that reads what runs after the first of them. |
+| `dollar-values` | A `$` value other than the ones above, a `$run.<key>` whose key is not in `input`, and a `$` value with a field, or with a dot and no field (`$now.`). |
+| `section-order` | A path in a section that reads an id of a later section (`parts` reads `report`, `report` reads `approval.then`), and a `ledger.run_key` that reads one. |
+| `ledger-start-after` | A `start_after` that is not a step of `parts`, or is inside a loop, in `report` or in `approval.then`. |
+| `approval-after` | An `approval.after` that is not a step in `parts` or `report`. |
+
+## Limits
+
+Lists and objects may nest 32 levels deep (a real file is about 8: a loop adds 2). A file nested deeper is refused whole with one `file-shape` reason and no other, because the rules recurse into a file and a file shaped to overflow the stack would otherwise end as status `error`. JSON that the parser itself cannot read for its depth is judged the same way: status `ok`, one `file-shape` reason. The limit costs no valid file anything, since a loop in a loop is refused already (GW15) and a file needs one level of loop. It does change the reasons of a file with loops 16 deep or more: it gets the depth reason and not the `nested-for-each` ones.
+
+Time grows with the square of the length of one list of entries, because each entry rebuilds the names it can read from the entries before it. A list of tens of entries, which is what a workflow is, takes no time. Thousands of entries in one list take seconds. The checker keeps the simple scope walk and does not speed it up.
+
+## Use
+
+```
+python components/workflow-spec/check_workflow.py <workflow file>
+```
+
+```json
+{"status": "ok", "continue": false, "reasons": ["step-name: parts[1] (gate): step 'no-such-step' is not in steps.json"]}
+```
+
+An engine part reads the file only after this check answers `continue` true.

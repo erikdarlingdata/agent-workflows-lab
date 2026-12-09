@@ -1,0 +1,13 @@
+{
+  "description": "window_hours is 23 and all three reads answer empty with a full window. A set is ready from as_of minus 24 hours, so a read of 23 hours starts after the oldest ready change and every ready change is outside it. The step stops with precondition and does not call that no_change.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 23, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-09T13:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-09T13:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-09T13:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "precondition", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1,
+    "reasons_contain": ["window_hours must be at least 24, so that the reads reach the oldest ready change"]}
+}

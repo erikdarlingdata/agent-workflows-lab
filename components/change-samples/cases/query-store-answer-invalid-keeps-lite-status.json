@@ -1,0 +1,24 @@
+{
+  "why": "get_query_store_duration_trend refuses the read (status invalid). Its metric is error with the word of the read in lite_status, and it counts as unavailable for the step, so the step is unavailable with continue true.",
+  "input": {
+    "windows": {
+      "baseline": {"start": "2026-03-09T03:00:00Z", "end": "2026-03-09T08:00:00Z"},
+      "current": {"start": "2026-03-10T03:00:00Z", "end": "2026-03-10T08:00:00Z"},
+      "confirm": {"start": "2026-03-10T08:00:00Z", "end": "2026-03-10T13:00:00Z"}
+    },
+    "answers": {
+      "wait_stats": {"waits": []},
+      "wait_trend": {},
+      "query_store_duration_trend": {"status": "invalid", "message": "hours_back is outside the range this tool accepts."}
+    }
+  },
+  "expect": {
+    "status": "unavailable",
+    "continue": true,
+    "outcomes": [
+      {"name": "wait_time_ms_per_second", "status": "not_collected", "reasons_mention": ["lists no wait type"]},
+      {"name": "query_store_elapsed_ms_per_second", "status": "error", "lite_status": "invalid"}
+    ],
+    "metrics": []
+  }
+}

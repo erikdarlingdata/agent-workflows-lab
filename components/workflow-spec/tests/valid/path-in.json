@@ -1,0 +1,17 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5, "manual": true},
+ "input": ["window_end"],
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window", "in": {"window_end": "$run.window_end", "engine": "$engine"}},
+  {"id": "list", "tool": "list_servers"},
+  {"id": "each", "for_each": "list.output.servers", "as": "srv", "do": [
+   {"id": "read", "tool": "get_server_config", "in": {"server_name": "srv.server", "flag": {"value": true}}},
+   {"id": "gate", "step": "collection-health-gate", "in": "read.output"}
+  ]},
+  {"id": "build", "step": "morning-check-build-findings", "in": {"servers": "each", "window_end": "window.output.window_end"}}
+ ],
+ "report": []
+}

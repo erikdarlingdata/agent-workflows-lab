@@ -1,0 +1,23 @@
+{
+  "description": "Two sets and two skipped rows, at 20:00:00 and 20:00:00.5. The text of the later time sorts before the text of the earlier one ('.5Z' before 'Z'), so a sort on text puts the later one first. Sets and skipped rows are ordered by the instant: the whole second first. The half second is read as 500000 microseconds and written with its fraction, and each skipped row keeps its value_in_use.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 4,
+        "changes": [
+          {"change_time": "2026-03-09T20:00:00.5", "configuration_name": "beta setting", "old_value_in_use": 3, "new_value_in_use": 4, "previous_capture_time": "2026-03-09T19:00:00"},
+          {"change_time": "2026-03-09T20:00:00.5", "configuration_name": "delta setting", "old_value_in_use": 9, "new_value_in_use": 9, "previous_capture_time": "2026-03-09T19:00:00"},
+          {"change_time": "2026-03-09T20:00:00", "configuration_name": "alpha setting", "old_value_in_use": 1, "new_value_in_use": 2, "previous_capture_time": "2026-03-09T19:00:00"},
+          {"change_time": "2026-03-09T20:00:00", "configuration_name": "gamma setting", "old_value_in_use": 7, "new_value_in_use": 7, "previous_capture_time": "2026-03-09T19:00:00"}
+        ]},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
+    "sets": [
+      {"source": "server_config", "change_time": "2026-03-09T20:00:00Z", "state": "ready", "rows": 1},
+      {"source": "server_config", "change_time": "2026-03-09T20:00:00.500000Z", "state": "ready", "rows": 1}
+    ],
+    "skipped": ["gamma setting", "delta setting"], "skipped_values": [7, 9], "reason_count": 0}
+}
