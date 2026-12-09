@@ -119,7 +119,7 @@
       "1 cited value(s) or tool(s) not in the data of the calls"
     ],
     "summary_contains": [
-      "get_deadlocks was cited and has no call that gave an answer"
+      "a tool the agent named was cited and has no call that gave an answer"
     ],
     "status": "ok",
     "continue": true

@@ -99,10 +99,20 @@
   "expect": {
     "verdict": "real",
     "agent_text": true,
-    "key_numbers_contains": [
-      "more not shown"
-    ],
     "status": "ok",
-    "continue": true
+    "continue": true,
+    "key_numbers_max": 1000,
+    "evidence": [
+      [
+        "get_blocked_process_reports",
+        "... (1 more not shown)",
+        "verified"
+      ],
+      [
+        "get_blocking_stats",
+        "max_wait_seconds=42",
+        "verified"
+      ]
+    ]
   }
 }

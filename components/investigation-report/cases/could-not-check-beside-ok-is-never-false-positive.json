@@ -1,5 +1,5 @@
 {
-  "description": "could_not_check has an entry while the status says ok: the verdict is needs_person.",
+  "description": "could_not_check has an entry while the status says ok: the verdict is needs_person. The part is a tool in tool_data (its call failed), so it is named.",
   "input": {
     "claim": {
       "status": "claimed",
@@ -89,6 +89,17 @@
             "sessions": 2
           },
           "is_error": false
+        },
+        {
+          "tool": "get_deadlocks",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1
+          },
+          "result": {
+            "message": "the collector did not answer"
+          },
+          "is_error": true
         }
       ],
       "messages": []

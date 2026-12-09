@@ -97,7 +97,7 @@
   },
   "expect": {
     "verdict": "needs_person",
-    "agent_text": false,
+    "agent_text": true,
     "reasons": [
       "the verdict is a text, not real, false_positive or needs_person"
     ],

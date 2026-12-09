@@ -97,7 +97,7 @@
   },
   "expect": {
     "verdict": "needs_person",
-    "agent_text": false,
+    "agent_text": true,
     "reasons": [
       "the write-up status is a text that is not a status word, not ok"
     ],
