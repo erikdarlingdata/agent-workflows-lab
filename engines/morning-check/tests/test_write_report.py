@@ -3123,7 +3123,7 @@ class CallsLeftOutOfTheData(unittest.TestCase):
     and reasons here are made up. The label, `stopped` and the text of a finding with no left-out call are as before."""
     FINDING = "blocking-test-server-1"
     HEADING = "### blocking-test-server-1: numbers supported"
-    NOTE = "Calls left out of the data that the number check read:"
+    NOTE = "Calls that check_input left out of the data for the number check:"
     LEFT_OUT = ["the call to test_tool_alpha was left out of the data: its hours_back is not the hours of the window",
                 "the call to test_tool_beta was left out of the data: its input names a different server_name"]
 
@@ -3185,6 +3185,15 @@ class CallsLeftOutOfTheData(unittest.TestCase):
         _, md, _ = self.report({"status": "ok", "continue": True,
                                 "messages": ["the call to ![i](https://example.com/p.png) was left out of the data: it gave an error result"]})
         self.assertIn("- `the call to ![i](https://example.com/p.png) was left out of the data: it gave an error result`", md.split("\n"))
+
+    def test_a_check_input_that_stopped_gives_no_list_beside_a_number_check_answer(self):
+        # A stop message of check_input is not a note of a left-out call, so it never shows under the heading.
+        stop = {"status": "unavailable", "continue": False,
+                "messages": ["the tool data of the investigation was cut or its size is unknown, "
+                             "so the number check cannot be trusted for this finding"]}
+        _, md, js = self.report(stop)
+        self.assertNotIn("calls_left_out", self.finding(js))
+        self.assertNotIn(self.NOTE, md)
 
     def test_a_number_check_that_did_not_run_keeps_its_detail_and_adds_no_second_list(self):
         out, md, js = self.report({"status": "ok", "continue": True, "messages": self.LEFT_OUT}, number_check=None)
