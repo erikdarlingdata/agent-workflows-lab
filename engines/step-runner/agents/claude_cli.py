@@ -1086,8 +1086,9 @@ def failures_for_server(calls, server):
 
 def cited_with_only_failed_calls(result, calls, server):
     """The tools that the evidence of a write-up names, each once in the order cited, that have a call for this server
-    and no call for it that worked. A call is for this server when its server_name is the server, or when it gave no
-    server_name. A tool with no call at all is left to cited_without_a_call, and a call for another server is no call of
+    and no call for it that worked. A call is for this server when its server_name is the server (after a strip and a
+    case fold, see _server_key), or when it gave no usable server_name (missing, blank or not text, as
+    failures_for_server reads it). A tool with no call at all is left to cited_without_a_call, and a call for another server is no call of
     this one (#479)."""
     evidence = result.get("evidence") if isinstance(result, dict) else None
     cited = [e.get("tool") for e in evidence if isinstance(e, dict)] if isinstance(evidence, list) else []
@@ -1109,9 +1110,11 @@ def uncited_with_only_failed_calls(result, calls, server, tools):
 
 def cited_for_other_servers_only(result, calls, server):
     """The tools that the evidence of a write-up names, each once in the order cited, that the run called but never for
-    this server: every call of the tool gave a server_name that is another server. A call with no server_name is for this
-    server. A tool with no call at all is left to cited_without_a_call. With no server in the finding there is nothing to
-    tell a call for another server from, so nothing is named (#479)."""
+    this server: every call of the tool gave a server_name that is another server, compared after a strip and a case fold
+    (_server_key). A call with no server_name (missing) is for this server. A blank or non-text server_name is not: it
+    names no server of this run, so it is another server's, and a tool whose only calls gave such names is named here. A
+    tool with no call at all is left to cited_without_a_call. With no server in the finding there is nothing to tell a
+    call for another server from, so nothing is named (#479)."""
     if not isinstance(server, str):
         return []
     evidence = result.get("evidence") if isinstance(result, dict) else None
@@ -1121,7 +1124,10 @@ def cited_for_other_servers_only(result, calls, server):
     key = _server_key(server)
     for name, called_server, _ in calls:
         called.add(name)
-        if _is_this_server(called_server, key):
+        # Only a missing name is this server's here. A blank or non-text name is another server's, as it was before the
+        # compare was folded: _is_this_server reads it as this server's, which can only silence this line (the call is
+        # one for no usable server).
+        if called_server is None or _server_key(called_server) == key:
             mine.add(name)
     return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t in called and t not in mine))
 
