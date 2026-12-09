@@ -431,7 +431,7 @@ def server_problems(fixture):
 
 
 def workflow_problems(folder):
-    """GW12: the committed workflow files (folder/*.json) that hold a `families` or `collectors` value, as 'file: key'."""
+    """GW12: the committed workflow files (folder/*.json) that hold a `families` or `collectors` value (a key of that name that reads a step's output holds none), as 'file: key'."""
     bad = []
     for f in sorted(Path(folder).glob("*.json")) if Path(folder).is_dir() else []:
         try:
@@ -439,8 +439,14 @@ def workflow_problems(folder):
         except ValueError:
             bad.append(f"{f.name}: not JSON")
             continue
-        bad += [f"{f.name}: {k}" for k in ("families", "collectors") if any(key == k for key, _ in walk(doc))]
+        bad += [f"{f.name}: {k}" for k in ("families", "collectors") if any(key == k and not is_reference(v) for key, v in walk(doc))]
     return bad
+
+
+def is_reference(value):
+    """A dotted path to a step's output (`SO.families`, `settings.output.collectors`), which is how a workflow reads the values of
+    a settings step (GW12). A list, a number, or a word without a dot is a value that the file holds."""
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value) is not None
 
 
 def reach_problems(fixture):
@@ -569,8 +575,12 @@ def check_all(fixture_text, fresh):
         (Path(folder) / "morning-check.json").write_text(json.dumps({"schema": 1, "families": ["blocking"]}), encoding="utf-8")
         (Path(folder) / "oncall.json").write_text(json.dumps({"schema": 1, "parts": [{"in": {"collectors": []}}]}), encoding="utf-8")
         (Path(folder) / "clean.json").write_text(json.dumps({"schema": 1}), encoding="utf-8")
+        # A key of that name that reads a step's output is no value (GW12), a word is one.
+        (Path(folder) / "reads.json").write_text(json.dumps({"schema": 1, "in": {"families": "SO.families", "collectors": "SO.collectors"}}),
+                                                 encoding="utf-8")
+        (Path(folder) / "word.json").write_text(json.dumps({"schema": 1, "in": {"families": "blocking"}}), encoding="utf-8")
         planted = workflow_problems(folder)
-        ok &= flag("workflow-plant-workflow-file", planted == ["morning-check.json: families", "oncall.json: collectors"],
+        ok &= flag("workflow-plant-workflow-file", planted == ["morning-check.json: families", "oncall.json: collectors", "word.json: families"],
                    f"problems: {planted}")
     for id_ in ("gate", "write"):
         short = json.loads(fixture_text)
