@@ -9,6 +9,7 @@ planted defects replace one rule of ledger_step.py each, and each names the chec
 import contextlib
 import copy
 import json
+import locale
 import os
 import re
 import stat
@@ -265,7 +266,8 @@ def check_a_password_with_an_undecodable_byte_names_no_byte_and_no_position():
     code = "import sys; sys.stdout.buffer.write(b'pass\\x81word\\n')"
     with fake_ledger() as folder:
         out = ledger({"call": "start_run", "run_key": RUN}, dict(SETTINGS, ledger_password_command=[sys.executable, "-c", code]))
-        problems = is_exactly("the stop", (out["status"], out["continue"], procedures(folder)), ("unavailable", False, []))
+        problems = is_exactly("the stop", (out["status"], out["continue"], procedures(folder), out["messages"]),
+                              ("unavailable", False, [], ["the ledger password command gave output that could not be decoded"]))
     text = json.dumps(out)
     for part in ("0x81", "position", "byte", "codec"):
         if part in text:
@@ -1020,6 +1022,27 @@ def failed_when_nothing_was_written(out):
     return "finished" if out.get("written") else "failed"
 
 
+def password_reader_that(decode, decode_message):
+    """read_password with its decode replaced: decode(bytes) gives the text, decode_message(error) the message of a refusal."""
+    def read_password(settings):
+        if not settings.get("ledger_login"):
+            return None
+        r = subprocess.run(settings["ledger_password_command"], capture_output=True)
+        try:
+            text = decode(r.stdout)
+        except UnicodeDecodeError as e:
+            raise ledger_step.LedgerFailure("unavailable", decode_message(e)) from None
+        lines = text.strip().splitlines()
+        if r.returncode != 0 or not lines or not lines[0].strip():
+            raise ledger_step.LedgerFailure("unavailable", f"the ledger password command gave no password (exit code {r.returncode})")
+        return lines[0].strip()
+    return read_password
+
+
+def decoded_as_the_host_does(data, **options):
+    return data.decode(locale.getpreferredencoding(False), **options)
+
+
 REAL_LOGIN_SCRIPT_TEXT = login_script_text
 
 
@@ -1403,6 +1426,13 @@ DEFECTS = [
     # From round 1 of PR 688: the command line of the step passes no token reader (field-2 and field-1).
     ("the command line of the report step gives the write no token reader", (write_report, "runner_token"), None,
      "check_the_command_line_of_the_report_step_hides_the_token_of_the_runner"),
+    # From round 1 of PR 57 (field-1): the check looked only for words, so a changed message or a codec name passed.
+    ("the message of an output that could not be decoded holds the text of the decode error", "read_password",
+     password_reader_that(decoded_as_the_host_does, lambda e: f"the ledger password command gave output that could not be decoded: {e}"),
+     "check_a_password_with_an_undecodable_byte_names_no_byte_and_no_position"),
+    ("an output that could not be decoded is decoded with a replacement character and the step goes on", "read_password",
+     password_reader_that(lambda data: decoded_as_the_host_does(data, errors="replace"), lambda e: "unused"),
+     "check_a_password_with_an_undecodable_byte_names_no_byte_and_no_position"),
 ]
 
 
@@ -1422,7 +1452,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 67)
+        self.assertEqual(len(DEFECTS), 69)
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:
