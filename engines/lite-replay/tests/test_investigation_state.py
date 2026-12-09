@@ -362,7 +362,7 @@ class TheState(IncidentCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             first_line = proc.stdout.readline()
-            self.assertIn(f"night {NIGHT}, 33 tools", first_line)
+            self.assertIn(f"night {NIGHT}, 34 tools", first_line)
             port = int(first_line.split("127.0.0.1:")[1].split("/")[0])
             lite = Running.__new__(Running)
             lite.port = port
@@ -409,7 +409,7 @@ class TheNights(unittest.TestCase):
     def test_the_incident_night_lists_the_morning_tools_and_the_three_investigation_tools(self):
         replay = lite_replay.Replay(NIGHT)
         names = [t["name"] for t in replay.tools]
-        self.assertEqual(len(names), 33)
+        self.assertEqual(len(names), 34)
         self.assertEqual(names[:31], [t["name"] for t in lite_replay.load_tools()])
         self.assertEqual(names[31:], list(lite_replay.INVESTIGATION_TOOLS))
 
