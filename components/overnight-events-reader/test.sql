@@ -114,6 +114,12 @@ BEGIN
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_clash;
 
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none;
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none_first;
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none_roll;
+
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_rolled;
 
     DROP PROCEDURE IF EXISTS dbo.oer_test_reader_order_nozone;
@@ -254,6 +260,28 @@ BEGIN
     )
     BEGIN
         DROP EVENT SESSION oer_test_order ON SERVER;
+    END;
+
+    IF EXISTS
+    (
+        SELECT
+            1/0
+        FROM sys.dm_xe_sessions AS s
+        WHERE s.name = N'oer_test_none'
+    )
+    BEGIN
+        ALTER EVENT SESSION oer_test_none ON SERVER STATE = STOP;
+    END;
+
+    IF EXISTS
+    (
+        SELECT
+            1/0
+        FROM sys.server_event_sessions AS s
+        WHERE s.name = N'oer_test_none'
+    )
+    BEGIN
+        DROP EVENT SESSION oer_test_none ON SERVER;
     END;
 
     IF EXISTS
@@ -4256,7 +4284,7 @@ WITH
 
     IF @xr_head = 0
     OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_name_marker, N''))) / LEN(@xr_name_marker) <> 1
-    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_time_marker, N''))) / LEN(@xr_time_marker) <> 2
+    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_time_marker, N''))) / LEN(@xr_time_marker) <> 3
     OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_first_marker, N''))) / LEN(@xr_first_marker) <> 1
     BEGIN
         THROW 51223, N'case 22: the installed procedure has no single place that notes the file name before the oldest read, no single second read of the oldest event for the deadlock part, and not exactly one whole-file fallback after the filtered first read of the oldest event (#716), so the test cannot make its copy.', 1;
@@ -4973,7 +5001,7 @@ WITH
     IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xo_marker_name, N''))) / LEN(@xo_marker_name) < 1
     OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xo_marker_event, N''))) / LEN(@xo_marker_event) < 1
     OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_name_marker, N''))) / LEN(@xr_name_marker) <> 1
-    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_time_marker, N''))) / LEN(@xr_time_marker) <> 2
+    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xr_time_marker, N''))) / LEN(@xr_time_marker) <> 3
     BEGIN
         THROW 51250, N'case 25: the installed procedure does not name system_health and xml_deadlock_report, or has no single roll check and second oldest read, so the test cannot make its copies.', 1;
     END;
@@ -6410,6 +6438,303 @@ WITH
     END;
 
     RAISERROR(N'PASS case 30: an outcome row that starts 1 second after the first step of its run is that step''s outcome', 0, 1) WITH NOWAIT;
+
+    /*
+    Case 31 (#4, #11): the oldest time of a session with one memory partition
+    is read from the first 1000 rows of its first file, and it is the oldest
+    event of the file. The session oer_test_none has one partition and writes
+    1500 events to one file, so the first 1000 rows are not the whole file. The
+    read is checked on the value, which the cut of the read must not change.
+    The value cannot tell the read of 1000 rows from a read of the whole file
+    (the first row is the oldest in both), so two copies of the reader count
+    the rows each read touches and add the count in milliseconds to the time
+    it reads (the first read, and the second read after a roll of the files).
+    A copy then states a covered_from of the oldest event plus 1000 ms for
+    the first read and plus 2000 ms for the second, only when that read is the
+    one of the first 1000 rows: a whole-file read, a read of another row
+    count, or a branch not taken for a one-partition session gives another
+    time (#4).
+    The call cost cannot be told from this case: a file of 1500 events costs
+    less than the fixed cost of a call.
+
+    #11: whether a pushed timestamp_utc bound filters differs between builds (it
+    is ignored on the SQL Server 2022 and 2019 builds measured). The case probes
+    it on the same file: a bound 100 ns below the oldest event must give zero
+    rows, and a bound at the oldest event at least one. Only then does it check
+    that the filtered read keeps the oldest event. Where the probe shows the
+    bound is ignored, the case prints a SKIP line for that part and counts it as
+    skipped: it never passes there.
+    */
+    SELECT
+        @case = 31;
+
+    DECLARE
+        @xn_sql nvarchar(max) = NULL,
+        @xn_file nvarchar(400) = NULL,
+        @xn_pattern nvarchar(400) = NULL,
+        @xn_msg nvarchar(2000) = REPLICATE(CONVERT(nvarchar(max), N'oer test: this error fills the file of oer_test_none. '), 4),
+        @xn_loop integer = 0,
+        @xn_events bigint = 0,
+        @xn_prior bigint = -1,
+        @xn_waited integer = 0,
+        @xn_oldest7 datetime2(7) = NULL,
+        @xn_oldest datetime2(3) = NULL,
+        @xn_below bigint = NULL,
+        @xn_at bigint = NULL,
+        @xn_filtered7 datetime2(7) = NULL,
+        @xn_expected varchar(40) = NULL,
+        @xn_first_marker nvarchar(100) = N'@sh_oldest = CONVERT(datetime2(3), MIN(p.timestamp_utc))',
+        @xn_again_marker nvarchar(100) = N'@sh_oldest_again = CONVERT(datetime2(3), MIN(f.timestamp_utc))',
+        @xn_name_marker nvarchar(100) = N'@sh_file_before = @sh_file;',
+        @xn_count_sql nvarchar(max) = NULL;
+
+    SET @xn_sql = N'
+CREATE EVENT SESSION
+    oer_test_none
+ON SERVER
+    ADD EVENT sqlserver.error_reported
+    (
+        WHERE error_number = 51997
+    )
+    ADD TARGET package0.event_file
+    (
+        SET filename = N''oer_test_none_' + CONVERT(nvarchar(20), DATEDIFF(SECOND, '20260101', SYSUTCDATETIME())) + N'.xel'',
+            max_file_size = 8,
+            max_rollover_files = 5
+    )
+WITH
+    (MAX_MEMORY = 4096 KB, MAX_DISPATCH_LATENCY = 1 SECONDS, MEMORY_PARTITION_MODE = NONE, STARTUP_STATE = OFF);';
+
+    EXECUTE sys.sp_executesql
+        @xn_sql;
+
+    ALTER EVENT SESSION oer_test_none ON SERVER STATE = START;
+
+    SELECT
+        @xn_file = CONVERT(xml, t.target_data).value('(EventFileTarget/File/@name)[1]', 'nvarchar(400)')
+    FROM sys.dm_xe_sessions AS s
+    JOIN sys.dm_xe_session_targets AS t
+      ON t.event_session_address = s.address
+    WHERE s.name = N'oer_test_none'
+    AND   t.target_name = N'event_file';
+
+    SELECT
+        @xn_pattern = LEFT(@xn_file, LEN(@xn_file) - CHARINDEX(N'_', REVERSE(@xn_file))) + N'_*.xel';
+
+    WHILE @xn_loop < 1500
+    BEGIN
+        BEGIN TRY
+            THROW 51997, @xn_msg, 1;
+        END TRY
+        BEGIN CATCH
+            SELECT
+                @xn_loop += 1;
+        END CATCH;
+    END;
+
+    /* The file is read when two reads 2 seconds apart agree, so that no late flush moves a count */
+    WHILE @xn_waited < 10
+    AND   @xn_events <> @xn_prior
+    BEGIN
+        SELECT
+            @xn_prior = @xn_events,
+            @xn_waited += 1;
+
+        WAITFOR DELAY '00:00:02';
+
+        SELECT
+            @xn_events = COUNT_BIG(*)
+        FROM sys.fn_xe_file_target_read_file(@xn_pattern, NULL, NULL, NULL) AS f;
+    END;
+
+    IF @xn_events <> @xn_prior
+    OR @xn_events < 1100
+    BEGIN
+        THROW 51280, N'case 31: the instance, not the reader: the session oer_test_none did not settle on more than 1000 events in its file.', 1;
+    END;
+
+    SELECT
+        @xn_oldest7 = MIN(f.timestamp_utc),
+        @xn_oldest = CONVERT(datetime2(3), MIN(f.timestamp_utc))
+    FROM sys.fn_xe_file_target_read_file(@xn_pattern, NULL, NULL, NULL) AS f;
+
+    /* The reader, as a copy that reads this session where the original reads system_health and error_reported where it reads xml_deadlock_report */
+    SELECT
+        @xn_sql = STUFF(@xr_def, @xr_head, LEN(N'dbo.overnight_events_reader'), N'dbo.oer_test_reader_none');
+
+    SELECT
+        @xn_sql = REPLACE(@xn_sql, N'N''system_health''', N'N''oer_test_none''');
+
+    SELECT
+        @xn_sql = REPLACE(@xn_sql, N'N''xml_deadlock_report''', N'N''error_reported''');
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none;
+
+    EXECUTE sys.sp_executesql
+        @xn_sql;
+
+    SELECT
+        @s = CONVERT(nvarchar(30), DATEADD(MINUTE, -1, @xn_oldest), 126) + N'Z';
+
+    EXECUTE dbo.oer_test_reader_none
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xn_expected = REPLACE(CONVERT(varchar(23), @xn_oldest, 121), ' ', 'T') + '+00:00';
+
+    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+    OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xn_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 31: the deadlock part did not take the oldest event of a one-partition session of ' +
+                CONVERT(nvarchar(20), @xn_events) +
+                N' events as its covered_from (status ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
+                N', expected ' + @xn_expected +
+                N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') + N').';
+
+        THROW 51281, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 31 (#4): the oldest time of a one-partition session of %I64d events is the oldest event of its file', 0, 1, @xn_events) WITH NOWAIT;
+
+    /*
+    #4: the rows each read touches (see the header of this case). The same copy
+    of the reader, with the count of the rows of the read added to the time it
+    reads, in milliseconds: COUNT_BIG(*) over the first 1000 rows of the file is
+    1000 for a file of more than 1000 events. The copy for the first read states
+    the oldest event plus 1000 ms. The copy for the second read is made to take
+    the roll branch (the file name noted before the reads is not the current
+    one) and adds twice the count, so that the later of its two reads, which the
+    reader states, is the second read: the oldest event plus 2000 ms. Read in
+    one copy, the first read would hide a second read of fewer rows, as the
+    later of the two wins.
+    */
+    IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xn_first_marker, N''))) / LEN(@xn_first_marker) <> 1
+    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xn_again_marker, N''))) / LEN(@xn_again_marker) <> 3
+    OR (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xn_name_marker, N''))) / LEN(@xn_name_marker) <> 1
+    BEGIN
+        THROW 51283, N'case 31: the installed procedure has no single read of the oldest time over the first rows of the first file (alias p), not exactly three second reads of it after a roll, or no single place that notes the file name before the reads, so the test cannot count the rows each read touches.', 1;
+    END;
+
+    SELECT
+        @xn_count_sql = REPLACE(@xn_sql, N'dbo.oer_test_reader_none', N'dbo.oer_test_reader_none_first');
+
+    SELECT
+        @xn_count_sql = REPLACE(@xn_count_sql, @xn_first_marker, N'@sh_oldest = CONVERT(datetime2(3), DATEADD(MILLISECOND, CONVERT(integer, COUNT_BIG(*)), MIN(p.timestamp_utc)))');
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none_first;
+
+    EXECUTE sys.sp_executesql
+        @xn_count_sql;
+
+    EXECUTE dbo.oer_test_reader_none_first
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xn_expected = REPLACE(CONVERT(varchar(23), DATEADD(MILLISECOND, 1000, @xn_oldest), 121), ' ', 'T') + '+00:00';
+
+    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+    OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xn_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 31: the first read of the oldest time of a one-partition session of ' +
+                CONVERT(nvarchar(20), @xn_events) +
+                N' events did not touch 1000 rows (status ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
+                N', expected covered_from ' + @xn_expected +
+                N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') + N').';
+
+        THROW 51284, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 31 (#4): the first read of the oldest time of a one-partition session reads its first 1000 rows', 0, 1) WITH NOWAIT;
+
+    SELECT
+        @xn_count_sql = REPLACE(@xn_sql, N'dbo.oer_test_reader_none', N'dbo.oer_test_reader_none_roll');
+
+    SELECT
+        @xn_count_sql = REPLACE(@xn_count_sql, @xn_name_marker, N'@sh_file_before = N''not the current file'';');
+
+    SELECT
+        @xn_count_sql = REPLACE(@xn_count_sql, @xn_again_marker, N'@sh_oldest_again = CONVERT(datetime2(3), DATEADD(MILLISECOND, 2 * CONVERT(integer, COUNT_BIG(*)), MIN(f.timestamp_utc)))');
+
+    DROP PROCEDURE IF EXISTS dbo.oer_test_reader_none_roll;
+
+    EXECUTE sys.sp_executesql
+        @xn_count_sql;
+
+    EXECUTE dbo.oer_test_reader_none_roll
+        @since = @s,
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @xn_expected = REPLACE(CONVERT(varchar(23), DATEADD(MILLISECOND, 2000, @xn_oldest), 121), ' ', 'T') + '+00:00';
+
+    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+    OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xn_expected
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 31: the second read of the oldest time after a roll of the files, for a one-partition session of ' +
+                CONVERT(nvarchar(20), @xn_events) +
+                N' events, did not touch 1000 rows (status ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
+                N', expected covered_from ' + @xn_expected +
+                N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') + N').';
+
+        THROW 51285, @fail_message, 1;
+    END;
+
+    RAISERROR(N'PASS case 31 (#4): the second read of the oldest time after a roll, for a one-partition session, reads its first 1000 rows', 0, 1) WITH NOWAIT;
+
+    /* #11: does a pushed timestamp_utc bound filter on this build? */
+    SELECT
+        @xn_below = COUNT_BIG(*)
+    FROM sys.fn_xe_file_target_read_file(@xn_file, NULL, NULL, NULL) AS f
+    WHERE f.timestamp_utc <= DATEADD(NANOSECOND, -100, @xn_oldest7);
+
+    SELECT
+        @xn_at = COUNT_BIG(*)
+    FROM sys.fn_xe_file_target_read_file(@xn_file, NULL, NULL, NULL) AS f
+    WHERE f.timestamp_utc <= @xn_oldest7;
+
+    IF ISNULL(@xn_below, -1) <> 0
+    OR ISNULL(@xn_at, 0) < 1
+    BEGIN
+        SELECT
+            @skipped += 1;
+
+        RAISERROR(N'SKIP case 31 (#11): the pushed timestamp_utc filter was not checked: on this build a bound 100 ns below the oldest event gives %I64d rows and a bound at it gives %I64d, so the bound is ignored or reads wrong, and no filtered read is judged here', 0, 1, @xn_below, @xn_at) WITH NOWAIT;
+    END;
+    ELSE
+    BEGIN
+        SELECT
+            @xn_filtered7 = MIN(f.timestamp_utc)
+        FROM sys.fn_xe_file_target_read_file(@xn_file, NULL, NULL, NULL) AS f
+        WHERE f.timestamp_utc <= @xn_oldest7;
+
+        IF @xn_filtered7 IS NULL
+        OR @xn_filtered7 <> @xn_oldest7
+        BEGIN
+            SELECT
+                @fail_message =
+                    N'case 31: on a build where the pushed timestamp_utc bound filters, the read filtered at or before the oldest event did not keep it (got ' +
+                    ISNULL(CONVERT(varchar(30), @xn_filtered7, 121), N'no row') +
+                    N', expected ' + CONVERT(varchar(30), @xn_oldest7, 121) + N').';
+
+            THROW 51282, @fail_message, 1;
+        END;
+
+        RAISERROR(N'PASS case 31 (#11): the pushed timestamp_utc bound filters on this build, and the filtered read keeps the oldest event', 0, 1) WITH NOWAIT;
+    END;
 END TRY
 BEGIN CATCH
     IF @impersonating = 1

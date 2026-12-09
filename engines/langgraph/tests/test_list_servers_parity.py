@@ -19,6 +19,9 @@ exits 1 if one fails:
 - parity-list_servers-data: each row is the data of an answer with no servers, read by read_servers. These rows hold no
   token, except the four named exceptions, whose "flow_want" is the text that the flow writes (the flow keeps a token whole
   for build_findings, and leaves out whole a word that the cut would split). The Windmill case runs them without lite_call.py.
+  Two more rows are kept by name (NAMED_ROWS): a status of "" and no status, which the generator may leave out.
+- parity-fixture-generated: the text of the file is what --print writes, so it holds no byte that the seed and LangGraph did not
+  make (#119: the key-like scan of the Windmill tests reads the file with the test token taken out, and trusts that).
 - parity-fixture-reach: the fixture holds rows that hide the token, rows that write an escape, and rows that the cut at
   each limit shortens, so a fixture of plain words cannot pass.
 The generated texts never put a cut inside a word of printable ASCII (the flow leaves such a word out whole, so it differs by
@@ -43,9 +46,9 @@ WINDOW = "morning-check-run-window"
 ANSWERED = "list_servers answered "
 
 # Pieces of a generated text. HIDDEN are written as escapes by one_line, SHOWN are kept, and a backslash piece is text.
-HIDDEN = ["\x1b", "\n", "\t", "\x00", "\x7f", "­", "‮", " ", " ", "​", "\ud800", "", "͸",
+HIDDEN = ["\x1b", "\n", "\t", "\x00", "\x7f", "\u00ad", "\u202e", "\u2028", "\u2029", "\u200b", "\ud800", "\ue000", "\u0378",
           "\U000e0001", "\U000f0000"]
-SHOWN = ["ㅤ", "️", "⠀", "\U0001f600", "é", "中"]
+SHOWN = ["\u3164", "\ufe0f", "\u2800", "\U0001f600", "\u00e9", "\u4e2d"]
 BACKSLASHED = ["\\u2028", "\\U000e0001", "\\u00", "\\", "\\\\", "\\n", "\\u202"]
 WORDS = ["ok", "error", "unavailable", "Bearer", "retry later", "x" * 5, "y" * 17, "a=b&c=d", "/path/to"]
 
@@ -54,7 +57,7 @@ def token_texts():
     """The token as a text of Lite may write it: as it is, in other letter cases, as each family of token_pattern writes it, split
     by a format character, and the parts that are no token."""
     t = TOKEN
-    return [t, t.upper(), t.title(), t[:9] + "​" + t[9:], t[:9] + "\\u200b" + t[9:], t[:9] + "%e2%80%8b" + t[9:],
+    return [t, t.upper(), t.title(), t[:9] + "\u200b" + t[9:], t[:9] + "\\u200b" + t[9:], t[:9] + "%e2%80%8b" + t[9:],
             "".join(f"\\u{ord(c):04x}" for c in t), "".join(f"\\u{ord(c):04X}" for c in t),
             "".join(f"%{b:02x}" for b in t.encode("ascii")), "".join(f"%{b:02X}" for b in t.encode("ascii")),
             "".join(f"\\\\u{ord(c):04x}" for c in t), "".join(f"%25{b:02x}" for b in t.encode("ascii")),
@@ -180,6 +183,16 @@ EXCEPTIONS = {
 }
 
 
+# Rows kept by name because the generator picks these two shapes at 8 percent of the rows that it varies (listed_of), so a seed
+# may give none, and read_servers answers "Lite listed no servers" for each of them: a status of "" and no status at all. A
+# drop of the `word == ""` test or of the `word is None` test of read_servers is seen only by a row of its own. They have no
+# "flow_want": the flow writes the same text. Name -> the answer.
+NAMED_ROWS = {
+    "status-empty": {"status": "", "message": "m"},
+    "status-missing": {"message": "m"},
+}
+
+
 def lite_step(seen):
     """The steps before read_servers answer as a run that goes on; build_findings keeps its body and ends the run."""
 
@@ -261,6 +274,8 @@ def generate():
             count += 1
     for name, (listed, flow) in EXCEPTIONS.items():
         rows.append({"name": name, "mode": "data", "listed": listed, "want": message_of(DataLite(listed)), "flow_want": flow})
+    for name, listed in NAMED_ROWS.items():
+        rows.append({"name": name, "mode": "data", "listed": listed, "want": message_of(DataLite(listed))})
     return {"token": TOKEN, "functions": {"one_line": one_line, "cut_whole_escapes": cut, "token_walked": walked},
             "list_servers": rows}
 
@@ -288,8 +303,12 @@ def differing(rows, got):
     return [(i, ascii(r["want"])[:120], ascii(g)[:120]) for i, (r, g) in enumerate(zip(rows, map(got, rows))) if g != r["want"]]
 
 
-def check(fixture):
+def check(fixture, text=None):
     ok = flag("parity-fixture-token", fixture["token"] == TOKEN, f"token={fixture['token']!r}")
+    if text is not None:
+        # #119: the file holds no byte that the seed and LangGraph did not write, which is what lets the key-like scan of the
+        # Windmill tests read it with the token taken out and nothing else.
+        ok &= flag("parity-fixture-generated", text == dump(generate()), "the file is the text of --print")
     functions = fixture["functions"]
     for name, got in (("one_line", lambda r: mc.one_line(r["text"], r["limit"], r["token"])),
                       ("cut_whole_escapes", lambda r: mc.cut_whole_escapes(r["text"], r["limit"])),
@@ -303,7 +322,9 @@ def check(fixture):
     ok &= flag("parity-list_servers-lite", not bad and len(lite) >= 100, f"{len(lite)} rows, differ: {bad[:3]}")
     bad = differing(data, lambda r: message_of(DataLite(r["listed"])))
     named = {r["name"] for r in data if "flow_want" in r}
-    ok &= flag("parity-list_servers-data", not bad and len(data) >= 20 and named == set(EXCEPTIONS)
+    kept = {r["name"]: r["listed"] for r in data if r["name"] in NAMED_ROWS}
+    ok &= flag("parity-list_servers-data", not bad and len(data) >= 20 and named == set(EXCEPTIONS) and kept == NAMED_ROWS
+               and all(r["want"] == "Lite listed no servers" for r in data if r["name"] in NAMED_ROWS)
                and all(r["flow_want"] != r["want"] for r in data if "flow_want" in r), f"{len(data)} rows, differ: {bad[:3]}")
     wants = [r["want"] for r in rows] + [r["want"] for r in functions["one_line"]]
     hidden = sum("[hidden]" in w for w in wants)
@@ -318,8 +339,8 @@ def main(argv):
         # stdout, so a run on another computer hands the file back; the markers keep the log lines out of it.
         print("FIXTURE-BEGIN\n" + dump(generate()) + "FIXTURE-END", flush=True)
         return 0
-    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    return 0 if check(fixture) else 1
+    text = FIXTURE.read_text(encoding="utf-8")  # a Windows checkout's CRLF reads as the LF that --print writes
+    return 0 if check(json.loads(text), text) else 1
 
 
 if __name__ == "__main__":

@@ -468,6 +468,9 @@ PARITY_PLANTS = [
     ("the depth bound of the walk one level deeper", lambda text: [("depth > WALK_DEPTH", "depth > WALK_DEPTH + 1")], LIST_LITE_CALL),
     ("the escapes taken out of the expression", lambda expr: [(LIST_HIDDEN_TEST, "false")], None),
     ("the cut of the expression taken out", lambda expr: [("text(listed.status, 40)", "text(listed.status, Infinity)")], None),
+    # The rows "status-empty" and "status-missing" of the fixture (kept by name, the generator may give none).
+    ("a status of an empty string read as a word by the expression", lambda expr: [("listed.status === ''", "false")], None),
+    ("a missing status read as a word by the expression", lambda expr: [("listed?.status == null", "false")], None),
 ]
 
 
