@@ -1,0 +1,335 @@
+"""change-note: write the note of one change, with the verdict of change-verdict at the top and nothing of its own.
+
+usage: python change_note.py [input.json]
+
+Reads one JSON object from the named file, or from standard input: the output of change-verdict, the change set, the
+two gates, and what the agent step and the number check returned (or null). Prints one JSON object: `note`, the
+note as data, and `markdown`, the same note as text. The verdict line is copied from change-verdict and from nowhere
+else: the agent's text can say anything and the verdict line does not change (#147, section 4). The agent's text is in
+the note only when the number check passed. The input may be UTF-8, or UTF-16 with a byte order mark. The output is
+ASCII on every host. The contract is in README.md. Standard library only.
+
+Exit codes: 0 when the note was written, 1 for bad input and for a crash.
+"""
+import json
+import sys
+
+STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
+INPUT_FIELDS = {"server", "as_of", "set", "gates", "verdict", "agent"}
+VERDICT_OF_RULE = {"not_placed": "could not check", "gate_failed": "could not check", "restarted": "could not check",
+                   "undecided": "could not check", "regression": "regression", "watch": "watch", "no_effect": "no effect"}
+WINDOW_NAMES = ("baseline", "current", "confirm")
+MAX_DEPTH = 100
+TOO_DEEP = f"the input is nested too deeply: at most {MAX_DEPTH} levels of arrays and objects are read"
+READ_FAILURES = (OSError, ValueError, RecursionError)
+MAX_UNSUPPORTED = 20
+
+SCOPE = ("Only server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds "
+         "previous_capture_time to trace flag rows and captures database settings on a schedule.")
+CPU_NOT_JUDGED = "CPU is not judged: the check has no percent unit, so no change in CPU is reported either way."
+NO_START = "The server start time was not read, so a restart is judged only by the restart flag of the rows."
+
+
+def shown(value):
+    text = value if isinstance(value, str) else json.dumps(value)  # the input is at most MAX_DEPTH levels deep
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def text_list(value):
+    return isinstance(value, list) and all(isinstance(line, str) for line in value)
+
+
+def verdict_ran(value):
+    """A verdict that did not come with status ok is no verdict."""
+    return value.get("status") == "ok"
+
+
+def verdict_matches(word, rule):
+    return VERDICT_OF_RULE.get(rule) == word
+
+
+def gates_required(state):
+    return state == "ready"
+
+
+def agent_allowed(verdict):
+    """The verdict says whether an agent ran: it did not for a set that was not placed, a failed gate or a restart."""
+    return verdict["continue"]
+
+
+def read_verdict(value, problems):
+    """The output of change-verdict, as far as the note reads it."""
+    if not isinstance(value, dict):
+        problems.append("verdict is not an object: the output of change-verdict")
+        return None
+    if not verdict_ran(value):
+        problems.append(f"verdict has status {shown(value.get('status'))}: change-verdict gave no verdict, so there is nothing to write")
+        return None
+    word, rule = value.get("verdict"), value.get("rule")
+    if not verdict_matches(word, rule):
+        problems.append(f"verdict says {shown(word)} for the rule {shown(rule)}, which does not give that verdict")
+        return None
+    if not (text_list(value.get("reasons")) and isinstance(value.get("continue"), bool)):
+        problems.append("verdict needs reasons (text) and a boolean continue")
+        return None
+    metrics = value.get("per_metric")
+    if not (isinstance(metrics, list) and all(isinstance(one, dict) and isinstance(one.get("name"), str) and isinstance(one.get("judged"), bool)
+                                              and isinstance(one.get("medians"), dict) and text_list(one.get("reasons")) for one in metrics)):
+        problems.append("verdict.per_metric is not a list of metrics with a name, judged, medians and reasons")
+        return None
+    restart, listed = value.get("restart"), value.get("listed")
+    if not (isinstance(restart, dict) and isinstance(listed, dict) and all(text_list(listed.get(key)) for key in ("watch", "improvement", "not_judged"))):
+        problems.append("verdict needs restart and listed (watch, improvement, not_judged) as change-verdict writes them")
+        return None
+    return value
+
+
+def read_set(value, problems):
+    if not isinstance(value, dict):
+        problems.append("set is not an object")
+        return None
+    needed = {"change_key": str, "source": str, "change_time": str, "state": str, "rows": list, "windows": dict}
+    for key, kind in needed.items():
+        if not isinstance(value.get(key), kind):
+            problems.append(f"set.{key} is missing or of another type")
+    if any(not isinstance(value.get(key), kind) for key, kind in needed.items()):
+        return None
+    if not all(isinstance(row, dict) for row in value["rows"]):
+        problems.append("set.rows is not a list of objects")
+        return None
+    return value
+
+
+def read_gates(value, state, problems):
+    """The gates, when the step ran them. A set that was not placed has none."""
+    if value is None:
+        if gates_required(state):
+            problems.append("gates is required for a ready set")
+        return None
+    if not (isinstance(value, dict) and set(value) == {"baseline", "current_confirm"}
+            and all(isinstance(g, dict) and g.get("status") in STATUS_WORDS and isinstance(g.get("continue"), bool) for g in value.values())):
+        problems.append("gates is not an object with baseline and current_confirm, each with a status word and a boolean continue")
+        return None
+    return value
+
+
+def read_agent(value, verdict, problems):
+    """What the agent step returned: `summary`, `proposed_fix` and the output of the number check. null when no agent ran."""
+    if value is None:
+        return None
+    if not agent_allowed(verdict):
+        problems.append("agent is given, and the verdict said no agent: a verdict that trusts no data is explained by nobody")
+        return None
+    if not (isinstance(value, dict) and isinstance(value.get("summary"), str)):
+        problems.append("agent is not an object with a summary (text)")
+        return None
+    fix = value.get("proposed_fix")
+    if fix is not None and not isinstance(fix, str):
+        problems.append("agent.proposed_fix is not text or null")
+    check = value.get("number_check")
+    if check is not None:
+        unsupported = check.get("unsupported", []) if isinstance(check, dict) else None
+        if not (isinstance(check, dict) and check.get("status") in STATUS_WORDS and isinstance(check.get("continue"), bool)
+                and isinstance(unsupported, list) and all(isinstance(one, dict) and isinstance(one.get("number"), str) for one in unsupported)):
+            problems.append("agent.number_check is not the output of number-check (status, continue, unsupported)")
+    return value
+
+
+def number_check_passed(agent):
+    """The same test as investigation-report: the check ran, said ok or empty, let the run continue and found no number missing."""
+    check = agent.get("number_check")
+    return bool(check) and check["status"] in ("ok", "empty") and check["continue"] is True and not check.get("unsupported")
+
+
+def unsupported_numbers(agent):
+    check = agent.get("number_check") or {}
+    return [one["number"] for one in check.get("unsupported", [])][:MAX_UNSUPPORTED]
+
+
+def previous_captures(change):
+    return sorted({row["previous_capture_time"] for row in change["rows"] if isinstance(row.get("previous_capture_time"), str)})
+
+
+def scope_line():
+    return SCOPE
+
+
+def verdict_line(verdict, agent):
+    """The verdict comes from change-verdict. The agent's text is not read for it."""
+    return f"Verdict: {verdict['verdict']}"
+
+
+def number(value):
+    return "not read" if value is None else f"{value:g}"
+
+
+def metric_line(one):
+    """One metric, with the medians, the change and the check's own reasons, as they are."""
+    if not one["judged"]:
+        return f"- {one['name']}: not judged ({one.get('status')}). " + " ".join(one["reasons"])
+    medians = one["medians"]
+    change = ""
+    if is_number(one.get("change_absolute")):
+        relative = one.get("change_relative")
+        change = f" Change {one['change_absolute']:+g} ms" + (f", {relative * 100:+.1f}%" if is_number(relative) else "") + "."
+    return (f"- {one['name']}: {one.get('decision')}. Medians: baseline {number(medians.get('baseline'))}, "
+            f"current {number(medians.get('current'))}, confirm {number(medians.get('confirm'))} (ms per second).{change} " + " ".join(one["reasons"]))
+
+
+def listed_lines(verdict):
+    lines = []
+    if verdict["listed"]["watch"]:
+        lines.append("Also watch: " + ", ".join(verdict["listed"]["watch"]) + ".")
+    if verdict["listed"]["improvement"]:
+        lines.append("Improved: " + ", ".join(verdict["listed"]["improvement"]) + ".")
+    return lines
+
+
+def fix_lines(fix):
+    return ["Proposed fix (for a person, not run): " + fix] if fix else []
+
+
+def gate_lines(gates):
+    if gates is None:
+        return ["Gates: not run for this set."]
+    return [f"Gate {name}: {gate['status']}." for name, gate in gates.items()]
+
+
+def not_judged_lines(verdict):
+    return [CPU_NOT_JUDGED] + [f"Not judged: {name}." for name in verdict["listed"]["not_judged"]]
+
+
+def restart_lines(change, verdict):
+    if change["state"] != "ready":
+        return []
+    restart = verdict["restart"]
+    if restart.get("server_start") is None and not restart.get("start_in_window"):
+        return [NO_START]
+    return []
+
+
+def explanation(agent, verdict):
+    """The agent's text when the number check passed. Otherwise a fixed text, and no proposed fix."""
+    if agent is None:
+        if not verdict["continue"]:
+            return ["No explanation was asked for: the data of this change cannot be trusted."], None
+        return ["No explanation was written: the agent step gave no answer."], None
+    if number_check_passed(agent):
+        return [agent["summary"]], agent.get("proposed_fix")
+    if agent.get("number_check") is None:
+        return ["The explanation was not kept: the number check did not run."], None
+    numbers = unsupported_numbers(agent)
+    why = ("these numbers are not in the data: " + ", ".join(numbers) + ".") if numbers else "it did not pass."
+    return [f"The explanation was not kept: the number check failed, {why}"], None
+
+
+def build(server, as_of, change, gates, verdict, agent):
+    text, fix = explanation(agent, verdict)
+    lines = [f"# Change review: {server}, {change['source']} at {change['change_time']}", scope_line(), verdict_line(verdict, agent), ""]
+    lines.append("Why: " + " ".join(verdict["reasons"]))
+    captures = previous_captures(change)
+    lines += ["", "## Change", f"Key: {change['change_key']}", f"Run time: {as_of}", f"Changed at (T): {change['change_time']}",
+              "Previous capture (P): " + (", ".join(captures) if captures else "none, so the change cannot be placed.")]
+    lines += [f"Window {name}: {change['windows'][name]['start']} to {change['windows'][name]['end']}" for name in WINDOW_NAMES if isinstance(change["windows"].get(name), dict)]
+    lines += [f"Row: {json.dumps(row, sort_keys=True)}" for row in change["rows"]]
+    lines += ["", "## Metrics"] + ([metric_line(one) for one in verdict["per_metric"]] or ["No metric was read."]) + listed_lines(verdict)
+    lines += ["", "## Gates and what was not judged"] + gate_lines(gates) + not_judged_lines(verdict) + restart_lines(change, verdict)
+    lines += ["", "## Explanation"] + text + fix_lines(fix)
+    note = {"server": server, "as_of": as_of, "change_key": change["change_key"], "source": change["source"], "change_time": change["change_time"],
+            "previous_capture_times": captures, "windows": change["windows"], "rows": change["rows"], "verdict": verdict["verdict"], "rule": verdict["rule"],
+            "reasons": verdict["reasons"], "per_metric": verdict["per_metric"], "restart": verdict["restart"], "gates": gates,
+            "not_judged": [CPU_NOT_JUDGED] + verdict["listed"]["not_judged"],
+            "explanation": {"kept": agent is not None and number_check_passed(agent), "text": text[0]},
+            "proposed_fix": fix if fix else None}
+    return note, "\n".join(lines) + "\n"
+
+
+def failure(status, reasons):
+    return {"status": status, "continue": False, "note": None, "markdown": None, "reasons": reasons}
+
+
+def evaluate(document):
+    if not isinstance(document, dict):
+        return failure("precondition", ["the input is not an object"])
+    problems = []
+    for key in sorted(set(document) - INPUT_FIELDS):
+        problems.append(f"the input has a field this step does not read: {shown(key)}")
+    server, as_of = document.get("server"), document.get("as_of")
+    for name, value in (("server", server), ("as_of", as_of)):
+        if not (isinstance(value, str) and value):
+            problems.append(f"{name} is not text")
+    verdict = read_verdict(document.get("verdict"), problems)
+    change = read_set(document.get("set"), problems)
+    gates = read_gates(document.get("gates"), change["state"], problems) if change else None
+    agent = read_agent(document.get("agent"), verdict, problems) if verdict else None
+    if problems:
+        return failure("precondition", problems)
+    note, markdown = build(server, as_of, change, gates, verdict, agent)
+    return {"status": "ok", "continue": True, "note": note, "markdown": markdown,
+            "reasons": [f"The note says {verdict['verdict']}, from rule {verdict['rule']} of change-verdict."]}
+
+
+def decode(data):
+    """Text from bytes in UTF-8 or UTF-16, which PowerShell 5 writes with a redirect."""
+    if isinstance(data, str):
+        return data
+    if data.startswith(b"\xff\xfe") or data.startswith(b"\xfe\xff"):
+        return data.decode("utf-16")
+    return data.decode("utf-8-sig")
+
+
+def nested_deeper_than(value, limit):
+    stack = [(value, 1)]
+    while stack:
+        value, depth = stack.pop()
+        if isinstance(value, (dict, list)):
+            if depth > limit:
+                return True
+            stack.extend((child, depth + 1) for child in (value.values() if isinstance(value, dict) else value))
+    return False
+
+
+def read_input(argv, stdin):
+    if len(argv) > 1:
+        with open(argv[1], "rb") as handle:
+            data = handle.read()
+    else:
+        data = stdin.buffer.read() if hasattr(stdin, "buffer") else stdin.read()
+    return json.loads(decode(data))
+
+
+def write(out):
+    """Write ASCII bytes, with \\u escapes for any other character, so no code page can change the output."""
+    text = json.dumps(out, indent=2) + "\n"
+    if hasattr(sys.stdout, "buffer"):
+        sys.stdout.flush()
+        sys.stdout.buffer.write(text.encode("ascii"))
+        sys.stdout.buffer.flush()
+    else:
+        sys.stdout.write(text)
+
+
+def main(argv):
+    try:
+        document = read_input(argv, sys.stdin)
+    except READ_FAILURES as problem:
+        reason = TOO_DEEP if isinstance(problem, RecursionError) else f"the input could not be read as JSON: {problem.__class__.__name__}"
+        write(failure("precondition", [reason]))
+        return 1
+    if nested_deeper_than(document, MAX_DEPTH):
+        write(failure("precondition", [TOO_DEEP]))
+        return 1
+    try:
+        out = evaluate(document)
+    except Exception as problem:  # a crash never lets the run go on
+        out = failure("error", [f"the step failed: {problem.__class__.__name__}"])
+    write(out)
+    return 0 if out.get("continue") is True else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
