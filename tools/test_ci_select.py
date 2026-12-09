@@ -293,7 +293,7 @@ def skip_conditions(tree):
     """(line, kind, the condition) of each skip in a parsed file, where kind is "skipIf" when the skip holds if the condition does and
     "skipUnless" when it holds if the condition does not: the decorators and calls of skipUnless and skipIf, and an `if` whose body
     skips (at module level, in setUpClass or in a case), which is a skipIf on the test of the `if`, and one whose else branch skips,
-    which is a skipUnless on it. In an elif chain only the last if is read, so an else that skips is a skipUnless on the last test alone."""
+    which is a skipUnless on it. In an elif chain the else belongs to the last if, so an else that skips is a skipUnless on the last test alone; a skip in the body of any if of the chain is a skipIf on that if's test."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and node.args and call_name(node) in ("skipUnless", "skipIf"):
             yield node.lineno, call_name(node), node.args[0]
