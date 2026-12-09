@@ -529,7 +529,7 @@ def first_run(steps_text, settings_file=False):
 
 def shipped_steps_problems(shipped, real):
     """What differs between the shipped steps file `shipped` (engines/step-runner/steps-no-server.json, as parsed) and the
-    real one `real` (engines/step-runner/steps.json, as parsed), outside the three commands that the shipped file changes
+    real one `real` (engines/step-runner/steps.json, as parsed), outside the four commands that the shipped file changes
     on purpose: `morning-check-run-ledger`, `run-ledger` and `fix-test` on tests/stub_step.py, and the report step on write_report.py.
     A step added to steps.json later, or changed there, shows here, so the first-run file cannot fall behind it. []
     when the files follow each other."""

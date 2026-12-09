@@ -93,12 +93,21 @@ RUN_END_STATUSES = ("succeeded", "failed", "incomplete")
 STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
 # A stop with one of these is a clean end (GW5 on #148, R1 on #126). Any other status is a failure (GW9).
 CLEAN_STOP_STATUSES = ("ok", "empty")
-# The outcome words of an item that do not fail the run. On-call: the words of R1 on #126 whose status is ok or empty. Change
-# review: noted, already_noted and too_recent (CR6 and CR7 on #147). Any other word, a word of no table included, fails it.
+# The outcome words of an item that end the run succeeded. On-call: submitted and already_submitted (R5 on #126). Change review:
+# noted, already_noted and too_recent (CR6 and CR7 on #147).
 CLEAN_OUTCOMES = {
-    "oncall": ("no_request", "claim_refused", "already_succeeded", "submitted", "already_submitted"),
+    "oncall": ("submitted", "already_submitted"),
     "change-review": ("noted", "already_noted", "too_recent"),
 }
+# The on-call words that end the run incomplete (R5 on #126): a stop after the claim and before the submit, which is an outcome whose
+# R1 row has status ok or empty (no_request, claim_refused, already_succeeded). Any other word, an unknown word included, ends it
+# failed: error, unavailable and precondition are the failures, as in oc_common.ledger_end of the on-call steps.
+INCOMPLETE_OUTCOMES = {
+    "oncall": ("no_request", "claim_refused", "already_succeeded"),
+}
+# The workflows that have a report step, which runs after start_run on every path (rule 5 of #148). For them a run with no report
+# is not a clean end.
+REPORT_WORKFLOWS = ("morning-check", "oncall")
 NEW_FORM_FIELDS = ("stop", "report", "outcomes")
 # A character that no key, name or time holds, and that a command file (.cmd) does not read as a pipe.
 COLUMN_SEPARATOR = "~"
@@ -229,9 +238,10 @@ def sqlcmd_call(procedure, tsql, settings):
 
 def report_went_on(report):
     """The report step's answer is a run that went on when the runner's exit code is 0 and its output is an object with a status
-    word and the boolean true for continue, as LangGraph's goes_on reads it (n8n's "Report written?" reads continue alone)."""
-    output = report.get("output")
-    return (report.get("exit_code") == 0 and isinstance(output, dict) and output.get("status") in STATUS_WORDS
+    word and the boolean true for continue, as LangGraph's goes_on reads it (n8n's "Report written?" reads continue alone). The exit
+    code counts only as an int that is not a bool: False and 0.0 equal 0 and are not an exit code (field-1, review of PR 160)."""
+    output, code = report.get("output"), report.get("exit_code")
+    return (isinstance(code, int) and not isinstance(code, bool) and code == 0 and isinstance(output, dict) and output.get("status") in STATUS_WORDS
             and output.get("continue") is True)
 
 
@@ -240,9 +250,14 @@ def findings_are_complete(report):
     return report["output"].get("findings_complete") is True
 
 
-def outcomes_are_clean(outcomes, workflow):
-    """Every outcome of the list is a word that does not fail the run, for the workflow."""
-    return all(o in CLEAN_OUTCOMES[workflow] for o in outcomes)
+def outcomes_end(outcomes, workflow):
+    """The end word for a list of outcomes. An empty list, an item that is not a word of the workflow, and a word that fails the run
+    all end it failed, so a stop of one item of a for_each (outcome null) ends the run failed (M1 of the review of PR 160). Else
+    incomplete when any word is an incomplete one, else succeeded."""
+    clean, incomplete = CLEAN_OUTCOMES[workflow], INCOMPLETE_OUTCOMES.get(workflow, ())
+    if not outcomes or not all(isinstance(o, str) and (o in clean or o in incomplete) for o in outcomes):
+        return "failed"
+    return "incomplete" if any(o in incomplete for o in outcomes) else "succeeded"
 
 
 def pick_run_status(doc, workflow):
@@ -253,10 +268,13 @@ def pick_run_status(doc, workflow):
       stop_failed    a stop with any status but ok or empty, a runner-made stop (error, unavailable, a 429, outcome null) included
                      -> failed (rule 6 and GW9 of #148)
       report_failed  a report that did not go on -> failed (the wirings end that night failed)
-      outcomes       a list of outcomes: every word in CLEAN_OUTCOMES[workflow] -> succeeded, otherwise failed (R1 on #126 for
-                     oncall, CR6 and CR7 on #147 for change-review)
+      outcomes       a list of outcomes, by outcomes_end: every word in CLEAN_OUTCOMES[workflow] -> succeeded, any word in
+                     INCOMPLETE_OUTCOMES (on-call, R5 on #126) and no failing one -> incomplete, an empty list, an item that is not
+                     a word of the workflow or any other word -> failed (CR6 and CR7 on #147 for change-review)
       report_ok      a report that went on: findings_complete the boolean true -> succeeded, otherwise incomplete (the three wirings)
-      clean_stop     a stop with ok or empty, no report and no outcomes -> succeeded (GW5)
+      no_report      a stop with ok or empty and no report, for a workflow with a report step (REPORT_WORKFLOWS) -> failed: the
+                     report step runs after start_run on every path, so its answer is missing
+      clean_stop     a stop with ok or empty, no report and no outcomes, for a workflow with no report step -> succeeded (GW5)
       nothing_ran    no stop, no report and no outcomes -> failed: nothing says the run's work happened
 
     The words are only succeeded, failed and incomplete. The ledger refuses succeeded and incomplete while the run has a started
@@ -273,16 +291,18 @@ def pick_run_status(doc, workflow):
     if outcomes is not None:
         if workflow not in CLEAN_OUTCOMES:
             raise ValueError("outcomes is for the workflow oncall or change-review, not " + workflow)
-        if not (isinstance(outcomes, list) and outcomes and all(isinstance(o, str) for o in outcomes)):
-            raise ValueError("outcomes must be a list of outcome words that is not empty")
+        if not isinstance(outcomes, list):
+            raise ValueError("outcomes must be a list of outcome words")
     if stop is not None and stop.get("status") not in CLEAN_STOP_STATUSES:
         return "failed", "stop_failed"
     if report is not None and not report_went_on(report):
         return "failed", "report_failed"
     if outcomes is not None:
-        return ("succeeded" if outcomes_are_clean(outcomes, workflow) else "failed"), "outcomes"
+        return outcomes_end(outcomes, workflow), "outcomes"
     if report is not None:
         return ("succeeded" if findings_are_complete(report) else "incomplete"), "report_ok"
+    if stop is not None and workflow in REPORT_WORKFLOWS:
+        return "failed", "no_report"
     if stop is not None:
         return "succeeded", "clean_stop"
     return "failed", "nothing_ran"

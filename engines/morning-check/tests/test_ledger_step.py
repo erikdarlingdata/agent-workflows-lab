@@ -976,10 +976,27 @@ def check_finish_run_new_form_a_report_that_went_on_ends_succeeded_or_incomplete
 
 
 def check_finish_run_new_form_a_clean_stop_ends_succeeded():
-    """GW5: a stop with status ok or empty, with no report and no outcomes, ends the run succeeded, as today's wiring ends it."""
+    """GW5: a stop with status ok or empty, with no report and no outcomes, ends the run succeeded when the workflow has no report
+    step (M2 of the review of PR 160: for morning-check and oncall the report is missing, see the no_report check)."""
     problems = []
     for status, outcome in (("ok", "already_succeeded"), ("empty", "no_request"), ("empty", None)):
-        problems += word_of(f"stop {status} {outcome}", "succeeded", "clean_stop", stop=stop_with(status, outcome), report=None)
+        problems += word_of(f"stop {status} {outcome}", "succeeded", "clean_stop", workflow="other-flow", stop=stop_with(status, outcome),
+                            report=None)
+    return problems
+
+
+def check_finish_run_new_form_a_stop_with_no_report_ends_failed_for_a_workflow_with_a_report_step():
+    """M2 of the review of PR 160: the report step runs after start_run on every path of morning-check and oncall, so a stop with ok
+    or empty and a null report is a report that is missing, and the run ends failed. The answer `differs` of the write step is ok
+    with continue false: sent as the stop, with report null by mistake, it must not end the run succeeded."""
+    differs = {"step": "morning-check-write-report", "status": "ok", "outcome": "differs"}
+    problems = word_of("differs as the stop, report null", "failed", "no_report", stop=differs, report=None)
+    for workflow in ("morning-check", "oncall"):
+        for status, outcome in (("ok", "already_succeeded"), ("empty", "no_request"), ("empty", None)):
+            problems += word_of(f"{workflow} stop {status} {outcome}", "failed", "no_report", workflow=workflow, stop=stop_with(status, outcome),
+                                report=None)
+    problems += word_of("a report step answer is there", "incomplete", "report_ok", workflow="oncall", stop=stop_with("empty", "no_request"),
+                        report=report_with())
     return problems
 
 
@@ -993,8 +1010,17 @@ def check_finish_run_new_form_a_stop_with_any_other_status_ends_failed():
                         report=None)
     problems += word_of("stop with a word of its own", "failed", "stop_failed", stop=stop_with("error", "submit_refused"), report=None)
     problems += word_of("failed stop, report complete", "failed", "stop_failed", stop=stop_with("unavailable", None), report=REPORT_COMPLETE)
+    # Field-1, review of PR 160: a stop with no status is not clean, and when the stop and the report both fail the row is stop_failed.
+    problems += word_of("stop with no status", "failed", "stop_failed", stop={}, report=None)
+    problems += word_of("failed stop, report did not go on", "failed", "stop_failed", stop=stop_with("error", None),
+                        report={**REPORT_COMPLETE, "exit_code": 1})
     problems += word_of("failed stop, clean outcomes", "failed", "stop_failed", workflow="oncall", stop=stop_with("error", None),
                         report=None, outcomes=["submitted"])
+    for workflow, words in (("oncall", ["submitted"]), ("change-review", ["noted"])):
+        problems += word_of(f"{workflow}: failed stop, empty outcomes", "failed", "stop_failed", workflow=workflow, stop=stop_with("error", None),
+                            report=None, outcomes=[])
+        problems += word_of(f"{workflow}: failed stop, outcomes with null", "failed", "stop_failed", workflow=workflow,
+                            stop=stop_with("error", None), report=None, outcomes=words + [None])
     return problems
 
 
@@ -1005,6 +1031,8 @@ def check_finish_run_new_form_a_report_that_did_not_go_on_ends_failed():
     bad = {
         "exit code 1": {**ok, "exit_code": 1},
         "no exit code": {k: v for k, v in ok.items() if k != "exit_code"},
+        "exit code false": {**ok, "exit_code": False},
+        "exit code 0.0": {**ok, "exit_code": 0.0},
         "output null": {**ok, "output": None},
         "output not an object": {**ok, "output": "text"},
         "continue false": {**ok, "output": {**ok["output"], "continue": False}},
@@ -1022,17 +1050,28 @@ def check_finish_run_new_form_a_report_that_did_not_go_on_ends_failed():
     return problems
 
 
-def check_finish_run_new_form_oncall_outcomes_follow_r1():
-    """R1 on #126: an outcome whose status is ok or empty does not fail the run, the others do. The list decides before the report."""
+def check_finish_run_new_form_oncall_outcomes_follow_r5():
+    """R5 on #126 (M3 of the review of PR 160): submitted and already_submitted end the run succeeded, an outcome whose R1 row has
+    status ok or empty (a stop after the claim and before the submit) ends it incomplete, an outcome with error, unavailable or
+    precondition, or a word of no table, ends it failed. The list decides before the report."""
     problems = []
-    clean = ("no_request", "claim_refused", "already_succeeded", "submitted", "already_submitted")
-    for word in clean:
+    for word in ("submitted", "already_submitted"):
         problems += word_of(f"oncall {word}", "succeeded", "outcomes", workflow="oncall", stop=None, report=None, outcomes=[word])
-    problems += word_of("all the clean words", "succeeded", "outcomes", workflow="oncall", stop=None, report=None, outcomes=list(clean))
-    for word in ("could_not_list", "claim_not_served", "submit_refused", "noted", "a_word_of_no_table"):
+    problems += word_of("both submit words", "succeeded", "outcomes", workflow="oncall", stop=None, report=None,
+                        outcomes=["submitted", "already_submitted", "submitted"])
+    for word in ("no_request", "claim_refused", "already_succeeded"):
+        problems += word_of(f"oncall {word}", "incomplete", "outcomes", workflow="oncall", stop=None, report=None, outcomes=[word])
+    problems += word_of("an incomplete word with a submit word", "incomplete", "outcomes", workflow="oncall", stop=None, report=None,
+                        outcomes=["submitted", "claim_refused"])
+    # The error, unavailable and precondition words of R1 and of the on-call steps (oncall_claim, oncall_submit, oncall_window,
+    # oncall_write_report).
+    for word in ("could_not_list", "claim_not_served", "claim_failed", "submit_refused", "submit_failed", "submit_not_served",
+                 "window_failed", "write_failed", "bad_input", "noted", "a_word_of_no_table"):
         problems += word_of(f"oncall {word}", "failed", "outcomes", workflow="oncall", stop=None, report=None, outcomes=[word])
-    problems += word_of("one failure among clean words", "failed", "outcomes", workflow="oncall", stop=None, report=None,
+    problems += word_of("one failure among submit words", "failed", "outcomes", workflow="oncall", stop=None, report=None,
                         outcomes=["submitted", "submit_refused", "already_submitted"])
+    problems += word_of("a failure beats an incomplete word", "failed", "outcomes", workflow="oncall", stop=None, report=None,
+                        outcomes=["claim_refused", "submit_failed"])
     problems += word_of("clean outcomes beat an incomplete report", "succeeded", "outcomes", workflow="oncall", stop=None,
                         report=report_with(), outcomes=["submitted"])
     problems += word_of("clean stop and clean outcomes", "succeeded", "outcomes", workflow="oncall", stop=stop_with("empty", "no_request"),
@@ -1057,6 +1096,20 @@ def check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7():
     return problems
 
 
+def check_finish_run_new_form_an_outcomes_list_that_is_not_clean_ends_failed():
+    """M1 of the review of PR 160: an empty list, or an item that is not a word of the workflow (the null outcome of an item that a
+    stop ended, a number, a boolean, a list, an object), is a list that is not clean. The run ends failed by the outcomes row, not
+    as a precondition that leaves it running."""
+    problems = []
+    for workflow, word in (("oncall", "submitted"), ("change-review", "noted")):
+        for label, outcomes in (("empty", []), ("null", [None]), ("word and null", [word, None]), ("null and word", [None, word]),
+                                ("a number", [1]), ("a boolean", [True]), ("a list", [[word]]), ("an object", [{}]),
+                                ("word and a number", [word, 1])):
+            problems += word_of(f"{workflow} outcomes {label}", "failed", "outcomes", workflow=workflow, stop=None, report=None, outcomes=outcomes)
+        problems += word_of(f"{workflow} one word", "succeeded", "outcomes", workflow=workflow, stop=None, report=None, outcomes=[word])
+    return problems
+
+
 def check_finish_run_new_form_a_run_with_no_stop_report_or_outcomes_ends_failed():
     """Nothing says the run's work happened, so the table does not call it a success."""
     return word_of("nothing", "failed", "nothing_ran", stop=None, report=None)
@@ -1071,9 +1124,8 @@ def check_finish_run_new_form_an_input_that_is_not_valid_is_a_precondition_and_s
         "run_status with the new form": {"stop": None, "report": None, "run_status": "succeeded"},
         "outcomes with morning-check": {"stop": None, "report": None, "outcomes": ["noted"]},
         "outcomes for another workflow": {"workflow_name": "other-flow", "stop": None, "report": None, "outcomes": ["noted"]},
-        "outcomes empty": {"workflow_name": "oncall", "stop": None, "report": None, "outcomes": []},
         "outcomes not a list": {"workflow_name": "oncall", "stop": None, "report": None, "outcomes": "submitted"},
-        "outcomes with a number": {"workflow_name": "oncall", "stop": None, "report": None, "outcomes": ["submitted", 1]},
+        "outcomes an object": {"workflow_name": "change-review", "stop": None, "report": None, "outcomes": {"noted": 1}},
     }
     problems = []
     for label, fields in cases.items():
@@ -1454,6 +1506,7 @@ REAL_FINISH_TSQL = ledger_step.finish_tsql
 
 REAL_PICK = ledger_step.pick_run_status
 REAL_WENT_ON = ledger_step.report_went_on
+REAL_OUTCOMES_END = ledger_step.outcomes_end
 
 
 def pick_ignoring_a_stop_that_has_a_report_or_outcomes(doc, workflow):
@@ -1464,6 +1517,26 @@ def pick_ignoring_a_stop_that_has_a_report_or_outcomes(doc, workflow):
 
 def pick_ignoring_the_stop(doc, workflow):
     return REAL_PICK({**doc, "stop": None}, workflow)
+
+
+def pick_with_a_stop_with_no_status_ignored(doc, workflow):
+    stop = doc.get("stop")
+    if isinstance(stop, dict) and "status" not in stop:
+        doc = {**doc, "stop": None}
+    return REAL_PICK(doc, workflow)
+
+
+def pick_with_the_report_failed_row_before_the_stop_failed_row(doc, workflow):
+    report = doc.get("report")
+    if isinstance(report, dict) and not REAL_WENT_ON(report):
+        return "failed", "report_failed"
+    return REAL_PICK(doc, workflow)
+
+
+def report_went_on_with_an_exit_code_that_equals_zero(report):
+    output = report.get("output")
+    return (report.get("exit_code") == 0 and isinstance(output, dict) and output.get("status") in ledger_step.STATUS_WORDS
+            and output.get("continue") is True)
 
 
 def pick_with_a_clean_stop_failed(doc, workflow):
@@ -1515,8 +1588,37 @@ def findings_never_complete(report):
     return False
 
 
-def outcomes_clean_when_any_is(outcomes, workflow):
-    return any(o in ledger_step.CLEAN_OUTCOMES[workflow] for o in outcomes)
+def outcomes_succeed_when_any_is_clean(outcomes, workflow):
+    return "succeeded" if any(o in ledger_step.CLEAN_OUTCOMES[workflow] for o in outcomes) else "failed"
+
+
+def outcomes_that_succeed_when_empty(outcomes, workflow):
+    return "succeeded" if not outcomes else REAL_OUTCOMES_END(outcomes, workflow)
+
+
+def outcomes_that_skip_an_item_that_is_not_text(outcomes, workflow):
+    return REAL_OUTCOMES_END([o for o in outcomes if isinstance(o, str)], workflow)
+
+
+def pick_with_outcomes_that_are_not_a_list_taken_as_one_word(doc, workflow):
+    if isinstance(doc.get("outcomes"), str):
+        doc = {**doc, "outcomes": [doc["outcomes"]]}
+    return REAL_PICK(doc, workflow)
+
+
+def pick_with_incomplete_outcomes_succeeded(doc, workflow):
+    word, row = REAL_PICK(doc, workflow)
+    return ("succeeded", row) if row == "outcomes" and word == "incomplete" else (word, row)
+
+
+def pick_with_incomplete_outcomes_failed(doc, workflow):
+    word, row = REAL_PICK(doc, workflow)
+    return ("failed", row) if row == "outcomes" and word == "incomplete" else (word, row)
+
+
+def pick_with_no_report_succeeded(doc, workflow):
+    word, row = REAL_PICK(doc, workflow)
+    return ("succeeded", row) if row == "no_report" else (word, row)
 
 
 class EveryWord:
@@ -1524,19 +1626,28 @@ class EveryWord:
         return True
 
 
-def outcomes_clean_by_one_table(outcomes, workflow):
+def outcomes_end_by_one_table(outcomes, workflow):
     union = sum(ledger_step.CLEAN_OUTCOMES.values(), ())
-    return all(o in union for o in outcomes)
+    return "succeeded" if outcomes and all(o in union for o in outcomes) else "failed"
 
 
-def clean_outcomes_with(workflow, **change):
-    """CLEAN_OUTCOMES with the words of one workflow replaced: drop=<word> leaves one out, add=<word> adds one."""
-    words = list(ledger_step.CLEAN_OUTCOMES[workflow])
+def words_with(table, workflow, **change):
+    """A table of outcome words (CLEAN_OUTCOMES or INCOMPLETE_OUTCOMES) with the words of one workflow replaced: drop=<word> leaves
+    one out, add=<word> adds one."""
+    words = list(table[workflow])
     if "drop" in change:
         words.remove(change["drop"])
     if "add" in change:
         words.append(change["add"])
-    return {**ledger_step.CLEAN_OUTCOMES, workflow: tuple(words)}
+    return {**table, workflow: tuple(words)}
+
+
+def clean_outcomes_with(workflow, **change):
+    return words_with(ledger_step.CLEAN_OUTCOMES, workflow, **change)
+
+
+def incomplete_outcomes_with(workflow, **change):
+    return words_with(ledger_step.INCOMPLETE_OUTCOMES, workflow, **change)
 
 
 # (what went wrong, the name in ledger_step, the replacement, the check that catches it)
@@ -1705,6 +1816,13 @@ DEFECTS = [
      "check_finish_run_new_form_a_report_that_did_not_go_on_ends_failed"),
     ("a report went on with continue not true", "report_went_on", report_went_on_ignoring_continue,
      "check_finish_run_new_form_a_report_that_did_not_go_on_ends_failed"),
+    # From the review of PR 160 (field-1): the exit code test, the stop with no status, the order of the two failing rows.
+    ("a report went on with an exit code that equals 0 (false, 0.0)", "report_went_on", report_went_on_with_an_exit_code_that_equals_zero,
+     "check_finish_run_new_form_a_report_that_did_not_go_on_ends_failed"),
+    ("a stop with no status is ignored", "pick_run_status", pick_with_a_stop_with_no_status_ignored,
+     "check_finish_run_new_form_a_stop_with_any_other_status_ends_failed"),
+    ("the report_failed row comes before the stop_failed row", "pick_run_status",
+     pick_with_the_report_failed_row_before_the_stop_failed_row, "check_finish_run_new_form_a_stop_with_any_other_status_ends_failed"),
     ("a report that went on is never incomplete", "pick_run_status", pick_with_the_report_never_incomplete,
      "check_finish_run_new_form_a_report_that_went_on_ends_succeeded_or_incomplete"),
     ("findings_complete counts when it is truthy", "findings_are_complete", findings_complete_when_truthy,
@@ -1712,21 +1830,46 @@ DEFECTS = [
     ("findings are never complete", "findings_are_complete", findings_never_complete,
      "check_finish_run_new_form_a_report_that_went_on_ends_succeeded_or_incomplete"),
     ("every outcome word is clean", "CLEAN_OUTCOMES", {"oncall": EveryWord(), "change-review": EveryWord()},
-     "check_finish_run_new_form_oncall_outcomes_follow_r1"),
-    ("one clean outcome is enough to succeed", "outcomes_are_clean", outcomes_clean_when_any_is,
-     "check_finish_run_new_form_oncall_outcomes_follow_r1"),
-    ("claim_refused is a failure for oncall", "CLEAN_OUTCOMES", clean_outcomes_with("oncall", drop="claim_refused"),
-     "check_finish_run_new_form_oncall_outcomes_follow_r1"),
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
+    ("one clean outcome is enough to succeed", "outcomes_end", outcomes_succeed_when_any_is_clean,
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
+    ("claim_refused is a failure for oncall", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("oncall", drop="claim_refused"),
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
     ("submit_refused is clean for oncall", "CLEAN_OUTCOMES", clean_outcomes_with("oncall", add="submit_refused"),
-     "check_finish_run_new_form_oncall_outcomes_follow_r1"),
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
+    # From the review of PR 160 (field-2): M3, the on-call words of R5 on #126.
+    ("already_submitted is a failure for oncall", "CLEAN_OUTCOMES", clean_outcomes_with("oncall", drop="already_submitted"),
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
+    ("submit_refused is incomplete for oncall", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("oncall", add="submit_refused"),
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
+    ("an incomplete outcome ends the run succeeded", "pick_run_status", pick_with_incomplete_outcomes_succeeded,
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
+    ("an incomplete outcome ends the run failed", "pick_run_status", pick_with_incomplete_outcomes_failed,
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
+    # M1: an outcomes list that is not clean ends failed.
+    ("an empty list of outcomes ends the run succeeded", "outcomes_end", outcomes_that_succeed_when_empty,
+     "check_finish_run_new_form_an_outcomes_list_that_is_not_clean_ends_failed"),
+    ("an outcome that is not text is skipped", "outcomes_end", outcomes_that_skip_an_item_that_is_not_text,
+     "check_finish_run_new_form_an_outcomes_list_that_is_not_clean_ends_failed"),
+    ("outcomes that are not a list are taken as one word", "pick_run_status", pick_with_outcomes_that_are_not_a_list_taken_as_one_word,
+     "check_finish_run_new_form_an_input_that_is_not_valid_is_a_precondition_and_sends_nothing"),
+    # M2: a stop with no report, for a workflow with a report step.
+    ("a stop with no report ends the run succeeded", "pick_run_status", pick_with_no_report_succeeded,
+     "check_finish_run_new_form_a_stop_with_no_report_ends_failed_for_a_workflow_with_a_report_step"),
+    ("no workflow has a report step", "REPORT_WORKFLOWS", (),
+     "check_finish_run_new_form_a_stop_with_no_report_ends_failed_for_a_workflow_with_a_report_step"),
+    ("oncall has no report step", "REPORT_WORKFLOWS", ("morning-check",),
+     "check_finish_run_new_form_a_stop_with_no_report_ends_failed_for_a_workflow_with_a_report_step"),
+    ("every workflow has a report step", "REPORT_WORKFLOWS", ("morning-check", "oncall", "other-flow"),
+     "check_finish_run_new_form_a_clean_stop_ends_succeeded"),
     ("too_recent is a failure for change review", "CLEAN_OUTCOMES", clean_outcomes_with("change-review", drop="too_recent"),
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
     ("note_not_written is clean for change review", "CLEAN_OUTCOMES", clean_outcomes_with("change-review", add="note_not_written"),
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
-    ("the two workflows share one table of outcome words", "outcomes_are_clean", outcomes_clean_by_one_table,
+    ("the two workflows share one table of outcome words", "outcomes_end", outcomes_end_by_one_table,
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
     ("the report is read before the outcomes", "pick_run_status", pick_with_the_report_before_the_outcomes,
-     "check_finish_run_new_form_oncall_outcomes_follow_r1"),
+     "check_finish_run_new_form_oncall_outcomes_follow_r5"),
     ("a run with nothing ends succeeded", "pick_run_status", pick_with_nothing_ran_succeeded,
      "check_finish_run_new_form_a_run_with_no_stop_report_or_outcomes_ends_failed"),
     ("every new form ends succeeded", "pick_run_status", pick_that_always_succeeds,
@@ -1753,7 +1896,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 92)
+        self.assertEqual(len(DEFECTS), 106)
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:
