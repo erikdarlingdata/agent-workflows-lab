@@ -104,8 +104,21 @@ def as_fixture(row):
     return json.loads(json.dumps(row).replace("n8n:<execution_id>", "step-runner:<execution_id>"))
 
 
+def where(got, want, path="row"):
+    """The path of the first difference between two values, with both sides."""
+    if isinstance(got, dict) and isinstance(want, dict) and got.keys() == want.keys():
+        for key in sorted(got):
+            if got[key] != want[key]:
+                return where(got[key], want[key], f"{path}.{key}")
+    if isinstance(got, list) and isinstance(want, list) and len(got) == len(want):
+        for i, (g, w) in enumerate(zip(got, want)):
+            if g != w:
+                return where(g, w, f"{path}[{i}]")
+    return f"{path}: expected {json.dumps(want, sort_keys=True)[:240]}, got {json.dumps(got, sort_keys=True)[:240]}"
+
+
 def differences(label, got, want):
-    return [] if got == want else [f"{label}: expected {json.dumps(want)[:300]}, got {json.dumps(got)[:300]}"]
+    return [] if got == want else [f"{label}: " + where(got, want)]
 
 
 def guarded(function, *args, **kwargs):
