@@ -93,7 +93,11 @@
         },
         {
           "tool": "get_blocking_stats\n",
-          "input": {},
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
           "result": {
             "sessions": 2
           },
