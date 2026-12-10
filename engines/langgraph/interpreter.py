@@ -1,0 +1,415 @@
+"""The morning check as a LangGraph graph built at start from a workflow file (schema 1, components/workflow-spec).
+
+The file is checked with components/workflow-spec/check_workflow.py first: a file the checker refuses is not run, and nor is
+one this interpreter would read wrongly: an id that is an engine node or a state key (or starts with `_`), a
+ledger.start_after step with on_false go_on or a `when`, or an `effect` (GW11 is not run here). The graph
+has one node per entry of the file, named by the entry's id, so the checkpoint keys are the file's ids. A `for_each` is one
+node with a self edge and one item per superstep; a retried item runs its whole `do` list again. The command line, the
+runner and Lite calls, the checkpoint file checks, the approval wait and the listener are morning_check.py's, imported.
+
+Run it from the root of the repository, with the arguments of morning_check.py after --workflow:
+
+    python engines/langgraph/interpreter.py --workflow workflows/morning-check.json run --checkpoints <file> --thread <id> ...
+
+The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
+- a stop (`continue` false and `on_false` stop) ends its list. In `parts` before the ledger's start_run it ends the run; after
+  it, the run goes to `report`, and a stop in `report` goes to finish_run. A stop in an item ends only that item. The run's
+  stop is its first failure, else its first clean stop (GW23): a failure replaces a clean stop, and nothing replaces a failure.
+- a clean stop (`ok` or `empty`) exits 0 and prints `STOPPED <outcome>`; any other stop exits 1 and leaves the thread where a
+  `run` with the same --thread picks it up: the stopped step runs again, after start_run (decision restarted) when the ledger
+  run was finished as failed.
+- a runner-made stop (`error`, `unavailable`, a 429, no output) has outcome null. A body over --max-body-bytes is not sent: the
+  step stops with `error`, outcome `body_too_large`. `tries` tries again only a call that got no answer (Runner).
+- `$now` is read once per step run, `$run_at` once per run and kept in the state with the SHA-256 of the file; a pick-up
+  under another file is refused. `$run_key` is `<engine>:<execution_id>`, and --thread (the execution id) must be 1 to 40
+  letters and digits (run_window.py) before any step.
+"""
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import urllib.parse
+from pathlib import Path
+from typing import Any, TypedDict
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import morning_check as mc  # noqa: E402
+from langgraph.graph import END, START, StateGraph  # noqa: E402
+from langgraph.types import Command  # noqa: E402
+
+CHECKER = mc.ROOT / "components" / "workflow-spec" / "check_workflow.py"
+ENGINE = "langgraph"
+EXECUTION_ID = re.compile(r"[A-Za-z0-9]{1,40}")  # run_window.py's rule for execution_id
+MAX_BODY_BYTES = 6_000_000  # the runner's default max_body_bytes (step_runner.DEFAULT_MAX_BODY_BYTES)
+CLEAN = ("ok", "empty")
+TOO_LARGE = "body_too_large"
+WAIT, DECIDE, START_RUN, FINISH_RUN, STOPPED = "wait_for_approval", "decide", "start_run", "finish_run", "stopped"
+ENGINE_NODES = (WAIT, START_RUN, FINISH_RUN, STOPPED)
+# The state keys of the graph that are not ids of the file: an id of the file may not be one, nor start with `_`.
+STATE_KEYS = ("request", "stop", "answer", "resume_check", "call_check", "ran_out", "_run_at", "_workflow_sha256", "_start",
+              "_started", "_finish", "_finished_failed", "_pickup", "_stopped_at")
+MISSING = object()
+
+
+def checked(path):
+    """The file's bytes and document when the checker accepts it, else (None, None, the stop line)."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError as e:
+        return None, None, f"Not run: the workflow file was not read ({type(e).__name__})"
+    p = subprocess.run([sys.executable, str(CHECKER), str(path)], capture_output=True, text=True, timeout=120)
+    try:
+        said = json.loads(p.stdout)
+    except ValueError:
+        said = {}
+    if p.returncode != 0 or said.get("continue") is not True:
+        reasons = said.get("reasons") if isinstance(said.get("reasons"), list) else []
+        return None, None, "Not run: the workflow file was refused by check_workflow.py: " + "; ".join(map(str, reasons))[:500]
+    doc = json.loads(data.decode("utf-8"))
+    taken = [e["id"] for e in walk_entries(doc) if e.get("id") in ENGINE_NODES]
+    if taken:
+        return None, None, f"Not run: the workflow file uses an id that is an engine node: {taken[0]}"
+    taken = [e["id"] for e in walk_entries(doc) if e.get("id") in STATE_KEYS or str(e.get("id")).startswith("_")]
+    if taken:
+        return None, None, f"Not run: the workflow file uses an id that is a state key of the interpreter: {taken[0]}"
+    start = next((e for e in doc["parts"] if e.get("id") == doc["ledger"]["start_after"]), {})
+    if start.get("on_false", "stop") != "stop" or "when" in start:
+        return None, None, (f"Not run: ledger.start_after {start.get('id')} has on_false go_on or a when, and start_run runs "
+                            "only after it continues")
+    taken = [e["id"] for e in walk_entries(doc) if "effect" in e]
+    if taken:
+        return None, None, f"Not run: {taken[0]} has an effect, and the interpreter does not run effects (GW11)"
+    return data, doc, None
+
+
+def walk_entries(doc):
+    for section in (doc.get("parts") or [], doc.get("report") or [], (doc.get("approval") or {}).get("then") or []):
+        for e in section:
+            yield e
+            yield from e.get("do") or []
+
+
+def stop_of(eid, answer):
+    """The stop record {step, status, outcome}: the outcome is the step's own (output.outcome), null for a runner-made stop
+    (no output), and body_too_large for a body that was not sent."""
+    answer = answer if isinstance(answer, dict) else {}
+    status = answer.get("status") if answer.get("status") in mc.STATUS_WORDS else "error"
+    o = answer.get("output")
+    if isinstance(o, dict):
+        outcome = o.get("outcome") if isinstance(o.get("outcome"), str) else None
+    else:
+        outcome = TOO_LARGE if answer.get("outcome") == TOO_LARGE else None
+    return {"step": eid, "status": status, "outcome": outcome}
+
+
+def build_from(doc, sha, max_body_bytes):
+    """The graph builder for mc.main: (step, lite, thread_id, resume_base) -> StateGraph of the file."""
+    parts, report = list(doc["parts"]), list(doc["report"])
+    approval = doc.get("approval")
+    then = list(approval["then"]) if approval else []
+    ledger = doc["ledger"]
+    workflow = doc["workflow"]
+    loops = {e["id"] for e in walk_entries(doc) if "for_each" in e}
+
+    def build(step, lite, thread_id, resume_base=None):
+        resume_url = mc.resume_link(resume_base or mc.RESUME_BASE, thread_id)
+
+        def resolve(path, s, local, now):
+            if path.startswith("$run."):
+                r = s.get("request") or {}
+                return r[path[5:]] if isinstance(r, dict) and path[5:] in r else MISSING
+            if path.startswith("$"):
+                return {"$engine": ENGINE, "$execution_id": thread_id, "$run_key": f"{ENGINE}:{thread_id}",
+                        "$run_at": s.get("_run_at"), "$now": now, "$resume_url": resume_url}.get(path, MISSING)
+            head, *fields = path.split(".")
+            value = local[head] if head in local else s.get(head)  # an id that did not run answers null
+            for f in fields:
+                if not (isinstance(value, dict) and f in value):
+                    return MISSING
+                value = value[f]
+            return value
+
+        def body_of(entry, s, local, now):
+            given = entry.get("in")
+            if given is None:
+                return {}
+            if isinstance(given, str):
+                value = resolve(given, s, local, now)
+                return {} if value is MISSING else value
+            body = {}
+            for key, value in given.items():
+                if isinstance(value, dict):
+                    body[key] = value["value"]
+                else:
+                    value = resolve(value, s, local, now)
+                    if value is not MISSING:  # an unresolved path leaves its key out
+                        body[key] = value
+            return body
+
+        def call(entry, s, local):
+            """One entry's answer: the tool's, or the runner's for a step (a body over max_body_bytes is not sent)."""
+            now = mc.now_utc()  # once per step run (GW7)
+            body = body_of(entry, s, local, now)
+            if "tool" in entry:
+                return lite(entry["tool"], body)
+            size = len(json.dumps(body).encode("utf-8"))
+            if size > max_body_bytes:
+                return {"status": "error", "continue": False, "outcome": TOO_LARGE,
+                        "error": f"{entry['step']}: a body of {size} bytes is over max_body_bytes ({max_body_bytes}): not sent"}
+            return step(entry["step"], body, tries=entry.get("tries", 1))
+
+        def skipped(entry, s, local):
+            when = entry.get("when")
+            if when is None:
+                return False
+            value = local[when] if when in local else s.get(when)
+            return not (isinstance(value, dict) and mc.goes_on(value))  # a step that was skipped answers null
+
+        def stops(entry, answer):
+            return "step" in entry and entry.get("on_false", "stop") == "stop" and not mc.goes_on(answer)
+
+        def at_start(s, key):
+            """ledger.run_key, ledger.scheduled_for or ledger.started_by, read at start_after (GW21): null when the file
+            leaves the key out or its path gives nothing."""
+            value = resolve(ledger[key], s, {}, None) if key in ledger else None
+            return None if value is MISSING else value
+
+        def ledger_start(s):
+            return step(ledger["step"], {"call": "start_run", "run_key": at_start(s, "run_key"), "workflow_name": workflow,
+                                         "scheduled_for": at_start(s, "scheduled_for"),
+                                         "started_by": at_start(s, "started_by")})
+
+        def guarded(fn):
+            """Every node: a pick-up under another file is refused before any call; the state keeps the file's SHA-256 and
+            the run's $run_at."""
+            def node(s):
+                if not EXECUTION_ID.fullmatch(thread_id):
+                    raise mc.StepStopped("Not run: --thread is the execution id of $run_key and must be 1 to 40 letters and "
+                                         "digits (run_window.py)")
+                kept = s.get("_workflow_sha256")
+                if kept is not None and kept != sha:
+                    raise mc.StepStopped("Not picked up: the thread ran under another workflow file (SHA-256 differs)")
+                run_at = s.get("_run_at") or mc.now_utc()
+                s = {**s, "_run_at": run_at}
+                out = fn(s)
+                keep = {"_workflow_sha256": sha, "_run_at": run_at}
+                if isinstance(out, Command):
+                    return Command(goto=out.goto, update={**keep, **(out.update or {})})
+                return {**keep, **(out or {})}
+            return node
+
+        def entry_node(entry):
+            def run(s):
+                if skipped(entry, s, {}):
+                    return {entry["id"]: None, "_stopped_at": None}
+                answer = call(entry, s, {})
+                new = {entry["id"]: answer, "_stopped_at": None}
+                if stops(entry, answer):
+                    # the run's stop is its first failure, else its first clean stop (GW23); the router reads _stopped_at
+                    new["_stopped_at"] = entry["id"]
+                    this, kept = stop_of(entry["id"], answer), s.get("stop")
+                    if kept is None or (kept.get("status") in CLEAN and this["status"] not in CLEAN):
+                        new["stop"] = this
+                return new
+            return run
+
+        def loop_node(entry):
+            eid, name = entry["id"], entry["as"]
+
+            def run(s):
+                records = list(s.get("_loop_" + eid) or [])
+                if skipped(entry, s, {}):
+                    return {eid: {} if "key" in entry else [], "_loop_" + eid: [], "_items_" + eid: 0}
+                items = resolve(entry["for_each"], s, {}, None)
+                items = items if isinstance(items, list) else []
+                if len(records) < len(items):
+                    local = {name: items[len(records)]}
+                    record = {name: local[name]}
+                    for inner in entry["do"]:
+                        record[inner["id"]] = None
+                    for inner in entry["do"]:
+                        if skipped(inner, s, local):
+                            continue
+                        answer = call(inner, s, local)
+                        local[inner["id"]] = record[inner["id"]] = answer
+                        if stops(inner, answer):
+                            break  # a stop ends the item's list, never the loop
+                    records.append(record)
+                return {eid: shaped(entry, records, s), "_loop_" + eid: records, "_items_" + eid: len(items)}
+            return run
+
+        def shaped(entry, records, s):
+            values = [r.get(entry["collect"]) for r in records] if "collect" in entry else records
+            if "key" not in entry:
+                return values
+            keyed = {}
+            for r, v in zip(records, values):
+                k = resolve(entry["key"], s, {entry["as"]: r[entry["as"]]}, None)
+                keyed[k if isinstance(k, str) else json.dumps(None if k is MISSING else k)] = v
+            return keyed
+
+        def start_run(s):
+            a = ledger_start(s)
+            if not mc.goes_on(a):
+                raise mc.StepStopped(f"Ledger start failed: {json.dumps(a)[:500]}")
+            return {"_start": a, "_started": True}
+
+        report_step = ledger.get("report")  # GW22a: finish_run sends this step's whole answer, and no report with none
+
+        def finish_run(s):
+            stop = s.get("stop")
+            run_key = resolve(ledger["run_key"], s, {}, None)
+            f = step(ledger["step"], {"call": "finish_run", "run_key": None if run_key is MISSING else run_key,
+                                      "workflow_name": workflow, "stop": stop,
+                                      "report": s.get(report_step) if isinstance(s.get(report_step), dict) else None})
+            if not mc.goes_on(f):
+                raise mc.StepStopped(f"Run not finished: {json.dumps(f)[:500]}")
+            failed = stop is not None and stop.get("status") not in CLEAN
+            return {"_finish": f, "_finished_failed": failed}
+
+        def stopped(s):
+            """The end of a run that stopped with a failure: exit 1 here, and on a pick-up (`run` with the same thread) the
+            stopped step again, after start_run when the ledger run was finished as failed."""
+            stop = s.get("stop") or {}
+            if not s.get("_pickup"):
+                raise mc.StepStopped(f"Stopped at {stop.get('step')}: {json.dumps(stop)}: "
+                                     f"{mc.step_stop_line(s.get(stop.get('step')))}")
+            new = {"stop": None, "_stopped_at": None, "_pickup": False}
+            if s.get("_finished_failed"):
+                a = ledger_start(s)
+                if not mc.goes_on(a):
+                    raise mc.StepStopped(f"Ledger restart failed: {json.dumps(a)[:500]}")
+                new.update({"_start": a, "_finished_failed": False})
+            return Command(goto=stop.get("step"), update=new)
+
+        wait_for_approval, resume_checked, decide = mc.approval_nodes(
+            step, resume_url, after=approval["after"], check=approval["check"],
+            decide_step=approval["decide"]) if approval else (None, None, None)
+
+        def any_approval(s):
+            if s.get("stop") is not None:
+                return END if s["stop"].get("status") in CLEAN else STOPPED
+            after = s.get(approval["after"]) if approval else None
+            return WAIT if isinstance(after, dict) and mc.goes_on(after) else END
+
+        # The order of the nodes: parts with start_run after start_after, report, finish_run; then, after the wait, decide and
+        # the entries of `then`.
+        first = [e["id"] for e in parts]
+        first.insert(first.index(ledger["start_after"]) + 1, START_RUN)
+        order = first + [e["id"] for e in report] + [FINISH_RUN]
+        section = {e["id"]: "parts" for e in parts}
+        section.update({e["id"]: "report" for e in report})
+        section.update({e["id"]: "then" for e in then})
+        entries = {e["id"]: e for e in parts + report + then}
+        after_stop_in_parts = report[0]["id"] if report else FINISH_RUN
+
+        def router(eid, nxt):
+            def route(s):
+                if s.get("_stopped_at") == eid:
+                    clean = (s.get("stop") or {}).get("status") in CLEAN
+                    if section[eid] == "parts":
+                        if not s.get("_started"):
+                            return END if clean else STOPPED  # a stop before start_run ends the run
+                        return after_stop_in_parts
+                    if section[eid] == "report":
+                        return FINISH_RUN
+                    return END if clean else STOPPED
+                if eid in loops and s.get("_items_" + eid, 0) > len(s.get("_loop_" + eid) or []):
+                    return eid
+                return nxt
+            return route
+
+        keys = {k: Any for k in STATE_KEYS + (DECIDE,)}
+        for e in walk_entries(doc):
+            keys[e["id"]] = Any
+            if "for_each" in e:
+                keys["_loop_" + e["id"]] = Any
+                keys["_items_" + e["id"]] = Any
+        g = StateGraph(TypedDict("WorkflowState", keys, total=False))
+        for eid, e in entries.items():
+            g.add_node(eid, guarded(loop_node(e) if "for_each" in e else entry_node(e)))
+        g.add_node(START_RUN, guarded(start_run))
+        g.add_node(FINISH_RUN, guarded(finish_run))
+        g.add_node(STOPPED, guarded(stopped))
+        g.add_edge(START, order[0])
+        for i, eid in enumerate(order[:-1]):
+            nxt = order[i + 1]
+            if eid == START_RUN:
+                g.add_edge(eid, nxt)
+            else:
+                g.add_conditional_edges(eid, router(eid, nxt), sorted({nxt, eid, END, STOPPED, FINISH_RUN,
+                                                                        after_stop_in_parts}))
+        g.add_conditional_edges(FINISH_RUN, any_approval, [WAIT, END, STOPPED] if approval else [END, STOPPED])
+        if approval:
+            g.add_node(WAIT, guarded(wait_for_approval))
+            g.add_node(DECIDE, guarded(decide))
+            g.add_conditional_edges(WAIT, resume_checked, [DECIDE, WAIT])
+            chain = [DECIDE] + [e["id"] for e in then] + [END]
+            g.add_edge(DECIDE, chain[1])
+            for i, eid in enumerate(chain[1:-1], 1):
+                g.add_conditional_edges(eid, router(eid, chain[i + 1]), sorted({chain[i + 1], eid, END, STOPPED}, key=str))
+        return g
+
+    return build
+
+
+def pick_up_of(doc):
+    """interpreter.py's pick-up: a run that stopped with a failure waits at `stopped`, which runs its stopped step again. A
+    stopped step of `then` comes after the wait, so the link is checked first, as the hand graph does."""
+    then_ids = {e["id"] for e in ((doc.get("approval") or {}).get("then") or [])} | {DECIDE}
+
+    def pick_up(graph, config, a):
+        snap = graph.get_state(config)
+        values = snap.values or {}
+        at = set(snap.next) | {((values.get("stop") or {}).get("step"))}
+        after = (doc.get("approval") or {}).get("after")
+        if at & then_ids and after:
+            stop = mc.link_refused(urllib.parse.urlsplit(mc.resume_link(a.resume_url, a.thread)),
+                                   [(values.get(after) or {}).get("output")], a.thread, "run")
+            if stop:
+                return f"Not picked up: {stop}"
+        if tuple(snap.next) == (STOPPED,):
+            graph.update_state(config, {"_pickup": True})
+        return None
+    return pick_up
+
+
+def ended(graph, config):
+    """A clean stop exits 0 with the line `STOPPED <outcome>`; a run with no stop gives the hand graph's line."""
+    stop = (graph.get_state(config).values or {}).get("stop")
+    if stop is not None and stop.get("status") in CLEAN:
+        print(f"STOPPED {stop.get('outcome') if isinstance(stop.get('outcome'), str) else json.dumps(stop.get('outcome'))}")
+        return 0
+    return mc.hand_ended(graph, config)
+
+
+def main(argv=None):
+    pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    pre.add_argument("--workflow", required=True, help="the workflow file (schema 1)")
+    pre.add_argument("--max-body-bytes", type=int, default=MAX_BODY_BYTES,
+                     help="the runner config's max_body_bytes: a larger body stops its step with body_too_large")
+    a, _ = pre.parse_known_args(argv)
+    rest = list(sys.argv[1:] if argv is None else argv)
+    for flag in ("--workflow", "--max-body-bytes"):
+        for i, word in enumerate(rest):
+            if word == flag and i + 1 < len(rest):
+                del rest[i:i + 2]
+                break
+            if word.startswith(flag + "="):
+                del rest[i]
+                break
+    data, doc, refused = checked(a.workflow)
+    if refused:
+        print(json.dumps({"stopped": refused}))
+        return 1
+    sha = hashlib.sha256(data).hexdigest()
+    return mc.main_or_stopped(rest, build=build_from(doc, sha, a.max_body_bytes), pick_up=pick_up_of(doc), ended=ended)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

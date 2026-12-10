@@ -163,6 +163,41 @@ def evidence_rows(submit):
     return [[item["tool"], item["key_numbers"], item["basis"]] for item in json.loads(submit["evidence"])]
 
 
+# Lite's maskLiterals setting masks the text from an apostrophe to the next one (or to the end of the text when there is
+# no next one) as a SQL literal when a report is read back, so one unclosed apostrophe in a fixed sentence cuts the
+# text (#214: the closing sentence was read back as "agent'?'"). A right single
+# quotation mark is checked too, so a reworded sentence cannot swap one for the other.
+APOSTROPHES = ("'", chr(0x2019))
+
+
+def apostrophe_problems(submit):
+    """One line for each argument of a submit with the fixed text that holds an apostrophe. Call it only for a submit
+    whose text is the fixed text of the step: the agent's own text may hold any character."""
+    return [f"{name} holds an apostrophe: {submit[name][:200]!r}"
+            for name in ("root_cause", "summary", "evidence") if any(mark in submit[name] for mark in APOSTROPHES)]
+
+
+# A fixed text names the numbers, fields, values, tools and parts that the agent wrote, each in a checked shape and
+# each marked as one the step could not check. So a sentence that says none of the agent's text is sent is false on
+# those submits: the closing sentence says only that the summary is not sent (the second seat's review of the #214 fix).
+NONE_OF_THE_TEXT_IS_SENT = re.compile(r"\b(none|no|nothing)\b[^.]*\b(text|words|write-up)\b[^.]*\bsent\b", re.IGNORECASE)
+
+
+def false_claim_problems(submit):
+    """One line for each sentence of a fixed-text submit that claims none of the agent's text is sent. Call it only for
+    a submit whose text is the fixed text of the step."""
+    return [f"{name} claims none of the text is sent: {sentence!r}"
+            for name in ("root_cause", "summary") for sentence in re.split(r"(?<=\.) ", submit[name])
+            if NONE_OF_THE_TEXT_IS_SENT.search(sentence)]
+
+
+def summary_is_the_agents(submit, case_input):
+    """True when the summary of a submit is the text of the agent, false when it is the fixed text of the step."""
+    result = (case_input.get("investigation") or {}).get("result") or {}
+    agent_summary = result.get("summary")
+    return isinstance(agent_summary, str) and submit["summary"] == agent_summary.strip()
+
+
 def case_problems(output, expect, case_input):
     """One line for each way that an output differs from what its case expects."""
     problems = []
@@ -199,9 +234,7 @@ def case_problems(output, expect, case_input):
         problems.append("request_id or claim_id is not the one of the claim")
     if "verdict" in expect and submit["verdict"] != expect["verdict"]:
         problems.append(f"verdict is {submit['verdict']!r}, expected {expect['verdict']!r}")
-    result = (case_input.get("investigation") or {}).get("result") or {}
-    agent_summary = result.get("summary")
-    text_is_the_agents = isinstance(agent_summary, str) and submit["summary"] == agent_summary.strip()
+    text_is_the_agents = summary_is_the_agents(submit, case_input)
     if "agent_text" in expect:
         if text_is_the_agents != expect["agent_text"]:
             problems.append(f"the agent's text is {'in' if text_is_the_agents else 'not in'} the summary, expected the opposite")
@@ -211,6 +244,9 @@ def case_problems(output, expect, case_input):
             problems.append("the text is not the fixed text")
     if submit["verdict"] != "needs_person" and not text_is_the_agents:
         problems.append(f"the verdict {submit['verdict']!r} goes out with a text that is not the agent's")
+    if not text_is_the_agents:
+        problems.extend(apostrophe_problems(submit))
+        problems.extend(false_claim_problems(submit))
     if "evidence" in expect and evidence_rows(submit) != expect["evidence"]:
         problems.append(f"evidence is {evidence_rows(submit)!r}, expected {expect['evidence']!r}")
     if "evidence_count" in expect and len(evidence_rows(submit)) != expect["evidence_count"]:
@@ -668,6 +704,7 @@ DEFECTS = [
     ("the name of a part is the agent's text", "part_label", lambda part, known: part),
     ("an entry that was not checked carries the agent's number", "called_evidence", leaking_called_evidence),
     ("the fixed text holds the agent's summary", "fixed_text", with_summary_of("There were 3 blocked process reports in the hour. FIX-SENTINEL NOTE-SENTINEL")),
+    ("the closing sentence holds an apostrophe, which maskLiterals reads as a literal (#214)", "CLOSING", "None of the agent's text is sent. A person must look at this request."),
     ("the numbers that were not found are not named", "number_label", lambda number: "a number"),
     ("a number in an odd form is copied into the text", "number_label", lambda number: number),
     ("every number that was not found is named", "named", lambda items, label: ", ".join(label(item) for item in items)),
@@ -718,6 +755,31 @@ class CaseTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertEqual(kept, clean and output["submit"]["verdict"] != "needs_person")
 
+    def test_no_fixed_text_the_step_sends_holds_an_apostrophe(self):
+        # The composed submit of every case, not a list of the sentences in report.py: a sentence built from a status
+        # word or a number is checked as it goes out. A rule that fires beside a clean gate and number check (the agent
+        # gave no verdict, the write-up did not say every part was read) is composed but not sent, because the agent's
+        # text goes out instead, so each case is run twice: as it is, and with the agent's text refused, which sends every
+        # sentence that the case composes.
+        fixed = 0
+        for name, case in CASES:
+            for refused in (False, True):
+                with mock.patch.object(report, "agent_text_allowed", (lambda *args, **kwargs: False) if refused else REAL["agent_text_allowed"]):
+                    submit = report.evaluate(copy.deepcopy(case["input"])).get("submit")
+                if submit is None or (not refused and summary_is_the_agents(submit, case["input"])):
+                    continue
+                fixed += 1
+                with self.subTest(case=name, agent_text_refused=refused):
+                    self.assertEqual(apostrophe_problems(submit), [])
+                    self.assertEqual(false_claim_problems(submit), [])
+        self.assertGreater(fixed, 100, "too few cases send the fixed text for this test to mean anything")
+        # The check itself: it finds the two wordings that said none of the text is sent, and not the closing sentence.
+        for old in ("None of the agent" + chr(0x2019) + "s text is sent.", "None of the text the agent wrote is sent."):
+            self.assertEqual(len(false_claim_problems({"root_cause": "Could not check. " + old, "summary": "x"})), 1, old)
+        self.assertEqual(false_claim_problems({"root_cause": report.CLOSING, "summary": report.CLOSING}), [])
+        for text in (report.CLOSING, report.SHORT_FIXED_TEXT, report.NO_PARTS_TEXT, report.GENERIC_PART, report.GENERIC_TOOL, report.GENERIC_FIELD):
+            self.assertFalse(any(mark in text for mark in APOSTROPHES), text)
+
     def test_a_crash_inside_the_step_makes_no_report(self):
         self.assertEqual(crash_problems(), [])
 
@@ -726,8 +788,8 @@ class CaseTests(unittest.TestCase):
 
 
 class PlantedDefectTests(unittest.TestCase):
-    def test_there_are_ninety_six_planted_defects(self):
-        self.assertEqual(len(DEFECTS), 96)
+    def test_there_are_ninety_seven_planted_defects(self):
+        self.assertEqual(len(DEFECTS), 97)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

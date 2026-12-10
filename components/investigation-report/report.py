@@ -81,9 +81,14 @@ TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,63}")
 NUMBER_TOKEN = re.compile(r"[0-9A-Za-z+\-.,:/%]{1,40}")
 
-CLOSING = "None of the agent's text is sent. A person must look at this request."
+# No fixed text of this step holds an apostrophe: Lite's maskLiterals masks the text from an apostrophe to the next one,
+# or to the end of the text when there is no next one, when a report is read back. One unclosed apostrophe cut the
+# closing sentence of a report (#214).
+CLOSING = "The summary that the agent wrote is not sent. A person must look at this request."
 # The text that replaces a fixed text that would be longer than Lite takes.
 SHORT_FIXED_TEXT = "Could not check. The fixed text of this report was too long to send. " + CLOSING
+# The sentence for a report that goes out as the fixed text when no rule gave a sentence of its own.
+NO_PARTS_TEXT = "The report could not be made from the parts."
 GENERIC_PART = "a part the agent named"
 GENERIC_TOOL = "a tool the agent named"
 GENERIC_FIELD = "a field not in the answer"
@@ -784,7 +789,7 @@ def evaluate(doc):
         summary = agent["summary"].strip()
         root_cause = summary
     else:
-        summary = root_cause = fit_fixed_text(fixed_text(texts or ["The report could not be made from the parts."]))
+        summary = root_cause = fit_fixed_text(fixed_text(texts or [NO_PARTS_TEXT]))
     submit = submit_arguments(claim, verdict, root_cause, entries, summary)
     return {"status": "ok", "continue": True, "outcome": None, "submit": submit, "reasons": reasons}
 
