@@ -1,0 +1,6 @@
+{
+ "lab-a": {"server_name": "lab-a", "captured_at": "2026-01-15T05:30:00Z", "sqlserver_start_time": null},
+ "lab-b": {"server_name": "lab-b", "captured_at": "2026-01-15T05:30:00Z", "sqlserver_start_time": null},
+ "lab-c": {"server_name": "lab-c", "captured_at": "2026-01-15T05:30:00Z", "sqlserver_start_time": null},
+ "lab-e": {"server_name": "lab-e", "captured_at": "2026-01-15T05:30:00Z", "sqlserver_start_time": null}
+}

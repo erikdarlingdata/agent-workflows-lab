@@ -1,0 +1,469 @@
+"""Test of cr_write_note.py: the note of one change set (#147 section 5, step 15, R10, #191).
+
+    python -B engines/change-review/tests/test_cr_write_note.py
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import crcase as cc
+
+import cr_write_note  # noqa: E402
+
+NOTE = {"server": cc.SERVER, "change_key": cc.KEY, "verdict": "regression"}
+MARKDOWN = "# Change note\n\nVerdict: regression\n"
+DOC = {"server": cc.SERVER, "change_key": cc.KEY, "note": NOTE, "markdown": MARKDOWN}
+
+
+class TheNote(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name) / "notes"  # a folder of its own, so a path that climbs out of it lands in the temporary folder
+        self.dir.mkdir()
+        self.folder = self.dir / cc.SERVER
+
+    def write(self, doc=None):
+        return cr_write_note.run(DOC if doc is None else doc, cc.CONFIG, note_dir=self.dir)
+
+    def test_the_two_files_are_written_under_the_server_and_key_and_no_temporary_file_is_left(self):
+        out = self.write()
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, "noted"))
+        self.assertEqual(out["written"], [f"{cc.KEY}.md", f"{cc.KEY}.json"])
+        self.assertEqual((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8"), MARKDOWN)
+        self.assertEqual(json.loads((self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8")), NOTE)
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), [f"{cc.KEY}.json", f"{cc.KEY}.md"])
+
+    def test_a_note_that_is_there_is_kept_and_the_answer_is_already_noted(self):
+        self.write()
+        out = self.write({**DOC, "markdown": "# Another text\n", "note": {**NOTE, "verdict": "no effect"}})
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("ok", True, "already_noted", []))
+        self.assertEqual((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8"), MARKDOWN)
+        self.assertEqual(json.loads((self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8"))["verdict"], "regression")
+
+    def test_a_call_that_finds_exactly_one_final_file_writes_neither_and_answers_write_failed_with_a_reason(self):
+        # CR6a: the file that is there may say another verdict than the one this call holds, so a rerun never completes the pair.
+        for gone, kept in (("json", "md"), ("md", "json")):
+            with self.subTest(missing=gone):
+                self.write()
+                (self.folder / f"{cc.KEY}.{gone}").unlink()
+                before = (self.folder / f"{cc.KEY}.{kept}").read_bytes()
+                out = self.write({**DOC, "markdown": "# Another text\n", "note": {**NOTE, "verdict": "no effect"}})
+                self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("error", False, "write_failed", []))
+                self.assertEqual([p.name for p in self.folder.iterdir()], [f"{cc.KEY}.{kept}"])
+                self.assertEqual((self.folder / f"{cc.KEY}.{kept}").read_bytes(), before)
+                self.assertEqual(len(out["reasons"]), 1)
+                self.assertIn(f"only {cc.KEY}.{kept} of the note is there", out["reasons"][0])
+                self.assertIn("a person must look", out["reasons"][0])
+                (self.folder / f"{cc.KEY}.{kept}").unlink()
+
+    def test_a_write_that_fails_for_the_json_places_no_file_and_removes_the_temporary_files_of_the_call(self):
+        class WriteFails:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+
+            def write(self, text):
+                raise OSError("disk full")
+
+        def opens(path, mode, **kwargs):
+            f = open(path, mode, **kwargs)
+            return WriteFails(f) if ".json." in Path(path).name else f
+        with mock.patch.object(cr_write_note, "open", opens, create=True):
+            out = self.write()
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("error", False, "write_failed", []))
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_a_json_move_that_fails_after_the_md_move_removes_the_md_so_neither_file_is_left(self):
+        real = os.replace
+
+        def replace(src, dst):
+            if str(dst).endswith(".json"):
+                raise OSError("disk gone")
+            real(src, dst)
+        with mock.patch.object(cr_write_note.os, "replace", replace):
+            out = self.write()
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("error", False, "write_failed", []))
+        self.assertEqual(list(self.folder.iterdir()), [])
+        out = self.write()  # the key is free: the next call writes the whole note from its own text
+        self.assertEqual((out["outcome"], out["written"]), ("noted", [f"{cc.KEY}.md", f"{cc.KEY}.json"]))
+
+    def test_an_md_that_cannot_be_removed_is_named_as_left_and_the_answer_is_not_write_failed(self):
+        real_replace, real_unlink = os.replace, Path.unlink
+
+        def replace(src, dst):
+            if str(dst).endswith(".json"):
+                raise OSError("disk gone")
+            real_replace(src, dst)
+
+        def unlink(path, missing_ok=False):
+            if path.name == f"{cc.KEY}.md":
+                raise PermissionError("held open")
+            real_unlink(path, missing_ok=missing_ok)
+        with mock.patch.object(cr_write_note.os, "replace", replace), mock.patch.object(Path, "unlink", unlink):
+            out = self.write()
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("error", False, "write_left_file", [f"{cc.KEY}.md"]))
+        self.assertEqual([p.name for p in self.folder.iterdir()], [f"{cc.KEY}.md"])
+        self.assertEqual(len(out["reasons"]), 1)
+        self.assertIn("could not be removed", out["reasons"][0])
+        self.assertIn("stays started", out["reasons"][0])
+
+    def test_a_crash_before_the_move_leaves_no_file_under_the_final_name(self):
+        with mock.patch.object(cr_write_note.os, "replace", side_effect=OSError("disk gone")):
+            out = self.write()
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("error", False, "write_failed"))
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_the_file_is_written_whole_to_a_temporary_name_of_this_call_before_it_is_moved(self):
+        seen = []
+        real = os.replace
+
+        def replace(src, dst):
+            seen.append((Path(src).name, Path(src).read_text(encoding="utf-8")[:10], Path(dst).exists()))
+            real(src, dst)
+        with mock.patch.object(cr_write_note.os, "replace", replace):
+            self.write()
+        name, head, final_there = seen[0]
+        self.assertRegex(name, rf"^{cc.KEY}\.md\.{os.getpid()}\.[0-9a-f]{{8}}\.tmp$")
+        self.assertEqual((head, final_there), (MARKDOWN[:10], False))
+
+    def leave_temporary_files(self, md="claim A md\n", js='{"claim": "A"}'):
+        """The state of a claim that died after it wrote its temporary files under the fixed names of the old code, or that is still
+        writing them: the files of another claim of this key. No call of this step may read, move, change or remove them."""
+        self.folder.mkdir()
+        (self.folder / f"{cc.KEY}.md.tmp").write_text(md, encoding="utf-8")
+        (self.folder / f"{cc.KEY}.json.tmp").write_text(js, encoding="utf-8")
+        return {name: (self.folder / name).read_bytes() for name in (f"{cc.KEY}.md.tmp", f"{cc.KEY}.json.tmp")}
+
+    def temporary_files_are_as_left(self, left):
+        self.assertEqual({name: (self.folder / name).read_bytes() for name in left}, left)
+
+    def test_an_already_done_answer_makes_no_final_file_from_a_temporary_pair_that_may_be_another_claims(self):
+        left = self.leave_temporary_files()
+        out = self.write({**DOC, "already_done": True, "markdown": "# Claim B text\n"})
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("ok", True, "already_noted", []))
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), sorted(left))
+        self.temporary_files_are_as_left(left)
+        for kind in ("md", "json"):
+            self.assertEqual(len([r for r in out["reasons"] if f"{cc.KEY}.{kind} is not there" in r]), 1, out["reasons"])
+
+    def test_an_already_done_answer_does_not_turn_a_truncated_temporary_file_into_the_missing_final_file(self):
+        left = self.leave_temporary_files(js='{"server": "lab-f", "change_k')  # the json copy that a crash cut short
+        (self.folder / f"{cc.KEY}.md").write_text("final\n", encoding="utf-8")
+        out = self.write({**DOC, "already_done": True})
+        self.assertEqual((out["status"], out["outcome"], out["written"]), ("ok", "already_noted", []))
+        self.assertFalse((self.folder / f"{cc.KEY}.json").exists())
+        self.assertEqual((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8"), "final\n")
+        self.temporary_files_are_as_left(left)
+        self.assertEqual(len([r for r in out["reasons"] if "is not there" in r]), 1, out["reasons"])
+        self.assertIn(f"{cc.KEY}.json is not there", out["reasons"][0])
+
+    def test_an_already_done_answer_with_both_files_there_answers_so_and_leaves_every_temporary_file_alone(self):
+        self.write()
+        (self.folder / f"{cc.KEY}.md.tmp").write_text("another claim's\n", encoding="utf-8")
+        before = {p.name: p.read_bytes() for p in self.folder.iterdir()}
+        out = self.write({**DOC, "already_done": True})
+        self.assertEqual((out["status"], out["outcome"], out["written"], out["reasons"]), ("ok", "already_noted", [], ["both files of the note are there"]))
+        self.assertEqual({p.name: p.read_bytes() for p in self.folder.iterdir()}, before)
+
+    def test_a_temporary_file_of_another_name_is_left_alone_and_the_note_is_written_beside_it(self):
+        left = self.leave_temporary_files(md="planted md\n", js="planted json")
+        out = self.write()
+        self.assertEqual((out["status"], out["outcome"], out["written"]), ("ok", "noted", [f"{cc.KEY}.md", f"{cc.KEY}.json"]))
+        self.assertEqual((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8"), MARKDOWN)
+        self.assertEqual(json.loads((self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8")), NOTE)
+        self.temporary_files_are_as_left(left)
+        self.assertEqual(len(list(self.folder.iterdir())), 4)
+
+    def test_a_note_that_is_there_leaves_a_temporary_file_of_another_claim_alone(self):
+        self.write()
+        (self.folder / f"{cc.KEY}.md.tmp").write_text("another claim's\n", encoding="utf-8")
+        out = self.write()
+        self.assertEqual(out["outcome"], "already_noted")
+        self.assertEqual((self.folder / f"{cc.KEY}.md.tmp").read_text(encoding="utf-8"), "another claim's\n")
+
+    def test_the_temporary_file_is_created_exclusively_so_an_existing_file_of_its_name_is_never_opened(self):
+        self.folder.mkdir()
+        taken = self.folder / "taken.tmp"
+        taken.write_text("not this call's\n", encoding="utf-8")
+        with mock.patch.object(cr_write_note, "tmp_name", lambda final: taken):
+            out = self.write()
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("error", False, "write_failed"))
+        self.assertEqual(taken.read_text(encoding="utf-8"), "not this call's\n")
+        self.assertEqual([p.name for p in self.folder.iterdir()], ["taken.tmp"])
+
+    def test_a_claim_whose_move_comes_after_another_claim_placed_the_files_is_not_write_failed(self):
+        # Claim B (same key, a stale take over) writes and places both files between claim A's write and A's os.replace.
+        real = os.replace
+        state = {"b_ran": False}
+
+        def replace(src, dst):
+            if not state["b_ran"]:
+                state["b_ran"] = True
+                placed = cr_write_note.settle(cr_write_note.cr.note_paths(cc.SERVER, cc.KEY, self.dir),
+                                              {"md": "# Claim B\n", "json": json.dumps({**NOTE, "verdict": "claim b"}) + "\n"})
+                self.assertEqual(len(placed), 2)
+            real(src, dst)
+        with mock.patch.object(cr_write_note.os, "replace", replace):
+            out = self.write()
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, "noted"))
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), [f"{cc.KEY}.json", f"{cc.KEY}.md"])
+        json.loads((self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8"))  # whole, whichever claim's it is
+        self.assertTrue((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8").endswith("\n"))
+
+    def test_a_server_name_never_makes_a_path(self):
+        for server in ("..", ".", "a/b", "a\\b", "x:y"):
+            with self.subTest(server=server):
+                doc = {**DOC, "server": server, "note": {**NOTE, "server": server}}
+                out = self.write(doc)
+                if server in ("..", "."):
+                    self.assertEqual(out["outcome"], "bad_input")
+                else:
+                    self.assertEqual(out["outcome"], "noted")
+                    self.assertEqual([p.name for p in self.dir.iterdir() if p.name != cc.SERVER], [cr_write_note.cr.folder_of(server)])
+                    self.assertFalse((self.dir.parent / f"{cc.KEY}.md").exists())
+                for child in self.dir.iterdir():
+                    if child.name != cc.SERVER:
+                        for f in child.iterdir():
+                            f.unlink()
+                        child.rmdir()
+
+    def test_an_input_that_is_not_valid_writes_nothing(self):
+        for doc in ({}, {**DOC, "change_key": "AB" * 32, "note": {**NOTE, "change_key": "AB" * 32}},
+                    {**DOC, "change_key": "ab" * 31, "note": {**NOTE, "change_key": "ab" * 31}}, {**DOC, "note": {**NOTE, "change_key": "cd" * 32}},
+                    {**DOC, "note": {**NOTE, "server": "other"}}, {**DOC, "note": []}, {**DOC, "markdown": " "}, {**DOC, "markdown": 1},
+                    {**DOC, "x": 1},
+                    *({**DOC, "change_key": hostile, "note": {**NOTE, "change_key": hostile}} for hostile in cc.HOSTILE_KEYS)):
+            with self.subTest(doc=str(doc)[:60]):
+                out = self.write(doc)
+                self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"))
+                self.assertEqual(list(self.dir.iterdir()), [])
+
+    def test_the_command_line_stops_on_a_bad_input_and_writes_no_file(self):
+        done = subprocess.run([sys.executable, str(cc.CR / "cr_write_note.py")], input=b'{"server": "x"}', capture_output=True, timeout=60)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b'"bad_input"', done.stdout)
+
+
+class TheEndOfTheClaim(unittest.TestCase):
+    """CR3 on #147: with `ledger_run_key` and `attempts` the step ends the claim itself, after the write, with finish_step."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name) / "notes"
+        self.dir.mkdir()
+        self.sent = []
+        self.refuse = False
+
+    def write(self, doc=None, **more):
+        def sqlcmd_call(procedure, tsql, settings):
+            self.sent.append((procedure, tsql))
+            if self.refuse:
+                raise cr_write_note.ledger_step.LedgerFailure("error", "finish_step failed with exit code 1: the ledger refused this call")
+            return ["1", "x", "finished", "t"]
+        with mock.patch.object(cr_write_note.ledger_step, "sqlcmd_call", sqlcmd_call):
+            return cr_write_note.run({**(DOC if doc is None else doc), **more}, cc.CONFIG, note_dir=self.dir, settings={})
+
+    def test_a_note_that_is_written_ends_the_claim_finished_with_the_attempt_of_the_claim(self):
+        out = self.write(ledger_run_key="n8n:run-1", attempts=3)
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["finish_step"]), ("ok", True, "noted", "finished"))
+        self.assertEqual([p for p, _ in self.sent], ["finish_step"])
+        tsql = self.sent[0][1]
+        for text in ("@run_key = N'n8n:run-1'", f"@effect_key = N'change-review:{cc.KEY}'", "@attempt = 3", "@step_status = 'finished'"):
+            self.assertIn(text, tsql)
+
+    def test_a_note_that_was_already_there_also_ends_the_claim_finished(self):
+        self.write()
+        self.sent.clear()
+        out = self.write(ledger_run_key="n8n:run-1", attempts=1)
+        self.assertEqual((out["outcome"], out["finish_step"]), ("already_noted", "finished"))
+        self.assertEqual([p for p, _ in self.sent], ["finish_step"])
+
+    def test_a_write_that_failed_with_no_final_file_ends_the_claim_failed_so_the_next_run_can_write(self):
+        (self.dir / cc.SERVER).mkdir()
+        (self.dir / cc.SERVER / f"{cc.KEY}.md").write_text("only the md\n")
+        out = self.write(ledger_run_key="n8n:run-1", attempts=1)
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["finish_step"]), ("error", False, "write_failed", "failed"))
+        self.assertIn("@step_status = 'failed'", self.sent[0][1])
+
+    def test_a_file_of_this_call_that_could_not_be_removed_sends_no_finish_step_and_the_claim_stays_started(self):
+        left = cr_write_note.FileLeft(f"{cc.KEY}.md", OSError("moved"), OSError("removal"))
+        with mock.patch.object(cr_write_note, "settle", side_effect=left):
+            out = self.write(ledger_run_key="n8n:run-1", attempts=1)
+        self.assertEqual((out["outcome"], out["finish_step"]), ("write_left_file", None))
+        self.assertEqual(self.sent, [])
+
+    def test_a_finish_step_that_the_ledger_refuses_is_ledger_failed_with_the_note_on_disk(self):
+        self.refuse = True
+        out = self.write(ledger_run_key="n8n:run-1", attempts=1)
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["finish_step"]), ("error", False, "ledger_failed", None))
+        self.assertTrue((self.dir / cc.SERVER / f"{cc.KEY}.json").exists())
+        self.assertIn("claim stays started", " ".join(out["reasons"]))
+
+    def test_one_of_the_two_ledger_fields_writes_nothing_and_calls_nothing(self):
+        for field in ({"ledger_run_key": "n8n:run-1"}, {"attempts": 1}):
+            out = self.write(**field)
+            self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"))
+        self.assertEqual(self.sent, [])
+        self.assertFalse((self.dir / cc.SERVER).exists())
+
+    def test_a_run_key_that_fails_the_character_rule_is_bad_input_with_no_file_and_no_ledger_call(self):
+        for bad in ("n8n:run-1', @step_status = 'failed' --", "x y", "", "a" * 201, None, 7):
+            self.sent.clear()
+            out = self.write(ledger_run_key=bad, attempts=1)
+            self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"), repr(bad))
+            self.assertEqual(self.sent, [], repr(bad))
+            self.assertFalse((self.dir / cc.SERVER).exists(), repr(bad))
+
+    def test_with_neither_field_no_ledger_call_is_made_and_the_answer_has_no_finish_step(self):
+        out = self.write()
+        self.assertEqual((out["outcome"], "finish_step" in out, self.sent), ("noted", False, []))
+
+    def test_a_bad_attempt_is_a_ledger_failure_and_sends_nothing(self):
+        for attempts in (0, True, "1"):
+            self.sent.clear()
+            out = self.write(ledger_run_key="n8n:run-1", attempts=attempts)
+            self.assertEqual((out["outcome"], out["continue"], self.sent), ("ledger_failed", False, []))
+
+
+class Plants(unittest.TestCase):
+    def test_each_plant_fails_its_case(self):
+        real_settle = cr_write_note.settle
+
+        def final_names_written_directly(paths, texts):
+            for kind in ("md", "json"):
+                paths[kind].parent.mkdir(parents=True, exist_ok=True)
+                paths[kind].write_text(texts[kind], encoding="utf-8")
+            return [paths["md"].name, paths["json"].name]
+
+        def settle_one_kind_after_the_other(paths, texts):
+            """The settle of 66e8251: each kind is written and placed in turn, so a .json that fails leaves the .md placed."""
+            placed, made = [], []
+            try:
+                for kind in ("md", "json"):
+                    final = paths[kind]
+                    final.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = cr_write_note.tmp_name(final)
+                    with getattr(cr_write_note, "open", open)(tmp, "x", encoding="utf-8", newline="\n") as f:  # a test may patch its open
+                        made.append(tmp)
+                        f.write(texts[kind])
+                    os.replace(tmp, final)
+                    made.remove(tmp)
+                    placed.append(final.name)
+            finally:
+                for tmp in made:
+                    tmp.unlink()
+            return placed
+
+        def settle_that_keeps_the_md(paths, texts):
+            """The pair is written first, but a .json move that fails leaves the .md that was placed."""
+            real_unlink = Path.unlink
+
+            def unlink_not_the_final_md(path, missing_ok=False):
+                if path.name.endswith(".md"):
+                    return
+                real_unlink(path, missing_ok=missing_ok)
+            with mock.patch.object(Path, "unlink", unlink_not_the_final_md):
+                return real_settle(paths, texts)
+
+        def settle_that_calls_a_left_file_write_failed(paths, texts):
+            try:
+                return real_settle(paths, texts)
+            except cr_write_note.FileLeft as e:
+                raise OSError(str(e))
+
+        def folder_is_the_raw_name(server):
+            if not isinstance(server, str) or not server.strip():
+                raise ValueError("server must be a server name")
+            return server
+
+        def fixed_tmp_name(final):
+            return final.with_name(final.name + ".tmp")
+
+        def moves_the_temporary_pair(paths):
+            """The old already_done: each missing final file is made from the temporary file of the fixed name."""
+            placed = []
+            for kind in ("md", "json"):
+                tmp = paths[kind].with_name(paths[kind].name + ".tmp")
+                if not paths[kind].exists() and tmp.exists():
+                    os.replace(tmp, paths[kind])
+                    placed.append(paths[kind].name)
+            return [f"moved {', '.join(placed)}"] if placed else ["both files of the note are there"]
+
+        def removes_the_temporary_files(paths):
+            for kind in ("md", "json"):
+                tmp = paths[kind].with_name(paths[kind].name + ".tmp")
+                if tmp.exists():
+                    tmp.unlink()
+            return real_reasons(paths)
+
+        def opens_for_write(path, mode, **kwargs):
+            return open(path, "w", **kwargs)
+
+        real_reasons = cr_write_note.already_done_reasons
+        plants = [
+            ("the files are written to the final names", mock.patch.object(cr_write_note, "settle", final_names_written_directly),
+             "test_the_file_is_written_whole_to_a_temporary_name_of_this_call_before_it_is_moved"),
+            ("the files are written to the final names (crash)", mock.patch.object(cr_write_note, "settle", final_names_written_directly),
+             "test_a_crash_before_the_move_leaves_no_file_under_the_final_name"),
+            ("a call that finds one final file completes the pair", mock.patch.object(cr_write_note, "one_file_reason", lambda paths: None),
+             "test_a_call_that_finds_exactly_one_final_file_writes_neither_and_answers_write_failed_with_a_reason"),
+            ("the .md is placed before the .json is written (json write fails)", mock.patch.object(cr_write_note, "settle", settle_one_kind_after_the_other),
+             "test_a_write_that_fails_for_the_json_places_no_file_and_removes_the_temporary_files_of_the_call"),
+            ("the .md is placed before the .json is written (json move fails)", mock.patch.object(cr_write_note, "settle", settle_one_kind_after_the_other),
+             "test_a_json_move_that_fails_after_the_md_move_removes_the_md_so_neither_file_is_left"),
+            ("the .md is not removed after the .json move fails", mock.patch.object(cr_write_note, "settle", settle_that_keeps_the_md),
+             "test_a_json_move_that_fails_after_the_md_move_removes_the_md_so_neither_file_is_left"),
+            ("an .md that cannot be removed is answered write_failed", mock.patch.object(cr_write_note, "settle", settle_that_calls_a_left_file_write_failed),
+             "test_an_md_that_cannot_be_removed_is_named_as_left_and_the_answer_is_not_write_failed"),
+            ("a note that is there is rewritten and called noted", mock.patch.object(Path, "exists", lambda self: False),
+             "test_a_note_that_is_there_is_kept_and_the_answer_is_already_noted"),
+            ("the server is the folder name as it is", mock.patch.object(cr_write_note.cr, "folder_of", folder_is_the_raw_name),
+             "test_a_server_name_never_makes_a_path"),
+            ("an already_done answer makes the final files from the temporary pair", mock.patch.object(cr_write_note, "already_done_reasons", moves_the_temporary_pair),
+             "test_an_already_done_answer_makes_no_final_file_from_a_temporary_pair_that_may_be_another_claims"),
+            ("an already_done answer makes a final file from a truncated temporary file", mock.patch.object(cr_write_note, "already_done_reasons", moves_the_temporary_pair),
+             "test_an_already_done_answer_does_not_turn_a_truncated_temporary_file_into_the_missing_final_file"),
+            ("an already_done answer removes the temporary files", mock.patch.object(cr_write_note, "already_done_reasons", removes_the_temporary_files),
+             "test_an_already_done_answer_with_both_files_there_answers_so_and_leaves_every_temporary_file_alone"),
+            ("the temporary name is the same for every call", mock.patch.object(cr_write_note, "tmp_name", fixed_tmp_name),
+             "test_a_claim_whose_move_comes_after_another_claim_placed_the_files_is_not_write_failed"),
+            ("the temporary name is the same for every call (another claim's file)", mock.patch.object(cr_write_note, "tmp_name", fixed_tmp_name),
+             "test_a_temporary_file_of_another_name_is_left_alone_and_the_note_is_written_beside_it"),
+            ("the temporary file is opened for write, not created", mock.patch.object(cr_write_note, "open", opens_for_write, create=True),
+             "test_the_temporary_file_is_created_exclusively_so_an_existing_file_of_its_name_is_never_opened"),
+            ("any text is a change key", mock.patch.object(cr_write_note.cr, "CHANGE_KEY", re.compile(".+")),
+             "test_an_input_that_is_not_valid_writes_nothing"),
+            ("a change key is read by its prefix", mock.patch.object(cr_write_note.cr, "CHANGE_KEY", cc.PrefixOnly(cr_write_note.cr.CHANGE_KEY)),
+             "test_an_input_that_is_not_valid_writes_nothing"),
+        ]
+        for description, patch, method in plants:
+            with self.subTest(plant=description):
+                self.assertTrue(cc.caught(TheNote, method, patch), f"the planted defect '{description}' passed its case")
+        end = [
+            ("the claim is never ended", mock.patch.object(cr_write_note.cr_ledger, "finish_step_word", lambda answer: None),
+             "test_a_note_that_is_written_ends_the_claim_finished_with_the_attempt_of_the_claim"),
+            ("a file that could not be removed ends the claim finished", mock.patch.object(cr_write_note.cr_ledger, "finish_step_word", lambda answer: "finished"),
+             "test_a_file_of_this_call_that_could_not_be_removed_sends_no_finish_step_and_the_claim_stays_started"),
+            ("a write that failed ends the claim finished", mock.patch.object(cr_write_note.cr_ledger, "finish_step_word", lambda answer: "finished"),
+             "test_a_write_that_failed_with_no_final_file_ends_the_claim_failed_so_the_next_run_can_write"),
+        ]
+        for description, patch, method in end:
+            with self.subTest(plant=description):
+                self.assertTrue(cc.caught(TheEndOfTheClaim, method, patch), f"the planted defect '{description}' passed its case")
+
+
+if __name__ == "__main__":
+    unittest.main()
