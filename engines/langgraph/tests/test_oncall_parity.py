@@ -188,11 +188,6 @@ STEP_OF = {"pick": "investigation-request-pick", "claim": "oncall-claim", "windo
            "investigation": "investigation-step", "investigation_check": "oncall-investigation-check",
            "check_input": "morning-check-check-input", "number_check": "number-check", "report": "investigation-report",
            "local": "oncall-write-report", "submit": "oncall-submit", "submit_effect": "run-ledger"}
-# Driver cases that the file's run does not take: the interpreter does not read start_run's decision (already_succeeded is the
-# driver's end with no work), which is beyond GW31 and GW34, so the file's run would do the whole night again.
-NOT_FOR_FILE = {"driver-already-succeeded": "the interpreter does not read the decision of start_run"}
-
-
 class FileFlow:
     """oncall.py's place for one run of workflows/oncall.json through engines/langgraph/interpreter.py (#148 part 8a): the same
     build_graph, run_config and run_end that run_graph calls on the hand graph. The `$run` input is the config's settings."""
@@ -439,7 +434,7 @@ def check(name, module=None):
 
 
 def file_cases():
-    return [n for n in list(FIXTURE["cases"]) + list(DRIVER_CASES) + [SUBMIT_504] if n not in NOT_FOR_FILE]
+    return [n for n in list(FIXTURE["cases"]) + list(DRIVER_CASES) + [SUBMIT_504]]
 
 
 def check_file(name, flow=None):

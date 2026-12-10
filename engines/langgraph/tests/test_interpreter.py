@@ -25,7 +25,10 @@ step saw. It prints one FLAG line for each point and exits 1 if one fails:
   stop in release_on, none for another stop; already_done, in_progress and stale stop with the words of `stops` and the around
   entry does not run; a refused begin_step or finish_step ends ledger_failed), with the ledger bodies equal to the on-call
   driver's in engines/oncall/tests/parity.json and the defaults of the file's keys (take_over_stale 1, the last step's name);
-- interp-effect-when-skips: an effect whose `when` is skipped makes no claim, runs no around entry and finishes nothing;
+- interp-effect-when-skips: an effect whose `when` is skipped makes no claim, runs no around entry (one with no `when` of its
+  own: the clause that skips the around entries with the effect) and finishes nothing;
+- interp-start-run-decision: start_run's decision already_succeeded ends the run there (no later entry, no finish_run, exit 0,
+  `STOPPED already_succeeded`), started, restarted and resumed go on, and an error answer is still a failure (GW35);
 - interp-effect-picked-up: a failure at an around entry is picked up from the claim (begin_step is sent again);
 - interp-first-failure-kept: of two stops in one run, finish_run gets the first failure, else the first clean stop (GW23), a
   stop in report goes to finish_run, and the pick-up runs the failed step again and then the rest of the run;
@@ -420,11 +423,56 @@ def end_skips_report(module):
 def effect_when_skips(module):
     """An effect whose `when` is skipped makes no claim, runs no around entry and finishes nothing."""
     spec = effect_doc()["report"][2]["effect"]
-    doc = doc_of([step_entry("w")], [step_entry("z", on_false="go_on"), step_entry("sub", SUB, when="z"),
+    # `sub` has no `when` of its own: only the effect's skip keeps it from running (the clause of entry_node that reads the marker)
+    doc = doc_of([step_entry("w")], [step_entry("z", on_false="go_on"), step_entry("sub", SUB),
                                      {"id": "eff", "when": "z", "effect": spec}])
     steps, stopped = effect_run(module, "req", "key1", {"step-z": NOT_ON}, doc=doc)
     want = ["step-w", f"{LEDGER}:start_run", "step-z", f"{LEDGER}:finish_run"]
     return steps.names() == want and stopped is None, f"calls {steps.names()}, stopped {stopped}"
+
+
+class StartSteps(Steps):
+    """Steps whose ledger answers start_run as the test says."""
+
+    def __init__(self, start):
+        super().__init__()
+        self.start = start
+
+    def __call__(self, name, body, tries=1):
+        if name == LEDGER and body.get("call") == "start_run":
+            self.calls.append((name, body, tries))
+            return self.start
+        return super().__call__(name, body, tries)
+
+
+def start_run_decision(module):
+    """GW35: start_run's decision is read. already_succeeded (status ok, continue false) ends the run there: no later entry, no
+    finish_run, exit 0 with the stop word already_succeeded. started, restarted and resumed go on to the end of the run, and a
+    start_run that errors still stops the run as a failure."""
+    doc = doc_of([step_entry("w"), step_entry("x")], [step_entry("r")])
+    start, finish = f"{LEDGER}:start_run", f"{LEDGER}:finish_run"
+    full = ["step-w", start, "step-x", "step-r", finish]
+    shapes = [  # (name, start_run's answer, the calls, stopped line is None, the stop of the state, the last line printed)
+        ("already_succeeded", answer_of("ok", False, decision="already_succeeded"), ["step-w", start], True,
+         {"step": "start_run", "status": "ok", "outcome": "already_succeeded"}, "STOPPED already_succeeded"),
+        ("started", answer_of("ok", True, decision="started"), full, True, None, None),
+        ("restarted", answer_of("ok", True, decision="restarted"), full, True, None, None),
+        ("resumed", answer_of("ok", True, decision="resumed"), full, True, None, None),
+        ("an error", {"status": "error", "continue": False, "error": "down"}, ["step-w", start], False, None, None),
+    ]
+    bad = []
+    for name, answer, calls, clean, stop, line in shapes:
+        steps = StartSteps(answer)
+        graph, config, stopped = run(module, doc, steps)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = module.ended(graph, config) if stopped is None else None
+        last = out.getvalue().strip().splitlines()[-1:] or [None]
+        values = graph.get_state(config).values or {}
+        if (steps.names() != calls or (stopped is None) != clean or values.get("stop") != stop
+                or (line is not None and (code != 0 or last != [line]))):
+            bad.append((name, steps.names(), stopped, values.get("stop"), code, last))
+    return not bad, f"wrong: {bad[:2]}"
 
 
 def effect_picked_up(module):
@@ -502,7 +550,8 @@ POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-trie
           ("interp-start-after-continues", start_after_continues), ("interp-effect-in-loop-refused", effect_in_loop_refused),
           ("interp-first-failure-kept", first_failure_kept), ("interp-stopped-line-says-why", stopped_line_says_why),
           ("interp-effect-runs", effect_runs), ("interp-effect-when-skips", effect_when_skips),
-          ("interp-effect-picked-up", effect_picked_up), ("interp-end-skips-report", end_skips_report)]
+          ("interp-effect-picked-up", effect_picked_up), ("interp-end-skips-report", end_skips_report),
+          ("interp-start-run-decision", start_run_decision)]
 
 # One plant for each point: the text of interpreter.py that the plant replaces (once), and what it puts there.
 PLANTS = [
@@ -549,6 +598,16 @@ PLANTS = [
     ("interp-plant-effect-when-ignored", "interp-effect-when-skips",
      '                if skipped(entry, s, {}):\n                    return {BEGAN + eid: {"skipped": True}',
      '                if False:\n                    return {BEGAN + eid: {"skipped": True}'),
+    # The around entries of a skipped effect are skipped with it, though none has a `when` of its own.
+    ("interp-plant-effect-skip-clause-removed", "interp-effect-when-skips",
+     ' or (around is not None and (s.get(BEGAN + around) or {}).get("skipped")):\n', ":\n"),
+    # GW35: an already_succeeded start_run is read as a refused ledger start (the run stops as a failure)
+    ("interp-plant-already-succeeded-fails", "interp-start-run-decision",
+     '                if a.get("status") == "ok" and o.get("decision") == "already_succeeded":\n', "                if False:\n"),
+    # GW35: an already_succeeded start_run sets the stop but the run goes on to the next entry
+    ("interp-plant-already-succeeded-goes-on", "interp-start-run-decision",
+     '                g.add_conditional_edges(eid, lambda s, nxt=nxt: END if (s.get("stop") or {}).get("step") == START_RUN else nxt,\n',
+     "                g.add_conditional_edges(eid, lambda s, nxt=nxt: nxt,\n"),
     ("interp-plant-pickup-skips-claim", "interp-effect-picked-up",
      'resume_at = {**{a: BEGIN + eid for a, eid in around_of.items()}, **{eid: BEGIN + eid for eid in effects}}',
      "resume_at = {}"),

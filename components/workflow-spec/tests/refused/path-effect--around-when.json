@@ -1,0 +1,15 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "start", "run_key": "$run_key"},
+ "parts": [
+  {"id": "start", "step": "morning-check-run-window"},
+  {"id": "gate", "step": "collection-health-gate"},
+  {"id": "sub", "step": "number-check", "when": "gate"},
+  {"id": "sub_effect", "effect": {"key": "start.output.key", "around": ["gate", "sub"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "alone", "step": "number-check", "when": "start"},
+  {"id": "alone_effect", "effect": {"key": "start.output.key", "around": ["alone"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
+ ],
+ "report": []
+}

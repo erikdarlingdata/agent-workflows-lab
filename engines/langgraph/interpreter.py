@@ -17,6 +17,9 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
   stop is its first failure, else its first clean stop (GW23): a failure replaces a clean stop, and nothing replaces a failure.
 - a stop of an entry with `on_false: end` (GW34, a `step` of `parts` only) goes straight to finish_run: the stop record is made as
   for any stop, the report is null and no entry of `report` runs. An `end` stop at an effect's around entry keeps GW31's finish_step.
+- start_run's decision is read (GW35): already_succeeded (the run key already ended as succeeded) ends the run right there, with no
+  later entry and no finish_run, exit 0, and the stop `{step: start_run, status: ok, outcome: already_succeeded}`. started,
+  restarted and resumed go on.
 - a clean stop (`ok` or `empty`) exits 0 and prints `STOPPED <outcome>`; any other stop exits 1 and leaves the thread where a
   `run` with the same --thread picks it up: the stopped step runs again, after start_run (decision restarted) when the ledger
   run was finished as failed.
@@ -351,6 +354,11 @@ def build_from(doc, sha, max_body_bytes):
         def start_run(s):
             a = ledger_start(s)
             if not mc.goes_on(a):
+                # GW35: a run key that already ended succeeded answers ok with continue false and the decision already_succeeded:
+                # the work is done, so the run ends here with that outcome, no later entry and no finish_run, and exit 0
+                o = a.get("output") if isinstance(a, dict) and isinstance(a.get("output"), dict) else {}
+                if a.get("status") == "ok" and o.get("decision") == "already_succeeded":
+                    return {"_start": a, "stop": {"step": START_RUN, "status": "ok", "outcome": "already_succeeded"}}
                 raise mc.StepStopped(f"Ledger start failed: {json.dumps(a)[:500]}")
             return {"_start": a, "_started": True}
 
@@ -444,7 +452,9 @@ def build_from(doc, sha, max_body_bytes):
         for i, eid in enumerate(order[:-1]):
             nxt = order[i + 1]
             if eid == START_RUN:
-                g.add_edge(eid, nxt)
+                # GW35: an already_succeeded start_run set the run's stop, and the run ends there
+                g.add_conditional_edges(eid, lambda s, nxt=nxt: END if (s.get("stop") or {}).get("step") == START_RUN else nxt,
+                                        [nxt, END])
             else:
                 g.add_conditional_edges(eid, router(eid, nxt), sorted({nxt, eid, END, STOPPED, FINISH_RUN, after_stop_in_parts}
                                                                        | ({around_of[eid]} if eid in around_of else set())))

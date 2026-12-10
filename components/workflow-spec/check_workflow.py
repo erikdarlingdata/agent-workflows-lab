@@ -638,6 +638,14 @@ def check_effect(entry, index, entries, outer, where, ctx, label="parts"):
         problems.append(reason(role, where, f"effect.step_name is required when the last of around ({around[-1]}) is not a step"))
     if entry.get("when") in around:
         problems.append(reason(role, where, "effect when must name an entry before the first of around: begin_step runs before it"))
+    # An around entry that is skipped or goes on after a stop would get finish_step `finished` for an effect that did not run, and the
+    # ledger would hold the key as done. The effect's own `when` skips the whole run of around entries. `end` stays allowed (GW34).
+    for name in around:
+        inner = entries[ids.index(name)]
+        if "when" in inner:
+            problems.append(reason(role, where, f"effect.around entry {name} has a when: the effect's own when skips its around entries"))
+        if inner.get("on_false") == "go_on":
+            problems.append(reason(role, where, f"effect.around entry {name} has on_false go_on: a stop there must reach finish_step"))
     if label == "parts" and ctx.start_after in ids and ids.index(ctx.start_after) >= positions[0]:
         problems.append(reason(role, where, f"effect.around starts at or before ledger.start_after ({ctx.start_after}): begin_step needs a started run"))
     scope = scope_at(entries, positions[0], outer)
