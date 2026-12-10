@@ -192,9 +192,15 @@ class Protocol(unittest.TestCase):
         self.assertEqual(doc["result"]["content"][0]["text"], NO_RECORDING.format(tool="get_deadlocks", server="lab-z"))
 
     def test_a_tool_that_needs_a_server_and_gets_none_names_that_in_its_error_result(self):
+        # Lite's server_name is optional on get_deadlocks (#197): this night holds five servers, so a call with none is refused as
+        # Lite refuses it. get_collector_schedules only filters by the name, so it reaches the recording and finds none.
         doc = self.lite.call("get_deadlocks", {})
+        self.assertEqual(json.loads(doc["result"]["content"][0]["text"])["hints"], {"parameter": "server_name"})
+        self.assertFalse(doc["result"]["isError"])
+        doc = self.lite.call("get_collector_schedules", {"collector_name": "deadlocks"})
         self.assertEqual(doc["result"]["content"][0]["text"],
-                         NO_RECORDING.format(tool="get_deadlocks", server="(no server_name)"))
+                         NO_RECORDING.format(tool="get_collector_schedules", server="(no server_name)"))
+        self.assertTrue(doc["result"]["isError"])
 
     def test_an_unknown_tool_is_error_32602_that_names_it(self):
         status, doc = self.lite.post("tools/call", {"name": "purge_now", "arguments": {}})
@@ -398,6 +404,9 @@ class Protocol(unittest.TestCase):
                 arguments = {"server_name": "lab-a", "collector_name": "deadlocks", "query_id": 4021}
                 if name == "get_wait_trend":
                     arguments["wait_type"] = "SOS_SCHEDULER_YIELD"  # required, and lab-a holds it (#185)
+                # a tool is sent what it lists: get_query_store_duration_trend has no query_id or collector_name in Lite (#197)
+                listed = next(t for t in lite_replay.load_tools() if t["name"] == name)["inputSchema"]["properties"]
+                arguments = {k: v for k, v in arguments.items() if k in listed}
                 doc = self.lite.call(name, {**arguments, "as_of": "2026-01-15T06:00:00Z", "hours_back": 1})
                 self.assertEqual(doc["result"]["content"][0]["text"], WRONG_WINDOW.format(tool=name, server="lab-a"))
                 self.assertTrue(doc["result"]["isError"])
@@ -409,7 +418,8 @@ class Protocol(unittest.TestCase):
 
     def test_a_trend_for_a_query_that_is_not_recorded_is_an_error_result(self):
         window = {"as_of": "2026-01-15T06:00:00Z", "hours_back": 12}
-        for name in ("get_query_store_duration_trend", "get_query_duration_trend"):
+        # get_query_store_duration_trend has no query_id in Lite (#197), so it is not asked for one here.
+        for name in ("get_query_duration_trend",):
             for what, query in (("another id", {"query_id": 9999}), ("the id as text", {"query_id": "4021"}),
                                 ("a flag", {"query_id": True}), ("no id", {})):
                 with self.subTest(tool=name, query=what):
@@ -418,6 +428,9 @@ class Protocol(unittest.TestCase):
                         tool=name, server="lab-a")}], "isError": True})
             doc = self.lite.call(name, {"server_name": "lab-a", **window, "query_id": 4021})
             self.assertEqual(json.loads(doc["result"]["content"][0]["text"])["query_id"], 4021)
+        doc = self.lite.call("get_query_store_duration_trend", {"server_name": "lab-a", **window})
+        self.assertFalse(doc["result"]["isError"])
+        self.assertEqual(json.loads(doc["result"]["content"][0]["text"])["query_id"], 4021)
 
     def test_a_trend_for_another_window_and_another_query_names_both(self):
         doc = self.lite.call("get_query_duration_trend", {"server_name": "lab-a", "as_of": "2026-01-15T06:00:00Z",
@@ -864,7 +877,8 @@ class ReadsOfTheMorningCheck(unittest.TestCase):
         runs_by_hour = {}
         for tool in ("get_query_store_duration_trend", "get_query_duration_trend"):
             with self.subTest(tool=tool):
-                buckets = get(tool, "lab-a", query_id=row["query_id"])["buckets"]
+                # Lite's Query Store trend sums across every query, so it takes no query_id (#197)
+                buckets = get(tool, "lab-a", **({} if tool == "get_query_store_duration_trend" else {"query_id": row["query_id"]}))["buckets"]
                 runs_by_hour[tool] = {(b["hour"], b["plan_id"]): b["executions"] for b in buckets}
                 self.assertEqual(len(runs_by_hour[tool]), len(buckets))
                 for plan, (avg, executions) in parts.items():
