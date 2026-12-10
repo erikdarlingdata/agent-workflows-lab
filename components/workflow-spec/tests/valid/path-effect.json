@@ -8,8 +8,16 @@
   {"id": "each", "for_each": "window.output.sets", "as": "s", "do": [
    {"id": "claim", "step": "number-check", "in": "s"},
    {"id": "read", "step": "collection-health-gate", "in": "claim.output"},
-   {"id": "note", "step": "morning-check-write-report", "in": "read.output", "effect": {"key": "s.change_key", "around": ["claim", "read"]}}
+   {"id": "note_effect", "effect": {"key": "s.change_key", "around": ["claim", "read"], "stale_after_seconds": 600, "stops": {"already_done": "done", "in_progress": "busy"}}}
   ]}
  ],
- "report": []
+ "report": [
+  {"id": "prepare", "step": "number-check"},
+  {"id": "submit", "step": "morning-check-write-report", "in": "prepare.output"},
+  {"id": "submit_effect", "when": "prepare", "effect": {
+   "key": "window.output.key", "prefix": "submit:", "around": ["submit"], "step_name": "lab-submit", "stale_after_seconds": 900,
+   "take_over_stale": 0, "stops": {"already_done": "already_submitted", "in_progress": "submit_in_progress"},
+   "release_on": ["submit_refused", "bad_input"]}},
+  {"id": "after", "step": "number-check", "when": "submit_effect"}
+ ]
 }

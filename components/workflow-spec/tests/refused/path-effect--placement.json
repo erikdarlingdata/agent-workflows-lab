@@ -1,0 +1,20 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "start", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "early", "step": "number-check"},
+  {"id": "early_effect", "effect": {"key": "window.output.key", "around": ["early"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "start", "step": "number-check"},
+  {"id": "listing", "tool": "list_investigation_requests"},
+  {"id": "tool_effect", "effect": {"key": "window.output.key", "around": ["listing"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "b", "step": "number-check"},
+  {"id": "when_effect", "when": "b", "effect": {"key": "window.output.key", "around": ["b"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "c", "step": "number-check"},
+  {"id": "in_effect", "in": "window.output", "effect": {"key": "window.output.key", "around": ["c"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "nothing_effect", "effect": {"key": "window.output.key", "around": ["nothing"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
+ ],
+ "report": []
+}

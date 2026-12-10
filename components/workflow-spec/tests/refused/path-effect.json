@@ -8,9 +8,9 @@
   {"id": "a", "step": "number-check"},
   {"id": "b", "step": "number-check"},
   {"id": "c", "step": "number-check"},
-  {"id": "gap", "step": "morning-check-write-report", "effect": {"key": "window.output.key", "around": ["a", "c"]}},
-  {"id": "late_key", "step": "morning-check-write-report", "effect": {"key": "gap.output.key", "around": ["gap"]}},
-  {"id": "ahead", "step": "morning-check-write-report", "effect": {"key": "window.output.key", "around": ["later"]}},
+  {"id": "gap", "effect": {"key": "window.output.key", "around": ["a", "c"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "late_key", "effect": {"key": "gap.output.key", "around": ["gap"], "step_name": "x-step", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "ahead", "effect": {"key": "window.output.key", "around": ["later"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
   {"id": "later", "step": "number-check"}
  ],
  "report": []
