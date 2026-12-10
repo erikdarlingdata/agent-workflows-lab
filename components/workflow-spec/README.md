@@ -11,7 +11,7 @@ A checker for a workflow file (schema 1): it reads one file and refuses it, with
 | Changes | Nothing. |
 | Permissions | Read access to the file and to the three names files. No network, no database. |
 | Time limit | None of its own. It reads small files and runs no step. |
-| Test | `python components/workflow-spec/test_check_workflow.py`. It checks every file under `tests/valid/` (accepted) and `tests/refused/` (refused with the listed reasons), then plants one defect at a time in a rule and fails when the case that names it still passes. The exit code is 0 when `continue` is true, else 1. |
+| Test | `python components/workflow-spec/test_project_records.py` (the reference `project()` of the trimmed loop form, #276) and `python components/workflow-spec/test_check_workflow.py`. The second checks every file under `tests/valid/` (accepted) and `tests/refused/` (refused with the listed reasons), then plants one defect at a time in a rule and fails when the case that names it still passes. The exit code is 0 when `continue` is true, else 1. |
 
 ## Lesson
 
@@ -34,7 +34,7 @@ One table of the keys. An entry is an item of `parts`, `report`, `approval.then`
 | file | `approval` | no | An object with `after` (the id of a step in `parts` or `report`: the step an engine may call again for each wait, GW16), `check` and `decide` (`steps.json` names) and `then` (a list of entries). `decide` is the id of the decide step in `then`. |
 | entry | `id` | yes | Letters, digits and `_`, not starting with a digit, and unique in the whole file. |
 | entry | `step`, `tool`, `for_each`, `effect` | one of them | `step` is a name in `steps.json`. `tool` is a name in `tools.json` or `tools-investigation.json`. `for_each` is a path to the list to loop over. `effect` is an entry of its own (below). |
-| entry | `in` | no | One path for the whole body, or a map of keys to paths and `{"value": ...}` constants. |
+| entry | `in` | no | One path for the whole body, or a map of keys to paths, `{"value": ...}` constants and trimmed loops (below). |
 | entry | `when` | no | The id of an earlier step. It must continue, or this entry is skipped. A tool or a loop has no `continue`, so it cannot be named. |
 | entry | `on_false` | no | `stop` (the default), `go_on`, or `end` (GW34: a stop that ends the run at finish_run with no report, for a `step` of `parts` only). |
 | entry | `tries` | no | A whole number of 1 or more. Only on an entry that has `step`. |
@@ -44,6 +44,17 @@ One table of the keys. An entry is an item of `parts`, `report`, `approval.then`
 | `for_each` entry | `key`, `collect` | no | `key` is a path that names each item's record. `collect` is the id of an entry in `do`: only that entry's answers are kept. |
 
 A path is `<id>.field`, `<as>.field`, a bare `<as>` (the whole item, as `family: "fam"` in `workflows/oncall.json`), `$run.<key>` or one of `$engine`, `$execution_id`, `$run_key`, `$run_at`, `$now` and `$resume_url`. A `$` value has no fields. `$run_key` is `<engine>:<execution_id>` (GW3). An `<id>` is readable when it runs earlier on every path: it is an entry before this one in the same list, or before the loop or section that holds this one. An entry inside a loop is readable only inside that loop, in later entries of its `do` list. The loop itself is readable after it, by its own id. The `as` name is readable only in the `do` list, and in `key`.
+
+### A trimmed loop in `in` (#276)
+
+A step that reads only a few parts of the records of a loop can be given just those parts. A value of a map `in` (not the whole-body path) may be `{"path": <loop id>, "keep": [<name>, ...], "drop": [<dotted path>, ...]}`, and the step gets the records of that loop with each record cut:
+
+- `path` is the id of a `for_each` entry that has no `key` and no `collect`, and that is readable here by the rules above (a loop is readable after it, by its own id). Nothing else is a loop: a step, a tool, an `as` name, a path with a dot and a `$` value are refused.
+- `keep` (optional) is a non-empty list of distinct names, each the loop's `as` or the id of an entry of its `do` list, with no dot. A record keeps only those keys.
+- `drop` (optional) is a non-empty list of distinct dotted paths of names. The first name is the loop's `as` or the id of a `do` entry, and when `keep` is given it is one of the names kept. Each path removes its last part from every record.
+- At least one of `keep` and `drop`, and no other key.
+
+`project_records.py` holds the reference function `project(records, keep=None, drop=None)`, and each engine's test compares what the engine gives with it. The rules, which every engine matches byte for byte: a value that is not a list (null, when the loop did not run) comes back as it is, and so does a record that is not an object. `keep` filters the keys of a record in the record's own order, never in the order of `keep`, and never adds a key the record lacks. `drop` removes the last part of each path, and a part that is missing or is not an object changes nothing, the siblings stay. The order of the records is kept, and the input is never changed. The checker accepts the form since #276, and an engine builds it only once its own part of #276 has landed: until then the engine refuses the file that uses it.
 
 ## The rules
 
@@ -62,6 +73,7 @@ Each rule has one valid and one refused file under `tests/`, and the test plants
 | `for-each-shape` | A loop with no `as`, an `as` that an id uses, a `do` that is not a list, and `as`, `do`, `key` or `collect` on an entry that is not a loop. |
 | `nested-for-each` | A `for_each` in a `do` list (GW15). |
 | `path-in` | A path in `in` that is not an earlier id, an `as` name in scope or an allowed `$` value, and a constant that is not `{"value": ...}`. |
+| `path-in-trim` | A trimmed loop (#276) whose `path` is not the id of a loop readable here (a step, a tool, an `as` name, a path with a dot, a `$` value, an id that does not run earlier), a loop with `key` or `collect`, a `keep` or `drop` that is not a non-empty list of distinct names, a `keep` name that is dotted or is not the loop's `as` or an id of its `do` list, a `drop` whose first name is not one of those or is left out by `keep`, a form with neither `keep` nor `drop`, a key besides `path`, `keep` and `drop`, and the form as the whole-body `in`. |
 | `path-when` | A `when` that is not the id of an earlier step. |
 | `path-for-each` | A `for_each` path that does not point back. |
 | `path-key` | A `key` that does not point back. |

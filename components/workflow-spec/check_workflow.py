@@ -81,6 +81,9 @@ STOP_DECISIONS = ("already_done", "in_progress")  # the begin_step answers that 
 WORD = re.compile(r"[a-z][a-z0-9_]{0,63}")  # an outcome word
 LEDGER_VALUE = re.compile(r"[A-Za-z0-9:._+-]{1,200}")  # VALUE_RULE of engines/morning-check/ledger_step.py: a step name, an effect key
 STALE_RANGE = (1, 86400)  # the ledger step's range for stale_after_seconds
+TRIM_RULE = "path-in-trim"  # the trimmed form of a loop in `in` (#276)
+TRIM_KEYS = ("path", "keep", "drop")
+TRIM_LISTS = ("keep", "drop")
 ON_FALSE_WORDS = ("stop", "go_on", "end")  # `end` is GW34 of #148
 
 # The order of rule 1 of #148: parts, report, finish_run, approval. A section reads the ids of the sections before it.
@@ -650,6 +653,7 @@ class Context:
         self.ids = set()
         self.everywhere = {}
         self.section_of = {}
+        self.loops = {}  # the for_each entries by id, for the trimmed form of in (#276)
         self.current_section = "parts"
         for where, entry in all_entries(doc):
             if isinstance(entry, dict):
@@ -657,6 +661,8 @@ class Context:
                     self.ids.add(name)
                     self.everywhere[name] = kind
                     self.section_of[name] = section_of_where(where)
+                    if "for_each" in entry:
+                        self.loops.setdefault(name, entry)
                 if isinstance(entry.get("as"), str):
                     self.everywhere.setdefault(entry["as"], "as")
         if isinstance(doc.get("approval"), dict):
@@ -685,16 +691,86 @@ def check_in(entry, where, scope, ctx):
         return resolve_path(body, scope, ctx, f"{where} in", role)
     if not isinstance(body, dict):
         return [reason(role, where, f"in must be a path or a map of paths, got {shown(body)}")]
+    if "path" in body and any(isinstance(body.get(name), list) for name in TRIM_LISTS):
+        return [reason(TRIM_RULE, f"{where} in", "the trimmed form of a loop is the value of a key of a map in, not the whole body: "
+                                                  'give {"<key>": {"path": ..., "keep": ..., "drop": ...}}')]
     problems = []
     for key, value in body.items():
         here = f"{where} in.{key}"
         if not key:
             problems.append(reason(role, where, "in has an empty key"))
+        elif isinstance(value, dict) and "path" in value:
+            problems += check_trim(value, here, scope, ctx)
         elif isinstance(value, dict):
             if list(value) != ["value"]:
                 problems.append(reason(role, here, f'a constant is {{"value": ...}}, got {shown(value)}'))
         else:
             problems += resolve_path(value, scope, ctx, here, role)
+    return problems
+
+
+def trim_names(loop):
+    """The names a trimmed record keeps or drops from: the loop's `as` and the ids of its `do` list (#276)."""
+    names = [item for item in (entry.get("id") for entry in entries_of(loop.get("do"))) if isinstance(item, str)]
+    if isinstance(loop.get("as"), str):
+        names.append(loop["as"])
+    return names
+
+
+def trim_list_problems(label, items, here, names, allowed_first):
+    """The problems of one keep or drop list: not empty, only text, no repeats, and the first part of each name is one of allowed_first."""
+    if not isinstance(items, list) or not items:
+        return [reason(TRIM_RULE, here, f"{label} must be a non-empty list, got {shown(items)}")]
+    problems = []
+    seen = set()
+    for item in items:
+        parts = item.split(".") if isinstance(item, str) else []
+        if not parts or not all(IDENT.fullmatch(part) for part in parts):
+            what = "a name" if label == "keep" else "a dotted path of names"
+            problems.append(reason(TRIM_RULE, here, f"{label} holds {what}, got {shown(item)}"))
+        elif label == "keep" and len(parts) > 1:
+            problems.append(reason(TRIM_RULE, here, f"keep holds the name of one part of a record, got the dotted path {shown(item)}: use drop for a part inside it"))
+        elif item in seen:
+            problems.append(reason(TRIM_RULE, here, f"{label} names {shown(item)} twice"))
+        elif parts[0] not in names:
+            problems.append(reason(TRIM_RULE, here, f"{label} {shown(item)} starts with {parts[0]}, which is not the as name or an id of the do list of the loop"))
+        elif parts[0] not in allowed_first:
+            problems.append(reason(TRIM_RULE, here, f"{label} {shown(item)} starts with {parts[0]}, which keep leaves out"))
+        if isinstance(item, str):
+            seen.add(item)
+    return problems
+
+
+def check_trim(value, where, scope, ctx):
+    """The trimmed form of a loop, a value of a map `in`: {"path": <loop id>, "keep": [...], "drop": [...]} (#276).
+    The path names a loop with no key and no collect, whose records the entry gets with each record cut to keep and drop."""
+    problems = []
+    extra = [key for key in value if key not in TRIM_KEYS]
+    if extra:
+        problems.append(reason(TRIM_RULE, where, f"{', '.join(shown(key) for key in extra)} is not a key of the trimmed form: its keys are {', '.join(TRIM_KEYS)}"))
+    if not any(name in value for name in TRIM_LISTS):
+        problems.append(reason(TRIM_RULE, where, "the trimmed form needs keep, drop or both"))
+    path = value["path"]
+    if not (isinstance(path, str) and IDENT.fullmatch(path)):
+        return problems + [reason(TRIM_RULE, where, f"path must be the id of a loop, got {shown(path)}")]
+    found = resolve_path(path, scope, ctx, where, TRIM_RULE)
+    if found:
+        return problems + found
+    loop = ctx.loops.get(path) if scope.get(path) == "for_each" else None
+    if loop is None:
+        return problems + [reason(TRIM_RULE, where, f"path {path} is not a loop: only the records of a for_each entry are trimmed")]
+    for key in ("key", "collect"):
+        if key in loop:
+            problems.append(reason(TRIM_RULE, where, f"path {path} is a loop with {key}, which has no list of records to trim"))
+    if problems:
+        return problems
+    names = trim_names(loop)
+    kept = value.get("keep")
+    if "keep" in value:
+        problems += trim_list_problems("keep", kept, where, names, names)
+    allowed = kept if isinstance(kept, list) and not problems else names
+    if "drop" in value:
+        problems += trim_list_problems("drop", value["drop"], where, names, allowed)
     return problems
 
 

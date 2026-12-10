@@ -1,0 +1,33 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key", "report": "write"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "list", "tool": "list_servers"},
+  {"id": "servers", "for_each": "list.output.servers", "as": "srv", "do": [
+   {"id": "to_gate", "step": "morning-check-lite-to-gate", "in": "srv.server"},
+   {"id": "gate", "step": "collection-health-gate", "in": "to_gate.output"},
+   {"id": "blocking", "tool": "get_blocked_process_reports", "in": {"server_name": "srv.server"}}
+  ]},
+  {"id": "build", "step": "morning-check-build-findings", "in": {"servers": "servers"}},
+  {"id": "investigations", "for_each": "build.output.findings", "as": "f", "do": [
+   {"id": "investigation", "step": "investigation-step", "in": "f.investigate"},
+   {"id": "check_input", "step": "morning-check-check-input", "in": {"finding": "f", "investigation": "investigation"}},
+   {"id": "number_check", "step": "number-check", "in": "check_input.output.number_check_input"}
+  ]},
+  {"id": "approvals", "step": "morning-check-build-approvals", "in": {
+   "build": "build",
+   "investigations": {"path": "investigations", "drop": ["investigation.output.tool_data", "check_input.output.number_check_input", "f.data", "f.investigate"]},
+   "run_key": "window.output.run_key"}}
+ ],
+ "report": [
+  {"id": "history", "step": "morning-check-finding-history", "in": {
+   "servers": {"path": "servers", "keep": ["srv", "gate"]},
+   "investigations": {"path": "investigations", "drop": ["investigation.output.tool_data"]}}},
+  {"id": "write", "step": "morning-check-write-report-with-ledger", "in": {
+   "servers": {"path": "servers", "keep": ["srv", "gate", "blocking"], "drop": ["blocking.output.reports", "srv.detail"]},
+   "history": "history"}}
+ ]
+}

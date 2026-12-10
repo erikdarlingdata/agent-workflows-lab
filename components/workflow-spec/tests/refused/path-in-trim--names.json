@@ -1,0 +1,30 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "list", "tool": "list_servers"},
+  {"id": "servers", "for_each": "list.output.servers", "as": "srv", "do": [
+   {"id": "gate", "step": "collection-health-gate", "in": "srv.server"},
+   {"id": "blocking", "tool": "get_blocked_process_reports", "in": {"server_name": "srv.server"}}
+  ]},
+  {"id": "use", "step": "morning-check-build-findings", "in": {
+   "keep_unknown": {"path": "servers", "keep": ["srv", "nothing"]},
+   "keep_loop_id": {"path": "servers", "keep": ["servers"]},
+   "keep_dotted": {"path": "servers", "keep": ["srv.server"]},
+   "keep_empty": {"path": "servers", "keep": []},
+   "keep_twice": {"path": "servers", "keep": ["srv", "srv"]},
+   "keep_not_text": {"path": "servers", "keep": ["srv", 5]},
+   "keep_not_list": {"path": "servers", "keep": "srv"},
+   "drop_unknown": {"path": "servers", "drop": ["nothing.output"]},
+   "drop_outside_keep": {"path": "servers", "keep": ["srv"], "drop": ["gate.output.detail"]},
+   "drop_empty": {"path": "servers", "drop": []},
+   "drop_twice": {"path": "servers", "drop": ["gate.output", "gate.output"]},
+   "drop_bad_part": {"path": "servers", "drop": ["gate..output", "gate.output."]},
+   "drop_not_text": {"path": "servers", "drop": [["gate"]]},
+   "drop_not_list": {"path": "servers", "drop": "gate.output"}}}
+ ],
+ "report": []
+}
