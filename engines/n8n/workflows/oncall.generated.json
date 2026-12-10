@@ -307,7 +307,7 @@
             {
               "id": "dd5ce428-13bd-56da-a3a8-f25726cf3496",
               "name": "list",
-              "value": "={{ ((j) => { const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try { return JSON.parse(t); } catch (e) { return j; } })((() => { try { return $('list').item.json; } catch (e) { return null; } })()) }}",
+              "value": "={{ ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"list_investigation_requests\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"list_investigation_requests\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"list_investigation_requests\" + ' is not JSON' }; } })((() => { try { return $('list').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             }
           ]
