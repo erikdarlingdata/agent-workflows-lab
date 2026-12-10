@@ -30,10 +30,13 @@ rl.on('line', (line) => {
       const items = (d.items || []).map((j) => ({ json: j }));
       return { isExecuted: !!d.executed,
                first: () => { if (!d.executed) throw new Error('node ' + name + ' did not run'); return items[0]; },
+               last: () => { if (!d.executed) throw new Error('node ' + name + ' did not run'); return items[items.length - 1]; },
                all: () => items };
     };
-    const f = new Function('$json', '$', '$execution', '$prevNode', 'return (' + q.expr + ');');
-    const v = f(q.json, sheet, { id: q.execution_id }, { name: q.prev });
+    // a fixed clock: the generated export reads $now for the run clock
+    const now = { toUTC: () => ({ toFormat: () => '2026-01-01T00:00:00Z' }) };
+    const f = new Function('$json', '$', '$execution', '$prevNode', '$now', 'return (' + q.expr + ');');
+    const v = f(q.json, sheet, { id: q.execution_id }, { name: q.prev }, now);
     out = { value: v === undefined ? null : v };
   } catch (e) { out = { error: String(e).slice(0, 300) }; }
   process.stdout.write(JSON.stringify(out) + '\n');
@@ -62,6 +65,7 @@ class Evaluator:
     def close(self):
         self.proc.stdin.close()
         self.proc.wait(timeout=10)
+        self.proc.stdout.close()
 
 
 class Run:
@@ -99,7 +103,10 @@ class Run:
 
     def execute(self, node, items, prev):
         kind, p, name = node["type"].rsplit(".", 1)[-1], node["parameters"], node["name"]
-        if kind in ("webhook", "scheduleTrigger"):
+        if kind in ("webhook", "scheduleTrigger", "noOp"):
+            return [items]
+        if kind == "stopAndError":
+            # the run ends in an error here: the node has no way out, and `seen` shows that it ran
             return [items]
         if kind == "set":
             rows = p["assignments"]["assignments"]
