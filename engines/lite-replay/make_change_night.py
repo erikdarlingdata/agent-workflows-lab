@@ -59,7 +59,9 @@ def wait_trend(wait_type):
 def query_store():
     points = [{"time": (START + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M:%S.0000000"),
                "elapsed_ms_per_second": QUERY_STORE_RATE + wiggle(i, 3)} for i in range(HOURS_BACK)]
-    return {"server": SERVER, "hours_back": HOURS_BACK, "query_id": QUERY_ID, **notice(), "trend": points}
+    # Lite's get_query_store_duration_trend sums across every query (it has no query_id, McpQueryTools.GetQueryStoreDurationTrend)
+    # and echoes the database it was limited to, null for all (#197). The one query of this night, QUERY_ID, is the whole sum.
+    return {"server": SERVER, "hours_back": HOURS_BACK, "database_name": None, **notice(), "trend": points}
 
 
 def collection_log(collector, minutes):
