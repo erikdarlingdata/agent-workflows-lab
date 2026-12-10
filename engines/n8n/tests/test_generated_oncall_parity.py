@@ -168,6 +168,9 @@ def row_problems(name):
     if problems:  # the first difference of a list of calls is the whole list, so the order of the steps says where the run went another way
         names = lambda row: [c["step"] for c in row["calls"]]  # noqa: E731
         problems.append(f"{name}: steps run {names(got)}, rows hold {names(want)}")
+        bodies = lambda row: [{k: v for k, v in c.items() if k != "answer"} for c in row["calls"]]  # noqa: E731
+        problems.append(f"{name}: first difference of the calls without their answers: " + str(lg.first_difference(
+            hand.canon(bodies(lg.for_file(lg.engine_neutral(want, REFERENCE_ENGINE)))), hand.canon(bodies(lg.for_file(lg.engine_neutral(got, ENGINE))))))[:900])
         problems.append(f"{name}: first difference, strict: " + str(lg.first_difference(hand.canon(lg.for_file(lg.engine_neutral(want, REFERENCE_ENGINE))),
                                                                                          hand.canon(lg.for_file(lg.engine_neutral(got, ENGINE)))))[:700])
     order = lg.order_problem(seen)
