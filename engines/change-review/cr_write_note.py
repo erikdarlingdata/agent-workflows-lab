@@ -7,6 +7,13 @@ Input (JSON object):
     change_key  the key of the set, 64 lower-case hex digits
     note        the `note` of change-note (the content of the .json file). Its server and change_key must be these.
     markdown    the `markdown` of change-note (the content of the .md file)
+    ledger_run_key, attempts
+                  optional, and only together (CR3 on #147): the run key and the `attempts` of the answer of change-review-claim. With
+                  them the step ends the claim itself, after the write: finish_step `finished` after a note that is there (noted,
+                  already_noted), `failed` after write_failed or bad_input... (cr_ledger.finish_step_word), and nothing after
+                  write_left_file. The answer then has `finish_step` (the word sent, or null). A finish_step that the ledger did not
+                  answer ok makes the answer error, continue false, outcome ledger_failed: the note is on disk and the claim stays
+                  started for the stale limit.
     already_done  optional, true when begin_step answered already_done (#193): the note is already there. Nothing is
                 written, no final file is made or replaced, and no temporary file is moved, removed or made: whose note the final
                 files are, and whose a temporary file is, this call cannot tell (as engines/oncall/oncall_submit.py settle_local_copy
@@ -40,6 +47,8 @@ import secrets
 import sys
 
 import cr_common as cr
+import cr_ledger
+import ledger_step
 import mc_common as mc
 
 
@@ -117,7 +126,7 @@ def already_done_reasons(paths):
             f"another claim's or a half file, and no temporary file was touched" for name in missing]
 
 
-def run(doc, config, note_dir=None):
+def write_note(doc, note_dir=None):
     problem = cr.check_fields(doc, ("server", "change_key", "note", "markdown"), ("already_done",))
     if problem:
         return cr.bad_input(problem)
@@ -154,6 +163,32 @@ def run(doc, config, note_dir=None):
                          reasons=[f"a file of the note could not be written: {e.__class__.__name__}: {mc.shown(e, 200)}"])
     return cr.result("ok", True, "noted", server=server, change_key=key, written=placed, paths=shown,
                      reasons=[f"wrote {', '.join(placed)}"])
+
+
+def run(doc, config, note_dir=None, settings=None):
+    """The note, then the end of the claim (CR3 on #147). `ledger_run_key` and `attempts` come as a pair (the run key and the
+    `attempts` of the claim step's answer) or not at all. With them, finish_step goes out after the write when
+    cr_ledger.finish_step_word has a word for the answer, and a finish_step that the ledger did not answer ok turns the answer into
+    ledger_failed with continue false: the note is on disk and the claim stays started for the stale limit (#193). Without them no
+    ledger call is made."""
+    if not isinstance(doc, dict) or not ("ledger_run_key" in doc or "attempts" in doc):
+        return write_note(doc, note_dir)
+    if "ledger_run_key" not in doc or "attempts" not in doc:
+        return cr.bad_input("ledger_run_key and attempts go together: the input has only one of them")
+    own = {k: v for k, v in doc.items() if k not in ("ledger_run_key", "attempts")}
+    out = write_note(own, note_dir)
+    word = cr_ledger.finish_step_word(out)
+    if word is None:
+        return {**out, "finish_step": None}
+    settings = settings if settings is not None else mc.load_runner_config()
+    # write_note answered ok or write_failed only for a valid change_key, so effect_key does not raise here.
+    sent = ledger_step.effect_call({"effect_key": cr_ledger.effect_key(doc["change_key"]), "attempt": doc["attempts"],
+                                    "step_status": word}, "finish_step", doc["ledger_run_key"], settings)
+    if sent.get("status") != "ok":
+        return {**out, "status": "error", "continue": False, "outcome": "ledger_failed", "finish_step": None,
+                "reasons": [*out["reasons"], f"finish_step {word} for the claim was not answered ok, so the claim stays started "
+                                             f"until the stale limit: {'; '.join(sent.get('messages', []))}"]}
+    return {**out, "finish_step": word}
 
 
 if __name__ == "__main__":

@@ -1,9 +1,11 @@
 """A reference driver of the change review flow, as test code (#147 sections 2 and 6, #191, #193).
 
-It runs the steps through the step runner's run_step in the order of #147 section 2: run window, start_run, the server list, the
-change reads, the gate of the `server_config` log, change-candidates, then for each set that is not too_recent begin_step, the sample
-reads, the two gates of step 8, change-samples, the significance checks, change-verdict, change-note, the note file and finish_step,
-then the run report and finish_run. Every step is the real step. What the driver stands in for:
+It runs the steps through the step runner's run_step in the order of #147 section 2: run window, the server list, the change reads,
+the gate of the `server_config` log, change-candidates, then start_run once, and only when a set is not too_recent (CR2), then for
+each set that is not too_recent the claim step (begin_step, CR3 and CR4), the sample reads, the two gates of step 8, change-samples,
+the significance checks, change-verdict, change-note and the note step (the note file and finish_step), then the run report and, when
+start_run was sent, finish_run. Every step is the real step. The claim step and the note step call the ledger, so they run in this
+process with ledger_step.sqlcmd_call over the stub, wrapped as the runner wraps an answer. What the driver stands in for:
 
 * Lite is a replay of lab-change-1 (engines/lite-replay), one fresh replay for each run, with the night folder changed by the case.
 * The ledger is a recording stub (LedgerStub), the one of the on-call driver. The driver sends it the calls of engines/change-review/
@@ -24,6 +26,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -40,7 +43,9 @@ sys.path.insert(0, str(CHANGE_REVIEW))
 sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
 sys.path.insert(0, str(ROOT / "engines" / "step-runner"))
 import cr_common as cr  # noqa: E402
+import cr_claim  # noqa: E402
 import cr_ledger  # noqa: E402
+import cr_write_note  # noqa: E402
 import ledger_step  # noqa: E402  (engines/morning-check, which cr_common puts on the path)
 import claude_cli  # noqa: E402
 import lite_replay  # noqa: E402
@@ -135,6 +140,35 @@ class LedgerStub:
             raise LedgerError("50022 the run has a started step")
         self.runs[key] = body["run_status"]
         return {"status": "ok", "changed": 1}
+
+
+class StepDied(Exception):
+    """The note step's process ends before it prints (a kill or a crash)."""
+
+
+TSQL_ARGUMENT = re.compile(r"@(\w+) = (?:N?'([^']*)'|(\d+))")
+
+
+def stub_in_place_of_sqlcmd(ledger, dies_at_finish=False):
+    """A sqlcmd_call for ledger_step that reads the T-SQL of begin_step and finish_step and gives it to the recording stub, and answers
+    with the result row of the procedure, as engines/n8n/tests/test_oncall_workflow.py does for its ledger step. The two steps that
+    call the ledger themselves (change-review-claim and change-review-write-note, CR3 on #147) run in this process over it, so
+    the one stub sees every call of the run. `dies_at_finish` ends the note step before its finish_step, as a kill does after the
+    files were placed."""
+    def sqlcmd_call(procedure, tsql, settings):
+        args = {m.group(1): m.group(2) if m.group(2) is not None else int(m.group(3)) for m in TSQL_ARGUMENT.finditer(tsql)}
+        body = {"call": procedure, **args}
+        if procedure == "finish_step" and dies_at_finish:
+            raise StepDied()
+        try:
+            answer = ledger.call(body)
+        except LedgerError as e:
+            raise ledger_step.LedgerFailure("error", f"{procedure} failed: {e}") from None
+        if procedure == "begin_step":
+            holder = ledger.steps.get(args["effect_key"], {}).get("run_key", "NULL")
+            return [answer["decision"], args["effect_key"], holder, args["step_name"], "t", "NULL", str(answer["attempts"])]
+        return ["1", args["effect_key"], args["step_status"], "t"]
+    return sqlcmd_call
 
 
 def edit_json(path, change):
@@ -252,14 +286,14 @@ def environment(case, tmp, kind="note", reports=None):
     steps = step_runner.load_steps(STEPS_FILE)
     for name, command in LOCAL_STEPS.items():
         steps[name] = {"name": name, "command": command, "timeout_seconds": 60}
-    for name, script in (("change-review-write-note", "write_note_dies.py" if kind == "note-dies" else "write_note_to.py"),
-                         ("change-review-write-run-report", "write_run_report_to.py")):
-        steps[name] = {**steps[name], "command": ["python", "engines/change-review/tests/" + script]}
+    steps["change-review-write-run-report"] = {**steps["change-review-write-run-report"],
+                                               "command": ["python", "engines/change-review/tests/write_run_report_to.py"]}
     reports = Path(reports) if reports else tmp / "reports"
     env = {"CR_NOTE_DIR": str(reports / "notes"), "CR_RUN_REPORT_DIR": str(reports / "runs")}
     try:
         with mock.patch.dict(os.environ, env):
-            yield {"url": url, "steps": steps, "runner_config": runner_config, "reports": reports, "tmp": tmp, "case": case}
+            yield {"url": url, "steps": steps, "runner_config": runner_config, "reports": reports, "tmp": tmp, "case": case,
+                   "kind": kind}
     finally:
         server.shutdown()
         server.server_close()
@@ -282,9 +316,30 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
     state = {"started": False, "servers": [], "sets": [], "skipped": [], "outcomes": [], "stop": None, "as_of": None}
     steps = env["steps"]
 
+    def local_step(name, body):
+        """The two steps that call the ledger run in this process over the recording stub, as a step the runner would start: the
+        answer is wrapped as the runner wraps it (output, continue, exit_code). A note step that dies (kind note-dies) places the files
+        and ends before its finish_step, so the runner has no output for it and exit code 9."""
+        dies = name == "change-review-write-note" and env["kind"] == "note-dies"
+        note_dir = os.environ["CR_NOTE_DIR"]
+        # The body goes through JSON as it does on the runner's standard input.
+        body = json.loads(json.dumps(body))
+        with mock.patch.object(ledger_step, "sqlcmd_call", stub_in_place_of_sqlcmd(ledger, dies)):
+            try:
+                if name == "change-review-claim":
+                    out = cr_claim.run(body, cr.load_config(), note_dir=note_dir, settings={})
+                else:
+                    out = cr_write_note.run(body, cr.load_config(), note_dir=note_dir, settings={})
+            except StepDied:
+                return {"output": None, "continue": False, "exit_code": 9}
+        return {"output": out, "continue": out["continue"] is True, "exit_code": 0 if out["continue"] is True else 1}
+
     def step(name, body):
-        http_status, doc = step_runner.run_step(steps[name], name, json.dumps(body).encode("utf-8"), ROOT,
-                                                config_path=env["runner_config"])
+        if name in ("change-review-claim", "change-review-write-note"):
+            http_status, doc = 200, local_step(name, body)
+        else:
+            http_status, doc = step_runner.run_step(steps[name], name, json.dumps(body).encode("utf-8"), ROOT,
+                                                    config_path=env["runner_config"])
         if http_status != 200:
             raise RuntimeError(f"step {name} gave {http_status}: {doc.get('error')}")
         run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc["continue"]})
@@ -309,7 +364,9 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         report = {"exit_code": last["exit_code"], "output": written}
         if stop and ledger_step.report_went_on(report):
             report = None  # a clean stop (R1) is a success: a report that went on would make the table read it as findings_complete
-        word = forced or state.get("forced") or cr_ledger.run_end(stop, report, outcomes)
+        if not state["started"]:
+            return run  # no start_run was sent (CR2 on #147): an hour with no change, or only too recent sets, leaves no ledger row
+        word = forced or cr_ledger.run_end(stop, report, outcomes)
         if "success_end_always" in plants:
             word = "succeeded"
         if "held_ends_incomplete" in plants and "held" in (outcomes or []):
@@ -322,6 +379,28 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         else:
             run["run_status"] = word
         return run
+
+    def start_run():
+        """start_run once per run, at the first set that is worked. Returns False when the run must stop with no run report and no
+        finish_run: a ledger that did not answer (no run row), or a run that already ended succeeded."""
+        if state["started"]:
+            return True
+        started = ledger_call({"call": "start_run", "workflow_name": WORKFLOW, "started_by": state["started_by"]})
+        decision = cr_ledger.start_decision(started)
+        if decision[0] != "ok" and "failed_start_run_goes_on" not in plants:
+            run["outcome"] = decision[2]  # ledger_failed: no run row, so no run report and no finish_run
+            state["abort"] = True
+            return False
+        if decision[2] == "already_succeeded":
+            run["outcome"] = "already_succeeded"
+            if "already_succeeded_fails" in plants:
+                state["started"] = True
+                state["outcomes"].append("step_failed")
+                return True
+            state["abort"] = True
+            return False
+        state["started"] = True
+        return True
 
     def server_end(server, word):
         """A server that ends before any set is reviewed: its word is the outcome. The run goes on with the next server."""
@@ -349,6 +428,11 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         state["servers"].append({"server": server, "outcome": "reviewed"})
         state["skipped"] += [{"server": server, "source": s["source"], "change_time": s["change_time"], "reason": s["reason"]}
                              for s in found["skipped"]]
+        # start_run runs here, after change-candidates, and only when a set is not too_recent (CR2 on #147). The plants make the two
+        # earlier rules: a run that starts for every set, and a run that starts for a server that has only too recent sets.
+        if any(item["state"] != "too_recent" for item in found["sets"]) or "start_run_for_too_recent" in plants:
+            if not start_run():
+                return False
         for item in found["sets"]:
             if not review(server, item):
                 return False
@@ -379,11 +463,15 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
 
         if item["state"] == "too_recent" and "begin_step_for_too_recent" not in plants:
             return done("too_recent")
-        began = ledger_call(cr_ledger.begin_step_body(run["run_key"], key, cr.load_config()))
-        decision = cr_ledger.begin_decision(began)
-        if decision[1] is not True:
-            word = decision[2]
-            if not (word == "held" and "held_goes_on" in plants) and not (word == "already_reviewed" and "already_done_writes" in plants):
+        # The claim step runs begin_step (CR3 on #147) and answers decision and attempts. When the note is already there it answers
+        # already_noted and continue false (CR4), so no model step runs for the set.
+        claim = step("change-review-claim", {"server": server, "change_key": key, "ledger_run_key": run["run_key"]})
+        if (claim or {}).get("continue") is not True:
+            word = (claim or {}).get("outcome") or "step_failed"
+            if word == "ledger_failed":
+                run["message"] = "; ".join((claim or {}).get("reasons") or [])
+            if not (word == "held" and "held_goes_on" in plants) and not (word == "already_reviewed" and "already_done_writes" in plants) \
+                    and not (word == "already_noted" and "already_noted_goes_on" in plants):
                 return done(word)
         analysis = {"server": server, "as_of": state["as_of"], "set": item}
         gates = None
@@ -408,21 +496,16 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
                                     "agent": None})
         if (note or {}).get("status") != "ok":
             return done("step_failed")
-        written = step("change-review-write-note", {"server": server, "change_key": key, "note": note["note"],
-                                                    "markdown": note["markdown"]})
-        word = cr_ledger.finish_step_word(written)
-        if written is None and "died_sends_failed" in plants:
-            word = "failed"
-        if word and began is not None:
-            finished = ledger_call({"call": "finish_step", "workflow_name": WORKFLOW, "effect_key": cr_ledger.effect_key(key),
-                                    "attempt": began["attempts"], "step_status": word})
-            refused = cr_ledger.after_finish_step(finished)
-            if "finish_step_failure_ignored" in plants:
-                refused = None
-            if refused:
-                state["forced"] = refused[1]
-                run["message"] = f"finish_step {word} for {cr_ledger.effect_key(key)} failed, so the step stays begun"
-                return done(refused[0][2]) and False
+        # The note step ends the claim itself (CR3): it gets the run key and the number of the claim, and no engine call is between.
+        note_body = {"server": server, "change_key": key, "note": note["note"], "markdown": note["markdown"]}
+        if "note_without_ledger" not in plants:
+            note_body.update(ledger_run_key=run["run_key"], attempts=(claim or {}).get("attempts"))
+        written = step("change-review-write-note", note_body)
+        if (written or {}).get("outcome") == "ledger_failed":
+            run["message"] = "; ".join(written.get("reasons") or [])
+            if "finish_step_failure_ignored" not in plants:
+                return done("ledger_failed") and False
+            return done("noted")
         if (written or {}).get("continue") is True:
             return done(written["outcome"])
         return done((written or {}).get("outcome") or "step_failed")
@@ -437,16 +520,9 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
     run["run_key"] = execution_id if "bare_run_key" in plants else window["ledger_run_key"]
     state["as_of"], hours = window["as_of"], window["window_hours"]
 
-    started = ledger_call({"call": "start_run", "workflow_name": WORKFLOW, "started_by": window["started_by"]})
-    decision = cr_ledger.start_decision(started)
-    if decision[0] != "ok" and "failed_start_run_goes_on" not in plants:
-        run["outcome"] = decision[2]  # ledger_failed: no run row, so no run report and no finish_run
-        return run
-    if decision[2] == "already_succeeded":
-        run["outcome"] = "already_succeeded"
-        if "already_succeeded_fails" in plants:
-            state["outcomes"].append("step_failed")
-            return end_run()
+    state["started_by"] = window["started_by"]
+    # start_run is not sent here: it follows change-candidates, for the first set that is worked (CR2 on #147).
+    if "start_run_first" in plants and not start_run():
         return run
 
     listing = lite_call(env, "list_servers", {})
@@ -461,6 +537,8 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
     for entry in listed["servers"]:
         if not serve(entry["server"]):
             break
+    if state.get("abort"):
+        return run  # start_run stopped the run (no row, or already succeeded): no run report, no finish_run, the outcome is set
     run["outcome"] = state["outcomes"][-1] if state["outcomes"] else None
     return end_run()
 

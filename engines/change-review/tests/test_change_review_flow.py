@@ -73,7 +73,8 @@ def scenario_noted(plants=()):
     expect(problems, str(row["run_key"]).startswith("n8n:"), f"run key {row['run_key']}")
     order = names(row)
     for before, after in (("change-review-run-window", "change-review-read-changes"), ("collection-health-gate", "change-candidates"),
-                          ("change-candidates", "change-review-read-samples"), ("change-review-read-samples", "change-samples"),
+                          ("change-candidates", "change-review-claim"), ("change-review-claim", "change-review-read-samples"),
+                          ("change-review-read-samples", "change-samples"),
                           ("change-samples", "change-review-significance"), ("change-review-significance", "change-verdict"),
                           ("change-verdict", "change-note"), ("change-note", "change-review-write-note"),
                           ("change-review-write-note", "change-review-write-run-report")):
@@ -86,6 +87,13 @@ def scenario_noted(plants=()):
         expect(problems, (finish_step["effect_key"], finish_step["attempt"], finish_step["step_status"]) ==
                ("change-review:" + key, 1, "finished"), f"finish_step {finish_step}")
         expect(problems, finish_run["run_status"] == "succeeded", f"finish_run {finish_run}")
+        # CR3: the claim step answers decision and attempts, the note step gets the run key and the number and ends the claim itself
+        claim = answers_of(row, "change-review-claim")[0]
+        expect(problems, (claim["decision"], claim["attempts"], claim["continue"]) == ("go", 1, True), f"claim {claim}")
+        expect(problems, bodies_of(row, "change-review-claim")[0]["ledger_run_key"] == row["run_key"], "the claim got another run key")
+        sent = bodies_of(row, "change-review-write-note")[0]
+        expect(problems, (sent.get("ledger_run_key"), sent.get("attempts")) == (row["run_key"], 1), f"note body has {sorted(sent)}")
+        expect(problems, answers_of(row, "change-review-write-note")[0]["finish_step"] == "finished", "the note step sent no finish_step")
         expect(problems, sorted(row["notes"]) == [f"lab-f/{key}.json", f"lab-f/{key}.md"], f"notes {sorted(row['notes'])}")
         expect(problems, len(row["run_report"]) == 2, f"run report {sorted(row['run_report'])}")
     except (IndexError, KeyError) as e:
@@ -96,8 +104,8 @@ def scenario_noted(plants=()):
 def scenario_no_server(plants=()):
     row = d.play(NO_SERVER, plants)
     problems = []
-    expect(problems, (row["outcome"], row["run_status"]) == ("no_server", "succeeded"), f"end {row['outcome']} {row['run_status']}")
-    expect(problems, ledger_calls(row) == ["start_run", "finish_run"], f"ledger {ledger_calls(row)}")
+    expect(problems, (row["outcome"], row["run_status"]) == ("no_server", None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == [], f"ledger {ledger_calls(row)}")
     expect(problems, "change-review-read-changes" not in names(row), "the server was read")
     return problems
 
@@ -107,8 +115,8 @@ def scenario_read_fails(plants=()):
     problems = []
     read = answers_of(row, "change-review-read-changes")[0]
     expect(problems, (read["status"], read["continue"]) == ("unavailable", True), f"read {read['status']}")
-    expect(problems, (row["outcome"], row["run_status"]) == ("changes_not_watched", "failed"), f"end {row['outcome']} {row['run_status']}")
-    expect(problems, ledger_calls(row) == ["start_run", "finish_run"], f"ledger {ledger_calls(row)}")
+    expect(problems, (row["outcome"], row["run_status"]) == ("changes_not_watched", None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == [], f"ledger {ledger_calls(row)}")
     expect(problems, not row["notes"], "a note was written")
     return problems
 
@@ -118,7 +126,8 @@ def scenario_gate_fails(plants=()):
     problems = []
     gate = answers_of(row, "collection-health-gate")[0]
     expect(problems, gate["continue"] is False, f"the gate said {gate['status']}")
-    expect(problems, (row["outcome"], row["run_status"]) == ("changes_not_watched", "failed"), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, (row["outcome"], row["run_status"]) == ("changes_not_watched", None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == [], f"ledger {ledger_calls(row)}")
     expect(problems, answers_of(row, "change-candidates")[0]["outcome"] == "changes_not_watched", "candidates did not stop")
     return problems
 
@@ -126,17 +135,21 @@ def scenario_gate_fails(plants=()):
 def scenario_no_change(plants=()):
     row = d.play(NO_CHANGE, plants)
     problems = []
-    expect(problems, (row["outcome"], row["run_status"]) == ("no_change", "succeeded"), f"end {row['outcome']} {row['run_status']}")
-    expect(problems, ledger_calls(row) == ["start_run", "finish_run"], f"ledger {ledger_calls(row)}")
+    # CR2: an hour with no change writes no ledger row, and the run report is still written
+    expect(problems, (row["outcome"], row["run_status"]) == ("no_change", None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == [], f"ledger {ledger_calls(row)}")
+    expect(problems, len(row["run_report"]) == 2, f"run report {sorted(row['run_report'])}")
     return problems
 
 
 def scenario_only_too_recent(plants=()):
     row = d.play(TOO_RECENT, plants)
     problems = []
-    expect(problems, (row["outcome"], row["run_status"]) == ("too_recent", "succeeded"), f"end {row['outcome']} {row['run_status']}")
-    expect(problems, ledger_calls(row) == ["start_run", "finish_run"], f"ledger {ledger_calls(row)}")
-    expect(problems, "change-review-read-samples" not in names(row) and not row["notes"], "a too recent set was reviewed")
+    # CR2: only too_recent sets write no ledger row either
+    expect(problems, (row["outcome"], row["run_status"]) == ("too_recent", None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == [], f"ledger {ledger_calls(row)}")
+    expect(problems, "change-review-read-samples" not in names(row) and "change-review-claim" not in names(row) and not row["notes"],
+           "a too recent set was reviewed")
     return problems
 
 
@@ -222,6 +235,13 @@ def scenario_already_noted(plants=()):
     expect(problems, (third["outcome"], third["run_status"]) == ("already_noted", "succeeded"), f"end {third['outcome']} {third['run_status']}")
     finished = [c["call"] for c in ledger.calls if c["call"]["call"] == "finish_step"]
     expect(problems, [(c["attempt"], c["step_status"]) for c in finished] == [(2, "finished")], f"finish_step {finished}")
+    # CR4: the note files were there, so the claim step finished the claim at once and the set made no model call
+    claim = answers_of(third, "change-review-claim")[0]
+    expect(problems, (claim["status"], claim["continue"], claim["outcome"], claim["decision"]) == ("ok", False, "already_noted", "go"),
+           f"claim {claim}")
+    expect(problems, not set(names(third)) & {"change-review-read-samples", "change-note", "change-review-write-note"},
+           f"the already noted set was worked: {names(third)}")
+    expect(problems, ledger_calls(third) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(third)}")
     return problems
 
 
@@ -267,7 +287,9 @@ def scenario_start_run_refused(plants=()):
     row = d.play(NOTED, plants, ledger)
     problems = []
     expect(problems, (row["outcome"], row["run_status"]) == ("ledger_failed", None), f"end {row['outcome']} {row['run_status']}")
-    expect(problems, ledger_calls(row) == ["start_run"] and names(row) == ["change-review-run-window"], f"went on: {names(row)}")
+    # start_run follows change-candidates (CR2), so the reads ran, and nothing after it
+    expect(problems, ledger_calls(row) == ["start_run"] and "change-review-claim" not in names(row), f"went on: {names(row)}")
+    expect(problems, "change-review-write-run-report" not in names(row), "a run report was written")
     return problems
 
 
@@ -277,7 +299,8 @@ def scenario_already_succeeded(plants=()):
     row = d.play(NOTED, plants, ledger, execution_id="abc")
     problems = []
     expect(problems, (row["outcome"], row["run_status"]) == ("already_succeeded", None), f"end {row['outcome']} {row['run_status']}")
-    expect(problems, ledger_calls(row) == ["start_run"] and names(row) == ["change-review-run-window"], f"went on: {names(row)}")
+    expect(problems, ledger_calls(row) == ["start_run"] and "change-review-claim" not in names(row), f"went on: {names(row)}")
+    expect(problems, "change-review-write-run-report" not in names(row), "a run report was written")
     return problems
 
 
@@ -304,7 +327,10 @@ PLANTS = {
     "already_done_writes": scenario_already_reviewed,
     "gate_ignored": scenario_gate_of_step_8_fails,
     "gate_ignored_by_candidates": scenario_gate_fails,
-    "died_sends_failed": scenario_died,
+    "start_run_first": scenario_no_change,
+    "start_run_for_too_recent": scenario_only_too_recent,
+    "already_noted_goes_on": scenario_already_noted,
+    "note_without_ledger": scenario_noted,
     "finish_step_failure_ignored": scenario_finish_step_refused,
     "success_end_always": scenario_read_fails,
     "failed_start_run_goes_on": scenario_start_run_refused,
@@ -442,11 +468,12 @@ class TheFixture(unittest.TestCase):
         self.assertEqual(d.dump(d.generate()), d.dump(self.doc))
 
     def test_every_run_status_in_the_fixture_is_the_one_that_the_ledger_step_gives_for_its_outcome(self):
-        words = {"noted": "succeeded", "no_change": "succeeded", "too_recent": "succeeded", "already_reviewed": "succeeded",
-                 "no_server": "succeeded", "changes_not_watched": "failed", "too_recent": "succeeded"}
+        # A run that sent no start_run (CR2: no change, only too recent sets, no server, changes not watched) has no run status.
+        words = {"noted": "succeeded", "already_reviewed": "succeeded", "too_recent": "succeeded"}
         for name, row in self.doc["cases"].items():
             with self.subTest(case=name):
-                self.assertEqual(row["run_status"], words[row["outcome"]])
+                sent = [c["call"]["call"] for c in row["ledger"]]
+                self.assertEqual(row["run_status"], words[row["outcome"]] if "start_run" in sent else None)
 
 
 class Plants(unittest.TestCase):

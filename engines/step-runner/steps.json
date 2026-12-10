@@ -161,9 +161,14 @@
       "timeout_seconds": 180
     },
     {
+      "name": "change-review-claim",
+      "command": ["python", "engines/change-review/cr_claim.py"],
+      "timeout_seconds": 180
+    },
+    {
       "name": "change-review-write-note",
       "command": ["python", "engines/change-review/cr_write_note.py"],
-      "timeout_seconds": 30
+      "timeout_seconds": 120
     },
     {
       "name": "change-review-write-run-report",
