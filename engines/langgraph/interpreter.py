@@ -401,7 +401,8 @@ def main(argv=None):
     pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     pre.add_argument("--workflow", required=True, help="the workflow file (schema 1)")
     pre.add_argument("--max-body-bytes", type=int, default=MAX_BODY_BYTES,
-                     help="the runner config's max_body_bytes: a larger body stops its step with body_too_large")
+                     help="the runner config's max_body_bytes: a body over it, of any runner call, is not sent and "
+                          "answers error with outcome body_too_large")
     a, _ = pre.parse_known_args(argv)
     rest = list(sys.argv[1:] if argv is None else argv)
     for flag in ("--workflow", "--max-body-bytes"):
