@@ -7,13 +7,15 @@ The order of the steps and every body are those of run_flow in engines/oncall/te
 #126): the list call of Lite for each family, investigation-request-pick, oncall-claim, start_run right after the claim answers
 claimed (R2: Lite's claim is the lock, so a stop before it makes no ledger call), oncall-window, morning-check-read-collection-log
 for each read that the window names, morning-check-lite-to-gate, collection-health-gate, investigation-request-to-finding, then,
-when the gate passed, investigation-step, morning-check-check-input and number-check, then investigation-report,
+when the gate passed, investigation-step, oncall-investigation-check (it stops the run when the investigation failed), then
+morning-check-check-input and number-check, then investigation-report,
 oncall-write-report (the local report first; the step never replaces a file that is there), begin_step on submit:<request_id>
 (900 s, take over), oncall-submit and finish_step, and last finish_run. The ledger calls go through the run-ledger step with the
 run key langgraph:<thread> (the amended R2) and workflow_name oncall on start_run and finish_run, the bodies of the driver; a
 ledger answer that is not an object with status ok is read as the driver reads a ledger error. Each stop gets the outcome word
-of R1 or of the driver (investigation_failed, ledger_failed, submit_in_progress, step_failed) and the end of
-oc_common.ledger_end. The whole output of investigation-step goes to investigation-report unchanged (R4), and no node reads
+of R1 or of the driver (ledger_failed, submit_in_progress; investigation_failed is the outcome of oncall-investigation-check; a
+step with no output is the stop {error, null}) and the end of oc_common.ledger_end. A run that goes through sends finish_run
+with stop null. The whole output of investigation-step goes to investigation-report unchanged (R4), and no node reads
 `verdict`.
 
 One poll is one thread: the loop that starts each tick with a new --thread is outside the graph (R12). `resume` is not built: a
@@ -50,7 +52,7 @@ STALE_AFTER_SECONDS = 900
 FREED_AFTER = ("submit_refused", "submit_not_served", "bad_input")
 # The nodes in their order; each one goes to finish_run on a stop and to END when the run ended with no finish_run.
 ORDER = ["pick", "claim", "start_run", "window", "gate", "investigate", "report", "write_report", "submit"]
-RUN_ENDS = ("ledger_failed", "step_failed", "investigation_failed")
+RUN_ENDS = ("ledger_failed", "investigation_failed")
 RECURSION_LIMIT = 1000
 
 
@@ -59,6 +61,7 @@ class State(TypedDict, total=False):
     started: bool
     end: dict
     done: bool
+    went_on: bool
     pick: dict
     claim: dict
     gate_input: dict
@@ -79,8 +82,9 @@ def output_of(answer):
 
 def stop_of(o, step_name):
     """The stop of a step's output, as the driver's stop(): {step, status, outcome}, which finish_run sends in the form of part 3
-    (GW32 on #148). A step with no output is error and step_failed. The ledger step picks the run status from it."""
-    o = o or {"status": "error", "outcome": "step_failed"}
+    (GW32 on #148). A step with no output is the runner-made stop, status error and outcome null (GW33 point 3). The ledger step
+    picks the run status from it."""
+    o = o or {"status": "error", "outcome": None}
     return {"step": step_name, "status": o.get("status"), "outcome": o.get("outcome")}
 
 
@@ -160,8 +164,11 @@ def build_graph(step, lite, thread_id, config=None):
             t = s["to_finding"]
             answer = step("investigation-step", t["finding"])
             inv = output_of(answer)
-            if not mc.goes_on(answer) and (inv or {}).get("status") in ("error", "precondition", None):
-                return stopped({"status": (inv or {}).get("status") or "error", "outcome": "investigation_failed"}, "investigation-step")
+            # GW33 point 4: the stop at the investigation is the step oncall-investigation-check, not a rule of this wiring. Its body
+            # is {"investigation": the output of investigation-step}, null when that step gave none, as the driver sends it.
+            check = step("oncall-investigation-check", {"investigation": inv})
+            if not mc.goes_on(check):
+                return stopped(output_of(check), "oncall-investigation-check")
             if mc.goes_on(answer):
                 # GW32: the record of the finding is one answer of investigation-request-to-finding.
                 checked = step("morning-check-check-input", {"finding": t["check_finding"], "investigation": inv})
@@ -214,6 +221,10 @@ def build_graph(step, lite, thread_id, config=None):
         if finished is None:
             run["message"] = f"finish_step {step_status} for oncall-submit ({effect_key}) failed, so the step stays begun"
             return {"run": run, **stopped({"status": "error", "outcome": "ledger_failed"}, "run-ledger")}
+        if step_status == "finished":
+            # GW33 point 1: a run that goes through ends with finish_run and stop null, as a file's flow sends it when every entry
+            # went on. The run's own outcome stays the submit step's word (submitted).
+            return {"run": run, "end": stop_of(submitted, "oncall-submit"), "went_on": True}
         return stopped(submitted, "oncall-submit")
 
     def finish_run(s):
@@ -224,7 +235,7 @@ def build_graph(step, lite, thread_id, config=None):
         if not s.get("started"):
             return {"run": run, "done": True}
         # Part 3's form: the stop, and the whole answer of investigation-report or null (GW22a). The ledger step picks the word.
-        ended = ledger(s, {"call": "finish_run", "workflow_name": WORKFLOW, "stop": end,
+        ended = ledger(s, {"call": "finish_run", "workflow_name": WORKFLOW, "stop": None if s.get("went_on") else end,
                            "report": s.get("report_answer")})
         if ended is not None:
             run["run_status"] = ended.get("run_status")
@@ -335,7 +346,8 @@ def main(argv=None, build=None):
         graph.invoke({"started": False}, run, durability="sync")
         end = run_end(graph.get_state(run).values)
     print(json.dumps(end))
-    return 1 if end["outcome"] in RUN_ENDS or end["run_status"] == "failed" else 0
+    # A step that gave no output stops with outcome null (GW33 point 3), which was step_failed (exit 1) before the claim too.
+    return 1 if end["outcome"] in RUN_ENDS or end["outcome"] is None or end["run_status"] == "failed" else 0
 
 
 def main_or_stopped(argv=None, **graph):
