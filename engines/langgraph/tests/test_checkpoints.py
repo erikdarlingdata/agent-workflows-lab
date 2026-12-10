@@ -10,7 +10,7 @@ each case and exits 1 if one fails:
 - dropped-call: a call of a step that drops before the runner answers is an `error` answer, and the run goes on as n8n's
   "On Error: continue" (one drop of the build step: called once, the report written); a failed report write whose
   `finish_run` call with `failed` drops makes the write once and the ledger call once, and stops the run (the interpreter
-  says `Run not finished`, with the dropped answer, where the hand graph said `Report not written`).
+  says `Run not finished`, with the dropped answer and then the write's stop, where the hand graph said `Report not written`).
 - checkpoint-write: with the checkpoint file locked for writes during a signed resume, the resume stops with `stopped`
   and exit 1 before decide runs (`durability="sync"`), and the thread still waits for approval.
 - run-finished: `run` of a thread that finished prints `stopped`, exits 1 and runs no step.
@@ -185,10 +185,12 @@ def dropped_call(d, port):
     (d / "fail-morning-check-write-report-with-ledger").unlink()
     new2 = t.steps_of(t.calls(d)[n2:])
     # The interpreter's finish_run sends the write's stop and report, and a finish_run that drops raises "Run not finished"
-    # with the dropped answer (where the hand graph ignored the answer of that call and said "Report not written"). The
-    # text names the finish_run failure only: the write's failure is not in the line (this is what main gives, pinned as it is).
-    write_once = (rc2 == 1 and "Run not finished:" in st2.get("stopped", "")
-                  and "no answer from the runner" in st2.get("stopped", "")
+    # with the dropped answer, then the write's own stop in the words of its `stopped` line (#278). The hand graph ignored the
+    # answer of that call and said "Report not written". Both failures are in the one line, the ledger's first.
+    line = st2.get("stopped", "")
+    both = (line.startswith("Run not finished: ") and "no answer from the runner" in line.split(". Stopped at write: ")[0]
+            and ". Stopped at write: " in line and "planted crash" in line.split(". Stopped at write: ")[-1])
+    write_once = (rc2 == 1 and both
                   and new2.count("morning-check-write-report-with-ledger") == 1
                   and proxy2.seen.get(t.LEDGER) == 2 and new2.count(t.LEDGER) == 1)
     ok = one_drop and write_once
