@@ -344,7 +344,7 @@ def main():
     cases = [(c.name, c, {}) for c in d.CASES] + [(SECOND_RUN, d.CASES[0], {"after": d.second_run_setup})]
     failed = 0
     names = sorted(n for n, _, _ in cases)
-    good = names == sorted(want) and len(names) == 23
+    good = names == sorted(want) and len(names) == 26
     failed += not good
     print(f"FLAG cases {'PASS' if good else 'FAIL'}: {len(names)} cases, fixture {len(want)}")
     with mock.patch.object(d, "run_flow", run_graph):
