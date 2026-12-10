@@ -518,6 +518,7 @@ class Plants(unittest.TestCase):
     def test_a_dotted_version_of_fixes_md_is_not_joined_with_another_number(self):
         # 3.0.1 is a version, not the float 3.0 and a dot: the rule must not read it as 3.1
         want, got = self.night()
+        want = copy.deepcopy(want)  # night() gives the fixture's own case
         name = next(n for n in got["files"] if n.endswith(".fixes.md"))
         want["files"][name] = [want["files"][name][0] + " 3.1"] + want["files"][name][1:]
         got["files"][name] = [got["files"][name][0] + " 3.0.1"] + got["files"][name][1:]
