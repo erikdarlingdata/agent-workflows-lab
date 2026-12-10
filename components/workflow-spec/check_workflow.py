@@ -103,7 +103,7 @@ ENGINE_IDS = {
     # duplicate guard would refuse them, after the checker had passed the file)
     "engine_run": ("windmill",), "run_stop": ("windmill",), "run_failed": ("windmill",), "wait_loop": ("windmill",),
     "check_resume": ("windmill",), "wait_end": ("windmill",), "decide_input": ("windmill",),
-    "run_failed_stop": ("windmill",), "parts_end": ("windmill",), "finish_run_stopped": ("windmill",),
+    "run_failed_stop": ("windmill",), "parts_end": ("windmill",), "report_runs": ("windmill",), "finish_run_stopped": ("windmill",),
     "start_run_stopped": ("windmill",), "finish_run_continues": ("windmill",), "start_run_continues": ("windmill",),
     "approval_after": ("windmill",),
     # engines/n8n/generate.py: the node names of the generator that are one word, so that an id can be one (the others hold a space
@@ -358,7 +358,8 @@ def engine_id_reason(name):
     """Why an engine keeps this id, as text, or None when none does."""
     if name in ENGINE_IDS:
         engines = ENGINE_IDS[name]
-        return f"the {' and '.join(engines)} engine{'s' if len(engines) > 1 else ''} keep{'' if len(engines) > 1 else 's'} this id for itself"
+        many = len(engines) > 1
+        return f"the {' and '.join(engines)} engine{'s' if many else ''} keep{'' if many else 's'} this id for {'themselves' if many else 'itself'}"
     for pattern, engine, what in ENGINE_ID_PATTERNS:
         if pattern.fullmatch(name):
             return f"the {engine} engine keeps this id for itself: {what}"

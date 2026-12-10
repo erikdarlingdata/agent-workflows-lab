@@ -778,6 +778,20 @@ class Generated(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, f"the workflow file is refused: .*id {name}: the n8n engine keeps"):
                 generate.generate(doc)
 
+    def test_add_refuses_a_node_name_used_twice_when_the_checker_lets_the_id_through(self):
+        # The second guard: with a checker that refuses no engine id (a stand-in, patched by hand and restored), the file reaches
+        # add(), and add() refuses the node name by itself.
+        real = generate.check_workflow.check_engine_ids
+        generate.check_workflow.check_engine_ids = lambda doc: []
+        try:
+            for name, base in (("Schedule", DOC), ("Stopped", STOP_DOC)):
+                doc = copy.deepcopy(base)
+                doc["parts"].insert(2, {"id": name, "tool": "list_servers"})
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, f"the node name '{name}' is used twice"):
+                    generate.generate(doc)
+        finally:
+            generate.check_workflow.check_engine_ids = real
+
     def test_the_generated_export_does_not_share_a_webhook_path_or_id_with_the_hand_export(self):
         hook = nodes_of(EXPORT)["Run by webhook"]["parameters"]["path"]
         self.assertNotEqual(hook, hand.NODES["Run by webhook"]["parameters"]["path"])

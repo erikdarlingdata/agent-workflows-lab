@@ -3,7 +3,7 @@
     python engines/windmill/tests/test_engine_ids.py
 
 Two sources of names, neither copied from the checker: RESERVED of workflow_flow.py, and every module id of the flows built from
-workflows/morning-check.json and workflows/oncall.json that does not come from an id of the file (an id of a module made from an
+workflows/morning-check.json and workflows/oncall.json, and of a small file with an on_false end entry (GW34), that does not come from an id of the file (an id of a module made from an
 id of the file is that id, or starts with it and an underscore). For each name this builds a small file that has the name as an id,
 and the checker must refuse it with one reason of rule engine-id that names the windmill engine. A module id that the builder makes
 with a fixed name and the checker's list lacks fails here, and so does a name that is added to RESERVED. The plants take one name
@@ -74,8 +74,11 @@ def builder_names():
     """The names the builder keeps: RESERVED, and the module ids of two built flows that no id of the file makes. `decide` is the
     approval step's own id, which the checker leaves to unique-id."""
     names = set(BUILDER.RESERVED)
-    for workflow in ("morning-check", "oncall"):
-        doc = json.loads((ROOT / "workflows" / f"{workflow}.json").read_text(encoding="utf-8"))
+    docs = [json.loads((ROOT / "workflows" / f"{workflow}.json").read_text(encoding="utf-8")) for workflow in ("morning-check", "oncall")]
+    # GW34: neither workflow has an entry with on_false end, so this small file takes the branch that makes parts_end and report_runs
+    docs.append({**file_with("ordinary"), "parts": [{"id": "window", "step": "morning-check-run-window"},
+                                                    {"id": "gate", "step": "collection-health-gate", "in": "window.output", "on_false": "end"}]})
+    for doc in docs:
         file_ids = ids_of_file(doc)
         for mid in module_ids(BUILDER.build(doc)):
             if not any(mid == i or mid.startswith(i + "_") for i in file_ids):
@@ -101,7 +104,7 @@ class WindmillEngineIdTests(unittest.TestCase):
     def test_the_builder_makes_names_that_are_not_ids_of_the_file(self):
         # The control for the checks below: a discovery that found nothing would pass them all.
         names = builder_names()
-        for known in ("engine_run", "run_stop", "finish_run_stopped", "start_run_stopped"):
+        for known in ("engine_run", "run_stop", "finish_run_stopped", "start_run_stopped", "parts_end", "report_runs"):
             self.assertIn(known, names)
         self.assertTrue(all(IDENT.fullmatch(n) for n in names), names)
 
@@ -119,6 +122,9 @@ class WindmillEngineIdTests(unittest.TestCase):
 
     def test_a_module_id_with_a_fixed_name_that_the_checker_lacks_is_found(self):
         self.assertTrue(problems_of(checker(without_name="finish_run_stopped"), builder_names()))
+
+    def test_a_module_id_of_the_end_entry_branch_that_the_checker_lacks_is_found(self):
+        self.assertTrue(problems_of(checker(without_name="report_runs"), builder_names()))
 
     def test_the_numbered_arms_without_their_pattern_are_found(self):
         self.assertTrue(problems_of(checker(without_pattern="windmill"), ["arm1_export"]))
