@@ -2026,7 +2026,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 115)  # 107 on main before this branch, 5 of change review and 3 of the n8n on-call part
+        self.assertEqual(len(DEFECTS), 116)  # 107 on main before this branch, 6 of change review and 3 of the n8n on-call part
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:
