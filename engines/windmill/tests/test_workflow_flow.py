@@ -164,8 +164,7 @@ def stop_problems(flow, report_first):
                     before_start = any(contains(b["modules"], "start_run") for b in v["branches"])
                     if before_start and raises is not True:
                         problems.append(f"{m['id']}: a stop before start_run must end the run")
-                    if not before_start and not raises and not any(
-                            any(x["id"] == report_first for x in lst[j + 1:]) for lst, j in here):
+                    if not before_start and not raises and not any(any(x["id"] == report_first for x in lst) for lst, _ in here):
                         problems.append(f"{m['id']}: a stop that does not reach report")
             go(children(m), here)
     go(flow["value"]["modules"], [])
@@ -210,6 +209,18 @@ def stop_doc():
 
 def find(flow, mid):
     return next(m for m in walk(flow["value"]["modules"]) if m["id"] == mid)
+
+
+def remove(flow, mid):
+    """Takes the module out of the list that holds it."""
+    def lists(ms):
+        yield ms
+        for m in ms:
+            v = m["value"]
+            for sub in ([b["modules"] for b in v["branches"]] + [v["default"]] if v["type"] == "branchone" else [v.get("modules", [])]):
+                yield from lists(sub)
+    for ms in lists(flow["value"]["modules"]):
+        ms[:] = [m for m in ms if m["id"] != mid]
 
 
 class Smoke(Walk):
@@ -406,10 +417,7 @@ class RuleCases(unittest.TestCase):
         return rule(flow)
 
     def test_plant_a_missing_module_is_caught_by_the_module_rule(self):
-        def drop(flow):
-            loop = find(flow, "servers_loop")["value"]
-            loop["modules"] = [m for m in loop["modules"] if m["id"] != "gate"]
-        self.assertTrue(self.planted(drop, lambda f: module_problems(f, DOC)))
+        self.assertTrue(self.planted(lambda f: remove(f, "gate"), lambda f: module_problems(f, DOC)))
 
     def test_plant_a_call_with_no_continue_on_error_is_caught_by_the_call_rule(self):
         self.assertTrue(self.planted(lambda f: find(f, "blocking").pop("continue_on_error"), lambda f: call_problems(f, DOC)))

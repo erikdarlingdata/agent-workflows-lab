@@ -80,7 +80,8 @@ class Scope:
 
     def __init__(self, parent=None, as_name=None):
         self.parent, self.as_name = parent, as_name
-        self.defs, self.nest, self.nest_exports = [], None, []
+        # (nest module id, ids it exports): a list may hold two, the nest of `parts` and the nest of `report`.
+        self.defs, self.nests = [], []
 
     def chain(self):
         scope = self
@@ -89,7 +90,7 @@ class Scope:
             scope = scope.parent
 
     def exports(self):
-        return self.defs + [i for i in self.nest_exports if i not in self.defs]
+        return self.defs + [i for _, exported in self.nests for i in exported if i not in self.defs]
 
 
 class Builder:
@@ -121,8 +122,9 @@ class Builder:
         for s in scope.chain():
             if name in s.defs:
                 return f"results.{name}"
-            if s.nest and name in s.nest_exports:
-                return f"results.{s.nest}?.{name}"
+            for nest_id, exported in s.nests:
+                if name in exported:
+                    return f"results.{nest_id}?.{name}"
         raise ValueError(f"the path reads {name!r}, which is not an id that is readable here")
 
     def path(self, text, scope, now_id=None):
@@ -242,9 +244,9 @@ class Builder:
 
     def export(self, nest_id, scope):
         pairs = [f"{i}: results.{i}" for i in scope.defs]
-        pairs += [f"{i}: results.{scope.nest}?.{i}" for i in scope.nest_exports if i not in scope.defs]
-        if scope.nest:
-            pairs.append(f"stop: results.{scope.nest}?.stop")
+        for nest, exported in scope.nests:
+            pairs += [f"{i}: results.{nest}?.{i}" for i in exported if i not in scope.defs]
+            pairs.append(f"stop: results.{nest}?.stop")
         return self.script(f"{nest_id}_export", f"Ids of the arm after {nest_id}", "set_fields.py",
                            {"value": js("({ " + ", ".join(pairs) + " })" if pairs else "({})")})
 
@@ -271,7 +273,7 @@ class Builder:
                        "record": lambda: leaf(default_scope)}[kind]()
             modules.append(self.branch(nest_id, f"{eid} continues?", f"{self.locate(eid, scope)}?.continue === true", arm_modules,
                                        default))
-            scope.nest, scope.nest_exports = nest_id, arm.exports()
+            scope.nests.append((nest_id, arm.exports()))
             if kind == "export" and nest_arm:
                 modules.append(self.export(self.numbered("arm"), scope))
             return modules, (f"results.{nest_id}?.stop" if kind == "export" else None)
