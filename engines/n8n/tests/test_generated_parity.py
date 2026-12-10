@@ -50,6 +50,9 @@ START = "Run by webhook"
 # the same file as the interpreter's run, so PR 201's differences hold here too.
 N8N_DIFFERENCES = {
     **twp.INTERPRETER_DIFFERENCES,
+    "check-input-numbers": ("morning-check-check-input", None, (),
+                            "JS writes a whole number that python wrote as 3.0 as 3, so the body of the export is 2 bytes shorter than "
+                            "the hand graph's and its digest differs: the row is compared by the scalars of its body and its answer"),
     "window-trigger": ("morning-check-run-window", None, ("trigger", "engine"),
                        "the run is by webhook, so trigger is webhook as the hand graph defaults it, and the body names the engine "
                        "(n8n here, langgraph in the fixture)"),
@@ -247,8 +250,10 @@ def case_problems(want, got, differences=None):
     problems = twp.order_problems(want["rows"], got["rows"], differences)
     problems += twp.run_status_problems(want["rows"], twp.with_whole(got["rows"], got))
     problems += twp.report_problems(got["_whole"])
-    if want["ledger"] != got["ledger"]:
-        problems.append(f"ledger: fixture {want['ledger']}, export {got['ledger']}")
+    # the ledger calls and their answers; the run_status of a finish_run is compared above, by what the ledger step picks from the body
+    calls = lambda case: [(c["call"], c["status"]) for c in case["ledger"]]  # noqa: E731
+    if calls(want) != calls(got):
+        problems.append(f"ledger: fixture {calls(want)}, export {calls(got)}")
     for name in sorted(set(want["files"]) | set(got["files"])):
         if want["files"].get(name) != got["files"].get(name):
             problems.append(f"file {name}: fixture {twp.canon(want['files'].get(name))[:200]}, export {twp.canon(got['files'].get(name))[:200]}")
@@ -263,7 +268,10 @@ class GeneratedParity(unittest.TestCase):
             with self.subTest(case=name):
                 problems = case_problems(fixture_case(name), got)
                 if os.environ.get("LAB_OUT"):
-                    Path(os.environ["LAB_OUT"], f"parity-{name}.txt").write_text("\n".join(p[:1500] for p in problems), encoding="utf-8")
+                    seen = [f"{r['kind'][0]}:{r['step']}:{r['status']}" for r in got["rows"] if twp.server_of(r) == twp.RUN_LEVEL]
+                    want = [f"{r['kind'][0]}:{r['step']}:{r['status']}" for r in fixture_case(name)["rows"] if twp.server_of(r) == twp.RUN_LEVEL]
+                    Path(os.environ["LAB_OUT"], f"parity-{name}.txt").write_text(
+                        "\n".join(p[:1500] for p in problems) + "\nEXPORT RUN " + " ".join(seen) + "\nFIXTURE RUN " + " ".join(want), encoding="utf-8")
                 self.assertEqual([p[:300] for p in problems], [])
 
     def test_the_fixture_against_itself_finds_nothing(self):
