@@ -391,7 +391,8 @@ def main():
         change(planted)
         caught = run_case(planted, kind, arg)
         # a plant is a check that passes when its case finds a problem
-        checks.append((f"plant: {label} (caught by {kind} {arg or ''})".replace("  ", " "), [] if caught else ["the case did not catch this plant"]))
+        checks.append((f"plant: {label} (caught by {kind} {arg or ''}): {caught[0][:110] if caught else ''}".replace("  ", " "),
+                       [] if caught else ["the case did not catch this plant"]))
     flagged = 0
     for name, found in checks:
         found = (problems if name == "static rules" else []) + found
