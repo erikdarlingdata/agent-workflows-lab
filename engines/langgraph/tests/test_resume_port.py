@@ -232,7 +232,10 @@ def run_main(args, graph, cls=None, command="resume", runner=False, err=None, ke
     try:
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err if err is not None else sys.stderr):
             # run and resume need a Lite flag; build_graph is a stand-in, so no request goes to this address.
-            code = m.main([command, "--checkpoints", "night.sqlite", "--thread", THREAD, "--lite-url",
+            # A path in the temp folder: a path inside the repository is refused (#267). No file is made, the saver is a
+            # stand-in.
+            night = str(Path(tempfile.gettempdir()) / "night.sqlite")
+            code = m.main([command, "--checkpoints", night, "--thread", THREAD, "--lite-url",
                            "http://127.0.0.1:9/", *args])
     except BaseException as e:
         code = f"{type(e).__name__}: {e}"

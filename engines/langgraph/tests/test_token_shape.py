@@ -507,8 +507,11 @@ def plants_caught():
             if text is None or text == source:
                 (missed if want_fail else wrong).append(f"{description} (text not found)")
                 continue
-            path = d / f"{kind}-{i}" / "morning_check.py"
-            path.parent.mkdir()
+            # ROOT of a copy is parents[2] of its file (the repository root in the real layout). Keep each copy two
+            # folders down in a folder of its own, so the temp folder that holds the checkpoints of the refusal cases
+            # is not inside that ROOT (the refusal of a checkpoint inside the repository would stop them, #267).
+            path = d / f"{kind}-{i}" / "engines" / "langgraph" / "morning_check.py"
+            path.parent.mkdir(parents=True)
             path.write_text(text, encoding="utf-8")
             rc, passed, failed, _ = run_refusals(path)
             if want_fail and (rc == 0 or failed == 0) and rule_agrees(path)[0]:
