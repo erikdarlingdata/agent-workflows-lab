@@ -951,8 +951,6 @@ def flows(workflow_file=None):
     checked and built before the list is returned, so a file that is refused stops the push with its reason and nothing sent.
     A flow is named from its file's `workflow` key. No hand flow is read."""
     files = [Path(workflow_file)] if workflow_file else sorted(WORKFLOWS.glob("*.json"))
-    if not files:
-        raise ApiError(f"there is no workflow file in {WORKFLOWS}, so nothing would be pushed")
     return [(f"f/{FOLDER}/{name}", resolve_inline(flow, SCRIPTS)) for name, flow in map(built_flow, files)]
 
 
