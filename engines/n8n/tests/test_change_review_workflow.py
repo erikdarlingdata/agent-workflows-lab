@@ -210,8 +210,15 @@ def compare_row(got, name, case, options):
     problems = oncall.differences(name, got, want)
     # #249: the files of the notes are compared as the text they are, not as the documents they hold: a number that JavaScript wrote as 300
     # where the driver wrote 300.0 is a note whose text differs by engine, and the compare above reads both as 300.
-    return problems or [f"notes {path}: the text of the file differs from the driver's (#249)" for path in sorted(want["notes"])
-                        if got["notes"].get(path) != want["notes"][path]]
+    return problems or [f"notes {path}: the text of the file differs from the driver's (#249), first at {text_difference(got['notes'].get(path), want['notes'][path])}"
+                        for path in sorted(want["notes"]) if got["notes"].get(path) != want["notes"][path]]
+
+
+def text_difference(got, want):
+    """Where two texts first differ: the offset and what each holds there."""
+    got = got or ""
+    at = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+    return f"{at}: export {got[max(0, at - 30):at + 20]!r}, driver {want[max(0, at - 30):at + 20]!r}"
 
 
 SCHEDULED = ["noted", "changes-not-watched-read", "server-list-failed"]  # a start_run at each of the three nodes that send one
