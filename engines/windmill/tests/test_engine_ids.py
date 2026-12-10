@@ -3,8 +3,10 @@
     python engines/windmill/tests/test_engine_ids.py
 
 Two sources of names, neither copied from the checker: RESERVED of workflow_flow.py, and every module id of the flows built from
-workflows/morning-check.json and workflows/oncall.json, and of a small file with an on_false end entry (GW34), that does not come from an id of the file (an id of a module made from an
-id of the file is that id, or starts with it and an underscore). For each name this builds a small file that has the name as an id,
+workflows/morning-check.json, workflows/oncall.json and workflows/change-review.json, and of a small file with an on_false end entry
+(GW34), that does not come from an id of the file (an id of a module made from an id of the file is that id, or starts with it and
+an underscore). change-review.json has report_before_start, so its flow adds the fixed names of the copy of report, each with
+`_at_plan` (GW37). For each name this builds a small file that has the name as an id,
 and the checker must refuse it with one reason of rule engine-id that names the windmill engine. A module id that the builder makes
 with a fixed name and the checker's list lacks fails here, and so does a name that is added to RESERVED. The plants take one name
 out of the checker's ENGINE_IDS, and one pattern, and the same checks must then fail.
@@ -74,7 +76,9 @@ def builder_names():
     """The names the builder keeps: RESERVED, and the module ids of two built flows that no id of the file makes. `decide` is the
     approval step's own id, which the checker leaves to unique-id."""
     names = set(BUILDER.RESERVED)
-    docs = [json.loads((ROOT / "workflows" / f"{workflow}.json").read_text(encoding="utf-8")) for workflow in ("morning-check", "oncall")]
+    # change-review has ledger.report_before_start, so its flow holds the copy of report at the stop plan (GW37)
+    workflows = ("morning-check", "oncall", "change-review")
+    docs = [json.loads((ROOT / "workflows" / f"{workflow}.json").read_text(encoding="utf-8")) for workflow in workflows]
     # GW34: neither workflow has an entry with on_false end, so this small file takes the branch that makes parts_end and report_runs
     docs.append({**file_with("ordinary"), "parts": [{"id": "window", "step": "morning-check-run-window"},
                                                     {"id": "gate", "step": "collection-health-gate", "in": "window.output", "on_false": "end"}]})
@@ -104,8 +108,10 @@ class WindmillEngineIdTests(unittest.TestCase):
     def test_the_builder_makes_names_that_are_not_ids_of_the_file(self):
         # The control for the checks below: a discovery that found nothing would pass them all.
         names = builder_names()
-        for known in ("engine_run", "run_stop", "finish_run_stopped", "start_run_stopped", "parts_end", "report_runs"):
+        for known in ("engine_run", "run_stop", "finish_run_stopped", "start_run_stopped", "parts_end", "report_runs",
+                      "run_stop_at_plan", "run_failed_at_plan", "run_failed_stop_at_plan", "run_end_at_plan"):
             self.assertIn(known, names)
+        self.assertTrue(any(re.fullmatch(r"arm[0-9]+_export_at_plan", n) for n in names), names)
         self.assertTrue(all(IDENT.fullmatch(n) for n in names), names)
 
     def test_the_checker_refuses_every_name_the_builder_keeps(self):
@@ -128,6 +134,18 @@ class WindmillEngineIdTests(unittest.TestCase):
 
     def test_the_numbered_arms_without_their_pattern_are_found(self):
         self.assertTrue(problems_of(checker(without_pattern="windmill"), ["arm1_export"]))
+
+    def test_the_checker_refuses_the_copy_names_at_any_stop(self):
+        names = [f"{n}_at_{stop}" for n in ("run_stop", "run_failed", "run_failed_stop", "run_end", "arm1_export", "arm12_export")
+                 for stop in ("plan", "window")]
+        self.assertEqual(problems_of(checker(), names), [])
+
+    def test_the_copy_names_without_their_pattern_are_found(self):
+        copy_names = [n for n in builder_names() if n.endswith("_at_plan")]
+        self.assertTrue(copy_names)
+        for name in copy_names:
+            with self.subTest(name=name):
+                self.assertTrue(problems_of(checker(without_pattern="windmill"), [name]))
 
 
 if __name__ == "__main__":
