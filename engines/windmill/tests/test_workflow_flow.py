@@ -761,6 +761,87 @@ class SmokeCases(unittest.TestCase):
         self.assertEqual([c["call"] for c in self.ledger_calls(walk)], ["start_run", "begin_step", "finish_run"])
         self.assertNotIn("number-check", self.steps(walk))
 
+    # ---- M1 of PR 252: an around entry is readable after its effect, as the LangGraph interpreter reads it (its state holds the answer
+    # of an entry that ran, and nothing for one that did not: a read gives null, and a whole body read gives {}). The bodies below are
+    # what the interpreter gives (engines/langgraph/interpreter.py: finish_run's `report` is s.get(<ledger.report>) when it is an
+    # object, else null; body_of reads a whole path as the value, or {} when it is missing), written here because the Windmill CI
+    # shards do not install LangGraph.
+    SUBMITTED = {"status": "ok", "continue": True, "output": {"continue": True, "outcome": "submitted", "marker": "s1"}}
+    REFUSED = {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "outcome": "submit_refused"}}
+    AFTER = {"id": "after", "step": "morning-check-build-findings", "in": "submit.output"}
+
+    def oncall_run(self, doc, ledger=None, **answers):
+        """workflows/oncall.json (or a copy) run with the fake runner: every step answers ok, and the ledger as in effect_run."""
+        said = {"start_run": ok(decision="started"), "begin_step": ok(decision="go", attempts=2), "finish_step": ok(),
+                "finish_run": ok(), **(ledger or {})}
+        base = {"investigation-request-pick": ok(request={"request_id": "r1"}), "oncall-window": ok(log_reads=[]),
+                "run-ledger": lambda body: said[body["call"]]}
+        walk = Smoke(self.node, {**base, **answers})
+        try:
+            walk.modules(BUILDER.build(doc)["value"]["modules"], {}, {"families": ["f1"], "max_brief_bytes": 1000})
+            return walk, None
+        except Stopped as problem:
+            return walk, str(problem)
+
+    @staticmethod
+    def oncall_ledger(walk):
+        return [b for s, b in walk.calls if s == "run-ledger"]
+
+    @staticmethod
+    def oncall_doc(**ledger):
+        doc = json.loads((ROOT / "workflows" / "oncall.json").read_text(encoding="utf-8"))
+        doc["ledger"].update(ledger)
+        return doc
+
+    def test_ledger_report_names_an_around_entry_and_finish_run_gets_its_answer_when_it_ran_and_null_when_it_did_not(self):
+        doc = self.oncall_doc(report="submit")
+        for name, ledger, answers, report, failure in (
+                ("submitted", {}, {"oncall-submit": self.SUBMITTED}, self.SUBMITTED, None),
+                # the submit stopped at an outcome that frees the key: the run ends failed after finish_run, which has the answer
+                ("refused", {}, {"oncall-submit": self.REFUSED}, self.REFUSED, "submit stopped the run with status error"),
+                # begin_step stopped the effect: the submit did not run
+                ("already_done", {"begin_step": {"status": "ok", "continue": False,
+                                                 "output": {"status": "ok", "continue": False, "decision": "already_done"}}},
+                 {"oncall-submit": self.SUBMITTED}, None, None)):
+            with self.subTest(name):
+                walk, problem = self.oncall_run(doc, ledger, **answers)
+                if failure is None:
+                    self.assertIsNone(problem)
+                else:
+                    self.assertRegex(problem, failure)
+                self.assertEqual(self.oncall_ledger(walk)[-1]["call"], "finish_run")
+                self.assertEqual(self.oncall_ledger(walk)[-1]["report"], report)
+                self.assertEqual("oncall-submit" in self.steps(walk), name != "already_done")
+        # a `when` that skips the effect leaves the submit unrun too
+        skipped = self.oncall_doc(report="submit")
+        skipped["report"][-1]["when"] = "number_check"
+        walk, problem = self.oncall_run(skipped, **{"number-check": {"status": "empty", "continue": False, "output": {"continue": False}},
+                                                     "oncall-submit": self.SUBMITTED})
+        self.assertIsNone(problem)
+        self.assertNotIn("oncall-submit", self.steps(walk))
+        self.assertIsNone(self.oncall_ledger(walk)[-1]["report"])
+
+    def test_a_step_after_the_effect_reads_the_output_of_an_around_entry_and_gets_an_empty_body_when_the_effect_did_not_run(self):
+        doc = self.oncall_doc()
+        doc["report"].append(self.AFTER)
+        walk, problem = self.oncall_run(doc, **{"oncall-submit": self.SUBMITTED})
+        self.assertIsNone(problem)
+        self.assertEqual([b for s, b in walk.calls if s == "morning-check-build-findings"][-1], self.SUBMITTED["output"])
+        # the effect's `when` skipped it: the submit did not run, and the step after it runs and gets {}, as the interpreter gives
+        doc["report"][-2]["when"] = "number_check"
+        walk, problem = self.oncall_run(doc, **{"number-check": {"status": "empty", "continue": False, "output": {"continue": False}},
+                                                 "oncall-submit": self.SUBMITTED})
+        self.assertIsNone(problem)
+        self.assertNotIn("oncall-submit", self.steps(walk))
+        self.assertEqual([b for s, b in walk.calls if s == "morning-check-build-findings"][-1], {})
+        # begin_step stopped the effect (already_done): the stop ends the report list, so the step that reads the submit does not run
+        done = {"status": "ok", "continue": False, "output": {"status": "ok", "continue": False, "decision": "already_done"}}
+        doc["report"][-2].pop("when")
+        walk, problem = self.oncall_run(doc, {"begin_step": done}, **{"oncall-submit": self.SUBMITTED})
+        self.assertIsNone(problem)
+        self.assertNotIn("morning-check-build-findings", self.steps(walk))
+        self.assertIsNone(self.oncall_ledger(walk)[-1]["report"])
+
     def test_start_run_that_answers_already_succeeded_ends_the_run_there_with_that_outcome_and_the_other_decisions_go_on(self):
         succeeded = {"status": "ok", "continue": False, "output": {"status": "ok", "continue": False, "decision": "already_succeeded"}}
         walk, result, failure = self.effect_run(effect_doc(), {"start_run": succeeded})

@@ -124,6 +124,10 @@ class Builder:
             for e in entries:
                 if "step" in e and e.get("on_false") == "go_on":
                     self.go_on.add(e["id"])
+                if "effect" in e:
+                    # M1 of PR 252: the around entries of an effect that `when` skipped did not run, and a later path through one
+                    # reads nothing, as it does through a step that stopped.
+                    self.go_on.update(e["effect"]["around"])
                 collect(e.get("do", []))
         collect(doc["parts"] + doc["report"] + doc.get("approval", {}).get("then", []))
         # GW31: the effect entry that starts at each first `around` entry, where begin_step runs. An effect inside a loop is refused
@@ -330,9 +334,26 @@ class Builder:
             return ledger_call(mid, "finish_step", {"effect_key": f"results.{key}?.key", "attempt": f"results.{eid}_begin?.output?.attempts"},
                                step_status=status)
 
-        def end(mode, answer, step=None, finish_answer=None, stops=None):
+        around_ids = [a["id"] for a in around]
+
+        def read(sc):
+            """The around entries that a path can read from the arm `sc` (the ones that ran, and those the arm holds), as an object
+            literal of paths. An entry that did not run (a stop before it, begin_step's stop, a `when` skip) is not in the answer, and a
+            later path reads it as null, as the interpreter reads an entry that did not run (M1 of PR 252)."""
+            pairs = []
+            for aid in around_ids:
+                try:
+                    pairs.append(f"{aid}: {self.locate(aid, sc)}")
+                except ValueError:
+                    pass
+            return "({ " + ", ".join(pairs) + " })" if pairs else None
+
+        def end(mode, answer, step=None, finish_answer=None, stops=None, sc=None):
             transforms = {"mode": static(mode), "effect": static(eid), "step": static(step or eid), "answer": js(answer),
                           "raise_when_failed": static(raising)}
+            ids = read(sc) if sc is not None else None
+            if ids:
+                transforms["ids"] = js(ids)
             if finish_answer:
                 transforms["finish"] = js(finish_answer)
             if stops:
@@ -340,19 +361,19 @@ class Builder:
             return self.script(self.numbered(f"{eid}_end"), f"End of {eid}", "effect_end.py", transforms)
 
         def after_last(sc):
-            return [finish(f"{eid}_finish", "finished"), end("finish", f"results.{eid}_finish")]
+            return [finish(f"{eid}_finish", "finished"), end("finish", f"results.{eid}_finish", sc=sc)]
 
         def at_stop(aid, sc):
             answer = self.locate(aid, sc)
             if not spec.get("release_on"):
-                return [end("around", answer, aid)]
+                return [end("around", answer, aid, sc=sc)]
             check = self.script(self.numbered(f"{eid}_release"), f"Does the stop of {aid} free the key of {eid}?", "effect_release.py",
                                 {"answer": js(answer), "release_on": static(spec["release_on"])})
             sent = self.numbered(f"{eid}_finish_failed")
             skipped = self.script(f"{sent}_skipped", f"No finish_step for the stop of {aid}", "set_fields.py", {"value": static(None)})
             branch = self.branch(f"{sent}_if", f"Send finish_step failed for the stop of {aid}?", f"results.{check['id']}?.release === true",
                                  [finish(sent, "failed")], [skipped])
-            return [check, branch, end("around", answer, aid, f"results.{branch['id']}")]
+            return [check, branch, end("around", answer, aid, f"results.{branch['id']}", sc=sc)]
 
         inner = Scope(scope)
         arm, _ = self.build_list(around, inner, "group", after_last, on_stop=at_stop)
@@ -368,6 +389,10 @@ class Builder:
                                   {"value": static({"go_on": True, "stop": None, "stopped": None})})
             modules = [self.branch(eid, f"{eid}, when {effect['when']} continues", test, modules, [skipped])]
         scope.defs.append(eid)
+        # M1 of PR 252: the unit answers the around entries that ran, so a path after the effect reads one as it reads a nest's ids
+        # (the spec's effect row, and the interpreter's state). An effect that stopped at begin_step, or a `when` that skipped it,
+        # leaves them out, and a read gives null.
+        scope.nests.append((eid, around_ids))
         return modules
 
     def build_list(self, entries, scope, kind, leaf=None, nest_arm=False, on_stop=None):

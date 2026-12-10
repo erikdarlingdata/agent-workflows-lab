@@ -73,6 +73,17 @@ def engine_neutral(value, engine):
 FLOAT_TEXT = re.compile(r"(?<![\w.])(-?\d+)\.0(?![\d.\w])")
 
 
+def whole_numbers_in_detail(value):
+    """`value` with 3.0 written 3 inside the text of each `detail` (the finding's detail text, which holds the JSON of the request),
+    and in no other text: the report file, the submit's file and every other text stay compared byte for byte (L1 of PR 252)."""
+    if isinstance(value, dict):
+        return {k: FLOAT_TEXT.sub(r"\1", v) if k == "detail" and isinstance(v, str) else whole_numbers_in_detail(v)
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [whole_numbers_in_detail(v) for v in value]
+    return value
+
+
 def for_file(row):
     """A row as the file's run is compared: no `message` (the driver's text of a refused ledger call), and investigation-report's
     absent `investigation` or `number_check` as null (the step reads doc.get, and a file leaves the key out when the entry did not
@@ -81,8 +92,8 @@ def for_file(row):
     row.pop("message", None)
     # Windmill: the JavaScript of the flow has one number type, so a number of a zero fraction (3.0) is written 3 in the text of a body
     # that a step made from it (the finding's detail text holds the JSON of the request). Both sides write such a number without the
-    # fraction before they are compared.
-    row = json.loads(FLOAT_TEXT.sub(r"\1", json.dumps(row)))
+    # fraction in each `detail` text before they are compared, and in no other text.
+    row = whole_numbers_in_detail(row)
     for call in row["calls"]:
         if call["step"] == "investigation-report":
             for key in ("investigation", "number_check"):
@@ -439,6 +450,23 @@ class OnCallRows(unittest.TestCase):
         row, _ = play(self.node, case_named("submitted-report"), ledger=preloaded("finished")())
         finish = row["ledger"][-1]["call"]
         self.assertEqual((finish["call"], finish["stop"]["step"], finish["stop"]["outcome"]), ("finish_run", LEDGER_STEP, "already_submitted"))
+
+
+class NumberText(unittest.TestCase):
+    """L1 of PR 252: 3.0 and 3 are one number in the finding's detail text only."""
+
+    @staticmethod
+    def row(detail, report):
+        return {"calls": [{"step": "investigation-step", "body": {"finding": {"detail": detail}}, "answer": {}, "continue": True}],
+                "files": {"report.md": report, "submit.json": report}}
+
+    def test_a_detail_text_reads_3_0_as_3_and_the_report_and_submit_files_stay_byte_for_byte(self):
+        same = first_difference(for_file(self.row('{"hours": 3.0}', "3 hours")), for_file(self.row('{"hours": 3}', "3 hours")))
+        self.assertIsNone(same)
+        written = first_difference(for_file(self.row('{"hours": 3}', "3 hours")), for_file(self.row('{"hours": 3}', "3.0 hours")))
+        self.assertIn("files", written)
+        # a detail text that differs in anything else is still a difference
+        self.assertIsNotNone(first_difference(for_file(self.row('{"hours": 3.0}', "x")), for_file(self.row('{"hours": 4}', "x"))))
 
 
 if __name__ == "__main__":
