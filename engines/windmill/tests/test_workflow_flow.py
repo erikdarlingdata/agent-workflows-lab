@@ -731,7 +731,7 @@ class RuleCases(unittest.TestCase):
         self.assertIn("no hand flow of the name 'no_such_flow'", text)
 
     def test_the_hand_flow_engine_run_gives_what_it_gave_and_only_the_built_flows_own_script_gives_the_run_key_and_time(self):
-        keys = {"WM_ROOT_FLOW_JOB_ID": "12345678-aaaa-bbbb-cccc-1234567890ab", "WM_BASE_URL": "http://wm.test/", "WM_WORKSPACE": "lab"}
+        keys = {"WM_ROOT_FLOW_JOB_ID": "ab12-cd34-ef56", "WM_BASE_URL": "base", "WM_WORKSPACE": "lab"}
         old = {k: os.environ.get(k) for k in keys}
         os.environ.update(keys)
         try:
@@ -744,7 +744,7 @@ class RuleCases(unittest.TestCase):
                 else:
                     os.environ[k] = v
         self.assertEqual(sorted(hand), ["execution_id", "resume_url"])
-        self.assertEqual(built["run_key"], "windmill:12345678aaaabbbbcccc1234567890ab")
+        self.assertEqual(built["run_key"], "windmill:ab12cd34ef56")
         self.assertRegex(built["run_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual({k: built[k] for k in hand}, hand)
 
