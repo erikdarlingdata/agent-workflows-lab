@@ -268,7 +268,7 @@ def ledger_down(call):
 
 
 def run_succeeded(ledger):
-    ledger.runs["n8n:fixed-run"] = "succeeded"
+    ledger.runs["n8n:fixedrun"] = "succeeded"
 
 
 class AsOf:
@@ -316,8 +316,8 @@ def case_live(wf, label):
         if setup:
             setup(ledger)
     with AsOf(window_end or d.lite_replay_as_of()):
-        want = d.play(case, ledger=ledgers[0], execution_id="fixed-run")
-        got = play(wf, case, ledger=ledgers[1], execution_id="fixed-run")
+        want = d.play(case, ledger=ledgers[0], execution_id="fixedrun")
+        got = play(wf, case, ledger=ledgers[1], execution_id="fixedrun")
     problems = trigger_problems("Run by webhook")
     if (want["outcome"], want["run_status"]) != end:
         return problems + [f"{label}: the reference driver ends {(want['outcome'], want['run_status'])}, and the case needs {end}"]
