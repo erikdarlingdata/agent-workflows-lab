@@ -538,7 +538,7 @@
             {
               "id": "2b8d13ef-7f3d-5162-a617-608bceb686eb",
               "name": "stop",
-              "value": "={{ { step: \"Start run\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"Start run\", status: $json.output?.decision === \"already_succeeded\" ? 'ok' : (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.decision === \"already_succeeded\" ? \"already_succeeded\" : $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -650,7 +650,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-list-servers",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"list\": (() => { try { return $('list').first().json; } catch (e) { return null; } })(), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"list\": ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"list_servers\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"list_servers\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"list_servers\" + ' is not JSON' }; } })((() => { try { return $('list').first().json; } catch (e) { return null; } })()), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -690,7 +690,7 @@
           "conditions": [
             {
               "id": "531eb302-a431-5a3a-8a22-0c09029db6e8",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"list\": (() => { try { return $('list').first().json; } catch (e) { return null; } })(), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"list\": ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"list_servers\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"list_servers\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"list_servers\" + ' is not JSON' }; } })((() => { try { return $('list').first().json; } catch (e) { return null; } })()), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -755,7 +755,7 @@
             {
               "id": "5231e646-1cd3-5076-8349-179a620a5d78",
               "name": "items",
-              "value": "={{ (() => { try { return $('listed').first().json; } catch (e) { return null; } })()?.output?.rows ?? [] }}",
+              "value": "={{ ((() => { try { return $('listed').first().json; } catch (e) { return null; } })()?.output?.rows ?? []).map((element) => ({ value: element })) }}",
               "type": "array"
             }
           ]
@@ -845,7 +845,7 @@
           "value": "get_collector_schedules"
         },
         "inputMode": "json",
-        "jsonInput": "={{ { \"server_name\": $('logs, loop').item.json?.server, \"collector_name\": $('logs, loop').item.json?.collector } }}",
+        "jsonInput": "={{ { \"server_name\": $('logs, loop').item.json.value?.server, \"collector_name\": $('logs, loop').item.json.value?.collector } }}",
         "options": {
           "timeout": 60000
         }
@@ -872,7 +872,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-read-collection-log",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"server\": $('logs, loop').item.json?.server, \"collector\": $('logs, loop').item.json?.collector, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('logs, loop').item.json.value?.server, \"collector\": $('logs, loop').item.json.value?.collector, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours }) }}",
         "options": {
           "timeout": 330000,
           "response": {
@@ -912,7 +912,7 @@
           "conditions": [
             {
               "id": "f1252c96-0c60-56e3-87f5-848a3b92d464",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('logs, loop').item.json?.server, \"collector\": $('logs, loop').item.json?.collector, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('logs, loop').item.json.value?.server, \"collector\": $('logs, loop').item.json.value?.collector, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -1040,7 +1040,7 @@
             {
               "id": "7d14ad22-6f49-5e57-a110-da38da23ffa5",
               "name": "schedule",
-              "value": "={{ (() => { try { return $('schedule').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"get_collector_schedules\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"get_collector_schedules\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"get_collector_schedules\" + ' is not JSON' }; } })((() => { try { return $('schedule').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             },
             {
@@ -1085,7 +1085,7 @@
             {
               "id": "f4c9c098-7ca2-5481-8bb5-bf64b541d01b",
               "name": "logs",
-              "value": "={{ ($json.records ?? []) }}",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"row\": r.row.value })) }}",
               "type": "array"
             }
           ]
@@ -1133,7 +1133,7 @@
             {
               "id": "b59c0f74-fc73-501c-a522-cc908ad80797",
               "name": "items",
-              "value": "={{ (() => { try { return $('listed').first().json; } catch (e) { return null; } })()?.output?.servers ?? [] }}",
+              "value": "={{ ((() => { try { return $('listed').first().json; } catch (e) { return null; } })()?.output?.servers ?? []).map((element) => ({ value: element })) }}",
               "type": "array"
             }
           ]
@@ -1218,7 +1218,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-lite-to-gate",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"server\": $('servers, loop').item.json?.server, \"display_name\": $('servers, loop').item.json?.display_name, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": $now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\"), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors, \"logs\": (() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('servers, loop').item.json.value?.server, \"display_name\": $('servers, loop').item.json.value?.display_name, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": $now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\"), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors, \"logs\": (() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -1258,7 +1258,7 @@
           "conditions": [
             {
               "id": "591787f6-61c8-5efd-aafd-25bf77d5eff3",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('servers, loop').item.json?.server, \"display_name\": $('servers, loop').item.json?.display_name, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": $now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\"), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors, \"logs\": (() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('servers, loop').item.json.value?.server, \"display_name\": $('servers, loop').item.json.value?.display_name, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": $now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\"), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors, \"logs\": (() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -1488,7 +1488,7 @@
           "value": "get_blocked_process_reports"
         },
         "inputMode": "json",
-        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json?.server, \"hours_back\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end } }}",
+        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json.value?.server, \"hours_back\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end } }}",
         "options": {
           "timeout": 60000
         }
@@ -1520,7 +1520,7 @@
           "value": "get_deadlocks"
         },
         "inputMode": "json",
-        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json?.server, \"hours_back\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end } }}",
+        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json.value?.server, \"hours_back\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end } }}",
         "options": {
           "timeout": 60000
         }
@@ -1552,7 +1552,7 @@
           "value": "get_query_store_regressions"
         },
         "inputMode": "json",
-        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json?.server, \"hours_back\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"full_text\": true } }}",
+        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json.value?.server, \"hours_back\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"full_text\": true } }}",
         "options": {
           "timeout": 60000
         }
@@ -1584,7 +1584,7 @@
           "value": "get_server_config"
         },
         "inputMode": "json",
-        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json?.server } }}",
+        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json.value?.server } }}",
         "options": {
           "timeout": 60000
         }
@@ -1616,7 +1616,7 @@
           "value": "get_query_store_health"
         },
         "inputMode": "json",
-        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json?.server } }}",
+        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json.value?.server } }}",
         "options": {
           "timeout": 60000
         }
@@ -1662,31 +1662,31 @@
             {
               "id": "ed484fa7-42f5-5147-8f59-ae17ed1b9495",
               "name": "blocking",
-              "value": "={{ (() => { try { return $('blocking').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"get_blocked_process_reports\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"get_blocked_process_reports\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"get_blocked_process_reports\" + ' is not JSON' }; } })((() => { try { return $('blocking').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             },
             {
               "id": "9e2676ec-c8ce-59d4-8937-899ee14e72ff",
               "name": "deadlocks",
-              "value": "={{ (() => { try { return $('deadlocks').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"get_deadlocks\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"get_deadlocks\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"get_deadlocks\" + ' is not JSON' }; } })((() => { try { return $('deadlocks').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             },
             {
               "id": "bf853561-4873-5885-9afc-261a6fb535e8",
               "name": "query_store",
-              "value": "={{ (() => { try { return $('query_store').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"get_query_store_regressions\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"get_query_store_regressions\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"get_query_store_regressions\" + ' is not JSON' }; } })((() => { try { return $('query_store').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             },
             {
               "id": "3880dfb1-387c-503f-9039-d561c57d856a",
               "name": "server_config",
-              "value": "={{ (() => { try { return $('server_config').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"get_server_config\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"get_server_config\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"get_server_config\" + ' is not JSON' }; } })((() => { try { return $('server_config').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             },
             {
               "id": "11a09cbf-4876-512b-9aa8-c018e01c5891",
               "name": "query_store_health",
-              "value": "={{ (() => { try { return $('query_store_health').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"get_query_store_health\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"get_query_store_health\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"get_query_store_health\" + ' is not JSON' }; } })((() => { try { return $('query_store_health').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             }
           ]
@@ -1725,7 +1725,7 @@
             {
               "id": "ab03926c-4ab4-56c2-a7a7-12503576f433",
               "name": "servers",
-              "value": "={{ ($json.records ?? []) }}",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"srv\": r.srv.value })) }}",
               "type": "array"
             }
           ]
@@ -1877,7 +1877,7 @@
             {
               "id": "cf971fd7-230d-56c1-a3e8-246f95c9172b",
               "name": "items",
-              "value": "={{ (() => { try { return $('build').first().json; } catch (e) { return null; } })()?.output?.findings ?? [] }}",
+              "value": "={{ ((() => { try { return $('build').first().json; } catch (e) { return null; } })()?.output?.findings ?? []).map((element) => ({ value: element })) }}",
               "type": "array"
             }
           ]
@@ -1962,7 +1962,7 @@
         "url": "http://host.docker.internal:5199/steps/investigation-step",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($('investigations, loop').item.json?.investigate) }}",
+        "jsonBody": "={{ JSON.stringify($('investigations, loop').item.json.value?.investigate) }}",
         "options": {
           "timeout": 430000,
           "response": {
@@ -2002,7 +2002,7 @@
           "conditions": [
             {
               "id": "2c7d4511-38f9-5b41-bb79-9965db7831b6",
-              "leftValue": "={{ (() => { const text = JSON.stringify($('investigations, loop').item.json?.investigate); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify($('investigations, loop').item.json.value?.investigate); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -2066,7 +2066,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-check-input",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"finding\": $('investigations, loop').item.json, \"investigation\": (() => { try { return $('investigation').item.json; } catch (e) { return null; } })() }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"finding\": $('investigations, loop').item.json.value, \"investigation\": (() => { try { return $('investigation').item.json; } catch (e) { return null; } })() }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -2106,7 +2106,7 @@
           "conditions": [
             {
               "id": "3ef1eb7f-5b04-5f75-9eef-785a4e95feff",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"finding\": $('investigations, loop').item.json, \"investigation\": (() => { try { return $('investigation').item.json; } catch (e) { return null; } })() }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"finding\": $('investigations, loop').item.json.value, \"investigation\": (() => { try { return $('investigation').item.json; } catch (e) { return null; } })() }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -2446,7 +2446,7 @@
             {
               "id": "2467b836-b66e-5cae-8843-1d0ae5f30883",
               "name": "investigations",
-              "value": "={{ ($json.records ?? []) }}",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"f\": r.f.value })) }}",
               "type": "array"
             }
           ]
@@ -2598,7 +2598,7 @@
             {
               "id": "3ed80698-d303-539e-90f6-aa660667441d",
               "name": "items",
-              "value": "={{ (() => { try { return $('variants_input').first().json; } catch (e) { return null; } })()?.output?.variants_inputs ?? [] }}",
+              "value": "={{ ((() => { try { return $('variants_input').first().json; } catch (e) { return null; } })()?.output?.variants_inputs ?? []).map((element) => ({ value: element })) }}",
               "type": "array"
             }
           ]
@@ -2683,7 +2683,7 @@
         "url": "http://host.docker.internal:5199/steps/query-variants",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($('variants_checks, loop').item.json) }}",
+        "jsonBody": "={{ JSON.stringify($('variants_checks, loop').item.json.value) }}",
         "options": {
           "timeout": 270000,
           "response": {
@@ -2723,7 +2723,7 @@
           "conditions": [
             {
               "id": "230dadd3-d7ab-5230-aac1-072fb6c52ef0",
-              "leftValue": "={{ (() => { const text = JSON.stringify($('variants_checks, loop').item.json); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify($('variants_checks, loop').item.json.value); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -2787,7 +2787,7 @@
         "url": "http://host.docker.internal:5199/steps/query-variants-check",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"input\": $('variants_checks, loop').item.json, \"output\": (() => { try { return $('variants').item.json; } catch (e) { return null; } })()?.output }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"input\": $('variants_checks, loop').item.json.value, \"output\": (() => { try { return $('variants').item.json; } catch (e) { return null; } })()?.output }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -2827,7 +2827,7 @@
           "conditions": [
             {
               "id": "a12fb9ea-e13f-5646-baa3-2cf1e682daba",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"input\": $('variants_checks, loop').item.json, \"output\": (() => { try { return $('variants').item.json; } catch (e) { return null; } })()?.output }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"input\": $('variants_checks, loop').item.json.value, \"output\": (() => { try { return $('variants').item.json; } catch (e) { return null; } })()?.output }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -3000,7 +3000,7 @@
             {
               "id": "20e6d2e3-e43e-5d0a-92cb-9c11b780579d",
               "name": "variants_checks",
-              "value": "={{ Object.fromEntries(($json.records ?? []).map((r) => [r.v?.finding_id, r.vcheck])) }}",
+              "value": "={{ Object.fromEntries(($json.records ?? []).map((r) => [r.v?.value?.finding_id, r.vcheck])) }}",
               "type": "object"
             }
           ]
@@ -4295,7 +4295,7 @@
             {
               "id": "a30785cd-8b2b-5e67-bda6-f4690bb16a25",
               "name": "items",
-              "value": "={{ (() => { try { return $('decide').first().json; } catch (e) { return null; } })()?.output?.approved ?? [] }}",
+              "value": "={{ ((() => { try { return $('decide').first().json; } catch (e) { return null; } })()?.output?.approved ?? []).map((element) => ({ value: element })) }}",
               "type": "array"
             }
           ]
@@ -4380,7 +4380,7 @@
         "url": "http://host.docker.internal:5199/steps/fix-test",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($('fix_tests, loop').item.json) }}",
+        "jsonBody": "={{ JSON.stringify($('fix_tests, loop').item.json.value) }}",
         "options": {
           "timeout": 375000,
           "response": {
@@ -4420,7 +4420,7 @@
           "conditions": [
             {
               "id": "10bcca4e-7d82-5f0d-b9b6-1a59f42f1068",
-              "leftValue": "={{ (() => { const text = JSON.stringify($('fix_tests, loop').item.json); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify($('fix_tests, loop').item.json.value); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -4587,7 +4587,7 @@
             {
               "id": "18246a48-492f-5280-a0f9-c25e553befe5",
               "name": "fix_tests",
-              "value": "={{ ($json.records ?? []) }}",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"a\": r.a.value })) }}",
               "type": "array"
             }
           ]
