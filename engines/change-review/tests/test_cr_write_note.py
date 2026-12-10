@@ -40,6 +40,15 @@ class TheNote(unittest.TestCase):
         self.assertEqual(json.loads((self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8")), NOTE)
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), [f"{cc.KEY}.json", f"{cc.KEY}.md"])
 
+    def test_a_median_and_a_change_that_arrive_as_whole_numbers_are_written_as_floats(self):
+        # #249: a body that went through JavaScript holds 300 for 300.0, and the file must be the same text as the one the driver writes.
+        metric = {"name": "wait", "judged": True, "medians": {"baseline": 100, "current": 400.5, "confirm": None}, "change_absolute": 300,
+                  "change_relative": 3, "confirm_change_absolute": None, "samples": 4}
+        self.write({**DOC, "note": {**NOTE, "per_metric": [metric]}})
+        text = (self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8")
+        for want in ('"baseline": 100.0', '"current": 400.5', '"confirm": null', '"change_absolute": 300.0', '"change_relative": 3.0', '"samples": 4\n'):
+            self.assertIn(want, text)
+
     def test_a_note_that_is_there_is_kept_and_the_answer_is_already_noted(self):
         self.write()
         out = self.write({**DOC, "markdown": "# Another text\n", "note": {**NOTE, "verdict": "no effect"}})
