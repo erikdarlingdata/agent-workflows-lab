@@ -118,6 +118,7 @@ class Builder:
         self.guards = {}  # call node -> (its `body fits?` If, its `body too large` Set)
         self.name = doc["workflow"]
         self.nodes, self.connections, self.names = [], {}, set()
+        self.tool_names = {}  # id of a tool entry -> the tool
         self.kinds = {}  # id -> "step", "tool" or "for_each"
         self.go_on = set()  # ids of the steps with on_false go_on
         self.stopped = self.report_stopped = self.ended = None
@@ -213,12 +214,16 @@ class Builder:
         read = f"$('{node}').item.json" if item else f"$('{node}').first().json"
         return f"(() => {{ try {{ return {read}; }} catch (e) {{ return null; }} }})()"
 
-    def parsed(self, read):
-        """What a read of a tool's answer gives: the parsed JSON of the text of the MCP result (`content[0].text`), which is the answer that
-        the interpreter's lite hook gives a step, and the node's json as it is for a result that has no such text (#148 8c, step 2: the
-        pick step wants a parsed answer for each family, and the MCP Client node's result is the envelope)."""
-        return (f"((j) => {{ const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try {{ return JSON.parse(t); }} "
-                f"catch (e) {{ return j; }} }})({read})")
+    def parsed(self, read, tool):
+        """What a read of a tool's answer gives: the parsed JSON of the text of the MCP result (`content[0].text`), as the interpreter's lite
+        hook gives it to a step (#148 8c, step 2: the pick step wants a parsed answer for each family, and the MCP Client node's result
+        is the envelope). The refusals are the hook's: a result whose content is no list, an isError result or one with no text, and a
+        text that is not JSON, are {status: error, message} and never an exception; a node that did not run (null) stays null."""
+        name = js(tool)
+        return ("((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the "
+                f"result of ' + {name} + ' is not a list' }}; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') "
+                f"return {{ status: 'error', message: (typeof t === 'string' ? t : {name} + ' gave no text').slice(0, 300) }}; try {{ return JSON.parse(t); }} "
+                f"catch (e) {{ return {{ status: 'error', message: 'the text of ' + {name} + ' is not JSON' }}; }} }})({read})")
 
     def path(self, text, scope):
         if text.startswith("$"):
@@ -233,7 +238,7 @@ class Builder:
             return f"$('{scope.loop}, loop').item.json.{ITEM_FIELD}{tail}"
         base = self.answer_of(head, scope.reads_item(head))
         if self.kinds.get(head) == "tool":
-            base = self.parsed(base)
+            base = self.parsed(base, self.tool_names[head])
         if self.kinds.get(head) == "for_each":
             base = f"{base}?.{head}"
         return base + tail
@@ -485,6 +490,7 @@ class Builder:
         else:
             call = self.tool_call(name, entry["tool"], None if "in" not in entry else self.body(entry, scope))
             self.kinds[name] = "tool"
+            self.tool_names[name] = entry["tool"]
         self.wire(frontier, call)
         scope.local.add(name)
         if "step" in entry and entry.get("on_false", "stop") in ("stop", "end"):
@@ -517,7 +523,7 @@ class Builder:
         record = f"{name}, record"
         self.kinds[name] = "for_each"
         end = self.entries(entry["do"], [(loop, 1)], inner, ("loop", record))
-        rows += [(item["id"], expression(self.parsed(self.answer_of(item["id"], True)) if "tool" in item else self.answer_of(item["id"], True)), "object")
+        rows += [(item["id"], expression(self.parsed(self.answer_of(item["id"], True), item["tool"]) if "tool" in item else self.answer_of(item["id"], True)), "object")
                  for item in entry["do"]]
         self.set_node(record, rows)
         self.wire(end, record)
