@@ -601,10 +601,11 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
             model = env["case"].model or KEPT
             (env["models"] / f"{finding['id']}.json").write_text(json.dumps(model(finding)), encoding="utf-8")
         investigation = step("investigation-step", {"finding": finding})
-        summary = (investigation or {}).get("summary")
+        result = (investigation or {}).get("result")  # the runner's output: the write-up is under `result`
+        summary = result.get("summary") if isinstance(result, dict) else None
         if not isinstance(summary, str):
             return None
-        fix = (investigation.get("proposed_fix") or {}).get("what")
+        fix = (result.get("proposed_fix") or {}).get("what")
         number_check = None
         if investigation.get("continue") is True:
             if "number_check_skipped" in plants:

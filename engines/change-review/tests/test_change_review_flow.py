@@ -431,7 +431,7 @@ def scenario_agent_kept(plants=()):
                           ("morning-check-check-input", "number-check"), ("number-check", "change-note")):
         expect(problems, before in order and after in order and order.index(before) < order.index(after), f"order {before} {after}")
     try:
-        verdict, investigation = answers_of(row, "change-verdict")[0], answers_of(row, "investigation-step")[0]
+        verdict, investigation = answers_of(row, "change-verdict")[0], answers_of(row, "investigation-step")[0]["result"]
         expect(problems, bodies_of(row, "investigation-step")[0] == {"finding": verdict["finding"]}, "the agent got another finding")
         checking = bodies_of(row, "morning-check-check-input")[0]
         expect(problems, checking["finding"]["data"] == verdict["page"], "the check input has no page as its data")
@@ -485,7 +485,7 @@ def scenario_agent_contradicts(plants=()):
     problems = []
     try:
         lines = note_lines(row)
-        summary = answers_of(row, "investigation-step")[0]["summary"]
+        summary = answers_of(row, "investigation-step")[0]["result"]["summary"]
         expect(problems, lines[2] == "Verdict: regression", f"verdict line {lines[2]}")
         expect(problems, summary in lines and lines.index(summary) > 2, "the text is not below the verdict line")
         expect(problems, answers_of(row, "number-check")[0]["unsupported"] == [], "the number check found a number")
