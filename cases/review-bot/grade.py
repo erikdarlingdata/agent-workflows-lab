@@ -4,6 +4,8 @@
   grade.py prompt <case.json> <review.md>     print the grading prompt
   grade.py score <cases dir> <grades dir>     read <id>.grade.json files and print totals
 
+score exits 2 when a case has no grade file (its findings count as missed), otherwise 0.
+
 Give the prompt to a grader model. Save its JSON answer as <grades dir>/<case id>.grade.json.
 """
 import glob
@@ -34,18 +36,33 @@ Answer with JSON only, no other text:
 
 
 def score(cases_dir, grades_dir):
-    cases = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(cases_dir, "*.json")))]
+    cases = []
+    for f in sorted(glob.glob(os.path.join(cases_dir, "*.json"))):
+        with open(f, encoding="utf-8") as fh:
+            cases.append(json.load(fh))
     rows = []
     must_found = must_total = nit_found = nit_total = 0
     missed_blockers = []
+    needs_run = []
+    no_grade = []
     extra_by_sev = {}
     for c in cases:
+        findings = c.get("known_findings", [])
+        # A finding marked needs_run cannot be reached under review-prompt.md (it takes a run),
+        # so it is left out of the must-find count and the missed blockers, and listed apart.
+        needs_run += [f"{c['id']} {k['id']}" for k in findings if k.get("needs_run")]
+        sev = {k["id"]: k["severity"] for k in findings if not k.get("needs_run")}
         gp = os.path.join(grades_dir, f"{c['id']}.grade.json")
         if not os.path.exists(gp):
+            # A case with no grade file is all missed, never skipped: a missed blocker in it must show.
+            no_grade.append(c["id"])
+            must_total += sum(1 for s in sev.values() if s in ("blocker", "should-fix"))
+            nit_total += sum(1 for s in sev.values() if s == "nit")
+            missed_blockers += [f"{c['id']} {i}" for i, s in sev.items() if s == "blocker"]
             continue
-        g = json.load(open(gp))
+        with open(gp, encoding="utf-8") as fh:
+            g = json.load(fh)
         res = {k["id"]: k.get("result") for k in g.get("known", [])}
-        sev = {k["id"]: k["severity"] for k in c.get("known_findings", [])}
         mf = sum(1 for i, s in sev.items() if s in ("blocker", "should-fix") and res.get(i) == "found")
         mt = sum(1 for s in sev.values() if s in ("blocker", "should-fix"))
         nf = sum(1 for i, s in sev.items() if s == "nit" and res.get(i) == "found")
@@ -67,6 +84,10 @@ def score(cases_dir, grades_dir):
     print(f"Must-find (verified blocker or should-fix) found: {must_found}/{must_total}{pct}")
     print(f"Verified nits found: {nit_found}/{nit_total}")
     print(f"Missed blockers (critical errors): {', '.join(missed_blockers) or 'none'}")
+    print(f"needs a run, out of reach of review-prompt.md: {len(needs_run)}"
+          + (f" ({', '.join(needs_run)})" if needs_run else ""))
+    if no_grade:
+        print(f"NO GRADE FILE for {len(no_grade)} case(s), counted as missed: {', '.join(no_grade)}")
     sevs = ", ".join(f"{s} {n}" for s, n in sorted(extra_by_sev.items())) or "none"
     print(f"Extra findings by severity: {sevs}")
     print("Extra findings are not false alarms until someone checks them against the code.")
@@ -74,14 +95,18 @@ def score(cases_dir, grades_dir):
     print("| case | group | must-find | nits | extra |")
     print("|---|---|---|---|---|")
     print("\n".join(rows))
+    return 2 if no_grade else 0
 
 
 def main(argv):
     if len(argv) == 4 and argv[1] == "prompt":
-        case = json.load(open(argv[2]))
-        print(grade_prompt(case, open(argv[3]).read()))
+        with open(argv[2], encoding="utf-8") as fh:
+            case = json.load(fh)
+        with open(argv[3], encoding="utf-8") as fh:
+            review = fh.read()
+        print(grade_prompt(case, review))
     elif len(argv) == 4 and argv[1] == "score":
-        score(argv[2], argv[3])
+        return score(argv[2], argv[3])
     else:
         print(__doc__)
         return 2

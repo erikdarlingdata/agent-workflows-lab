@@ -21,7 +21,8 @@
     "grok",
     "gemini"
    ],
-   "verified": true
+   "verified": true,
+   "needs_run": true
   },
   {
    "id": "F2",

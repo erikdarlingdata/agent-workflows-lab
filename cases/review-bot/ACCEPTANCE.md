@@ -18,8 +18,11 @@ It reviews one pull request at one head commit and reports defects. Each finding
 ## Pass
 
 1. **Critical error: zero.** A critical error is a verified blocker that the review does not report.
+   Only a blocker that a reviewer can reach counts: a finding marked `needs_run` (it takes a run, and
+   `review-prompt.md` allows none) is left out. Round 1 has one, pm-10818 F1.
 2. **Must-find rate:** the review reports at least 60% of the verified blocker and should-fix findings.
-   Round 1: Opus alone 44%, Sol alone 64%, Opus and Sol together 76% (24 cases, 25 findings).
+   Round 1: Opus alone 46%, Sol alone 67%, Opus and Sol together 79% (24 cases, 24 findings, a `needs_run`
+   finding not counted).
 3. **False alarms:** at most 1 wrong blocker or should-fix finding per 4 cases, after a check against the
    code. Round 1: Opus 3 wrong of 23 extra (24 cases), Sol 6 wrong of 42 (24 cases).
    An extra finding is not a false alarm until someone checks it.
@@ -34,5 +37,6 @@ It reviews one pull request at one head commit and reports defects. Each finding
 
 ## What a round costs
 
-About $1.10 to $1.30 per review on Opus, plus a few cents per case for grading.
+About $1.10 to $1.30 per review on Opus, plus a few cents per case for grading. This is the planning
+estimate that sizes the cap, not a measurement: the measured round 1 cost, $0.50 per case on Opus, is in `README.md`.
 Round 1 is one review per case, with a cap of $40 for the whole round.
