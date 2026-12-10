@@ -630,7 +630,7 @@ class RuleCases(unittest.TestCase):
     def test_the_builder_refuses_a_report_that_does_not_end_in_the_report_writer_and_a_manual_run_input_named_iter(self):
         # GW22: the file does not name its report step yet, so finish_run reads only the writer of the morning check.
         doc = copy.deepcopy(DOC)
-        doc["report"].reverse()
+        doc["report"][-1]["step"] = "morning-check-write-report"
         with self.assertRaisesRegex(ValueError, "GW22"):
             BUILDER.build(doc)
         # flow_input.iter is the item of a loop, so $run.iter is no input of the run
