@@ -386,6 +386,29 @@ class RunnerServer(unittest.TestCase):
         headers["Content-Length"] = "2"
         self.assertEqual(raw_call(port, "POST", "/steps/echo", headers, b"{}")[0], 200)
 
+    def test_the_413_says_the_body_was_refused_for_its_size_and_no_other_answer_does(self):
+        # GW29 of #243: a caller reads `refused` to tell a step that did not run for the size of its body from any other stop.
+        # The server is the test's own, so a plant of step_runner.py reaches it.
+        cap = 100
+        server = step_runner.make_server(STEPS, HERE, KEY, port=0, max_body_bytes=cap)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        host = {"Host": f"127.0.0.1:{port}"}
+        status, doc = raw_call(port, "POST", "/steps/echo", {**host, "Content-Length": str(cap + 1)})
+        self.assertEqual(status, 413)
+        self.assertEqual(doc, {"status": "error", "continue": False, "refused": "body_too_large",
+                               "error": f"the body is over {cap} bytes (max_body_bytes of the runner config)"})
+        others = {404: raw_call(port, "POST", "/steps/nope", {**host, "Content-Length": "2"}, b"{}"),
+                  411: raw_call(port, "POST", "/steps/echo", host),
+                  401: raw_call(port, "POST", "/steps/echo", {**host, "Content-Length": "2"}, b"{}", key="wrong"),
+                  200: raw_call(port, "POST", "/steps/echo", {**host, "Content-Length": "2"}, b"{}")}
+        for code, (status, doc) in others.items():
+            with self.subTest(status=code):
+                self.assertEqual(status, code)
+                self.assertNotIn("refused", doc)
+
     def test_a_body_over_one_million_bytes_runs_under_the_default_cap(self):
         # The old cap was 1000000 bytes. The build call of the morning check for five servers is about 1.45 million (#319).
         port = self.server.server_address[1]
@@ -2069,13 +2092,18 @@ CONFIG_PLANTS = [
      '    return PATH_HINT if "~" in named else ""\n',
      "ConfigAtStart.test_a_percent_path_gets_the_hint_and_a_plain_missing_path_does_not"),
 ]
-PLANTS = OPENSSL_PLANTS + STOP_PLANTS + READ_PLANTS + CONFIG_PLANTS
+# The marker of the 413 (GW29 of #243): the answer as it was before, with no `refused`.
+REFUSED_PLANTS = [
+    ("the 413 does not say that the body was refused for its size", '"continue": False, "refused": REFUSED_TOO_LARGE,',
+     '"continue": False,', "RunnerServer.test_the_413_says_the_body_was_refused_for_its_size_and_no_other_answer_does"),
+]
+PLANTS = OPENSSL_PLANTS + STOP_PLANTS + READ_PLANTS + CONFIG_PLANTS + REFUSED_PLANTS
 
 
 class PlantedOpensslDefects(unittest.TestCase):
     """Each plant puts one defect in a copy of step_runner.py and runs the test that must catch it against the copy. The
-    plants are those of the openssl check, those of the stop of the runner, those of the read after a refusal and those of the
-    config of the runner."""
+    plants are those of the openssl check, those of the stop of the runner, those of the read after a refusal, those of the
+    config of the runner and the one of the marker of the 413."""
 
     def test_every_plant_changes_the_source_and_names_a_test_that_exists(self):
         for description, old, new, test in PLANTS:
