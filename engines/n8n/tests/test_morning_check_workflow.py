@@ -3117,8 +3117,8 @@ LOG_STOP_CASES = [
     ("a stderr tail that is not a string", {"output": None, "stderr_tail": 5}, LOG_NO_ANSWER + NO_STOP_LINE),
     ("no messages, no tail and an error", {"output": {"messages": []}, "stderr_tail": " \n", "error": "runner error"},
      LOG_NO_ANSWER + "runner error"),
-    ("an error that is an object with a message, as a call that threw gives it", {"error": {"message": "the call threw"}},
-     LOG_NO_ANSWER + "the call threw"),
+    # #218: an error is read when it is text only, as step_records.stop_line and the hand graph read it (an object is no line).
+    ("an error that is an object with a message", {"error": {"message": "the call threw"}}, LOG_NO_ANSWER + NO_STOP_LINE),
     ("no line at all", {"status": "error", "continue": False, "output": {"message": "not a messages list"}},
      LOG_NO_ANSWER + NO_STOP_LINE),
     ("an answer that is not an object", ["a list"], LOG_NO_ANSWER + NO_STOP_LINE),
@@ -3130,8 +3130,8 @@ class LogReadStopLine(unittest.TestCase):
     """#10: a log read that gave no collection_log and no error gave the whole answer as JSON cut at 200, so the step's own line,
     which starts late in it, was cut or lost. Now the line is the step's own, as step_stop_line of LangGraph gives it, cut at 1224."""
 
-    def logs(self, answers):
-        log = [a["value"] for a in NODES["Log record"]["parameters"]["assignments"]["assignments"] if a["name"] == "log"][0]
+    def logs(self, answers, log=None):
+        log = log or [a["value"] for a in NODES["Log record"]["parameters"]["assignments"]["assignments"] if a["name"] == "log"][0]
         assert log.startswith("={{ ") and log.endswith(" }}"), log
         done = subprocess.run([NODE, "-e", LIST_JS_EVAL], input=json.dumps({"expr": log[4:-3], "items": answers}),
                               capture_output=True, text=True, encoding="utf-8", timeout=60)
@@ -3147,6 +3147,35 @@ class LogReadStopLine(unittest.TestCase):
     def test_a_collection_log_that_came_is_kept_as_it_is(self):
         log = {"status": "empty", "note": "kept"}
         self.assertEqual(self.logs([{"output": {"collection_log": log}}]), [{"value": log}])
+
+    def entry_problems(self, log):
+        """#218: the entry of `log` (an expression of "Log record") for every object answer of the on-call case (the named answers and the
+        400 made with a fixed seed, in one node process) against what flow_driver.log_entry writes, step_records.failed_log. A `$json` that
+        is not an object is left out: an item of n8n is always one."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_oncall_workflow as cases  # noqa: E402  (the answers and the comparison of the on-call export, same folder)
+        answers = [a for a in list(cases.fixed_answers().values()) + cases.generated_answers(400) if isinstance(a, dict)]
+        problems = []
+        for answer, one in zip(answers, self.logs(answers, log)):
+            if "value" not in one:
+                problems.append(f"{json.dumps(answer)[:80]}: {one}")
+                continue
+            problems += cases.entry_problems(answer, one["value"], cases.flow_driver.log_entry(json.loads(json.dumps(answer))))
+        return problems
+
+    def test_the_entry_of_a_log_read_is_the_one_the_on_call_driver_writes_over_many_answers(self):
+        self.assertEqual(self.entry_problems(None)[:6], [])
+
+    def test_an_empty_collection_log_and_an_error_object_are_each_caught_by_that_comparison(self):
+        log = [a["value"] for a in NODES["Log record"]["parameters"]["assignments"]["assignments"] if a["name"] == "log"][0]
+        kept = "$json.output?.collection_log ?? {"
+        gate = "((g) => g && (typeof g !== 'object' || Object.keys(g).length) ? g : null)($json.output?.collection_log) ?? {"
+        plants = (("an empty collection_log is kept", gate, kept),
+                  ("error.message is read as the error", "error = answer?.error)", "error = answer?.error?.message ?? answer?.error)"))
+        for label, old, new in plants:
+            with self.subTest(label):
+                self.assertIn(old, log)
+                self.assertNotEqual(self.entry_problems(log.replace(old, new)), [], label)
 
     def test_a_token_in_the_stop_line_is_hidden_by_the_step_that_maps_the_log_to_the_gate(self):
         # "Log record" has no token step of its own: n8n never sees the token. The log goes to "Map to gate input", the runner step
