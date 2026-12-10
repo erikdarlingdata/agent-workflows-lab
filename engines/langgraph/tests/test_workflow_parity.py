@@ -40,6 +40,8 @@ It prints one FLAG line for each point and exits 1 if one fails:
   ledger_step.pick_run_status picks from the interpreter's stop and report, and INTERPRETER_ONLY names the rows only the
   interpreter has (workflow-interpreter-differences-used: each listed difference names a row;
   workflow-interpreter-servers-free: another order across servers compares equal);
+- workflow-interpreter-stop-to-gate-parity: the same compare for the stop-to_gate case, where one server's to_gate stops
+  and the run goes on (GW20), against the hand graph's run of that case (its plant: the history row left out);
 - workflow-plant-*: a plant for each rule, which the rule must catch: a fixture with one row edited, a `server` of `prod-1`, a
   workflow file with a collectors value, a fixture with the stop at one id removed, a fixture with a Lite tool call left out,
   a fixture with a start_run, gate, write or tool row changed (workflow-plant-night-*, caught by the reach point's reader), and
@@ -1043,6 +1045,25 @@ def interpreter_points(fixture_text, case, hand=None):
     return ok
 
 
+def interpreter_stop_points(fixture_text, fresh, name="stop-to_gate"):
+    """The interpreter's stop-to_gate (one server's to_gate stops, and the run goes on: GW20) against the fixture's, by the
+    night's rule, with the whole bodies of the hand graph's run of that case in this process; and its plant."""
+    _, plant, resume = next(c for c in plan() if c[0] == name)
+    want = next(c for c in json.loads(fixture_text)["cases"] if c["case"] == name)
+    case = run_case(name, plant, resume, interpreted=True)
+    fixture_rows = with_whole(want["rows"], next(c for c in fresh["_cases"] if c["case"] == name))
+    rows = with_whole(case["rows"], case)
+    problems = order_problems(fixture_rows, rows, INTERPRETER_DIFFERENCES) + run_status_problems(fixture_rows, rows)
+    exits = [r["exit"] for r in case["runs"]] == [r["exit"] for r in want["runs"]]
+    ok = flag("workflow-interpreter-stop-to-gate-parity", not problems and exits,
+              f"runs {case['runs']}, differ: {problems[:3]}")
+    fewer = [r for r in rows if r["step"] != STEP_OF["history"]]
+    left = order_problems(fixture_rows, fewer, INTERPRETER_DIFFERENCES)
+    ok &= flag("workflow-plant-interpreter-stop-to-gate-row-left-out", any(p.startswith(RUN_LEVEL + ":") for p in left),
+               f"{left[:1]}")
+    return ok
+
+
 def ten_fromisoformat(text):
     """Python 3.10's datetime.fromisoformat for a time: a fraction of 3 or 6 digits only (3.11 takes any length)."""
     m = re.search(r"\.(\d+)", text)
@@ -1110,6 +1131,7 @@ def main(argv):
     text = FIXTURE.read_text(encoding="utf-8")  # a Windows checkout's CRLF reads as the LF that --print writes
     ok = check_all(text, fresh)
     hand = next(c for c in fresh["_cases"] if c["case"] == NIGHT)
+    ok &= interpreter_stop_points(text, fresh)
     return 0 if interpreter_points(text, run_case(NIGHT, None, "signed", interpreted=True), hand) and ok else 1
 
 
