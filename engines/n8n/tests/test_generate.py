@@ -387,7 +387,7 @@ class Generated(unittest.TestCase):
         self.assertEqual(DOC["report"][-1]["step"], generate.REPORT_WRITER)
         self.assertIn("$('write').first().json", nodes_of(EXPORT)["Finish run"]["parameters"]["jsonBody"])
         doc = copy.deepcopy(DOC)
-        doc["report"].reverse()  # `history` is now the last entry of report, and it is not the report writer
+        doc["report"][-1]["step"] = "morning-check-write-report"  # the last entry of report is another step, as submit is in the on-call file
         with self.assertRaisesRegex(ValueError, r"GW22"):
             generate.generate(doc)
 
