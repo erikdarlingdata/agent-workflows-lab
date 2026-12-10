@@ -270,7 +270,7 @@ class Builder:
         as it is, a record that is not an object as it is, `keep` filters the record's keys in the record's own order and adds none, each
         path of `drop` removes its last part from a copy of each object on the way and changes nothing where a part is missing or is not
         an object, and the order of the records is kept. Nothing is deleted in place, so the stored records stay whole. A key is looked
-        up with Object.keys, not `in` or Object.prototype (n8n's expression sandbox refuses `.prototype`, and `in` finds inherited names)."""
+        up with Object.keys and not Object.prototype.hasOwnProperty, since n8n's expression sandbox refuses a `.prototype` access."""
         plain = "(v) => v !== null && typeof v === 'object' && !Array.isArray(v)"
         without = ("(v, p) => { if (!plain(v) || !Object.keys(v).includes(p[0])) return v; "
                    "if (p.length === 1) return Object.fromEntries(Object.entries(v).filter(([k]) => k !== p[0])); "

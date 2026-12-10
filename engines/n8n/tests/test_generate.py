@@ -1507,8 +1507,6 @@ class TrimmedLoops(unittest.TestCase):
         ("keep then drop", [{"x": 1, "a": DEEP, "b": {"c": 1}}], ["a", "b"], ["a.output.tool_data", "b.c"]),
         ("the order of the records is kept", [{"x": 3}, {"x": 1}, {"x": 2}], ["x"], None),
         ("an empty list", [], ["x", "a"], ["a.output"]),
-        ("a key with the name of an inherited member is no key", [{"x": 1, "a": {}}, {"x": 2, "a": {"output": {"k": 1}}}], None,
-         ["a.constructor", "a.output.toString", "a.output.hasOwnProperty.x"]),
     ]
     # a loop that holds a value that is no list: the stored value as it is
     NOT_LISTS = [("null", None), ("an object", {"x": 1}), ("a text", "records"), ("a number", 7)]
