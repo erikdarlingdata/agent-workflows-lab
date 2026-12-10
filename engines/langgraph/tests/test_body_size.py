@@ -15,9 +15,22 @@ body_too_large. It prints one FLAG line for each case and plant and exits 1 if o
   once with ASCII only and once with a text of 1, 2, 3 and 4 byte characters. json.dumps writes each character that is not ASCII
   as an escape (6 bytes, 12 for a 4 byte one), so each limit is taken from the bytes the server read, not from the text;
 - body-go-on: a go_on step over the limit is not stopped, and the step after it runs.
+- one case for each other kind of runner call (GW2b of #212: every runner call goes through `measured`), each run in process
+  through the real Runner with a document and a limit under which that call's body is the first one over the limit; the runner
+  gets no call with that body, and the run ends as after any error answer of that call (the n8n export, where it has the call,
+  ends the same way):
+  - body-call-start-run: a started_by of the start_after step's long text; no ledger call, `Ledger start failed`, no finish_run;
+  - body-call-finish-run: a long report; start_run only, `Run not finished`;
+  - body-call-restart: a started_by of a report step's long text (null at start_run, read again at the pick-up's restart of a
+    run finished as failed); the pick-up makes no call and stops `Ledger restart failed` (n8n has no restart call);
+  - body-call-wait: the check at the wait's end (no answer came in, wait_until passed) with long requests; neither the check nor
+    decide (its body holds the same requests) is sent, and decide's answer is the error with body_too_large;
+  - body-call-check: the check of an answer that came in with a long body; no call, and the run waits again;
+  - body-call-decide: a verified check with a long jwt_payload; the check is sent, decide is not and answers body_too_large.
 - body-plant-*: a copy of interpreter.py with one change, which the named case must catch: no check, `>=` for `>`, `<` for `>`,
-  the measure of other bytes than the posted ones (ensure_ascii=False), and the flag not reaching the check. The parity point
-  runs its plants as a process too. A plant whose text is not in interpreter.py exactly once fails.
+  the measure of other bytes than the posted ones (ensure_ascii=False), the flag not reaching the check, and one call of each
+  kind above sent past `measured` (start-run, finish-run, restart, wait: the check with no answer, check, decide). The parity
+  point runs its plants as a process too. A plant whose text is not in interpreter.py exactly once fails.
 """
 
 import json
@@ -39,6 +52,7 @@ sys.path.insert(0, str(ENGINE))
 import interpreter  # noqa: E402
 import morning_check as mc  # noqa: E402
 from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: E402
+from langgraph.types import Command  # noqa: E402
 
 FIXTURE = json.loads((ROOT / "workflows" / "tests" / "body-too-large.parity.json").read_text(encoding="utf-8"))
 BIG = FIXTURE["step"]
@@ -64,6 +78,7 @@ class Recorder:
 
     def __init__(self):
         calls = self.calls = []
+        answers = self.answers = {}  # the answer of a step name, OK when not given
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
@@ -73,8 +88,9 @@ class Recorder:
                     body = json.loads(data.decode("utf-8"))
                 except ValueError:
                     body = None
-                calls.append({"step": self.path.rsplit("/", 1)[-1], "length": length, "read": len(data), "body": body})
-                answer = json.dumps(OK).encode("utf-8")
+                name = self.path.rsplit("/", 1)[-1]
+                calls.append({"step": name, "length": length, "read": len(data), "body": body})
+                answer = json.dumps(answers.get(name, OK)).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(answer)))
@@ -196,12 +212,135 @@ def go_on(module, context):
     return ok, f"calls {names}, stop of the run {stop_of_run(calls)}, stopped {stopped}"
 
 
+LONG = "x" * 4000
+LIMIT = 2000  # every body of the call-kind runs is far under it, but the one under test
+CHECK_STEP, DECIDE_STEP = "approval-check-resume", "morning-check-approval-decide"
+PAST, FUTURE = "2000-01-01T00:00:00Z", "2999-01-01T00:00:00Z"
+ERROR = {"status": "error", "continue": False, "error": "planted"}
+
+
+def answer_with(**output):
+    return {**OK, "output": {**OK["output"], **output}}
+
+
+def calls_doc(approval=False, **ledger):
+    """parts w (start_after, the run key) and s, report r (the ledger's report) and rep (approval.after)."""
+    doc = {"schema": 1, "workflow": "body-calls", "trigger": {"manual": True},
+           "parts": [{"id": "w", "step": "step-w"}, {"id": "s", "step": "step-s"}],
+           "report": [{"id": "r", "step": "step-r"}, {"id": "rep", "step": "step-rep"}],
+           "ledger": {"step": LEDGER_STEP, "start_after": "w", "run_key": "w.output.key", "report": "r", **ledger}}
+    if approval:
+        doc["approval"] = {"after": "rep", "check": CHECK_STEP, "decide": DECIDE_STEP, "then": []}
+    return doc
+
+
+def kind_run(module, context, label, doc, answers, then=()):
+    """`doc` in process with the real Runner against the recorder, which answers `answers`: a first invoke, then each of `then`
+    (`pickup` for interpreter.py's pick-up, or a Command). Returns ([(calls, stop line or None)] per invoke, next, values)."""
+    server, folder = context["server"], context["folder"]
+    server.answers.clear()
+    server.answers.update(answers)
+    runner = mc.Runner(server.url, str(folder / "key"), str(STEPS_FILE))
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    try:
+        graph = module.build_from(doc, "sha-1", LIMIT)(runner, lambda tool, args: {}, label).compile(checkpointer=SqliteSaver(conn))
+        config = {"configurable": {"thread_id": label}}
+        rounds = []
+        for arg in [{"request": {}}, *then]:
+            if arg == "pickup":
+                module.pick_up_of(doc)(graph, config, None)
+                arg = None
+            mark = len(server.calls)
+            try:
+                graph.invoke(arg, config)
+                stopped = None
+            except mc.StepStopped as e:
+                stopped = str(e)
+            rounds.append((server.since(mark), stopped))
+        snap = graph.get_state(config)
+        return rounds, tuple(snap.next), snap.values or {}
+    finally:
+        server.answers.clear()
+        conn.close()
+
+
+def named(calls):
+    return [c["step"] if c["step"] != LEDGER_STEP else f"ledger:{(c['body'] or {}).get('call')}" for c in calls]
+
+
+def refused(stopped, head):
+    return isinstance(stopped, str) and stopped.startswith(head) and TOO_LARGE["outcome"] in stopped
+
+
+def call_start_run(module, context):
+    rounds, _, _ = kind_run(module, context, "kstart", calls_doc(started_by="w.output.by"),
+                            {"step-w": answer_with(key="k1", by=LONG)})
+    calls, stopped = rounds[0]
+    return named(calls) == ["step-w"] and refused(stopped, "Ledger start failed: "), f"calls {named(calls)}, stopped {stopped}"
+
+
+def call_finish_run(module, context):
+    rounds, _, _ = kind_run(module, context, "kfinish", calls_doc(), {"step-r": answer_with(text=LONG)})
+    calls, stopped = rounds[0]
+    want = ["step-w", "ledger:start_run", "step-s", "step-r", "step-rep"]
+    return named(calls) == want and refused(stopped, "Run not finished: "), f"calls {named(calls)}, stopped {stopped}"
+
+
+def call_restart(module, context):
+    rounds, _, _ = kind_run(module, context, "krestart", calls_doc(report="rep", started_by="r.output.by"),
+                            {"step-s": ERROR, "step-r": answer_with(by=LONG)}, ["pickup"])
+    (first, stopped1), (second, stopped2) = rounds
+    want = ["step-w", "ledger:start_run", "step-s", "step-r", "step-rep", "ledger:finish_run"]
+    ok = (named(first) == want and isinstance(stopped1, str) and stopped1.startswith("Stopped at s: ") and second == []
+          and refused(stopped2, "Ledger restart failed: "))
+    return ok, f"first run calls {named(first)}, stopped {stopped1}; pick-up calls {named(second)}, stopped {stopped2}"
+
+
+def approval_run(module, context, label, answers, answer):
+    rounds, nxt, values = kind_run(module, context, label, calls_doc(approval=True), answers, [Command(resume=answer)])
+    (first, stopped1), (second, stopped2) = rounds
+    want = ["step-w", "ledger:start_run", "step-s", "step-r", "step-rep", "ledger:finish_run"]
+    decide = values.get("decide")
+    end = (f"first run calls {named(first)}, stopped {stopped1}; resume calls {named(second)}, stopped {stopped2}, next {list(nxt)}, "
+           f"decide {decide}")
+    return named(first) == want and stopped1 is None and stopped2 is None, named(second), nxt, decide, end
+
+
+def call_wait(module, context):
+    ok, calls, nxt, decide, end = approval_run(module, context, "kwait", {"step-rep": answer_with(requests=[LONG], wait_until=PAST)},
+                                               {"authorization": None, "body": None})
+    return ok and calls == [] and nxt == () and (decide or {}).get("outcome") == TOO_LARGE["outcome"], end
+
+
+def call_check(module, context):
+    ok, calls, nxt, decide, end = approval_run(module, context, "kcheck", {"step-rep": answer_with(requests=["q1"], wait_until=FUTURE)},
+                                               {"authorization": None, "body": LONG})
+    return ok and calls == [] and nxt == ("wait_for_approval",) and decide is None, end
+
+
+def call_decide(module, context):
+    answers = {"step-rep": answer_with(requests=["q1"], wait_until=FUTURE),
+               CHECK_STEP: answer_with(resume=True, jwt_payload={"sub": LONG})}
+    ok, calls, nxt, decide, end = approval_run(module, context, "kdecide", answers, {"authorization": "Bearer t1", "body": None})
+    return ok and calls == [CHECK_STEP] and nxt == () and (decide or {}).get("outcome") == TOO_LARGE["outcome"], end
+
+
 POINTS = [("body-parity-point", lambda module, context: parity_point(context)),
-          ("body-boundary-ascii", boundary_ascii), ("body-boundary-multibyte", boundary_multibyte), ("body-go-on", go_on)]
+          ("body-boundary-ascii", boundary_ascii), ("body-boundary-multibyte", boundary_multibyte), ("body-go-on", go_on),
+          ("body-call-start-run", call_start_run), ("body-call-finish-run", call_finish_run), ("body-call-restart", call_restart),
+          ("body-call-wait", call_wait), ("body-call-check", call_check), ("body-call-decide", call_decide)]
 
 CHECK = "if size > max_body_bytes:"
 MEASURE = 'size = len(json.dumps(body).encode("utf-8"))'
 FLAG_PASSED = "build=build_from(doc, sha, a.max_body_bytes)"
+START_BODY = ('{"call": "start_run", "run_key": at_start(s, "run_key"), "workflow_name": workflow, '
+              '"scheduled_for": at_start(s, "scheduled_for"), "started_by": at_start(s, "started_by")}')
+APPROVAL_STEP = "mc.approval_nodes(\n            measured, resume_url"
+
+
+def approval_plant(test):
+    """approval_nodes given a runner callable that sends the calls `test` names past measured."""
+    return f"mc.approval_nodes(\n            lambda name, body: (step if {test} else measured)(name, body), resume_url"
 # One plant for each rule: the text of interpreter.py that the plant replaces (once), what it puts there, and the case that
 # must catch it.
 PLANTS = [
@@ -210,6 +349,16 @@ PLANTS = [
     ("body-plant-small-refused", "body-go-on", CHECK, "if size < max_body_bytes:"),
     ("body-plant-other-bytes", "body-boundary-multibyte", MEASURE, 'size = len(json.dumps(body, ensure_ascii=False).encode("utf-8"))'),
     ("body-plant-flag-not-passed", "body-parity-point", FLAG_PASSED, "build=build_from(doc, sha, MAX_BODY_BYTES)"),
+    ("body-plant-start-run-unmeasured", "body-call-start-run", "\n            a = ledger_start(s)\n",
+     f'\n            a = step(ledger["step"], {START_BODY})\n'),
+    ("body-plant-finish-run-unmeasured", "body-call-finish-run", '            f = measured(ledger["step"], {"call": "finish_run"',
+     '            f = step(ledger["step"], {"call": "finish_run"'),
+    ("body-plant-restart-unmeasured", "body-call-restart", "                a = ledger_start(s)\n",
+     f'                a = step(ledger["step"], {START_BODY})\n'),
+    ("body-plant-wait-unmeasured", "body-call-wait", APPROVAL_STEP,
+     approval_plant('name == approval["check"] and body.get("authorization") is None and body.get("body") is None')),
+    ("body-plant-check-unmeasured", "body-call-check", APPROVAL_STEP, approval_plant('name == approval["check"]')),
+    ("body-plant-decide-unmeasured", "body-call-decide", APPROVAL_STEP, approval_plant('name == approval["decide"]')),
 ]
 
 

@@ -284,7 +284,7 @@ Only a running process ends a paused night: `resume --listen` (until the approve
 - `workflow-record-envelope`: each line of `calls.jsonl` that `record_step.py` wrote has the `status` and `continue` of the envelope that the runner gave the graph for the call.
 - `workflow-plant-*`: a plant for each rule that the rule must catch: a row of the fixture edited, a `server` of `prod-1`, a workflow file with a collectors value, the stop at one id left out, a Lite tool call left out, a start_run, gate, write or tool row changed (`workflow-plant-night-*`, which the reach point's reader must name), and the bare `fromisoformat` in `volatile` (`workflow-plant-volatile-bare-parse`).
 
-`tests/test_body_size.py` (#212) checks the body limit of `interpreter.py` at its boundary, in bytes as `Runner` posts them, and runs the LangGraph row of the body-too-large parity point, `workflows/tests/body-too-large.parity.json`.
+`tests/test_body_size.py` (#212) checks the body limit of `interpreter.py` at its boundary, in bytes as `Runner` posts them, and that every runner call is measured (the steps, start_run and the pick-up's restart, finish_run, and the approval check and decide), and runs the LangGraph row of the body-too-large parity point, `workflows/tests/body-too-large.parity.json`.
 
 To run every test file, with the Python of the virtual environment, from the root of the repository (Linux and macOS):
 

@@ -18,8 +18,12 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
 - a clean stop (`ok` or `empty`) exits 0 and prints `STOPPED <outcome>`; any other stop exits 1 and leaves the thread where a
   `run` with the same --thread picks it up: the stopped step runs again, after start_run (decision restarted) when the ledger
   run was finished as failed.
-- a runner-made stop (`error`, `unavailable`, a 429, no output) has outcome null. A body over --max-body-bytes is not sent: the
-  step stops with `error`, outcome `body_too_large`. `tries` tries again only a call that got no answer (Runner).
+- a runner-made stop (`error`, `unavailable`, a 429, no output) has outcome null. `tries` tries again only a call that got no
+  answer (Runner).
+- every runner call goes through `measured` (GW2, GW2b of #212): the steps, the ledger's start_run and the pick-up's restart,
+  finish_run (which carries the report), and the approval check and decide. A body over --max-body-bytes is not sent: the
+  answer in its place is `error` with outcome `body_too_large`, and what follows is what follows any error answer of that call
+  (a step stops; start_run, the restart and finish_run end the run; a check is not verified; decide answers error).
 - `$now` is read once per step run, `$run_at` once per run and kept in the state with the SHA-256 of the file; a pick-up
   under another file is refused. `$run_key` is `<engine>:<execution_id>`, and --thread (the execution id) must be 1 to 40
   letters and digits (run_window.py) before any step.
@@ -151,17 +155,22 @@ def build_from(doc, sha, max_body_bytes):
                         body[key] = value
             return body
 
+        def measured(name, body, tries=1):
+            """Every runner call of the graph: a body over max_body_bytes is not sent, and the answer in its place is a runner
+            error with outcome body_too_large (the bytes are the ones Runner posts)."""
+            size = len(json.dumps(body).encode("utf-8"))
+            if size > max_body_bytes:
+                return {"status": "error", "continue": False, "outcome": TOO_LARGE,
+                        "error": f"{name}: a body of {size} bytes is over max_body_bytes ({max_body_bytes}): not sent"}
+            return step(name, body, tries=tries)
+
         def call(entry, s, local):
-            """One entry's answer: the tool's, or the runner's for a step (a body over max_body_bytes is not sent)."""
+            """One entry's answer: the tool's, or the runner's for a step (through measured)."""
             now = mc.now_utc()  # once per step run (GW7)
             body = body_of(entry, s, local, now)
             if "tool" in entry:
                 return lite(entry["tool"], body)
-            size = len(json.dumps(body).encode("utf-8"))
-            if size > max_body_bytes:
-                return {"status": "error", "continue": False, "outcome": TOO_LARGE,
-                        "error": f"{entry['step']}: a body of {size} bytes is over max_body_bytes ({max_body_bytes}): not sent"}
-            return step(entry["step"], body, tries=entry.get("tries", 1))
+            return measured(entry["step"], body, tries=entry.get("tries", 1))
 
         def skipped(entry, s, local):
             when = entry.get("when")
@@ -180,9 +189,9 @@ def build_from(doc, sha, max_body_bytes):
             return None if value is MISSING else value
 
         def ledger_start(s):
-            return step(ledger["step"], {"call": "start_run", "run_key": at_start(s, "run_key"), "workflow_name": workflow,
-                                         "scheduled_for": at_start(s, "scheduled_for"),
-                                         "started_by": at_start(s, "started_by")})
+            return measured(ledger["step"], {"call": "start_run", "run_key": at_start(s, "run_key"), "workflow_name": workflow,
+                                             "scheduled_for": at_start(s, "scheduled_for"),
+                                             "started_by": at_start(s, "started_by")})
 
         def guarded(fn):
             """Every node: a pick-up under another file is refused before any call; the state keeps the file's SHA-256 and
@@ -264,9 +273,9 @@ def build_from(doc, sha, max_body_bytes):
         def finish_run(s):
             stop = s.get("stop")
             run_key = resolve(ledger["run_key"], s, {}, None)
-            f = step(ledger["step"], {"call": "finish_run", "run_key": None if run_key is MISSING else run_key,
-                                      "workflow_name": workflow, "stop": stop,
-                                      "report": s.get(report_step) if isinstance(s.get(report_step), dict) else None})
+            f = measured(ledger["step"], {"call": "finish_run", "run_key": None if run_key is MISSING else run_key,
+                                          "workflow_name": workflow, "stop": stop,
+                                          "report": s.get(report_step) if isinstance(s.get(report_step), dict) else None})
             if not mc.goes_on(f):
                 raise mc.StepStopped(f"Run not finished: {json.dumps(f)[:500]}")
             failed = stop is not None and stop.get("status") not in CLEAN
@@ -288,7 +297,7 @@ def build_from(doc, sha, max_body_bytes):
             return Command(goto=stop.get("step"), update=new)
 
         wait_for_approval, resume_checked, decide = mc.approval_nodes(
-            step, resume_url, after=approval["after"], check=approval["check"],
+            measured, resume_url, after=approval["after"], check=approval["check"],
             decide_step=approval["decide"]) if approval else (None, None, None)
 
         def any_approval(s):
