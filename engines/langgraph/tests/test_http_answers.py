@@ -1164,7 +1164,7 @@ def main():
             body = seen[0]["body"] if seen and seen[0]["name"] == TO_GATE else None
             out = lite_to_gate.run(body, CONFIG, token_reader=lambda: token) if body is not None else {}
             return [e["message"] for e in (out.get("gate_input") or {}).get("read_errors", [])
-                    if "the log read gave no answer" in e["message"]]
+                    if e["message"].startswith("get_collection_log answered")]
 
         said_line = mc_common.cut_whole_escapes("the log read gave no answer: " + said_shown, 200)
         try:
