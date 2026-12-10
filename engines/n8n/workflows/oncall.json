@@ -243,7 +243,7 @@
             {
               "id": "add6ba08-d7e7-5dea-9caa-55ef608ae33e",
               "name": "outcome",
-              "value": "={{ $json.output?.outcome ?? 'step_failed' }}",
+              "value": "={{ $json.output?.outcome ?? null }}",
               "type": "string"
             }
           ]
@@ -576,7 +576,7 @@
             {
               "id": "b4b005b4-5208-5991-b1f4-1775495b8ab7",
               "name": "step",
-              "value": "={{ ({ 'Window ok?': 'oncall-window', 'Mapped?': 'morning-check-lite-to-gate', 'Finding made?': 'investigation-request-to-finding', 'Report made?': 'investigation-report', 'Report written?': 'oncall-write-report', 'Key freed?': 'oncall-submit' })[$prevNode.name] }}",
+              "value": "={{ ({ 'Window ok?': 'oncall-window', 'Mapped?': 'morning-check-lite-to-gate', 'Finding made?': 'investigation-request-to-finding', 'Report made?': 'investigation-report', 'Report written?': 'oncall-write-report', 'Key freed?': 'oncall-submit', 'Investigation check passed?': 'oncall-investigation-check' })[$prevNode.name] }}",
               "type": "string"
             },
             {
@@ -588,7 +588,7 @@
             {
               "id": "defd72c9-fc1d-50aa-b655-9060a43442ca",
               "name": "outcome",
-              "value": "={{ $json.output?.outcome ?? 'step_failed' }}",
+              "value": "={{ $json.output?.outcome ?? null }}",
               "type": "string"
             }
           ]
@@ -921,7 +921,42 @@
       ]
     },
     {
-      "name": "Investigation failed?",
+      "name": "Investigation check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/oncall-investigation-check",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ investigation: $json.output }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "f3accba4-febf-5a78-a02a-795caf1bfa33",
+      "position": [
+        5520,
+        -120
+      ]
+    },
+    {
+      "name": "Investigation check passed?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "parameters": {
@@ -934,7 +969,7 @@
           "conditions": [
             {
               "id": "6dd81ed0-c930-5b73-8ee5-af03a5376391",
-              "leftValue": "={{ $json.output?.continue !== true && !['ok', 'empty', 'unavailable', 'not_collected'].includes($json.output?.status) }}",
+              "leftValue": "={{ $json.output?.continue === true }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -947,46 +982,10 @@
         },
         "options": {}
       },
-      "id": "f3accba4-febf-5a78-a02a-795caf1bfa33",
-      "position": [
-        5520,
-        -120
-      ]
-    },
-    {
-      "name": "Stopped, investigation failed",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
-      "parameters": {
-        "assignments": {
-          "assignments": [
-            {
-              "id": "ba4ad6d0-9604-55cc-8d47-83ba397d9a4b",
-              "name": "step",
-              "value": "={{ 'investigation-step' }}",
-              "type": "string"
-            },
-            {
-              "id": "c2508f03-8f04-546e-bfd0-dccfde42da46",
-              "name": "status",
-              "value": "={{ $json.output?.status ?? 'error' }}",
-              "type": "string"
-            },
-            {
-              "id": "4aff6546-e2a7-5a6b-a060-d67e7a68e280",
-              "name": "outcome",
-              "value": "={{ 'investigation_failed' }}",
-              "type": "string"
-            }
-          ]
-        },
-        "includeOtherFields": false,
-        "options": {}
-      },
       "id": "7571e4e0-ffb7-5dce-b455-ee86306df053",
       "position": [
-        5520,
-        600
+        5640,
+        -120
       ]
     },
     {
@@ -1003,7 +1002,7 @@
           "conditions": [
             {
               "id": "81d9e4c4-9a71-5120-ae76-80e40e2bb70e",
-              "leftValue": "={{ $json.output?.continue === true }}",
+              "leftValue": "={{ $('Investigation').first().json.output?.continue === true }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -1031,7 +1030,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-check-input",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ finding: $('To finding').first().json.output.check_finding, investigation: $json.output }) }}",
+        "jsonBody": "={{ JSON.stringify({ finding: $('To finding').first().json.output.check_finding, investigation: $('Investigation').first().json.output }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -1571,6 +1570,36 @@
       ]
     },
     {
+      "name": "Submit went on",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b0f1a6c2-4d7e-5a39-8c15-2e6f93d1a7b4",
+              "name": "outcome",
+              "value": "={{ $('Submit').first().json.output?.outcome ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "7c2e94d8-1a05-5f6b-b3e7-90a4d5c18e26",
+              "name": "went_on",
+              "value": "={{ true }}",
+              "type": "boolean"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "e8a53b17-6c90-5d42-a1f8-3b7d02c94e5a",
+      "position": [
+        9120,
+        -180
+      ]
+    },
+    {
       "name": "Stopped, submit answer",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1592,7 +1621,7 @@
             {
               "id": "a23fcc2c-6bcd-5ce3-a774-8ed06c2e30b1",
               "name": "outcome",
-              "value": "={{ $('Submit').first().json.output?.outcome ?? 'step_failed' }}",
+              "value": "={{ $('Submit').first().json.output?.outcome ?? null }}",
               "type": "string"
             }
           ]
@@ -1782,7 +1811,7 @@
         "url": "http://host.docker.internal:5199/steps/run-ledger",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ call: 'finish_run', run_key: $json.run_key, workflow_name: 'oncall', stop: { step: $json.step, status: $json.status, outcome: $json.outcome }, report: $('Report').isExecuted ? $('Report').first().json : null }) }}",
+        "jsonBody": "={{ JSON.stringify({ call: 'finish_run', run_key: $json.run_key, workflow_name: 'oncall', stop: $json.went_on === true ? null : { step: $json.step, status: $json.status, outcome: $json.outcome }, report: $('Report').isExecuted ? $('Report').first().json : null }) }}",
         "options": {
           "timeout": 100000,
           "response": {
@@ -2176,25 +2205,36 @@
       "main": [
         [
           {
-            "node": "Investigation failed?",
+            "node": "Investigation check",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Investigation failed?": {
+    "Investigation check": {
       "main": [
         [
           {
-            "node": "Stopped, investigation failed",
+            "node": "Investigation check passed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Investigation check passed?": {
+      "main": [
+        [
+          {
+            "node": "Investigation went on?",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Investigation went on?",
+            "node": "Stopped, step answer",
             "type": "main",
             "index": 0
           }
@@ -2408,7 +2448,7 @@
       "main": [
         [
           {
-            "node": "Stopped, submit answer",
+            "node": "Submit went on",
             "type": "main",
             "index": 0
           }
@@ -2480,7 +2520,7 @@
         ]
       ]
     },
-    "Stopped, investigation failed": {
+    "Submit went on": {
       "main": [
         [
           {
