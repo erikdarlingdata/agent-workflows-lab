@@ -298,7 +298,8 @@ def case_failed_log_read(wf, mode):
     return problems + differences("failed read " + mode + " rows", [r["row"] for r in logs], reads)
 
 
-LOG_CUT = 1224  # the width of the longest line in the answers below
+LOG_PREFIX = flow_driver.step_records.NO_LOG + ": "
+LOG_CUT = 1224  # the cut of the node, in code points: lite_to_gate cuts at 200 after it hides the token (the morning-check export too)
 BREAKS = ["\n", "\r\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", " ", " "]  # every break the node splits on
 BLANKS = ["", " ", "\t", " ", " ", " ", "　", "\x1f", "\x85", " ", "\n"]
 NOT_BLANK = ["﻿", "​"]  # str.strip of Python does not take these as blank, and the node's pattern does not either
@@ -419,6 +420,30 @@ def generated_answers(count, seed=218):
             answer["status"] = "error"
         made.append(answer)
     return made
+
+
+def entry_problems(answer, got, want):
+    """Also used by test_morning_check_workflow.py (the morning check export still writes the text of a failed read in a node).
+    How the entry of the export (got) differs from the one the driver writes (want), for one answer. The driver writes the text of
+    #192 with the escapes of mc.shown and no cut, and lite_to_gate hides the token and cuts at 200 after it reads the entry; the node
+    writes the raw line cut at 1224 code points. So the text of the node, escaped as the driver escapes, is the driver's text, up to
+    the cut."""
+    if want != flow_driver.step_records.failed_log(answer):  # a collection_log that the answer gave: kept as it is, by both
+        return [] if got == want else [f"the collection_log is {got!r}, the driver keeps {want!r}"]
+    if not (isinstance(got, dict) and set(got) == {"status", "message"} and isinstance(got["message"], str)
+            and got["message"].startswith(LOG_PREFIX)):
+        return [f"the entry is {got!r}, the driver writes {want!r}"]
+    body = got["message"][len(LOG_PREFIX):]
+    line = flow_driver.step_records.stop_line(answer) or flow_driver.step_records.NO_STOP_LINE
+    shown = LOG_PREFIX + flow_driver.step_records.mc.shown(body)
+    cut = len(line) > LOG_CUT
+    if got["status"] != want["status"]:
+        return [f"the status is {got['status']!r}, the driver writes {want['status']!r}"]
+    if cut and len(body) != LOG_CUT:
+        return [f"the line is cut at {len(body)} code points, not {LOG_CUT}"]
+    if (not cut and shown != want["message"]) or (cut and not want["message"].startswith(shown)):
+        return [f"the text is {got['message'][:120]!r}, the driver writes {want['message'][:120]!r}"]
+    return []
 
 
 def evaluate_logs(wf, answers):
