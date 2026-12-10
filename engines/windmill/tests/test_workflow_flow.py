@@ -28,6 +28,8 @@ BUILDER = load(WINDMILL / "workflow_flow.py", "workflow_flow")
 PUSH = load(WINDMILL / "push.py", "push_for_workflow")
 WORKFLOW_FILE = ROOT / "workflows" / "morning-check.json"
 DOC = json.loads(WORKFLOW_FILE.read_text(encoding="utf-8"))
+# GW37 (#148): the file that sets ledger.report_before_start true (#147 part 9b)
+CHANGE_REVIEW = json.loads((ROOT / "workflows" / "change-review.json").read_text(encoding="utf-8"))
 SIGNED = {"token": "aaa.bbb.ccc"}
 
 
@@ -155,8 +157,12 @@ def wait_problems(flow):
 
 def stop_problems(flow, report_first):
     """A stop after start_run must reach `report`: a list further up holds the first report module after the nest. A stop
-    before start_run raises for a failure."""
+    before start_run raises for a failure. GW37: the copy of `report` for a run that never started (report_before_start) holds
+    the first report module as `<id>_at_<id of the stop>`, so a stop of that copy reaches it too."""
     problems = []
+
+    def reports(mid):
+        return mid == report_first or re.fullmatch(re.escape(report_first) + r"_at_[A-Za-z0-9_]+", mid) is not None
 
     def go(ms, trail):
         for i, m in enumerate(ms):
@@ -168,7 +174,7 @@ def stop_problems(flow, report_first):
                     before_start = any(contains(b["modules"], "start_run") for b in v["branches"])
                     if before_start and raises is not True:
                         problems.append(f"{m['id']}: a stop before start_run must end the run")
-                    if not before_start and not raises and not any(any(x["id"] == report_first for x in lst) for lst, _ in here):
+                    if not before_start and not raises and not any(any(reports(x["id"]) for x in lst) for lst, _ in here):
                         problems.append(f"{m['id']}: a stop that does not reach report")
             go(children(m), here)
     go(flow["value"]["modules"], [])
@@ -897,6 +903,172 @@ class SmokeCases(unittest.TestCase):
         self.assertEqual([s for s, _ in walk.calls], ["morning-check-run-window", "run-ledger"])
 
 
+# ---- GW37 (#148): ledger.report_before_start, built for workflows/change-review.json (#147 part 9b). The rule is the one of
+# engines/langgraph/interpreter.py: a clean stop (ok or empty, GW37b) with the default on_false at or before start_after runs the
+# report with no start_run and no finish_run; a stop with any other status runs no report and fails the run (GW37a); an `end` stop
+# there ends the run with no report (GW34); a failure of the report fails the run. The key false or left out builds today's flow.
+REPORT_STEP = "change-review-write-run-report"
+
+
+def clean_stop(status, outcome="no_change"):
+    return {"status": status, "continue": False, "output": {"status": status, "continue": False, "outcome": outcome}}
+
+
+def planted_builder(old, new):
+    """A copy of workflow_flow.py with the text `old` made `new`, which must occur once. The copy keeps the real path, from which
+    the builder finds the checker."""
+    path = WINDMILL / "workflow_flow.py"
+    text = path.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise AssertionError(f"the planted text occurs {text.count(old)} times in workflow_flow.py: {old[:80]!r}")
+    module = types.ModuleType("workflow_flow_planted")
+    module.__file__ = str(path)
+    exec(compile(text.replace(old, new), str(path), "exec"), module.__dict__)
+    return module
+
+
+# The plants of GW37, (name, old text of workflow_flow.py, new text, the case of ReportFirstCases that must fail): each puts an old
+# behaviour back.
+REPORT_FIRST_PLANTS = [
+    ("the old refusal of the key", "    b = Builder(doc)\n",
+     '    if doc["ledger"].get("report_before_start") is True:\n        raise ValueError("report_before_start true is not built")\n'
+     "    b = Builder(doc)\n", "case_a_clean_stop_runs_the_report"),
+    ("a stop before start_run ends the run with no report", "on_stop=never_started if report_first else None", "on_stop=None",
+     "case_a_clean_stop_runs_the_report"),
+    ("the copy of the report keeps the ids of the report", "        mid += self.suffix\n", "", "case_a_clean_stop_runs_the_report"),
+    ("a failure stop runs the report", "        record = b.stop_record(eid, scope, True)\n",
+     "        record = b.stop_record(eid, scope, False)\n", "case_a_failure_stop_runs_no_report"),
+    ("a failure of the report goes unseen", '            if report_stop:\n                given["report_stop"] = js(report_stop)\n', "",
+     "case_a_failure_of_the_report_fails_the_run"),
+    ("an end stop runs the report", 'on_stop(eid, scope) if on_stop and e.get("on_false", "stop") == "stop"', "on_stop(eid, scope) if on_stop",
+     "case_an_end_stop_runs_no_report"),
+    ("an id after the stop is read as one that ran", "        if self.not_run is None or not isinstance(text, str) or text.startswith(\"$\"):\n",
+     "        if True:\n", "case_a_stop_before_start_after_reads_the_entries_after_it_as_null"),
+    ("the key false builds the report copy too", 'report_first = ledger.get("report_before_start") is True and bool(doc["report"])',
+     'report_first = bool(doc["report"])', "case_the_key_false_or_left_out_builds_the_flow_of_today"),
+]
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
+class ReportFirstCases(unittest.TestCase):
+    """GW37 on workflows/change-review.json and copies of it, built by BUILDER or by a planted builder. Each case_ method takes the
+    builder and fails with an assertion (no subtests, so that a plant's failure reaches its test)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.node = subprocess.Popen(["node", "-e", JS_EVAL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.node.stdin.close()
+        cls.node.wait(timeout=10)
+        cls.node.stdout.close()
+
+    WINDOW = ok(ledger_run_key="windmill:abc", as_of="2026-03-10T12:00:00Z", window_hours=48, scheduled_for=None, started_by="manual")
+
+    def run_file(self, builder, doc=None, **answers):
+        """The file (or a copy) built by `builder` and run with the fake runner: an empty server list, and each step answers ok unless
+        `answers` names it (the ledger: started, then ok). Returns (the walk, the result of the run, the message of a failure)."""
+        said = {"start_run": ok(decision="started"), "finish_run": ok(run_status="succeeded")}
+        base = {"change-review-run-window": self.WINDOW, "morning-check-list-servers": ok(servers=[], rows=[]),
+                "change-review-plan": ok(sets=[]), LEDGER: lambda body: said[body["call"]]}
+        walk = Smoke(self.node, {**base, **answers})
+        try:
+            return walk, walk.modules(builder.build(doc or CHANGE_REVIEW)["value"]["modules"], {}, {}), None
+        except (Stopped, RuntimeError) as problem:
+            return walk, None, str(problem)
+
+    @staticmethod
+    def steps(walk):
+        return [s for s, _ in walk.calls if s != LEDGER]
+
+    @staticmethod
+    def ledger_calls(walk):
+        return [b["call"] for s, b in walk.calls if s == LEDGER]
+
+    def case_a_clean_stop_runs_the_report(self, builder):
+        for status in ("ok", "empty"):
+            plan = clean_stop(status)
+            walk, result, failure = self.run_file(builder, **{"change-review-plan": plan})
+            self.assertIsNone(failure, status)
+            self.assertEqual(self.steps(walk), ["change-review-run-window", "morning-check-list-servers", "change-review-plan", REPORT_STEP])
+            self.assertEqual(self.ledger_calls(walk), [], status)
+            self.assertEqual(result, {"stop": {"step": "plan", "status": status, "outcome": "no_change"}, "stopped": "no_change"})
+            # the report gets the plan's whole answer, and null for the set loop, which did not run
+            self.assertEqual(walk.calls[-1][1], {"run_key": "windmill:abc", "as_of": "2026-03-10T12:00:00Z", "plan": plan, "sets": None})
+
+    def case_a_failure_stop_runs_no_report(self, builder):
+        for status in ("error", "unavailable", "precondition", "not_collected", None):
+            plan = {"error": {"message": "the runner did not answer"}} if status is None else {**clean_stop(status), "status": status}
+            walk, _, failure = self.run_file(builder, **{"change-review-plan": plan})
+            self.assertRegex(failure or "", f"^plan stopped the run with status {status or 'error'}")
+            self.assertEqual(self.steps(walk), ["change-review-run-window", "morning-check-list-servers", "change-review-plan"], status)
+            self.assertEqual(self.ledger_calls(walk), [], status)
+
+    def case_a_failure_of_the_report_fails_the_run(self, builder):
+        failed = {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "outcome": "not_written"}}
+        walk, _, failure = self.run_file(builder, **{"change-review-plan": clean_stop("ok"), REPORT_STEP: failed})
+        self.assertRegex(failure or "", "^run_report stopped the run with status error")
+        self.assertEqual(self.steps(walk)[-1], REPORT_STEP)
+        self.assertEqual(self.ledger_calls(walk), [])
+
+    def case_an_end_stop_runs_no_report(self, builder):
+        walk, result, failure = self.run_file(builder, **{"change-review-run-window": clean_stop("ok", "no_window")})
+        self.assertIsNone(failure)
+        self.assertEqual(self.steps(walk), ["change-review-run-window"])
+        self.assertEqual(result, {"stop": {"step": "window", "status": "ok", "outcome": "no_window"}, "stopped": "no_window"})
+
+    def case_a_stop_before_start_after_reads_the_entries_after_it_as_null(self, builder):
+        doc = copy.deepcopy(CHANGE_REVIEW)
+        next(e for e in doc["parts"] if e["id"] == "listed").pop("on_false")
+        walk, result, failure = self.run_file(builder, doc, **{"morning-check-list-servers": clean_stop("empty", "no_server")})
+        self.assertIsNone(failure)
+        self.assertEqual(self.steps(walk), ["change-review-run-window", "morning-check-list-servers", REPORT_STEP])
+        self.assertEqual(walk.calls[-1][1], {"run_key": "windmill:abc", "as_of": "2026-03-10T12:00:00Z", "plan": None, "sets": None})
+        self.assertEqual(result["stopped"], "no_server")
+
+    def case_the_key_false_or_left_out_builds_the_flow_of_today(self, builder):
+        off, gone = copy.deepcopy(CHANGE_REVIEW), copy.deepcopy(CHANGE_REVIEW)
+        off["ledger"]["report_before_start"] = False
+        del gone["ledger"]["report_before_start"]
+        self.assertEqual(builder.build(off), builder.build(gone))
+        self.assertNotIn("_at_", json.dumps(builder.build(off)))
+        walk, result, failure = self.run_file(builder, off, **{"change-review-plan": clean_stop("ok")})
+        self.assertIsNone(failure)
+        self.assertEqual(self.steps(walk), ["change-review-run-window", "morning-check-list-servers", "change-review-plan"])
+        self.assertEqual(result, {"stop": {"step": "plan", "status": "ok", "outcome": "no_change"}, "stopped": "no_change"})
+        # a run that starts is the same with the key true and false: start_run, the report, finish_run
+        runs = [self.run_file(builder, one) for one in (off, CHANGE_REVIEW)]
+        self.assertEqual(runs[0][0].calls, runs[1][0].calls)
+        self.assertEqual(self.ledger_calls(runs[1][0]), ["start_run", "finish_run"])
+        self.assertEqual(self.steps(runs[1][0])[-1], REPORT_STEP)
+
+    def test_a_clean_stop_at_start_after_runs_the_report_with_no_start_run_and_no_finish_run(self):
+        self.case_a_clean_stop_runs_the_report(BUILDER)
+
+    def test_a_failure_stop_at_start_after_runs_no_report_and_no_ledger_call(self):
+        self.case_a_failure_stop_runs_no_report(BUILDER)
+
+    def test_a_failure_of_the_report_of_a_run_that_never_started_fails_the_run(self):
+        self.case_a_failure_of_the_report_fails_the_run(BUILDER)
+
+    def test_an_end_stop_before_start_run_ends_the_run_with_no_report(self):
+        self.case_an_end_stop_runs_no_report(BUILDER)
+
+    def test_a_stop_before_start_after_runs_the_report_and_reads_the_entries_after_the_stop_as_null(self):
+        self.case_a_stop_before_start_after_reads_the_entries_after_it_as_null(BUILDER)
+
+    def test_report_before_start_false_or_left_out_keeps_the_flow_of_today(self):
+        self.case_the_key_false_or_left_out_builds_the_flow_of_today(BUILDER)
+
+    def test_plant_each_defect_of_report_before_start_fails_its_case(self):
+        for name, old, new, case in REPORT_FIRST_PLANTS:
+            with self.subTest(plant=name):
+                builder = planted_builder(old, new)
+                with self.assertRaises(Exception, msg=f"{case} passes with the plant: {name}"):
+                    getattr(self, case)(builder)
+
+
 # GW28 and GW29 of #243: a check that refused an answer, then an answer whose check did not run for its size or got no answer,
 # then the cancel of the deadline job. The 413 of the runner is the answer that GW29 gives it, with its marker.
 CHECK_REFUSED = {"status": "ok", "continue": False,
@@ -1180,30 +1352,16 @@ class RuleCases(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "named iter"):
             BUILDER.build(doc)
 
-    def test_the_builder_refuses_ledger_report_before_start_true_until_part_9_builds_it(self):
-        # GW37 (#148): only the LangGraph interpreter reads the key. A file with it true must not build a flow that runs as if it were false.
-        def refuses(builder):
-            doc = copy.deepcopy(DOC)
-            doc["ledger"]["report_before_start"] = True
-            try:
-                builder.build(doc)
-            except ValueError as e:
-                return "report_before_start true is not built yet" in str(e)
-            return False
-
-        self.assertTrue(refuses(BUILDER))
-        doc = copy.deepcopy(DOC)
-        doc["ledger"]["report_before_start"] = False
-        self.assertEqual(BUILDER.build(doc), BUILDER.build(DOC))  # false is the default: the same flow
-        # the plant: the refusal taken out (the copy keeps its real path, which the checker's path is found from)
-        path = WINDMILL / "workflow_flow.py"
-        text = path.read_text(encoding="utf-8")
-        old = 'if doc["ledger"].get("report_before_start") is True:'
-        self.assertEqual(text.count(old), 1)
-        module = types.ModuleType("workflow_flow_planted")
-        module.__file__ = str(path)
-        exec(compile(text.replace(old, "if False:"), str(path), "exec"), module.__dict__)
-        self.assertFalse(refuses(module))
+    def test_the_built_flow_of_the_change_review_keeps_the_rules_and_its_report_copy_reaches_report(self):
+        # GW37 (#148, #147 part 9b): workflows/change-review.json sets report_before_start. It has no approval, so no wait rule.
+        flow, report = BUILDER.build(CHANGE_REVIEW), CHANGE_REVIEW["report"][0]["id"]
+        rules = (module_problems(flow, CHANGE_REVIEW) + call_problems(flow, CHANGE_REVIEW) + transform_problems(flow) + loop_problems(flow)
+                 + stop_problems(flow, report) + finish_problems(flow) + continue_problems(flow) + setting_problems(flow)
+                 + whole_body_problems(flow, CHANGE_REVIEW) + now_problems(flow, CHANGE_REVIEW) + ledger_stop_problems(flow)
+                 + identity_problems(flow))
+        self.assertEqual(rules, [])
+        self.assertIn(f"{report}_at_plan", ids_of(flow))
+        self.assertEqual(len(ids_of(flow)), len(list(walk(flow["value"]["modules"]))))  # each module id is one name in the flow
 
     def test_the_builder_refuses_a_constant_that_is_not_finite_and_a_body_key_that_sets_a_prototype(self):
         for bad in (float("nan"), float("inf")):
