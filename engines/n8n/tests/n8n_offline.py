@@ -65,6 +65,7 @@ class Evaluator:
     def close(self):
         self.proc.stdin.close()
         self.proc.wait(timeout=10)
+        self.proc.stdout.close()
 
 
 class Run:
