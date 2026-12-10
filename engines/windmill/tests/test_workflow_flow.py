@@ -495,6 +495,99 @@ class SmokeCases(unittest.TestCase):
         self.assertIn("now: results.listed_continues?.approvals_now?.now", rebuild)
         self.assertIn("now: results.approvals_now?.now", transforms(find(BUILDER.build(DOC), "wait_for_approval"))["rebuild"]["expr"])
 
+    def ledger_bodies(self, flow, answers):
+        return [b for s, b in self.run_flow(flow, answers).calls if s == "run-ledger"]
+
+    def test_start_run_sends_scheduled_for_and_started_by_from_the_paths_of_the_file_and_null_for_a_key_it_leaves_out(self):
+        # GW21 (#222): each key is a path read like run_key, so the two values here differ from each other and from the run key.
+        window = ok(window_end="2026-12-05T06:00:00Z", window_hours=24, expected_collectors=["c1"], ledger_run_key="k", run_key="k",
+                    rerun=None, scheduled_for="2026-12-05T05:30:00Z", started_by="schedule")
+        answers = {"morning-check-run-window": window}
+        body = self.ledger_bodies(BUILDER.build(DOC), answers)[0]
+        self.assertEqual((body["run_key"], body["scheduled_for"], body["started_by"]), ("k", "2026-12-05T05:30:00Z", "schedule"))
+        gone = copy.deepcopy(DOC)
+        del gone["ledger"]["scheduled_for"]
+        body = self.ledger_bodies(BUILDER.build(gone), answers)[0]
+        self.assertEqual((body["scheduled_for"], body["started_by"]), (None, "schedule"))
+        gone = copy.deepcopy(DOC)
+        del gone["ledger"]["started_by"]
+        body = self.ledger_bodies(BUILDER.build(gone), answers)[0]
+        self.assertEqual((body["scheduled_for"], body["started_by"]), ("2026-12-05T05:30:00Z", None))
+        # a path may also be a $ value of the run, as run_key may
+        own = copy.deepcopy(DOC)
+        own["ledger"]["started_by"] = "$run.trigger"
+        self.assertEqual(self.ledger_bodies(BUILDER.build(own), answers)[0]["started_by"], "manual")
+        # the finish call carries neither
+        self.assertNotIn("scheduled_for", self.ledger_bodies(BUILDER.build(DOC), answers)[1])
+
+    def test_finish_run_sends_the_whole_answer_of_the_report_step_the_file_names_and_no_report_for_a_file_that_names_none(self):
+        # GW22a (#222): the step named by ledger.report, not the last entry of report.
+        written = ok(findings_complete=True, md_path="r.md")
+        history = {"status": "ok", "continue": True, "output": {"continue": True, "history": "h"}}
+        answers = {"morning-check-write-report-with-ledger": written, "morning-check-finding-history": history}
+        self.assertEqual(self.ledger_bodies(BUILDER.build(DOC), answers)[1]["report"], written)
+        named = copy.deepcopy(DOC)
+        named["ledger"]["report"] = "history"
+        self.assertEqual(self.ledger_bodies(BUILDER.build(named), answers)[1]["report"], history)
+        none = copy.deepcopy(DOC)
+        del none["ledger"]["report"]
+        self.assertIsNone(self.ledger_bodies(BUILDER.build(none), answers)[1]["report"])
+
+    def test_a_clean_stop_in_parts_followed_by_a_failed_report_write_gives_finish_run_the_failed_write(self):
+        # GW23 (#222): after a clean stop in parts, report still runs, and the failed write is the night's stop.
+        doc = stop_doc()
+        flow = BUILDER.build(doc)
+        clean = {"morning-check-list-servers": {"status": "empty", "continue": False, "output": {"outcome": "no_servers"}}}
+        failed = {"morning-check-write-report-with-ledger": {"status": "error", "continue": False}}
+        walk = Smoke(self.node, dict(ANSWERS, **clean, **failed))
+        with self.assertRaisesRegex(Stopped, "write stopped the run with status error"):
+            walk.modules(flow["value"]["modules"], {}, {})
+        self.assertEqual(walk.calls[-1][1]["stop"], {"step": "write", "status": "error", "outcome": None})
+        # the first failure stays when a later stop fails too, and the first clean stop stays when a later stop is clean
+        both = {"morning-check-list-servers": {"status": "error", "continue": False}, **failed}
+        walk = Smoke(self.node, dict(ANSWERS, **both))
+        with self.assertRaisesRegex(Stopped, "listed stopped the run with status error"):
+            walk.modules(flow["value"]["modules"], {}, {})
+        self.assertEqual(walk.calls[-1][1]["stop"]["step"], "listed")
+        later = {"morning-check-write-report-with-ledger": {"status": "empty", "continue": False, "output": {"outcome": "none"}}}
+        walk = Smoke(self.node, dict(ANSWERS, **clean, **later))
+        walk.modules(flow["value"]["modules"], {}, {})
+        self.assertEqual(walk.calls[-1][1]["stop"], {"step": "listed", "status": "empty", "outcome": "no_servers"})
+
+    def test_a_step_level_when_runs_the_step_when_the_output_of_the_named_step_continues_and_skips_it_otherwise(self):
+        # N1 of PR 207: the file of the morning check has no step-level when, so no case built one.
+        doc = copy.deepcopy(DOC)
+        next(e for e in doc["parts"] if e["id"] == "variants_input")["when"] = "build"
+        flow = BUILDER.build(doc)
+        # the runner's own continue is false and the output's is true: the step runs
+        failed_read = {"morning-check-build-findings": {"status": "error", "continue": False,
+                                                         "output": {"continue": True, "findings": [{"id": "f1", "investigate": {}}]}}}
+        self.assertIn("morning-check-variants-input", [s for s, _ in self.run_flow(flow, failed_read).calls])
+        # the runner's continue is true and the output's is false: the step is skipped, and nothing calls it
+        refused = {"morning-check-build-findings": {"status": "ok", "continue": True, "output": {"continue": False, "findings": []}}}
+        self.assertNotIn("morning-check-variants-input", [s for s, _ in self.run_flow(flow, refused).calls])
+
+    def test_two_stops_in_one_list_give_finish_run_the_stop_of_the_inner_one(self):
+        # N1 of PR 207: the export of the arm of the first stop carries the stop of the nest inside it.
+        doc = stop_doc()
+        next(e for e in doc["parts"] if e["id"] == "build").pop("on_false")
+        flow = BUILDER.build(doc)
+        self.assertEqual(all_problems(flow, doc, DOC["report"][0]["id"]), [])
+        walk = Smoke(self.node, dict(ANSWERS, **{"morning-check-build-findings": {"status": "error", "continue": False}}))
+        with self.assertRaisesRegex(Stopped, "build stopped the run with status error"):
+            walk.modules(flow["value"]["modules"], {}, {})
+        steps = [s for s, _ in walk.calls]
+        self.assertIn("morning-check-write-report-with-ledger", steps)
+        self.assertNotIn("investigation-step", steps)
+        self.assertEqual(walk.calls[-1][1]["stop"], {"step": "build", "status": "error", "outcome": None})
+
+    def test_the_rebuild_of_the_wait_holds_the_clock_of_the_first_build_and_no_resume_url(self):
+        # N1 of PR 207: wait_step.py refuses a rebuild with a resume_url and adds the link of its own job, and the walk stubs it.
+        rebuild = self.run_flow(BUILDER.build(DOC), {}).waits[0]["rebuild"]
+        self.assertRegex(rebuild["now"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertNotIn("resume_url", rebuild)
+        self.assertEqual(set(rebuild), set(next(e for e in DOC["parts"] if e["id"] == "approvals")["in"]) - {"resume_url"})
+
 
 class ScriptCases(unittest.TestCase):
     """The small scripts that only the built flow runs, each one with the answers that its rules give (M3 of PR 207: a change to
@@ -525,11 +618,18 @@ class ScriptCases(unittest.TestCase):
             self.assertEqual(main("s", {"status": status}, True)["stop"]["status"], status)
         self.assertEqual(main("s", {"status": "error"}, False)["stop"]["status"], "error")
 
-    def test_first_stop_gives_the_stop_of_parts_before_the_stop_of_report_and_fails_for_any_status_but_ok_or_empty(self):
+    def test_first_stop_gives_the_first_failure_else_the_first_clean_stop_and_fails_for_any_status_but_ok_or_empty(self):
+        # GW23 (#222): a failure of report replaces a clean stop of parts, and nothing replaces a failure.
         main = self.first_stop.main
         parts, report = {"step": "a", "status": "ok"}, {"step": "b", "status": "error"}
         self.assertEqual(main(parts, report, {"status": "ok"}),
-                         {"stop": parts, "failed": False, "message": None, "report": {"status": "ok"}})
+                         {"stop": report, "failed": True, "message": "b stopped the run with status error", "report": {"status": "ok"}})
+        later_clean = {"step": "c", "status": "empty"}
+        self.assertEqual(main(parts, later_clean)["stop"], parts)
+        self.assertEqual(main(parts, later_clean)["failed"], False)
+        early_failure = {"step": "d", "status": "timeout"}
+        self.assertEqual(main(early_failure, report)["stop"], early_failure)
+        self.assertEqual(main(early_failure, later_clean)["stop"], early_failure)
         self.assertEqual(main(None, report, None), {"stop": report, "failed": True, "message": "b stopped the run with status error",
                                                     "report": None})
         self.assertEqual(main("x", {"step": "c", "status": "empty"}, ["not", "an", "object"])["failed"], False)
@@ -688,14 +788,29 @@ class RuleCases(unittest.TestCase):
         with self.assertRaises(ValueError):
             BUILDER.build(doc)
 
-    def test_the_builder_refuses_a_report_that_does_not_end_in_the_report_writer_and_a_manual_run_input_named_iter(self):
-        # GW22: the file does not name its report step yet, so finish_run reads only the writer of the morning check.
+    def test_the_builder_refuses_a_file_the_checker_refuses_with_the_reason_of_the_checker_and_a_manual_run_input_named_iter(self):
+        # #222: a ledger.report that is a path (GW22a), and a duplicate id, which the builder's own check words differently.
+        check = load(ROOT / "components" / "workflow-spec" / "check_workflow.py", "check_workflow_for_the_builder_test")
+        names = check.load_names()
+        for report in ("write.output", "window", "$now", "nothing"):
+            doc = copy.deepcopy(DOC)
+            doc["ledger"]["report"] = report
+            reasons = check.evaluate(doc, *names)
+            self.assertEqual(len(reasons), 1, report)
+            with self.assertRaises(ValueError) as raised:
+                BUILDER.build(doc)
+            self.assertIn(reasons[0], str(raised.exception))
         doc = copy.deepcopy(DOC)
-        doc["report"][-1]["step"] = "morning-check-write-report"
-        with self.assertRaisesRegex(ValueError, "GW22"):
+        doc["parts"][1]["id"] = "window"
+        reasons = check.evaluate(doc, *names)
+        self.assertTrue(reasons)
+        with self.assertRaises(ValueError) as raised:
             BUILDER.build(doc)
+        self.assertIn(reasons[0], str(raised.exception))
         # flow_input.iter is the item of a loop, so $run.iter is no input of the run
+        # (the checker refuses $run.iter for a file whose input does not list iter, so the input lists it here)
         doc = copy.deepcopy(DOC)
+        doc["input"] = list(doc.get("input", [])) + ["iter"]
         next(e for e in doc["parts"] if e["id"] == "window")["in"]["rerun"] = "$run.iter"
         with self.assertRaisesRegex(ValueError, "named iter"):
             BUILDER.build(doc)
