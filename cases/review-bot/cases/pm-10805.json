@@ -1,0 +1,27 @@
+{
+ "id": "pm-10805",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10805,
+ "event": "ready",
+ "head_sha": "58218fe75d04fda06e69765c1181572aa1bc5bb9",
+ "base_sha": "42646f030059f4843e58fe97c7de6ab1e1b3ff77",
+ "diff_files": 7,
+ "diff_lines": 448,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "blocker",
+   "summary": "tools/ui-smoke-wpf lock file is still on xunit 4.0.3 and MCP 2.4.0 after the props bump, and CI is red.",
+   "where": "tools/ui-smoke-wpf",
+   "found_by": [
+    "sol",
+    "grok"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [],
+ "source": "catches.md line 227"
+}

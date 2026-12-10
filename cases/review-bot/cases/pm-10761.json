@@ -1,0 +1,41 @@
+{
+ "id": "pm-10761",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10761,
+ "event": "ready",
+ "head_sha": "5e6f79f937aae7a374c1f99d85f443f80c186a02",
+ "base_sha": "fae9f19cca656409f9ad0220daf6dc6540907223",
+ "diff_files": 2,
+ "diff_lines": 78,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "No test covers the untimed rule when a -class filter is used.",
+   "where": "",
+   "found_by": [
+    "sol",
+    "grok"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "Log line says longest first",
+   "found_by": [
+    "sol",
+    "grok"
+   ]
+  },
+  {
+   "summary": "Comment says 'costs nothing'",
+   "found_by": [
+    "sol"
+   ]
+  }
+ ],
+ "source": "catches.md line 186"
+}

@@ -1,0 +1,52 @@
+{
+ "id": "pm-10771",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10771,
+ "event": "ready",
+ "head_sha": "8f51426f222877631e1beadefd9b87afadf75674",
+ "base_sha": "303b22c239aed5fe117efabe696806754a019e6a",
+ "diff_files": 4,
+ "diff_lines": 147,
+ "group": "nits-only",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "nit",
+   "summary": "When the kill fails, cleanup is skipped.",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "Report Image not held (unclear)",
+   "found_by": [
+    "grok"
+   ]
+  },
+  {
+   "summary": "Lock timeout tied to deadlock_timeout",
+   "found_by": [
+    "sol"
+   ]
+  },
+  {
+   "summary": "Idle peer task",
+   "found_by": [
+    "sol"
+   ]
+  },
+  {
+   "summary": "3 nits",
+   "found_by": [
+    "grok",
+    "muse"
+   ]
+  }
+ ],
+ "source": "catches.md line 203"
+}

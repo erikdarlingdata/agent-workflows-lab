@@ -1,0 +1,49 @@
+{
+ "id": "pm-10759",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10759,
+ "event": "ready",
+ "head_sha": "760e8802108a05e54ff1b7fd61e00f31a1dd544d",
+ "base_sha": "7c8546cbd32c897d68c288d6a0ee670449e7ea33",
+ "diff_files": 5,
+ "diff_lines": 354,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "Zero-file test assertions are conditional, so the test can pass without checking.",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  },
+  {
+   "id": "F2",
+   "severity": "should-fix",
+   "summary": "The ceilings sentence keeps the count from before the cut.",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "Pre-existing: reply can exceed 32 KB on a huge database_name",
+   "found_by": [
+    "sol"
+   ]
+  },
+  {
+   "summary": "1 nit",
+   "found_by": [
+    "muse"
+   ]
+  }
+ ],
+ "source": "catches.md line 185"
+}

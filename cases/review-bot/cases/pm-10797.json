@@ -1,0 +1,46 @@
+{
+ "id": "pm-10797",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10797,
+ "event": "ready",
+ "head_sha": "01e3a5b5ede76408dc5eb06d2d6a8908a4d750ba",
+ "base_sha": "f2a98e0a1fb3c3507a75dbd10e509a724fc610bc",
+ "diff_files": 1,
+ "diff_lines": 68,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "The root .editorconfig is not in the analyzer cache key, so deleting it on a warm cache can give a false green.",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "Test gap raised earlier by claude, confirmed",
+   "found_by": [
+    "sol"
+   ]
+  },
+  {
+   "summary": "'Debug outputs' comment is wrong",
+   "found_by": [
+    "sol",
+    "grok"
+   ]
+  },
+  {
+   "summary": "Garbled parenthetical",
+   "found_by": [
+    "muse"
+   ]
+  }
+ ],
+ "source": "catches.md line 232"
+}

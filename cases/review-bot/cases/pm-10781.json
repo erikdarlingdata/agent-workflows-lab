@@ -1,0 +1,26 @@
+{
+ "id": "pm-10781",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10781,
+ "event": "ready",
+ "head_sha": "ed2386b6077ba11e62916b81c704c988cc3a6d68",
+ "base_sha": "99f1dfb55b0f51d1eabea22425c0db23db3a38db",
+ "diff_files": 2,
+ "diff_lines": 39,
+ "group": "nits-only",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "nit",
+   "summary": "The source can empty between the floor probe and the refresh (race confirmed by reading).",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [],
+ "source": "catches.md line 213"
+}
