@@ -64,12 +64,14 @@ from flow_support import (
     read_error_problems,
     redirect_problems,
     refused_read_problems,
+    refused_workflow_file_problems,
     secret_problems,
     ssl_line,
     time_problems,
     timed_problems,
     tls_handshake,
     tls_lines,
+    two_workflow_files_problems,
     windows_stop_problems,
 )
 
@@ -188,7 +190,9 @@ class Push(unittest.TestCase):
         with mock.patch.dict(os.environ, {"WINDMILL_URL": "", "WINDMILL_TOKEN": ""}):
             self.assertEqual(self.push.main(["push", "--dry-run"], out), 0)
         self.assertIn("flow     f/lab/morning_check", out.getvalue())
+        self.assertIn("flow     f/lab/oncall", out.getvalue())
         self.assertIn("schedule f/lab/morning_check_daily (new: enabled False)", out.getvalue())
+        self.assertEqual(out.getvalue().count("schedule "), 1)
 
     def test_a_push_needs_the_three_settings(self):
         out = io.StringIO()
@@ -198,9 +202,10 @@ class Push(unittest.TestCase):
 
     def test_every_inline_file_is_put_in_its_place_and_a_file_outside_the_folder_is_refused(self):
         flows = dict(self.push.flows())
-        text = json.dumps(flows["f/lab/morning_check"])
-        self.assertNotIn("!inline ", text)
-        self.assertIn("def main(step: str", text)
+        self.assertIn("f/lab/oncall", flows)
+        for path in flows:
+            self.assertNotIn("!inline ", json.dumps(flows[path]), path)
+        self.assertIn("def main(step: str", json.dumps(flows["f/lab/morning_check"]))
         with self.assertRaises(self.push.ApiError):
             self.push.resolve_inline({"content": "!inline ../push.py"}, FLOW_DIR)
 
@@ -244,16 +249,13 @@ class Push(unittest.TestCase):
         return code, out.getvalue(), calls
 
     def refused_workflow_docs(self):
-        """(case, file) for a file the checker refuses, a file the builder refuses and a file with no hand flow to take its place."""
+        """(case, file) for a file the checker refuses and a file the builder refuses."""
         base = json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8"))
         checker = copy.deepcopy(base)
         checker["ledger"]["not_a_key"] = "window.output.run_key"
         builder = copy.deepcopy(base)
         next(e for e in builder["parts"] if e["id"] == "window")["in"]["a-b"] = "$run.rerun"
-        no_flow = copy.deepcopy(base)
-        no_flow["workflow"] = "no-such-flow"
-        return (("checker", checker, "refused by check_workflow.py"), ("builder", builder, "cannot be built"),
-                ("no hand flow", no_flow, "no hand flow of the name"))
+        return (("checker", checker, "refused by check_workflow.py"), ("builder", builder, "cannot be built"))
 
     def test_push_says_which_check_refused_a_workflow_file_and_prints_no_flow_for_it(self):
         # #223: push.py takes the verdict of check_workflow.py as its own. Without the refusal a file with a key that the
@@ -294,6 +296,14 @@ class Push(unittest.TestCase):
         self.assertEqual(code, 0, text[:300])
         self.assertEqual(calls[0], ("GET", "/api/w/lab/folders/exists/lab"))
         self.assertIn(("POST", "/api/w/lab/flows/create"), calls)
+
+    def test_the_push_pushes_every_file_of_workflows_and_the_schedule_files_only(self):
+        # #148 part 9: a folder of two files gives two flows, with no hand flow in them, and the schedule of the morning
+        # check only. The on-call flow is new to Windmill and gets no schedule. The plants are in PUSH_PLANTS.
+        self.assertEqual(two_workflow_files_problems(self.push), [])
+
+    def test_a_file_of_workflows_that_the_checker_refuses_stops_the_push_with_its_reason_before_a_call(self):
+        self.assertEqual(refused_workflow_file_problems(self.push), [])
 
     def push_over_a_schedule(self, get_status, get_body, schedules=None):
         """Push over a schedule that is already there, the `schedules/get` answering get_status and get_body. Returns the
