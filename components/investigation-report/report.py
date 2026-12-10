@@ -81,7 +81,9 @@ TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,63}")
 NUMBER_TOKEN = re.compile(r"[0-9A-Za-z+\-.,:/%]{1,40}")
 
-CLOSING = "None of the agent's text is sent. A person must look at this request."
+# No fixed text of this step holds an apostrophe: Lite's maskLiterals masks the text between two apostrophes when a
+# report is read back, which cut the closing sentence of a report (#214).
+CLOSING = "None of the text the agent wrote is sent. A person must look at this request."
 # The text that replaces a fixed text that would be longer than Lite takes.
 SHORT_FIXED_TEXT = "Could not check. The fixed text of this report was too long to send. " + CLOSING
 GENERIC_PART = "a part the agent named"
