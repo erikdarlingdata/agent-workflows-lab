@@ -1551,6 +1551,7 @@ def approval_nodes(step, resume_url, after="approvals", check="approval-check-re
                "ran_out": not verified(c) and (LISTENER_WAKE.get() or wait_ran_out(wait_until))}
         # An answer with neither a header nor a body is no call that came in: the listener sends it at wait_until. Only
         # the check of a call that came in is kept for decide, so the wake's own check never reads as a refused answer.
+        # A flow built by interpreter.py also keeps no check that its runner did not send for --max-body-bytes (wait_sent).
         if answer.get("authorization") is not None or answer.get("body") is not None:
             new["call_check"] = c
         return new
@@ -1561,10 +1562,13 @@ def approval_nodes(step, resume_url, after="approvals", check="approval-check-re
     def decide(s):
         # The claims are the ones check-resume verified, not the ones the answer says it has. A wait that ran out with no
         # verified token passes null for both, so nothing the answer holds reaches decide. resume_check is the output of
-        # the check of the last call that came in, or null when no call came in or that check has no output (a dropped
-        # call), as n8n's `$('Check resume').last().json.output ?? null`. The same check, not the same calls: every POST
-        # the listener takes, and every approval file with a header or a body, is a call that came in, where n8n's Wait
-        # refuses a call with no valid token before "Check resume" runs.
+        # the last check that ran for a call that came in, or null when no call came in or that check has no output (a
+        # dropped call), as n8n's `$('Check resume').last().json.output ?? null`. A call refused for its size is no check
+        # that ran and leaves the one before it (GW28 of #212): the listener answers 413 and `resume --approval` refuses
+        # a body over LISTEN_BODY_MAX before the check, and interpreter.py's wait_sent drops a check not sent for
+        # --max-body-bytes. The same check, not the same calls: every POST the listener takes, and every approval file
+        # with a header or a body, is a call that came in, where n8n's Wait refuses a call with no valid token before
+        # "Check resume" runs.
         ok = verified(s["resume_check"])
         d = step(decide_step, {"requests": s[after]["output"].get("requests"),
                                                    "jwt_payload": out(s["resume_check"]).get("jwt_payload") if ok else None,

@@ -23,7 +23,9 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
 - every runner call goes through `measured` (GW2, GW2b of #212): the steps, the ledger's start_run and the pick-up's restart,
   finish_run (which carries the report), and the approval check and decide. A body over --max-body-bytes is not sent: the
   answer in its place is `error` with outcome `body_too_large`, and what follows is what follows any error answer of that call
-  (a step stops; start_run, the restart and finish_run end the run; a check is not verified; decide answers error).
+  (a step stops; start_run, the restart and finish_run end the run; a check is not verified; decide answers error). A check
+  that is not sent is no check that ran (GW28): decide gets the output of the last check that ran, as after the listener's
+  413 for a body over its cap.
 - `$now` is read once per step run, `$run_at` once per run and kept in the state with the SHA-256 of the file; a pick-up
   under another file is refused. `$run_key` is `<engine>:<execution_id>`, and --thread (the execution id) must be 1 to 40
   letters and digits (run_window.py) before any step.
@@ -300,6 +302,15 @@ def build_from(doc, sha, max_body_bytes):
             measured, resume_url, after=approval["after"], check=approval["check"],
             decide_step=approval["decide"]) if approval else (None, None, None)
 
+        def wait_sent(s):
+            """wait_for_approval, where a check that measured did not send for its size is no check that ran (GW28 of #212):
+            it does not become call_check, so decide gets the output of the last check that ran, as after the listener's 413."""
+            new = wait_for_approval(s)
+            c = new["resume_check"]
+            if c.get("outcome") == TOO_LARGE and not isinstance(c.get("output"), dict):  # the reading of stop_of
+                new.pop("call_check", None)
+            return new
+
         def any_approval(s):
             if s.get("stop") is not None:
                 return END if s["stop"].get("status") in CLEAN else STOPPED
@@ -355,7 +366,7 @@ def build_from(doc, sha, max_body_bytes):
                                                                         after_stop_in_parts}))
         g.add_conditional_edges(FINISH_RUN, any_approval, [WAIT, END, STOPPED] if approval else [END, STOPPED])
         if approval:
-            g.add_node(WAIT, guarded(wait_for_approval))
+            g.add_node(WAIT, guarded(wait_sent))
             g.add_node(DECIDE, guarded(decide))
             g.add_conditional_edges(WAIT, resume_checked, [DECIDE, WAIT])
             chain = [DECIDE] + [e["id"] for e in then] + [END]
