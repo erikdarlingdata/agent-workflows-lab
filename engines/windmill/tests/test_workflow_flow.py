@@ -486,10 +486,14 @@ class SmokeCases(unittest.TestCase):
         walk = self.run_flow(BUILDER.build(DOC), gone)
         self.assertEqual([b for s, b in walk.calls if s == "collection-health-gate"], [{}])
 
-    def test_the_wait_builds_the_input_again_with_the_clock_of_a_step_inside_a_nest(self):
+    def test_the_wait_builds_the_input_again_with_a_clock_that_it_can_read_through_the_nest_of_a_stop(self):
+        # The walk here keeps every result in one table, so it reads a hidden id too: the path itself is what is checked. A module
+        # in a branch arm is readable outside only through the export of that arm (M2 of PR 207).
         walk = self.run_flow(BUILDER.build(stop_doc()), {})
-        self.assertEqual(len(walk.waits), 1)
         self.assertRegex(walk.waits[0]["rebuild"]["now"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        rebuild = transforms(find(BUILDER.build(stop_doc()), "wait_for_approval"))["rebuild"]["expr"]
+        self.assertIn("now: results.listed_continues?.approvals_now?.now", rebuild)
+        self.assertIn("now: results.approvals_now?.now", transforms(find(BUILDER.build(DOC), "wait_for_approval"))["rebuild"]["expr"])
 
 
 class ScriptCases(unittest.TestCase):
