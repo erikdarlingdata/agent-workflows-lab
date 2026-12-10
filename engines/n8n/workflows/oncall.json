@@ -690,7 +690,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-lite-to-gate",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ ...$('Window').first().json.output.entry, collection_logs: { ...($('Window').first().json.output.entry.collection_logs ?? {}), ...Object.fromEntries($('Window').first().json.output.log_reads.map((r, i) => [r.collector, $json.logs[i]?.output?.collection_log ?? { status: 'error', message: 'the log read gave no answer' }])) } }) }}",
+        "jsonBody": "={{ JSON.stringify({ ...$('Window').first().json.output.entry, collection_logs: { ...($('Window').first().json.output.entry.collection_logs ?? {}), ...Object.fromEntries($('Window').first().json.output.log_reads.map((r, i) => [r.collector, ($json.logs[i] ?? {}).output?.collection_log ?? { status: 'error', message: 'the log read gave no answer' }])) } }) }}",
         "options": {
           "timeout": 60000,
           "response": {
