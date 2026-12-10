@@ -166,13 +166,13 @@ SQL_FILES = ("components/overnight-events-reader/test_events.py", "components/ru
 WINDMILL_PLANT_FILES = tuple(f"engines/windmill/tests/test_morning_check_flow_push_plants_{n}.py" for n in (1, 2, 3))
 WINDMILL_FOLDER = "engines/windmill/"
 # What the plant files read or import from outside engines/windmill (a folder ends in a slash, a file does not). The Windmill flow tests
-# (engines/windmill/tests/flow_support.py) read engines/morning-check/config.json, engines/step-runner/steps.json and
-# engines/n8n/workflows/morning-check.json, and import clock_behind and mc_common from engines/morning-check, which import the step
+# (engines/windmill/tests/flow_support.py) read engines/morning-check/config.json and engines/step-runner/steps.json (they read no
+# n8n export since #148 part 9 step L5b), and import clock_behind and mc_common from engines/morning-check, which import the step
 # files of that engine and, through them, components/approval-gate, components/fix-test, components/clean-result-control and the
 # agents of engines/step-runner. A change to any of them can break a plant, so it runs the plant files. Add a path here when
 # flow_support.py reads or imports one (a case runs flow_support in a child process and fails on an imported file this list misses).
-PLANT_INPUTS = ("engines/morning-check/", "engines/step-runner/", "engines/n8n/workflows/morning-check.json",
-                "components/approval-gate/", "components/fix-test/", "components/clean-result-control/")
+PLANT_INPUTS = ("engines/morning-check/", "engines/step-runner/", "components/approval-gate/", "components/fix-test/",
+                "components/clean-result-control/")
 # A pull request that changes one of these also runs 3.13, so each file is installed by a pull request (a pull request runs 3.10 only
 # otherwise, and the 3.10 file is the only one of the two that installs).
 REQUIREMENTS_FILES = (REQUIREMENTS_PY310, REQUIREMENTS_OTHER)

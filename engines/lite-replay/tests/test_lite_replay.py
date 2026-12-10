@@ -551,7 +551,7 @@ class TheNight(unittest.TestCase):
     def test_tools_list_holds_every_tool_that_the_morning_check_calls(self):
         # The three places that name a tool: the MCP Client steps of the n8n workflow, the Lite read of
         # read_collection_log.py, and the allow list of the investigation step.
-        flow = json.loads((LAB / "engines" / "n8n" / "workflows" / "morning-check.json").read_text(encoding="utf-8"))
+        flow = json.loads((LAB / "engines" / "n8n" / "workflows" / "morning-check.generated.json").read_text(encoding="utf-8"))
         called = {n["parameters"]["tool"]["value"] for n in flow["nodes"] if n["type"].endswith("mcpClient")}
         called.add("get_collection_log")
         called |= set(json.loads((LAB / "components" / "investigation-step" / "tools.json").read_text(encoding="utf-8"))["tools"])

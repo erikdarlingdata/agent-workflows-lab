@@ -44,7 +44,7 @@ docker exec n8n-lab wget -O- http://host.docker.internal:5199/health
 
 The command sends no key, so the answer you want is a `401` (wget prints the status line of the refusal): the runner checks the Origin and the Host of a call first, and then refuses a call with no key or a wrong key with `401`, so a `401` shows that the container reaches the runner. A message that wget cannot connect means that it does not. The `401` holds no step names. The runner prints its steps in one line when it starts: the names in `steps.json`, the three components and the six `morning-check-*` steps that `engines/morning-check/README.md` describes.
 
-n8n sends the key from a Header Auth credential: a credential of type Header Auth that is named `Step runner key`, with the header name `X-Step-Runner-Key` and the key as the value, chosen as the authentication of the HTTP Request step. The credential stays in the n8n store, never in a workflow export. Every HTTP Request step of `engines/n8n/workflows/morning-check.json` uses it, and the export holds only the credential name and a placeholder id. `engines/n8n/README.md` says how to create it.
+n8n sends the key from a Header Auth credential: a credential of type Header Auth that is named `Step runner key`, with the header name `X-Step-Runner-Key` and the key as the value, chosen as the authentication of the HTTP Request step. The credential stays in the n8n store, never in a workflow export. Every HTTP Request step of the generated export `engines/n8n/workflows/morning-check.generated.json` uses it, and the export holds only the credential name and a placeholder id. `engines/n8n/README.md` says how to create it.
 
 ### Callers with no key
 
