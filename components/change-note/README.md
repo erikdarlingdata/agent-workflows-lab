@@ -1,18 +1,18 @@
 # change-note
 
-Writes the note of one change from the output of `change-verdict`, and decides nothing. The verdict line is the verdict of `change-verdict`, copied. What the agent wrote can be in the note, and only when its numbers were checked.
+Writes the note of one change from the output of `change-verdict`, and decides nothing. The verdict line is the verdict of `change-verdict`, copied. What the agent wrote can be in the note, and only when its investigation finished (status `ok`) and its numbers were checked.
 
 | Field | Value |
 |---|---|
 | Kind | Fixed step. It reads only its JSON input and makes no call to Lite, to the ledger or to a file. A host step writes the note (step 15). |
-| Input | One JSON object: `server`, `as_of`, `set` (the entry of `change-candidates` `sets`), `gates` (the two gates of step 8, or `null` for a set that was not placed), `verdict` (the whole output of `change-verdict`) and `agent` (what the agent step and the number check returned, or `null`). See "Input". |
+| Input | One JSON object: `server`, `as_of`, `set` (the entry of `change-candidates` `sets`), `gates` (the two gates of step 8, or `null` for a set that was not placed), `verdict` (the whole output of `change-verdict`) `investigation` (the output of `investigation-step`, or `null`) and `number_check` (the output of `number-check`, or `null`). See "Input". |
 | Output | One JSON object: `status`, `continue`, `note` (the note as data, the content of the `.json` file), `markdown` (the same note as text, the content of the `.md` file) and `reasons`. |
 | Status words | `ok` when the note was written. `precondition` when the input is not the shape: every problem is listed, and there is no note. `error` only when the step itself cannot run. The step never returns `empty`, `unavailable` or `not_collected`: a failed gate or a missing read is a verdict of `change-verdict`, and the note says it. |
 | `continue` | True when the note was written. The flow runs this step for every set that got `go` (CR5), so a failed gate writes a "could not check" note. The exit code is `0` when `continue` is true and `1` otherwise. |
 | Changes | Nothing. |
 | Permissions | None. |
 | Time limit | None of its own. It does no I/O apart from its input. The engine must treat a timeout, a crash or any exit code other than `0` as a stop. |
-| Test | `python components/change-note/test_change_note.py`. Each case in `cases.json` holds an input (or a base case with edits) and what the note must say. It plants 35 defects, one at a time, and fails when the case that names a defect does not catch it. |
+| Test | `python components/change-note/test_change_note.py`. Each case in `cases.json` holds an input (or a base case with edits) and what the note must say. It plants 41 defects, one at a time, and fails when the case that names a defect does not catch it. |
 
 ## Lesson
 
@@ -29,7 +29,8 @@ A note is read by a person who wants one word and the numbers behind it. Two thi
 | `set` | Yes | `change_key`, `source`, `change_time`, `state`, `rows` and `windows`, as `change-candidates` wrote them. |
 | `gates` | For a `ready` set | `baseline` and `current_confirm`, each with `status` and `continue`. `null` for a `too_old` or `cannot_place` set, where no gate ran. They must be the gates that `change-verdict` read (`verdict.page.gates`), or the input is a `precondition`: a note must not say "Gate baseline: ok." under a verdict that said the baseline gate failed. |
 | `verdict` | Yes | The output of `change-verdict`. Its `status` must be `ok`, and `verdict` must be the one that `rule` gives. A verdict that did not run is a `precondition`: there is nothing to write. It reads `verdict`, `rule`, `continue`, `reasons`, `per_metric`, `restart`, `listed` and `page` (`server`, `as_of`, `change_key` and `gates`, to tie the note to the verdict). The set's `change_key` must be the verdict's. |
-| `agent` | No | `summary` (the agent's text), `proposed_fix` (text or `null`) and `number_check` (the output of `number-check`: `status`, `continue` and `unsupported`, or `null` when it did not run). `null` when no agent ran. An agent for a verdict that said no agent (`continue` false) is a `precondition`. |
+| `investigation` | No | The output of `investigation-step` as it is, or `null` when the step did not run (a `when` skipped it, or the runner gave no output). The note reads `status`, `result` (`summary`, `proposed_fix` and `could_not_check`) and `tool_data`. No agent ran, and the note says so, when it is `null` and when `result` has no `summary` text. `proposed_fix` of the note is `result.proposed_fix.what`, or `null` when the write-up has none. An answer with status `error` and a summary keeps the summary and is not kept as the explanation. An investigation for a verdict that said no agent (`continue` false) is a `precondition`. The old `agent` input, in which an engine built these rules itself, is gone: no step outside change review took it. |
+| `number_check` | No | The output of `number-check` as it is (`status`, `continue` and `unsupported`), or `null` when the check did not run, because the investigation did not continue or `morning-check-check-input` gave no input for it. |
 
 ## What a note says
 
@@ -42,7 +43,7 @@ The note is Markdown. The lines come in this order. Each rule has a case and a p
 5. **Both gates**, one line each. A set that was not placed says the gates did not run.
 6. **What was not judged**: CPU on every note (no `percent` unit in the check, CR1), and each metric that `change-samples` did not pass to the check.
 7. **The start time**, for a `ready` set only, when it was not read: a restart is then judged only from the rows (a setting that is not dynamic, or that says it needs a restart). A set that was not placed has no such line.
-8. **The explanation**: the agent's text when the number check passed, with the proposed fix on its own line marked "for a person, not run". Otherwise a fixed text: "the number check did not run", or "the number check failed" with the numbers that are not in the data (at most 20). When the verdict asked for no agent: "No explanation was asked for: the data of this change cannot be trusted." When an agent was due and gave nothing: "No explanation was written: the agent step gave no answer."
+8. **The explanation**: the agent's text when the investigation's `status` is `ok` and the number check passed, with the proposed fix on its own line marked "for a person, not run". Otherwise a fixed text: for any investigation status but `ok`, "The explanation was not kept: the investigation did not finish (status ...)." and, when `could_not_check` lists parts, "These parts were not read: ..." (at most 10, each with its tool status; a part is named only when it is a tool that the investigation called, and any other name is shown as "a part the agent named", as `investigation-report` does), no proposed fix; for an `ok` investigation "the number check did not run", or "the number check failed" with the numbers that are not in the data (at most 20). When the verdict asked for no agent: "No explanation was asked for: the data of this change cannot be trusted." When an agent was due and gave nothing: "No explanation was written: the agent step gave no answer."
 
 ## What a note does not say
 

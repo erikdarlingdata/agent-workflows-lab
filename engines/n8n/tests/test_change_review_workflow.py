@@ -207,7 +207,18 @@ def compare_row(got, name, case, options):
     want = d.play(case, **options)
     if d.compact(want) != PARITY["cases"][name]:
         return [f"the reference driver no longer makes the row of parity.json: {oncall.where(d.compact(want), PARITY['cases'][name])}"]
-    return oncall.differences(name, got, want)
+    problems = oncall.differences(name, got, want)
+    # #249: the files of the notes are compared as the text they are, not as the documents they hold: a number that JavaScript wrote as 300
+    # where the driver wrote 300.0 is a note whose text differs by engine, and the compare above reads both as 300.
+    return problems or [f"notes {path}: the text of the file differs from the driver's (#249), first at {text_difference(got['notes'].get(path), want['notes'][path])}"
+                        for path in sorted(want["notes"]) if got["notes"].get(path) != want["notes"][path]]
+
+
+def text_difference(got, want):
+    """Where two texts first differ: the offset and what each holds there."""
+    got = got or ""
+    at = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+    return f"{at}: export {got[max(0, at - 30):at + 20]!r}, driver {want[max(0, at - 30):at + 20]!r}"
 
 
 SCHEDULED = ["noted", "changes-not-watched-read", "server-list-failed"]  # a start_run at each of the three nodes that send one
@@ -459,10 +470,14 @@ PLANTS = [
 ] + [
     # #147 part 10b, CR6: the agent steps. Each plant changes one rule of them.
     ("the agent steps run for a verdict that does not continue", condition_replace("Agent runs?", "$json.output?.continue === true", "true"), ("row", "restart-inside-the-span")),
-    ("the note gets agent null after a continuing verdict", body_replace("Note", "agent: $json.agent_out.agent", "agent: null"), ("row", "noted")),
+    ("the note gets investigation null after a continuing verdict", body_replace("Note", "investigation: $json.agent_out.investigation", "investigation: null"), ("row", "noted")),
     ("the number check is skipped and the text kept", both(reroute("Investigation went on?", 0, "Agent, checked"),
                                                            row_replace("Agent, checked", "agent_out", "$('Number check').first().json.output ?? null",
                                                                        "{ status: 'ok', continue: true, unsupported: [] }")), ("row", "agent-invented-number")),
+    # #147 part 10c: the bodies are paths and constants. A number check that did not run is JSON null, not an empty object, and check-input
+    # gets the check_finding of the verdict, not a record that the export builds.
+    ("the number check that did not run is sent as an empty object", row_replace("Agent, no check", "agent_out", "number_check: null", "number_check: {}"),
+     ("row", "agent-step-times-out")),
 ] + [
     # the general rules
     ("the webhook has no key", lambda wf: node(wf, "Run by webhook")["parameters"].update(authentication="none"), ("static", None)),

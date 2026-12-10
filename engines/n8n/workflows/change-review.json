@@ -2931,39 +2931,6 @@
       ]
     },
     {
-      "name": "Investigation written?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict"
-          },
-          "conditions": [
-            {
-              "id": "86eb4950-5bb7-5cbf-a39a-d4355cd1c7b1",
-              "leftValue": "={{ typeof $json.output?.result?.summary === 'string' }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      },
-      "id": "31f51ebd-2ff8-58c2-8004-1cc61f839c02",
-      "position": [
-        8160,
-        360
-      ]
-    },
-    {
       "name": "Investigation went on?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -3005,7 +2972,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-check-input",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ finding: { server: $('Verdict').first().json.output.finding.server, data: $('Verdict').first().json.output.page, investigate: { finding: $('Verdict').first().json.output.finding } }, investigation: $json.output }) }}",
+        "jsonBody": "={{ JSON.stringify({ finding: $('Verdict').first().json.output.check_finding, investigation: $json.output }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -3109,7 +3076,7 @@
             {
               "id": "c6cc2be9-4ca3-5fd8-b872-c49c7dcca00f",
               "name": "agent_out",
-              "value": "={{ { agent: null } }}",
+              "value": "={{ { investigation: null, number_check: null } }}",
               "type": "object"
             }
           ]
@@ -3133,7 +3100,7 @@
             {
               "id": "99330820-e0de-5f64-bed1-a6e6da263251",
               "name": "agent_out",
-              "value": "={{ { agent: { summary: $('Investigation').first().json.output.result.summary, proposed_fix: $('Investigation').first().json.output.result.proposed_fix?.what ?? null, number_check: null } } }}",
+              "value": "={{ { investigation: $('Investigation').first().json.output ?? null, number_check: null } }}",
               "type": "object"
             }
           ]
@@ -3157,7 +3124,7 @@
             {
               "id": "d36d9853-0d5b-50d2-8020-37e40a518cf4",
               "name": "agent_out",
-              "value": "={{ { agent: { summary: $('Investigation').first().json.output.result.summary, proposed_fix: $('Investigation').first().json.output.result.proposed_fix?.what ?? null, number_check: $('Number check').first().json.output ?? null } } }}",
+              "value": "={{ { investigation: $('Investigation').first().json.output ?? null, number_check: $('Number check').first().json.output ?? null } }}",
               "type": "object"
             }
           ]
@@ -3180,7 +3147,7 @@
         "url": "http://host.docker.internal:5199/steps/change-note",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ server: $('Server state').first().json.server, as_of: $('Window').first().json.output.as_of, set: $('Set state').first().json.set, gates: $('Analysis').first().json.gates, verdict: $('Verdict').first().json.output, agent: $json.agent_out.agent }) }}",
+        "jsonBody": "={{ JSON.stringify({ server: $('Server state').first().json.server, as_of: $('Window').first().json.output.as_of, set: $('Set state').first().json.set, gates: $('Analysis').first().json.gates, verdict: $('Verdict').first().json.output, investigation: $json.agent_out.investigation, number_check: $json.agent_out.number_check }) }}",
         "options": {
           "timeout": 90000,
           "response": {
@@ -5210,25 +5177,7 @@
       "main": [
         [
           {
-            "node": "Investigation written?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Investigation written?": {
-      "main": [
-        [
-          {
             "node": "Investigation went on?",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Agent, none",
             "type": "main",
             "index": 0
           }

@@ -113,7 +113,7 @@ def rule_problems(got):
     if got.get("status") not in ("ok", "precondition", "error"):
         found.append(f"status {got.get('status')!r} is not a word of this step")
     if got["status"] != "ok":
-        if got.get("continue") is not False or got.get("verdict") is not None or got.get("finding") or got.get("page"):
+        if got.get("continue") is not False or got.get("verdict") is not None or got.get("finding") or got.get("check_finding") or got.get("page"):
             found.append("a step that did not run says something")
         return found
     if got["verdict"] not in VERDICTS:
@@ -126,6 +126,11 @@ def rule_problems(got):
         found.append("continue and the finding disagree: the agent runs exactly when there is a finding")
     if got["finding"] and (got["finding"]["kind"] != "change" or got["finding"]["id"] != "change-" + got["page"]["change_key"][:16]):
         found.append("the finding is not a change finding of this set")
+    # The record that check-input takes as its `finding` (#147 part 10c): the page as the data and the finding to investigate, and
+    # none when there is no finding.
+    wanted = {"server": got["page"]["server"], "data": got["page"], "investigate": {"finding": got["finding"]}} if got["finding"] else None
+    if got.get("check_finding") != wanted:
+        found.append("check_finding is not the server, the page as data and the finding of this verdict, or null when there is no finding")
     if got["page"]["verdict"] != got["verdict"] or got["page"]["per_metric"] != got["per_metric"]:
         found.append("the page does not hold the verdict and the check output of every metric")
     if not got["reasons"]:
@@ -368,6 +373,10 @@ DEFECTS = [
     ("an ok check with no decision is read", "read_result", decision_status_unchecked, "an-ok-check-with-no-decision-is-refused"),
     ("a restart flag that is not Yes or No is read", "restart_flag_problems", lambda change: [], "a-restart-flag-that-is-not-yes-or-no-is-refused"),
     ("samples that do not match their outcomes are read", "samples_agree", lambda names, judged: True, "samples-that-do-not-match-their-outcomes-are-refused"),
+    ("the record for check-input has no page as its data", "check_finding_of",
+     lambda server, page, finding: {"server": server, "data": None, "investigate": {"finding": finding}}, "regression-in-both-windows"),
+    ("the record for check-input has no finding to investigate", "check_finding_of",
+     lambda server, page, finding: {"server": server, "data": page, "investigate": None}, "regression-in-both-windows"),
 ]
 
 
@@ -386,7 +395,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 56)
+        self.assertEqual(len(DEFECTS), 58)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

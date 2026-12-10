@@ -70,6 +70,15 @@ The claim looks for `reports/change-review/<server>/<change_key>.json` before it
 
 For `finish_run` the outcomes of the sets go to `ledger_step.pick_run_status` as they are, with the words of #147 section 2. `ledger_step.CLEAN_OUTCOMES["change-review"]` is `noted`, `already_noted`, `already_reviewed`, `too_recent` and `no_change`: every outcome clean ends the run `succeeded`. `ledger_step.INCOMPLETE_OUTCOMES["change-review"]` is empty: this flow never ends `incomplete`, because the ledger refuses `incomplete` (50022) while the run's own claim is started, which a retry with the same run key meets as `in_progress`. `held` is therefore a word of no clean table and ends the run `failed`, as do any failure word (`changes_not_watched`, `ledger_failed`, `write_failed`, `write_left_file`, `bad_input`, `step_failed`), an empty list and a word of no table.
 
+## The agent steps and the bodies a workflow file can build (#147 part 10c)
+
+For a verdict whose `continue` is true, steps 12 and 13 run `investigation-step`, `morning-check-check-input` and `number-check`, and `change-note` follows. A workflow file has no expressions, so each body is a path or a plain constant per key, one level deep. The reference driver sends these bodies:
+
+- `morning-check-check-input` gets `{"finding": <change-verdict check_finding>, "investigation": <the output of investigation-step>}`. `check_finding` is the record `{server, data, investigate}` that `change-verdict` answers beside `finding` and `page`, so the file passes one path to it. It is null exactly when there is no `finding`.
+- `change-note` gets `server`, `as_of`, `set`, `gates` and `verdict` as before, and `investigation` and `number_check`: the outputs of `investigation-step` and `number-check` as they are, each null when the step did not run. `change-note` holds the rules that the driver held in code before: no agent when `investigation` is null or its write-up has no summary, `proposed_fix` from the write-up's `fix.what` (null when there is none), and the explanation kept only when the investigation's status is `ok` and the number check passed. For any other status the note says the explanation was not kept and names the parts the step could not read.
+
+So an engine passes one path to `check-input` for its `finding` and two paths to `change-note` for the agent steps.
+
 ## Test
 
 `python -B engines/change-review/tests/test_cr_<step>.py` for `run_window`, `read_changes`, `read_samples`, `significance`, `write_note`, `write_run_report` and `ledger`, and `python -B engines/change-review/tests/test_change_review_flow.py` for the whole flow against a replayed change night and a stand-in ledger. Each file runs its cases against a fake Lite (no network, no model, no SQL Server), then plants defects one at a time and fails when the case that names a plant does not catch it.
