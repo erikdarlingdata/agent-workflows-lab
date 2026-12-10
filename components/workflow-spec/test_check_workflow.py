@@ -143,6 +143,8 @@ FIXTURES = {
     "path-run-key--now": ("path-run-key", [
         "path-run-key: ledger.run_key: $now is a reading of the clock", "path-run-key: ledger.scheduled_for: $now is the clock, not a schedule time",
         "path-run-key: ledger.started_by: $now is the clock, not a starter"]),
+    "path-run-key--engine": ("path-run-key", [
+        "path-run-key: ledger.started_by: $engine is the name of the engine, and the ledger step takes only schedule, manual or retry"]),
     "dollar-values--ledger-now-fields": ("dollar-values", [
         "dollar-values: ledger.run_key: $now has no fields", "dollar-values: ledger.scheduled_for: $nowx is not a value of the file"]),
     "dollar-values--empty-field": ("dollar-values", ["dollar-values: parts[0] (window) in: $now has no fields"]),
@@ -422,6 +424,7 @@ PLANTS = [
     ("path-collect", "collect may name an id outside the loop", "check_collect", NO_PROBLEMS, "refused/path-collect"),
     ("path-run-key", "run_key is not checked", "check_run_key", NO_PROBLEMS, "refused/path-run-key"),
     ("path-run-key", "$now is accepted in the ledger start keys", "check_run_key", dropping("check_run_key", "clock"), "refused/path-run-key--now"),
+    ("path-run-key", "$engine is accepted in started_by", "check_run_key", dropping("check_run_key", "$engine is the name"), "refused/path-run-key--engine"),
     ("file-shape", "morning-check needs no ledger report", "REPORT_WORKFLOWS", ("oncall",), "refused/file-shape--report-morning-check"),
     ("file-shape", "oncall needs no ledger report", "REPORT_WORKFLOWS", ("morning-check",), "refused/file-shape--report-oncall"),
     ("file-shape", "every workflow needs a ledger report", "REPORT_WORKFLOWS", ("morning-check", "oncall", "lab-flow"), "valid/path-run-key"),

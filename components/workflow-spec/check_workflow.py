@@ -60,8 +60,13 @@ NOW_IN_LEDGER = {
     "run_key": "$now is a reading of the clock, and finish_run must send the key that start_run sent: give a $ value such as $run_at "
                "or a path to something that ran up to start_after",
     "scheduled_for": "$now is the clock, not a schedule time: give $run_at or a path to the time the run was due",
-    "started_by": "$now is the clock, not a starter: give $engine or a path to the name that started the run",
+    "started_by": "$now is the clock, not a starter: give a path to schedule, manual or retry, the words the ledger step takes, "
+                  "such as window.output.started_by",
 }
+# Why $engine is refused in started_by (GW24b, #227): an engine resolves it to its own name, and the ledger step takes only
+# schedule, manual or retry (STARTED_BY in engines/morning-check/ledger_step.py), so every start_run of the file would fail.
+ENGINE_IN_STARTED_BY = ("$engine is the name of the engine, and the ledger step takes only schedule, manual or retry: give a path "
+                        "to one of them, such as window.output.started_by")
 APPROVAL_KEYS = ("after", "check", "decide", "then")
 ENTRY_KEYS = ("id", "step", "tool", "for_each", "as", "do", "key", "collect", "in", "when", "on_false", "tries", "effect")
 KINDS = ("step", "tool", "for_each")
@@ -692,6 +697,9 @@ def check_run_key(doc, ctx):
                 # An engine resolves these with no clock (GW24, #227): a schedule time or a starter is never the clock, and a
                 # run_key read from it would differ between start_run and finish_run.
                 problems.append(reason(role, f"ledger.{key}", NOW_IN_LEDGER[key]))
+                continue
+            if key == "started_by" and ledger[key] == "$engine":
+                problems.append(reason(role, "ledger.started_by", ENGINE_IN_STARTED_BY))
                 continue
             problems += resolve_path(ledger[key], scope, ctx, f"ledger.{key}", role)
     return problems

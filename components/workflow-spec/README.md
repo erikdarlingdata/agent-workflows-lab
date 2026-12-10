@@ -66,7 +66,7 @@ Each rule has one valid and one refused file under `tests/`, and the test plants
 | `path-for-each` | A `for_each` path that does not point back. |
 | `path-key` | A `key` that does not point back. |
 | `path-collect` | A `collect` that is not an id in the loop's own `do` list. |
-| `path-run-key` | A `ledger.run_key`, `ledger.scheduled_for` or `ledger.started_by` that reads anything that runs after `start_after`, and a `$now` in any of the three (GW24: a reading of the clock is no run key, schedule time or starter; `$run_at`, `$engine`, a path or an id named `now` stay accepted). |
+| `path-run-key` | A `ledger.run_key`, `ledger.scheduled_for` or `ledger.started_by` that reads anything that runs after `start_after`, and a `$now` in any of the three (GW24: a reading of the clock is no run key, schedule time or starter; `$run_at`, a path or an id named `now` stay accepted), and a `ledger.started_by` of exactly `$engine` (GW24b: an engine resolves it to its own name, and the ledger step takes only `schedule`, `manual` or `retry`, so give a path to one of those words). |
 | `path-report` | A `ledger.report` that is not the id of a step of `report` alone: a path with a field (`write.output`), a `$` value (`$now`), a step of `parts`, the `as` name of a loop, a loop or a tool of `report`, an id inside a loop, or a name that is not an id of the file. |
 | `path-effect` | An `effect` that is not `{key, around}`, an `around` that is not a run of earlier entries of the list ending at the entry just before the carrier, or a `key` that reads what runs after the first of them. |
 | `dollar-values` | A `$` value other than the ones above, a `$run.<key>` whose key is not in `input`, and a `$` value with a field, or with a dot and no field (`$now.`). |
