@@ -991,20 +991,20 @@ class TheFixture(unittest.TestCase):
 
 
 class TheFlowTable(unittest.TestCase):
-    """The driver's FLOW is a table that a workflow file can hold (#147 part 9a): the checker of components/workflow-spec takes it.
-    ledger.report_before_start is left out, because GW37 on #148 adds that key to the checker in another part."""
+    """The driver's FLOW is the table of workflows/change-review.json (#147 parts 9a and 9b): the file is FLOW with the trigger, and
+    the checker of components/workflow-spec takes it, ledger.report_before_start included (GW37 on #148)."""
 
-    def test_the_checker_takes_the_flow_table(self):
-        import copy
+    FILE = d.ROOT / "workflows" / "change-review.json"
+
+    def test_the_file_is_the_flow_table_with_the_trigger(self):
+        doc = json.loads(self.FILE.read_text(encoding="utf-8"))
+        self.assertEqual(doc.pop("trigger"), {"schedule": "0 * * * *", "manual": True})
+        self.assertEqual(doc, d.FLOW)
+
+    def test_the_checker_takes_the_file(self):
         import subprocess
-        flow = copy.deepcopy(d.FLOW)
-        self.assertIs(flow["ledger"].pop("report_before_start"), True)
-        doc = {**flow, "trigger": {"schedule": "0 * * * *", "manual": True}}
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "change-review.json"
-            path.write_text(json.dumps(doc), encoding="utf-8")
-            done = subprocess.run([sys.executable, str(d.ROOT / "components" / "workflow-spec" / "check_workflow.py"), str(path)],
-                                  capture_output=True, text=True, timeout=120)
+        done = subprocess.run([sys.executable, str(d.ROOT / "components" / "workflow-spec" / "check_workflow.py"), str(self.FILE)],
+                              capture_output=True, text=True, timeout=120)
         self.assertEqual((done.returncode, json.loads(done.stdout)["continue"]), (0, True), done.stdout)
 
     def test_each_flow_plant_is_one_change_of_the_table(self):
