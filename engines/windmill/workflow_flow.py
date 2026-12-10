@@ -26,10 +26,12 @@ and nothing else. plain_problems(expr) says what is wrong with an expression. Th
 a branch test (a plain path === true, branch_problems), a loop iterator (a plain path), the clock of $now (NOW), and the end of
 the wait (STOP_AFTER_IF) and its retry (RETRY_IF), copied from the hand flow.
 """
+import importlib.util
 import json
 import re
+from pathlib import Path
 
-NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+NAME =r"[A-Za-z_][A-Za-z0-9_]*"
 ROOTS = rf"(?:results\.{NAME}|flow_input\.iter\.value|flow_input\.(?!iter(?![A-Za-z0-9_])){NAME}|resume)"
 PATH = rf"{ROOTS}(?:\?\.{NAME})*"
 CONSTANT = r'(?:true|false|null|-?[0-9]+(?:\.[0-9]+)?|"(?:[^"\\]|\\.)*")'
@@ -51,14 +53,21 @@ TOOL_SECONDS = 60
 # The Lite tools whose call the hand flow makes with is_error_fails true: lite_call.py then reads an isError answer as a failed call
 # and hides the token from the result (#696). Only List servers has it in the hand flow, as its text holds the servers.
 ERROR_FAILS = {"list_servers"}
-# The one report step the builder reads for finish_run: the file does not name its report step yet (ruling GW22 on #148).
-REPORT_WRITER = "morning-check-write-report-with-ledger"
 RETRY_SECONDS = 2
 RUNNER = {"runner_url": "$var:f/lab/step_runner_url", "runner_key": "$var:f/lab/step_runner_key"}
 LITE = {"lite_url": "$var:f/lab/lite_mcp_url", "lite_token": "$var:f/lab/lite_mcp_token"}
 # Names the builder makes for itself. A file id may not use them: a module id is one name in the whole flow.
 RESERVED = {"engine_run", "start_run", "finish_run", "run_stop", "run_failed", "wait_loop", "wait_for_approval", "answer",
             "check_resume", "wait_end", "decide_input", "stop"}
+
+
+def checker():
+    """The module of components/workflow-spec/check_workflow.py, loaded from its path so that no import path is changed."""
+    path = Path(__file__).resolve().parents[2] / "components" / "workflow-spec" / "check_workflow.py"
+    spec = importlib.util.spec_from_file_location("check_workflow_of_the_builder", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def plain_problems(expr):
@@ -312,7 +321,13 @@ class Builder:
 
 
 def build(doc):
-    """The flow (summary, description, value, schema) of a workflow file."""
+    """The flow (summary, description, value, schema) of a workflow file. Raises ValueError, with the reasons of the checker, for a
+    file that components/workflow-spec/check_workflow.py refuses (#222: a build reads a file only after the checker passes it)."""
+    check = checker()
+    steps, tools = check.load_names()
+    reasons = check.evaluate(doc, steps, tools)
+    if reasons:
+        raise ValueError("the workflow file is refused: " + "; ".join(reasons))
     b = Builder(doc)
     if "iter" in doc.get("input", []):
         raise ValueError("a manual-run input named iter is refused: flow_input.iter is the item of a loop inside a loop")
@@ -329,6 +344,11 @@ def build(doc):
 
     def ledger_call(call, scope, stop_and_report=False):
         spec = f"{{ call: {json.dumps(call)}, run_key: {b.path(ledger['run_key'], scope)}, workflow_name: {json.dumps(name)}"
+        if call == "start_run":
+            # GW21: each is a path of the file, read like run_key, and null when the file leaves it out (the ledger reads null as a
+            # manual run, as it reads a key that is not there).
+            for key in ("scheduled_for", "started_by"):
+                spec += f", {key}: {b.path(ledger[key], scope) if ledger.get(key) else 'null'}"
         if stop_and_report:
             spec += ", stop: results.run_stop?.stop, report: results.run_stop?.report"
         return b.runner(call, ledger["step"], f"({spec} }})", 1)
@@ -338,18 +358,14 @@ def build(doc):
         out += more
         more, report_stop = b.build_list(doc["report"], scope, "export")
         out += more
-        last = doc["report"][-1] if doc["report"] else None
-        if last is not None and last.get("step") != REPORT_WRITER:
-            raise ValueError(f"{last['id']}: the last entry of report is not {REPORT_WRITER}, and the file does not name the report "
-                             "step yet (GW22)")
-        report_id = last["id"] if last else None
         transforms = {}
         if parts_stop:
             transforms["parts_stop"] = js(parts_stop)
         if report_stop:
             transforms["report_stop"] = js(report_stop)
-        if report_id:
-            transforms["report"] = js(b.locate(report_id, scope))
+        # GW22a: finish_run sends the whole answer of the report step that the file names, and no report when it names none.
+        if ledger.get("report"):
+            transforms["report"] = js(b.locate(ledger["report"], scope))
         out.append(b.script("run_stop", "The stop of the run, if any", "first_stop.py", transforms))
         out.append(ledger_call("finish_run", scope, True))
         after = []
