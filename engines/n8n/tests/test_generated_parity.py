@@ -20,7 +20,6 @@ import concurrent.futures
 import copy
 import datetime
 import json
-import os
 import re
 import subprocess
 import sys
@@ -299,18 +298,6 @@ class GeneratedParity(unittest.TestCase):
                 continue
             with self.subTest(case=name):
                 problems = case_problems(fixture_case(name), got)
-                if os.environ.get("LAB_OUT"):
-                    seen = [f"{r['kind'][0]}:{r['step']}:{r['status']}" for r in got["rows"] if twp.server_of(r) == twp.RUN_LEVEL]
-                    want = [f"{r['kind'][0]}:{r['step']}:{r['status']}" for r in fixture_case(name)["rows"] if twp.server_of(r) == twp.RUN_LEVEL]
-                    Path(os.environ["LAB_OUT"], f"parity-{name}.txt").write_text(
-                        "\n".join(p[:1500] for p in problems) + "\nEXPORT RUN " + " ".join(seen) + "\nFIXTURE RUN " + " ".join(want), encoding="utf-8")
-                    for label, rows in (("export", got["_whole"]), ("fixture", fixture_case(name)["rows"])) if name == twp.NIGHT else ():
-                        for step in ("query-variants-check", "morning-check-build-approvals"):
-                            for r in rows:
-                                if r["step"] == step:
-                                    Path(os.environ["LAB_OUT"], f"row-{name}-{step}-{label}.json").write_text(
-                                        json.dumps({"body": r["body"], "answer": r.get("answer")}, sort_keys=True, indent=1), encoding="utf-8")
-                                    break
                 self.assertEqual([p[:300] for p in problems], [])
 
     def test_the_open_cases_still_differ(self):
