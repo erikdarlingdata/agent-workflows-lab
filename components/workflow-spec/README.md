@@ -86,7 +86,7 @@ The rule (GW38): the checker refuses every id that any engine keeps for itself, 
 | langgraph | any id that starts with `_` | the rest of `STATE_KEYS` (`_run_at`, `_start` and the others), the `_begin_<id>` node and the `_began_<id>` key of an effect, and the `START` and `END` of the graph |
 | windmill | `engine_run`, `start_run`, `finish_run`, `run_stop`, `run_failed`, `wait_loop`, `wait_for_approval`, `answer`, `check_resume`, `wait_end`, `decide_input`, `stop` | `RESERVED` of `engines/windmill/workflow_flow.py` |
 | windmill | `run_failed_stop`, `parts_end`, `finish_run_stopped`, `start_run_stopped`, `finish_run_continues`, `start_run_continues`, `approval_after` | the other module ids that `build()` makes with a fixed name |
-| windmill | `arm<N>` and `arm<N>_export` (`arm1`, `arm2_export` and so on) | the numbered arms that `build()` makes |
+| windmill | `arm<N>_export` (`arm1_export`, `arm2_export` and so on) | the module that exports the ids of a numbered arm in `build()` |
 | n8n | `Schedule`, `Stopped` | the node names of `engines/n8n/generate.py` that are one word. Every other node name of the generator holds a space or a comma, which an id cannot |
 
 A name that an engine makes from an id of the file is not on the list. The n8n names hold a comma (`<id>, loop`), so no id can meet them. A Windmill module id such as `<id>_skipped` meets another id only when two ids of one file differ by that suffix, and the builder refuses that file as a second guard (`module()` in `workflow_flow.py`). The checker does not yet refuse it.

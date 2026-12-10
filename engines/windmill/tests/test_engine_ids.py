@@ -111,8 +111,8 @@ class WindmillEngineIdTests(unittest.TestCase):
     def test_the_checker_refuses_every_reserved_name_of_the_builder(self):
         self.assertEqual(problems_of(checker(), sorted(BUILDER.RESERVED)), [])
 
-    def test_the_checker_refuses_the_numbered_arms(self):
-        self.assertEqual(problems_of(checker(), ["arm1", "arm12", "arm1_export"]), [])
+    def test_the_checker_refuses_the_export_of_any_numbered_arm(self):
+        self.assertEqual(problems_of(checker(), ["arm1_export", "arm12_export"]), [])
 
     def test_a_name_of_reserved_that_the_checker_lacks_is_found(self):
         self.assertTrue(problems_of(checker(without_name="engine_run"), sorted(BUILDER.RESERVED)))
@@ -121,7 +121,7 @@ class WindmillEngineIdTests(unittest.TestCase):
         self.assertTrue(problems_of(checker(without_name="finish_run_stopped"), builder_names()))
 
     def test_the_numbered_arms_without_their_pattern_are_found(self):
-        self.assertTrue(problems_of(checker(without_pattern="windmill"), ["arm1", "arm1_export"]))
+        self.assertTrue(problems_of(checker(without_pattern="windmill"), ["arm1_export"]))
 
 
 if __name__ == "__main__":

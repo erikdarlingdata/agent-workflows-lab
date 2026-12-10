@@ -10,7 +10,7 @@
  ],
  "report": [
   {"id": "_x", "step": "morning-check-write-report"},
-  {"id": "arm2", "step": "morning-check-write-report"},
+  {"id": "arm2_export", "step": "morning-check-write-report"},
   {"id": "Schedule", "step": "morning-check-write-report"}
  ]
 }

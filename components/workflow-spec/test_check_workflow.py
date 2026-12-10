@@ -54,7 +54,7 @@ FIXTURES = {
         "engine-id: parts[1] (stopped): id stopped: the langgraph engine keeps this id for itself",
         "engine-id: parts[2] (each).do[0] (answer): id answer: the langgraph and windmill engines keep this id for itself",
         "engine-id: report[0] (_x): id _x: the langgraph engine keeps this id for itself: a name that starts with _",
-        "engine-id: report[1] (arm2): id arm2: the windmill engine keeps this id for itself: arm<N>",
+        "engine-id: report[1] (arm2_export): id arm2_export: the windmill engine keeps this id for itself: arm<N>_export",
         "engine-id: report[2] (Schedule): id Schedule: the n8n engine keeps this id for itself"]),
     "step-name": ("step-name", [
         "step-name: parts[0] (window): step 'no-such-step'", "step-name: ledger.step: step 'no-such-ledger'",

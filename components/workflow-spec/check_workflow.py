@@ -112,10 +112,10 @@ ENGINE_IDS = {
 }
 # Kept as a pattern: (the pattern, the engine, what it is). LangGraph makes `_begin_<id>` and `_began_<id>` and keeps every other
 # `_` name for its state (_run_at, _start and the rest of STATE_KEYS, and the START and END of the graph), so an id may not start
-# with `_`. Windmill numbers its arms (`arm1`) and names the export of an arm `arm1_export`.
+# with `_`. Windmill numbers its arms and names the module that exports the ids of one `arm1_export`.
 ENGINE_ID_PATTERNS = (
     (re.compile(r"_.*", re.DOTALL), "langgraph", "a name that starts with _ is one of its state keys and nodes"),
-    (re.compile(r"arm[0-9]+(_export)?"), "windmill", "arm<N> and arm<N>_export are the modules of its numbered arms"),
+    (re.compile(r"arm[0-9]+_export"), "windmill", "arm<N>_export is the module that exports the ids of its numbered arm N"),
 )
 
 
