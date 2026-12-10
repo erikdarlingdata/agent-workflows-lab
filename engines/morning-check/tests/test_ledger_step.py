@@ -1036,7 +1036,16 @@ def check_finish_run_new_form_a_stop_with_no_report_ends_failed_for_a_workflow_w
         for status, outcome in (("ok", "already_succeeded"), ("empty", "no_request"), ("empty", None)):
             problems += word_of(f"{workflow} stop {status} {outcome}", "failed", "no_report", workflow=workflow, stop=stop_with(status, outcome),
                                 report=None)
-    problems += word_of("a report step answer is there", "incomplete", "report_ok", workflow="oncall", stop=stop_with("empty", "no_request"),
+    problems += word_of("a report step answer is there", "incomplete", "stop_outcome", workflow="oncall", stop=stop_with("empty", "no_request"),
+                        report=report_with())
+    # GW32: a file's on-call flow sends {stop, report}, and the report step of on-call has no findings_complete, so the outcome of
+    # the stop decides (a word of the on-call tables), where report_ok alone would end a submitted run incomplete.
+    for outcome, word in (("submitted", "succeeded"), ("already_submitted", "succeeded"), ("submit_in_progress", "incomplete")):
+        problems += word_of(f"oncall stop {outcome}, report went on", word, "stop_outcome", workflow="oncall", stop=stop_with("ok", outcome),
+                            report=report_with())
+    problems += word_of("oncall stop with a word of no table, report went on", "incomplete", "report_ok", workflow="oncall",
+                        stop=stop_with("ok", "differs"), report=report_with())
+    problems += word_of("morning-check stop submitted, report went on", "incomplete", "report_ok", stop=stop_with("ok", "submitted"),
                         report=report_with())
     return problems
 

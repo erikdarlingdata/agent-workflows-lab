@@ -67,6 +67,7 @@ class State(TypedDict, total=False):
     investigation: dict
     number_check: dict
     report: dict
+    report_answer: dict
     written: bool
 
 
@@ -76,18 +77,11 @@ def output_of(answer):
     return o if isinstance(o, dict) else None
 
 
-def stop_of(o):
-    """The end of a stop on a step's output, as the driver's stop(): a step with no output is error and step_failed."""
+def stop_of(o, step_name):
+    """The stop of a step's output, as the driver's stop(): {step, status, outcome}, which finish_run sends in the form of part 3
+    (GW32 on #148). A step with no output is error and step_failed. The ledger step picks the run status from it."""
     o = o or {"status": "error", "outcome": "step_failed"}
-    return {"run_status": oc.ledger_end(o.get("status"), o.get("outcome")), "outcome": o.get("outcome")}
-
-
-def log_entry(answer):
-    """The entry of one log read, as the driver's log_entry: the collection_log of the output when it gives one, else the text of
-    a failed log read from the whole answer (step_records.failed_log, #192, #210)."""
-    log = answer.get("output") if isinstance(answer, dict) else None
-    given = log.get("collection_log") if isinstance(log, dict) else None
-    return given or step_records.failed_log(answer)
+    return {"step": step_name, "status": o.get("status"), "outcome": o.get("outcome")}
 
 
 def run_config(thread_id):
@@ -106,28 +100,29 @@ def build_graph(step, lite, thread_id, config=None):
         o = output_of(step(LEDGER_STEP, {**body, "run_key": s["run"]["run_key"]}))
         return o if o is not None and o.get("status") == "ok" else None
 
-    def stopped(o):
-        return {"end": stop_of(o)}
+    def stopped(o, step_name):
+        return {"end": stop_of(o, step_name)}
 
     def pick(s):
         run = {"outcome": None, "run_status": None, "run_key": run_key}
         lists = [lite(LIST_TOOL, {"state": "open", "family": family}) for family in config["families"]]
         picked = step("investigation-request-pick", {"lists": lists, "families": config["families"]})
         if not mc.goes_on(picked):
-            return {"run": run, **stopped(output_of(picked))}
+            return {"run": run, **stopped(output_of(picked), "investigation-request-pick")}
         return {"run": run, "pick": output_of(picked)}
 
     def claim(s):
         claim_answer = step("oncall-claim", {"request_id": s["pick"]["request"]["request_id"]})
         if not mc.goes_on(claim_answer):
-            return stopped(output_of(claim_answer))
+            return stopped(output_of(claim_answer), "oncall-claim")
         return {"claim": output_of(claim_answer)["claim"]}
 
     def start_run(s):
         """Lite's claim is the lock (R2): the run row starts only now. A ledger that did not answer ok, and a run key that already
         ended succeeded, end the run with no finish_run, as the driver ends them."""
         run = dict(s["run"])
-        started = ledger(s, {"call": "start_run", "workflow_name": WORKFLOW})
+        # GW21: the keys of start_run, null as a file that leaves them out sends them (a poll has no scheduled time or starter).
+        started = ledger(s, {"call": "start_run", "workflow_name": WORKFLOW, "scheduled_for": None, "started_by": None})
         if started is None:
             run["outcome"] = "ledger_failed"
             return {"run": run, "done": True}
@@ -139,21 +134,21 @@ def build_graph(step, lite, thread_id, config=None):
     def window(s):
         answer = step("oncall-window", {"claim": s["claim"]})
         if not mc.goes_on(answer):
-            return stopped(output_of(answer))
+            return stopped(output_of(answer), "oncall-window")
         w = output_of(answer)
-        entry = copy.deepcopy(w["entry"])
-        for read in w["log_reads"]:
-            entry["collection_logs"][read["collector"]] = log_entry(step("morning-check-read-collection-log", read))
-        mapped = output_of(step("morning-check-lite-to-gate", entry))
+        entry = {k: v for k, v in copy.deepcopy(w["entry"]).items() if k != "collection_logs"}
+        # The keyed `logs` form of part 2a (GW32 on #148): {row, log} for each read, the log being the whole answer of the runner.
+        logs = [{"row": read, "log": step("morning-check-read-collection-log", read)} for read in w["log_reads"]]
+        mapped = output_of(step("morning-check-lite-to-gate", {**entry, "logs": logs}))
         if not (mapped or {}).get("gate_input"):
-            return stopped(mapped)
+            return stopped(mapped, "morning-check-lite-to-gate")
         return {"gate_input": mapped["gate_input"]}
 
     def gate(s):
         gate_out = output_of(step("collection-health-gate", s["gate_input"]))
         to_finding = step("investigation-request-to-finding", {"claim": s["claim"], "max_brief_bytes": config["max_brief_bytes"]})
         if not mc.goes_on(to_finding):
-            return {"gate": gate_out, **stopped(output_of(to_finding))}
+            return {"gate": gate_out, **stopped(output_of(to_finding), "investigation-request-to-finding")}
         return {"gate": gate_out, "to_finding": output_of(to_finding)}
 
     def investigate(s):
@@ -166,11 +161,10 @@ def build_graph(step, lite, thread_id, config=None):
             answer = step("investigation-step", t["finding"])
             inv = output_of(answer)
             if not mc.goes_on(answer) and (inv or {}).get("status") in ("error", "precondition", None):
-                return stopped({"status": (inv or {}).get("status") or "error", "outcome": "investigation_failed"})
+                return stopped({"status": (inv or {}).get("status") or "error", "outcome": "investigation_failed"}, "investigation-step")
             if mc.goes_on(answer):
-                finding = t["finding"]["finding"]
-                checked = step("morning-check-check-input", {"finding": {"server": finding["server"], "data": t["page"],
-                                                                         "investigate": t["finding"]}, "investigation": inv})
+                # GW32: the record of the finding is one answer of investigation-request-to-finding.
+                checked = step("morning-check-check-input", {"finding": t["check_finding"], "investigation": inv})
                 if mc.goes_on(checked):
                     number_check = output_of(step("number-check", output_of(checked)["number_check_input"]))
         return {"investigation": inv, "number_check": number_check}
@@ -178,9 +172,10 @@ def build_graph(step, lite, thread_id, config=None):
     def report(s):
         answer = step("investigation-report", {"claim": s["claim"], "gate": s.get("gate"), "number_check": s.get("number_check"),
                                                "investigation": s.get("investigation")})
+        # GW22a: finish_run sends the whole answer of this step, kept before the stop is read.
         if not mc.goes_on(answer):
-            return stopped(output_of(answer))
-        return {"report": output_of(answer)}
+            return {"report_answer": answer, **stopped(output_of(answer), "investigation-report")}
+        return {"report": output_of(answer), "report_answer": answer}
 
     def write_report(s):
         """The local report first (R5): oncall-write-report never replaces a file that is there."""
@@ -188,7 +183,7 @@ def build_graph(step, lite, thread_id, config=None):
         answer = step("oncall-write-report", {"request_id": s["pick"]["request"]["request_id"], "report": r["submit"],
                                               "request": s["claim"]["brief"]["request"]})
         if not mc.goes_on(answer):
-            return stopped(output_of(answer))
+            return stopped(output_of(answer), "oncall-write-report")
         return {"written": True}
 
     def submit(s):
@@ -201,11 +196,11 @@ def build_graph(step, lite, thread_id, config=None):
                   "stale_after_seconds": STALE_AFTER_SECONDS, "take_over_stale": 1}
         began = ledger(s, effect)
         if began is None:
-            return stopped({"status": "error", "outcome": "ledger_failed"})
+            return stopped({"status": "error", "outcome": "ledger_failed"}, "run-ledger")
         if began.get("decision") == "already_done":
-            return stopped({"status": "ok", "continue": False, "outcome": "already_submitted"})
+            return stopped({"status": "ok", "continue": False, "outcome": "already_submitted"}, "run-ledger")
         if began.get("decision") != "go":
-            return stopped({"status": "ok", "continue": False, "outcome": "submit_in_progress"})
+            return stopped({"status": "ok", "continue": False, "outcome": "submit_in_progress"}, "run-ledger")
         answer = step("oncall-submit", {"submit": s["report"]["submit"]})
         submitted = output_of(answer)
         if mc.goes_on(answer):
@@ -213,13 +208,13 @@ def build_graph(step, lite, thread_id, config=None):
         elif (submitted or {}).get("outcome") in FREED_AFTER:
             step_status = "failed"
         else:
-            return stopped(submitted)
+            return stopped(submitted, "oncall-submit")
         finished = ledger(s, {"call": "finish_step", "effect_key": effect_key, "attempt": began.get("attempts"),
                               "step_status": step_status})
         if finished is None:
             run["message"] = f"finish_step {step_status} for oncall-submit ({effect_key}) failed, so the step stays begun"
-            return {"run": run, **stopped({"status": "error", "outcome": "ledger_failed"})}
-        return stopped(submitted)
+            return {"run": run, **stopped({"status": "error", "outcome": "ledger_failed"}, "run-ledger")}
+        return stopped(submitted, "oncall-submit")
 
     def finish_run(s):
         """The end of a stop: its outcome, and finish_run with its word only when the run row was started. A finish_run that is
@@ -228,12 +223,14 @@ def build_graph(step, lite, thread_id, config=None):
         run["outcome"] = end["outcome"]
         if not s.get("started"):
             return {"run": run, "done": True}
-        ended = ledger(s, {"call": "finish_run", "workflow_name": WORKFLOW, "run_status": end["run_status"]})
+        # Part 3's form: the stop, and the whole answer of investigation-report or null (GW22a). The ledger step picks the word.
+        ended = ledger(s, {"call": "finish_run", "workflow_name": WORKFLOW, "stop": end,
+                           "report": s.get("report_answer")})
         if ended is not None:
-            run["run_status"] = end["run_status"]
+            run["run_status"] = ended.get("run_status")
         else:
             run["outcome"] = "ledger_failed"
-            run["message"] = f"finish_run {end['run_status']} was not answered ok, so the run status is not recorded"
+            run["message"] = f"finish_run for the stop {end['outcome']} was not answered ok, so the run status is not recorded"
         return {"run": run, "done": True}
 
     def route(after):

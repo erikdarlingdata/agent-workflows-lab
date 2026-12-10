@@ -66,6 +66,7 @@ The workflow calls `list_investigation_requests` with `state` set to `open` and 
 | `status`, `lite_status`, `continue`, `outcome` | As in the status words row. `lite_status` is `claimed` for `ok`. |
 | `finding` | `{"finding": {...}}`, the input of `investigation-step`, with `id` (the `request_id` of the claim), `kind`, `source` (always `alert`), `server` (`brief.request.server`), `display_name` (`brief.request.display_name`, or null), `window_start`, `window_end` and `detail`. Null unless the status is `ok`. |
 | `page` | The cut brief as an object: the data for `number-check`. Null unless the status is `ok`. |
+| `check_finding` | `{"server", "data", "investigate"}`: the record that `morning-check-check-input` takes as its `finding` (GW32 on #148), so a workflow file passes this one path. `server` is the server of the finding, `data` is `page` and `investigate` is `finding`. Null unless the status is `ok`. |
 | `window_start`, `window_end` | The window, also in the finding. Null unless the status is `ok`. |
 | `cut` | `true` when the brief was over `max_brief_bytes` and items were dropped. Dropping a section that is not kept (below) is not a cut. |
 | `omitted` | For a cut, how many items of `hints`, `findings` and `alerts` were dropped. `{}` when `cut` is false. |

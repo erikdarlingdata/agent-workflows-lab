@@ -311,6 +311,12 @@ def pick_run_status(doc, workflow):
         return "failed", "report_failed"
     if outcomes is not None:
         return outcomes_end(outcomes, workflow), "outcomes"
+    # GW32 on #148: a file's on-call flow sends {stop, report} and no `outcomes` (a file cannot build a list of words). The report
+    # step of on-call has no findings_complete, so report_ok below would end every submitted run incomplete. The outcome of a clean
+    # stop that is a word of the on-call tables decides, by outcomes_end, as it does in the outcomes row.
+    if (outcomes is None and report is not None and workflow == "oncall" and isinstance(stop, dict)
+            and stop.get("outcome") in CLEAN_OUTCOMES["oncall"] + INCOMPLETE_OUTCOMES["oncall"]):
+        return outcomes_end([stop["outcome"]], workflow), "stop_outcome"
     if report is not None:
         return ("succeeded" if findings_are_complete(report) else "incomplete"), "report_ok"
     if stop is not None and workflow in REPORT_WORKFLOWS:
