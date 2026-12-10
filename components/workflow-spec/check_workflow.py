@@ -51,6 +51,13 @@ LEDGER_KEYS = ("step", "start_after", "run_key")
 # whole answer finish_run sends as the run report (a step of report). A file may leave each out.
 LEDGER_OPTIONAL_KEYS = ("scheduled_for", "started_by", "report")
 LEDGER_START_PATHS = ("run_key", "scheduled_for", "started_by")
+# Why $now is refused in each of them (GW24, #227).
+NOW_IN_LEDGER = {
+    "run_key": "$now is a reading of the clock, and finish_run must send the key that start_run sent: give a $ value such as $run_at "
+               "or a path to something that ran up to start_after",
+    "scheduled_for": "$now is the clock, not a schedule time: give $run_at or a path to the time the run was due",
+    "started_by": "$now is the clock, not a starter: give $engine or a path to the name that started the run",
+}
 APPROVAL_KEYS = ("after", "check", "decide", "then")
 ENTRY_KEYS = ("id", "step", "tool", "for_each", "as", "do", "key", "collect", "in", "when", "on_false", "tries", "effect")
 KINDS = ("step", "tool", "for_each")
@@ -674,6 +681,11 @@ def check_run_key(doc, ctx):
     problems = []
     for key in LEDGER_START_PATHS:
         if isinstance(ledger.get(key), str) and ledger[key]:
+            if ledger[key] == "$now":
+                # An engine resolves these with no clock (GW24, #227): a schedule time or a starter is never the clock, and a
+                # run_key read from it would differ between start_run and finish_run.
+                problems.append(reason(role, f"ledger.{key}", NOW_IN_LEDGER[key]))
+                continue
             problems += resolve_path(ledger[key], scope, ctx, f"ledger.{key}", role)
     return problems
 

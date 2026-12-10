@@ -137,6 +137,11 @@ FIXTURES = {
     "path-effect--gap-before-carrier": ("path-effect", [
         "parts[4] (note): effect.around ['claim', 'read'] must end at the entry just before this one",
         "parts[5] (short): effect.around ['claim'] must end at the entry just before this one"]),
+    "path-run-key--now": ("path-run-key", [
+        "path-run-key: ledger.run_key: $now is a reading of the clock", "path-run-key: ledger.scheduled_for: $now is the clock, not a schedule time",
+        "path-run-key: ledger.started_by: $now is the clock, not a starter"]),
+    "dollar-values--ledger-now-fields": ("dollar-values", [
+        "dollar-values: ledger.run_key: $now has no fields", "dollar-values: ledger.scheduled_for: $nowx is not a value of the file"]),
     "dollar-values--empty-field": ("dollar-values", ["dollar-values: parts[0] (window) in: $now has no fields"]),
     "ledger-start-after--loop": ("ledger-start-after", ["ledger-start-after: ledger.start_after: inner is not an entry of parts: in report, in approval.then or inside a loop"]),
     "ledger-start-after--unknown": ("ledger-start-after", ["ledger-start-after: ledger.start_after: nothing is not an entry of parts: not an id of this file"]),
@@ -413,6 +418,7 @@ PLANTS = [
     ("path-key", "key is not checked", "check_key", NO_PROBLEMS, "refused/path-key"),
     ("path-collect", "collect may name an id outside the loop", "check_collect", NO_PROBLEMS, "refused/path-collect"),
     ("path-run-key", "run_key is not checked", "check_run_key", NO_PROBLEMS, "refused/path-run-key"),
+    ("path-run-key", "$now is accepted in the ledger start keys", "check_run_key", dropping("check_run_key", "clock"), "refused/path-run-key--now"),
     ("path-effect", "effect is not checked", "check_effect", NO_PROBLEMS, "refused/path-effect"),
     ("path-effect", "around may skip an entry between", "check_effect", dropping("check_effect", "one run of entries"), "refused/path-effect"),
     ("dollar-values", "any $ value is accepted", "dollar_value_problem", lambda path, keys: None, "refused/dollar-values"),
