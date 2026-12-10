@@ -387,115 +387,7 @@
       "continue": true,
       "entry": {
        "as_of": "2026-02-03T14:21:00.000000Z",
-       "collection_logs": {
-        "blocked_process_report": {
-         "collector_name": "blocked_process_report",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 1,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        },
-        "deadlocks": {
-         "collector_name": "deadlocks",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        },
-        "dmv_blocking_snapshot": {
-         "collector_name": "dmv_blocking_snapshot",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        }
-       },
+       "collection_logs": {},
        "collectors": [
         "blocked_process_report",
         "dmv_blocking_snapshot",
@@ -944,119 +836,185 @@
      },
      "body": {
       "as_of": "2026-02-03T14:21:00.000000Z",
-      "collection_logs": {
-       "blocked_process_report": {
-        "collector_name": "blocked_process_report",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 1,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       },
-       "deadlocks": {
-        "collector_name": "deadlocks",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       },
-       "dmv_blocking_snapshot": {
-        "collector_name": "dmv_blocking_snapshot",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       }
-      },
       "collectors": [
        "blocked_process_report",
        "dmv_blocking_snapshot",
        "deadlocks"
+      ],
+      "logs": [
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "blocked_process_report",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 1,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 1 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "blocked_process_report",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       },
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "dmv_blocking_snapshot",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "dmv_blocking_snapshot",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       },
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "deadlocks",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "deadlocks",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       }
       ],
       "schedules": {
        "blocked_process_report": {
@@ -1238,6 +1196,59 @@
     },
     {
      "answer": {
+      "check_finding": {
+       "data": {
+        "alerts": [
+         {
+          "alert_time": "2026-02-03T14:10:20.000000Z",
+          "context": [
+           {
+            "fields": {
+             "Blocked sessions": "3",
+             "Database": "StackOverflow2013",
+             "Head blocker session": "57"
+            },
+            "heading": "Blocking"
+           }
+          ],
+          "current_value": 3.0,
+          "detail_text": "3 sessions blocked by session 57 on StackOverflow2013",
+          "metric": "Blocking Detected",
+          "muted": false,
+          "send_error": null,
+          "threshold_value": 2.0
+         }
+        ],
+        "findings": [],
+        "request": {
+         "alert_count": 1,
+         "display_name": "Lab F",
+         "engine": "sqlserver",
+         "expires_at": "2026-02-03T18:10:20.000000Z",
+         "family": "blocking",
+         "first_metric": "Blocking Detected",
+         "id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "instance_name": "lab-f",
+         "lease_until": "2026-02-03T14:36:00.000000Z",
+         "server": "lab-f",
+         "state": "claimed",
+         "story_path_hash": "3fa91c5d7e20b846a1d4c9027be53f68"
+        }
+       },
+       "investigate": {
+        "finding": {
+         "detail": "{\"request\":{\"id\":\"5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\",\"server\":\"lab-f\",\"engine\":\"sqlserver\",\"family\":\"blocking\",\"first_metric\":\"Blocking Detected\",\"state\":\"claimed\",\"expires_at\":\"2026-02-03T18:10:20.000000Z\",\"lease_until\":\"2026-02-03T14:36:00.000000Z\",\"alert_count\":1,\"story_path_hash\":\"3fa91c5d7e20b846a1d4c9027be53f68\",\"display_name\":\"Lab F\",\"instance_name\":\"lab-f\"},\"alerts\":[{\"alert_time\":\"2026-02-03T14:10:20.000000Z\",\"metric\":\"Blocking Detected\",\"current_value\":3.0,\"threshold_value\":2.0,\"muted\":false,\"detail_text\":\"3 sessions blocked by session 57 on StackOverflow2013\",\"send_error\":null,\"context\":[{\"heading\":\"Blocking\",\"fields\":{\"Blocked sessions\":\"3\",\"Head blocker session\":\"57\",\"Database\":\"StackOverflow2013\"}}]}],\"findings\":[]}",
+         "display_name": "Lab F",
+         "id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "kind": "blocking",
+         "server": "lab-f",
+         "source": "alert",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_start": "2026-02-03T13:21:00Z"
+        }
+       },
+       "server": "lab-f"
+      },
       "continue": true,
       "cut": false,
       "finding": {
@@ -1705,6 +1716,8 @@
      "call": {
       "call": "start_run",
       "run_key": "step-runner:<execution_id>",
+      "scheduled_for": null,
+      "started_by": null,
       "workflow_name": "oncall"
      }
     },
@@ -1739,12 +1752,41 @@
     {
      "answer": {
       "changed": 1,
+      "run_status": "succeeded",
       "status": "ok"
      },
      "call": {
       "call": "finish_run",
+      "report": {
+       "continue": true,
+       "exit_code": 0,
+       "output": {
+        "continue": true,
+        "outcome": null,
+        "reasons": [
+         "the gate did not pass: status not_collected",
+         "the investigation did not run"
+        ],
+        "status": "ok",
+        "submit": {
+         "claim_id": "c2f81d36-9e47-4a05-b1d8-60a7e3f25c19",
+         "evidence": "[{\"tool\":\"collection-health-gate\",\"arguments\":{},\"key_numbers\":\"status=not_collected\",\"basis\":\"verified\"}]",
+         "report_format": 1,
+         "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
+         "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
+         "verdict": "needs_person"
+        }
+       },
+       "status": "ok",
+       "stderr_tail": ""
+      },
       "run_key": "step-runner:<execution_id>",
-      "run_status": "succeeded",
+      "stop": {
+       "outcome": "submitted",
+       "status": "ok",
+       "step": "oncall-submit"
+      },
       "workflow_name": "oncall"
      }
     }
@@ -2031,140 +2073,7 @@
       "continue": true,
       "entry": {
        "as_of": "2026-02-03T14:21:00.000000Z",
-       "collection_logs": {
-        "blocked_process_report": {
-         "collector_name": "blocked_process_report",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        },
-        "deadlocks": {
-         "collector_name": "deadlocks",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        },
-        "dmv_blocking_snapshot": {
-         "collector_name": "dmv_blocking_snapshot",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        }
-       },
+       "collection_logs": {},
        "collectors": [
         "blocked_process_report",
         "dmv_blocking_snapshot",
@@ -2663,144 +2572,210 @@
      },
      "body": {
       "as_of": "2026-02-03T14:21:00.000000Z",
-      "collection_logs": {
-       "blocked_process_report": {
-        "collector_name": "blocked_process_report",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       },
-       "deadlocks": {
-        "collector_name": "deadlocks",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       },
-       "dmv_blocking_snapshot": {
-        "collector_name": "dmv_blocking_snapshot",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       }
-      },
       "collectors": [
        "blocked_process_report",
        "dmv_blocking_snapshot",
        "deadlocks"
+      ],
+      "logs": [
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "blocked_process_report",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "blocked_process_report",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       },
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "dmv_blocking_snapshot",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "dmv_blocking_snapshot",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       },
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "deadlocks",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "deadlocks",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       }
       ],
       "schedules": {
        "blocked_process_report": {
@@ -2998,6 +2973,59 @@
     },
     {
      "answer": {
+      "check_finding": {
+       "data": {
+        "alerts": [
+         {
+          "alert_time": "2026-02-03T14:10:20.000000Z",
+          "context": [
+           {
+            "fields": {
+             "Blocked sessions": "3",
+             "Database": "StackOverflow2013",
+             "Head blocker session": "57"
+            },
+            "heading": "Blocking"
+           }
+          ],
+          "current_value": 3.0,
+          "detail_text": "3 sessions blocked by session 57 on StackOverflow2013",
+          "metric": "Blocking Detected",
+          "muted": false,
+          "send_error": null,
+          "threshold_value": 2.0
+         }
+        ],
+        "findings": [],
+        "request": {
+         "alert_count": 1,
+         "display_name": "Lab F",
+         "engine": "sqlserver",
+         "expires_at": "2026-02-03T18:10:20.000000Z",
+         "family": "blocking",
+         "first_metric": "Blocking Detected",
+         "id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "instance_name": "lab-f",
+         "lease_until": "2026-02-03T14:36:00.000000Z",
+         "server": "lab-f",
+         "state": "claimed",
+         "story_path_hash": "3fa91c5d7e20b846a1d4c9027be53f68"
+        }
+       },
+       "investigate": {
+        "finding": {
+         "detail": "{\"request\":{\"id\":\"5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\",\"server\":\"lab-f\",\"engine\":\"sqlserver\",\"family\":\"blocking\",\"first_metric\":\"Blocking Detected\",\"state\":\"claimed\",\"expires_at\":\"2026-02-03T18:10:20.000000Z\",\"lease_until\":\"2026-02-03T14:36:00.000000Z\",\"alert_count\":1,\"story_path_hash\":\"3fa91c5d7e20b846a1d4c9027be53f68\",\"display_name\":\"Lab F\",\"instance_name\":\"lab-f\"},\"alerts\":[{\"alert_time\":\"2026-02-03T14:10:20.000000Z\",\"metric\":\"Blocking Detected\",\"current_value\":3.0,\"threshold_value\":2.0,\"muted\":false,\"detail_text\":\"3 sessions blocked by session 57 on StackOverflow2013\",\"send_error\":null,\"context\":[{\"heading\":\"Blocking\",\"fields\":{\"Blocked sessions\":\"3\",\"Head blocker session\":\"57\",\"Database\":\"StackOverflow2013\"}}]}],\"findings\":[]}",
+         "display_name": "Lab F",
+         "id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "kind": "blocking",
+         "server": "lab-f",
+         "source": "alert",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_start": "2026-02-03T13:21:00Z"
+        }
+       },
+       "server": "lab-f"
+      },
       "continue": true,
       "cut": false,
       "finding": {
@@ -3218,18 +3246,26 @@
      "call": {
       "call": "start_run",
       "run_key": "step-runner:<execution_id>",
+      "scheduled_for": null,
+      "started_by": null,
       "workflow_name": "oncall"
      }
     },
     {
      "answer": {
       "changed": 1,
+      "run_status": "failed",
       "status": "ok"
      },
      "call": {
       "call": "finish_run",
+      "report": null,
       "run_key": "step-runner:<execution_id>",
-      "run_status": "failed",
+      "stop": {
+       "outcome": "investigation_failed",
+       "status": "precondition",
+       "step": "investigation-step"
+      },
       "workflow_name": "oncall"
      }
     }
@@ -3499,140 +3535,7 @@
       "continue": true,
       "entry": {
        "as_of": "2026-02-03T14:21:00.000000Z",
-       "collection_logs": {
-        "blocked_process_report": {
-         "collector_name": "blocked_process_report",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        },
-        "deadlocks": {
-         "collector_name": "deadlocks",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        },
-        "dmv_blocking_snapshot": {
-         "collector_name": "dmv_blocking_snapshot",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        }
-       },
+       "collection_logs": {},
        "collectors": [
         "blocked_process_report",
         "dmv_blocking_snapshot",
@@ -4139,144 +4042,210 @@
      },
      "body": {
       "as_of": "2026-02-03T14:21:00.000000Z",
-      "collection_logs": {
-       "blocked_process_report": {
-        "collector_name": "blocked_process_report",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       },
-       "deadlocks": {
-        "collector_name": "deadlocks",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       },
-       "dmv_blocking_snapshot": {
-        "collector_name": "dmv_blocking_snapshot",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       }
-      },
       "collectors": [
        "blocked_process_report",
        "dmv_blocking_snapshot",
        "deadlocks"
+      ],
+      "logs": [
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "blocked_process_report",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "blocked_process_report",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       },
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "dmv_blocking_snapshot",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "dmv_blocking_snapshot",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       },
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "deadlocks",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "deadlocks",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       }
       ],
       "schedules": {
        "blocked_process_report": {
@@ -4474,6 +4443,59 @@
     },
     {
      "answer": {
+      "check_finding": {
+       "data": {
+        "alerts": [
+         {
+          "alert_time": "2026-02-03T14:10:20.000000Z",
+          "context": [
+           {
+            "fields": {
+             "Blocked sessions": "3",
+             "Database": "StackOverflow2013",
+             "Head blocker session": "57"
+            },
+            "heading": "Blocking"
+           }
+          ],
+          "current_value": 3.0,
+          "detail_text": "3 sessions blocked by session 57 on StackOverflow2013",
+          "metric": "Blocking Detected",
+          "muted": false,
+          "send_error": null,
+          "threshold_value": 2.0
+         }
+        ],
+        "findings": [],
+        "request": {
+         "alert_count": 1,
+         "display_name": "Lab F",
+         "engine": "sqlserver",
+         "expires_at": "2026-02-03T18:10:20.000000Z",
+         "family": "blocking",
+         "first_metric": "Blocking Detected",
+         "id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "instance_name": "lab-f",
+         "lease_until": "2026-02-03T14:36:00.000000Z",
+         "server": "lab-f",
+         "state": "claimed",
+         "story_path_hash": "3fa91c5d7e20b846a1d4c9027be53f68"
+        }
+       },
+       "investigate": {
+        "finding": {
+         "detail": "{\"request\":{\"id\":\"5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\",\"server\":\"lab-f\",\"engine\":\"sqlserver\",\"family\":\"blocking\",\"first_metric\":\"Blocking Detected\",\"state\":\"claimed\",\"expires_at\":\"2026-02-03T18:10:20.000000Z\",\"lease_until\":\"2026-02-03T14:36:00.000000Z\",\"alert_count\":1,\"story_path_hash\":\"3fa91c5d7e20b846a1d4c9027be53f68\",\"display_name\":\"Lab F\",\"instance_name\":\"lab-f\"},\"alerts\":[{\"alert_time\":\"2026-02-03T14:10:20.000000Z\",\"metric\":\"Blocking Detected\",\"current_value\":3.0,\"threshold_value\":2.0,\"muted\":false,\"detail_text\":\"3 sessions blocked by session 57 on StackOverflow2013\",\"send_error\":null,\"context\":[{\"heading\":\"Blocking\",\"fields\":{\"Blocked sessions\":\"3\",\"Head blocker session\":\"57\",\"Database\":\"StackOverflow2013\"}}]}],\"findings\":[]}",
+         "display_name": "Lab F",
+         "id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "kind": "blocking",
+         "server": "lab-f",
+         "source": "alert",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_start": "2026-02-03T13:21:00Z"
+        }
+       },
+       "server": "lab-f"
+      },
       "continue": true,
       "cut": false,
       "finding": {
@@ -5760,6 +5782,8 @@
      "call": {
       "call": "start_run",
       "run_key": "step-runner:<execution_id>",
+      "scheduled_for": null,
+      "started_by": null,
       "workflow_name": "oncall"
      }
     },
@@ -5794,12 +5818,40 @@
     {
      "answer": {
       "changed": 1,
+      "run_status": "succeeded",
       "status": "ok"
      },
      "call": {
       "call": "finish_run",
+      "report": {
+       "continue": true,
+       "exit_code": 0,
+       "output": {
+        "continue": true,
+        "outcome": null,
+        "reasons": [
+         "the number check stopped the write-up: 2 number(s) not in the data"
+        ],
+        "status": "ok",
+        "submit": {
+         "claim_id": "c2f81d36-9e47-4a05-b1d8-60a7e3f25c19",
+         "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
+         "report_format": 1,
+         "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
+         "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
+         "verdict": "needs_person"
+        }
+       },
+       "status": "ok",
+       "stderr_tail": ""
+      },
       "run_key": "step-runner:<execution_id>",
-      "run_status": "succeeded",
+      "stop": {
+       "outcome": "submitted",
+       "status": "ok",
+       "step": "oncall-submit"
+      },
       "workflow_name": "oncall"
      }
     }
@@ -6086,140 +6138,7 @@
       "continue": true,
       "entry": {
        "as_of": "2026-02-03T14:21:00.000000Z",
-       "collection_logs": {
-        "blocked_process_report": {
-         "collector_name": "blocked_process_report",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        },
-        "deadlocks": {
-         "collector_name": "deadlocks",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        },
-        "dmv_blocking_snapshot": {
-         "collector_name": "dmv_blocking_snapshot",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        }
-       },
+       "collection_logs": {},
        "collectors": [
         "blocked_process_report",
         "dmv_blocking_snapshot",
@@ -6718,144 +6637,210 @@
      },
      "body": {
       "as_of": "2026-02-03T14:21:00.000000Z",
-      "collection_logs": {
-       "blocked_process_report": {
-        "collector_name": "blocked_process_report",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       },
-       "deadlocks": {
-        "collector_name": "deadlocks",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       },
-       "dmv_blocking_snapshot": {
-        "collector_name": "dmv_blocking_snapshot",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       }
-      },
       "collectors": [
        "blocked_process_report",
        "dmv_blocking_snapshot",
        "deadlocks"
+      ],
+      "logs": [
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "blocked_process_report",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "blocked_process_report",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       },
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "dmv_blocking_snapshot",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "dmv_blocking_snapshot",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       },
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "deadlocks",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "deadlocks",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       }
       ],
       "schedules": {
        "blocked_process_report": {
@@ -7053,6 +7038,59 @@
     },
     {
      "answer": {
+      "check_finding": {
+       "data": {
+        "alerts": [
+         {
+          "alert_time": "2026-02-03T14:10:20.000000Z",
+          "context": [
+           {
+            "fields": {
+             "Blocked sessions": "3",
+             "Database": "StackOverflow2013",
+             "Head blocker session": "57"
+            },
+            "heading": "Blocking"
+           }
+          ],
+          "current_value": 3.0,
+          "detail_text": "3 sessions blocked by session 57 on StackOverflow2013",
+          "metric": "Blocking Detected",
+          "muted": false,
+          "send_error": null,
+          "threshold_value": 2.0
+         }
+        ],
+        "findings": [],
+        "request": {
+         "alert_count": 1,
+         "display_name": "Lab F",
+         "engine": "sqlserver",
+         "expires_at": "2026-02-03T18:10:20.000000Z",
+         "family": "blocking",
+         "first_metric": "Blocking Detected",
+         "id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "instance_name": "lab-f",
+         "lease_until": "2026-02-03T14:36:00.000000Z",
+         "server": "lab-f",
+         "state": "claimed",
+         "story_path_hash": "3fa91c5d7e20b846a1d4c9027be53f68"
+        }
+       },
+       "investigate": {
+        "finding": {
+         "detail": "{\"request\":{\"id\":\"5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\",\"server\":\"lab-f\",\"engine\":\"sqlserver\",\"family\":\"blocking\",\"first_metric\":\"Blocking Detected\",\"state\":\"claimed\",\"expires_at\":\"2026-02-03T18:10:20.000000Z\",\"lease_until\":\"2026-02-03T14:36:00.000000Z\",\"alert_count\":1,\"story_path_hash\":\"3fa91c5d7e20b846a1d4c9027be53f68\",\"display_name\":\"Lab F\",\"instance_name\":\"lab-f\"},\"alerts\":[{\"alert_time\":\"2026-02-03T14:10:20.000000Z\",\"metric\":\"Blocking Detected\",\"current_value\":3.0,\"threshold_value\":2.0,\"muted\":false,\"detail_text\":\"3 sessions blocked by session 57 on StackOverflow2013\",\"send_error\":null,\"context\":[{\"heading\":\"Blocking\",\"fields\":{\"Blocked sessions\":\"3\",\"Head blocker session\":\"57\",\"Database\":\"StackOverflow2013\"}}]}],\"findings\":[]}",
+         "display_name": "Lab F",
+         "id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "kind": "blocking",
+         "server": "lab-f",
+         "source": "alert",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_start": "2026-02-03T13:21:00Z"
+        }
+       },
+       "server": "lab-f"
+      },
       "continue": true,
       "cut": false,
       "finding": {
@@ -8323,6 +8361,8 @@
      "call": {
       "call": "start_run",
       "run_key": "step-runner:<execution_id>",
+      "scheduled_for": null,
+      "started_by": null,
       "workflow_name": "oncall"
      }
     },
@@ -8357,12 +8397,40 @@
     {
      "answer": {
       "changed": 1,
+      "run_status": "succeeded",
       "status": "ok"
      },
      "call": {
       "call": "finish_run",
+      "report": {
+       "continue": true,
+       "exit_code": 0,
+       "output": {
+        "continue": true,
+        "outcome": null,
+        "reasons": [
+         "the number check stopped the write-up: 2 number(s) not in the data"
+        ],
+        "status": "ok",
+        "submit": {
+         "claim_id": "c2f81d36-9e47-4a05-b1d8-60a7e3f25c19",
+         "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
+         "report_format": 1,
+         "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
+         "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
+         "verdict": "needs_person"
+        }
+       },
+       "status": "ok",
+       "stderr_tail": ""
+      },
       "run_key": "step-runner:<execution_id>",
-      "run_status": "succeeded",
+      "stop": {
+       "outcome": "submitted",
+       "status": "ok",
+       "step": "oncall-submit"
+      },
       "workflow_name": "oncall"
      }
     }
@@ -8728,140 +8796,7 @@
       "continue": true,
       "entry": {
        "as_of": "2026-02-03T14:21:00.000000Z",
-       "collection_logs": {
-        "blocked_process_report": {
-         "collector_name": "blocked_process_report",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "blocked_process_report",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        },
-        "deadlocks": {
-         "collector_name": "deadlocks",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "deadlocks",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        },
-        "dmv_blocking_snapshot": {
-         "collector_name": "dmv_blocking_snapshot",
-         "effective_start": "2026-02-03T13:21:00Z",
-         "hours_back": 1,
-         "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-         "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-         "order": "collection_time_desc",
-         "run_count": 6,
-         "runs": [
-          {
-           "collection_time": "2026-02-03T14:20:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:10:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T14:00:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:50:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:40:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          },
-          {
-           "collection_time": "2026-02-03T13:30:00.0000000",
-           "collector": "dmv_blocking_snapshot",
-           "status": "SUCCESS"
-          }
-         ],
-         "server": "lab-f",
-         "truncated": false,
-         "window_truncated": false
-        }
-       },
+       "collection_logs": {},
        "collectors": [
         "blocked_process_report",
         "dmv_blocking_snapshot",
@@ -9360,144 +9295,210 @@
      },
      "body": {
       "as_of": "2026-02-03T14:21:00.000000Z",
-      "collection_logs": {
-       "blocked_process_report": {
-        "collector_name": "blocked_process_report",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "blocked_process_report",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       },
-       "deadlocks": {
-        "collector_name": "deadlocks",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "deadlocks",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       },
-       "dmv_blocking_snapshot": {
-        "collector_name": "dmv_blocking_snapshot",
-        "effective_start": "2026-02-03T13:21:00Z",
-        "hours_back": 1,
-        "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
-        "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 6,
-        "runs": [
-         {
-          "collection_time": "2026-02-03T14:20:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:10:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T14:00:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:50:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:40:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         },
-         {
-          "collection_time": "2026-02-03T13:30:00.0000000",
-          "collector": "dmv_blocking_snapshot",
-          "status": "SUCCESS"
-         }
-        ],
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       }
-      },
       "collectors": [
        "blocked_process_report",
        "dmv_blocking_snapshot",
        "deadlocks"
+      ],
+      "logs": [
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "blocked_process_report",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "blocked_process_report",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "blocked_process_report",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       },
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "dmv_blocking_snapshot",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "dmv_blocking_snapshot",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "dmv_blocking_snapshot",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       },
+       {
+        "log": {
+         "continue": true,
+         "exit_code": 0,
+         "output": {
+          "collection_log": {
+           "collector_name": "deadlocks",
+           "effective_start": "2026-02-03T13:21:00Z",
+           "hours_back": 1,
+           "newest_returned_collection_time": "2026-02-03T14:20:00.0000000",
+           "oldest_returned_collection_time": "2026-02-03T13:30:00.0000000",
+           "order": "collection_time_desc",
+           "run_count": 6,
+           "runs": [
+            {
+             "collection_time": "2026-02-03T14:20:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:10:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T14:00:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:50:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:40:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            },
+            {
+             "collection_time": "2026-02-03T13:30:00.0000000",
+             "collector": "deadlocks",
+             "status": "SUCCESS"
+            }
+           ],
+           "server": "lab-f",
+           "truncated": false,
+           "window_truncated": false
+          },
+          "continue": true,
+          "messages": [
+           "read 6 run(s) in 1 page(s)"
+          ],
+          "pages": 1,
+          "status": "ok"
+         },
+         "status": "ok",
+         "stderr_tail": ""
+        },
+        "row": {
+         "collector": "deadlocks",
+         "server": "lab-f",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_hours": 1
+        }
+       }
       ],
       "schedules": {
        "blocked_process_report": {
@@ -9695,6 +9696,59 @@
     },
     {
      "answer": {
+      "check_finding": {
+       "data": {
+        "alerts": [
+         {
+          "alert_time": "2026-02-03T14:10:20.000000Z",
+          "context": [
+           {
+            "fields": {
+             "Blocked sessions": "3",
+             "Database": "StackOverflow2013",
+             "Head blocker session": "57"
+            },
+            "heading": "Blocking"
+           }
+          ],
+          "current_value": 3.0,
+          "detail_text": "3 sessions blocked by session 57 on StackOverflow2013",
+          "metric": "Blocking Detected",
+          "muted": false,
+          "send_error": null,
+          "threshold_value": 2.0
+         }
+        ],
+        "findings": [],
+        "request": {
+         "alert_count": 1,
+         "display_name": "Lab F",
+         "engine": "sqlserver",
+         "expires_at": "2026-02-03T18:10:20.000000Z",
+         "family": "blocking",
+         "first_metric": "Blocking Detected",
+         "id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "instance_name": "lab-f",
+         "lease_until": "2026-02-03T14:36:00.000000Z",
+         "server": "lab-f",
+         "state": "claimed",
+         "story_path_hash": "3fa91c5d7e20b846a1d4c9027be53f68"
+        }
+       },
+       "investigate": {
+        "finding": {
+         "detail": "{\"request\":{\"id\":\"5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\",\"server\":\"lab-f\",\"engine\":\"sqlserver\",\"family\":\"blocking\",\"first_metric\":\"Blocking Detected\",\"state\":\"claimed\",\"expires_at\":\"2026-02-03T18:10:20.000000Z\",\"lease_until\":\"2026-02-03T14:36:00.000000Z\",\"alert_count\":1,\"story_path_hash\":\"3fa91c5d7e20b846a1d4c9027be53f68\",\"display_name\":\"Lab F\",\"instance_name\":\"lab-f\"},\"alerts\":[{\"alert_time\":\"2026-02-03T14:10:20.000000Z\",\"metric\":\"Blocking Detected\",\"current_value\":3.0,\"threshold_value\":2.0,\"muted\":false,\"detail_text\":\"3 sessions blocked by session 57 on StackOverflow2013\",\"send_error\":null,\"context\":[{\"heading\":\"Blocking\",\"fields\":{\"Blocked sessions\":\"3\",\"Head blocker session\":\"57\",\"Database\":\"StackOverflow2013\"}}]}],\"findings\":[]}",
+         "display_name": "Lab F",
+         "id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "kind": "blocking",
+         "server": "lab-f",
+         "source": "alert",
+         "window_end": "2026-02-03T14:21:00.000000Z",
+         "window_start": "2026-02-03T13:21:00Z"
+        }
+       },
+       "server": "lab-f"
+      },
       "continue": true,
       "cut": false,
       "finding": {
@@ -10943,6 +10997,8 @@
      "call": {
       "call": "start_run",
       "run_key": "step-runner:<execution_id>",
+      "scheduled_for": null,
+      "started_by": null,
       "workflow_name": "oncall"
      }
     },
@@ -10977,12 +11033,40 @@
     {
      "answer": {
       "changed": 1,
+      "run_status": "succeeded",
       "status": "ok"
      },
      "call": {
       "call": "finish_run",
+      "report": {
+       "continue": true,
+       "exit_code": 0,
+       "output": {
+        "continue": true,
+        "outcome": null,
+        "reasons": [
+         "every part was read and checked: the verdict of the agent, real, is kept"
+        ],
+        "status": "ok",
+        "submit": {
+         "claim_id": "c2f81d36-9e47-4a05-b1d8-60a7e3f25c19",
+         "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{\"server_name\":\"lab-f\",\"hours_back\":1,\"as_of\":\"2026-02-03T14:21:00.000000Z\"},\"key_numbers\":\"reports_returned=4\",\"basis\":\"verified\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{\"server_name\":\"lab-f\",\"hours_back\":1,\"as_of\":\"2026-02-03T14:21:00.000000Z\"},\"key_numbers\":\"max_wait_ms=67300\",\"basis\":\"verified\"}]",
+         "report_format": 1,
+         "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+         "root_cause": "Lite returned 4 blocked process reports for lab-f in the hour before the claim. One session was the head blocker in all of them, sleeping inside an open transaction, and the longest wait was 67300 ms.",
+         "summary": "Lite returned 4 blocked process reports for lab-f in the hour before the claim. One session was the head blocker in all of them, sleeping inside an open transaction, and the longest wait was 67300 ms.",
+         "verdict": "real"
+        }
+       },
+       "status": "ok",
+       "stderr_tail": ""
+      },
       "run_key": "step-runner:<execution_id>",
-      "run_status": "succeeded",
+      "stop": {
+       "outcome": "submitted",
+       "status": "ok",
+       "step": "oncall-submit"
+      },
       "workflow_name": "oncall"
      }
     }
