@@ -183,7 +183,7 @@
             {
               "id": "08865cd9-788e-5a63-80c5-52994a842037",
               "name": "items",
-              "value": "={{ $('Run input').first().json.run?.families ?? [] }}",
+              "value": "={{ ($('Run input').first().json.run?.families ?? []).map((element) => ({ value: element })) }}",
               "type": "array"
             }
           ]
@@ -273,7 +273,7 @@
           "value": "list_investigation_requests"
         },
         "inputMode": "json",
-        "jsonInput": "={{ { \"state\": \"open\", \"family\": $('lists, loop').item.json } }}",
+        "jsonInput": "={{ { \"state\": \"open\", \"family\": $('lists, loop').item.json.value } }}",
         "options": {
           "timeout": 60000
         }
@@ -301,7 +301,7 @@
             {
               "id": "9b80471e-736d-56ea-82ac-c3f6cdbc95c8",
               "name": "fam",
-              "value": "={{ $('lists, loop').item.json }}",
+              "value": "={{ $('lists, loop').item.json.value }}",
               "type": "object"
             },
             {
@@ -1220,7 +1220,7 @@
             {
               "id": "1e72d913-b9be-5a22-8fdc-8ac873ebe363",
               "name": "items",
-              "value": "={{ (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.log_reads ?? [] }}",
+              "value": "={{ ((() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.log_reads ?? []).map((element) => ({ value: element })) }}",
               "type": "array"
             }
           ]
@@ -1305,7 +1305,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-read-collection-log",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($('logs, loop').item.json) }}",
+        "jsonBody": "={{ JSON.stringify($('logs, loop').item.json.value) }}",
         "options": {
           "timeout": 330000,
           "response": {
@@ -1345,7 +1345,7 @@
           "conditions": [
             {
               "id": "1d7a3beb-da10-57bb-8c97-da46832f9dd8",
-              "leftValue": "={{ (() => { const text = JSON.stringify($('logs, loop').item.json); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify($('logs, loop').item.json.value); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -1467,7 +1467,7 @@
             {
               "id": "cce6268e-727f-5c68-9d80-396a84b6b172",
               "name": "row",
-              "value": "={{ $('logs, loop').item.json }}",
+              "value": "={{ $('logs, loop').item.json.value }}",
               "type": "object"
             },
             {
