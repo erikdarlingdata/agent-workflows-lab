@@ -467,7 +467,8 @@ class TrimmedNight(unittest.TestCase):
     `servers` as {"path": "servers", "keep": [...]} and variants_input, approvals, history and write get `investigations` as {"path":
     "investigations", "drop": [...]} (test_trimmed_night.py of the LangGraph tests builds it) runs on lab-night-1 once through this
     export and once through interpreter.py. The body of each of the four steps, as the runner's proxy recorded it, is the same
-    text, byte for byte (json.dumps of the normalized body), and the records of the n8n body are cut."""
+    text, byte for byte (json.dumps of the normalized body, a whole-valued float as the int as JS writes it), and the records of the
+    n8n body are cut."""
 
     @staticmethod
     def night_rows(copy_file, interpreted):
@@ -497,7 +498,9 @@ class TrimmedNight(unittest.TestCase):
             got = {}
             for who, interpreted in (("n8n", False), ("interpreter", True)):
                 rows = self.night_rows(copy_file, interpreted)
-                got[who] = {step: [json.dumps(r["body"]) for r in rows if r["kind"] == "step" and r["step"] == step] for step in ttn.FOUR}
+                # a whole-valued float is written as the int on both sides: JSON.stringify has one form for a number (whole_numbers),
+                # which is the one difference of the untrimmed bodies too
+                got[who] = {step: [json.dumps(whole_numbers(r["body"])) for r in rows if r["kind"] == "step" and r["step"] == step] for step in ttn.FOUR}
         for step in ttn.FOUR:
             with self.subTest(step=step):
                 self.assertEqual(len(got["interpreter"][step]), 1)
