@@ -266,17 +266,24 @@ class Builder:
         """The Set node of a stop: `{step, status, outcome}` of the answer that did not continue (rule 3). Its `$json` is that answer."""
         return self.set_node(f"{entry_id}, stop", [("stop", expression(f"{{ step: {js(entry_id)}, status: {STOP_STATUS}, outcome: $json.output?.outcome ?? null }}"), "object")])
 
-    def end_run(self, record, sources):
-        """A stop before start_run, or in approval.then: the run ends. A clean stop (ok or empty, rule 6) ends it quietly."""
+    def end_run(self, record, sources, earlier=None):
+        """A stop before start_run, or in approval.then: the run ends. A clean stop (ok or empty, rule 6) ends it quietly. `earlier` is
+        the expression of the stop that the run had already made, for the end at a refused finish_run (#280)."""
         self.wire(sources, record)
-        self.end_after(record[:-len(", stop")], [(record, 0)])
+        self.end_after(record[:-len(", stop")], [(record, 0)], earlier)
 
-    def end_after(self, base, sources):
+    def end_after(self, base, sources, earlier=None):
         """The end of a run from items that hold the stop record in `stop`: a clean stop ends it quietly, any other stop on a Stop and Error."""
         clean = self.if_node(f"{base}, clean stop?", "['ok', 'empty'].includes($json.stop.status)")
         self.wire(sources, clean)
         self.wire([(clean, 0)], self.noop(f"{base}, ended"))
         message = "'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')"
+        if earlier is not None and earlier != "null":
+            # #280: a ledger that refuses finish_run after a failed stop (one cause, such as its database being down, fails the write
+            # and then finish_run) keeps the refusal and adds the stop that came first, in the same words, so the error does not name
+            # only the ledger. A clean earlier stop adds nothing: the refusal is then the only failure.
+            message += (" + ((s) => s != null && !['ok', 'empty'].includes(s.status) ? '. The run had stopped before that at ' + s.step + ': ' + s.status"
+                        f" + ' ' + (s.outcome ?? '') : '')({earlier})")
         self.wire([(clean, 1)], self.stop_error(f"{base}, failed", message))
 
     def landing(self, context, ended=False):
@@ -690,9 +697,9 @@ class Builder:
         self.wire(frontier, finish)
         ok = self.if_node("Finish run, continued?", "$json.output?.continue === true")
         self.wire([(finish, 0)], ok)
-        self.end_run(self.stop_record("Finish run"), [(ok, 1)])
-        onward = [(ok, 0)]
         stop = self.stop_expression()
+        self.end_run(self.stop_record("Finish run"), [(ok, 1)], stop)
+        onward = [(ok, 0)]
         if stop != "null":
             # the ledger answers continue true for a finish_run that records `failed`, so a stop of parts or report ends the run here
             # (rules 3 and 5, GW5: the hand export ends at "Report not written", and no approval follows a stop)
