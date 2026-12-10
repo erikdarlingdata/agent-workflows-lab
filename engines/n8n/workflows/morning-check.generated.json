@@ -650,7 +650,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-list-servers",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"list\": (() => { try { return $('list').first().json; } catch (e) { return null; } })(), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"list\": ((j) => { const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try { return JSON.parse(t); } catch (e) { return j; } })((() => { try { return $('list').first().json; } catch (e) { return null; } })()), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -690,7 +690,7 @@
           "conditions": [
             {
               "id": "531eb302-a431-5a3a-8a22-0c09029db6e8",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"list\": (() => { try { return $('list').first().json; } catch (e) { return null; } })(), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"list\": ((j) => { const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try { return JSON.parse(t); } catch (e) { return j; } })((() => { try { return $('list').first().json; } catch (e) { return null; } })()), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -1040,7 +1040,7 @@
             {
               "id": "7d14ad22-6f49-5e57-a110-da38da23ffa5",
               "name": "schedule",
-              "value": "={{ (() => { try { return $('schedule').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try { return JSON.parse(t); } catch (e) { return j; } })((() => { try { return $('schedule').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             },
             {
@@ -1662,31 +1662,31 @@
             {
               "id": "ed484fa7-42f5-5147-8f59-ae17ed1b9495",
               "name": "blocking",
-              "value": "={{ (() => { try { return $('blocking').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try { return JSON.parse(t); } catch (e) { return j; } })((() => { try { return $('blocking').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             },
             {
               "id": "9e2676ec-c8ce-59d4-8937-899ee14e72ff",
               "name": "deadlocks",
-              "value": "={{ (() => { try { return $('deadlocks').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try { return JSON.parse(t); } catch (e) { return j; } })((() => { try { return $('deadlocks').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             },
             {
               "id": "bf853561-4873-5885-9afc-261a6fb535e8",
               "name": "query_store",
-              "value": "={{ (() => { try { return $('query_store').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try { return JSON.parse(t); } catch (e) { return j; } })((() => { try { return $('query_store').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             },
             {
               "id": "3880dfb1-387c-503f-9039-d561c57d856a",
               "name": "server_config",
-              "value": "={{ (() => { try { return $('server_config').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try { return JSON.parse(t); } catch (e) { return j; } })((() => { try { return $('server_config').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             },
             {
               "id": "11a09cbf-4876-512b-9aa8-c018e01c5891",
               "name": "query_store_health",
-              "value": "={{ (() => { try { return $('query_store_health').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try { return JSON.parse(t); } catch (e) { return j; } })((() => { try { return $('query_store_health').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             }
           ]

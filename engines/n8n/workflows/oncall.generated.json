@@ -307,7 +307,7 @@
             {
               "id": "dd5ce428-13bd-56da-a3a8-f25726cf3496",
               "name": "list",
-              "value": "={{ (() => { try { return $('list').item.json; } catch (e) { return null; } })() }}",
+              "value": "={{ ((j) => { const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try { return JSON.parse(t); } catch (e) { return j; } })((() => { try { return $('list').item.json; } catch (e) { return null; } })()) }}",
               "type": "object"
             }
           ]
