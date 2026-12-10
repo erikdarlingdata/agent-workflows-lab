@@ -3,7 +3,7 @@ The hand graph of #126 part 7 (engines/langgraph/oncall.py) is gone (#148 part 9
 
     python engines/langgraph/tests/test_oncall_parity.py [--case <name>] [--plants | --plant <name>]
 
-Each of the 7 cases of engines/oncall/tests/parity.json runs through the environment of the reference driver
+Each case of engines/oncall/tests/parity.json runs through the environment of the reference driver
 (engines/oncall/tests/flow_driver.py, imported, never copied: a fresh replay of lab-incident-1, the recorded model, the real steps
 through step_runner.run_step) with one run of the file in place of the driver's run_flow. The test's runner does for each step
 what the driver does (the model answer of the case is written before investigation-step, another agent claims between the pick
@@ -24,12 +24,14 @@ in_progress or already_done or fails, a stale submit key that is taken over, a f
 fails, a local report that cannot be written, a window that stops on the claim answer, a submit that declines or dies) are cases that
 run the same night through the driver's own run and through the file and compare the two whole rows: the driver is the reference
 there, and parity.json is not changed. Each run also gets an order check of the ledger calls against the steps: start_run after the
-claim, begin_step after the local report and before the submit, finish_step after it, finish_run last. Two cases run no driver:
-thread-check (interpreter.main refuses a --thread that is not 1 to 40 letters and digits, before any step) and
-graph-submit-504 (the runner's 504 of oncall-submit, on which the driver raises).
+claim, begin_step after the local report and before the submit, finish_step after it, finish_run last. Four cases run no driver:
+thread-check (interpreter.main refuses a --thread that is not 1 to 40 letters and digits, before any step),
+checkpoint-in-repo-oncall and checkpoint-in-repo-morning-check (#267: interpreter.main refuses a --checkpoints path that resolves
+inside the repository, for workflows/oncall.json and for workflows/morning-check.json, with one stopped line, exit 1 and no file
+made) and graph-submit-504 (the runner's 504 of oncall-submit, on which the driver raises).
 
-FILE_PLANTS are defects of workflows/oncall.json (and THREAD_PLANT one of interpreter.py), each a text change that is run in place
-of the file; the named case must fail. Every check prints `FLAG <name> PASS|FAIL` (no colon in a name: tools/ci_select.py counts
+FILE_PLANTS are defects of workflows/oncall.json (and CODE_PLANTS defects of interpreter.py and morning_check.py), each a text
+change that is run in place of the file; the named case must fail. Every check prints `FLAG <name> PASS|FAIL` (no colon in a name: tools/ci_select.py counts
 those lines), and the test exits 1 on any FAIL.
 """
 import copy
@@ -353,8 +355,11 @@ DRIVER_CASES = {
 
 THREAD_CASE = "thread-check"
 # --thread values that interpreter.main refuses (not 1 to 40 letters and digits: run_window.py's rule for the execution id of
-# $run_key) and that it takes. U+017F and U+212A fold to s and k under re.IGNORECASE, so they must stay refused.
-THREADS_REFUSED = ["", "poll 1", "poll/1", "a" * 41, "caf" + chr(0xE9), chr(0x17F), chr(0x212A), "poll\n1"]
+# $run_key) and that it takes. U+017F and U+212A fold to s and k under re.IGNORECASE, so they must stay refused. An ISO
+# timestamp, "a-b" and "a:b" are ids that the run key rule of the ledger step takes and the execution id rule refuses (PR 262
+# round 1): a rule widened to `[A-Za-z0-9._:-]` takes them.
+THREADS_REFUSED = ["", "poll 1", "poll/1", "a" * 41, "caf" + chr(0xE9), chr(0x17F), chr(0x212A), "poll\n1",
+                   "2026-12-10T06:00:00Z", "a-b", "a:b"]
 THREADS_TAKEN = ["abc", "A1b2", "a" * 40]
 THREAD_STOP = "--thread is the execution id"
 
@@ -389,6 +394,56 @@ def thread_problem(module):
                 elif not refused and (said or code == 2):
                     return f"thread {shown} refused: exit {code}: {out.getvalue()[:160]} {err.getvalue()[-160:]}"
     finally:
+        if token is not None:
+            os.environ["LITE_MCP_TOKEN"] = token
+    return None
+
+
+# #267: the checkpoint file holds the claim answer (on-call) and the approver's token (morning-check), so a path inside the
+# repository is refused for every workflow file. One case for each committed workflow file that interpreter.main takes.
+MORNING_FILE = ROOT / "workflows" / "morning-check.json"
+REPO_CASES = {"checkpoint-in-repo-oncall": WORKFLOW_FILE, "checkpoint-in-repo-morning-check": MORNING_FILE}
+REPO_STOP = "outside the repository"
+
+
+def repo_problem(module, workflow):
+    """`interpreter.main` (`module`) on `workflow` with a --checkpoints path inside the repository (a plain one, and one that
+    reaches the same folder through `..`) prints one stopped line that says the file lives outside the repository, exits 1 and
+    makes no file, with the runner and Lite at a port that nothing listens on. A path in a temporary folder is not refused
+    with that line (the check does not refuse every path). Files that a run without the check made are removed."""
+    token = os.environ.pop("LITE_MCP_TOKEN", None)
+    inside = [LANGGRAPH / f"in-repo-{uuid.uuid4().hex}.sqlite", LANGGRAPH / "tests" / ".." / f"in-repo-{uuid.uuid4().hex}.sqlite"]
+
+    def made(path):
+        resolved = path.resolve()
+        return [p for p in resolved.parent.glob(resolved.name + "*")]
+
+    def run(folder, path):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                code = module.main(["--workflow", str(workflow), "run", "--checkpoints", str(path), "--thread", "abc",
+                                    "--lite-url", "http://127.0.0.1:9/", "--runner", "http://127.0.0.1:9",
+                                    "--key-file", str(Path(folder) / "key")])
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue().splitlines(), err.getvalue()
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "key").write_text("test-key\n", encoding="utf-8")
+            for path in inside:
+                code, lines, err = run(folder, path)
+                if code != 1 or len(lines) != 1 or REPO_STOP not in lines[0] or '"stopped"' not in lines[0]:
+                    return f"{workflow.name} {path.name}: exit {code}, {len(lines)} lines: {' '.join(lines)[:160]} {err[-120:]}"
+                if made(path):
+                    return f"{workflow.name} {path.name}: a file was made: {[p.name for p in made(path)]}"
+            code, lines, err = run(folder, Path(folder) / "outside.sqlite")
+            if any(REPO_STOP in line for line in lines):
+                return f"{workflow.name}: a path in a temporary folder is refused as inside the repository: {' '.join(lines)[:160]}"
+    finally:
+        for path in inside:
+            for left in made(path):
+                left.unlink()
         if token is not None:
             os.environ["LITE_MCP_TOKEN"] = token
     return None
@@ -471,35 +526,61 @@ def main(argv):
         return run_checks(argv)
 
 
-# The one plant of the code that remains (the thread case): the execution id rule of interpreter.py is dropped, so every
-# thread is taken. The text must match once.
-THREAD_PLANT = ("the thread rule removed", 'EXECUTION_ID = re.compile(r"[A-Za-z0-9]{1,40}")', 'EXECUTION_ID = re.compile(r".*")')
+# The plants of the code that remains: name -> (the file, its text, the planted text, the cases that must fail). Each text must
+# match once. The thread rule is dropped (every thread is taken), or widened to the characters that the ledger step's run key
+# rule takes (the ids that THREADS_REFUSED names after "poll\n1"), or the checkpoint check of morning_check.py is removed (the
+# one check that interpreter.main reaches, #267), so no path is refused as inside the repository.
+EXECUTION_RULE = 'EXECUTION_ID = re.compile(r"[A-Za-z0-9]{1,40}")'
+CODE_PLANTS = {
+    "the thread rule removed": ("interpreter.py", EXECUTION_RULE, 'EXECUTION_ID = re.compile(r".*")', [THREAD_CASE]),
+    "the thread rule widened": ("interpreter.py", EXECUTION_RULE, 'EXECUTION_ID = re.compile(r"[A-Za-z0-9._:-]{1,40}")',
+                                [THREAD_CASE]),
+    "the checkpoint check removed": ("morning_check.py", "    if inside_repo(a.checkpoints):", "    if False:", list(REPO_CASES)),
+}
 
 
-def planted_interpreter():
-    """A copy of interpreter.py with THREAD_PLANT's text change, run in place of the module."""
-    path = LANGGRAPH / "interpreter.py"
+def planted_interpreter(plant):
+    """A copy of interpreter.py, or of morning_check.py (interpreter.py is then run on the copy), with CODE_PLANTS[plant]'s
+    text change; returns the interpreter module to run in place of the real one."""
+    file, old, new, _ = CODE_PLANTS[plant]
+    path = LANGGRAPH / file
     text = path.read_text(encoding="utf-8")
-    if text.count(THREAD_PLANT[1]) != 1:
-        raise AssertionError(f"plant {THREAD_PLANT[0]}: the text occurs {text.count(THREAD_PLANT[1])} times in interpreter.py")
+    if text.count(old) != 1:
+        raise AssertionError(f"plant {plant}: the text occurs {text.count(old)} times in {file}")
+    planted = text.replace(old, new)
+    if file == "morning_check.py":
+        mc_copy = types.ModuleType("morning_check_planted")
+        mc_copy.__file__ = str(path)
+        sys.modules["morning_check_planted"] = mc_copy
+        exec(compile(planted, str(path), "exec"), mc_copy.__dict__)
+        path, planted = LANGGRAPH / "interpreter.py", (LANGGRAPH / "interpreter.py").read_text(encoding="utf-8")
+        real = sys.modules["morning_check"]
+        sys.modules["morning_check"] = mc_copy  # `import morning_check as mc` in the copy of interpreter.py reads the planted one
     module = types.ModuleType("interpreter_planted")
     module.__file__ = str(path)
-    exec(compile(text.replace(THREAD_PLANT[1], THREAD_PLANT[2]), str(path), "exec"), module.__dict__)
+    try:
+        exec(compile(planted, str(path), "exec"), module.__dict__)
+    finally:
+        if file == "morning_check.py":
+            sys.modules["morning_check"] = real
     return module
 
 
 def run_checks(argv):
     import interpreter
-    names = list(FIXTURE["cases"]) + list(DRIVER_CASES) + [SUBMIT_504, THREAD_CASE]
+    names = list(FIXTURE["cases"]) + list(DRIVER_CASES) + [SUBMIT_504, THREAD_CASE] + list(REPO_CASES)
     flags = []
     if "--case" in argv:
         names = [argv[argv.index("--case") + 1]]
     if "--plants" in argv or "--plant" in argv:
-        plants = [argv[argv.index("--plant") + 1]] if "--plant" in argv else list(FILE_PLANTS) + [THREAD_PLANT[0]]
+        plants = [argv[argv.index("--plant") + 1]] if "--plant" in argv else list(FILE_PLANTS) + list(CODE_PLANTS)
         for name in plants:
-            if name == THREAD_PLANT[0]:
-                problem = thread_problem(planted_interpreter())
-                flags.append((f"plant {name}", problem is not None, f"{THREAD_CASE}, {problem}"))
+            if name in CODE_PLANTS:
+                module = planted_interpreter(name)
+                problems = {case: thread_problem(module) if case == THREAD_CASE else repo_problem(module, REPO_CASES[case])
+                            for case in CODE_PLANTS[name][3]}
+                caught = all(problem is not None for problem in problems.values())
+                flags.append((f"plant {name}", caught, f"{', '.join(problems)}, {json.dumps(problems)[:300]}"))
                 continue
             with tempfile.TemporaryDirectory() as folder:
                 problem = check_file(FILE_PLANTS[name][1], FileFlow(planted_file(name, folder)))
@@ -509,7 +590,12 @@ def run_checks(argv):
             flags.append(("fixture cases", False, f"the fixture has {sorted(FIXTURE['cases'])}"))
         flow = FileFlow()  # the file passes the checker, or this raises
         for name in names:
-            problem = thread_problem(interpreter) if name == THREAD_CASE else check_file(name, flow)
+            if name == THREAD_CASE:
+                problem = thread_problem(interpreter)
+            elif name in REPO_CASES:
+                problem = repo_problem(interpreter, REPO_CASES[name])
+            else:
+                problem = check_file(name, flow)
             flags.append((f"case {name}", problem is None, problem or ""))
     for name, ok, detail in flags:
         print(f"FLAG {name} {'PASS' if ok else 'FAIL'}" + (f" ({detail[:400]})" if detail else ""))

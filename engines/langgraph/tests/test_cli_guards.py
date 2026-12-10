@@ -61,6 +61,9 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
   lite-required also checks that a --lite-replay file that is not there, or holds JSON that is not an object, is one
   `stopped` line.
 - request-file-refused: the same for `run --request`.
+- checkpoint-in-repo (#267): `run`, `resume` and `state` with a --checkpoints path that resolves inside the repository (also
+  one that reaches it through `..`) print one `stopped` line that says the file lives outside the repository, exit 1, run no
+  step and make no file; a path outside it still runs.
 - json-file-limits: a file of exactly 65536 bytes (LISTEN_BODY_MAX) is read, one byte more is refused, and UTF-8 with a
   byte order mark is read.
 - answer-cap: Lite's answer of exactly LITE_ANSWER_MAX_BYTES bytes is read, and one byte more, or twice the cap, is an
@@ -1622,6 +1625,40 @@ def request_file_refused(d, port):
     return not bad
 
 
+def checkpoint_in_repo(d, port):
+    """#267: `run`, `resume` and `state` with a --checkpoints path that resolves inside the repository (a plain one, and one that
+    reaches the same folder through `..`) print one `stopped` line that says the file lives outside the repository, exit 1, run
+    no step and make no file. A path in the case's temporary folder is not refused with that line. Files that a run without the
+    check made are removed."""
+    bad = []
+    stem = f"in-repo-{os.getpid()}"
+    inside = [t.ENGINE / f"{stem}-plain.sqlite", t.ENGINE / "tests" / ".." / f"{stem}-dots.sqlite"]
+
+    def made(path):
+        resolved = path.resolve()
+        return list(resolved.parent.glob(resolved.name + "*"))
+    try:
+        for path in inside:
+            for args in (("run", "--thread", "cpd"), ("resume", "--thread", "cpa", "--approval", str(d / "none.json")),
+                         ("state", "--thread", "cpa")):
+                before = len(t.calls(d))
+                rc, st, out, err = engine(d, port, *args, checkpoints=path, lite=None if args[0] == "state" else "cpd")
+                good = (rc == 1 and "outside the repository" in st.get("stopped", "") and "Traceback" not in err
+                        and len(out.strip().splitlines()) == 1 and not made(path) and t.steps_of(t.calls(d)[before:]) == [])
+                if not good:
+                    bad.append(f"{args[0]} {path.name}: rc={rc} stopped={st.get('stopped', '')[:60]!r} made={len(made(path))} "
+                               f"err={err[-60:]!r}")
+        rc, st, _, _ = engine(d, port, "state", "--thread", "cpa", checkpoints=d / "private.sqlite")
+        outside_ok = rc == 0 and st.get("next") == ["wait_for_approval"]
+    finally:
+        for path in inside:
+            for left in made(path):
+                left.unlink()
+    ok = not bad and outside_ok
+    print(f"FLAG checkpoint-in-repo {'PASS' if ok else 'FAIL'}: outside_path_still_runs={outside_ok} failed={json.dumps(bad)[:600]}")
+    return ok
+
+
 def json_file_limits(d):
     """L4: json_object_file reads a file of exactly the listener's cap, refuses one byte more, and reads a UTF-8 file with
     a byte order mark, which Windows PowerShell 5.1 writes."""
@@ -2555,12 +2592,13 @@ def main():
         case("lite-required", lambda: lite_required(d, port))
         case("approval-file-refused", lambda: approval_file_refused(d, port))
         case("request-file-refused", lambda: request_file_refused(d, port))
+        case("checkpoint-in-repo", lambda: checkpoint_in_repo(d, port))
         case("json-file-limits", lambda: json_file_limits(d))
         case("answer-cap", answer_cap)
     finally:
         runner.terminate()
         runner.wait(timeout=15)
-    return 0 if all(results.values()) and len(results) == 17 else 1
+    return 0 if all(results.values()) and len(results) == 18 else 1
 
 
 if __name__ == "__main__":
