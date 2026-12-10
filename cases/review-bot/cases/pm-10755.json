@@ -1,0 +1,58 @@
+{
+ "id": "pm-10755",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10755,
+ "event": "ready",
+ "head_sha": "13f68b997b5f368fc3aa88fdfe73457d01d9ea6e",
+ "base_sha": "2e51913f9f039100a7640f8836f4e4b06c8e99d6",
+ "diff_files": 14,
+ "diff_lines": 730,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "A not_like '%/sec' filter still gets the /sec no-pin warning.",
+   "where": "",
+   "found_by": [
+    "grok"
+   ],
+   "verified": true
+  },
+  {
+   "id": "F2",
+   "severity": "should-fix",
+   "summary": "The test tool treats a failure to read the label as 'no label'.",
+   "where": "",
+   "found_by": [
+    "sol",
+    "grok"
+   ],
+   "verified": true
+  },
+  {
+   "id": "F3",
+   "severity": "should-fix",
+   "summary": "Tool text says a field is absent but the JSON emits nulls.",
+   "where": "",
+   "found_by": [
+    "gemini"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "2 further should-fix items, no detail in the log",
+   "found_by": [
+    "sol"
+   ]
+  },
+  {
+   "summary": "3 nits",
+   "found_by": []
+  }
+ ],
+ "source": "catches.md line 184"
+}

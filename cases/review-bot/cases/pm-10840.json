@@ -1,0 +1,39 @@
+{
+ "id": "pm-10840",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10840,
+ "event": "ready",
+ "head_sha": "787f363abe6a09a435152386bf44586a7f9e6cd3",
+ "base_sha": "1061c28cb717c36b035504493a00786e8036b7be",
+ "diff_files": 3,
+ "diff_lines": 65,
+ "group": "nits-only",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "nit",
+   "summary": "A count line is off (pre-existing).",
+   "where": "",
+   "found_by": [
+    "muse"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "Cap miss already disclosed in a docstring",
+   "found_by": [
+    "muse"
+   ]
+  },
+  {
+   "summary": "2 speculative items",
+   "found_by": [
+    "sol"
+   ]
+  }
+ ],
+ "source": "catches.md line 253"
+}

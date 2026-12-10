@@ -1,0 +1,44 @@
+{
+ "id": "pm-10835",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10835,
+ "event": "ready",
+ "head_sha": "7ebc873c4ce2eed306cd1d0a55b13100f568cc49",
+ "base_sha": "c430c8d9e6d45078af64b6b6c59af7fe42a1b1cc",
+ "diff_files": 5,
+ "diff_lines": 130,
+ "group": "nits-only",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "nit",
+   "summary": "A timeout is not pinned.",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  },
+  {
+   "id": "F2",
+   "severity": "nit",
+   "summary": "The judge runs twice per assert.",
+   "where": "",
+   "found_by": [
+    "sol",
+    "muse"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "Sweeps read attributes, not the catalog",
+   "found_by": [
+    "sol"
+   ]
+  }
+ ],
+ "source": "catches.md line 249"
+}

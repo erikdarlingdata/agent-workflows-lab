@@ -1,0 +1,41 @@
+{
+ "id": "pm-10773",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10773,
+ "event": "ready",
+ "head_sha": "f5384a9f537aa6f9f2c01e42bc985a565e1dcbad",
+ "base_sha": "d9717162a3e186ca7beb7d612ca0b7ddb2e4eec7",
+ "diff_files": 2,
+ "diff_lines": 183,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "A later cut overwrites the promoted owed day.",
+   "where": "",
+   "found_by": [
+    "grok"
+   ],
+   "verified": true
+  },
+  {
+   "id": "F2",
+   "severity": "should-fix",
+   "summary": "An owed day outside the heal range is cleared with no rewrite.",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "2 nits already raised by claude",
+   "found_by": []
+  }
+ ],
+ "source": "catches.md line 208"
+}

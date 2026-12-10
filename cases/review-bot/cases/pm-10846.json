@@ -1,0 +1,28 @@
+{
+ "id": "pm-10846",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10846,
+ "event": "ready",
+ "head_sha": "e95d7a04779afbcff172798c11faddd43dacbd54",
+ "base_sha": "f8782099cc83c61082a6ee4292999964dbeda397",
+ "diff_files": 4,
+ "diff_lines": 66,
+ "group": "clean",
+ "reach": "github-only",
+ "known_findings": [],
+ "unverified_findings": [
+  {
+   "summary": "Flag not reset on reuse (speculative)",
+   "found_by": [
+    "sol"
+   ]
+  },
+  {
+   "summary": "4 nits: README list, optional-only list, hook precedence test, elapsed format",
+   "found_by": [
+    "sol"
+   ]
+  }
+ ],
+ "source": "catches.md line 258"
+}
