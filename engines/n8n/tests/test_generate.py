@@ -30,7 +30,12 @@ import generate  # noqa: E402
 import ledger_step  # noqa: E402  (the real check of a finish_run body, in run_offline)
 import n8n_offline  # noqa: E402
 import n8n_rules  # noqa: E402  (the general rules of the hand export, run on the generated export too)
-import test_morning_check_workflow as hand  # noqa: E402  (only NODES and WORKFLOW, the hand export itself: the removal of the hand export drops their users)
+
+# The hand export, read as a file (not through test_morning_check_workflow.py). The one check that compares the generated export
+# with it is test_the_generated_export_does_not_share_a_webhook_path_or_id_with_the_hand_export, which the removal of the hand
+# export drops with these two names.
+HAND_WORKFLOW = json.loads((ROOT / "engines" / "n8n" / "workflows" / "morning-check.json").read_bytes().decode("utf-8"))
+HAND_NODES = {n["name"]: n for n in HAND_WORKFLOW["nodes"]}
 
 SOURCE = ROOT / "workflows" / "morning-check.json"
 COMMITTED = ROOT / "engines" / "n8n" / "workflows" / "morning-check.generated.json"
@@ -221,7 +226,10 @@ def wired_problems(export):
     return problems
 
 
-RESUME_CONDITION = hand.NODES["Resume?"]["parameters"]["conditions"]["conditions"][0]
+# What the Resume? of the hand export holds (the leftValue and the operator, as the export has them), written out so that the rule
+# of gate_problems stays when the hand export is removed, and so that the operator is pinned too (#148 part 9 step 5a).
+RESUME_CONDITION = {"leftValue": "={{ $json.output?.continue === true }}",
+                    "operator": {"type": "boolean", "operation": "true", "singleValue": True}}
 ACCEPTED, REFUSED, RESUME, WAIT_STATE = ("Answer the approver, accepted", "Answer the approver, refused", "Resume?", "Wait state")
 
 
@@ -627,6 +635,7 @@ PLANTS = [
     ("a node that nothing feeds", wired_problems, edited(lambda n, e: [cut("Start run", "Start run, continued?")(n, e), cut("Start run, body too large", "Start run, continued?")(n, e)])),
     ("Resume? with its ways swapped", gate_problems, edited(lambda n, e: e["connections"]["Resume?"]["main"].reverse())),
     ("Resume? that is always true", gate_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ true }}"))),
+    ("Resume? that asks another operation", gate_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["conditions"][0]["operator"].update(operation="notEmpty"))),
     ("Resume? that reads another answer", gate_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ $json.headers != null }}"))),
     ("a refused answer that does not loop back to the wait", refused_loop_problems, edited(cut("Answer the approver, refused", "Wait state"))),
     ("a refused answer with the code 200", refused_loop_problems, edited(lambda n, e: n["Answer the approver, refused"]["parameters"]["options"].update(responseCode=200))),
@@ -780,9 +789,9 @@ class Generated(unittest.TestCase):
 
     def test_the_generated_export_does_not_share_a_webhook_path_or_id_with_the_hand_export(self):
         hook = nodes_of(EXPORT)["Run by webhook"]["parameters"]["path"]
-        self.assertNotEqual(hook, hand.NODES["Run by webhook"]["parameters"]["path"])
-        self.assertNotEqual(EXPORT["id"], hand.WORKFLOW["id"])
-        self.assertNotIn(nodes_of(EXPORT)["Wait for approval"]["webhookId"], {n.get("webhookId") for n in hand.WORKFLOW["nodes"]})
+        self.assertNotEqual(hook, HAND_NODES["Run by webhook"]["parameters"]["path"])
+        self.assertNotEqual(EXPORT["id"], HAND_WORKFLOW["id"])
+        self.assertNotIn(nodes_of(EXPORT)["Wait for approval"]["webhookId"], {n.get("webhookId") for n in HAND_WORKFLOW["nodes"]})
 
     def test_each_trigger_and_the_saved_state_are_as_the_hand_export_has_them(self):
         names = nodes_of(EXPORT)
@@ -827,6 +836,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(gate_problems(EXPORT), [])
         self.assertEqual(refused_loop_problems(EXPORT), [])
         self.assertEqual(RESUME_CONDITION["leftValue"], "={{ $json.output?.continue === true }}")
+        self.assertEqual(RESUME_CONDITION["operator"], {"type": "boolean", "operation": "true", "singleValue": True})
 
     def test_no_header_is_a_literal_and_every_webhook_path_is_plain(self):
         self.assertEqual(header_problems(EXPORT), [])
