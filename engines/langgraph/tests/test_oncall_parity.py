@@ -254,10 +254,10 @@ PLANTS = {
     "investigation-report without tool_data": ([('        return {"investigation": inv, "number_check": number_check}',
                                                  '        return {"investigation": {k: v for k, v in inv.items() if k != "tool_data"}'
                                                  ' if inv else inv, "number_check": number_check}')], "submitted-report"),
-    "investigation-report without number_check_input": ([('        return {"investigation": inv, "number_check": number_check}',
-                                                          '        return {"investigation": {k: v for k, v in inv.items()'
-                                                          ' if k != "number_check_input"} if inv else inv, "number_check": number_check}')],
-                                                        "submitted-report"),
+    # investigation-step's output has no number_check_input (morning-check-check-input makes it), so the other half of R4 that the
+    # graph can break is the number check's own output, which investigation-report reads beside the investigation.
+    "investigation-report without the number check": ([('"number_check": s.get("number_check"),', '"number_check": None,')],
+                                                      "submitted-report"),
     "the bare execution id as run key": ([('    run_key = f"{ENGINE}:{thread_id}"', "    run_key = thread_id")], "submitted-report"),
     "the gate is not read": ([('        if (s.get("gate") or {}).get("continue") is True:', "        if True:")], "collector-gap"),
     "a stop before the claim sends finish_run": ([('        if not s.get("started"):', "        if False:")], SECOND_RUN),
