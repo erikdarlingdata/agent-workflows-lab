@@ -10,5 +10,6 @@
    {"id": "note_effect", "effect": {"key": "s.change_key", "around": ["claim"], "stale_after_seconds": 600, "stops": {"already_done": "done", "in_progress": "busy"}}}
   ]},
   {"id": "begin", "step": "number-check"}
- ]
+ ],
+ "report": []
 }
