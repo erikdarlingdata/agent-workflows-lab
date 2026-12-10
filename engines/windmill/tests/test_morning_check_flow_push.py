@@ -194,7 +194,42 @@ class Push(unittest.TestCase):
         self.assertIn("flow     f/lab/morning_check", out.getvalue())
         self.assertIn("flow     f/lab/oncall", out.getvalue())
         self.assertIn("schedule f/lab/morning_check_daily (new: enabled False)", out.getvalue())
-        self.assertEqual(out.getvalue().count("schedule "), 1)
+        self.assertIn("schedule f/lab/change_review_hourly (new: enabled False)", out.getvalue())
+        self.assertEqual(out.getvalue().count("schedule "), 2)
+
+    def one_file_schedule_problems(self):
+        """What goes wrong when `push --workflow <file>` does not send the schedule of that file's flow alone (#147 part 9b). A
+        schedule of another flow would point Windmill at a flow that this push did not make, and it gets one line."""
+        problems = []
+        for name, sent in (("morning-check.json", ["f/lab/morning_check_daily"]),
+                           ("change-review.json", ["f/lab/change_review_hourly"]), ("oncall.json", [])):
+            calls = []
+
+            def answer(h, path, body):
+                calls.append(path)
+                return 200, b"false" if "/exists/" in path else b"\"ok\"", "application/json"
+            server = FakeServer(answer)
+            out = io.StringIO()
+            env = {"WINDMILL_URL": server.url, "WINDMILL_WORKSPACE": "lab", "WINDMILL_TOKEN": "test-token-never-printed"}
+            try:
+                with mock.patch.dict(os.environ, env), mock.patch.object(self.push.time, "sleep"):
+                    code = self.push.main(["push", "--workflow", str(ROOT / "workflows" / name)], out)
+            finally:
+                server.close()
+            prefix = "/api/w/lab/schedules/exists/"
+            touched = [p[len(prefix):] for p in calls if p.startswith(prefix)]
+            if code != 0 or touched != sent:
+                problems.append(f"{name}: answered {code} and sent the schedules {touched}, must send {sent}")
+            for other in {"f/lab/morning_check_daily", "f/lab/change_review_hourly"} - set(sent):
+                if f"schedule {other} not pushed: its flow " not in out.getvalue():
+                    problems.append(f"{name}: no line says that {other} was not pushed")
+        return problems
+
+    def test_a_push_of_one_workflow_file_sends_only_the_schedule_of_its_flow(self):
+        self.assertEqual(self.one_file_schedule_problems(), [])
+        # The plant: the push sends every schedule file again, as it did before #147 part 9b.
+        with mock.patch.object(self.push, "schedules_of", lambda paths, out: self.push.schedules()):
+            self.assertNotEqual(self.one_file_schedule_problems(), [])
 
     def test_a_push_needs_the_three_settings(self):
         out = io.StringIO()
