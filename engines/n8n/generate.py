@@ -379,11 +379,20 @@ class Builder:
         scope.local.add(name)
         ok = self.if_node(f"{name}, continued?", "$json.output?.continue === true")
         self.wire([(call, 0)], ok)
-        self.route_stop(self.set_node(f"{name}, stop", [("stop", expression(self.ledger_failed(name)), "object")]), [(ok, 1)], real)
+        self.route_stop(self.refused_record(f"{name}, stop", name, real), [(ok, 1)], real)
         return [(ok, 0)] + state["skipped"]
 
     def ledger_failed(self, name):
         return "{ step: " + js(name) + ", status: 'error', outcome: " + js(LEDGER_FAILED) + " }"
+
+    def refused_record(self, label, name, real):
+        """The stop record of a refused finish_step. In `report` it also says `replaces`: as interpreter.py's effect node does, the refused
+        finish_step replaces the run's stop (ledger_failed) even after an earlier failure of parts, where any other stop keeps the first
+        failure (GW23)."""
+        rows = [("stop", expression(self.ledger_failed(name)), "object")]
+        if real[0] == "report":
+            rows.append(("replaces", expression("true"), "boolean"))
+        return self.set_node(label, rows)
 
     def around_join(self, state, ended):
         """Where the stop of an around entry lands after finish_step: the landing of the effect's own context (or the `end` landing)."""
@@ -416,7 +425,7 @@ class Builder:
             self.wire([(release, 0)], ok)
             kept = self.set_node(f"{label}, released", [("stop", expression(f"$('{gate}').first().json.stop"), "object")])
             self.wire([(ok, 0)], kept)
-            refused = self.set_node(f"{label}, release stop", [("stop", expression(self.ledger_failed(name)), "object")])
+            refused = self.refused_record(f"{label}, release stop", name, state["real"])
             self.wire([(ok, 1)], refused)
             self.wire([(gate, 1), (kept, 0)], self.around_join(state, ended))
             self.wire([(refused, 0)], self.around_join(state, False))
@@ -563,8 +572,10 @@ class Builder:
         reads = [f"{self.answer_of(name, False)}?.stop ?? null" for name in stops]
         if len(reads) == 1:
             return reads[0]
+        # a stop of report that `replaces` (a refused finish_step, as interpreter.py's effect node) is the run's stop after any earlier one
+        replaces = f"{self.answer_of(stops[1], False)}?.replaces === true"
         return ("(() => { const first = " + reads[0] + "; const second = " + reads[1] + "; const failed = (stop) => stop != null && !['ok', 'empty'].includes(stop.status); "
-                "return failed(first) ? first : failed(second) ? second : first ?? second; })()")
+                "return " + replaces + " && second != null ? second : failed(first) ? first : failed(second) ? second : first ?? second; })()")
 
     def finish(self, scope):
         ledger = self.doc["ledger"]

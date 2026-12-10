@@ -1176,6 +1176,30 @@ class EffectEntry(unittest.TestCase):
         calls, _ = run_flow(doc)  # the same file with the `when` true: the effect runs
         self.assertIn("run-ledger:begin_step", names_of(calls))
 
+    def test_a_refused_finish_step_in_report_replaces_the_failure_that_parts_ended_with(self):
+        """As interpreter.py does (step 2 of part 8c): in `report`, after a failed stop of parts, a refused finish_step (after a finish and
+        after a release) is the run's stop, ledger_failed. Any other stop of report keeps the first failure (GW23)."""
+        def change(doc):
+            next(e for e in doc["parts"] if e["id"] == "gate").pop("on_false")  # a failed gate stops and goes on to the report part
+            moved = [e for e in doc["parts"] if e["id"] in ("sub", "sub_effect")]
+            doc["parts"] = [e for e in doc["parts"] if e not in moved]
+            doc["report"] += moved
+        doc = effect_doc(change)
+        earlier = {"step": "gate", "status": "error", "outcome": "investigation_failed"}
+        failed_gate = {"oncall-investigation-check": refused("investigation_failed")}
+        calls, _ = run_flow(doc, failed_gate)
+        self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 1)
+        self.assertEqual(stop_of_run(calls), earlier)  # the finish went on: the stop of parts stays
+        for answers in (failed_gate, {**failed_gate, "oncall-submit": refused("submit_refused")}):
+            for given in (refused("precondition", "precondition"), NOT_ANSWERED):
+                calls, _ = run_flow(doc, answers, {"finish_step": given})
+                with self.subTest(released="oncall-submit" in answers, given=given is NOT_ANSWERED):
+                    self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 1)
+                    self.assertEqual(stop_of_run(calls), {"step": "sub_effect", "status": "error", "outcome": "ledger_failed"})
+        # another stop of report (a submit that stops outside release_on) is no refused finish_step: the first failure stays
+        calls, _ = run_flow(doc, {**failed_gate, "oncall-submit": refused("submit_unknown")})
+        self.assertEqual(stop_of_run(calls), earlier)
+
     def test_an_effect_inside_a_loop_is_refused(self):
         def change(doc):
             doc["parts"].append({"id": "each", "for_each": "w.output.items", "as": "i", "do": [
