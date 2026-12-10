@@ -1087,11 +1087,9 @@ def main(argv=None, out=sys.stdout):
     try:
         if a.command == "push" and a.print_flow:
             if not a.workflow:
-                out.write("--print needs --workflow <file>
-")
+                out.write("--print needs --workflow <file>\n")
                 return 2
-            out.write(json.dumps(built_flow(a.workflow)[1], indent=1) + "
-")
+            out.write(json.dumps(built_flow(a.workflow)[1], indent=1) + "\n")
             return 0
         if a.command == "push" and a.dry_run:
             push(None, True, out, a.workflow)
