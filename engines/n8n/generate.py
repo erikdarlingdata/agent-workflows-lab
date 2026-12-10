@@ -277,13 +277,17 @@ class Builder:
         clean = self.if_node(f"{base}, clean stop?", "['ok', 'empty'].includes($json.stop.status)")
         self.wire(sources, clean)
         self.wire([(clean, 0)], self.noop(f"{base}, ended"))
-        message = "'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')"
+        # a stop with no outcome (every refusal of the ledger has none) ends the words at the status: trimEnd drops the space that
+        # the join leaves, so the text has no space before the period that follows it, and none at its end (#280, review of PR 283)
+        message = "('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd()"
         if earlier is not None and earlier != "null":
             # #280: a ledger that refuses finish_run after a failed stop (one cause, such as its database being down, fails the write
             # and then finish_run) keeps the refusal and adds the stop that came first, in the same words, so the error does not name
-            # only the ledger. A clean earlier stop adds nothing: the refusal is then the only failure.
-            message += (" + ((s) => s != null && !['ok', 'empty'].includes(s.status) ? '. The run had stopped before that at ' + s.step + ': ' + s.status"
-                        f" + ' ' + (s.outcome ?? '') : '')({earlier})")
+            # only the ledger. Any stop that is not clean adds it, whatever its status (error, unavailable). A clean earlier stop adds
+            # nothing: the refusal is then the only failure.
+            message += (" + ((s) => s != null && !['ok', 'empty'].includes(s.status) ? '. The run had stopped before that at '"
+                        " + (s.step + ': ' + s.status + ' ' + (s.outcome ?? '')).trimEnd() : '')"
+                        f"({earlier})")
         self.wire([(clean, 1)], self.stop_error(f"{base}, failed", message))
 
     def landing(self, context, ended=False):

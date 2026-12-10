@@ -383,7 +383,7 @@
         0
       ],
       "parameters": {
-        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() }}"
       }
     },
     {
@@ -601,7 +601,7 @@
         0
       ],
       "parameters": {
-        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() }}"
       }
     },
     {
@@ -3631,7 +3631,7 @@
         720
       ],
       "parameters": {
-        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') + ((s) => s != null && !['ok', 'empty'].includes(s.status) ? '. The run had stopped before that at ' + s.step + ': ' + s.status + ' ' + (s.outcome ?? '') : '')((() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null) }}"
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() + ((s) => s != null && !['ok', 'empty'].includes(s.status) ? '. The run had stopped before that at ' + (s.step + ': ' + s.status + ' ' + (s.outcome ?? '')).trimEnd() : '')((() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null) }}"
       }
     },
     {
@@ -3745,7 +3745,7 @@
         720
       ],
       "parameters": {
-        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() }}"
       }
     },
     {
@@ -4838,7 +4838,7 @@
         960
       ],
       "parameters": {
-        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() }}"
       }
     },
     {
