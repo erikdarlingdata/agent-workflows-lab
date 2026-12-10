@@ -2179,6 +2179,50 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "3147ddfa-f4c0-5a92-8d98-010b088a8571",
+      "name": "Check resume, checked?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9720,
+        -480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "e70ffea7-7fc2-5e93-b3ab-b0610b771961",
+              "leftValue": "={{ $json.refused !== 'body_too_large' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "51b8b454-3683-5ed7-9c9e-62ee7392678b",
+      "name": "Check resume, checked",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        9960,
+        -480
+      ],
+      "parameters": {}
+    },
+    {
       "id": "46a170a2-c9e3-5a66-8bc2-37abba76e29f",
       "name": "Resume?",
       "type": "n8n-nodes-base.if",
@@ -2314,7 +2358,7 @@
             {
               "id": "db248492-8caf-5ec2-b197-d7d6d56ec748",
               "name": "resume_check",
-              "value": "={{ $('Check resume').isExecuted ? ($('Check resume').last().json.output ?? null) : null }}",
+              "value": "={{ $('Check resume, checked').isExecuted ? ($('Check resume, checked').last().json.output ?? null) : null }}",
               "type": "object"
             },
             {
@@ -3501,6 +3545,35 @@
       ]
     },
     "Check resume": {
+      "main": [
+        [
+          {
+            "node": "Check resume, checked?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check resume, checked?": {
+      "main": [
+        [
+          {
+            "node": "Check resume, checked",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resume?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check resume, checked": {
       "main": [
         [
           {
