@@ -1406,14 +1406,14 @@ TOOL_NAME = "list_investigation_requests"
 
 
 def tool_read(result, window_goes_on=True):
-    """The body that the step after the tool got, when the MCP Client gave `result` (a text is content[0].text, a dict the whole result)."""
+    """The body that the step after the tool got, when the MCP Client gave `result` (a text is content[0].text, a dict is the whole result)."""
     calls = []
 
     def step(name, body):
         calls.append((name, copy.deepcopy(body)))
         return copy.deepcopy(GO if window_goes_on or name != "oncall-window" else answer("empty", False))
 
-    n8n_offline.Run(generate.generate(TOOL_DOC), step, lambda tool, arguments: result, "42").run(start="Run by webhook", item={"body": {}})
+    n8n_offline.Run(generate.generate(TOOL_DOC), step, lambda tool, arguments: n8n_offline.McpResult(result) if isinstance(result, dict) else result, "42").run(start="Run by webhook", item={"body": {}})
     return body_of(calls, "oncall-submit")
 
 

@@ -7,8 +7,8 @@ The calls leave through two hooks, which the caller gives:
 
 * `step(name, body)` for an HTTP Request to the runner (`.../steps/<name>`): returns the runner's answer (a dict with `output` and
   `continue`) or None when the runner gave no usable answer.
-* `lite(tool, arguments)` for an MCP Client step: returns what Lite answered, as the text that the node holds in `content[0].text`, or a
-  dict, which is the whole result of the node (a result with isError, content that is no list).
+* `lite(tool, arguments)` for an MCP Client step: returns what Lite answered, as the object that the node holds in `content[0].text`, or
+  an McpResult, which is the whole result of the node (a result with isError, content that is no list).
 
 Set nodes check the type of each field as n8n 2.50 does (set_value): a value of the wrong type stops the run with SetTypeError.
 
@@ -54,6 +54,10 @@ rl.on('line', (line) => {
   process.stdout.write(JSON.stringify(out) + '\n');
 });
 """
+
+
+class McpResult(dict):
+    """What a `lite` hook returns for the whole result of the MCP Client node, in place of the answer in content[0].text."""
 
 
 class SetTypeError(RuntimeError):
@@ -264,8 +268,9 @@ class Run:
             for item in items:
                 arguments = self.expr(p["jsonInput"], item, prev)
                 answered = self.lite(p["tool"]["value"], arguments)
-                # a dict is the whole result of the MCP Client (an isError result, content that is no list), a text is content[0].text
-                found.append(answered if isinstance(answered, dict) else {"content": [{"type": "text", "text": answered}]})
+                # an McpResult is the whole result of the MCP Client (an isError result, content that is no list), any other answer is
+                # what content[0].text holds
+                found.append(dict(answered) if isinstance(answered, McpResult) else {"content": [{"type": "text", "text": answered}]})
             return [found]
         raise NotImplementedError(node["type"])
 
