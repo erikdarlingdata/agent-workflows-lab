@@ -127,9 +127,10 @@ def run_graph(env, ledger, execution_id, module, seen, timed_out=()):
         config = module.run_config(execution_id)
         try:
             graph.invoke(getattr(module, "INITIAL", {"started": False}), config, durability="sync")
-        except mc.StepStopped:
+        except mc.StepStopped as e:
             if not getattr(module, "STOPS_RAISE", False):  # the interpreter ends a failure stop with a stopped line (exit 1)
                 raise
+            module.stopped_line = str(e)
         end = module.run_end(graph.get_state(config).values)
     seen[:] = order
     return {"calls": calls, **end}
@@ -203,10 +204,10 @@ class FileFlow:
         self.sha = hashlib.sha256(data).hexdigest()
         config = d.oc.load_config()
         self.INITIAL = {"request": {"families": config["families"], "max_brief_bytes": config["max_brief_bytes"]}}
-        self.thread = None
+        self.thread = self.stopped_line = None
 
     def build_graph(self, step, lite, thread_id):
-        self.thread = thread_id
+        self.thread, self.stopped_line = thread_id, None
         return self.interpreter.build_from(self.doc, self.sha, self.interpreter.MAX_BODY_BYTES)(step, lite, thread_id)
 
     @staticmethod
@@ -452,8 +453,8 @@ def check_file(name, flow=None):
             got, seen = fixture_run(name, flow)
     except Exception as e:
         return f"the run raised {type(e).__name__}: {str(e)[:200]} at {traceback.format_exc().splitlines()[-3].strip()[:120]}"
-    return (first_difference(for_file(engine_neutral(want, REFERENCE_ENGINE)), for_file(engine_neutral(got, GRAPH_ENGINE)))
-            or order_problem(seen))
+    found = first_difference(for_file(engine_neutral(want, REFERENCE_ENGINE)), for_file(engine_neutral(got, GRAPH_ENGINE)))
+    return (found + f" [stopped line: {flow.stopped_line[:200]}]" if found and flow.stopped_line else found) or order_problem(seen)
 
 
 # name -> ([(text of oncall.py, its planted text), ...], the case that must fail)
