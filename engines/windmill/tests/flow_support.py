@@ -1092,7 +1092,9 @@ def credential_problems(flow):
             text = json.dumps(value)
             if key not in need and ("$var:" in text or "$res:" in text):
                 problems.append(f"{mid} reads a variable in {key}")
-            if ADDRESS.search(text):
+            # A read of a step result is no address, even when the step is named like a host name (the on-call flow reads
+            # results.local, which ADDRESS takes for a name under .local).
+            if ADDRESS.search(re.sub(r"\bresults\.\w+", "", text)):
                 problems.append(f"{mid} holds an address in {key}")
     return problems
 
