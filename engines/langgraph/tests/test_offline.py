@@ -862,11 +862,11 @@ def main():
         fixes = json.loads(fixes_file.read_text(encoding="utf-8")) if fixes_file.exists() else {}
         approved = [e.get("outcome") for e in fixes.get("entries") or []] == ["approved"]
         results["report"] = (bool(window.get("run_key")) and report.get("run_key") == window.get("run_key")
-                             and len(found) == 3 and [i["finding_id"] for i in inv] == found
+                             and len(found) == 3 and [i["f"]["id"] for i in inv] == found
                              and all("tool_data" not in (i["investigation"].get("output") or {}) for i in inv) and per_finding
                              and approved)
         print(f"FLAG report-file {'PASS' if results['report'] else 'FAIL'}: run_key={report.get('run_key')!r} "
-              f"window_run_key={window.get('run_key')!r} findings={found} investigations={[i.get('finding_id') for i in inv]} "
+              f"window_run_key={window.get('run_key')!r} findings={found} investigations={[(i.get('f') or {}).get('id') for i in inv]} "
               f"per_finding_calls={per_finding} fixes_file={fixes_file.exists()} "
               f"fixes_outcomes={[e.get('outcome') for e in fixes.get('entries') or []]}")
 
