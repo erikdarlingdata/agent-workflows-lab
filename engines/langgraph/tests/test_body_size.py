@@ -26,11 +26,15 @@ body_too_large. It prints one FLAG line for each case and plant and exits 1 if o
   - body-call-wait: the check at the wait's end (no answer came in, wait_until passed) with long requests; neither the check nor
     decide (its body holds the same requests) is sent, and decide's answer is the error with body_too_large;
   - body-call-check: the check of an answer that came in with a long body; no call, and the run waits again;
+  - body-call-check-last-ran: in one wait, a signed answer the check refuses, then an answer whose check body is over the
+    limit, then the listener's wake at the wait's end (GW28 of #212): the long body gets no call, and decide gets the first
+    check's output as resume_check, the last check that ran, not null;
   - body-call-decide: a verified check with a long jwt_payload; the check is sent, decide is not and answers body_too_large.
 - body-plant-*: a copy of interpreter.py with one change, which the named case must catch: no check, `>=` for `>`, `<` for `>`,
   the measure of other bytes than the posted ones (ensure_ascii=False), the flag not reaching the check, and one call of each
-  kind above sent past `measured` (start-run, finish-run, restart, wait: the check with no answer, check, decide). The parity
-  point runs its plants as a process too. A plant whose text is not in interpreter.py exactly once fails.
+  kind above sent past `measured` (start-run, finish-run, restart, wait: the check with no answer, check, decide), and the
+  check that was not sent kept as call_check (check-not-sent-kept). The parity point runs its plants as a process too. A
+  plant whose text is not in interpreter.py exactly once fails.
 """
 
 import json
@@ -236,7 +240,8 @@ def calls_doc(approval=False, **ledger):
 
 def kind_run(module, context, label, doc, answers, then=()):
     """`doc` in process with the real Runner against the recorder, which answers `answers`: a first invoke, then each of `then`
-    (`pickup` for interpreter.py's pick-up, or a Command). Returns ([(calls, stop line or None)] per invoke, next, values)."""
+    (`pickup` for interpreter.py's pick-up, `wake` for the listener's wake at the wait's end, or a Command). Returns
+    ([(calls, stop line or None)] per invoke, next, values)."""
     server, folder = context["server"], context["folder"]
     server.answers.clear()
     server.answers.update(answers)
@@ -250,12 +255,19 @@ def kind_run(module, context, label, doc, answers, then=()):
             if arg == "pickup":
                 module.pick_up_of(doc)(graph, config, None)
                 arg = None
+            wake = None
+            if arg == "wake":  # as the listener ends a wait (morning_check.py): LISTENER_WAKE set for this invoke only
+                wake = mc.LISTENER_WAKE.set(True)
+                arg = Command(resume={"authorization": None, "body": None})
             mark = len(server.calls)
             try:
                 graph.invoke(arg, config)
                 stopped = None
             except mc.StepStopped as e:
                 stopped = str(e)
+            finally:
+                if wake is not None:
+                    mc.LISTENER_WAKE.reset(wake)
             rounds.append((server.since(mark), stopped))
         snap = graph.get_state(config)
         return rounds, tuple(snap.next), snap.values or {}
@@ -318,6 +330,23 @@ def call_check(module, context):
     return ok and calls == [] and nxt == ("wait_for_approval",) and decide is None, end
 
 
+def call_check_last_ran(module, context):
+    refused = answer_with(resume=False, refused="t1 is not signed for these requests")
+    answers = {"step-rep": answer_with(requests=["q1"], wait_until=FUTURE), CHECK_STEP: refused}
+    then = [Command(resume={"authorization": "Bearer t1", "body": None}),
+            Command(resume={"authorization": "Bearer t2", "body": LONG}), "wake"]
+    rounds, nxt, values = kind_run(module, context, "klastran", calls_doc(approval=True), answers, then)
+    calls = [named(c) for c, _ in rounds]
+    sent = [c for r, _ in rounds for c in r]
+    decides = [c["body"] for c in sent if c["step"] == DECIDE_STEP and isinstance(c["body"], dict)]
+    got = decides[0].get("resume_check", "missing") if len(decides) == 1 else "no decide call"
+    want = [["step-w", "ledger:start_run", "step-s", "step-r", "step-rep", "ledger:finish_run"], [CHECK_STEP], [],
+            [CHECK_STEP, DECIDE_STEP]]
+    ok = (all(s is None for _, s in rounds) and calls == want and nxt == ()
+          and not any(LONG in json.dumps(c["body"]) for c in sent) and got == refused["output"])
+    return ok, f"calls per invoke {calls}, stopped {[s for _, s in rounds]}, next {list(nxt)}, decide got resume_check {got}"
+
+
 def call_decide(module, context):
     answers = {"step-rep": answer_with(requests=["q1"], wait_until=FUTURE),
                CHECK_STEP: answer_with(resume=True, jwt_payload={"sub": LONG})}
@@ -328,7 +357,8 @@ def call_decide(module, context):
 POINTS = [("body-parity-point", lambda module, context: parity_point(context)),
           ("body-boundary-ascii", boundary_ascii), ("body-boundary-multibyte", boundary_multibyte), ("body-go-on", go_on),
           ("body-call-start-run", call_start_run), ("body-call-finish-run", call_finish_run), ("body-call-restart", call_restart),
-          ("body-call-wait", call_wait), ("body-call-check", call_check), ("body-call-decide", call_decide)]
+          ("body-call-wait", call_wait), ("body-call-check", call_check),
+          ("body-call-check-last-ran", call_check_last_ran), ("body-call-decide", call_decide)]
 
 CHECK = "if size > max_body_bytes:"
 MEASURE = 'size = len(json.dumps(body).encode("utf-8"))'
@@ -336,6 +366,7 @@ FLAG_PASSED = "build=build_from(doc, sha, a.max_body_bytes)"
 START_BODY = ('{"call": "start_run", "run_key": at_start(s, "run_key"), "workflow_name": workflow, '
               '"scheduled_for": at_start(s, "scheduled_for"), "started_by": at_start(s, "started_by")}')
 APPROVAL_STEP = "mc.approval_nodes(\n            measured, resume_url"
+WAIT_NODE = "g.add_node(WAIT, guarded(wait_sent))"
 
 
 def approval_plant(test):
@@ -358,6 +389,7 @@ PLANTS = [
     ("body-plant-wait-unmeasured", "body-call-wait", APPROVAL_STEP,
      approval_plant('name == approval["check"] and body.get("authorization") is None and body.get("body") is None')),
     ("body-plant-check-unmeasured", "body-call-check", APPROVAL_STEP, approval_plant('name == approval["check"]')),
+    ("body-plant-check-not-sent-kept", "body-call-check-last-ran", WAIT_NODE, "g.add_node(WAIT, guarded(wait_for_approval))"),
     ("body-plant-decide-unmeasured", "body-call-decide", APPROVAL_STEP, approval_plant('name == approval["decide"]')),
 ]
 
