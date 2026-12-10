@@ -6,9 +6,10 @@ The Windmill flow ports LangGraph's text handling for list_servers (one_line, cu
 and the text of read_servers). Windmill's CI does not install LangGraph, so its cases cannot import morning_check.py. Both
 engines read engines/windmill/tests/list_servers_parity.json instead: inputs that this file generates from a fixed seed, each
 with the bytes that LangGraph writes for it. This file checks every row of the fixture against morning_check.py, and the
-Windmill case (ListServersStatus.test_the_text_of_each_row_of_the_shared_fixture_is_the_text_of_langgraph in
-engines/windmill/tests/test_morning_check_flow_list_servers.py) checks the same rows against lite_call.py and the flow's
-"List servers failed" expression. A change to one side that the other does not follow fails the check of the side that did
+Windmill case (ListServers.test_each_row_of_the_shared_fixture_is_read_by_the_step_as_the_fixture_says in
+engines/windmill/tests/test_morning_check_flow_list_servers.py) reads the same rows through lite_call.py and the step
+list_servers.py, against "step_want" where a row has one (the 42 rows where the step writes another text than "want"), else
+against "want". A change to one side that the other does not follow fails the check of the side that did
 not change, and a change of LangGraph that the fixture does not follow fails here. It prints one FLAG line for each point and
 exits 1 if one fails:
 - parity-one_line, parity-cut_whole_escapes, parity-token_walked: each function of the fixture on its rows. The token is in
@@ -20,8 +21,9 @@ exits 1 if one fails:
   token, except the four named exceptions, whose "flow_want" is the text that the flow writes (the flow keeps a token whole
   for build_findings, and leaves out whole a word that the cut would split). The Windmill case runs them without lite_call.py.
   Two more rows are kept by name (NAMED_ROWS): a status of "" and no status, which the generator may leave out.
-- parity-fixture-generated: the text of the file is what --print writes, so it holds no byte that the seed and LangGraph did not
-  make (#119: the key-like scan of the Windmill tests reads the file with the test token taken out, and trusts that).
+- parity-fixture-generated: the text of the file is what --print writes, plus the "step_want" keys that the Windmill case reads
+  (the step's text, not LangGraph's: this file takes them out and compares the rest), so it holds no byte that the seed,
+  LangGraph and those keys did not make (#119: the key-like scan of the Windmill tests reads the file with the test token taken out, and trusts that).
 - parity-fixture-reach: the fixture holds rows that hide the token, rows that write an escape, and rows that the cut at
   each limit shortens, so a fixture of plain words cannot pass.
 The generated texts never put a cut inside a word of printable ASCII (the flow leaves such a word out whole, so it differs by
@@ -308,7 +310,10 @@ def check(fixture, text=None):
     if text is not None:
         # #119: the file holds no byte that the seed and LangGraph did not write, which is what lets the key-like scan of the
         # Windmill tests read it with the token taken out and nothing else.
-        ok &= flag("parity-fixture-generated", text == dump(generate()), "the file is the text of --print")
+        # The "step_want" keys are written by hand from list_servers.run (Windmill's case checks them), so they are taken out here.
+        bare = {**fixture, "list_servers": [{k: v for k, v in r.items() if k != "step_want"} for r in fixture["list_servers"]]}
+        ok &= flag("parity-fixture-generated", text == dump(fixture) and dump(bare) == dump(generate()),
+                   "the file is the text of --print, besides its step_want keys")
     functions = fixture["functions"]
     for name, got in (("one_line", lambda r: mc.one_line(r["text"], r["limit"], r["token"])),
                       ("cut_whole_escapes", lambda r: mc.cut_whole_escapes(r["text"], r["limit"])),
