@@ -1036,6 +1036,223 @@ class LedgerKeys(unittest.TestCase):
                 self.assertIsNone(oncall.INDEX_THEN_OPTIONAL.search(json.dumps(node["parameters"])), node["name"])
 
 
+EFFECT_FILE = ROOT / "engines" / "n8n" / "tests" / "effect-flow.json"
+EFFECT_DOC = json.loads(EFFECT_FILE.read_bytes().decode("utf-8"))
+
+
+def answer(status="ok", go=True, **output):
+    """What the runner answers: the status at the top level and in the output, and `continue` of the output."""
+    return {"status": status, "output": {"status": status, "continue": go, **output}, "continue": go}
+
+
+GO = answer()
+BEGAN_OK = answer(decision="go", attempts=3)
+WINDOW_OK = answer(request_id="r1")
+BEGIN_BODY = {"call": "begin_step", "step_name": "oncall-submit", "effect_key": "submit:r1", "stale_after_seconds": 900,
+              "take_over_stale": 1, "run_key": "n8n:42"}
+FINISH_BODY = {"call": "finish_step", "effect_key": "submit:r1", "attempt": 3, "step_status": "finished", "run_key": "n8n:42"}
+NO_ANSWER = object()
+
+
+def run_flow(doc, answers=None, ledger=None):
+    """The export of doc, run offline. `answers` is step name -> its answer, `ledger` is the call of run-ledger -> its answer (NO_ANSWER
+    for a call the runner gave no answer to). Returns the calls in order, as (step, body) with the ledger call as `run-ledger:<call>`,
+    and the run, whose `seen` holds each node that ran."""
+    answers = {"oncall-window": WINDOW_OK, **(answers or {})}
+    ledger = {"begin_step": BEGAN_OK, **(ledger or {})}
+    calls = []
+
+    def step(name, body):
+        if name == "run-ledger":
+            calls.append((f"run-ledger:{body['call']}", copy.deepcopy(body)))
+            if body["call"] == "finish_run":
+                ledger_step.pick_run_status(body, doc["workflow"])
+            found = ledger.get(body["call"], GO)
+            return None if found is NO_ANSWER else copy.deepcopy(found)
+        calls.append((name, copy.deepcopy(body)))
+        return copy.deepcopy(answers.get(name, GO))
+
+    run = n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42")
+    run.run(start="Schedule")
+    return calls, run
+
+
+def names_of(calls):
+    return [name for name, _ in calls]
+
+
+def body_of(calls, name):
+    return next(body for step, body in calls if step == name)
+
+
+def stop_of_run(calls):
+    return body_of(calls, "run-ledger:finish_run")["stop"]
+
+
+def refused(outcome=None, status="error"):
+    return answer(status, False, **({} if outcome is None else {"outcome": outcome}))
+
+
+def effect_doc(change=None):
+    doc = copy.deepcopy(EFFECT_DOC)
+    if change:
+        change(doc)
+    return doc
+
+
+class EffectEntry(unittest.TestCase):
+    """GW31: begin_step before the first around entry, finish_step after the last, with the bodies of interpreter.py (the bodies of the
+    on-call driver), and the four points of PR 250 on what the ledger answers."""
+
+    def test_a_run_that_goes_on_claims_before_the_around_entry_and_finishes_after_it(self):
+        calls, _ = run_flow(EFFECT_DOC)
+        self.assertEqual(names_of(calls), ["oncall-window", "run-ledger:start_run", "oncall-investigation-check", "investigation-request-pick",
+                                           "run-ledger:begin_step", "oncall-submit", "run-ledger:finish_step", "oncall-write-report",
+                                           "investigation-report", "run-ledger:finish_run"])
+        self.assertEqual(body_of(calls, "run-ledger:begin_step"), BEGIN_BODY)
+        self.assertEqual(body_of(calls, "run-ledger:finish_step"), FINISH_BODY)
+        self.assertIsNone(stop_of_run(calls))
+
+    def test_the_ledger_bodies_follow_the_file_and_send_null_for_a_value_that_has_none(self):
+        def change(doc):
+            effect = next(e for e in doc["parts"] if e["id"] == "sub_effect")["effect"]
+            effect.update(stale_after_seconds=60, take_over_stale=0, step_name="submit-step", prefix="p:")
+        calls, _ = run_flow(effect_doc(change))
+        self.assertEqual(body_of(calls, "run-ledger:begin_step"), {**BEGIN_BODY, "effect_key": "p:r1", "stale_after_seconds": 60,
+                                                                   "take_over_stale": 0, "step_name": "submit-step"})
+        # a key that is no text and an attempt that begin_step did not give are JSON null, not a missing key and not an empty text
+        calls, _ = run_flow(EFFECT_DOC, {"oncall-window": answer()}, {"begin_step": answer(decision="go")})
+        self.assertIn("effect_key", body_of(calls, "run-ledger:begin_step"))
+        self.assertIsNone(body_of(calls, "run-ledger:begin_step")["effect_key"])
+        calls, _ = run_flow(EFFECT_DOC, ledger={"begin_step": answer(decision="go")})
+        self.assertIn("attempt", body_of(calls, "run-ledger:finish_step"))
+        self.assertIsNone(body_of(calls, "run-ledger:finish_step")["attempt"])
+
+    def test_already_done_and_in_progress_stop_with_status_ok_and_the_around_entry_does_not_run(self):
+        for decision, outcome in (("already_done", "already_submitted"), ("in_progress", "submit_in_progress"),
+                                  ("stale", "submit_in_progress")):
+            calls, _ = run_flow(EFFECT_DOC, ledger={"begin_step": answer(go=False, decision=decision)})
+            with self.subTest(decision=decision):
+                self.assertNotIn("oncall-submit", names_of(calls))
+                self.assertNotIn("run-ledger:finish_step", names_of(calls))
+                self.assertEqual(stop_of_run(calls), {"step": "sub_effect", "status": "ok", "outcome": outcome})
+                # a stop in parts goes on to the report part, as any stop does
+                self.assertIn("investigation-report", names_of(calls))
+
+    def test_a_refused_begin_step_and_an_unknown_decision_stop_with_ledger_failed(self):
+        for what, given in (("refused", refused("precondition", "precondition")), ("no answer", NO_ANSWER), ("unknown decision", answer(go=False, decision="weird"))):
+            calls, _ = run_flow(EFFECT_DOC, ledger={"begin_step": given})
+            with self.subTest(what=what):
+                self.assertNotIn("oncall-submit", names_of(calls))
+                self.assertEqual(stop_of_run(calls), {"step": "sub_effect", "status": "error", "outcome": "ledger_failed"})
+
+    def test_finish_step_is_failed_for_a_stop_in_release_on_and_is_not_sent_for_any_other_stop(self):
+        for outcome, sent in (("submit_refused", "failed"), ("bad_input", "failed"), ("submit_unknown", None), (None, None)):
+            calls, _ = run_flow(EFFECT_DOC, {"oncall-submit": refused(outcome)})
+            with self.subTest(outcome=outcome):
+                self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 0 if sent is None else 1)
+                if sent:
+                    self.assertEqual(body_of(calls, "run-ledger:finish_step"), {**FINISH_BODY, "step_status": "failed"})
+                self.assertEqual(stop_of_run(calls), {"step": "sub", "status": "error", "outcome": outcome})
+                self.assertIn("investigation-report", names_of(calls))
+
+    def test_a_refused_finish_step_ends_the_run_with_ledger_failed_after_a_finish_and_after_a_release(self):
+        for answers in ({}, {"oncall-submit": refused("submit_refused")}):
+            for given in (refused("precondition", "precondition"), NO_ANSWER):
+                calls, _ = run_flow(EFFECT_DOC, answers, {"finish_step": given})
+                with self.subTest(released=bool(answers), given=given is NO_ANSWER):
+                    self.assertEqual(stop_of_run(calls), {"step": "sub_effect", "status": "error", "outcome": "ledger_failed"})
+                    self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 1)
+
+    def test_when_on_an_effect_skips_the_whole_effect(self):
+        def change(doc):
+            next(e for e in doc["parts"] if e["id"] == "pick")["on_false"] = "go_on"
+            next(e for e in doc["parts"] if e["id"] == "sub_effect")["when"] = "pick"
+        doc = effect_doc(change)
+        calls, run = run_flow(doc, {"investigation-request-pick": refused("no_request", "empty")})
+        self.assertEqual(names_of(calls), ["oncall-window", "run-ledger:start_run", "oncall-investigation-check", "investigation-request-pick",
+                                           "oncall-write-report", "investigation-report", "run-ledger:finish_run"])
+        self.assertIsNone(stop_of_run(calls))
+        calls, _ = run_flow(doc)  # the same file with the `when` true: the effect runs
+        self.assertIn("run-ledger:begin_step", names_of(calls))
+
+    def test_an_effect_inside_a_loop_is_refused(self):
+        def change(doc):
+            doc["parts"].append({"id": "each", "for_each": "w.output.items", "as": "i", "do": [
+                {"id": "item_sub", "step": "oncall-submit"},
+                {"id": "item_effect", "effect": {"key": "i.id", "around": ["item_sub"], "stale_after_seconds": 60,
+                                                 "stops": {"already_done": "a", "in_progress": "b"}}}]})
+        with self.assertRaisesRegex(ValueError, "effect"):
+            generate.generate(effect_doc(change))
+
+
+class EndStop(unittest.TestCase):
+    """GW34: a stop of a step with on_false end goes straight to finish_run, with report null and no entry of report."""
+
+    def test_an_end_stop_ends_at_finish_run_without_the_report_part(self):
+        calls, run = run_flow(EFFECT_DOC, {"oncall-investigation-check": refused("investigation_failed")})
+        self.assertEqual(names_of(calls), ["oncall-window", "run-ledger:start_run", "oncall-investigation-check", "run-ledger:finish_run"])
+        finish = body_of(calls, "run-ledger:finish_run")
+        self.assertEqual(finish["stop"], {"step": "gate", "status": "error", "outcome": "investigation_failed"})
+        self.assertIn("report", finish)
+        self.assertIsNone(finish["report"])
+        self.assertFalse(run.seen["Report section"]["executed"])
+
+    def test_a_clean_end_stop_also_ends_at_finish_run_and_the_run_ends(self):
+        calls, run = run_flow(EFFECT_DOC, {"oncall-investigation-check": refused("no_request", "empty")})
+        self.assertEqual(stop_of_run(calls), {"step": "gate", "status": "empty", "outcome": "no_request"})
+        self.assertNotIn("investigation-report", names_of(calls))
+        self.assertTrue(run.seen["Run, stop"]["executed"])
+
+    def test_a_stop_without_end_still_goes_on_to_the_report_part(self):
+        calls, _ = run_flow(effect_doc(lambda doc: next(e for e in doc["parts"] if e["id"] == "gate").pop("on_false")),
+                            {"oncall-investigation-check": refused("investigation_failed")})
+        self.assertIn("investigation-report", names_of(calls))
+        self.assertEqual(stop_of_run(calls)["step"], "gate")
+
+    def test_an_end_stop_in_an_around_entry_keeps_the_finish_step_rule_and_then_ends_at_finish_run(self):
+        doc = effect_doc(lambda d: next(e for e in d["parts"] if e["id"] == "sub").update(on_false="end"))
+        for outcome, sent in (("submit_refused", True), ("submit_unknown", False)):
+            calls, _ = run_flow(doc, {"oncall-submit": refused(outcome)})
+            with self.subTest(outcome=outcome):
+                self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 1 if sent else 0)
+                if sent:
+                    self.assertEqual(body_of(calls, "run-ledger:finish_step")["step_status"], "failed")
+                self.assertEqual(names_of(calls)[-1], "run-ledger:finish_run")
+                self.assertNotIn("investigation-report", names_of(calls))
+                self.assertNotIn("oncall-write-report", names_of(calls))
+                self.assertEqual(stop_of_run(calls), {"step": "sub", "status": "error", "outcome": outcome})
+                self.assertIsNone(body_of(calls, "run-ledger:finish_run")["report"])
+
+
+class StartRunDecision(unittest.TestCase):
+    """GW35: start_run's decision already_succeeded ends the run there, for every file."""
+    DONE = answer(go=False, decision="already_succeeded")
+
+    def test_already_succeeded_ends_the_run_with_no_later_entry_and_no_finish_run(self):
+        for doc, answers in ((EFFECT_DOC, {}), (DOC, {step_of(DOC, "window"): LedgerKeys.WINDOW})):
+            calls, run = run_flow(doc, answers, {"start_run": self.DONE})
+            with self.subTest(workflow=doc["workflow"]):
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(names_of(calls)[1], "run-ledger:start_run")
+                self.assertNotIn("run-ledger:finish_run", names_of(calls))
+                stop = run.seen["Start run, ended"]["items"][0]["stop"]
+                self.assertEqual(stop, {"step": "Start run", "status": "ok", "outcome": "already_succeeded"})
+                self.assertFalse(run.seen["Start run, failed"]["executed"])
+
+    def test_started_restarted_and_resumed_go_on(self):
+        for decision in ("started", "restarted", "resumed"):
+            calls, _ = run_flow(EFFECT_DOC, ledger={"start_run": answer(decision=decision)})
+            with self.subTest(decision=decision):
+                self.assertEqual(names_of(calls)[-1], "run-ledger:finish_run")
+                self.assertIn("oncall-submit", names_of(calls))
+
+    def test_a_start_run_that_failed_is_still_a_failed_stop(self):
+        calls, run = run_flow(EFFECT_DOC, ledger={"start_run": refused("precondition", "precondition")})
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(run.seen["Start run, failed"]["executed"])
+
+
 class OfflineEvaluator(unittest.TestCase):
     def test_last_reads_the_last_item_of_a_node_and_throws_for_a_node_that_did_not_run(self):
         # the generated export reads `$('Wait for approval').last()`, which the offline run never reaches (it ends before the Wait)
