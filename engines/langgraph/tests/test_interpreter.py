@@ -689,7 +689,7 @@ PLANTS = [
     # GW37: a clean stop before start_run exits 1
     ("interp-plant-unstarted-clean-exits-1", "interp-report-before-start",
      "            return STOPPED if stop is not None and stop.get(\"status\") not in CLEAN else END\n", "            return STOPPED\n"),
-    ("interp-plant-later-stop-replaces","interp-first-failure-kept",
+    ("interp-plant-later-stop-replaces", "interp-first-failure-kept",
      '            return this if kept is None or (kept.get("status") in CLEAN and this["status"] not in CLEAN) else kept\n',
      "            return this\n"),
     ("interp-plant-router-reads-run-stop", "interp-first-failure-kept",
