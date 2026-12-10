@@ -256,6 +256,18 @@ def clean_stop(out):
     return out is not None and out.get("status") in ("ok", "empty") and out.get("continue") is False
 
 
+def log_entry(answer, bare=False):
+    """What the driver writes in `collection_logs` for one log read, from the whole answer of the runner: the collection_log of its
+    output when that is given (a non-empty one: an empty object, list or text is none, as step_records.collection_logs_of reads it),
+    else the text of #192, step_records.failed_log. The n8n export is compared with this over many answers (#218). `bare` is the
+    plant: the sentence with no stop line, as the flow wrote it before #210."""
+    log = answer.get("output") if isinstance(answer, dict) else None
+    given = log.get("collection_log") if isinstance(log, dict) else None
+    if bare:
+        return given or {"status": "error", "message": step_records.NO_LOG}
+    return given or step_records.failed_log(answer)
+
+
 def run_flow(env, ledger, execution_id, plants=()):
     """One run of the flow. Returns {calls, outcome, run_status, run_key}: `calls` is the ordered list of {step, body, answer,
     continue} (a call of Lite that the engine makes itself has the step name `lite:<tool>` and continue null)."""
@@ -339,12 +351,7 @@ def run_flow(env, ledger, execution_id, plants=()):
         # A read whose answer gives no collection_log writes the text of #192 (step_records.failed_log, the one rule of the morning
         # check): the stop line is read from the whole answer of the runner, not from its output alone (#210).
         answer = step_doc("morning-check-read-collection-log", read)
-        log = answer["output"]
-        if "bare_log_text" in plants:  # the plant: the sentence with no stop line, as the flow wrote it before #210
-            failed = {"status": "error", "message": step_records.NO_LOG}
-        else:
-            failed = step_records.failed_log(answer)
-        entry["collection_logs"][read["collector"]] = (log or {}).get("collection_log") or failed
+        entry["collection_logs"][read["collector"]] = log_entry(answer, bare="bare_log_text" in plants)
     mapped = step("morning-check-lite-to-gate", entry)
     if not (mapped or {}).get("gate_input"):
         return stop(mapped)
