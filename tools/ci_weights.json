@@ -62,6 +62,7 @@
     "engines/windmill/tests/test_morning_check_flow_scripts.py": 58,
     "engines/windmill/tests/test_morning_check_flow_wait_step.py": 11,
     "engines/windmill/tests/test_workflow_flow.py": 1,
+    "engines/windmill/tests/test_workflow_rows.py": 250,
     "engines/windmill/tests/test_morning_check_flow_list_servers.py": 47,
     "engines/windmill/tests/test_morning_check_flow_semicolons.py": 4,
     "engines/windmill/tests/test_morning_check_flow_push_keys.py": 5,
