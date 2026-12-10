@@ -3,7 +3,7 @@
 between FIXTURE-BEGIN and FIXTURE-END).
 
 The Windmill flow ports LangGraph's text handling for list_servers (one_line, cut_whole_escapes, token_walked, the token finder
-and the text of read_servers). Windmill's CI does not install LangGraph, so its cases cannot import morning_check.py. Both
+and the text of the list step). Windmill's CI does not install LangGraph, so its cases cannot import morning_check.py. Both
 engines read engines/windmill/tests/list_servers_parity.json instead: inputs that this file generates from a fixed seed, each
 with the bytes that LangGraph writes for it. This file checks every row of the fixture against morning_check.py, and the
 Windmill case (ListServersStatus.test_the_text_of_each_row_of_the_shared_fixture_is_the_text_of_langgraph in
@@ -15,8 +15,9 @@ exits 1 if one fails:
   the rows in each form of token_pattern, in two letter cases, split by a format character, and as a part that is not a token.
 - parity-list_servers-lite: each row is a result of list_servers as Lite gives it (a result with data, an isError text that is a
   string or an object, and the answers LiteMCP reads as failed calls), read by LiteMCP through a stand-in OPENER and by
-  read_servers: the message of the stand-in record. The Windmill case runs the same result through lite_call.py and the flow.
-- parity-list_servers-data: each row is the data of an answer with no servers, read by read_servers. These rows hold no
+  the real list_servers.run (the interpreter runs morning-check.json up to the build): the message of the stand-in record.
+  The Windmill case runs the same result through lite_call.py and the flow.
+- parity-list_servers-data: each row is the data of an answer with no servers, read the same way. These rows hold no
   token, except the four named exceptions, whose "flow_want" is the text that the flow writes (the flow keeps a token whole
   for build_findings, and leaves out whole a word that the cut would split). The Windmill case runs them without lite_call.py.
   Two more rows are kept by name (NAMED_ROWS): a status of "" and no status, which the generator may leave out.
@@ -28,6 +29,7 @@ The generated texts never put a cut inside a word of printable ASCII (the flow l
 design): the rows that do are the exceptions, which are named by hand.
 """
 
+import hashlib
 import io
 import json
 import random
@@ -37,12 +39,19 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parents[1] / "morning-check"))
+import interpreter  # noqa: E402
+import list_servers  # noqa: E402
 import morning_check as mc  # noqa: E402
+import step_records  # noqa: E402
 
 FIXTURE = HERE.parents[1] / "windmill" / "tests" / "list_servers_parity.json"
+WORKFLOW = HERE.parents[2] / "workflows" / "morning-check.json"
 TOKEN = "test-lite-token-632"
 SEED = 7
 WINDOW = "morning-check-run-window"
+LIST_STEP, BUILD = "morning-check-list-servers", "morning-check-build-findings"
+BUILT = []
 ANSWERED = "list_servers answered "
 
 # Pieces of a generated text. HIDDEN are written as escapes by one_line, SHOWN are kept, and a backslash piece is text.
@@ -193,17 +202,32 @@ NAMED_ROWS = {
 }
 
 
-def lite_step(seen):
-    """The steps before read_servers answer as a run that goes on; build_findings keeps its body and ends the run."""
+def workflow_build():
+    """The builder of morning-check.json (checked once: the checker runs as a process)."""
+    if not BUILT:
+        data, doc, refused = interpreter.checked(str(WORKFLOW))
+        if refused:
+            raise RuntimeError(refused)
+        BUILT.append(interpreter.build_from(doc, hashlib.sha256(data).hexdigest(), interpreter.MAX_BODY_BYTES))
+    return BUILT[0]
+
+
+def lite_step(seen, token):
+    """The steps before the list answer as a run that goes on, and morning-check-list-servers is the real list_servers.run on
+    the body the interpreter sent (with Lite's token for the hiding of its text); the next step keeps its name and body in
+    `seen` and ends the run."""
 
     def step(name, body, tries=1):
         if name == WINDOW:
             return {"status": "ok", "continue": True, "exit_code": 0,
                     "output": {"status": "ok", "continue": True, "window_hours": 24, "window_end": "2026-12-01T06:00:00Z",
-                               "run_key": "r1", "expected_collectors": [], "ledger_run_key": "r1"}}
-        if name == "morning-check-run-ledger":
+                               "run_key": "r1", "expected_collectors": ["c"], "ledger_run_key": "r1"}}
+        if name == "run-ledger":
             return {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
-        seen.append(body)
+        if name == LIST_STEP:
+            answered = list_servers.run(body, {"expected_collectors": None}, token_reader=lambda: token)
+            return {"status": answered["status"], "continue": answered["continue"], "exit_code": 0, "output": answered}
+        seen.append((name, body))
         raise Stop(name)
     return step
 
@@ -213,14 +237,18 @@ class Stop(Exception):
 
 
 def message_of(lite):
-    """The message of the stand-in record that read_servers of LangGraph gives for the Lite stand-in, or the servers it gave."""
+    """The message of the stand-in record for the Lite stand-in: the interpreter runs morning-check.json up to the build, the list
+    step is the real list_servers.run, and the record is the one step_records.stand_in_of makes for build_findings from the
+    `listed` the build body carries (the interpreter gave the hand graph's "(server list)" record to build_findings that way)."""
     seen = []
     try:
-        mc.build_graph(lite_step(seen), lite, "t7").compile().invoke({"request": {}})
+        workflow_build()(lite_step(seen, getattr(lite, "token", "")), lite, "t7").compile().invoke({"request": {}})
     except Stop:
         pass
-    servers = seen[0]["servers"]
-    return servers[0]["gate"]["messages"][0]
+    name, body = seen[0]
+    if name != BUILD:
+        raise RuntimeError(f"the run stopped at {name}, not at {BUILD}")
+    return step_records.stand_in_of(body["listed"])["gate"]["messages"][0]
 
 
 class DataLite:

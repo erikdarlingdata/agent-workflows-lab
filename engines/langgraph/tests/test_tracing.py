@@ -37,6 +37,7 @@ Plants of morning_check.py, each on its own copy, that this file fails, with the
 """
 
 import gzip
+import hashlib
 import http.server
 import json
 import os
@@ -50,6 +51,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import test_offline as t  # noqa: E402
+
+WORKFLOW = t.ROOT / "workflows" / "morning-check.json"
 
 # The names that langsmith/utils.py (tracing_is_enabled through get_env_var: TRACING_V2, then TRACING, under the
 # LANGSMITH_ and LANGCHAIN_ prefixes) and langchain_core/callbacks/manager.py (LANGCHAIN_TRACING, LANGCHAIN_HANDLER)
@@ -84,13 +87,14 @@ def engine(argv):
             return True
         m.tracing_off = on
         on()
+    import interpreter  # #148 part 9 step 6: the workflow file runs through interpreter.py, over the same morning_check module
     if kind == "graph":
         rc = without_main(m, rest)
     elif kind == "stop":
         with tracing_v2_enabled():
-            rc = m.main_or_stopped(rest)
+            rc = interpreter.main(["--workflow", str(WORKFLOW), *rest])
     else:
-        rc = m.main_or_stopped(rest)
+        rc = interpreter.main(["--workflow", str(WORKFLOW), *rest])
     seen = {"rc": rc, "enabled": lu.tracing_is_enabled(), "v2": _tracing_v2_is_enabled(), "warm": warm}
     # The environment alone: langsmith's global switch and its tracing context (configure sets both) cleared; first with
     # get_env_var's cache as the process has it, then with the cache cleared.
@@ -119,11 +123,18 @@ def engine(argv):
 def without_main(m, rest):
     """The graph built and invoked in this process as main builds it, without main; the resume from a new thread. rest is
     `run` or `resume --approval <file>`, then option and value pairs."""
+    import interpreter
     o = dict(zip(rest[1::2], rest[2::2]))
     config = {"configurable": {"thread_id": o["--thread"]}}
+    data, doc, refused = interpreter.checked(str(WORKFLOW))
+    if refused:
+        print(json.dumps({"stopped": refused}))
+        return 1
+    # The graph of the workflow file, as interpreter.main builds it for main_or_stopped.
+    build = interpreter.build_from(doc, hashlib.sha256(data).hexdigest(), interpreter.MAX_BODY_BYTES)
     with closing(m.checkpoint_file(o["--checkpoints"], rest[0])) as conn:
-        graph = m.build_graph(m.Runner(o["--runner"], o["--key-file"], o["--steps"]), m.LiteReplay(o["--lite-replay"]),
-                              o["--thread"], m.RESUME_BASE).compile(checkpointer=m.WrittenLastSaver(conn))
+        graph = build(m.Runner(o["--runner"], o["--key-file"], o["--steps"]), m.LiteReplay(o["--lite-replay"]),
+                      o["--thread"], m.RESUME_BASE).compile(checkpointer=m.WrittenLastSaver(conn))
         if rest[0] == "run":
             request = json.loads(Path(o["--request"]).read_text(encoding="utf-8"))
             graph.invoke({"request": request}, config, durability="sync")
