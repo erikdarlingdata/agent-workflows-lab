@@ -55,13 +55,21 @@ WINDMILL_DIFFERENCES = {
                       "Windmill: engine is windmill and execution_id the id of the flow job (built_engine_run.py), where the hand "
                       "graph sends langgraph and the id of its thread"),
     "check-input-number-form": ("morning-check-check-input", None, (),
-                                "Windmill: the body is over the limit and kept as its digest, and its text differs by the number form "
-                                "(1.0 for 1 in a variant's duration) that the JavaScript of the flow gives, so it is compared by the "
-                                "scalars of the digest only"),
-    "check-resume-token": ("approval-check-resume", None, ("authorization", "body"),
+                                "Windmill: the body is over the limit and kept as its digest, and the JavaScript of the flow has one "
+                                "number type, so the cost_usd of 0.0 that the fixture's body holds is 0 in the flow's. The flow's whole "
+                                "body is made a digest again with its cost_usd leaves as floats (FLOAT_KEYS) and compared to the "
+                                "fixture's digest whole, nested values included"),
+    "check-resume-token": ("approval-check-resume", None, (),
                            "Windmill: the answer of the wait arrives as the resume body {token}, and the check gets it as body with "
-                           "authorization null (wait_end.py, #148 GW16), where the hand graph sends the Authorization header and a null body"),
+                           "authorization null (wait_end.py, #148 GW16), where the hand graph sends 'Bearer <token>' as the "
+                           "Authorization header and a null body. Only those two forms are the same word (SHAPES): the flow's row must "
+                           "be exactly authorization null with body {token}, and any other authorization or body key is a difference"),
 }
+# For the digest rule of the table: the keys whose whole numbers the fixture's body holds as floats (the name of a table entry to the keys).
+FLOAT_KEYS = {"check-input-number-form": ("cost_usd",)}
+# A text that holds a number of a zero fraction, in the files the steps write from a body (the same JavaScript number type): the key
+# that the line names and its number, not preceded or followed by a digit or a dot.
+FLOAT_TEXT = re.compile(r"\b(duration_vs_original )(\d+)\.0(?![\d.])")
 DIFFERENCES = {**P.INTERPRETER_DIFFERENCES, **WINDMILL_DIFFERENCES}
 
 
@@ -79,6 +87,7 @@ class FlowRun(Walk):
         self.ran_out = ran_out
         self.answers, self.state = queue.Queue(), queue.Queue()
         self.resume = None
+        self.ran, self.runner_calls = [], 0  # the script files that this walk ran, and how many of them were runner steps
 
     def module(self, m, results, flow_input):
         v = m["value"]
@@ -109,7 +118,9 @@ class FlowRun(Walk):
             raise
 
     def script(self, m, file, given):
+        self.ran.append(file)
         if file == "runner_step.py":
+            self.runner_calls += 1
             given = dict(given, runner_url=self.proxy, runner_key="walk-key")
             return load(FLOW_DIR / file, "runner_step_rows").main(**given)
         if file == "lite_call.py":
@@ -189,13 +200,16 @@ class Shim:
         return self.case.run(argv, **kwargs)
 
 
-def case_of(name, node, flow=FLOW):
-    """The rows, files and ledger of the case `name` run through the Windmill flow."""
+def case_of(name, node, flow=FLOW, direct=False):
+    """The rows, files and ledger of the case `name` run through the Windmill flow. `direct` leaves the graph's own argv in place, so
+    that run_case starts the graph (or the interpreter) as it does for the fixture: a plant of a run that did not go through the flow."""
     _, plant, resume = next(c for c in P.plan() if c[0] == name)
     case = Case(node, flow)
     saved = (P.subprocess, P.graph_args, P.LEDGER_KEY, P.normalize)
-    P.subprocess, P.graph_args = Shim(case), case.graph_args
-    P.LEDGER_KEY = re.compile(r"(?:langgraph-[\w-]+|windmill[-:][\w-]+)")
+    P.subprocess, P.graph_args = Shim(case), saved[1] if direct else case.graph_args
+    # Only the key that this flow's job gives its ledger calls is one word. The fixture's own key is already <ledger-run-key> there, and
+    # a flow that sends another key, in any engine's form, keeps it as written and differs from the fixture.
+    P.LEDGER_KEY = re.compile(re.escape(f"windmill:{FLOW_JOB}"))
 
     def normalize(value, folders, now, key=None):
         # The resume link of the flow's wait is written as the fixture's link, before a body is kept as its digest, so that a
@@ -205,7 +219,11 @@ def case_of(name, node, flow=FLOW):
 
     P.normalize = normalize
     try:
-        return P.run_case(name, plant, resume, interpreted=True)
+        out = P.run_case(name, plant, resume, interpreted=True)
+        walks = list(case.flows.values())
+        out["_ran"] = [f for w in walks for f in w.ran]
+        out["_runner_calls"] = sum(w.runner_calls for w in walks)
+        return out
     finally:
         P.subprocess, P.graph_args, P.LEDGER_KEY, P.normalize = saved
 
@@ -225,14 +243,50 @@ def reduced(body, keys, digest):
     return {"kept": {k: v for k, v in kept.items() if k not in keys}} if isinstance(kept, dict) else kept
 
 
-WHOLE_FLOAT = re.compile(r"(?<![\d.])(\d+)\.0(?!\d)")
+def plain(value):
+    """`value` with each number of a zero fraction written as an integer (1.0 as 1), and in a text only the number that FLOAT_TEXT
+    names: the expressions of the flow hand a value on through JSON in JavaScript, which has one number type, so a body that held 1.0
+    holds 1 when the step gets it, as in Windmill itself, and the step writes its file from that body. Both sides are read this way,
+    in a row and in a file. A string that holds 1.0 anywhere else is a different string."""
+    if isinstance(value, dict):
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [plain(v) for v in value]
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        return FLOAT_TEXT.sub(r"\1\2", value)
+    return value
 
 
-def number_form(text):
-    """The text with a number of a zero fraction written as an integer (1.0 as 1): the expressions of the flow hand a value on through
-    JSON in JavaScript, which has one number type, so a body that held 1.0 holds 1 when the step gets it, as in Windmill itself, and
-    the step writes its file from that body. Both sides are read this way, in a row and in a file."""
-    return WHOLE_FLOAT.sub(r"\1", text)
+def as_float(value, keys, key=None):
+    """`value` with the whole numbers under `keys` (at any depth, a list under its key too) as floats again."""
+    if isinstance(value, dict):
+        return {k: as_float(v, keys, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [as_float(v, keys, key) for v in value]
+    if isinstance(value, int) and not isinstance(value, bool) and key in keys:
+        return float(value)
+    return value
+
+
+def resume_token(body):
+    """The body of the check of the wait's answer with its token as the one word `resume_token`: from 'Bearer <token>' with a null
+    body (the hand graph) and from authorization null with the body {token} and no other key (Windmill). Any other pair of
+    authorization and body is left as it is, so it differs from both."""
+    if not isinstance(body, dict) or "sha256" in body:
+        return body
+    auth, inner = body.get("authorization"), body.get("body")
+    if inner is None and isinstance(auth, str) and auth.startswith("Bearer "):
+        token = auth[len("Bearer "):]
+    elif auth is None and isinstance(inner, dict) and set(inner) == {"token"} and isinstance(inner["token"], str):
+        token = inner["token"]
+    else:
+        return body
+    return {**{k: v for k, v in body.items() if k not in ("authorization", "body")}, "resume_token": token}
+
+
+SHAPES = {"check-resume-token": resume_token}
 
 
 def is_digest(row):
@@ -240,17 +294,26 @@ def is_digest(row):
 
 
 def listed_pair(fixture_row, row, differences):
-    """The two rows as the comparison reads them (P.listed_form's rule for a listed row: the body without the listed keys, every
-    other key nested ones too), and the digest rule of `reduced`. All the differences that name the row's step take their keys out."""
+    """The two rows as the comparison reads them. For a listed row (P.listed_form's rule: the body without the listed keys, every
+    other key nested ones too) of a PR 201 entry whose body is a digest on either side, only the top-level scalars of the digest are
+    compared: the fixture keeps no more of that body, and the keys that differ are in what the digest does not show. An entry of
+    WINDMILL_DIFFERENCES is not read that way: a SHAPES entry makes the token of the check one word on both sides, and a FLOAT_KEYS
+    entry makes the digest of the flow's whole body again, with the floats the fixture holds, so the two digests are compared whole."""
     step = P.LEDGER_NAME if row["step"] in P.LEDGER_STEPS else row["step"]
-    listed = [ks for of_step, call, ks, _why in differences.values() if of_step == step
-              and (call is None or P.field(row.get("body"), "call") == call or P.field(fixture_row.get("body"), "call") == call)]
-    keys = {k for ks in listed for k in ks}
+    listed = {name: ks for name, (of_step, call, ks, _why) in differences.items() if of_step == step
+              and (call is None or P.field(row.get("body"), "call") == call or P.field(fixture_row.get("body"), "call") == call)}
+    keys = {k for ks in listed.values() for k in ks}
     digest = is_digest(fixture_row) or is_digest(row)
+    bodies = [fixture_row.get("body"), row.get("body")]
+    for name in listed:
+        if name in FLOAT_KEYS and "whole" in row:
+            bodies[1] = P.shrink(as_float(row["whole"], FLOAT_KEYS[name]))
+        if name in SHAPES:
+            bodies = [SHAPES[name](b) for b in bodies]
     out = []
-    for r in (fixture_row, row):
-        body = reduced(r.get("body"), keys, digest) if listed else r.get("body")
-        out.append(number_form(P.canon([r["kind"], step, body, r["status"], r["continue"], r.get("answer")])))
+    for r, body in zip((fixture_row, row), bodies):
+        body = reduced(body, keys, digest) if keys else body
+        out.append(P.canon(plain([r["kind"], step, body, r["status"], r["continue"], r.get("answer")])))
     return out
 
 
@@ -279,12 +342,80 @@ def want_of(name):
 def problems_of(case, want, differences=None):
     """What differs between a case run through the flow and the fixture's case, as a list of lines."""
     differences = differences or DIFFERENCES
-    fixture_rows, rows = unified(want["rows"]), unified(case["rows"])
-    found = order_problems(fixture_rows, rows, differences)
-    found += P.run_status_problems(fixture_rows, P.with_whole(rows, case))
+    fixture_rows, rows = unified(want["rows"]), flow_rows(case)
+    found = ran_problems(case) + key_problems(case)
+    found += order_problems(fixture_rows, rows, differences)
+    found += P.run_status_problems(fixture_rows, P.with_whole(unified(case["rows"]), case))
     found += P.report_problems(case["_whole"])
+    found += stop_problems(case, want)
     found += ledger_problems(case["ledger"], want["ledger"])
     found += file_problems(case["files"], want["files"])
+    return found
+
+
+def flow_rows(case):
+    """The rows of the case as the comparison reads them, each with the whole body of the row (a FLOAT_KEYS entry needs it)."""
+    return unified(P.with_whole(case["rows"], case))
+
+
+def ran_problems(case):
+    """The Windmill flow ran this case: its walk ran the flow's own engine_run script (the first step of the built flow), and made as
+    many runner calls as the rows have steps of the runner, and the window row carries the flow job that it ran under. A case that
+    run_case started another way, a graph or the interpreter, has none of these."""
+    ran, calls = case.get("_ran", []), case.get("_runner_calls", 0)
+    steps = sum(1 for r in case["rows"] if r["kind"] == "step")
+    found = []
+    if "built_engine_run.py" not in ran:
+        found.append(f"flow did not run: its scripts were {sorted(set(ran))}")
+    if calls != steps:
+        found.append(f"flow did not run every step: {calls} runner calls for {steps} rows of steps")
+    windows = [r["body"] for r in case["_whole"] if r["step"] == "morning-check-run-window" and r["kind"] == "step"]
+    if windows and any(w.get("engine") != "windmill" or w.get("execution_id") != FLOW_JOB for w in windows):
+        found.append("flow did not run: a window row is not of the flow job")
+    return found
+
+
+def key_problems(case):
+    """Every ledger call of the run carries the one key of the flow's job (windmill:<job>, one word <ledger-run-key> in the rows,
+    and only that key is rewritten to it): a call that sends another key, whatever its form, keeps it as written."""
+    keys = {P.field(r["body"], "run_key") for r in case["_whole"] if r["kind"] == "step" and r["step"] in P.LEDGER_STEPS}
+    keys.discard(None)
+    return [] if keys == {"<ledger-run-key>"} else [f"ledger calls carry the run keys {sorted(map(str, keys))}, not the flow job's"]
+
+
+def replace_in_exprs(node, old, new):
+    """Replace `old` by `new` in the text of each expression under `node` (a flow, or a part of one), and say how many were changed."""
+    count = 0
+    if isinstance(node, dict):
+        if isinstance(node.get("expr"), str) and old in node["expr"]:
+            node["expr"] = node["expr"].replace(old, new)
+            count += 1
+        for v in node.values():
+            count += replace_in_exprs(v, old, new)
+    elif isinstance(node, list):
+        for v in node:
+            count += replace_in_exprs(v, old, new)
+    return count
+
+
+def stop_problems(case, want):
+    """The stop of a finish_run (ledger-finish hides it from the row compare: PR 201 difference 2): its step, status and outcome are
+    those of the fixture's last row of that step, or error and null where the step has no row (stop_record.py)."""
+    found = []
+    for r in case["_whole"]:
+        stop = r["body"].get("stop") if P.is_finish(r) else None
+        if not isinstance(stop, dict):
+            continue
+        rows = [w for w in want["rows"] if w["kind"] == "step" and w["step"] == P.STEP_OF.get(stop.get("step"))]
+        status, outcome = "error", None
+        if rows:
+            status, answer = rows[-1]["status"], rows[-1].get("answer")
+            output = answer.get("output") if isinstance(answer, dict) else None
+            outcome = output.get("outcome") if isinstance(output, dict) and isinstance(output.get("outcome"), str) else None
+            if isinstance(answer, dict) and "sha256" in answer:  # an answer kept as its digest shows no outcome
+                outcome = stop.get("outcome")
+        if (stop.get("status"), stop.get("outcome")) != (status, outcome):
+            found.append(f"stop of finish_run: {stop}, the fixture's rows of its step give status {status} and outcome {outcome}")
     return found
 
 
@@ -297,7 +428,7 @@ def ledger_problems(got, want):
 def file_problems(got, want):
     names = sorted(set(got) | set(want))
     return [f"file {n}: fixture {P.canon(want.get(n))[:200]}, flow {P.canon(got.get(n))[:200]}" for n in names
-            if number_form(P.canon(got.get(n))) != number_form(P.canon(want.get(n)))]
+            if P.canon(plain(got.get(n))) != P.canon(plain(want.get(n)))]
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
@@ -331,34 +462,37 @@ class RowCases(unittest.TestCase):
                             and (call is None or P.field(r.get("body"), "call") == call) for r in rows)]
         self.assertEqual(stale, [])
 
+    def night(self):
+        """The night's rows of the flow with their whole bodies, as copies, and the fixture's rows."""
+        return [dict(r) for r in flow_rows(self.ran(P.NIGHT))], unified(want_of(P.NIGHT)["rows"])
+
     def test_the_order_across_servers_is_free(self):
-        case = self.ran(P.NIGHT)
-        across = sorted(case["rows"], key=lambda r: (P.server_of(r) != "lab-b",))
-        self.assertEqual(order_problems(unified(want_of(P.NIGHT)["rows"]), unified(across), DIFFERENCES), [])
+        rows, fixture = self.night()
+        across = sorted(rows, key=lambda r: (P.server_of(r) != "lab-b",))
+        self.assertEqual(order_problems(fixture, across, DIFFERENCES), [])
 
     # ---- the plants: each rule of the comparison must fail on a defect
     def test_plant_a_row_moved_within_one_server_fails(self):
-        case = self.ran(P.NIGHT)
-        moved = order_problems(unified(want_of(P.NIGHT)["rows"]), unified(P.moved(case["rows"], "lab-a")), DIFFERENCES)
+        rows, fixture = self.night()
+        moved = order_problems(fixture, P.moved(rows, "lab-a"), DIFFERENCES)
         self.assertTrue(any(p.startswith("lab-a:") for p in moved), moved[:1])
 
     def test_plant_a_run_level_call_moved_fails(self):
-        case = self.ran(P.NIGHT)
-        moved = order_problems(unified(want_of(P.NIGHT)["rows"]), unified(P.moved(case["rows"], P.RUN_LEVEL)), DIFFERENCES)
+        rows, fixture = self.night()
+        moved = order_problems(fixture, P.moved(rows, P.RUN_LEVEL), DIFFERENCES)
         self.assertTrue(any(p.startswith(P.RUN_LEVEL + ":") for p in moved), moved[:1])
 
     def test_plant_a_body_field_changed_fails(self):
-        case = self.ran(P.NIGHT)
-        rows = [dict(r) for r in case["rows"]]
+        rows, fixture = self.night()
         r = next(r for r in rows if r["step"] == "collection-health-gate")
         r["body"] = {**r["body"], "planted": True}
-        found = order_problems(unified(want_of(P.NIGHT)["rows"]), unified(rows), DIFFERENCES)
+        found = order_problems(fixture, rows, DIFFERENCES)
         self.assertTrue(found, "a body with one more field compared equal")
 
     def test_plant_a_ledger_call_dropped_fails(self):
         case = self.ran(P.NIGHT)
-        rows = [r for r in case["rows"] if not (r["step"] in P.LEDGER_STEPS and P.field(r["body"], "call") == "start_run")]
-        found = order_problems(unified(want_of(P.NIGHT)["rows"]), unified(rows), DIFFERENCES)
+        rows = [r for r in flow_rows(case) if not (r["step"] in P.LEDGER_STEPS and P.field(r["body"], "call") == "start_run")]
+        found = order_problems(unified(want_of(P.NIGHT)["rows"]), rows, DIFFERENCES)
         self.assertTrue(any(p.startswith(P.RUN_LEVEL + ":") for p in found), found[:1])
         self.assertTrue(ledger_problems(case["ledger"][1:], want_of(P.NIGHT)["ledger"]))
 
@@ -378,12 +512,87 @@ class RowCases(unittest.TestCase):
         self.assertTrue(problems_of(case, want_of(P.NIGHT)), "a flow with an empty body for the findings build compared equal")
 
     def test_plant_each_difference_taken_out_of_the_table_fails(self):
-        case = self.ran(P.NIGHT)
+        rows, fixture = self.night()
         for name in DIFFERENCES:
             fewer = {k: v for k, v in DIFFERENCES.items() if k != name}
             with self.subTest(difference=name):
-                self.assertTrue(order_problems(unified(want_of(P.NIGHT)["rows"]), unified(case["rows"]), fewer),
-                                f"{name} is listed and the rows do not need it")
+                self.assertTrue(order_problems(fixture, rows, fewer), f"{name} is listed and the rows do not need it")
+
+    def test_plant_each_key_taken_out_of_a_difference_fails(self):
+        # A key that no row needs is a hole: it hides a value that nobody listed it for. Where every row of the step is kept as a
+        # digest the keys are compared by the digest's scalars only, so a key of what the digest does not show is not tried.
+        rows, fixture = self.night()
+        for name, (step, call, keys, why) in DIFFERENCES.items():
+            of_step = [r for r in fixture + rows if (P.LEDGER_NAME if r["step"] in P.LEDGER_STEPS else r["step"]) == step]
+            for key in keys:
+                if of_step and all(is_digest(r) for r in of_step):
+                    continue
+                fewer = {**DIFFERENCES, name: (step, call, tuple(k for k in keys if k != key), why)}
+                with self.subTest(difference=name, key=key):
+                    self.assertTrue(order_problems(fixture, rows, fewer), f"{key} is listed for {name} and the rows do not need it")
+
+    def test_plant_a_ledger_call_with_another_run_key_fails(self):
+        # The flow itself sends the run key: the ledger calls get it from engine_run, and the key is changed there.
+        for other in ('"windmill-other-run-id"', '"windmill:other-run-id"', '"langgraph-" + results.engine_run?.execution_id'):
+            flow = json.loads(json.dumps(FLOW))
+            self.assertTrue(replace_in_exprs(flow, "results.engine_run?.run_key", other), "the plant changed nothing")
+            with self.subTest(run_key=other):
+                case = case_of(P.NIGHT, self.node, flow)
+                self.assertTrue(key_problems(case), "a ledger call with another run key was one word with the flow's own")
+
+    def test_plant_a_check_with_an_authorization_beside_the_token_or_another_body_key_fails(self):
+        rows, fixture = self.night()
+        row = next(r for r in rows if r["step"] == "approval-check-resume")
+        self.assertEqual((row["body"]["authorization"], list(row["body"]["body"])), (None, ["token"]))
+        for name, body in (("an authorization", {**row["body"], "authorization": "Bearer " + row["body"]["body"]["token"]}),
+                           ("a body key", {**row["body"], "body": {**row["body"]["body"], "extra": 1}}),
+                           ("the token and its Bearer form", {**row["body"], "authorization": "Bearer <jwt>"})):
+            planted = [{**r, "body": body} if r is row else r for r in rows]
+            with self.subTest(plant=name):
+                self.assertTrue(order_problems(fixture, planted, DIFFERENCES), f"{name} compared equal")
+
+    def test_plant_a_nested_key_in_a_body_kept_as_a_digest_fails(self):
+        rows, fixture = self.night()
+        row = next(r for r in rows if r["step"] == "morning-check-check-input")
+        whole = json.loads(json.dumps(row["whole"]))
+        inner = next(v for v in whole.values() if isinstance(v, dict))
+        inner["planted"] = True
+        self.assertEqual(P.top_scalars(whole), P.top_scalars(row["whole"]), "the plant changed a scalar of the top level")
+        planted = [{**r, "body": P.shrink(whole), "whole": whole} if r is row else r for r in rows]
+        self.assertTrue(order_problems(fixture, planted, DIFFERENCES), "a nested key in a digested body compared equal")
+
+    def test_plant_a_string_with_a_whole_number_fraction_fails(self):
+        rows, fixture = self.night()
+        pick = lambda items: next(r for r in items if r["step"] == "collection-health-gate")  # noqa: E731
+        want_row, row = pick(fixture), pick(rows)
+        planted_want = [{**r, "body": {**r["body"], "note": "build 2"}} if r is want_row else r for r in fixture]
+        planted = [{**r, "body": {**r["body"], "note": "build 2.0"}} if r is row else r for r in rows]
+        self.assertTrue(order_problems(planted_want, planted, DIFFERENCES), "build 2 and build 2.0 compared equal")
+        self.assertTrue(file_problems({"a.txt": "build 2.0"}, {"a.txt": "build 2"}), "a file text with 2.0 against 2 compared equal")
+        # what is allowed: a number as 1 for 1.0 in a row and in a file, and the line that FLOAT_TEXT names
+        self.assertEqual(file_problems({"a.json": {"n": [1, {"m": 2}]}}, {"a.json": {"n": [1.0, {"m": 2.0}]}}), [])
+        self.assertEqual(file_problems({"a.md": "duration_vs_original 1"}, {"a.md": "duration_vs_original 1.0"}), [])
+        self.assertTrue(file_problems({"a.md": "duration_vs_original 11"}, {"a.md": "duration_vs_original 11.05"}))
+
+    def test_plant_a_case_that_did_not_run_through_the_flow_fails(self):
+        # run_case starts the graph (the interpreter here) as for the fixture, with no walk of the flow behind it.
+        case = case_of(P.NIGHT, self.node, direct=True)
+        found = problems_of(case, want_of(P.NIGHT))
+        self.assertTrue(any(p.startswith("flow did not run") for p in found), found[:2])
+
+    def test_plant_a_finish_with_another_stop_fails(self):
+        for name in (n for n, _p, _r in P.plan() if n.startswith("stop-")):
+            case = self.ran(name)
+            at = next((n for n, r in enumerate(case["_whole"]) if P.is_finish(r) and isinstance(r["body"].get("stop"), dict)), None)
+            if at is not None:
+                break
+        else:
+            self.fail("no stop case has a finish_run with a stop")
+        row = case["_whole"][at]
+        stop = {**row["body"]["stop"], "outcome": "planted-outcome"}
+        whole = [{**r, "body": {**r["body"], "stop": stop}} if n == at else r for n, r in enumerate(case["_whole"])]
+        self.assertEqual(stop_problems(case, want_of(name)), [])
+        self.assertTrue(stop_problems({**case, "_whole": whole}, want_of(name)), "a finish_run with another stop compared equal")
 
 
 def add_case(name):
