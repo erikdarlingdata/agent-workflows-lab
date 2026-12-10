@@ -1,18 +1,15 @@
-"""Test of the Windmill wiring of the morning check: the flow checks, their planted defects, wait_end and the fake Lite. One of the files of the flow test (#720), which share flow_support.py.
+"""Test of the Windmill wiring of the morning check: the rules of the built flows, their planted defects, and the fake Lite. One of the files of the flow test (#720), which share flow_support.py.
 
     python engines/windmill/tests/test_morning_check_flow.py
 
-The checks, the fake servers and the data are in flow_support.py. Windmill is not started. Standard library only,
-and the cases that run Node.js are skipped without node.
+The checks, the fake servers and the data are in flow_support.py. Windmill is not started. Standard library only.
 """
 
 import ast
-import copy
 import hmac
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 import threading
@@ -22,61 +19,47 @@ from unittest import mock
 
 from flow_support import (
     ADDRESS,
+    BUILT_FILES,
     CONFIG,
-    FINISH_CASES,
-    FLOW,
     FLOW_DIR,
     FLOW_TEST_PREFIX,
     HERE,
-    HTTP,
     LoopbackServer,
-    MCP,
     N8N,
     N8N_NODES,
-    N8N_TO_WINDMILL,
     NO_PROXY,
     PLANT_PARTS,
-    PLANTS,
     PUSH_PLANTS,
     ROOT,
     STEPS,
     WINDMILL,
-    approval_problems,
-    arm_problems,
-    branch_problems,
-    call_problems,
+    built_flow,
     credential_problems,
     expression_problems,
-    finish_status_problems,
     inline_file,
     load,
-    loop_problems,
-    mapping_problems,
     module,
     modules_of,
-    n8n_step,
-    order_problems,
-    plant,
     plant_part_files,
     plant_part_problems,
+    plant,
     plants_of_part,
-    resume_loop_problems,
-    retry_problems,
-    set_problems,
+    set_expr,
     step_of,
-    stop_problems,
-    tool_of,
-    top_level_fields,
-    transforms,
 )
 
 
 SCHEDULE = json.loads((WINDMILL / "f" / "lab" / "morning_check_daily.schedule.json").read_text(encoding="utf-8"))
 
 
-def schedule_problems(flow=None, schedule=None):
+def schedule_problems(schedule=None, flow=None):
     schedule = SCHEDULE if schedule is None else schedule
+    flow = built_flow("morning-check") if flow is None else flow
     problems = []
+    # PR 279 review L1: every key of the args is an input of the built flow. A renamed run input would leave the schedule
+    # sending a key the flow does not read, and run_window.py reads a missing trigger as manual.
+    inputs = flow["schema"]["properties"]
+    problems += [f"the schedule sends {key!r}, which is not an input of the built flow" for key in schedule.get("args", {}) if key not in inputs]
     cron = N8N_NODES["Every day at 07:00 UTC"]["parameters"]["rule"]["interval"][0]["expression"]
     hour, minute = CONFIG["schedule_at_utc"].split(":")
     if cron != f"{int(minute)} {int(hour)} * * *":
@@ -85,15 +68,7 @@ def schedule_problems(flow=None, schedule=None):
             "args": {"trigger": "schedule"}, "enabled": False}
     if schedule != want:
         problems.append(f"the schedule is {schedule} and not {want}")
-    trigger = (flow or FLOW)["schema"]["properties"].get("trigger", {})
-    if trigger.get("enum") != ["webhook", "schedule"] or trigger.get("default") != "webhook":
-        problems.append("the flow input trigger is not webhook by default, with schedule for the schedule")
     return problems
-
-
-CHECKS = [mapping_problems, order_problems, loop_problems, arm_problems, branch_problems, call_problems, set_problems,
-          stop_problems, retry_problems, approval_problems, resume_loop_problems, expression_problems, credential_problems,
-          schedule_problems]
 
 
 # Windmill writes this one into the schema of each flow. It names a standard, not a system.
@@ -184,6 +159,78 @@ def windmill_files():
     return sorted(p for p in WINDMILL.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
 
 
+CONTAINERS = ("branchone", "forloopflow", "whileloopflow")
+
+
+def python_module_problems(flow):
+    """Every module that is not a container runs Python from a file beside the flow."""
+    problems = []
+    for m in built_modules(flow["value"]["modules"]):
+        value = m["value"]
+        if value["type"] not in CONTAINERS and ((value["type"], value.get("language")) != ("rawscript", "python3") or inline_file(m) is None):
+            problems.append(f"{m['id']} does not run Python from a file beside the flow")
+    return problems
+
+
+def step_problems(flow):
+    """The runner steps of the flow that steps.json does not name."""
+    steps = {step_of(p[0]["module"]) for p in modules_of(flow).values()} - {None}
+    return [f"step {s} is not in steps.json" for s in sorted(steps - set(STEPS))]
+
+
+def wait_problems(flow, waits):
+    """Only wait_for_approval suspends, it suspends for the limit of the approval plus one minute, it sits in a loop, and decide
+    comes only after that loop ends. A flow with no wait (waits false) has no module that suspends."""
+    found, problems = modules_of(flow), []
+    suspending = sorted(mid for mid, places in found.items() for p in places if p["module"].get("suspend"))
+    if suspending != (["wait_for_approval"] if waits else []):
+        problems.append(f"the modules that suspend are {suspending}")
+    if waits and "wait_for_approval" in found:
+        if found["wait_for_approval"][0]["module"].get("suspend", {}).get("timeout") != 7260:
+            problems.append("the wait does not last 7260 seconds")
+        arm = found["wait_for_approval"][0]["around"][-1]
+        if arm[1] != "loop":
+            problems.append("wait_for_approval is not in a loop")
+        elif "decide" not in found or any(p["start"] < found[arm[0]][0]["end"] for p in found["decide"]):
+            problems.append("decide is missing or runs before the wait loop ends")
+    return problems
+
+
+def move_to_front(flow, mid):
+    place = modules_of(flow)[mid][0]
+    place["siblings"].remove(place["module"])
+    place["siblings"].insert(0, place["module"])
+
+
+def add_suspend(flow, mid):
+    module(flow, mid)["suspend"] = {"required_events": 1, "timeout": 7260, "continue_on_disapprove_timeout": True}
+
+
+# (what is planted, a change of the built morning-check flow, the check that must find it)
+BUILT_RULE_PLANTS = [
+    ("an expression with return", lambda f: set_expr(f, "listed", "body", "(() => { return { list: [] }; })()"), expression_problems),
+    ("n8n syntax left in", lambda f: set_expr(f, "to_gate_now", "value", "({ now: $json.now })"), expression_problems),
+    ("the item of a loop read outside every loop", lambda f: set_expr(f, "listed", "body", "({ server: flow_input.iter.value })"),
+     expression_problems),
+    ("a runner key written into the flow", lambda f: module(f, "gate")["value"]["input_transforms"]["runner_key"].update(
+        value="test-key-not-a-variable"), credential_problems),
+    ("an address in a static input", lambda f: module(f, "list")["value"]["input_transforms"]["lite_url"].update(
+        value="http://127.0.0.1:5151/"), credential_problems),
+    ("an address written in an expression", lambda f: set_expr(f, "list", "arguments", "({ url: 'http://127.0.0.1:5151/' })"),
+     credential_problems),
+    ("a step that steps.json does not name", lambda f: module(f, "gate")["value"]["input_transforms"]["step"].update(
+        value="no-such-step"), step_problems),
+    ("a module that runs JavaScript", lambda f: module(f, "gate")["value"].update(language="deno"), python_module_problems),
+    ("a module with its script written into the flow", lambda f: module(f, "gate")["value"].update(content="print(1)"),
+     python_module_problems),
+    ("a wait that lasts one minute less", lambda f: module(f, "wait_for_approval")["suspend"].update(timeout=7200),
+     lambda f: wait_problems(f, True)),
+    ("a wait that does not suspend", lambda f: module(f, "wait_for_approval").pop("suspend"), lambda f: wait_problems(f, True)),
+    ("a second module that suspends", lambda f: add_suspend(f, "decide"), lambda f: wait_problems(f, True)),
+    ("decide moved before the wait", lambda f: move_to_front(f, "decide"), lambda f: wait_problems(f, True)),
+]
+
+
 # The values that the setup of the README gives the server (#495). Windmill's own default for SERVER_BIND_ADDR is in no file
 # of this repository, so the setup names the loopback address, a port, and a base URL at that address and port.
 README_BASE_URL = re.compile(r"`BASE_URL` and `BASE_INTERNAL_URL` are then `" + re.escape("http://127.0.0.1") + r":(\d+)`")
@@ -209,43 +256,34 @@ def readme_setup_problems(text):
 # ---- the tests ----
 
 class TheFlow(unittest.TestCase):
-    def test_every_check_passes_on_the_flow(self):
-        for check in CHECKS:
-            with self.subTest(check=check.__name__):
-                self.assertEqual(check(FLOW), [])
-
-    def test_the_flow_runs_every_step_of_the_runner_that_the_n8n_wiring_runs_and_each_one_is_in_steps_json(self):
-        windmill = {step_of(p[0]["module"]) for p in modules_of(FLOW).values()} - {None}
-        n8n = {n8n_step(n) for n in N8N["nodes"] if n["type"] == HTTP}
-        self.assertEqual(windmill, n8n)
-        self.assertTrue(windmill <= set(STEPS), windmill - set(STEPS))
-
-    def test_the_flow_calls_every_tool_of_lite_that_the_n8n_wiring_calls(self):
-        windmill = sorted(tool_of(p[0]["module"]) for p in modules_of(FLOW).values() if tool_of(p[0]["module"]))
-        n8n = sorted(n["parameters"]["tool"]["value"] for n in N8N["nodes"] if n["type"] == MCP)
-        self.assertEqual(windmill, n8n)
-
-    def test_the_gate_result_pairs_each_server_with_the_gate_of_its_own_pass(self):
-        fields = dict(top_level_fields(transforms(module(FLOW, "gate_result"))["value"]["expr"]))
-        self.assertEqual(fields, {"server": "flow_input.iter.value.server", "gate": "results.gate.output ?? results.gate"})
-
-    def test_the_fix_test_gets_the_entry_of_its_own_pass_as_it_is(self):
-        self.assertEqual(transforms(module(FLOW, "fix_test"))["body"]["expr"], "flow_input.iter.value")
-        self.assertEqual(module(FLOW, "loop_approved")["value"]["iterator"]["expr"], "results.decide.output.approved")
+    def test_the_steps_of_every_built_flow_are_in_steps_json(self):
+        for name in BUILT_FILES:
+            with self.subTest(flow=name):
+                flow = built_flow(name)
+                self.assertEqual(step_problems(flow), [])
+                self.assertTrue({step_of(p[0]["module"]) for p in modules_of(flow).values()} - {None} <= set(STEPS))
 
     def test_the_wait_lasts_the_limit_of_the_approval_plus_one_minute(self):
-        self.assertEqual(module(FLOW, "wait_for_approval")["suspend"]["timeout"], 7260)
+        self.assertEqual(module(built_flow("morning-check"), "wait_for_approval")["suspend"]["timeout"], 7260)
+
+    def test_only_wait_for_approval_suspends_and_decide_comes_after_the_wait_loop(self):
+        for name in BUILT_FILES:
+            with self.subTest(flow=name):
+                self.assertEqual(wait_problems(built_flow(name), name == "morning-check"), [])
+
+    def test_every_built_flow_follows_the_rules_of_expressions_and_credentials(self):
+        for name in BUILT_FILES:
+            flow = built_flow(name)
+            for check in (expression_problems, credential_problems):
+                with self.subTest(flow=name, check=check.__name__):
+                    self.assertEqual(check(flow), [])
 
     def test_every_inline_script_is_beside_the_flow_and_uses_the_standard_library_only(self):
-        used = {inline_file(p[0]["module"]) for p in modules_of(FLOW).values()} - {None}
-        # The scripts that only the flow built from the workflow file runs (workflow_flow.py, part 6a of #148) sit beside the
-        # hand flow's: each one must be run by the built flow, so a script that nothing runs is still found.
-        builder = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_scripts")
-        built = builder.build(json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
-        used |= {inline_file(m) for m in built_modules(built["value"]["modules"])} - {None}
-        # part 8b of #148: the effect, on_false end and the effect's scripts are run by the flow of a file that has them
-        built = builder.build(json.loads((WINDMILL / "tests" / "effect_flow.json").read_text(encoding="utf-8")))
-        used |= {inline_file(m) for m in built_modules(built["value"]["modules"])} - {None}
+        # Each script beside the flow must be run by a flow that workflow_flow.py builds (#148 part 9), so a script that
+        # nothing runs is still found.
+        used = set()
+        for name in BUILT_FILES:
+            used |= {inline_file(m) for m in built_modules(built_flow(name)["value"]["modules"])} - {None}
         beside = {p.name for p in FLOW_DIR.glob("*.py")}
         self.assertEqual(used, beside)
         for name in sorted(beside):
@@ -257,12 +295,9 @@ class TheFlow(unittest.TestCase):
                 self.assertIn("main", {n.name for n in tree.body if isinstance(n, ast.FunctionDef)})
 
     def test_every_module_runs_python_from_a_file_beside_the_flow(self):
-        for mid, places in modules_of(FLOW).items():
-            value = places[0]["module"]["value"]
-            if value["type"] not in ("branchone", "forloopflow", "whileloopflow"):
-                with self.subTest(module=mid):
-                    self.assertEqual((value["type"], value.get("language")), ("rawscript", "python3"))
-                    self.assertIsNotNone(inline_file(places[0]["module"]))
+        for name in BUILT_FILES:
+            with self.subTest(flow=name):
+                self.assertEqual(python_module_problems(built_flow(name)), [])
 
     def test_the_files_of_the_wiring_name_no_address_and_hold_no_key(self):
         self.assertEqual(file_problems(windmill_files()), [])
@@ -283,60 +318,30 @@ class TheFlow(unittest.TestCase):
                 self.assertNotEqual(readme_setup_problems(text.replace(line, change(line))), [])
 
 
-def n8n_param(name, key, value):
-    """A copy of the n8n node `name` with one parameter set to value."""
-    node = copy.deepcopy(N8N_NODES[name])
-    node["parameters"][key] = value
-    return node
-
-
-# Each n8n plant is one change of a node of the n8n loop of the wait, and the check named with it must find it on the flow as
-# it is: the two engines no longer do the same, or no longer differ for the reason the test names.
-N8N_PLANTS = [
-    ("n8n's Resume? on the status of check-resume", "Resume?", lambda: (lambda n: n["parameters"]["conditions"]["conditions"][0].update(
-        leftValue="={{ $json.output?.status === 'ok' }}") or n)(copy.deepcopy(N8N_NODES["Resume?"])), resume_loop_problems),
-    ("n8n's refused answer without the error text of a failed call", "Answer the approver, refused", lambda: n8n_param(
-        "Answer the approver, refused", "responseBody", N8N_NODES["Answer the approver, refused"]["parameters"]["responseBody"].replace(
-            "[$json.error ?? 'approval-check-resume gave no answer']", "[]")), resume_loop_problems),
-    ("n8n's Wait that ends at the expires_at of a request", "Wait for approval", lambda: n8n_param(
-        "Wait for approval", "maxDateAndTime", "={{ $('Build approvals').first().json.output.requests[0].request.expires_at }}"),
-     approval_problems),
-    ("n8n's Wait that ends after a time interval", "Wait for approval", lambda: n8n_param(
-        "Wait for approval", "limitType", "afterTimeInterval"), approval_problems),
-    ("n8n's Wait that answers at once", "Wait for approval", lambda: n8n_param("Wait for approval", "responseMode", "onReceived"),
-     approval_problems),
-    ("n8n's Wait that checks no token", "Wait for approval", lambda: n8n_param("Wait for approval", "incomingAuthentication", "none"),
-     approval_problems),
-    ("n8n's Check resume that sends no body (#521)", "Check resume", lambda: n8n_param("Check resume", "jsonBody", N8N_NODES[
-        "Check resume"]["parameters"]["jsonBody"].replace("body: $json.body ?? null, ", "")), call_problems),
-    ("n8n's Check resume that sends no authorization", "Check resume", lambda: n8n_param("Check resume", "jsonBody", N8N_NODES[
-        "Check resume"]["parameters"]["jsonBody"].replace("authorization: $json.headers.authorization ?? null, ", "")), call_problems),
-]
-
-
 class Plants(unittest.TestCase):
-    def test_each_planted_defect_fails_its_check(self):
-        saved = dict(N8N_TO_WINDMILL)
-        for name, change, check in PLANTS:
+    def test_each_planted_defect_fails_its_check_on_the_built_flow(self):
+        for name, change, check in BUILT_RULE_PLANTS:
             with self.subTest(plant=name):
-                try:
-                    flow = plant(change)
-                    self.assertNotEqual(check(flow), [], f"{check.__name__} did not find: {name}")
-                finally:
-                    N8N_TO_WINDMILL.clear()
-                    N8N_TO_WINDMILL.update(saved)
+                self.assertEqual(check(built_flow("morning-check")), [])
+                self.assertNotEqual(check(plant(change, "morning-check")), [], f"{name} was not found")
 
-    def test_each_planted_n8n_defect_of_the_wait_loop_fails_its_check(self):
-        for name, node, change, check in N8N_PLANTS:
-            with self.subTest(plant=name):
-                self.assertEqual(check(FLOW), [])
-                with mock.patch.dict(N8N_NODES, {node: change()}):
-                    self.assertNotEqual(check(FLOW), [], f"{check.__name__} did not find: {name}")
-                self.assertEqual(check(FLOW), [])
+    def test_a_suspending_module_in_a_flow_with_no_wait_fails(self):
+        self.assertEqual(wait_problems(built_flow("effect"), False), [])
+        self.assertNotEqual(wait_problems(plant(lambda f: add_suspend(f, "window"), "effect"), False), [])
 
     def test_a_schedule_that_is_switched_on_or_at_another_hour_fails(self):
-        self.assertNotEqual(schedule_problems(None, dict(SCHEDULE, enabled=True)), [])
-        self.assertNotEqual(schedule_problems(None, dict(SCHEDULE, schedule="0 0 6 * * *")), [])
+        self.assertEqual(schedule_problems(), [])
+        self.assertNotEqual(schedule_problems(dict(SCHEDULE, enabled=True)), [])
+        self.assertNotEqual(schedule_problems(dict(SCHEDULE, schedule="0 0 6 * * *")), [])
+
+    def test_a_run_input_renamed_in_the_workflow_file_fails_the_schedule_check(self):
+        text = BUILT_FILES["morning-check"].read_text(encoding="utf-8")
+        renamed = text.replace('"rerun", "trigger"]', '"rerun", "trigger_kind"]').replace('"$run.trigger"', '"$run.trigger_kind"')
+        self.assertEqual(text.count('"$run.trigger"'), 1)
+        self.assertNotEqual(renamed, text)
+        flow = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_the_schedule").build(json.loads(renamed))
+        self.assertNotEqual(schedule_problems(flow=flow), [])
+        self.assertEqual(schedule_problems(), [])
 
     def test_the_file_check_finds_an_address_and_a_key(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -394,17 +399,6 @@ class PlantParts(unittest.TestCase):
         self.assertEqual(len(ran), len(PUSH_PLANTS))
         self.assertEqual(sorted(map(id, ran)), sorted(map(id, PUSH_PLANTS)))
         self.assertEqual(plants_of_part(HERE / "test_morning_check_flow_push_plants_x.py"), [])
-
-
-@unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
-class FinishStatus(unittest.TestCase):
-    """#418: the end status that the flow sends to the run ledger, read from the call that "Report written?" makes for each
-    answer of "Write report" in FINISH_CASES. Three plants of PLANTS change "Finish run" or "Finish run, failed", and each
-    must fail this check."""
-
-    def test_finish_run_sends_succeeded_only_for_findings_complete_true_and_a_failed_write_still_sends_failed(self):
-        self.assertEqual(finish_status_problems(FLOW), [])
-        self.assertEqual({status for _, _, status in FINISH_CASES}, {"succeeded", "incomplete", "failed"})
 
 
 class FakeLite(unittest.TestCase):

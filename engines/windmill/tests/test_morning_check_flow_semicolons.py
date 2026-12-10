@@ -1,4 +1,4 @@
-"""Test of the Windmill wiring of the morning check: the semicolon check of the expressions and the log record. One of the files of the flow test (#720), which share flow_support.py.
+"""Test of the Windmill wiring of the morning check: the semicolon check of the expressions. One of the files of the flow test (#720), which share flow_support.py.
 
     python engines/windmill/tests/test_morning_check_flow_semicolons.py
 
@@ -7,224 +7,20 @@ and the cases that run Node.js are skipped without node.
 """
 
 import ast
-import json
 import re
-import shutil
-import subprocess
 import unittest
 from pathlib import Path
 
 from flow_support import (
-    CONFIG,
-    FLOW,
-    JS_EVAL,
-    LOG_READ_TEXT,
-    LOG_TEXT,
     LOOP_END,
     WAIT_RETRY_IF,
-    ROOT,
     WINDMILL,
+    built_flows,
     expressions,
-    load,
     module,
     plant,
     set_expr,
-    transforms,
 )
-
-# ---- "Log record", run in Node.js ----
-
-NO_ANSWER = "the log read gave no answer: "
-
-# What the flow writes for a stop that names no cause (NO_STOP_LINE of LangGraph's morning_check.py).
-NO_STOP_LINE = "the step stopped and gave no line that says why"
-
-# The cut of "Log record": 200 (what lite_to_gate shows) plus 1024 (the longest token), so that lite_to_gate, which hides the
-# token first and cuts at 200 after that, finds a token that starts before character 200 whole.
-CUT = 1224
-
-# A stop line of the log read with a long path: the config file that is not there. The path is 238 characters, so the end of the line is past 200 and well before the cut.
-LONG_PATH_LINE = 'the step failed: config file "' + "/test/long/folder" * 14 + '/config.json" is not there'
-
-
-# Each case: (its name, the answer of the runner to the log read, the log that "Log record" must give).
-LOG_CASES = [
-    ("a line feed, U+202E, a lone surrogate, private use, an unassigned code point and the two separators",
-     {"status": "error", "continue": False, "error": "a\nb\u202ec\ud800d\ue000e\u0378f\u2028g\u2029h"},
-     {"status": "error", "message": NO_ANSWER + "a\\u000ab\\u202ec\\ud800d\\ue000e\\u0378f\\u2028g\\u2029h"}),
-    ("a hidden and a visible character past U+FFFF", {"status": "error", "continue": False, "error": "a\U000e0001b\U0001f600c\u00e9"},
-     {"status": "error", "message": NO_ANSWER + "a\\U000e0001b\U0001f600c\u00e9"}),
-    ("an escape that does not fit at the cut", {"status": "error", "continue": False, "error": "x" * (CUT - 1) + "\n" + "y"},
-     {"status": "error", "message": NO_ANSWER + "x" * (CUT - 1)}),
-    ("an escape that does not fit, with text after it before the cut",
-     {"status": "error", "continue": False, "error": "x" * (CUT - 4) + "\n" + "yz"}, {"status": "error", "message": NO_ANSWER + "x" * (CUT - 4)}),
-    ("an escape that ends at the cut", {"status": "error", "continue": False, "error": "x" * (CUT - 6) + "\u202e" + "y"},
-     {"status": "error", "message": NO_ANSWER + "x" * (CUT - 6) + "\\u202e"}),
-    ("an escape past U+FFFF that does not fit at the cut", {"status": "error", "continue": False, "error": "x" * (CUT - 9) + "\U000e0001"},
-     {"status": "error", "message": NO_ANSWER + "x" * (CUT - 9)}),
-    ("visible characters past U+FFFF, each counted as one", {"status": "error", "continue": False, "error": "\U0001f600" * (CUT + 50)},
-     {"status": "error", "message": NO_ANSWER + "\U0001f600" * CUT}),
-    # A backslash and u that the text holds are text, and are cut like text, as in LangGraph.
-    ("a backslash that the text holds", {"status": "error", "continue": False, "error": "x" * (CUT - 2) + "\\u202e"},
-     {"status": "error", "message": NO_ANSWER + "x" * (CUT - 2) + "\\u"}),
-    ("an error that is an object with a message", {"status": "error", "continue": False, "error": {"message": "m\u202e"}},
-     {"status": "error", "message": NO_ANSWER + "m\\u202e"}),
-    # #10: no error and no collection log gave the whole answer as JSON, cut at 200, so the step's own line, which starts late
-    # in it, was lost. Now it is the step's line, as step_stop_line of LangGraph gives it: the output's messages, then the
-    # last line of stderr_tail, then the error, then a fixed text.
-    ("an answer with no line that says why", {"status": "error", "continue": False, "output": {"message": "m\u202e\n"}},
-     {"status": "error", "message": NO_ANSWER + NO_STOP_LINE}),
-    ("a step line with a long path in its messages",
-     {"status": "error", "continue": False, "exit_code": 1, "output": {"status": "error", "continue": False, "messages": [LONG_PATH_LINE]},
-      "stderr_tail": "ignored\n", "error": "ignored too"},
-     {"status": "error", "message": NO_ANSWER + LONG_PATH_LINE}),
-    ("two messages and a blank one", {"status": "error", "continue": False, "output": {"messages": ["one", " \u3000", 3, "two\n"]}},
-     {"status": "error", "message": NO_ANSWER + "one; two\\u000a"}),
-    ("no messages and a stderr tail", {"status": "error", "continue": False, "output": None, "error": "the step wrote no JSON object",
-                                      "stderr_tail": "Traceback (most recent call last):\n  File \"x\"\nValueError: why\u2028\n\n"},
-     {"status": "error", "message": NO_ANSWER + "ValueError: why"}),
-    ("no messages and no tail", {"status": "error", "continue": False, "output": {"messages": []}, "stderr_tail": " \n",
-                                 "error": "runner error"}, {"status": "error", "message": NO_ANSWER + "runner error"}),
-    ("an answer that is not an object", ["a list"], {"status": "error", "message": NO_ANSWER + NO_STOP_LINE}),
-    ("a collection log", {"status": "ok", "continue": True, "output": {"collection_log": {"status": "empty", "note": "m\u202e"}}},
-     {"status": "empty", "note": "m\u202e"}),
-]
-
-
-LOG_ITEM = {"server": "fixture-a", "display_name": None, "collector": "blocked_process_report"}
-
-
-def log_record_problems(node, expr):
-    """What goes wrong in the log of "Log record", for each case of LOG_CASES, with `expr` as its expression. `node` is a
-    running JS_EVAL."""
-    problems = []
-    for name, answer, want in LOG_CASES:
-        node.stdin.write(json.dumps({"expr": expr, "results": {"read_collection_log": answer, "read_schedules": {}},
-                                     "flow_input": {"iter": {"value": LOG_ITEM}}}) + "\n")
-        node.stdin.flush()
-        got = json.loads(node.stdout.readline())
-        if "threw" in got:
-            problems.append(f"{name}: the expression threw {got['threw'][:100]}")
-        elif not isinstance(got["value"], dict) or got["value"].get("log") != want:
-            problems.append(f"{name}: the log is {ascii(got['value'].get('log') if isinstance(got['value'], dict) else got['value'])[:300]}")
-    return problems
-
-
-LOG_FILTER = ".filter((piece) => (size += Array.from(piece).length) <= 1224)"
-
-
-# Each plant changes one part of the text of "Log record", and names the case that must find it. The token of Lite is not
-# in scope in this step, so no plant takes a token step out.
-LOG_PLANTS = [
-    ("the escapes taken out, as n8n cuts the text", [(LOG_TEXT.replace("<text>", LOG_READ_TEXT), LOG_READ_TEXT + ".slice(0, 1224)")],
-     "a line feed, U+202E"),
-    ("the escapes before a plain cut", [("Array.from(text).slice(0, 1224).map(", "Array.from(text).map("),
-                                        (LOG_FILTER + ".join('')", ".join('').slice(0, 1224)")], "an escape that does not fit at the cut"),
-    ("the cut before the escapes, with no bound after them", [(LOG_FILTER, "")], "an escape that does not fit at the cut"),
-    ("an escape that does not fit left out and the text after it kept", [
-        (LOG_FILTER, ".filter((piece) => size + Array.from(piece).length <= 1224 && (size += Array.from(piece).length))")],
-     "an escape that does not fit, with text after it"),
-    ("a cut that counts UTF-16 units", [("(size += Array.from(piece).length)", "(size += piece.length)")],
-     "visible characters past U+FFFF"),
-    ("Co and Cn left out", [("\\p{Co}\\p{Cn}", "")], "a line feed, U+202E"),
-    # #10: the parts of the step's own stop line.
-    ("the messages of the step left out", [("lines = Array.isArray(said) ? said.filter((m) => typeof m === 'string' && !blank(m)) : []",
-                                            "lines = []")], "a step line with a long path"),
-    ("a blank message kept", [("(m) => typeof m === 'string' && !blank(m)", "(m) => typeof m === 'string'")],
-     "two messages and a blank one"),
-    ("the messages joined with a comma", [("lines.join('; ')", "lines.join(', ')")], "two messages and a blank one"),
-    ("the first line of the stderr tail", [("tail[tail.length - 1]", "tail[0]")], "no messages and a stderr tail"),
-    ("the error before the stderr tail", [("lines.length ? lines.join('; ') : tail.length ? tail[tail.length - 1] : "
-                                           "typeof error === 'string' && !blank(error) ? error : none",
-                                           "lines.length ? lines.join('; ') : typeof error === 'string' && !blank(error) ? error : "
-                                           "tail.length ? tail[tail.length - 1] : none")], "no messages and a stderr tail"),
-    ("no fixed text", [("error : none)(", "error : '')(")], "an answer with no line that says why"),
-]
-
-
-@unittest.skipUnless(shutil.which("node"), "the expressions of the flow are JavaScript, and node is not on the PATH")
-class LogRecord(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.node = subprocess.Popen(["node", "-e", JS_EVAL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                    encoding="utf-8")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.node.stdin.close()
-        try:
-            cls.node.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            cls.node.kill()
-            cls.node.wait()
-        cls.node.stdout.close()
-
-    def test_the_error_text_of_the_log_read_shows_hidden_characters_as_escapes_and_is_cut_to_1224_after_them(self):
-        # #378: the text was cut with .slice(0, 200) only. The cut is after the escapes and leaves out an escape that does
-        # not fit, whole, as LangGraph's one_line does for the same field.
-        expr = transforms(module(FLOW, "log_record"))["value"]["expr"]
-        self.assertEqual(log_record_problems(self.node, expr), [])
-
-    def test_a_token_in_the_stop_line_is_hidden_by_the_step_that_maps_the_log_to_the_gate(self):
-        # #10: "Log record" has no token step of its own, the token of Lite is not in scope there. The log goes to
-        # lite_to_gate, which holds the token, and that step hides it in the message of the log. So the line that the
-        # flow writes must reach that step with any token that starts before character 200 whole (the cut of "Log record" is
-        # 1224, see CUT), and the check runs the two together.
-        token = "test-token-A1b2C3d4E5f6G7h8"
-        expr = transforms(module(FLOW, "log_record"))["value"]["expr"]
-        answer = {"status": "error", "continue": False, "exit_code": 1,
-                  "output": {"status": "error", "continue": False, "messages": [f"the step failed: could not use {token} for Lite"]}}
-        self.node.stdin.write(json.dumps({"expr": expr, "results": {"read_collection_log": answer, "read_schedules": {}},
-                                          "flow_input": {"iter": {"value": LOG_ITEM}}}) + "\n")
-        self.node.stdin.flush()
-        log = json.loads(self.node.stdout.readline())["value"]["log"]
-        self.assertIn(token, log["message"])  # the flow itself holds no token, so the line still has it here
-        schedule = {"overrides": [], "code_default": {"enabled": True, "frequency_minutes": 2, "retention_days": 30}}
-        lite_to_gate = load(ROOT / "engines" / "morning-check" / "lite_to_gate.py", "lite_to_gate_for_the_log_line")
-        out = lite_to_gate.run({"server": "test-server-1", "window_end": "2026-12-05T06:00:00Z", "window_hours": 6,
-                                "as_of": "2026-12-05T06:30:00Z", "collectors": [LOG_ITEM["collector"]], "collection_logs": {LOG_ITEM["collector"]: log},
-                                "schedules": {LOG_ITEM["collector"]: schedule}}, CONFIG, token_reader=lambda: token)
-        shown = [e["message"] for e in out["gate_input"]["read_errors"]]
-        self.assertEqual(shown, ["get_collection_log answered error: the log read gave no answer: "
-                                 "the step failed: could not use [hidden] for Lite"])
-        self.assertNotIn(token, json.dumps(out))
-
-    def test_a_token_that_starts_before_character_200_and_ends_after_it_shows_no_part_in_the_gate_message(self):
-        # #10 (field-1's review): the cut of "Log record" came before the token step of lite_to_gate, so a token that starts
-        # at line character 170 and runs past 200 was cut at 200, was not found whole, and its first characters showed in the
-        # gate message. The line now reaches lite_to_gate with the whole token, which hides it and then cuts at 200.
-        token = "test-token-" + "0123456789abcdef" * 2  # 43 characters, so 170 + 43 ends past 200
-        expr = transforms(module(FLOW, "log_record"))["value"]["expr"]
-        schedule = {"overrides": [], "code_default": {"enabled": True, "frequency_minutes": 2, "retention_days": 30}}
-        lite_to_gate = load(ROOT / "engines" / "morning-check" / "lite_to_gate.py", "lite_to_gate_for_the_split_token")
-        for start in (160, 170):
-            with self.subTest(start=start):
-                line = "x" * start + token + " and more text"
-                answer = {"status": "error", "continue": False, "output": {"messages": [line]}}
-                self.node.stdin.write(json.dumps({"expr": expr, "results": {"read_collection_log": answer, "read_schedules": {}},
-                                                  "flow_input": {"iter": {"value": LOG_ITEM}}}) + "\n")
-                self.node.stdin.flush()
-                log = json.loads(self.node.stdout.readline())["value"]["log"]
-                out = lite_to_gate.run({"server": "test-server-1", "window_end": "2026-12-05T06:00:00Z", "window_hours": 6,
-                                        "as_of": "2026-12-05T06:30:00Z", "collectors": [LOG_ITEM["collector"]],
-                                        "collection_logs": {LOG_ITEM["collector"]: log},
-                                        "schedules": {LOG_ITEM["collector"]: schedule}}, CONFIG, token_reader=lambda: token)
-                shown = [e["message"] for e in out["gate_input"]["read_errors"]]
-                # The token is [hidden], and the message is then cut at 200 characters (the text after "answered error: ").
-                self.assertEqual(shown, ["get_collection_log answered error: " + (NO_ANSWER + "x" * start + "[hidden] and more text")[:200]])
-                self.assertNotIn(token[:4], shown[0])  # no part of the token, not even its first characters
-
-    def test_each_log_case_finds_a_log_record_with_one_part_of_its_text_changed(self):
-        expr = transforms(module(FLOW, "log_record"))["value"]["expr"]
-        for name, changes, case in LOG_PLANTS:
-            with self.subTest(plant=name):
-                planted = expr
-                for old, new in changes:
-                    self.assertIn(old, planted)
-                    planted = planted.replace(old, new)
-                problems = log_record_problems(self.node, planted)
-                self.assertTrue(any(problem.startswith(case) for problem in problems), problems)
-
 
 # ---- semicolons in the expressions of the flow (#606) ----
 
@@ -868,20 +664,27 @@ SEMICOLON_PLANTS = [
 ]
 
 
-SEMICOLONS_BACK = ("the semicolons of main 56ca100 put back in wait_end", lambda f: set_expr(
-    f, "wait_end", "value", transforms(module(f, "wait_end"))["value"]["expr"].replace(
-        "yield JSON.parse(text) }", "yield JSON.parse(text); }").replace("yield null }", "yield null; }")), "wait_end")
+# The semicolon of a generator body that main 56ca100 had in the value of wait_end, now in an input of the step that runs
+# wait_end.py: the smallest input of #606.
+SEMICOLONS_BACK = ("a semicolon in a generator body in an input of wait_end", lambda f: set_expr(
+    f, "wait_end", "answer_body", "[...(function* () { yield results.answer?.body; })()][0]"), "wait_end")
 
 
-# Each plant of the flow: (its name, the change, the id of the module that the check must name).
+# Each plant of a flow: (its flow, its name, the change, the id of the module that the check must name).
 FLOW_SEMICOLON_PLANTS = [
-    SEMICOLONS_BACK,
-    ("a semicolon at the end of the stop_after_if of wait_end", lambda f: module(f, "wait_end")["stop_after_if"].update(
-        expr=LOOP_END["expr"] + ";"), "wait_end"),
-    ("a semicolon in the retry_if of the wait step", lambda f: module(f, "wait_for_approval")["retry"][
+    ("morning-check",) + SEMICOLONS_BACK,
+    ("morning-check", "a semicolon at the end of the stop_after_if of wait_end", lambda f: module(f, "wait_end")[
+        "stop_after_if"].update(expr=LOOP_END["expr"] + ";"), "wait_end"),
+    ("morning-check", "a semicolon in the retry_if of the wait step", lambda f: module(f, "wait_for_approval")["retry"][
         "retry_if"].update(expr=WAIT_RETRY_IF + "; "), "wait_for_approval"),
-    ("a semicolon in ${...} of a template in a branch test", lambda f: module(f, "report_written")["value"][
-        "branches"][0].update(expr="`${results.write_report.output?.continue;}` === 'true'"), "report_written"),
+    ("morning-check", "a semicolon in ${...} of a template in a branch test", lambda f: module(f, "finish_run_continues")[
+        "value"]["branches"][0].update(expr="`${results.finish_run?.output?.continue;}` === 'true'"), "finish_run_continues"),
+    ("oncall", "a semicolon in a generator body in an input of the second submit_effect_end",
+     lambda f: set_expr(f, "submit_effect_end2", "ids", "[...(function* () { yield results.submit; })()][0]"),
+     "submit_effect_end2"),
+    ("effect", "a semicolon in a generator body in an input of the second submit_effect_end",
+     lambda f: set_expr(f, "submit_effect_end2", "ids", "[...(function* () { yield results.submit; })()][0]"),
+     "submit_effect_end2"),
 ]
 
 
@@ -891,13 +694,20 @@ SEMICOLON_README = ("- An expression must not hold a semicolon outside a string 
 
 
 class Semicolons(unittest.TestCase):
-    def test_no_expression_of_the_flow_holds_a_semicolon_outside_a_string(self):
-        self.assertEqual(semicolon_problems(FLOW), [])
+    def test_no_expression_of_a_built_flow_holds_a_semicolon_outside_a_string(self):
+        for name, flow in built_flows().items():
+            with self.subTest(flow=name):
+                self.assertEqual(semicolon_problems(flow), [])
 
     def test_the_walk_reads_every_expression_and_the_tests_of_the_loop_and_the_retry(self):
-        found = {(mid, expr) for mid, _, expr in flow_exprs(FLOW)}
-        want = {(mid, expr) for mid, _, expr in expressions(FLOW)}
-        self.assertEqual(want - found, set())
+        flows = built_flows()
+        for name, flow in flows.items():
+            with self.subTest(flow=name):
+                found = {(mid, expr) for mid, _, expr in flow_exprs(flow)}
+                want = {(mid, expr) for mid, _, expr in expressions(flow)}
+                self.assertTrue(want, "the flow has no expression to read")
+                self.assertEqual(want - found, set())
+        found = {(mid, expr) for mid, _, expr in flow_exprs(flows["morning-check"])}
         self.assertIn(("wait_end", LOOP_END["expr"]), found)
         self.assertIn(("wait_for_approval", WAIT_RETRY_IF), found)
 
@@ -915,9 +725,9 @@ class Semicolons(unittest.TestCase):
                     self.assertIn(case, wrong)
 
     def test_each_plant_of_the_flow_fails_and_the_failure_names_its_module_and_path(self):
-        for name, change, mid in FLOW_SEMICOLON_PLANTS:
-            with self.subTest(plant=name):
-                problems = semicolon_problems(plant(change))
+        for flow, name, change, mid in FLOW_SEMICOLON_PLANTS:
+            with self.subTest(flow=flow, plant=name):
+                problems = semicolon_problems(plant(change, flow))
                 self.assertEqual(len(problems), 1, problems)
                 self.assertTrue(problems[0].startswith(mid + " (value.modules["), problems)
 

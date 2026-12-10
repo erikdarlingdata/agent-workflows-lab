@@ -7,7 +7,7 @@
   the Community Edition this link refuses every caller: a call that is not signed in to Windmill gets 401, and a
   signed-in one is told that approvals by signed-in users need the Enterprise Edition.
 - run_key and run_at (the flow built from a workflow file, #148 GW3 and GW13): `windmill:<execution_id>`, and the time this step ran,
-  once per run, in the form of the ledger (UTC, whole seconds, Z). The hand flow does not read them.
+  once per run, in the form of the ledger (UTC, whole seconds, Z).
 It reads the environment that Windmill sets for every job and the clock, and decides nothing.
 """
 import os
