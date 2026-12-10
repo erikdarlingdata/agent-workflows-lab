@@ -1,0 +1,13 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key", "report": "write", "report_before_start": true},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"}
+ ],
+ "report": [
+  {"id": "write", "step": "morning-check-write-report-with-ledger"},
+  {"id": "write_effect", "effect": {"key": "window.output.key", "around": ["write"], "stale_after_seconds": 900, "stops": {"already_done": "done", "in_progress": "busy"}}}
+ ]
+}

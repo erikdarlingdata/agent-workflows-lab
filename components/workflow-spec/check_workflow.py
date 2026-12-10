@@ -510,6 +510,7 @@ class Context:
             self.section_of[DECIDE_ID] = "then"
         ledger = doc.get("ledger")
         self.start_after = ledger.get("start_after") if isinstance(ledger, dict) else None
+        self.report_before_start = isinstance(ledger, dict) and ledger.get("report_before_start") is True  # GW37b
         keys = doc.get("input")
         # Only the text keys: file-shape refuses a list that holds a list or an object, and set() of one would crash first (#164).
         self.input_keys = set(k for k in keys if isinstance(k, str)) if isinstance(keys, list) else set()
@@ -655,6 +656,10 @@ def check_effect(entry, index, entries, outer, where, ctx, label="parts"):
             problems.append(reason(role, where, f"effect.around entry {name} has on_false go_on: a stop there must reach finish_step"))
     if label == "parts" and ctx.start_after in ids and ids.index(ctx.start_after) >= positions[0]:
         problems.append(reason(role, where, f"effect.around starts at or before ledger.start_after ({ctx.start_after}): begin_step needs a started run"))
+    # GW37b: an effect records its own step in a started run, and a run that stops before start_after never starts one.
+    if label == "report" and ctx.report_before_start:
+        problems.append(reason(role, where, "an effect in report is refused when ledger.report_before_start is true: "
+                                            "a run that stops before start_after never starts, and an effect needs a started run"))
     scope = scope_at(entries, positions[0], outer)
     return problems + (resolve_path(effect["key"], scope, ctx, f"{where} effect.key", role) if "key" in effect else [])
 

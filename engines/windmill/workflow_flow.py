@@ -451,6 +451,8 @@ def build(doc):
     reasons = check.evaluate(doc, steps, tools)
     if reasons:
         raise ValueError("the workflow file is refused: " + "; ".join(reasons))
+    if doc["ledger"].get("report_before_start") is True:
+        raise ValueError("ledger.report_before_start true is not built yet: the Windmill builder does not build it (#147 part 9 builds it)")
     b = Builder(doc)
     if "iter" in doc.get("input", []):
         raise ValueError("a manual-run input named iter is refused: flow_input.iter is the item of a loop inside a loop")

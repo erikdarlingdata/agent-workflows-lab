@@ -167,7 +167,10 @@ FIXTURES = {
         "parts[3] (sub_effect): effect.around entry sub has a when", "parts[5] (alone_effect): effect.around entry alone has a when"]),
     "path-effect--around-go-on": ("path-effect", [
         "parts[2] (gate_effect): effect.around entry gate has on_false go_on", "parts[5] (pair_effect): effect.around entry second has on_false go_on"]),
-    "file-shape--report-morning-check": ("file-shape", ["file-shape: ledger.report: is required for workflow morning-check"]),
+    # GW37b: with ledger.report_before_start true, an effect in report is refused (a run that never started has no run to record in)
+    "path-effect--report-before-start": ("path-effect", [
+        "path-effect: report[1] (write_effect): an effect in report is refused when ledger.report_before_start is true"]),
+    "file-shape--report-morning-check":("file-shape", ["file-shape: ledger.report: is required for workflow morning-check"]),
     "file-shape--report-oncall": ("file-shape", ["file-shape: ledger.report: is required for workflow oncall"]),
     "path-run-key--now": ("path-run-key", [
         "path-run-key: ledger.run_key: $now is a reading of the clock", "path-run-key: ledger.scheduled_for: $now is the clock, not a schedule time",
@@ -528,7 +531,9 @@ PLANTS = [
     ("path-effect", "an effect that is not an object is accepted", "check_effect", dropping("check_effect", "effect is an object"), "refused/path-effect--shape"),
     ("path-effect", "an around that names no entry is accepted", "check_effect", dropping("check_effect", "must name entries of this list"), "refused/path-effect--placement"),
     ("path-effect", "an around entry with a when is accepted", "check_effect", dropping("check_effect", "has a when"), "refused/path-effect--around-when"),
-    ("path-effect", "an around entry with on_false go_on is accepted", "check_effect", dropping("check_effect", "has on_false go_on"), "refused/path-effect--around-go-on"),
+    ("path-effect", "an effect in report is accepted with report_before_start true", "check_effect",
+     dropping("check_effect", "an effect in report is refused"), "refused/path-effect--report-before-start"),
+    ("path-effect", "an around entry with on_false go_on is accepted","check_effect", dropping("check_effect", "has on_false go_on"), "refused/path-effect--around-go-on"),
     ("dollar-values", "a built-in value with a dot and no field is accepted", "dollar_value_problem", old_dollar_value_problem, "refused/dollar-values--empty-field"),
     ("ledger-start-after", "an entry inside a loop is not told apart from an unknown id", "is_id_of_file", lambda doc, name: False, "refused/ledger-start-after--loop"),
     ("ledger-start-after", "an unknown id is told as one found elsewhere", "is_id_of_file", lambda doc, name: True, "refused/ledger-start-after--unknown"),

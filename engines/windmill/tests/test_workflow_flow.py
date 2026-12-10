@@ -18,6 +18,7 @@ import re
 import tempfile
 import shutil
 import subprocess
+import types
 import unittest
 
 from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, inline_file, load, planted, transforms
@@ -1140,6 +1141,31 @@ class RuleCases(unittest.TestCase):
         next(e for e in doc["parts"] if e["id"] == "window")["in"]["rerun"] = "$run.iter"
         with self.assertRaisesRegex(ValueError, "named iter"):
             BUILDER.build(doc)
+
+    def test_the_builder_refuses_ledger_report_before_start_true_until_part_9_builds_it(self):
+        # GW37 (#148): only the LangGraph interpreter reads the key. A file with it true must not build a flow that runs as if it were false.
+        def refuses(builder):
+            doc = copy.deepcopy(DOC)
+            doc["ledger"]["report_before_start"] = True
+            try:
+                builder.build(doc)
+            except ValueError as e:
+                return "report_before_start true is not built yet" in str(e)
+            return False
+
+        self.assertTrue(refuses(BUILDER))
+        doc = copy.deepcopy(DOC)
+        doc["ledger"]["report_before_start"] = False
+        self.assertEqual(BUILDER.build(doc), BUILDER.build(DOC))  # false is the default: the same flow
+        # the plant: the refusal taken out (the copy keeps its real path, which the checker's path is found from)
+        path = WINDMILL / "workflow_flow.py"
+        text = path.read_text(encoding="utf-8")
+        old = 'if doc["ledger"].get("report_before_start") is True:'
+        self.assertEqual(text.count(old), 1)
+        module = types.ModuleType("workflow_flow_planted")
+        module.__file__ = str(path)
+        exec(compile(text.replace(old, "if False:"), str(path), "exec"), module.__dict__)
+        self.assertFalse(refuses(module))
 
     def test_the_builder_refuses_a_constant_that_is_not_finite_and_a_body_key_that_sets_a_prototype(self):
         for bad in (float("nan"), float("inf")):
