@@ -242,6 +242,25 @@ def case_attempt_of_a_takeover(wf):
             oncall.differences("end", (got["outcome"], got["run_status"]), ("noted", "succeeded")))
 
 
+def without_change_key(body):
+    body.pop("change_key", None)
+    return body
+
+
+# Not a row of parity.json: a claim that is refused as bad input (the body has no change_key) on a night with two ready sets. The set ends
+# with the word bad_input and the run does not go on to the second set. The row is the reference driver's own, run live.
+CLAIM_BAD_INPUT = d.Case("claim-bad-input", mutate=d.with_trace_flag("2026-03-09T20:00:00.0000000Z"), body_edit=("change-review-claim", without_change_key))
+
+
+def case_claim_bad_input(wf):
+    got = play(wf, CLAIM_BAD_INPUT)
+    claims = [c for c in got["calls"] if c["step"] == "change-review-claim"]
+    problems = trigger_problems("Run by webhook")
+    if len(claims) != 1:
+        problems.append(f"a claim that answers bad_input ends the run: {len(claims)} claim calls were made, not 1")
+    return problems + oncall.differences("claim-bad-input", got, d.play(CLAIM_BAD_INPUT))
+
+
 def case_static(wf):
     problems = oncall.static_problems(wf, LIMITS, ["list_servers"], TRIGGERS)
     nodes = {n["name"]: n for n in wf["nodes"]}
@@ -279,8 +298,10 @@ START_RUN_SITES = ["Sets, start run", "Stop, start run", "List stop, start run"]
 # (what the plant changes, the change, (the kind of case that must fail, its name))
 PLANTS = [
     # CR2: start_run only when a set is not too_recent
-    ("start_run is sent for a server that has only a too_recent set", condition_replace("Set to work?", "$json.worked === true", "true"), ("row", "too-recent")),
-    ("a too_recent set counts as work", row_replace("Server reviewed", "worked", "s.state !== 'too_recent'", "true"), ("row", "too-recent")),
+    ("start_run is sent for a server that has only a too_recent set", condition_replace("Run starts first?", "$json.word === 'changes_not_watched'",
+                                                                                       "$json.word === 'changes_not_watched' || $json.word === 'too_recent'"), ("row", "too-recent")),
+    ("start_run is sent for a night with no change", condition_replace("Run starts first?", "$json.word === 'changes_not_watched'",
+                                                                      "$json.word === 'changes_not_watched' || $json.word === 'no_change'"), ("row", "no-change")),
     ("start_run is sent for an empty server list", condition_replace("List failed?", NOT_OK_OR_EMPTY.replace("$json.output?.status", "$json.st.stop.status"), "true"),
      ("row", "no-server")),
     # CR2b: a changes_not_watched stop sends start_run first
@@ -306,16 +327,12 @@ PLANTS = [
     # finish_run
     ("finish_run is not sent", reroute("Run started?", 0, "Run ended, no run row"), ("row", "noted")),
     ("finish_run is sent succeeded after a failed stop", body_replace("End run", "...$json.finish", "run_status: 'succeeded'"), ("row", "read-changes-bad-input")),
-    ("finish_run is sent with no stop", row_replace("Report answer", "finish", "stop: $('Closing state').first().json.st.stop,", "stop: null,"), ("row", "read-changes-bad-input")),
     ("finish_run is sent with no outcomes", row_replace("Report answer", "finish", "$('Closing state').first().json.st.stop ? null : $('Closing state').first().json.st.outcomes", "[]"),
      ("row", "noted")),
-    ("the report of the run report step is always sent with finish_run, a clean one too", row_replace("Report answer", "finish", "report: ($('Closing state').first().json.st.stop && (", "report: null && ((")
-     , ("row", "read-changes-bad-input")),
     # the loops
     ("the loop over the sets stops after the first set", condition_replace("Sets go on?", "$json.st.ended !== true", "false"), ("row", "cannot-place")),
-    ("the loop over the servers stops after the first server", condition_replace("Servers go on?", "$json.st.ended !== true", "false"), ("row", "noted")),
-    ("a set that cannot be placed ends the run", row_replace("Set done", "st", "'ledger_failed', 'write_failed'", "'ledger_failed', 'write_failed', 'cannot_place'"), ("row", "cannot-place")),
-    ("the word of a set is always noted", row_replace("Set done", "st", "outcome: $json.word", "outcome: 'noted'"), ("row", "cannot-place")),
+    ("the word of a set is always noted", row_replace("Set done", "st", "outcome: $json.word", "outcome: 'noted'"), ("row", "ready-beside-too-recent")),
+    ("a set that the claim refused does not end the run", row_replace("Set done", "st", "'step_failed', 'bad_input'", "'step_failed'"), ("claim", None)),
     # the claim and the note
     ("the attempts of the claim are not given to the note step", body_replace("Write note", "attempts: $('Claim').first().json.output.attempts", "attempts: 1"), ("takeover", None)),
     ("a refused claim goes on", condition_replace("Claimed?", "$json.output?.continue === true", "true"), ("row", "second-run-already-reviewed")),
@@ -350,6 +367,8 @@ def run_case(wf, kind, arg):
         return guarded(case_schedule, wf, arg)
     if kind == "takeover":
         return guarded(case_attempt_of_a_takeover, wf)
+    if kind == "claim":
+        return guarded(case_claim_bad_input, wf)
     return guarded(case_static, wf)
 
 
@@ -365,7 +384,8 @@ def main():
     problems = [] if b"\r" not in raw else ["the export has CR line ends"]
     wf = json.loads(raw.decode("utf-8"))
     checks = [("static rules", guarded(case_static, wf))] + [(name, guarded(case_row, wf, name)) for name in sorted(PARITY["cases"])]
-    checks += [(f"schedule {name}", guarded(case_schedule, wf, name)) for name in SCHEDULED] + [("the note step gets the attempts of a takeover", guarded(case_attempt_of_a_takeover, wf))]
+    checks += [(f"schedule {name}", guarded(case_schedule, wf, name)) for name in SCHEDULED] + [("the note step gets the attempts of a takeover", guarded(case_attempt_of_a_takeover, wf)),
+               ("a claim that answers bad_input ends the run", guarded(case_claim_bad_input, wf))]
     for label, change, (kind, arg) in PLANTS:
         planted = copy.deepcopy(wf)
         change(planted)
