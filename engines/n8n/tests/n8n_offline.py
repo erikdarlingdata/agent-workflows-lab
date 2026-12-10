@@ -9,7 +9,8 @@ The calls leave through two hooks, which the caller gives:
   `continue`) or None when the runner gave no usable answer.
 * `lite(tool, arguments)` for an MCP Client step: returns what Lite answered, as the object that the node holds in `content[0].text`.
 
-What it does not do: n8n's own item pairing (`$('X').item`, which the export does not use), a node that runs twice with different
+What it does not do: n8n's own item pairing (`$('X').item` reads the last item of the node, and the pass of a loop is the caller's: the
+generated export of #148 uses it, and test_generated_parity.py clears the nodes of a loop at each pass), a node that runs twice with different
 data in one branch except the loop, retries, timeouts and `onError` (a hook answers None and the node's item is `{"error": ...}`).
 """
 import json
@@ -29,15 +30,18 @@ rl.on('line', (line) => {
       const d = q.nodes[name];
       if (!d) throw new Error('no node ' + name);
       const items = (d.items || []).map((j) => ({ json: j }));
+      // `item` is the last item of the node, where n8n pairs it with the item of the node that reads: the item of the current
+      // pass for a node of a loop, when the caller clears the nodes of the loop at the start of each pass
       return { isExecuted: !!d.executed,
+               get item() { if (!d.executed) throw new Error('node ' + name + ' did not run'); return items[items.length - 1]; },
                first: () => { if (!d.executed) throw new Error('node ' + name + ' did not run'); return items[0]; },
                last: () => { if (!d.executed) throw new Error('node ' + name + ' did not run'); return items[items.length - 1]; },
                all: () => items };
     };
     // a fixed clock: the generated export reads $now for the run clock
-    const now = { toUTC: () => ({ toFormat: () => '2026-01-01T00:00:00Z' }) };
+    const now = { toUTC: () => ({ toFormat: () => q.now || '2026-01-01T00:00:00Z' }) };
     const f = new Function('$json', '$', '$execution', '$prevNode', '$now', 'return (' + q.expr + ');');
-    const v = f(q.json, sheet, { id: q.execution_id }, { name: q.prev }, now);
+    const v = f(q.json, sheet, { id: q.execution_id, resumeUrl: q.resume_url || undefined }, { name: q.prev }, now);
     out = { value: v === undefined ? null : v };
   } catch (e) { out = { error: String(e).slice(0, 300) }; }
   process.stdout.write(JSON.stringify(out) + '\n');
@@ -53,9 +57,9 @@ class Evaluator:
             raise RuntimeError("node is not on the PATH")
         self.proc = subprocess.Popen([NODE, "-e", JS], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
 
-    def value(self, expression, json_item, nodes, prev, execution_id):
+    def value(self, expression, json_item, nodes, prev, execution_id, now=None, resume_url=None):
         assert expression.startswith("={{ ") and expression.endswith(" }}"), expression
-        request = {"expr": expression[4:-3], "json": json_item, "nodes": nodes, "prev": prev, "execution_id": execution_id}
+        request = {"expr": expression[4:-3], "json": json_item, "nodes": nodes, "prev": prev, "execution_id": execution_id, "now": now, "resume_url": resume_url}
         self.proc.stdin.write(json.dumps(request) + "\n")
         self.proc.stdin.flush()
         answer = json.loads(self.proc.stdout.readline())
@@ -70,8 +74,10 @@ class Evaluator:
 
 
 class Run:
-    def __init__(self, workflow, step, lite, execution_id, max_nodes=2000):
+    def __init__(self, workflow, step, lite, execution_id, max_nodes=2000, clock=None, resume_url=None):
         self.wf, self.step, self.lite, self.execution_id = workflow, step, lite, execution_id
+        self.resume_url = resume_url  # `$execution.resumeUrl`, undefined when none
+        self.clock = clock  # a function that gives `$now` as text (the fixed 2026-01-01T00:00:00Z when none)
         self.nodes = {n["name"]: n for n in workflow["nodes"]}
         self.seen = {n["name"]: {"items": [], "executed": False} for n in workflow["nodes"]}
         self.loops = {}
@@ -81,7 +87,7 @@ class Run:
 
     def expr(self, text, item, prev):
         if isinstance(text, str) and text.startswith("="):
-            return self.ev.value(text, item, self.seen, prev, self.execution_id)
+            return self.ev.value(text, item, self.seen, prev, self.execution_id, self.clock() if self.clock else None, self.resume_url)
         return text
 
     def run(self, start="Settings", item=None):
