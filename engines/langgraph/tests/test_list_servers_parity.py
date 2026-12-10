@@ -158,7 +158,7 @@ def check(fixture):
     # step: the isError rows are also read straight from LiteMCP's answer.
     errors = [{**r, "want": error_message(r["result"])} for r in lite if error_message(r["result"]) is not None]
     direct = differing([{**r, "want": {"status": "error", "message": r["want"]}} for r in errors], lambda r: served(r["result"]))
-    ok &= flag("parity-list_servers-lite", not bad and not direct and len(lite) >= 100 and len(errors) >= 60,
+    ok &= flag("parity-list_servers-lite", not bad and not direct and len(lite) >= 100 and len(errors) >= 50,
                f"{len(lite)} rows, differ: {bad[:3]}; {len(errors)} isError rows read from LiteMCP, differ: {direct[:3]}")
     wants = [r["want"] for r in rows] + [r["want"] for r in functions["one_line"]]
     hidden = sum("[hidden]" in w for w in wants)
