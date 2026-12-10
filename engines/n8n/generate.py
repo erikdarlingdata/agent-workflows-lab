@@ -213,6 +213,13 @@ class Builder:
         read = f"$('{node}').item.json" if item else f"$('{node}').first().json"
         return f"(() => {{ try {{ return {read}; }} catch (e) {{ return null; }} }})()"
 
+    def parsed(self, read):
+        """What a read of a tool's answer gives: the parsed JSON of the text of the MCP result (`content[0].text`), which is the answer that
+        the interpreter's lite hook gives a step, and the node's json as it is for a result that has no such text (#148 8c, step 2: the
+        pick step wants a parsed answer for each family, and the MCP Client node's result is the envelope)."""
+        return (f"((j) => {{ const t = j?.content?.[0]?.text; if (typeof t !== 'string') return j; try {{ return JSON.parse(t); }} "
+                f"catch (e) {{ return j; }} }})({read})")
+
     def path(self, text, scope):
         if text.startswith("$"):
             name, _, field = text[1:].partition(".")
@@ -225,6 +232,8 @@ class Builder:
         if head == scope.as_name:
             return f"$('{scope.loop}, loop').item.json.{ITEM_FIELD}{tail}"
         base = self.answer_of(head, scope.reads_item(head))
+        if self.kinds.get(head) == "tool":
+            base = self.parsed(base)
         if self.kinds.get(head) == "for_each":
             base = f"{base}?.{head}"
         return base + tail
@@ -508,7 +517,8 @@ class Builder:
         record = f"{name}, record"
         self.kinds[name] = "for_each"
         end = self.entries(entry["do"], [(loop, 1)], inner, ("loop", record))
-        rows += [(item["id"], expression(self.answer_of(item["id"], True)), "object") for item in entry["do"]]
+        rows += [(item["id"], expression(self.parsed(self.answer_of(item["id"], True)) if "tool" in item else self.answer_of(item["id"], True)), "object")
+                 for item in entry["do"]]
         self.set_node(record, rows)
         self.wire(end, record)
         self.wire([(record, 0)], loop)

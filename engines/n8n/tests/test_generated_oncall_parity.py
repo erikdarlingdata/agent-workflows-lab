@@ -115,7 +115,7 @@ def make_run_flow(seen_order, overrides=None):
             answer = d.lite_call(env, tool, arguments)
             order.append("lite:" + tool)
             run["calls"].append({"step": "lite:" + tool, "body": arguments, "answer": answer, "continue": None})
-            return answer
+            return answer if isinstance(answer, str) else json.dumps(answer)  # the MCP result holds the answer as text, as n8n gives it
 
         offline = n8n_offline.Run(EXPORT, step, lite, execution_id)
         offline.run(start=START, item={"body": {"families": CONFIG["families"], "max_brief_bytes": CONFIG["max_brief_bytes"]}})
