@@ -29,8 +29,9 @@ made (the `review` node and its self edge), the effect key around the chain clai
 attempts carried to the note step), the gates whose windows change-review-read-samples computes (its gate_entries), and the check of
 each metric (change-review-significance) whose `continue` never branches the set off the verdict and the note.
 
-The agent steps 12 and 13 are plain code in the `review` node as the driver has them: `agent` of change-note is {summary, proposed_fix,
-number_check}, and null when no agent ran or the answer has no summary (an `error` answer with a summary keeps it, with a null number_check). `resume` is not built: a thread that has a checkpoint already is refused (a new run needs a new --thread). The state that a
+The agent steps 12 and 13 are plain code in the `review` node as the driver has them (#147 part 10c): check-input gets the verdict's
+`check_finding` and the investigation, and change-note gets `investigation` and `number_check`, the outputs of the two steps as they
+are (null for a step that did not run). The rules for the agent of the note are change-note's own. `resume` is not built: a thread that has a checkpoint already is refused (a new run needs a new --thread). The state that a
 resume needs is in the checkpoint (CR7): the sets of the server being worked (`pending`), the index of the next one (`at`), each set's
 change_key, the attempts of its claim and its outcome (`sets`, the attempts null for a set that had no claim), and the run's outcome
 list (`outcomes`). The run report gets each set without its attempts, as the driver sends it.
@@ -193,26 +194,19 @@ def build_graph(step, lite, thread_id):
 
     def agent_steps(verdict):
         """Steps 12 and 13 (#147 part 10b, CR6) for one verdict that continued, as agent_steps of the driver: investigation-step with
-        the verdict's finding, then morning-check-check-input with the verdict's page as the data, then number-check. Returns the
-        `agent` of change-note, {summary, proposed_fix, number_check}. `agent` is None when no agent ran or the answer has no summary
-        (the note then says so). An answer with status `error` and a summary keeps the summary, with a null number_check. number_check
-        is None whenever it did not run: the investigation did not continue, or check-input gave no input for it.
-        A failed agent step never fails the set."""
-        finding = verdict["finding"]
-        investigation = call("investigation-step", {"finding": finding})
-        result = (investigation or {}).get("result")  # the runner's output: the write-up is under `result`
-        summary = result.get("summary") if isinstance(result, dict) else None
-        if not isinstance(summary, str):
-            return None
-        fix = (result.get("proposed_fix") or {}).get("what")
+        the verdict's finding, then morning-check-check-input with the verdict's `check_finding` and the investigation, then
+        number-check. Returns (investigation, number_check): the outputs of the two steps as they are, which change-note takes (#147
+        part 10c). Each body is a path into an earlier answer or a constant: the rules for the agent of the note (no agent when the
+        answer has no summary, the summary kept for an answer with status `error`, `proposed_fix`) are change-note's own. investigation
+        is None when its step gave no output, number_check is None whenever it did not run: the investigation did not continue, or
+        check-input gave no input for it. A failed agent step never fails the set."""
+        investigation = call("investigation-step", {"finding": verdict["finding"]})
         number_check = None
-        if investigation.get("continue") is True:
-            checked = call("morning-check-check-input", {"finding": {"server": finding["server"], "data": verdict["page"],
-                                                                     "investigate": {"finding": finding}},
-                                                         "investigation": investigation})
+        if (investigation or {}).get("continue") is True:
+            checked = call("morning-check-check-input", {"finding": verdict["check_finding"], "investigation": investigation})
             if (checked or {}).get("continue") is True:
                 number_check = call("number-check", checked["number_check_input"])
-        return {"summary": summary, "proposed_fix": fix, "number_check": number_check}
+        return investigation, number_check
 
     def review_one(t, server, item):
         """One set: the claim, the reads and checks, the note, the note step that ends the claim. False when the run must end."""
@@ -255,9 +249,9 @@ def build_graph(step, lite, thread_id):
         if (verdict or {}).get("status") != "ok":
             return done("step_failed")
         # Steps 12 and 13 run only for a verdict whose own `continue` is true (CR5 on #147: after step 11, continue false skips them).
-        agent = agent_steps(verdict) if verdict.get("continue") is True else None
+        investigation, number_check = agent_steps(verdict) if verdict.get("continue") is True else (None, None)
         note = call("change-note", {"server": server, "as_of": run["as_of"], "set": item, "gates": gates, "verdict": verdict,
-                                    "agent": agent})
+                                    "investigation": investigation, "number_check": number_check})
         if (note or {}).get("status") != "ok":
             return done("step_failed")
         # The note step ends the claim itself (CR3): the run key and the number of the claim, and no engine call between.

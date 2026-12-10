@@ -459,10 +459,14 @@ PLANTS = [
 ] + [
     # #147 part 10b, CR6: the agent steps. Each plant changes one rule of them.
     ("the agent steps run for a verdict that does not continue", condition_replace("Agent runs?", "$json.output?.continue === true", "true"), ("row", "restart-inside-the-span")),
-    ("the note gets agent null after a continuing verdict", body_replace("Note", "agent: $json.agent_out.agent", "agent: null"), ("row", "noted")),
+    ("the note gets investigation null after a continuing verdict", body_replace("Note", "investigation: $json.agent_out.investigation", "investigation: null"), ("row", "noted")),
     ("the number check is skipped and the text kept", both(reroute("Investigation went on?", 0, "Agent, checked"),
                                                            row_replace("Agent, checked", "agent_out", "$('Number check').first().json.output ?? null",
                                                                        "{ status: 'ok', continue: true, unsupported: [] }")), ("row", "agent-invented-number")),
+    # #147 part 10c: the bodies are paths and constants. A number check that did not run is JSON null, not an empty object, and check-input
+    # gets the check_finding of the verdict, not a record that the export builds.
+    ("the number check that did not run is sent as an empty object", row_replace("Agent, no check", "agent_out", "number_check: null", "number_check: {}"),
+     ("row", "agent-step-times-out")),
 ] + [
     # the general rules
     ("the webhook has no key", lambda wf: node(wf, "Run by webhook")["parameters"].update(authentication="none"), ("static", None)),
