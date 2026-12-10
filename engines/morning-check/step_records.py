@@ -114,7 +114,11 @@ def stop_line(answer):
     lines = [line for line in tail.splitlines() if line.strip()] if isinstance(tail, str) else []
     if lines:
         return lines[-1]
+    # An `error` that is an object gives its `message` (#218): the item n8n leaves when its own call to the runner threw is
+    # {error: {message}}, and a runner that was down or a call that timed out would lose its reason otherwise.
     error = answer.get("error")
+    if isinstance(error, dict):
+        error = error.get("message")
     if isinstance(error, str) and error.strip():
         return error
     return None
