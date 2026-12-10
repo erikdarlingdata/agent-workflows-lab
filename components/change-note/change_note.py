@@ -374,22 +374,6 @@ def explanation(agent, verdict):
     return [f"The explanation was not kept: the number check failed, {why}"], None
 
 
-CHANGE_KEYS = ("change_absolute", "change_relative", "confirm_change_absolute", "confirm_change_relative")
-
-
-def float_figures(per_metric):
-    """per_metric with each median and each change that is a whole number written as a float (#249). A body that went through
-    JavaScript (the n8n export) holds 300 where the driver and LangGraph hold 300.0, and the note file is the same text on every engine
-    only when the note writes these figures as floats. Other values are left as they are, and an integer too large for a float is kept."""
-    def as_float(value):
-        try:
-            return float(value) if isinstance(value, int) and not isinstance(value, bool) else value
-        except OverflowError:
-            return value
-    return [{**one, "medians": {name: as_float(value) for name, value in one["medians"].items()},
-             **{key: as_float(one[key]) for key in CHANGE_KEYS if key in one}} for one in per_metric]
-
-
 def build(server, as_of, change, gates, verdict, agent):
     text, fix = explanation(agent, verdict)
     lines = [f"# Change review: {server}, {change['source']} at {change['change_time']}", scope_line(), verdict_line(verdict, agent), ""]
@@ -404,7 +388,7 @@ def build(server, as_of, change, gates, verdict, agent):
     lines += ["", "## Explanation"] + text + fix_lines(fix)
     note = {"server": server, "as_of": as_of, "change_key": change["change_key"], "source": change["source"], "change_time": change["change_time"],
             "previous_capture_times": captures, "windows": change["windows"], "rows": change["rows"], "verdict": verdict["verdict"], "rule": verdict["rule"],
-            "reasons": verdict["reasons"], "per_metric": float_figures(verdict["per_metric"]), "restart": verdict["restart"], "gates": gates,
+            "reasons": verdict["reasons"], "per_metric": verdict["per_metric"], "restart": verdict["restart"], "gates": gates,
             "not_judged": [CPU_NOT_JUDGED] + verdict["listed"]["not_judged"],
             "explanation": {"kept": explanation_kept(agent), "text": text[0]},
             "proposed_fix": fix if fix else None}

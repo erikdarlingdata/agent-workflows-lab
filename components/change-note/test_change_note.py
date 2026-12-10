@@ -33,7 +33,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 40
+CASE_COUNT = 39
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -121,12 +121,6 @@ def rule_problems(name, got):
         found.append("a proposed fix is in a note whose agent text was not kept")
     if any("Proposed fix" in line and not line.startswith("Proposed fix (for a person, not run): ") for line in lines):
         found.append("a proposed fix is not marked for a person")
-    # #249: a median or a change that is a whole number is a float in the note file, whether the body held 300 or 300.0 (a JavaScript engine
-    # cannot send 300.0), so the file is the same text on every engine.
-    for one in note["per_metric"]:
-        for value in [*one["medians"].values(), *(one.get(key) for key in change_note.CHANGE_KEYS)]:
-            if isinstance(value, int) and not isinstance(value, bool):
-                found.append(f"the note writes {value!r} for a figure of {one['name']} that is a float in the driver (#249)")
     if got["note"]["rule"] != verdict["rule"] or note["reasons"] != verdict["reasons"]:
         found.append("the note does not carry the rule and reasons of the verdict")
     return found
