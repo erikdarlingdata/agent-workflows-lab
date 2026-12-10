@@ -165,6 +165,9 @@ def row_problems(name):
     except Exception as e:  # noqa: BLE001  (a run that raises is a failed case with its error)
         return [f"{name}: the run raised {e.__class__.__name__}: {str(e)[:200]}"]
     problems = hand.differences(name, lg.for_file(lg.engine_neutral(got, ENGINE)), lg.for_file(lg.engine_neutral(want, REFERENCE_ENGINE)))
+    if problems:  # the first difference of a list of calls is the whole list, so the order of the steps says where the run went another way
+        names = lambda row: [c["step"] for c in row["calls"]]  # noqa: E731
+        problems.append(f"{name}: steps run {names(got)}, rows hold {names(want)}")
     order = lg.order_problem(seen)
     return problems + ([f"{name}: {order}"] if order else [])
 
