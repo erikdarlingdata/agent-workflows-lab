@@ -29,7 +29,8 @@ Each flow is built from a workflow file by workflow_flow.py, after check_workflo
 checker or the builder refuses stops the push with its reason, before any call. The flow takes its name from the `workflow`
 key of the file. Each step's script is a file in f/lab/morning_check.flow, named as "!inline <file>" in the built flow. This
 script puts the text of each file in its place before the push. The schedules are the files f/lab/*.schedule.json, and the
-push makes none for a flow that has no such file.
+push makes none for a flow that has no such file. A push sends only the schedules whose script_path is a flow of that push,
+so `push --workflow <file>` leaves the schedules of the other flows as they are, and prints one line for each.
 
 The address of the instance comes from WINDMILL_URL, the workspace from WINDMILL_WORKSPACE, and the token from
 WINDMILL_TOKEN. The token and the values of variables are never printed. Wait a few seconds after a push before you start
@@ -972,6 +973,16 @@ def schedules():
         yield f"f/{FOLDER}/{name}", json.loads(schedule_file.read_text(encoding="utf-8"))
 
 
+def schedules_of(paths, out):
+    """The schedules whose script_path is one of the flow paths of this push (#147 part 9b). Each other schedule gets one line
+    and is not sent: with --workflow, a schedule of another flow would point Windmill at a flow that this push did not make."""
+    for path, schedule in schedules():
+        if schedule.get("script_path") in paths:
+            yield path, schedule
+        else:
+            out.write(f"schedule {path} not pushed: its flow {schedule.get('script_path')} is not in this push\n")
+
+
 def ensure_folder(api):
     if api.call("GET", api.w(f"/folders/exists/{FOLDER}")) is not True:
         api.call("POST", api.w("/folders/create"), {"name": FOLDER})
@@ -979,9 +990,10 @@ def ensure_folder(api):
 
 def push(api, dry_run, out, workflow_file=None):
     if dry_run:
-        for path, flow in flows(workflow_file):
+        built = flows(workflow_file)
+        for path, flow in built:
             out.write(f"flow     {path} ({len(json.dumps(flow))} bytes with its scripts)\n")
-        for path, schedule in schedules():
+        for path, schedule in schedules_of({path for path, _ in built}, out):
             out.write(f"schedule {path} (new: enabled {bool(schedule.get('enabled'))})\n")
         return
     # Every flow is built before the first call to Windmill (#223): a workflow file that the checker or the builder refuses must
@@ -996,7 +1008,7 @@ def push(api, dry_run, out, workflow_file=None):
         else:
             api.call("POST", api.w("/flows/create"), body)
         out.write(f"flow     {path} pushed\n")
-    for path, schedule in schedules():
+    for path, schedule in schedules_of({path for path, _ in built}, out):
         body = {k: v for k, v in schedule.items() if k != "enabled"}
         if api.call("GET", api.w(f"/schedules/exists/{path}")) is True:
             api.call("POST", api.w(f"/schedules/update/{path}"),

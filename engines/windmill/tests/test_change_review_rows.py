@@ -32,9 +32,12 @@ imported):
 The Windmill rules of test_oncall_rows.py hold too: numbers are read by value (1 is 1.0, as the JavaScript of the flow has one
 number type), a bool is not a number, and a Windmill job id has hyphens, which built_engine_run.py takes out of the execution id.
 
-The case of ruling CR5 on #147 (`schedule`): one run from the schedule path, with the flow input `trigger` of `schedule`, as a
-Windmill schedule sends it in its args. The run window answer and the start_run body must hold scheduled_for at the start of the
-hour of the run and started_by `schedule`, and the rest of the row must be the row of `noted`.
+The case of ruling CR5 on #147 (`schedule`): one run from the schedule path, with the args of the schedule file
+f/lab/change_review_hourly.schedule.json as its flow input, and the window_end of the night added for the replay. The run window
+answer and the start_run body must hold scheduled_for at the start of the hour of the run and started_by `schedule`, and the rest
+of the row must be the row of `noted`. schedule_file_problems checks that file as test_morning_check_flow.py checks the schedule of
+the morning check: the hour of the file's trigger, switched off, the built flow of the file, and args that are inputs of that flow.
+The args must hold change_log_collectors: without it the gate step reads the collectors of the morning check, and the row differs.
 
 FILE_PLANTS are defects of the file, each a text change of a copy of workflows/change-review.json. The named case must fail through
 the planted file, and its row must differ from the row of the file as it is. Standard library only, and the cases are skipped without
@@ -66,6 +69,8 @@ DOC = json.loads(FILE_TEXT)
 FIXTURE = json.loads(d.PARITY.read_text(encoding="utf-8"))
 SECOND_RUN = "second-run-already-reviewed"
 SCHEDULE = "schedule"
+SCHEDULE_FILE = ROOT / "engines" / "windmill" / "f" / "lab" / "change_review_hourly.schedule.json"
+SCHEDULE_DOC = json.loads(SCHEDULE_FILE.read_text(encoding="utf-8"))
 # The engine of the fixture's rows and the flow's, as literals: a run that uses the fixture's prefix differs.
 REFERENCE_ENGINE, FLOW_ENGINE = FIXTURE["engine"], "windmill"
 LOCAL_STEPS = d.LOCAL_STEPS
@@ -342,16 +347,17 @@ def run_flow(node, flow, doc, env, ledger, execution_id, flow_input, seen):
     return {"calls": walk.calls, **walk.run_end()}
 
 
-def flow_input_of(trigger=None):
-    """The flow input of a run: the window_end of the night, as the driver passes it, the collectors of a server's change log gate
-    from the config (the driver's GATE_COLLECTORS), and the trigger of a scheduled run (none for a manual run, as the driver sends)."""
-    given = {"window_end": d.lite_replay_as_of(), "change_log_collectors": list(d.GATE_COLLECTORS)}
-    if trigger is not None:
-        given["trigger"] = trigger
-    return given
+def flow_input_of(schedule=None):
+    """The flow input of a run. A manual run gets the window_end of the night, as the driver passes it, and the collectors of a
+    server's change log gate from the config (the driver's GATE_COLLECTORS), and no trigger, as the driver sends none. A run from
+    a schedule gets the args of the schedule as they are, with the window_end of the night added: the replay is of that night,
+    and a run of the schedule in Windmill reads the clock."""
+    if schedule is not None:
+        return {"window_end": d.lite_replay_as_of(), **schedule["args"]}
+    return {"window_end": d.lite_replay_as_of(), "change_log_collectors": list(d.GATE_COLLECTORS)}
 
 
-def play(node, case, flow=None, doc=None, trigger=None, **options):
+def play(node, case, flow=None, doc=None, schedule=None, **options):
     """One run of the case through the driver's play(), with the built flow in place of run_flow. Returns the row and the order of
     the run's steps and ledger calls."""
     flow, doc, seen = flow or FLOW, doc or DOC, []
@@ -360,7 +366,7 @@ def play(node, case, flow=None, doc=None, trigger=None, **options):
     reference = d.run_flow
     # play() and second_run_setup() call the module's run_flow, so the flow takes its place for this run only
     d.run_flow = lambda env, ledger, execution_id, plants=(), engine=None: run_flow(
-        node, flow, doc, env, ledger, execution_id, flow_input_of(trigger), seen)
+        node, flow, doc, env, ledger, execution_id, flow_input_of(schedule), seen)
     try:
         return d.play(case, ledger=d.LedgerStub(), **options), seen
     finally:
@@ -422,12 +428,13 @@ def hour_of(moment):
     return moment.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def schedule_problem(node, flow=None, doc=None):
-    """CR5 on #147: one run from the schedule path. The run window answer and the start_run body hold scheduled_for at the start
-    of the hour of the run and started_by schedule, the run window got the trigger, and the rest of the row is the row of `noted`."""
+def schedule_problem(node, flow=None, doc=None, schedule=None):
+    """CR5 on #147: one run from the schedule path, with the args of the schedule file (SCHEDULE_DOC, or the schedule given). The
+    run window answer and the start_run body hold scheduled_for at the start of the hour of the run and started_by schedule, the run
+    window got the trigger, and the rest of the row is the row of `noted`."""
     before = datetime.now(timezone.utc)
     try:
-        got, seen = play(node, case_named("noted"), flow, doc, trigger=SCHEDULE)
+        got, seen = play(node, case_named("noted"), flow, doc, schedule=SCHEDULE_DOC if schedule is None else schedule)
     except Exception as e:
         return f"the run raised {type(e).__name__}: {str(e)[:200]}"
     after = datetime.now(timezone.utc)
@@ -455,6 +462,45 @@ def schedule_problem(node, flow=None, doc=None):
             c["call"].update(scheduled_for=None, started_by="manual")
     want, drift = reference_row("noted")
     return drift or first_difference(for_file(want), compared(manual), sides=("driver", "flow")) or order_problem(seen)
+
+
+def schedule_file_problems(schedule=None, flow=None):
+    """The schedule file of the change review flow, checked as test_morning_check_flow.py checks the schedule of the morning
+    check. Each key of the args is an input of the built flow (the rule of PR 279 review L1), and the file is the trigger of the
+    workflow file in Windmill's six fields (seconds first) in UTC, for the built flow of the file, switched off, with the trigger
+    of a scheduled run and the collectors of the config of engines/change-review."""
+    schedule = SCHEDULE_DOC if schedule is None else schedule
+    inputs = (FLOW if flow is None else flow)["schema"]["properties"]
+    problems = [f"the schedule sends {key!r}, which is not an input of the built flow"
+                for key in schedule.get("args", {}) if key not in inputs]
+    want = {"schedule": "0 " + DOC["trigger"]["schedule"], "timezone": "UTC",
+            "script_path": "f/lab/" + DOC["workflow"].replace("-", "_"), "is_flow": True,
+            "args": {"trigger": SCHEDULE, "change_log_collectors": list(d.GATE_COLLECTORS)}, "enabled": False}
+    if schedule != want:
+        problems.append(f"the schedule is {schedule} and not {want}")
+    return problems
+
+
+def schedule_with(**changes):
+    """A copy of the schedule file with keys changed. An `args` change replaces the whole args."""
+    return {**copy.deepcopy(SCHEDULE_DOC), **changes}
+
+
+# name -> a planted copy of the schedule file. schedule_file_problems must find each one.
+SCHEDULE_PLANTS = {
+    "switched on": schedule_with(enabled=True),
+    "at half past the hour": schedule_with(schedule="0 30 * * * *"),
+    "in another time zone": schedule_with(timezone="Europe/Berlin"),
+    "for the flow of the morning check": schedule_with(script_path="f/lab/morning_check"),
+    "with no change_log_collectors": schedule_with(args={"trigger": SCHEDULE}),
+    "with no trigger": schedule_with(args={"change_log_collectors": list(d.GATE_COLLECTORS)}),
+    "with the collectors of the morning check": schedule_with(
+        args={"trigger": SCHEDULE, "change_log_collectors": json.loads((ROOT / "engines" / "morning-check" / "config.json").read_text(
+            encoding="utf-8"))["expected_collectors"]}),
+}
+
+# The plants of the schedule file whose run must also fail the CR5 case: the run that the schedule starts differs.
+SCHEDULE_RUN_PLANTS = ("with no change_log_collectors", "with no trigger", "with the collectors of the morning check")
 
 
 # name -> ([(text of workflows/change-review.json, its planted text), ...], the case that must fail through the planted file). The
@@ -577,6 +623,11 @@ class ChangeReviewRows(unittest.TestCase):
     def test_a_run_from_the_schedule_path_sends_scheduled_for_at_the_start_of_the_hour_and_started_by_schedule(self):
         self.assertIsNone(schedule_problem(self.node))
 
+    def test_a_run_from_a_schedule_file_with_planted_args_fails_the_schedule_case(self):
+        for name in SCHEDULE_RUN_PLANTS:
+            with self.subTest(plant=name):
+                self.assertIsNotNone(schedule_problem(self.node, schedule=SCHEDULE_PLANTS[name]))
+
     def test_a_run_that_never_started_writes_its_run_report_with_no_ledger_call(self):
         """GW37: a clean stop at plan runs the report part with no start_run and no finish_run; a failure there runs neither."""
         for name, report in (("no-change", True), ("no-server", True), ("too-recent", True), ("plan-dies", False)):
@@ -591,6 +642,29 @@ class ChangeReviewRows(unittest.TestCase):
         for name in FILE_PLANTS:
             with self.subTest(plant=name):
                 self.assertIsNone(plant_problem(self.node, name))
+
+
+class ScheduleFile(unittest.TestCase):
+    """The schedule file of the change review flow (#147 part 9b), with no run."""
+
+    def test_the_schedule_file_starts_the_built_flow_every_hour_switched_off(self):
+        self.assertEqual(schedule_file_problems(), [])
+
+    def test_each_planted_schedule_file_fails_the_check(self):
+        for name, planted in SCHEDULE_PLANTS.items():
+            with self.subTest(plant=name):
+                self.assertNotEqual(planted, SCHEDULE_DOC)
+                self.assertNotEqual(schedule_file_problems(planted), [])
+
+    def test_a_run_input_renamed_in_the_workflow_file_fails_the_schedule_check(self):
+        # The rule of PR 279 review L1: a renamed run input leaves the schedule sending a key that the flow does not read.
+        changes = (('"change_log_collectors"]', '"change_log_names"]'), ('"$run.change_log_collectors"', '"$run.change_log_names"'))
+        text = FILE_TEXT
+        for old, new in changes:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        problems = schedule_file_problems(flow=BUILDER.build(json.loads(text)))
+        self.assertTrue(any("'change_log_collectors', which is not an input" in p for p in problems), problems)
 
 
 class Rules(unittest.TestCase):
