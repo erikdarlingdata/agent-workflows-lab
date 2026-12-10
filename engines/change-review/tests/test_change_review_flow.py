@@ -24,7 +24,7 @@ import flow_driver as d  # noqa: E402
 
 (NOTED, RESTART, BEFORE, NO_SERVER, READ_FAILS, GATE_FAILS, NO_CHANGE, TOO_RECENT, TOO_OLD, CANNOT_PLACE, BESIDE_RECENT,
  CURRENT_GATE, WINDOW_CUT, NO_CLIENT, NO_GATE_INPUT, READ_BAD_INPUT, READ_NO_OUTPUT, CANDIDATES_NO_OUTPUT,
- LIST_FAILED, THREE_SERVERS, AGENT_INVENTED, AGENT_CONTRADICTS, AGENT_NO_WRITE_UP, AGENT_STOPPED, AGENT_CHECK_STOPS) = d.CASES
+ LIST_FAILED, THREE_SERVERS, AGENT_INVENTED, AGENT_CONTRADICTS, AGENT_NO_WRITE_UP, AGENT_STOPPED, AGENT_CHECK_STOPS, AGENT_TIMES_OUT, AGENT_NUMBER_CHECK_ERRORS) = d.CASES
 AGENT_STEPS = ["investigation-step", "morning-check-check-input", "number-check"]
 STALE = 1801  # seconds: past the 1800 of config.json effect_stale_after_seconds
 
@@ -554,6 +554,27 @@ def scenario_agent_check_input_stops(plants=()):
     return problems
 
 
+def scenario_agent_step_times_out(plants=()):
+    """The runner answers 504 for the investigation step: that is a step with no output, as the engines read it, so `agent` is null, no
+    other agent step runs, and the set is noted (field-1 M1 of round 1 on PR 247: the driver used to raise)."""
+    row, problems, agent = failed_agent_row(AGENT_TIMES_OUT, ["investigation-step"],
+                                            "No explanation was written: the agent step gave no answer.", plants)
+    call = next(c for c in row["calls"] if c["step"] == "investigation-step")
+    expect(problems, (call["answer"], call["continue"]) == (None, None), f"investigation {call['answer']} {call['continue']}")
+    expect(problems, agent is None, f"agent {agent}")
+    return problems
+
+
+def scenario_agent_number_check_errors(plants=()):
+    """number-check answers status error: the note holds the fixed text for a check that did not pass, and neither the text nor the fix."""
+    row, problems, agent = failed_agent_row(AGENT_NUMBER_CHECK_ERRORS, AGENT_STEPS,
+                                            "The explanation was not kept: the number check failed, it did not pass.", plants)
+    checked = answers_of(row, "number-check")[0]
+    expect(problems, (checked["status"], checked["continue"], checked["unsupported"]) == ("error", False, []), f"number-check {checked}")
+    expect(problems, agent is not None and agent["number_check"] == checked, f"agent {agent}")
+    return problems
+
+
 # plant name -> (scenario that must catch it)
 PLANTS = {
     "agent_for_no_continue": scenario_agent_not_run_without_continue,
@@ -663,6 +684,12 @@ class TheEnds(unittest.TestCase):
 
     def test_a_check_input_that_stops_keeps_the_summary_with_a_null_number_check(self):
         self.check(scenario_agent_check_input_stops)
+
+    def test_a_runner_answer_that_is_not_200_for_the_investigation_step_is_a_null_agent_and_the_set_is_noted(self):
+        self.check(scenario_agent_step_times_out)
+
+    def test_a_number_check_that_answers_an_error_keeps_no_text_and_the_set_is_noted(self):
+        self.check(scenario_agent_number_check_errors)
 
     def test_a_ready_set_is_noted_in_the_order_of_the_table_and_the_ledger_wraps_the_note(self):
         self.check(scenario_noted)
@@ -784,7 +811,7 @@ class TheFixture(unittest.TestCase):
         # The three rows of CR8 stop early: an answer with no write-up stops after investigation-step and the note gets agent null, an
         # answer that stopped stops there too and keeps its summary, and a check-input that stops leaves number-check out.
         stops = {"agent-no-write-up": AGENT_STEPS[:1], "agent-stopped-with-a-summary": AGENT_STEPS[:1],
-                 "agent-check-input-stops": AGENT_STEPS[:2]}
+                 "agent-check-input-stops": AGENT_STEPS[:2], "agent-step-times-out": AGENT_STEPS[:1]}
         seen = 0
         for name, row in self.doc["cases"].items():
             with self.subTest(case=name):
@@ -792,7 +819,7 @@ class TheFixture(unittest.TestCase):
                 steps = [c["step"] for c in row["calls"] if c["step"] in AGENT_STEPS]
                 self.assertEqual(steps, stops.get(name, AGENT_STEPS) * verdicts.count(True))
                 notes = [c["body"]["agent"] for c in row["calls"] if c["step"] == "change-note"]
-                self.assertEqual([a is not None for a in notes], [v and name != "agent-no-write-up" for v in verdicts])
+                self.assertEqual([a is not None for a in notes], [v and name not in ("agent-no-write-up", "agent-step-times-out") for v in verdicts])
                 seen += len(steps)
         self.assertGreater(seen, 0)
 

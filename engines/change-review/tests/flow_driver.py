@@ -361,6 +361,17 @@ def stopped_with_a_summary(finding):
 
 
 
+def with_a_timeout(entry):
+    """A step that does not end inside its time: the runner kills it after a second and answers 504 with no output."""
+    return {**entry, "command": ["python", "-c", "import time; time.sleep(60)"], "timeout_seconds": 1}
+
+
+def with_an_error_answer(entry):
+    """A step that answers status error with continue false and exits 1, as number-check does when the check itself fails."""
+    code = "import json, sys; print(json.dumps({'status': 'error', 'continue': False, 'unsupported': [], 'messages': ['the check failed']})); sys.exit(1)"
+    return {**entry, "command": ["python", "-c", code]}
+
+
 def with_a_cut_investigation(body):
     """The investigation that check-input is given says its tool data was cut: check-input answers unavailable with continue false,
     so there is no input for the number check."""
@@ -404,6 +415,10 @@ CASES = [
     Case("agent-no-write-up", model=without_a_summary),
     Case("agent-stopped-with-a-summary", model=stopped_with_a_summary),
     Case("agent-check-input-stops", body_edit=("morning-check-check-input", with_a_cut_investigation)),
+    # Round 1 of PR 247 (field-1): the runner answers 504 for the investigation step (not a 200, so the step gave no output: agent is
+    # null and the set is not failed), and number-check answers an error (the note says the number check failed).
+    Case("agent-step-times-out", step_edit=("investigation-step", with_a_timeout)),
+    Case("agent-number-check-errors", step_edit=("number-check", with_an_error_answer)),
 ]
 
 
@@ -488,11 +503,12 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         else:
             http_status, doc = step_runner.run_step(steps[name], name, json.dumps(body).encode("utf-8"), ROOT,
                                                     config_path=env["runner_config"])
-        if http_status != 200:
-            raise RuntimeError(f"step {name} gave {http_status}: {doc.get('error')}")
-        run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc["continue"]})
+        # A runner answer that is not 200 (503: the step cannot run, 504: it timed out) is a step that gave no output, as the engines read
+        # it: n8n's HTTP node has Never Error and LangGraph's Runner hands the refusal body over, and both take `output` (null) from it.
+        # So a failed agent step never fails the set (CR6, round 1 of PR 247, field-1 M1), and the row holds a null answer and no `continue`.
+        run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc.get("continue")})
         state["last"] = doc
-        return doc["output"]
+        return doc["output"] if http_status == 200 else None
 
     def ledger_call(body):
         """The answer of a ledger call that was answered, or None for an error. A call whose answer is not an object with status ok

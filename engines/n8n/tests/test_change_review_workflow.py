@@ -150,7 +150,7 @@ def make_run_flow(workflow, start="Run by webhook"):
                 # A status other than 200 is not a stop: the HTTP Request node has "Never Error", so n8n reads the body as the answer.
                 _, doc = d.step_runner.run_step(env["steps"][name], name, json.dumps(sent if name == "change-review-run-window" else body).encode("utf-8"),
                                                 d.ROOT, config_path=env["runner_config"])
-            run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc["continue"]})
+            run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc.get("continue")})
             return doc
 
         def lite(tool, arguments):
