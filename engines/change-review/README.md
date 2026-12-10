@@ -102,6 +102,15 @@ The claim looks for `reports/change-review/<server>/<change_key>.json` before it
 
 The run report's `outcomes` are the plan's words, then the word of each worked set, then `too_recent` for each set that waits. The word of a set is the claim's outcome when the claim did not go on. Else it is the note step's outcome, or `step_failed` when the note step did not run or gave no output. The words are the ones of #147 section 2. `ledger_step.CLEAN_OUTCOMES["change-review"]` is `noted`, `already_noted`, `already_reviewed`, `too_recent` and `no_change`: every outcome clean ends the run `succeeded`. `ledger_step.INCOMPLETE_OUTCOMES["change-review"]` is empty: this flow never ends `incomplete`, because the ledger refuses `incomplete` (50022) while the run's own claim is started, which a retry with the same run key meets as `in_progress`. `held` is therefore a word of no clean table and ends the run `failed`, as do any failure word (`changes_not_watched`, `ledger_failed`, `write_failed`, `write_left_file`, `bad_input`, `step_failed`), an empty list and a word of no table.
 
+The two ends of a run read the same list in different ways:
+
+- The run status that goes to the ledger reads every word, and the order does not matter. It is `succeeded` when each word is clean, and `failed` otherwise.
+- The run's outcome is the last word of `outcomes`, in the order above. It is not a rank. Two sets with the words `noted` then `held` end `held`, and the same words the other way round end `noted`. That run's status is `failed` in both orders, because `held` is not clean. A noted set and a waiting set end `too_recent`, because the waiting sets come last. In the row with three servers, the outcome is `noted`, the word of the one set, because the sets come after every server word.
+- When the report gave no `outcomes`, or an empty list, the run has the outcome of its stop. A run with no server ends `no_server`, the plan's outcome. A plan step that crashes writes no report, so the run ends with the outcome of that stop, which is null.
+- The plan picks its own outcome the same way: the last word of its `outcomes`, or `no_server` for an empty list.
+
+The interpreter of part 9b gives a run its outcome with this rule. The rows of `tests/parity.json` hold it.
+
 ## File shape (#147 part 9a)
 
 A workflow file has no expressions. Each body is a path or a plain constant per key, one level deep. A path that gives nothing leaves its key out, and the step reads an absent key as null. A loop gives a list of records. Each record is `{<as>: the item, <each inner id>: the answer of that step, or null when it did not run}`. The answer is the runner's whole answer, with `exit_code` and `output`.
