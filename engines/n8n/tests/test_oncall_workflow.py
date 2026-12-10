@@ -277,6 +277,29 @@ def case_finish_step_refused(wf):
             differences("finish_step answer", got["ledger"][2]["answer"]["status"], "error"))
 
 
+LOG_TEXT = {
+    "line": "the log read gave no answer: the log tool refused the read (test)",
+    "none": "the log read gave no answer: the step stopped and gave no line that says why",
+}
+
+
+def case_failed_log_read(wf, mode):
+    """#210: a log read that stops with no collection_log makes the text of #192 in the entry that goes to the gate, the stop line of
+    the answer (mode line) or the text for no line (mode none), the text of the driver and of the morning check, and each collector
+    of the window has it."""
+    want = flow_driver.play(CASES["submitted-report"], read_gives=mode)
+    got = play(wf, "submitted-report", read_gives=mode)
+    problems = differences("failed read " + mode, as_fixture(got), want)
+    gate = [c for c in got["calls"] if c["step"] == "morning-check-lite-to-gate"]
+    if len(gate) != 1:
+        return problems + [f"failed read {mode}: {len(gate)} calls of the gate mapping, expected 1"]
+    reads = [c["body"]["collector"] for c in got["calls"] if c["step"] == "morning-check-read-collection-log"]
+    logs = gate[0]["body"]["collection_logs"]
+    texts = {collector: logs.get(collector) for collector in reads}
+    return problems + differences("failed read " + mode + " text", texts,
+                                  {collector: {"status": "error", "message": LOG_TEXT[mode]} for collector in reads})
+
+
 NOT_SENT = {
     "submit_refused": {"status": "error", "continue": False, "outcome": "submit_refused"},
     "submit_not_served": {"status": "precondition", "continue": False, "outcome": "submit_not_served"},
@@ -457,6 +480,15 @@ def body_replace(name, old, new):
     return change
 
 
+def bare_log_text(wf):
+    """The plant of #210: the node writes the sentence of a failed log read with no stop line, as it did before."""
+    p = node(wf, "Lite to gate input")["parameters"]
+    text, n = re.subn(r"message: 'the log read gave no answer: ' \+ Array\.from\(.*\)\.slice\(0, 1224\)\.join\(''\)",
+                      "message: 'the log read gave no answer'", p["jsonBody"], flags=re.S)
+    assert n == 1
+    p["jsonBody"] = text
+
+
 def row_replace(name, row, old, new):
     def change(wf):
         r = next(r for r in node(wf, name)["parameters"]["assignments"]["assignments"] if r["name"] == row)
@@ -521,6 +553,8 @@ PLANTS = [
     ("finish_step finished sends attempt 1", body_replace("Finish step, finished", "attempt: $('Begin submit').first().json.output.attempts", "attempt: 1"), ("attempt", None)),
     ("finish_step failed sends attempt 1", body_replace("Finish step, failed", "attempt: $('Begin submit').first().json.output.attempts", "attempt: 1"), ("attempt", None)),
     ("an already succeeded run is read as a ledger failure", condition_replace("Already succeeded?", "=== 'already_succeeded'", "=== 'never'"), ("succeeded", None)),
+    ("a failed log read with a stop line writes the bare sentence", bare_log_text, ("failedlog", "line")),
+    ("a failed log read with no stop line writes the bare sentence", bare_log_text, ("failedlog", "none")),
     ("a connection names a node that is not there", lambda wf: wf["connections"]["Submit"]["main"][0][0].update(node="Submit sent"), ("static", None)),
     ("a node has a version that the export was not made with", lambda wf: node(wf, "Settings").update(typeVersion=99), ("static", None)),
     ("an If has an operator that does not exist", lambda wf: node(wf, "Window ok?")["parameters"]["conditions"]["conditions"][0]["operator"].update(operation="bogus"), ("static", None)),
@@ -553,6 +587,8 @@ def run_case(wf, kind, arg):
         return guarded(case_attempt_of_a_takeover, wf)
     if kind == "succeeded":
         return guarded(case_already_succeeded, wf)
+    if kind == "failedlog":
+        return guarded(case_failed_log_read, wf, arg)
     return guarded(case_static, wf)
 
 
@@ -603,6 +639,11 @@ class Wiring(unittest.TestCase):
 
     def test_a_run_key_that_already_succeeded_stops_with_no_finish_run(self):
         self.check("succeeded")
+
+    def test_a_failed_log_read_writes_the_text_of_the_driver_with_the_stop_line_or_the_no_line_text(self):
+        for mode in LOG_TEXT:
+            with self.subTest(mode):
+                self.check("failedlog", mode)
 
 
 class Plants(unittest.TestCase):
