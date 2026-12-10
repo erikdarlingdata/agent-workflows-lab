@@ -15,7 +15,7 @@ ledger_step.run_ledger itself over the stub, so the stub holds the calls of the 
 (change-review-claim and change-review-write-note) run in this process over the same stub, as the driver runs them. The agent steps (12 and 13, #147
 part 10b) run in the export for a verdict that continues, as in the driver, over the recorded model of the case.
 
-The general static rules are those of the on-call test (test_oncall_workflow.static_problems), run here on this export.
+The general static rules are those of the on-call helpers (n8n_cases.static_problems), run here on this export.
 
 CR5 (#147): the export sends `trigger` in the run window body, schedule from the schedule trigger and webhook from the webhook. The rows
 are played from the webhook and compared without that field (the one allowed difference in the body), and each run must have sent
@@ -43,7 +43,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
-import test_oncall_workflow as oncall  # noqa: E402  (first: it loads the on-call flow_driver under the name flow_driver)
+import n8n_cases as oncall  # noqa: E402  (first: it loads the on-call flow_driver under the name flow_driver)
 import n8n_offline  # noqa: E402
 
 # The change review driver has the same file name as the on-call one, so it is loaded under its own name.

@@ -3,8 +3,8 @@
     python engines/n8n/tests/test_generated_oncall_parity.py
 
 engines/n8n/workflows/oncall.generated.json (generate.py on workflows/oncall.json) is run offline by n8n_offline.py, with the real
-steps, the replay of Lite and the recorded model of engines/oncall/tests/flow_driver.py and its recording ledger stub (the harness of
-test_oncall_workflow.py, imported), for every row of engines/oncall/tests/parity.json and for the cases that the reference driver runs
+steps, the replay of Lite and the recorded model of engines/oncall/tests/flow_driver.py and its recording ledger stub (the ledger hook of
+n8n_cases.py, imported), for every row of engines/oncall/tests/parity.json and for the cases that the reference driver runs
 on the same night (the driver is the reference there). The cases, their ledgers and options, STEP_OF and the two test rules are those of
 engines/langgraph/tests/test_oncall_parity.py, imported, not copied:
 
@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / "engines" / "langgraph" / "tests"))
 import generate  # noqa: E402
 import n8n_offline  # noqa: E402
 import test_oncall_parity as lg  # noqa: E402  (the rows, the cases, STEP_OF and the test rules of the LangGraph on-call test)
-import test_oncall_workflow as hand  # noqa: E402  (the ledger hook of the hand wiring's test: ledger_step over the recording stub)
+import n8n_cases  # noqa: E402  (the ledger hook: ledger_step over the recording stub, and the comparison of two runs)
 
 d = lg.d
 SOURCE = ROOT / "workflows" / "oncall.json"
@@ -43,7 +43,7 @@ EXPORT = generate.generate(DOC)
 START = "Run by webhook"
 ENGINE = "n8n"
 REFERENCE_ENGINE = lg.REFERENCE_ENGINE
-TIMED_OUT = hand.TIMED_OUT
+TIMED_OUT = n8n_cases.TIMED_OUT
 CONFIG = d.oc.load_config()
 PRE_START_STOPS = ("pick, stop", "claim, stop")
 
@@ -86,7 +86,7 @@ def make_run_flow(seen_order, overrides=None):
             if name == "run-ledger":
                 order.append("ledger:" + str(body.get("call")))
                 body = runner_names(body)
-                answer = hand.ledger_answer(ledger, body)
+                answer = n8n_cases.ledger_answer(ledger, body)
                 if body["call"] == "start_run" and not answer["continue"]:
                     ends["started"] = answer
                 if body["call"] == "finish_run":
@@ -164,15 +164,15 @@ def row_problems(name):
             got, seen = play(lg.case_named(name))
     except Exception as e:  # noqa: BLE001  (a run that raises is a failed case with its error)
         return [f"{name}: the run raised {e.__class__.__name__}: {str(e)[:200]}"]
-    problems = hand.differences(name, lg.for_file(lg.engine_neutral(got, ENGINE)), lg.for_file(lg.engine_neutral(want, REFERENCE_ENGINE)))
+    problems = n8n_cases.differences(name, lg.for_file(lg.engine_neutral(got, ENGINE)), lg.for_file(lg.engine_neutral(want, REFERENCE_ENGINE)))
     if problems:  # the first difference of a list of calls is the whole list, so the order of the steps says where the run went another way
         names = lambda row: [c["step"] for c in row["calls"]]  # noqa: E731
         problems.append(f"{name}: steps run {names(got)}, rows hold {names(want)}")
         bodies = lambda row: [{k: v for k, v in c.items() if k != "answer"} for c in row["calls"]]  # noqa: E731
         problems.append(f"{name}: first difference of the calls without their answers: " + str(lg.first_difference(
-            hand.canon(bodies(lg.for_file(lg.engine_neutral(want, REFERENCE_ENGINE)))), hand.canon(bodies(lg.for_file(lg.engine_neutral(got, ENGINE))))))[:900])
-        problems.append(f"{name}: first difference, strict: " + str(lg.first_difference(hand.canon(lg.for_file(lg.engine_neutral(want, REFERENCE_ENGINE))),
-                                                                                         hand.canon(lg.for_file(lg.engine_neutral(got, ENGINE)))))[:700])
+            n8n_cases.canon(bodies(lg.for_file(lg.engine_neutral(want, REFERENCE_ENGINE)))), n8n_cases.canon(bodies(lg.for_file(lg.engine_neutral(got, ENGINE))))))[:900])
+        problems.append(f"{name}: first difference, strict: " + str(lg.first_difference(n8n_cases.canon(lg.for_file(lg.engine_neutral(want, REFERENCE_ENGINE))),
+                                                                                         n8n_cases.canon(lg.for_file(lg.engine_neutral(got, ENGINE)))))[:700])
     order = lg.order_problem(seen)
     return problems + ([f"{name}: {order}"] if order else [])
 

@@ -29,7 +29,8 @@ sys.path.insert(0, str(ROOT / "engines" / "morning-check"))
 import generate  # noqa: E402
 import ledger_step  # noqa: E402  (the real check of a finish_run body, in run_offline)
 import n8n_offline  # noqa: E402
-import test_morning_check_workflow as hand  # noqa: E402  (its general rules run on the generated export too)
+import n8n_rules  # noqa: E402  (the general rules of the hand export, run on the generated export too)
+import test_morning_check_workflow as hand  # noqa: E402  (only NODES and WORKFLOW, the hand export itself: the removal of the hand export drops their users)
 
 SOURCE = ROOT / "workflows" / "morning-check.json"
 COMMITTED = ROOT / "engines" / "n8n" / "workflows" / "morning-check.generated.json"
@@ -94,7 +95,7 @@ def call_problems(export):
     for node in export["nodes"]:
         if node["type"] == "n8n-nodes-base.httpRequest":
             p = node["parameters"]
-            if not p["url"].startswith(hand.RUNNER_URL) or p["url"][len(hand.RUNNER_URL):] not in hand.STEPS:
+            if not p["url"].startswith(n8n_rules.RUNNER_URL) or p["url"][len(n8n_rules.RUNNER_URL):] not in n8n_rules.STEPS:
                 problems.append(f"{node['name']} calls a step that is not in steps.json")
             if (p.get("authentication"), p.get("genericAuthType")) != ("genericCredentialType", "httpHeaderAuth") or node.get("credentials") != generate.RUNNER_CREDENTIAL:
                 problems.append(f"{node['name']} does not send the key of the runner")
@@ -104,11 +105,11 @@ def call_problems(export):
 
 
 def wait_limit_problems(export):
-    return [f"{name} waits no longer than the limit of the runner" for name in hand.too_short(export["nodes"], hand.LIMITS)]
+    return [f"{name} waits no longer than the limit of the runner" for name in n8n_rules.too_short(export["nodes"], n8n_rules.LIMITS)]
 
 
 def webhook_problems(export):
-    return hand.webhook_key_problems({FILE: export}, set())
+    return n8n_rules.webhook_key_problems({FILE: export}, set())
 
 
 def loop_problems(export):
@@ -486,7 +487,7 @@ def approval_problems(export):
     if CHECKED not in names or names[CHECKED]["type"] != "n8n-nodes-base.noOp":
         problems.append(f"{CHECKED} is not a NoOp, which passes the answer on as it is")
     check = names[CHECK]
-    if (check["parameters"]["url"], check["parameters"]["method"], check["parameters"]["jsonBody"]) != (hand.RUNNER_URL + "approval-check-resume", "POST", CHECK_BODY):
+    if (check["parameters"]["url"], check["parameters"]["method"], check["parameters"]["jsonBody"]) != (n8n_rules.RUNNER_URL + "approval-check-resume", "POST", CHECK_BODY):
         problems.append("Check resume is not a POST of the header, the body and the requests to approval-check-resume")
     if "retryOnFail" in check or "maxTries" in check:
         problems.append("Check resume is retried")
@@ -505,7 +506,7 @@ def approval_problems(export):
 SMALL_LIMIT = 10000
 SMALL_EXPORT = generate.generate(DOC, max_body_bytes=SMALL_LIMIT)
 SIZE_ROUNDS = [("the second answer is over the limit of the export, so its body too large Set answers in place of the check",
-                None, "x" * (2 * SMALL_LIMIT), hand.FIRST_CHECK["output"])] + hand.SIZE_ROUNDS
+                None, "x" * (2 * SMALL_LIMIT), n8n_rules.FIRST_CHECK["output"])] + n8n_rules.SIZE_ROUNDS
 
 
 def size_refusal_problems(export):
@@ -514,7 +515,7 @@ def size_refusal_problems(export):
     fits = nodes_of(export).get(CHECK + ", body fits?")
     if fits is None or f"<= {SMALL_LIMIT}" not in fits["parameters"]["conditions"]["conditions"][0]["leftValue"]:
         return [f"the export does not refuse a check body over {SMALL_LIMIT} bytes, which the rounds need"]
-    return hand.size_refusal_problems(export, "approvals", SIZE_ROUNDS)
+    return n8n_rules.size_refusal_problems(export, "approvals", SIZE_ROUNDS)
 
 
 def set_checked(condition):
@@ -596,7 +597,7 @@ PLANTS = [
     ("a runner call that is not Never Error", never_error_problems, edited(lambda n, e: n["window"]["parameters"]["options"]["response"]["response"].update(neverError=False))),
     ("a runner call that stops the workflow on an error", never_error_problems, edited(lambda n, e: n["write"].pop("onError"))),
     ("a Lite read that stops the workflow on an error", never_error_problems, edited(lambda n, e: n["blocking"].pop("onError"))),
-    ("a runner call to a step that is not in steps.json", call_problems, edited(lambda n, e: n["gate"]["parameters"].update(url=hand.RUNNER_URL + "no-such-step"))),
+    ("a runner call to a step that is not in steps.json", call_problems, edited(lambda n, e: n["gate"]["parameters"].update(url=n8n_rules.RUNNER_URL + "no-such-step"))),
     ("a runner call with no key", call_problems, edited(lambda n, e: n["gate"].pop("credentials"))),
     ("a Lite read with no token", call_problems, edited(lambda n, e: n["deadlocks"].pop("credentials"))),
     ("a call that n8n gives up on before the runner does", wait_limit_problems, edited(lambda n, e: n["write"]["parameters"]["options"].update(timeout=1000))),
@@ -664,7 +665,7 @@ PLANTS = [
      edited(lambda n, e: n["Answer came?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ $json.body != null }}"))),
     ("Check resume that drops the body (#521)", approval_problems,
      edited(lambda n, e: n[CHECK]["parameters"].update(jsonBody=n[CHECK]["parameters"]["jsonBody"].replace("body: $json.body ?? null, ", "")))),
-    ("Check resume that calls another step", approval_problems, edited(lambda n, e: n[CHECK]["parameters"].update(url=hand.RUNNER_URL + "approval-decide"))),
+    ("Check resume that calls another step", approval_problems, edited(lambda n, e: n[CHECK]["parameters"].update(url=n8n_rules.RUNNER_URL + "approval-decide"))),
     ("Check resume that is retried", approval_problems, edited(lambda n, e: n[CHECK].update(retryOnFail=True, maxTries=3))),
     ("Check resume fed by the Wait, not by Answer came?", approval_problems,
      edited(lambda n, e: (e["connections"]["Answer came?"]["main"].__setitem__(0, [{"node": "Decide input, no answer", "type": "main", "index": 0}]),
@@ -691,7 +692,7 @@ PLANTS = [
     ("a tries of 1 written as a retry", tries_of_one_problems, edited(lambda n, e: n["write"].update(retryOnFail=True, maxTries=1, waitBetweenTries=2000)), ONE_EXPORT),
     # GW28 and GW29 (#243): the old reading back, and each half of the size refusal dropped or widened
     ("Decide input, no answer that reads the last run of Check resume, which the runner's 413 replaces (GW28)", size_refusal_problems,
-     edited(lambda n, e: [row.update(value=hand.OLD_RESUME_CHECK) for row in n[NO_ANSWER]["parameters"]["assignments"]["assignments"] if row["name"] == "resume_check"]),
+     edited(lambda n, e: [row.update(value=n8n_rules.OLD_RESUME_CHECK) for row in n[NO_ANSWER]["parameters"]["assignments"]["assignments"] if row["name"] == "resume_check"]),
      SMALL_EXPORT),
     ("Check resume, checked? that is always true, so a size refusal counts as a check", size_refusal_problems, set_checked("={{ true }}"), SMALL_EXPORT),
     ("Check resume, checked? that reads the runner's marker alone, so the body too large Set counts as a check", size_refusal_problems,
@@ -893,7 +894,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(size_refusal_problems(SMALL_EXPORT), [])
         self.assertEqual(approval_problems(SMALL_EXPORT), [])
         self.assertEqual(size_refusal_problems(EXPORT), [f"the export does not refuse a check body over {SMALL_LIMIT} bytes, which the rounds need"])
-        self.assertEqual(hand.size_refusal_problems(EXPORT, "approvals", hand.SIZE_ROUNDS), [])
+        self.assertEqual(n8n_rules.size_refusal_problems(EXPORT, "approvals", n8n_rules.SIZE_ROUNDS), [])
 
     def test_a_tries_of_1_sets_no_retry_and_a_tries_of_2_to_5_is_kept(self):
         self.assertEqual(tries_problems(EXPORT), [])
@@ -1056,10 +1057,10 @@ class LedgerKeys(unittest.TestCase):
                 self.assertEqual((got["step"], got["status"]), ("build", want))
 
     def test_the_generated_export_has_no_index_then_optional_read(self):
-        import test_oncall_workflow as oncall  # the rule of the live run on n8n 2.50.7 (#133), kept in one place
+        import n8n_cases  # the rule of the live run on n8n 2.50.7 (#133), kept in one place
         for export in (EXPORT, STOP_EXPORT):
             for node in export["nodes"]:
-                self.assertIsNone(oncall.INDEX_THEN_OPTIONAL.search(json.dumps(node["parameters"])), node["name"])
+                self.assertIsNone(n8n_cases.INDEX_THEN_OPTIONAL.search(json.dumps(node["parameters"])), node["name"])
 
 
 EFFECT_FILE = ROOT / "engines" / "n8n" / "tests" / "effect-flow.json"
@@ -1550,7 +1551,7 @@ class Plants(unittest.TestCase):
             self.assertIn(rule, rules, rule.__name__)
 
     def test_the_webhook_list_of_the_hand_test_names_the_generated_export(self):
-        self.assertIn(FILE, hand.EXPORTS)
+        self.assertIn(FILE, n8n_rules.EXPORTS)
 
 
 if __name__ == "__main__":
