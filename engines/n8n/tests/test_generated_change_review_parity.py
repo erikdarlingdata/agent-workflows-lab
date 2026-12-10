@@ -180,6 +180,7 @@ def run_end(offline, ends, window):
 
 def run_flow(export, env, ledger, execution_id, order):
     """flow_driver.run_flow's place: one run of the export. `order` gets each step and ledger call by name, in the order made."""
+    order.clear()  # the second-run row runs the export twice (the first run is its setup): the order check reads the last run
     run = {"calls": [], "outcome": None, "run_status": None, "run_key": None}
     ends = {"started": None, "finished": None}
     kept = {}
