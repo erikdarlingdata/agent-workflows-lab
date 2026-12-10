@@ -30,7 +30,7 @@ One table of the keys. An entry is an item of `parts`, `report`, `approval.then`
 | file | `trigger` | yes | An object: exactly one of `schedule` (a cron line of five fields, UTC, split on a plain space: a tab, a no-break space or two spaces in a row does not separate fields) and `poll_minutes` (a whole number of 1 or more), and `manual` (true or false) if wanted. |
 | file | `input` | no | The keys of a manual run, as a list of names: `$run.<key>` reads one of them. |
 | file | `parts`, `report` | yes | Lists of entries. They run in this order, then `finish_run`, then `approval`. |
-| file | `ledger` | yes | An object with `step` (a `steps.json` name), `start_after` (the id of a step in `parts`, not inside a loop: `start_run` runs after it continues) and `run_key` (a path that can be read at that point). |
+| file | `ledger` | yes | An object with `step` (a `steps.json` name), `start_after` (the id of a step in `parts`, not inside a loop: `start_run` runs after it continues) and `run_key` (a path that can be read at that point). It may also have `scheduled_for` and `started_by` (GW21: each a path with the rules of `run_key`, read at `start_after`, whose values `start_run` sends, null when the file leaves one out) and `report` (GW22a: the id of a step of `report`, with no further path, such as the id of the write step: `finish_run` sends that step's whole answer as the run report, which the ledger step reads for the run status; a file without it sends no report). |
 | file | `approval` | no | An object with `after` (the id of a step in `parts` or `report`: the step an engine may call again for each wait, GW16), `check` and `decide` (`steps.json` names) and `then` (a list of entries). `decide` is the id of the decide step in `then`. |
 | entry | `id` | yes | Letters, digits and `_`, not starting with a digit, and unique in the whole file. |
 | entry | `step`, `tool`, `for_each` | one of them | `step` is a name in `steps.json`. `tool` is a name in `tools.json` or `tools-investigation.json`. `for_each` is a path to the list to loop over. |
@@ -66,10 +66,11 @@ Each rule has one valid and one refused file under `tests/`, and the test plants
 | `path-for-each` | A `for_each` path that does not point back. |
 | `path-key` | A `key` that does not point back. |
 | `path-collect` | A `collect` that is not an id in the loop's own `do` list. |
-| `path-run-key` | A `ledger.run_key` that reads anything that runs after `start_after`. |
+| `path-run-key` | A `ledger.run_key`, `ledger.scheduled_for` or `ledger.started_by` that reads anything that runs after `start_after`. |
+| `path-report` | A `ledger.report` that is not the id of a step of `report` alone: a path with a field (`write.output`), a `$` value (`$now`), a step of `parts`, the `as` name of a loop, a loop or a tool of `report`, an id inside a loop, or a name that is not an id of the file. |
 | `path-effect` | An `effect` that is not `{key, around}`, an `around` that is not a run of earlier entries of the list ending at the entry just before the carrier, or a `key` that reads what runs after the first of them. |
 | `dollar-values` | A `$` value other than the ones above, a `$run.<key>` whose key is not in `input`, and a `$` value with a field, or with a dot and no field (`$now.`). |
-| `section-order` | A path in a section that reads an id of a later section (`parts` reads `report`, `report` reads `approval.then`), and a `ledger.run_key` that reads one. |
+| `section-order` | A path in a section that reads an id of a later section (`parts` reads `report`, `report` reads `approval.then`), and a `ledger.run_key`, `ledger.scheduled_for` or `ledger.started_by` that reads one, and a `ledger.report` that is an id of `approval.then` (or `decide`). |
 | `ledger-start-after` | A `start_after` that is not a step of `parts`, or is inside a loop, in `report` or in `approval.then`. |
 | `approval-after` | An `approval.after` that is not a step in `parts` or `report`. |
 
