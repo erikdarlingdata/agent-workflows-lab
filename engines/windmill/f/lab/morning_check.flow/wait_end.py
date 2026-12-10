@@ -13,7 +13,8 @@ def parsed(body):
     if isinstance(body, str):
         try:
             return json.loads(body)
-        except ValueError:
+        # JSON nested too deep raises RecursionError, which is not a ValueError: a refused body, not the end of the run.
+        except (ValueError, RecursionError):
             return None
     return body
 

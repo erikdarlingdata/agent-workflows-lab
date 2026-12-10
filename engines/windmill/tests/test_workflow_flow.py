@@ -189,9 +189,68 @@ def print_problems(printed, flow):
     return [] if json.loads(printed) == flow else ["--print is not the flow that build() gives"]
 
 
+def continue_problems(flow):
+    """Every branch on a continue reads the `continue` of the output of the step (`?.output?.continue`), as the hand flow does. The
+    top-level `continue` of the runner's answer is false for a step that says error with continue true (#148, PR 207 B1)."""
+    return [f"{m['id']}: the branch {b['expr']!r} does not read output?.continue"
+            for m in walk(flow["value"]["modules"]) if m["value"]["type"] == "branchone"
+            for b in m["value"]["branches"] if "continue" in b["expr"] and not b["expr"].endswith("?.output?.continue === true")]
+
+
+HAND = json.loads((FLOW_DIR / "flow.json").read_text(encoding="utf-8"))
+CALL_FILES = ("runner_step.py", "lite_call.py")
+# What the builder decides for a call by the step or the tool, as the hand flow does not: the body, and the raise of a step with tries.
+NOT_COMPARED = {"body", "arguments", "raise_when_unreachable"}
+
+
+def hand_walk(ms):
+    for m in ms:
+        yield m
+        v = m["value"]
+        arms = [b["modules"] for b in v["branches"]] + [v.get("default", [])] if v["type"] == "branchone" else [v.get("modules", [])]
+        for arm in arms:
+            yield from hand_walk(arm)
+
+
+def call_name(m):
+    t = transforms(m)
+    return t["tool"]["value"] if script_of(m) == "lite_call.py" else t["step"]["value"]
+
+
+def settings_of(m):
+    return {k: t["value"] for k, t in transforms(m).items() if t["type"] == "static" and k not in NOT_COMPARED}
+
+
+def setting_problems(flow):
+    """Each call of a step or a tool carries what the hand flow's call of the same step or tool carries (is_error_fails of List
+    servers, which also hides the token from its result, #696)."""
+    hand = {}
+    for m in hand_walk(HAND["value"]["modules"]):
+        if script_of(m) in CALL_FILES:
+            hand.setdefault(call_name(m), []).append(settings_of(m))
+    problems = []
+    for m in walk(flow["value"]["modules"]):
+        if script_of(m) in CALL_FILES and call_name(m) in hand and settings_of(m) not in hand[call_name(m)]:
+            problems.append(f"{m['id']}: the settings {settings_of(m)} are not those of the hand flow's call of {call_name(m)}")
+    return problems
+
+
+def whole_body_problems(flow, doc):
+    """A step whose whole body is a path through a step that goes on has `?? {}` after the path (GW20)."""
+    go_on = {e["id"] for e in doc_entries(doc) if "step" in e and e.get("on_false") == "go_on"}
+    problems = []
+    for e in doc_entries(doc):
+        if "step" in e and isinstance(e.get("in"), str) and e["in"].split(".")[0] in go_on:
+            m = next(x for x in walk(flow["value"]["modules"]) if x["id"] in (e["id"], e["id"] + "_call") and x["value"]["type"] == "rawscript")
+            if not transforms(m)["body"]["expr"].endswith(" ?? {}"):
+                problems.append(f"{e['id']}: the body reads a step that goes on and does not end in `?? {{}}`")
+    return problems
+
+
 def all_problems(flow, doc, report_first):
     return (module_problems(flow, doc) + call_problems(flow, doc) + transform_problems(flow) + loop_problems(flow)
-            + wait_problems(flow) + stop_problems(flow, report_first) + finish_problems(flow))
+            + wait_problems(flow) + stop_problems(flow, report_first) + finish_problems(flow) + continue_problems(flow)
+            + setting_problems(flow) + whole_body_problems(flow, doc))
 
 
 def printed_flow():
@@ -229,7 +288,7 @@ class Smoke(Walk):
 
     def __init__(self, node, answers):
         super().__init__(node, None)
-        self.answers, self.calls = answers, []
+        self.answers, self.calls, self.waits = answers, [], []
 
     def module(self, m, results, flow_input):
         v = m["value"]
@@ -262,22 +321,23 @@ class Smoke(Walk):
         if file == "set_fields.py":
             return given["value"]
         if file == "engine_run.py":
-            return {"execution_id": "abc", "resume_url": "http://wm/resume", "run_key": "windmill:abc", "run_at": "2026-12-05T06:00:00Z"}
+            return {"execution_id": "abc", "resume_url": "wm/resume", "run_key": "windmill:abc", "run_at": "2026-12-05T06:00:00Z"}
         if file == "runner_step.py":
             self.calls.append((given["step"], given["body"]))
-            answer = self.answers.get(given["step"], {"status": "ok", "continue": True, "output": {}})
+            answer = self.answers.get(given["step"], {"status": "ok", "continue": True, "output": {"continue": True}})
             return answer(given["body"]) if callable(answer) else answer
         if file == "lite_call.py":
             return {"content": [{"text": {}}]}
         if file == "wait_step.py":
-            return {"requests": [{"request": {"request_id": "r1"}}], "resume_url": "http://wm/resume/1", "wait_until": "2999-01-01T00:00:00Z"}
+            self.waits.append(given)
+            return {"requests": [{"request": {"request_id": "r1"}}], "resume_url": "wm/resume/1", "wait_until": "2999-01-01T00:00:00Z"}
         if file == "stop_run.py":
             raise Stopped(given["message"])
         return load(FLOW_DIR / file, file[:-3]).main(**given)
 
 
 def ok(**output):
-    return {"status": "ok", "continue": True, "output": output}
+    return {"status": "ok", "continue": True, "output": {"continue": True, **output}}
 
 
 ANSWERS = {
@@ -324,7 +384,7 @@ class SmokeCases(unittest.TestCase):
         self.assertLess(steps.index("morning-check-write-report-with-ledger"), len(steps) - steps[::-1].index("run-ledger") - 1)
         self.assertEqual(steps[-2:], ["fix-test", "morning-check-write-report"])
         fixes = walk.calls[-1][1]
-        self.assertEqual((fixes["mode"], fixes["resume_url"]), ("fixes", "http://wm/resume/1"))
+        self.assertEqual((fixes["mode"], fixes["resume_url"]), ("fixes", "wm/resume/1"))
         self.assertEqual(fixes["decide"]["output"]["approved"], [{"id": "r1"}])
 
     def test_a_stop_before_start_run_ends_the_run_with_no_ledger_call(self):
@@ -348,6 +408,146 @@ class SmokeCases(unittest.TestCase):
         self.assertEqual(steps[-1], "run-ledger")
         self.assertEqual(walk.calls[-1][1]["stop"], {"step": "listed", "status": "error", "outcome": None})
         self.assertNotIn("morning-check-build-findings", steps)
+
+    def test_a_step_that_says_error_with_continue_true_goes_on_to_the_investigations_and_the_approval_wait(self):
+        # build_findings with one failed read and a finding: the runner's own `continue` is false, the step's output says true.
+        built = {"morning-check-build-findings": {"status": "error", "continue": False,
+                                                   "output": {"continue": True, "findings": [{"id": "f1", "investigate": {}}]}}}
+        walk = self.run_flow(BUILDER.build(DOC), built)
+        steps = [s for s, _ in walk.calls]
+        self.assertIn("investigation-step", steps)
+        self.assertIn("morning-check-build-approvals", steps)
+        self.assertEqual(len(walk.waits), 1)
+        self.assertEqual(steps[-2:], ["fix-test", "morning-check-write-report"])
+        # and a step whose output says false stops the list however the runner's top-level answer reads
+        refused = {"morning-check-build-findings": {"status": "ok", "continue": True, "output": {"continue": False, "findings": []}}}
+        steps = [s for s, _ in self.run_flow(BUILDER.build(DOC), refused).calls]
+        self.assertNotIn("investigation-step", steps)
+
+    def test_the_gate_gets_an_empty_body_after_a_to_gate_stop(self):
+        gone = {"morning-check-lite-to-gate": {"status": "error", "continue": False}}
+        walk = self.run_flow(BUILDER.build(DOC), gone)
+        self.assertEqual([b for s, b in walk.calls if s == "collection-health-gate"], [{}])
+
+    def test_the_wait_builds_the_input_again_with_the_clock_of_a_step_inside_a_nest(self):
+        walk = self.run_flow(BUILDER.build(stop_doc()), {})
+        self.assertEqual(len(walk.waits), 1)
+        self.assertRegex(walk.waits[0]["rebuild"]["now"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+
+class ScriptCases(unittest.TestCase):
+    """The small scripts that only the built flow runs, each one with the answers that its rules give (M3 of PR 207: a change to
+    the status words, the stop that wins, the key of a record or the end of a wait round must fail one of these)."""
+    stop_record = load(FLOW_DIR / "stop_record.py", "stop_record_script")
+    first_stop = load(FLOW_DIR / "first_stop.py", "first_stop_script")
+    loop_collect = load(FLOW_DIR / "loop_collect.py", "loop_collect_script")
+    loop_record = load(FLOW_DIR / "loop_record.py", "loop_record_script")
+    decide_input = load(FLOW_DIR / "decide_input.py", "decide_input_script")
+    wait_end = load(FLOW_DIR / "wait_end.py", "wait_end_script")
+    GOOD = {"output": {"resume": True, "jwt_payload": {"sub": "x"}, "status": "ok", "reasons": []}}
+
+    def test_a_stop_record_reads_the_status_and_the_outcome_of_the_answer_and_reads_error_for_no_status(self):
+        main = self.stop_record.main
+        self.assertEqual(main("s", None), {"stop": {"step": "s", "status": "error", "outcome": None}, "stopped": None})
+        self.assertEqual(main("s", {"status": "empty", "output": {"outcome": "no_window"}}),
+                         {"stop": {"step": "s", "status": "empty", "outcome": "no_window"}, "stopped": "no_window"})
+        self.assertEqual(main("s", {"status": ["ok"], "output": {"outcome": 3}})["stop"], {"step": "s", "status": "error", "outcome": None})
+        self.assertEqual(main("s", {"status": "ok", "output": "text"})["stop"]["outcome"], None)
+
+    def test_a_stop_record_that_raises_for_a_failed_stop_only_names_the_status_and_the_outcome(self):
+        main = self.stop_record.main
+        with self.assertRaisesRegex(RuntimeError, r"^s stopped the run with status error, outcome why$"):
+            main("s", {"status": "error", "output": {"outcome": "why"}}, True)
+        with self.assertRaisesRegex(RuntimeError, r"^s stopped the run with status refused$"):
+            main("s", {"status": "refused"}, True)
+        for status in ("ok", "empty"):
+            self.assertEqual(main("s", {"status": status}, True)["stop"]["status"], status)
+        self.assertEqual(main("s", {"status": "error"}, False)["stop"]["status"], "error")
+
+    def test_first_stop_gives_the_stop_of_parts_before_the_stop_of_report_and_fails_for_any_status_but_ok_or_empty(self):
+        main = self.first_stop.main
+        parts, report = {"step": "a", "status": "ok"}, {"step": "b", "status": "error"}
+        self.assertEqual(main(parts, report, {"status": "ok"}),
+                         {"stop": parts, "failed": False, "message": None, "report": {"status": "ok"}})
+        self.assertEqual(main(None, report, None), {"stop": report, "failed": True, "message": "b stopped the run with status error",
+                                                    "report": None})
+        self.assertEqual(main("x", {"step": "c", "status": "empty"}, ["not", "an", "object"])["failed"], False)
+        self.assertEqual(main({"step": "d"}, None)["failed"], True)
+        self.assertEqual(main(None, None), {"stop": None, "failed": False, "message": None, "report": None})
+
+    def test_loop_collect_keys_the_records_by_a_dotted_path_and_collects_one_answer(self):
+        main = self.loop_collect.main
+        one, two = {"v": {"id": "a"}, "s": 1}, {"v": {"id": "b"}, "s": 2}
+        self.assertEqual(main([one, two], "v.id"), {"a": one, "b": two})
+        self.assertEqual(main([one, two], "v.id", "s"), {"a": 1, "b": 2})
+        self.assertEqual(main([one, two], None, "s"), [1, 2])
+        self.assertEqual(main([one, two]), [one, two])
+        self.assertEqual(main(None, "v.id"), {})
+        self.assertEqual(main(None), [])
+        self.assertEqual(main([{"v": {"id": 7}}, {"v": 5}, {"w": 1}], "v.id"), {"7": {"v": {"id": 7}}, "None": {"w": 1}})
+
+    def test_a_loop_record_holds_the_item_and_the_answer_of_each_id_in_order_and_null_for_a_step_that_did_not_run(self):
+        record = self.loop_record.main("v", {"id": 1}, ["a", "b"], {"a": 5, "z": 9})
+        self.assertEqual(record, {"v": {"id": 1}, "a": 5, "b": None})
+        self.assertEqual(list(record), ["v", "a", "b"])
+        self.assertEqual(self.loop_record.main("v", 1, ["a"]), {"v": 1, "a": None})
+
+    def test_decide_input_takes_the_check_of_the_last_call_and_the_rest_of_the_last_round(self):
+        main = self.decide_input.main
+        with self.assertRaisesRegex(RuntimeError, "made no round"):
+            main([])
+        called = {"came_in": True, "resume_check": {"resume": False}, "resume_url": "u1"}
+        woke = {"came_in": False, "resumed": False, "deadline_passed": True, "requests": ["r"], "jwt_payload": {"a": 1},
+                "authorization": "Bearer x", "resume_check": {"resume": None}, "resume_url": "u2"}
+        self.assertEqual(main([called, woke]), {"body": {"requests": ["r"], "jwt_payload": {"a": 1}, "authorization": "Bearer x",
+                                                          "resume_check": {"resume": False}, "wait_ran_out": True}, "resume_url": "u2"})
+        self.assertIsNone(main([woke])["body"]["resume_check"])
+        self.assertIsNone(main([dict(called, came_in="yes")])["body"]["resume_check"])
+        self.assertFalse(main([dict(woke, resumed=True)])["body"]["wait_ran_out"])
+        self.assertFalse(main([dict(woke, deadline_passed=False)])["body"]["wait_ran_out"])
+        self.assertFalse(main([dict(woke, deadline_passed="yes")])["body"]["wait_ran_out"])
+
+    def test_wait_end_resumes_on_a_check_that_says_resume_and_gives_the_authorization_of_the_token(self):
+        main = self.wait_end.main
+        end = main({"token": "aaa.bbb.ccc"}, self.GOOD, ["r"], "u", "2999-01-01T00:00:00Z")
+        self.assertEqual(end, {"resumed": True, "answered": True, "came_in": True, "resume_check": self.GOOD["output"],
+                               "jwt_payload": {"sub": "x"}, "authorization": "Bearer aaa.bbb.ccc", "requests": ["r"],
+                               "resume_url": "u", "status": "ok", "reasons": [], "deadline_passed": False})
+        refused = {"output": {"resume": False, "jwt_payload": {"sub": "x"}, "status": "refused", "reasons": ["bad"]}}
+        end = main({"token": "aaa.bbb.ccc"}, refused, [], None, "2999-01-01T00:00:00Z")
+        self.assertEqual((end["resumed"], end["jwt_payload"], end["authorization"], end["status"], end["reasons"]),
+                         (False, None, None, "refused", ["bad"]))
+        self.assertFalse(main({}, {"output": {"resume": "true"}}, [], None, None)["resumed"])
+
+    def test_wait_end_names_a_check_that_gave_no_answer_and_reads_the_status_from_the_output_then_the_check(self):
+        main = self.wait_end.main
+        for check, reasons, status in [({"error": "boom"}, ["boom"], "error"), ("none", ["approval-check-resume gave no answer"], "error"),
+                                       ({"status": "empty"}, ["approval-check-resume gave no answer"], "empty"),
+                                       ({"status": "error", "output": {"status": "ok"}}, ["approval-check-resume gave no answer"], "ok"),
+                                       ({"status": "empty", "output": {}}, ["approval-check-resume gave no answer"], "empty")]:
+            with self.subTest(check=check):
+                end = main({}, check, [], None, None)
+                self.assertEqual((end["reasons"], end["status"], end["resumed"]), (reasons, status, False))
+        self.assertIsNone(main({}, {"error": "boom"}, [], None, None)["resume_check"])
+
+    def test_wait_end_reads_a_token_of_three_parts_from_a_body_or_the_text_of_one_and_refuses_any_other_body(self):
+        main = self.wait_end.main
+        for body, answered in [({"token": "aaa.bbb.ccc"}, True), ('{"token": "aaa.bbb.ccc"}', True), ({"token": "aaa.bbb"}, False),
+                               ({"token": "aaa.bbb.ccc.ddd"}, False), ({"token": 12}, False), ({"token": "a b.c.d"}, False),
+                               ("not json", False), (["aaa.bbb.ccc"], False), (None, False)]:
+            with self.subTest(body=body):
+                self.assertIs(main(body, {}, [], None, None)["answered"], answered)
+        # JSON nested too deep raises RecursionError, which is a refused body and not the end of the run (M1 of PR 207)
+        self.assertIs(main("[" * 200000, {}, [], None, None)["answered"], False)
+
+    def test_wait_end_tells_a_failed_call_from_an_answer_and_a_passed_wait_until_from_one_to_come(self):
+        main = self.wait_end.main
+        for body, came in [({"error": {"message": "x"}}, False), ({"error": "text"}, True), ({}, True), ("{}", True)]:
+            with self.subTest(body=body):
+                self.assertIs(main(body, {}, [], None, None)["came_in"], came)
+        for until, passed in [("2000-01-01T00:00:00Z", True), ("2999-01-01T00:00:00Z", False), ("not a time", False), (None, False)]:
+            with self.subTest(until=until):
+                self.assertIs(main({}, {}, [], None, until)["deadline_passed"], passed)
 
 
 class RuleCases(unittest.TestCase):
@@ -410,7 +610,7 @@ class RuleCases(unittest.TestCase):
             self.assertNotEqual(BUILDER.plain_problems(expr), [], expr)
 
     def test_the_branch_rule_takes_only_a_plain_path_compared_to_true(self):
-        for expr in ["results.a?.continue === true", "results.run_stop?.failed === true"]:
+        for expr in ["results.a?.output?.continue === true", "results.run_stop?.failed === true"]:
             self.assertEqual(BUILDER.branch_problems(expr), [], expr)
         for expr in ["results.a?.continue", "results.a?.continue == true", "results.a?.continue === true && results.b?.c === true",
                      "results.a.continue === true", "Array.isArray(results.a)"]:
@@ -426,6 +626,22 @@ class RuleCases(unittest.TestCase):
         doc["parts"][1]["id"] = "decide"
         with self.assertRaises(ValueError):
             BUILDER.build(doc)
+
+    def test_the_builder_refuses_a_report_that_does_not_end_in_the_report_writer_and_a_manual_run_input_named_iter(self):
+        # GW22: the file does not name its report step yet, so finish_run reads only the writer of the morning check.
+        doc = copy.deepcopy(DOC)
+        doc["report"].reverse()
+        with self.assertRaisesRegex(ValueError, "GW22"):
+            BUILDER.build(doc)
+        # flow_input.iter is the item of a loop, so $run.iter is no input of the run
+        doc = copy.deepcopy(DOC)
+        next(e for e in doc["parts"] if e["id"] == "window")["in"]["rerun"] = "$run.iter"
+        with self.assertRaisesRegex(ValueError, "named iter"):
+            BUILDER.build(doc)
+
+    def test_the_path_rule_takes_a_whole_body_that_ends_in_an_empty_object(self):
+        self.assertEqual(BUILDER.plain_problems("results.a?.output?.gate_input ?? {}"), [])
+        self.assertNotEqual(BUILDER.plain_problems("results.a?.output?.gate_input ?? { x: 1 }"), [])
 
     # ---- the plants: one defect each, and the case that must see it
     def planted(self, mutate, rule, doc=DOC, report=None):
@@ -485,6 +701,29 @@ class RuleCases(unittest.TestCase):
             body = transforms(find(flow, "finish_run"))["body"]
             body["expr"] = body["expr"].replace(", stop: results.run_stop?.stop", "")
         self.assertTrue(self.planted(no_stop, finish_problems))
+
+    def test_plant_a_branch_on_the_top_level_continue_is_caught_by_the_continue_rule(self):
+        branches = [m["id"] for m in walk(self.FLOW["value"]["modules"]) if m["value"]["type"] == "branchone"
+                    and "continue" in m["value"]["branches"][0]["expr"]]
+        self.assertGreater(len(branches), 5)
+        for mid in branches:
+            def top_level(flow, mid=mid):
+                branch = find(flow, mid)["value"]["branches"][0]
+                branch["expr"] = branch["expr"].replace("?.output?.continue", "?.continue")
+            with self.subTest(branch=mid):
+                self.assertTrue(self.planted(top_level, continue_problems))
+
+    def test_plant_a_list_servers_call_with_no_is_error_fails_is_caught_by_the_setting_rule(self):
+        self.assertEqual(transforms(find(self.FLOW, "list"))["is_error_fails"], {"type": "static", "value": True})
+        self.assertTrue(self.planted(lambda f: transforms(find(f, "list")).pop("is_error_fails"), setting_problems))
+        self.assertTrue(self.planted(lambda f: transforms(find(f, "blocking")).update(is_error_fails={"type": "static", "value": True}),
+                                     setting_problems))
+
+    def test_plant_a_whole_body_with_no_default_is_caught_by_the_whole_body_rule(self):
+        def bare(flow):
+            body = transforms(find(flow, "gate"))["body"]
+            body["expr"] = body["expr"][:-len(" ?? {}")]
+        self.assertTrue(self.planted(bare, lambda f: whole_body_problems(f, DOC)))
 
     def test_plant_a_print_that_differs_is_caught_by_the_print_rule(self):
         _, printed = printed_flow()

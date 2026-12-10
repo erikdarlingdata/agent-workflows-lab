@@ -21,6 +21,7 @@ The shapes, from #148 section 4 and the rulings GW13 to GW16:
 THE PATH RULE, written once (field-2's rule, GW13). A value that a module takes is one of:
   - a plain path: results.<id>, flow_input.<key>, flow_input.iter.value or resume, then ?.<field> for each field;
   - one object literal of such paths and JSON constants: ({ key: path, other: "text" });
+  - a plain path and `?? {}`, for a whole body read from a step that goes on (GW20);
 and nothing else. plain_problems(expr) says what is wrong with an expression. The only other expressions are the fixed templates:
 a branch test (a plain path === true, branch_problems), a loop iterator (a plain path), the clock of $now (NOW), and the end of
 the wait (STOP_AFTER_IF) and its retry (RETRY_IF), copied from the hand flow.
@@ -35,6 +36,8 @@ CONSTANT = r'(?:true|false|null|-?[0-9]+(?:\.[0-9]+)?|"(?:[^"\\]|\\.)*")'
 ENTRY = rf"{NAME}: (?:{PATH}|{CONSTANT})"
 PATH_RE = re.compile(PATH)
 OBJECT_RE = re.compile(rf"\(\{{(?: {ENTRY}(?:, {ENTRY})* )?\}}\)")
+# A whole body read from a step that goes on: the path, then `?? {}` for a step that stopped and left no object (GW20).
+WHOLE_RE = re.compile(rf"{PATH} \?\? \{{\}}")
 BRANCH_RE = re.compile(rf"{PATH} === true")
 
 NOW = r"({ now: new Date().toISOString().replace(/\.\d+Z$/, 'Z') })"
@@ -45,6 +48,11 @@ SUSPEND = {"required_events": 1, "timeout": 7260, "continue_on_disapprove_timeou
 STEP_SECONDS = {"morning-check-run-ledger": 100, "run-ledger": 100, "morning-check-read-collection-log": 330, "investigation-step": 420,
                 "query-variants": 270, "morning-check-write-report-with-ledger": 190, "fix-test": 375}
 TOOL_SECONDS = 60
+# The Lite tools whose call the hand flow makes with is_error_fails true: lite_call.py then reads an isError answer as a failed call
+# and hides the token from the result (#696). Only List servers has it in the hand flow, as its text holds the servers.
+ERROR_FAILS = {"list_servers"}
+# The one report step the builder reads for finish_run: the file does not name its report step yet (ruling GW22 on #148).
+REPORT_WRITER = "morning-check-write-report-with-ledger"
 RETRY_SECONDS = 2
 RUNNER = {"runner_url": "$var:f/lab/step_runner_url", "runner_key": "$var:f/lab/step_runner_key"}
 LITE = {"lite_url": "$var:f/lab/lite_mcp_url", "lite_token": "$var:f/lab/lite_mcp_token"}
@@ -58,7 +66,7 @@ def plain_problems(expr):
     object literal of plain paths and constants (or the clock of $now)."""
     if not isinstance(expr, str):
         return [f"{expr!r} is not text"]
-    if expr == NOW or expr == "({})" or PATH_RE.fullmatch(expr) or OBJECT_RE.fullmatch(expr):
+    if expr == NOW or expr == "({})" or PATH_RE.fullmatch(expr) or OBJECT_RE.fullmatch(expr) or WHOLE_RE.fullmatch(expr):
         return []
     return [f"{expr[:80]!r} is not a plain path, an object literal of plain paths, or the clock of $now"]
 
@@ -97,6 +105,15 @@ class Builder:
     def __init__(self, doc):
         self.doc, self.ids, self.resume = doc, set(), "results.engine_run?.resume_url"
         self.counts = {}
+        # The ids of the steps with on_false go_on: a step that stopped leaves no output, so a path through it can be missing.
+        self.go_on = set()
+
+        def collect(entries):
+            for e in entries:
+                if "step" in e and e.get("on_false") == "go_on":
+                    self.go_on.add(e["id"])
+                collect(e.get("do", []))
+        collect(doc["parts"] + doc["report"] + doc.get("approval", {}).get("then", []))
 
     # ---- modules
     def module(self, mid, summary, value, **extra):
@@ -129,6 +146,9 @@ class Builder:
 
     def path(self, text, scope, now_id=None):
         if text.startswith("$run."):
+            if text[len("$run."):].split(".")[0] == "iter":
+                # flow_input.iter is the item of the loop that runs the module, so a manual-run input named iter would be read as it
+                raise ValueError(f"{text} reads a manual-run input named iter, and flow_input.iter is the loop's own item inside a loop")
             return "flow_input." + text[len("$run."):]
         fixed = {"$engine": json.dumps("windmill"), "$execution_id": "results.engine_run?.execution_id",
                  "$run_key": "results.engine_run?.run_key", "$run_at": "results.engine_run?.run_at", "$resume_url": self.resume}
@@ -137,7 +157,9 @@ class Builder:
         if text == "$now":
             if now_id is None:
                 raise ValueError("$now outside a step's own input")
-            return f"results.{now_id}?.now"
+            # The clock module is an id of its list like the step, so it is read through the nest that holds it (M2 of PR 207:
+            # the wait builds the input of `approval.after` again from a list further out).
+            return f"{self.locate(now_id, scope)}?.now"
         head, *rest = text.split(".")
         suffix = "".join("?." + field for field in rest)
         if any(s.as_name == head for s in scope.chain()):
@@ -155,7 +177,9 @@ class Builder:
         if spec is None:
             return "({})"
         if isinstance(spec, str):
-            return self.path(spec, scope, now_id)
+            # A whole body read from a step that goes on is {} when that step stopped and left no object (ruling GW20 on #148: the
+            # gate gets {} after a to_gate stop, as the hand export sends), since a body of null is no object for the runner.
+            return self.path(spec, scope, now_id) + (" ?? {}" if spec.split(".")[0] in self.go_on else "")
         pairs = []
         for key, v in spec.items():
             if not re.fullmatch(NAME, key):
@@ -182,6 +206,8 @@ class Builder:
             return self.runner(mid, e["step"], self.body(e.get("in"), scope, now_id), e.get("tries", 1))
         transforms = {"tool": static(e["tool"]), "arguments": js(self.body(e.get("in"), scope, now_id)),
                       "timeout_seconds": static(TOOL_SECONDS), **{k: static(v) for k, v in LITE.items()}}
+        if e["tool"] in ERROR_FAILS:
+            transforms["is_error_fails"] = static(True)
         return self.script(mid, f"Lite {e['tool']}", "lite_call.py", transforms, continue_on_error=True)
 
     def stops(self, e):
@@ -201,8 +227,9 @@ class Builder:
             if self.uses_now(e.get("in")):
                 now_id = f"{eid}_now"
                 out.append(self.script(now_id, f"Clock of {eid}", "set_fields.py", {"value": js(NOW)}))
+                scope.defs.append(now_id)
             if e.get("when"):
-                test = f"{self.locate(e['when'], scope)}?.continue === true"
+                test = f"{self.locate(e['when'], scope)}?.output?.continue === true"
                 inner = self.call(e, f"{eid}_call", scope, now_id)
                 skipped = self.script(f"{eid}_skipped", f"{eid} skipped", "set_fields.py", {"value": static(None)})
                 out.append(self.branch(eid, f"{eid}, when {e['when']} continues", test, [inner], [skipped]))
@@ -236,7 +263,7 @@ class Builder:
                 transforms["collect"] = static(e["collect"])
             arm.append(self.script(f"{eid}_keyed" if e.get("when") else eid, f"Keyed records of {eid}", "loop_collect.py", transforms))
         if e.get("when"):
-            test = f"{self.locate(e['when'], scope)}?.continue === true"
+            test = f"{self.locate(e['when'], scope)}?.output?.continue === true"
             skipped = self.script(f"{eid}_skipped", f"{eid} skipped", "set_fields.py",
                                   {"value": static({} if keyed and "key" in e else [])})
             return [self.branch(eid, f"{eid}, when {e['when']} continues", test, arm, [skipped])]
@@ -271,7 +298,7 @@ class Builder:
             default = {"raise": lambda: [self.stop_record(eid, scope, True)],
                        "export": lambda: [self.stop_record(eid, scope, False)],
                        "record": lambda: leaf(default_scope)}[kind]()
-            modules.append(self.branch(nest_id, f"{eid} continues?", f"{self.locate(eid, scope)}?.continue === true", arm_modules,
+            modules.append(self.branch(nest_id, f"{eid} continues?", f"{self.locate(eid, scope)}?.output?.continue === true", arm_modules,
                                        default))
             scope.nests.append((nest_id, arm.exports()))
             if kind == "export" and nest_arm:
@@ -309,7 +336,11 @@ def build(doc):
         out += more
         more, report_stop = b.build_list(doc["report"], scope, "export")
         out += more
-        report_id = next((e["id"] for e in reversed(doc["report"]) if "step" in e), None)
+        last = doc["report"][-1] if doc["report"] else None
+        if last is not None and last.get("step") != REPORT_WRITER:
+            raise ValueError(f"{last['id']}: the last entry of report is not {REPORT_WRITER}, and the file does not name the report "
+                             "step yet (GW22)")
+        report_id = last["id"] if last else None
         transforms = {}
         if parts_stop:
             transforms["parts_stop"] = js(parts_stop)
@@ -324,7 +355,7 @@ def build(doc):
         after.append(b.branch("run_failed", "Did a stop fail the run?", "results.run_stop?.failed === true", [failed], []))
         if "approval" in doc:
             after.append(approval(doc["approval"], scope))
-        out.append(b.branch("finish_run_continues", "Run finished?", "results.finish_run?.continue === true", after,
+        out.append(b.branch("finish_run_continues", "Run finished?", "results.finish_run?.output?.continue === true", after,
                             [b.script("finish_run_stopped", "The ledger did not finish the run", "stop_record.py",
                                       {"step": static("finish_run"), "answer": js("results.finish_run"),
                                        "raise_when_failed": static(True)})]))
@@ -358,13 +389,13 @@ def build(doc):
         inner.defs += ["decide_input", "decide"]
         b.resume = "results.decide_input?.resume_url"
         then, _ = b.build_list(spec["then"], inner, "raise")
-        return b.branch("approval_after", f"Did {after} continue?", f"{where}?.continue === true",
+        return b.branch("approval_after", f"Did {after} continue?", f"{where}?.output?.continue === true",
                         [loop, decide_input, decide] + then, [])
 
     def tail(scope):
         start = ledger_call("start_run", scope)
         arm = Scope(scope)
-        return [start, b.branch("start_run_continues", "Run started?", "results.start_run?.continue === true", after_start(arm),
+        return [start, b.branch("start_run_continues", "Run started?", "results.start_run?.output?.continue === true", after_start(arm),
                                 [b.script("start_run_stopped", "The ledger did not start the run", "stop_record.py",
                                           {"step": static("start_run"), "answer": js("results.start_run"),
                                            "raise_when_failed": static(True)})])]
