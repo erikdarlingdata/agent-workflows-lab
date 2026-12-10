@@ -4132,6 +4132,106 @@ def planted_push(old, new):
     return planted
 
 
+def push_of_a_workflows_folder(push, files):
+    """(exit code, printed text, calls as (method, path, body)) of `push` of a workflows folder that holds files ({name: text}),
+    to a fake instance where nothing exists yet (#148 part 9). push.WORKFLOWS is the folder that the push builds its flows from."""
+    calls = []
+
+    def answer(h, path, body):
+        calls.append((h.command, path, json.loads(body) if body else None))
+        return 200, b"false" if "/exists/" in path else b"\"ok\"", "application/json"
+    server = FakeServer(answer)
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in files.items():
+                (Path(folder) / name).write_text(text, encoding="utf-8")
+            out = io.StringIO()
+            env = dict(NO_PROXY, WINDMILL_URL=server.url, WINDMILL_WORKSPACE="lab", WINDMILL_TOKEN="test-token-never-printed")
+            # A planted copy of push.py lives in a folder of its own, so the places that it reads are set to the real ones.
+            places = {"HERE": WINDMILL, "TREE": FLOW_DIR.parent, "SCRIPTS": FLOW_DIR, "WORKFLOWS": Path(folder)}
+            with mock.patch.dict(os.environ, env), mock.patch.multiple(push, **places), mock.patch.object(push.time, "sleep"):
+                code = push.main(["push"], out)
+    finally:
+        server.close()
+    return code, out.getvalue(), calls
+
+
+def two_workflow_files_problems(push):
+    """What goes wrong when the push of a workflows folder of two files (the morning check and the on-call) does not send
+    one flow for each file, with its scripts in it, and only the schedule files: the schedule of the morning check, and none
+    for the on-call flow, which is new to Windmill."""
+    files = {name: (ROOT / "workflows" / name).read_text(encoding="utf-8") for name in ("morning-check.json", "oncall.json")}
+    code, text, calls = push_of_a_workflows_folder(push, files)
+    created = [body for _, path, body in calls if path == "/api/w/lab/flows/create"]
+    problems = [] if code == 0 else [f"answered {code}: {text[:200]}"]
+    if [body["path"] for body in created] != ["f/lab/morning_check", "f/lab/oncall"]:
+        problems.append(f"flows created: {[body['path'] for body in created]}, must be one for each file")
+    if any("!inline " in json.dumps(body) for body in created):
+        problems.append("a flow that was sent still names a script file in place of its text")
+    schedules = [body["path"] for _, path, body in calls if path == "/api/w/lab/schedules/create"]
+    if schedules != ["f/lab/morning_check_daily"]:
+        problems.append(f"schedules created: {schedules}, must be the schedule file only")
+    if [path for _, path, _ in calls if "/flows/update/" in path or ("oncall" in path and "/schedules/" in path)]:
+        problems.append("a call updated a flow that was not there, or touched a schedule of the on-call flow")
+    return problems
+
+
+def refused_workflow_file_problems(push):
+    """What goes wrong when a workflows folder of a good file and a file that the checker refuses does not stop the push with
+    the reason of the checker, before any call to Windmill. The good file sorts first, so a push that sends as it builds
+    sends it before it reaches the other."""
+    good = (ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")
+    refused = json.loads(good)
+    refused["ledger"]["not_a_key"] = "window.output.run_key"
+    code, text, calls = push_of_a_workflows_folder(push, {"morning-check.json": good, "zz-refused.json": json.dumps(refused)})
+    problems = []
+    if code != 1:
+        problems.append(f"answered {code}, must answer 1")
+    if "refused by check_workflow.py" not in text or "ledger.not_a_key" not in text:
+        problems.append(f"does not give the reason of the checker: {text[:200]}")
+    if calls:
+        problems.append(f"sent {len(calls)} calls before the refusal, must send none")
+    return problems
+
+
+def refused_flow_name_problems(push):
+    """What goes wrong when a workflows folder of a good file and a file whose `workflow` key gives a flow name that is not
+    letters, digits and _ does not stop the push with a message that names the file and the name, before any call (the name
+    goes into the request path as it is, so a space, ? or / would reach the request line). The good file sorts first."""
+    good = (ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")
+    problems = []
+    for key in ("a b", "a/b", "a?b", ".."):
+        doc = json.loads(good)
+        doc["workflow"] = key
+        code, text, calls = push_of_a_workflows_folder(push, {"morning-check.json": good, "zz-bad.json": json.dumps(doc)})
+        if code != 1:
+            problems.append(f"key {key!r}: answered {code}, must answer 1")
+        if "zz-bad.json" not in text or repr(key) not in text or "letters, digits" not in text:
+            problems.append(f"key {key!r}: does not name the file and the name: {text[:200]}")
+        if calls:
+            problems.append(f"key {key!r}: sent {len(calls)} calls before the refusal, must send none")
+    return problems
+
+
+def one_flow_path_problems(push):
+    """What goes wrong when two files of a workflows folder that give one flow path (`morning-check` and `morning_check`, or
+    a copy that kept its key) do not stop the push with a message that names both files and the path, before any call."""
+    good = (ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")
+    renamed = json.loads(good)
+    renamed["workflow"] = "morning_check"
+    problems = []
+    for case, second, text_of_second in (("a key with _ for -", "morning_check.json", json.dumps(renamed)),
+                                         ("a copy that kept its key", "morning-check2.json", good)):
+        code, text, calls = push_of_a_workflows_folder(push, {"morning-check.json": good, second: text_of_second})
+        if code != 1:
+            problems.append(f"{case}: answered {code}, must answer 1")
+        if "morning-check.json" not in text or second not in text or "f/lab/morning_check" not in text:
+            problems.append(f"{case}: does not name both files and the path: {text[:200]}")
+        if calls:
+            problems.append(f"{case}: sent {len(calls)} calls before the refusal, must send none")
+    return problems
+
+
 # The plants of push.py run in PLANT_PARTS files, each every PLANT_PARTS-th one by its index (#720), so that no file runs long on Windows.
 PLANT_PARTS = 3
 
@@ -4635,7 +4735,19 @@ PUSH_PLANTS = [(secret_problems, "if holds_a_key(path) and not secret:", "if Fal
                (push_split_problems, "SPLIT_MAX = 64\n", "SPLIT_MAX = 160\n", "split-cap"),
                # split_fits with the u of an escape read in one letter case: a text that holds \\U200B fits.
                (push_split_problems, 'format_run_unit().replace("(?-i:", "(?:"), secret[:SHOWN]',
-                "format_run_unit(), secret[:SHOWN]", "split-cap")]
+                "format_run_unit(), secret[:SHOWN]", "split-cap"),
+               # #148 part 9: the push takes only the first file of workflows/, so the on-call flow is never sent.
+               (two_workflow_files_problems, 'else sorted(WORKFLOWS.glob("*.json"))', 'else sorted(WORKFLOWS.glob("*.json"))[:1]'),
+               # The push takes a file that the checker refuses.
+               (refused_workflow_file_problems, 'if verdict.get("continue") is not True:', "if False:"),
+               # The push looks up the folder before it has built each flow, so a refusal comes after a call.
+               (refused_workflow_file_problems, "    built = list(flows(workflow_file))\n    ensure_folder(api)\n",
+                "    ensure_folder(api)\n    built = list(flows(workflow_file))\n"),
+               # A flow name goes into the request path as it is: no check of the name, or a check that refuses only a space.
+               (refused_flow_name_problems, 'if re.fullmatch(r"[A-Za-z0-9_]+", name) is None:', "if False:"),
+               (refused_flow_name_problems, 'r"[A-Za-z0-9_]+"', 'r"[^ ]+"'),
+               # Two files that give one flow path: the second would update the first.
+               (one_flow_path_problems, "if name in seen:", "if False:")]
 
 
 def check_push_plants(test, plants):

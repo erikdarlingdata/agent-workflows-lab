@@ -1,9 +1,11 @@
-"""Pushes the Windmill wiring of the morning check to a Windmill instance through its HTTP API.
+"""Pushes the Windmill flows of the workflow files to a Windmill instance through its HTTP API.
 
 The wmill CLI needs Node.js 19 or later, so this script does the same push with the standard library:
 
-    python engines/windmill/push.py push                  the flow and its schedule (new: off, old: kept)
+    python engines/windmill/push.py push                  one flow for each file of workflows/, and the schedule files
+                                                           (a schedule that is new is off, an old one is kept, and a new flow has none)
     python engines/windmill/push.py push --dry-run         lists what it would push, and pushes nothing
+    python engines/windmill/push.py push --workflow <file>  only the flow built from that workflow file
     python engines/windmill/push.py variable <path> --value-file <file> [--secret]
                                                            one variable, with its value read from a file outside the repo
 
@@ -23,8 +25,11 @@ The script follows no redirect: urllib would send the token to the new address. 
 the instance refuses a call, the script prints the first 300 characters of the answer, with the token and the value taken
 out first, so an instance that echoes the request does not put them on the screen. Api.hide names the forms it takes out.
 
-The flows are in the folder layout of the wmill CLI: f/<folder>/<name>.flow/flow.json, with each step's script in a file
-beside it, named as "!inline <file>" in the flow. This script puts the text of each file in its place before the push.
+Each flow is built from a workflow file by workflow_flow.py, after check_workflow.py passes the file. A file that the
+checker or the builder refuses stops the push with its reason, before any call. The flow takes its name from the `workflow`
+key of the file. Each step's script is a file in f/lab/morning_check.flow, named as "!inline <file>" in the built flow. This
+script puts the text of each file in its place before the push. The schedules are the files f/lab/*.schedule.json, and the
+push makes none for a flow that has no such file.
 
 The address of the instance comes from WINDMILL_URL, the workspace from WINDMILL_WORKSPACE, and the token from
 WINDMILL_TOKEN. The token and the values of variables are never printed. Wait a few seconds after a push before you start
@@ -54,6 +59,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FOLDER = "lab"
 TREE = HERE / "f" / FOLDER
+# The workflow files that the push builds a flow from (#148 part 9). The scripts of a built flow are the files of SCRIPTS, in
+# the layout of the wmill CLI (a later step moves them out of the hand flow's folder).
+WORKFLOWS = HERE.parents[1] / "workflows"
+SCRIPTS = TREE / "morning_check.flow"
 INLINE = "!inline "
 # The variables that hold a key. A push of one of them without --secret is refused, so a key is never stored plain.
 KEY_VARIABLES = ("f/lab/step_runner_key", "f/lab/lite_mcp_token")
@@ -913,9 +922,9 @@ def resolve_inline(node, folder):
 
 
 def built_flow(workflow_file):
-    """(the name of the flow folder, the flow built by workflow_flow.py) for a workflow file (#148 part 6a). The file must pass
-    components/workflow-spec/check_workflow.py first. The flow is in place of the hand flow of that name, and its scripts are
-    the ones of that flow's folder."""
+    """(the name of the flow, the flow built by workflow_flow.py) for a workflow file (#148 part 6a). The file must pass
+    components/workflow-spec/check_workflow.py first. The name is the file's `workflow` key with each - made _. The scripts
+    of the flow are the ones of SCRIPTS (flows() puts them in)."""
     import importlib.util
     import io
 
@@ -938,15 +947,23 @@ def built_flow(workflow_file):
 
 
 def flows(workflow_file=None):
-    built = built_flow(workflow_file) if workflow_file else None
-    if built and not (TREE / f"{built[0]}.flow" / "flow.json").is_file():
-        raise ApiError(f"there is no hand flow of the name {built[0]!r} for the built flow to take the place of, so nothing would be pushed")
-    for flow_file in sorted(TREE.glob("*.flow/flow.json")):
-        name = flow_file.parent.name[: -len(".flow")]
-        if built and built[0] == name:
-            yield f"f/{FOLDER}/{name}", resolve_inline(built[1], flow_file.parent)
-        else:
-            yield f"f/{FOLDER}/{name}", resolve_inline(json.loads(flow_file.read_text(encoding="utf-8")), flow_file.parent)
+    """[(path, flow)] for each file of WORKFLOWS (#148 part 9), or for workflow_file alone when it is given. Each file is
+    checked and built before the list is returned, so a file that is refused stops the push with its reason and nothing sent.
+    So does a flow name that is not letters, digits and _ (it goes into the request path as it is, so a space, ?, / or .. must
+    never reach a call), and two files that give one flow path (the second would update the first). Both refusals name the
+    file or files. A flow is named from its file's `workflow` key. No hand flow is read."""
+    files = [Path(workflow_file)] if workflow_file else sorted(WORKFLOWS.glob("*.json"))
+    built, seen = [], {}
+    for file in files:
+        name, flow = built_flow(file)
+        if re.fullmatch(r"[A-Za-z0-9_]+", name) is None:
+            raise ApiError(f"the workflow file {file.name} gives the flow name {name!r} from its `workflow` key, which is not "
+                           "only letters, digits and _ (a - counts as _)")
+        if name in seen:
+            raise ApiError(f"the workflow files {seen[name]} and {file.name} give one flow path, f/{FOLDER}/{name}")
+        seen[name] = file.name
+        built.append((f"f/{FOLDER}/{name}", flow))
+    return [(path, resolve_inline(flow, SCRIPTS)) for path, flow in built]
 
 
 def schedules():
@@ -1084,7 +1101,7 @@ def main(argv=None, out=sys.stdout):
     sub = p.add_subparsers(dest="command", required=True)
     pp = sub.add_parser("push")
     pp.add_argument("--dry-run", action="store_true")
-    pp.add_argument("--workflow", help="a workflow file: push the flow built from it in place of the hand flow of its name")
+    pp.add_argument("--workflow", help="a workflow file: push only the flow built from it (default: each file of workflows/)")
     pp.add_argument("--print", action="store_true", dest="print_flow",
                     help="with --workflow: print the built flow as JSON and push nothing")
     pv = sub.add_parser("variable")

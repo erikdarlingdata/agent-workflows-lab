@@ -1098,17 +1098,20 @@ class RuleCases(unittest.TestCase):
         self.assertEqual(print_problems(printed, self.FLOW), [])
         self.assertEqual(json.loads(printed), BUILDER.build(DOC))
 
-    def test_push_puts_the_built_flow_in_place_of_the_hand_flow_and_keeps_the_hand_flow_by_default(self):
-        built = dict(PUSH.flows(WORKFLOW_FILE))
-        hand = dict(PUSH.flows())
-        self.assertEqual(set(built), set(hand))
-        self.assertEqual(built["f/lab/morning_check"]["value"], PUSH.resolve_inline(self.FLOW, FLOW_DIR)["value"])
-        self.assertNotEqual(built["f/lab/morning_check"]["value"], hand["f/lab/morning_check"]["value"])
+    def test_push_pushes_every_file_of_workflows_and_a_workflow_file_alone_when_one_is_named(self):
+        # #148 part 9: the flows of the push are the built flows of workflows/*.json, and the hand flow.json is not read.
+        every = dict(PUSH.flows())
+        files = sorted((ROOT / "workflows").glob("*.json"))
+        self.assertEqual(len(every), len(files))
+        self.assertIn("f/lab/oncall", every)
+        self.assertEqual(every["f/lab/morning_check"]["value"], PUSH.resolve_inline(self.FLOW, FLOW_DIR)["value"])
         hand_file = json.loads((FLOW_DIR / "flow.json").read_text(encoding="utf-8"))
-        self.assertEqual(hand["f/lab/morning_check"]["value"], PUSH.resolve_inline(hand_file, FLOW_DIR)["value"])
+        self.assertNotEqual(every["f/lab/morning_check"]["value"], PUSH.resolve_inline(hand_file, FLOW_DIR)["value"])
+        self.assertEqual(list(dict(PUSH.flows(WORKFLOW_FILE))), ["f/lab/morning_check"])
         out = io.StringIO()
         self.assertEqual(PUSH.main(["push", "--workflow", str(WORKFLOW_FILE), "--dry-run"], out), 0)
         self.assertIn("flow     f/lab/morning_check (", out.getvalue())
+        self.assertNotIn("oncall", out.getvalue())
 
     def test_print_with_no_workflow_file_pushes_and_prints_nothing(self):
         out = io.StringIO()
@@ -1222,7 +1225,7 @@ class RuleCases(unittest.TestCase):
             code = PUSH.main(["push", "--workflow", path, *flags], out)
         return code, out.getvalue()
 
-    def test_push_says_why_a_file_cannot_be_built_and_refuses_a_name_with_no_hand_flow_and_an_input_named_iter(self):
+    def test_push_says_why_a_file_cannot_be_built_and_gives_a_new_name_a_flow_of_its_own(self):
         doc = copy.deepcopy(DOC)
         doc["input"] = list(doc.get("input", [])) + ["iter"]
         code, text = self.push_with(doc, "--print")
@@ -1232,9 +1235,11 @@ class RuleCases(unittest.TestCase):
         self.assertNotIn("Traceback", text)
         doc = copy.deepcopy(DOC)
         doc["workflow"] = "no-such-flow"
+        # a name that Windmill does not have yet is a new flow, with no hand flow behind it and no schedule
         code, text = self.push_with(doc, "--dry-run")
-        self.assertEqual(code, 1)
-        self.assertIn("no hand flow of the name 'no_such_flow'", text)
+        self.assertEqual(code, 0, text[:300])
+        self.assertIn("flow     f/lab/no_such_flow (", text)
+        self.assertNotIn("schedule f/lab/no_such_flow", text)
 
     def test_the_hand_flow_engine_run_gives_what_it_gave_and_only_the_built_flows_own_script_gives_the_run_key_and_time(self):
         keys = {"WM_ROOT_FLOW_JOB_ID": "ab12-cd34-ef56", "WM_BASE_URL": "base", "WM_WORKSPACE": "lab"}
