@@ -523,7 +523,7 @@ def scenario_agent_contradicts(plants=()):
     return problems
 
 
-def failed_agent_row(case, steps, kept_text, plants=()):
+def failed_agent_row(case, steps, kept_text, plants=(), parts_line=None):
     """The common part of the three rows of an agent step that fails or writes nothing (CR8 on #147): a failed agent step never fails
     the set (CR6), so the row ends noted and succeeded, the agent steps are those of `steps` and no others, the note's explanation is
     not kept and its text is the fixed one, `kept_text`. Returns the row, the problems and the body that change-note was given (its
@@ -537,7 +537,9 @@ def failed_agent_row(case, steps, kept_text, plants=()):
     try:
         body = bodies_of(row, "change-note")[0]
         note = answers_of(row, "change-note")[0]
-        expect(problems, note["note"]["explanation"] == {"kept": False, "text": kept_text}, f"explanation {note['note']['explanation']}")
+        # The data holds every line of the explanation that the markdown shows: the fixed text, then the line naming the parts not read (#147 part 10c, round 1).
+        whole_text = kept_text if parts_line is None else kept_text + "\n" + parts_line
+        expect(problems, note["note"]["explanation"] == {"kept": False, "text": whole_text}, f"explanation {note['note']['explanation']}")
         expect(problems, kept_text in note_lines(row), "the note does not say why it has no explanation")
         expect(problems, "Set cost threshold" not in note["markdown"], "the proposed fix was kept")
         expect(problems, len(row["notes"]) == 2, f"notes {sorted(row['notes'])}")
@@ -607,7 +609,7 @@ def scenario_agent_number_check_errors(plants=()):
 def not_read_row(case, status, part_line, plants=()):
     """CR8 point 3 on #147: the investigation's status is `status` (it could not read a part) and the number check still passes. The
     steps all run, the note does not keep the text or the fix, says the investigation did not finish, and names the part."""
-    row, problems, body = failed_agent_row(case, AGENT_STEPS, f"The explanation was not kept: the investigation did not finish (status {status}).", plants)
+    row, problems, body = failed_agent_row(case, AGENT_STEPS, f"The explanation was not kept: the investigation did not finish (status {status}).", plants, part_line)
     investigation, checked = answers_of(row, "investigation-step")[0], answers_of(row, "number-check")[0]
     expect(problems, (investigation["status"], investigation["continue"]) == (status, True), f"investigation {investigation['status']}")
     expect(problems, (checked["status"], checked["continue"], checked["unsupported"]) == ("ok", True, []), f"number-check {checked}")
