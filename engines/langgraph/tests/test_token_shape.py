@@ -11,8 +11,11 @@ parts, each odd character with chr(). It prints one FLAG line for each case and 
   feed, a folded line (a line feed that a space follows), a tab, a NUL, a leading space, a trailing space, a letter
   outside ASCII, U+2028, a zero-width space, a quote, an apostrophe, a backslash and U+212A KELVIN SIGN (which
   re.IGNORECASE would take as a K). The environment of a process cannot hold a NUL, so these cases import
-  the engine in a process of their own and set os.environ to a plain dict around main().
-- refused-from-the-environment: the same for the two-line token in the environment of the engine's own process.
+  the engine in a process of their own and set os.environ to a plain dict around main(). main() gets a stand-in build
+  (stand_in: one node that posts one step to the test server), as interpreter.py gives it the build of a workflow file:
+  a night that the token check lets through sends that one request and makes the checkpoint file.
+- refused-from-the-environment: the same for the two-line token in the environment of a process that runs the engine
+  file's main_or_stopped with the stand-in build (this file's `--launch`).
 - refused-every-command: resume with --approval, resume, resume --listen and state refuse the two-line token the same
   way; their checkpoint file, which is there, gets no byte, and nothing listens on the port of --resume-url.
 - cap-taken: a token of the rule of exactly 1,024 characters (#547) is not refused: `run` opens the checkpoint file.
@@ -80,10 +83,15 @@ import time
 import types
 import urllib.parse
 from pathlib import Path
+from typing import TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_offline as t  # noqa: E402
 import test_checkpoints as c  # noqa: E402
+
+sys.path.insert(0, str(t.ENGINE))
+import interpreter  # noqa: E402
+from langgraph.graph import END, START, StateGraph  # noqa: E402
 
 ENGINE_FILE = t.ENGINE / "morning_check.py"
 REFUSED = "Not run: LITE_MCP_TOKEN is not printable ASCII with no space, quote, apostrophe or backslash on one line"
@@ -223,13 +231,38 @@ def load(path):
     return mod
 
 
+class StandInState(TypedDict, total=False):
+    sent: bool
+
+
+def stand_in(step, lite, thread_id, resume_base=None):
+    """The `build` of these cases (the hand graph is not built, #148 part 9): one node that posts one step to the runner and
+    ends. A night that the token check let through reaches that node and is counted by the test server, as the first step of
+    a real night would be."""
+    def send(state):
+        step("run-ledger", {})
+        return {"sent": True}
+
+    g = StateGraph(StandInState)
+    g.add_node("stand_in", send)
+    g.add_edge(START, "stand_in")
+    g.add_edge("stand_in", END)
+    return g
+
+
+def launch(engine, args):
+    """main_or_stopped of the engine file with the stand-in build: the process of `--launch` (what a command line of the
+    engine's own file would run, with the stand-in in place of the build of a workflow file)."""
+    return load(engine).main_or_stopped(args, build=stand_in, ended=interpreter.ended)
+
+
 def in_process(mc, token, args):
-    """main_or_stopped of the module with LITE_MCP_TOKEN set in a plain dict that stands for os.environ."""
+    """main_or_stopped of the module, on the stand-in build, with LITE_MCP_TOKEN set in a plain dict that stands for os.environ."""
     out, err, saved = io.StringIO(), io.StringIO(), os.environ
     os.environ = {**saved, "LITE_MCP_TOKEN": token}
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = mc.main_or_stopped(args)
+            rc = mc.main_or_stopped(args, build=stand_in, ended=interpreter.ended)
     except BaseException as e:  # argparse's SystemExit or a crash: the case fails, and the line names the class only
         rc = f"raised-{type(e).__name__}"
     finally:
@@ -288,7 +321,8 @@ def refusals(engine):
                             f"no part of {len(outputs) - len(found)} of {len(outputs)} long tokens out; part out for "
                             f"lengths {found}"))
         cp, before = d / "cp-env.sqlite", srv.count
-        p = subprocess.run([sys.executable, str(engine), *run("env", cp)], capture_output=True, text=True, timeout=120,
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--launch", str(engine), *run("env", cp)],
+                           capture_output=True, text=True, timeout=120,
                            env={**os.environ, "LITE_MCP_TOKEN": FORMS["two-lines"]})
         ok, why = refusal(p.returncode, p.stdout, p.stderr)
         sent, made = srv.count - before, cp.exists()
@@ -956,4 +990,6 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--refusals"]:
         sys.exit(refusals(Path(sys.argv[2])))
+    if sys.argv[1:2] == ["--launch"]:
+        sys.exit(launch(Path(sys.argv[2]), sys.argv[3:]))
     sys.exit(main())

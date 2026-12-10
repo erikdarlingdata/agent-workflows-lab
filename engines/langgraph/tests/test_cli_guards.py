@@ -113,7 +113,7 @@ NO_LITE = "give --lite-url or --lite-replay"
 def engine(d, port, *args, checkpoints, lite=None):
     """One command of morning_check.py. `lite` is the thread whose replay file is given, or None for no Lite flag.
     Gives (exit code, the last stdout line as JSON or {}, stdout, stderr)."""
-    cmd = [sys.executable, str(t.ENGINE / "morning_check.py"), *args, "--checkpoints", str(checkpoints), "--runner",
+    cmd = [sys.executable, str(t.ENGINE / "interpreter.py"), "--workflow", str(t.ROOT / "workflows" / "morning-check.json"), *args, "--checkpoints", str(checkpoints), "--runner",
            f"http://127.0.0.1:{port}", "--key-file", str(d / "key"), "--steps", str(d / "steps.json")]
     if lite:
         cmd += ["--lite-replay", str(d / f"lite-{lite}.json")]
