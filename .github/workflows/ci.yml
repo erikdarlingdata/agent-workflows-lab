@@ -235,8 +235,12 @@ jobs:
         run: |
           curl -sSL https://packages.microsoft.com/keys/microsoft.asc | sudo tee /etc/apt/trusted.gpg.d/microsoft.asc > /dev/null
           curl -sSL https://packages.microsoft.com/config/ubuntu/24.04/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
-          sudo apt-get update -qq
-          sudo ACCEPT_EULA=Y apt-get install -y -qq mssql-tools18
+          # One apt call to packages.microsoft.com can fail; a rerun passed with no change (#216).
+          for i in 1 2 3; do
+            if sudo apt-get update -qq && sudo ACCEPT_EULA=Y apt-get install -y -qq mssql-tools18; then break; fi
+            if [ "$i" -lt 3 ]; then sleep 20; fi
+          done
+          if [ ! -x /opt/mssql-tools18/bin/sqlcmd ]; then echo "::error::the mssql-tools18 install failed after three tries"; exit 1; fi
           echo "/opt/mssql-tools18/bin" >> "$GITHUB_PATH"
       - name: Wait for the server and install the three components
         shell: bash
