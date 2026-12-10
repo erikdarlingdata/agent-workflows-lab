@@ -7,7 +7,7 @@ steps that need no SQL Server, no model login and no Lite run the real component
 records the call); the others are tests/stub_step.py. Lite's answers come from a replay file in the test nights, and from
 the recorded Lite of engines/lite-replay in the recorded night (night_case), where the model steps are real on the
 recorded answers too. Each run of the graph is a
-separate process of morning_check.py, with its checkpoints in a SQLite file. The runner gets a temporary HOME, which holds
+separate process of interpreter.py on workflows/morning-check.json, with its checkpoints in a SQLite file. The runner gets a temporary HOME, which holds
 the settings file of the fix test with the test values of engines/morning-check/tests/test_build_approvals.py, so nothing
 is read from or written to the home folder of the account. Each thread is its own night (NIGHTS, oldest first), because
 the real report writes never replace a report of the same run key. The approver's answer is built after the pause from
@@ -40,6 +40,11 @@ REAL = ["morning-check-run-window", "morning-check-lite-to-gate", "collection-he
         "morning-check-check-input", "number-check", "morning-check-finding-history", "morning-check-variants-input",
         "query-variants-check", "morning-check-build-approvals", "approval-check-resume", "morning-check-approval-decide",
         "morning-check-write-report"]
+WORKFLOW = ROOT / "workflows" / "morning-check.json"
+# The command head of every run of the graph (ruling P9d of #148: no wrapper): the interpreter runs the workflow file. Its
+# ledger step is `run-ledger`, where the hand graph called `morning-check-run-ledger`.
+CLI = [sys.executable, str(ENGINE / "interpreter.py"), "--workflow", str(WORKFLOW)]
+LEDGER = "run-ledger"
 SERVERS = ["test-a", "test-b"]
 NIGHTS = {"nighta": "2026-12-01T06:00:00Z", "nightb": "2026-12-02T06:00:00Z", "nightc": "2026-12-03T06:00:00Z",
           "nightd": "2026-12-04T06:00:00Z", "nighte": "2026-12-05T06:00:00Z"}
@@ -155,7 +160,7 @@ def calls(d):
 
 def graph(d, port, *args):
     thread = args[args.index("--thread") + 1]
-    cmd = [sys.executable, str(ENGINE / "morning_check.py"), *args, "--checkpoints", str(d / "checkpoints.sqlite"),
+    cmd = [*CLI, *args, "--checkpoints", str(d / "checkpoints.sqlite"),
            "--runner", f"http://127.0.0.1:{port}", "--key-file", str(d / "key"), "--steps", str(d / "steps.json"),
            "--lite-replay", str(d / f"lite-{thread}.json")]
     if args[0] == "run":
@@ -170,6 +175,29 @@ def graph(d, port, *args):
 
 def steps_of(cs):
     return [c["step"] for c in cs]
+
+
+def ledger_calls(cs):
+    """(call, run_key, run_status) of each call of the ledger step in the recorded calls `cs`, in order. The interpreter's
+    finish_run body has no run_status: it sends {stop, report}, and engines/morning-check/ledger_step.py picks the word
+    (pick_run_status). The stand-in ledger step answers ok to any body, so the word here is what the real step picks from the
+    body that was sent: a finish_run whose body ledger_step refuses (no stop or report key) shows as `refused: ...`, and a
+    start_run has None."""
+    sys.path.insert(0, str(ROOT / "engines" / "morning-check"))
+    import ledger_step  # noqa: E402
+    out = []
+    for c in cs:
+        if c["step"] != LEDGER:
+            continue
+        body = c["body"] or {}
+        status = None
+        if body.get("call") == "finish_run":
+            try:
+                status = ledger_step.pick_run_status(body, body.get("workflow_name", "morning-check"))[0]
+            except ValueError as e:
+                status = f"refused: {e}"
+        out.append((body.get("call"), body.get("run_key"), status))
+    return out
 
 
 def at(window_end, hours):
@@ -324,7 +352,7 @@ def night_case(results):
             results["night"] = False
             print("FLAG night FAIL: the runner did not answer /health")
             return
-        p = subprocess.run([sys.executable, str(ENGINE / "morning_check.py"), "run", "--thread", "labnight",
+        p = subprocess.run([*CLI, "run", "--thread", "labnight",
                             "--checkpoints", str(d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{port}",
                             "--key-file", str(d / "key"), "--steps", str(d / "steps.json"), "--lite-url", lite_url,
                             "--request", str(d / "request.json")], cwd=ROOT, capture_output=True, text=True, timeout=900,
@@ -376,8 +404,9 @@ def night_case(results):
         sent = [c["body"] for c in cs if c["step"] == "morning-check-write-report-with-ledger"]
         night_build = (sent[0] if sent else {}).get("build") or {}
         night_status = (night_build.get("output") or night_build).get("status")
-        ledger_bodies = [c["body"] or {} for c in cs if c["step"] == "morning-check-run-ledger"]
-        ledger = [(b.get("call"), b.get("run_key"), b.get("run_status")) for b in ledger_bodies]
+        # The interpreter's finish_run sends the stop and the report, and ledger_step.pick_run_status picks the word from them
+        # (ledger_calls), so a finish_run that sends the wrong stop or report fails this point as the old run_status did.
+        ledger = ledger_calls(cs)
         write_key = (sent[0] if sent else {}).get("ledger_run_key")
         results["night ledger"] = (len(sent) == 1 and night_status == "not_collected" and bool(ledger_key)
                                    and write_key == ledger_key
@@ -469,7 +498,7 @@ def first_run(steps_text, settings_file=False):
     try:
         if not wait_health(port, d):
             return False, "the runner did not answer /health"
-        p = subprocess.run([sys.executable, str(ENGINE / "morning_check.py"), "run", "--thread", "firstrun",
+        p = subprocess.run([*CLI, "run", "--thread", "firstrun",
                             "--checkpoints", str(d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{port}",
                             "--key-file", str(d / "key"), "--steps", str(d / "steps.json"), "--lite-url", lite_url,
                             "--request", str(d / "request.json")], cwd=ROOT, capture_output=True, text=True, timeout=900,
@@ -483,7 +512,7 @@ def first_run(steps_text, settings_file=False):
             paused = p.returncode == 0 and st.get("next") == ["wait_for_approval"]
             before = len(calls(d))
             approval = approve(d, "firstrun", window_end=NIGHT_END)
-            p2 = subprocess.run([sys.executable, str(ENGINE / "morning_check.py"), "resume", "--thread", "firstrun",
+            p2 = subprocess.run([*CLI, "resume", "--thread", "firstrun",
                                  "--checkpoints", str(d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{port}",
                                  "--key-file", str(d / "key"), "--steps", str(d / "steps.json"), "--lite-url", lite_url,
                                  "--approval", str(approval)], cwd=ROOT, capture_output=True, text=True, timeout=900,
@@ -512,8 +541,7 @@ def first_run(steps_text, settings_file=False):
             return good, (f"paused={paused} rc={p.returncode}/{p2.returncode} fix_test_calls={len(ran)} entries={tests} "
                           f"no_run_line={'No fix test ran a variant.' in fixes_md} md={fixes_md[:300]!r} err={p2.stderr[-200:]!r}")
         cs = calls(d)
-        ledger = [((c["body"] or {}).get("call"), (c["body"] or {}).get("run_status")) for c in cs
-                  if c["step"] == "morning-check-run-ledger"]
+        ledger = [(call, status) for call, _, status in ledger_calls(cs)]
         # The key of the window that ends at NIGHT_END (write_report.key_of_window), the file name of its report.
         report_json = repo / "engines" / "morning-check" / "reports" / "2026-01-15T06Z.json"
         try:
@@ -579,10 +607,10 @@ def first_run_case(results):
     print(f"FLAG first run {'PASS' if good else 'FAIL'}: {seen}")
     real_doc = json.loads((ROOT / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))
     real = real_doc["steps"]
-    command = next(s["command"] for s in real if s["name"] == "morning-check-run-ledger")
+    command = next(s["command"] for s in real if s["name"] == LEDGER)
     planted = json.loads(shipped)
     for s in planted["steps"]:
-        if s["name"] == "morning-check-run-ledger":
+        if s["name"] == LEDGER:
             s["command"] = command
     plant_good, plant_seen = first_run(json.dumps(planted))
     results["first run plant"] = not plant_good
@@ -661,8 +689,7 @@ def refused_build_case(d, repo, first, results):
     refused = (build.get("status") == "error" and build.get("continue") is False
                and "max_body_bytes" in str(build.get("error")))
     checked = [x for x in ("investigation-step", "number-check", "query-variants") if x in names]
-    ledger = [((c["body"] or {}).get("call"), (c["body"] or {}).get("run_status")) for c in mine
-              if c["step"] == "morning-check-run-ledger"]
+    ledger = [(call, status) for call, _, status in ledger_calls(mine)]
     biggest = max([len(json.dumps(c["body"]).encode("utf-8")) for c in mine] or [0])
     own = {k: v for k, v in (sent[0] if sent else {}).items() if k not in ("ledger_run_key", "rerun")}
     p = subprocess.run([sys.executable, "engines/morning-check/write_report.py"], cwd=repo, input=json.dumps(own),
@@ -794,18 +821,21 @@ def main():
         failed_run = calls(d)[n2:]
         (d / "fail-morning-check-write-report-with-ledger").unlink()
         _, snap, _ = graph(d, port, "state", "--thread", "nightc")
-        recorded = (rc5 == 1 and "Report not written" in st5.get("stopped", "") and snap.get("next") == ["write_report"]
-                    and steps_of(failed_run)[-2:] == ["morning-check-write-report-with-ledger", "morning-check-run-ledger"]
-                    and failed_run[-1]["body"].get("run_status") == "failed")
+        # The interpreter stops at its `stopped` node with "Stopped at write: ..." and the step's own line, where the hand graph
+        # said "Report not written" and stayed at write_report. The ledger call that follows the write carries the stop of the
+        # write, and ledger_step picks `failed` from it (ledger_calls).
+        recorded = (rc5 == 1 and "Stopped at write:" in st5.get("stopped", "") and "planted crash" in st5.get("stopped", "")
+                    and snap.get("next") == ["stopped"]
+                    and steps_of(failed_run)[-2:] == ["morning-check-write-report-with-ledger", LEDGER]
+                    and ledger_calls(failed_run[-1:])[0][2] == "failed")
         once = steps_of(failed_run).count("morning-check-write-report-with-ledger") == 1
         n3 = len(calls(d))
         rc6, st6, _ = graph(d, port, "run", "--thread", "nightc")
         rerun_calls = calls(d)[n3:]
         rerun = steps_of(rerun_calls)
         # The pick-up opens the failed ledger run again (start_run), then writes and finishes it.
-        picked_up = (rc6 == 0 and rerun == ["morning-check-run-ledger", "morning-check-write-report-with-ledger",
-                                            "morning-check-run-ledger"]
-                     and [(c["body"] or {}).get("call") for c in rerun_calls[::2]] == ["start_run", "finish_run"]
+        picked_up = (rc6 == 0 and rerun == [LEDGER, "morning-check-write-report-with-ledger", LEDGER]
+                     and [call for call, _, _ in ledger_calls(rerun_calls)] == ["start_run", "finish_run"]
                      and st6.get("next") == ["wait_for_approval"])
         # #528: the ledger call with `failed`, and the start_run and finish_run of the pick-up, carry the night's ledger
         # run key from the run window, so one with the report's run key (plants p460 and p471 of #528) fails this point.
@@ -863,11 +893,11 @@ def main():
                       if c["step"] == "morning-check-run-window"), None)
         last9_key = (last9.get("body") or {}).get("run_key")
         _, snap9, _ = graph(d, port, "state", "--thread", "nighte")
-        ok_three = (rc9 == 1 and "Report not written" in st9.get("stopped", "")
+        ok_three = (rc9 == 1 and "Stopped at write:" in st9.get("stopped", "")
                     and "no answer from the runner" in st9.get("stopped", "")
-                    and proxy.seen.get("morning-check-write-report-with-ledger", 0) == 3 and snap9.get("next") == ["write_report"]
-                    and last9.get("step") == "morning-check-run-ledger"
-                    and (last9.get("body") or {}).get("run_status") == "failed"
+                    and proxy.seen.get("morning-check-write-report-with-ledger", 0) == 3 and snap9.get("next") == ["stopped"]
+                    and last9.get("step") == LEDGER
+                    and ledger_calls([last9])[0][2] == "failed"
                     and bool(key_e) and last9_key == key_e)
         results["retry"] = ok_two_drops and ok_fixes and ok_three
         print(f"FLAG report-write-retry {'PASS' if results['retry'] else 'FAIL'}: two_drops_then_written={ok_two_drops} "
