@@ -13,7 +13,9 @@ order, the run-level calls (the ledger calls, the server list, the findings buil
 servers free; the ledger calls as {call, status}, and run_status by ledger_step.pick_run_status from the stop and the report, as the
 interpreter point compares them; and the files the real steps wrote. A row body that differs by a detail that the interpreter has too
 (PR 201's differences) is in INTERPRETER_DIFFERENCES of that module, and one that differs by a detail of Windmill is in
-WINDMILL_DIFFERENCES here, each with its reason. A plant for each rule of the comparison must fail it.
+WINDMILL_DIFFERENCES here, each with its reason. A plant for each rule of the comparison must fail it. Also compared: the walk of
+each case ran the flow's own scripts (a case that run_case started another way fails), every ledger call carries the flow job's run
+key, and the stop of finish_run is the stop of the fixture's rows. Numbers are read by value (1 is 1.0), and text as written.
 Not run here: wait_step.py (it needs Windmill's own API; test_morning_check_flow_wait_step.py runs it against a fake of it), so the
 wait is a stand-in that gives the requests and the wait_until of the build and suspends for the answer, and the Windmill clock, id and
 link, which the flow reads from the job's environment. Standard library only, and the cases are skipped without node.
@@ -378,10 +380,11 @@ def ran_problems(case):
 
 def key_problems(case):
     """Every ledger call of the run carries the one key of the flow's job (windmill-<job>-<time>, one word <ledger-run-key> in the rows,
-    and only that key is rewritten to it): a call that sends another key, whatever its form, keeps it as written."""
+    and only that key is rewritten to it): a call that sends another key, whatever its form, keeps it as written. A run that stops
+    before start_run has no ledger call (ledger_problems compares the calls themselves)."""
     keys = {P.field(r["body"], "run_key") for r in case["_whole"] if r["kind"] == "step" and r["step"] in P.LEDGER_STEPS}
     keys.discard(None)
-    return [] if keys == {"<ledger-run-key>"} else [f"ledger calls carry the run keys {sorted(map(str, keys))}, not the flow job's"]
+    return [] if not keys or keys == {"<ledger-run-key>"} else [f"ledger calls carry the run keys {sorted(map(str, keys))}, not the flow job's"]
 
 
 def replace_in_exprs(node, old, new):
