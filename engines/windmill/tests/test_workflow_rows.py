@@ -365,16 +365,14 @@ class RowCases(unittest.TestCase):
         files = {**case["files"], name: {"planted": True}}
         self.assertTrue(file_problems(files, want_of(P.NIGHT)["files"]))
 
-    def test_plant_a_flow_that_sends_no_scheduled_for_to_start_run_fails_the_night(self):
+    def test_plant_a_flow_that_sends_an_empty_body_to_the_log_read_fails_the_night(self):
         # A defect in the flow itself, not in the rows: the run is made with the flow changed, and the comparison must catch it.
         flow = json.loads(json.dumps(FLOW))
-        start = module(flow, "start_run")
-        body = start["value"]["input_transforms"]["body"]
-        changed = re.sub(r"scheduled_for: [^,]+,", "scheduled_for: null,", body["expr"])
-        self.assertNotEqual(changed, body["expr"], "the plant changed nothing")
-        body["expr"] = changed
+        body = transforms(module(flow, "log"))["body"]
+        self.assertNotEqual(body["expr"], "({})", "the plant changed nothing")
+        body["expr"] = "({})"
         case = case_of(P.NIGHT, self.node, flow)
-        self.assertTrue(problems_of(case, want_of(P.NIGHT)), "a flow with no scheduled_for in start_run compared equal")
+        self.assertTrue(problems_of(case, want_of(P.NIGHT)), "a flow with an empty body for the log read compared equal")
 
     def test_plant_each_difference_taken_out_of_the_table_fails(self):
         case = self.ran(P.NIGHT)
