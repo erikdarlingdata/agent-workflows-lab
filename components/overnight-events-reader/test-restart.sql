@@ -3,7 +3,7 @@ Restart test for overnight-events-reader. Run it after install.sql, in the
 database named AgentWorkflowsLab, as a sysadmin of a throwaway test instance,
 and run it last: it stops and starts system_health, so the deadlocks from
 before the restart are no longer covered for any window that starts before it.
-It refuses any other database name. plant_defects.py runs it only for a plant of its restart kind (plant 86), last in a full run.
+It refuses any other database name. plant_defects.py runs it only for a plant of its restart kind (plants 86 to 89), last in a full run.
 
 A restart of system_health keeps its old event files, so the oldest event they
 hold is from before the restart, and only the start of the session shows the
@@ -113,6 +113,9 @@ DECLARE
     @pass_label nvarchar(80) = N'',
     @real_started_utc datetime2(3) = NULL,
     @sql nvarchar(max) = N'',
+    @def nvarchar(max) = NULL,
+    @fix_start datetime2(3) = NULL,
+    @fix_create datetime2(3) = NULL,
     @fail_message nvarchar(2048) = NULL;
 
 /* The numbers in the names of the files of the run before the restart */
@@ -734,9 +737,167 @@ SELECT
 
         RAISERROR(N'PASS restart 1b%s: a window that starts 400 ms after a restart of system_health is covered from @since', 0, 1, @pass_label) WITH NOWAIT;
 
+        /*
+        Restart 1c (#196): a window whose edge is 100 ms after the start the reader states is
+        covered from @since. Restart 1b is placed from the first file of the new run, 400 ms (1650
+        ms where the bound is 1500) after it, which is after the start plus 1 second on a build
+        where create_time is late, so on the 1500 ms branch a reader that compares @since with the
+        start plus 1 second passes it (plant 86), and so does one that compares it with the start
+        plus 250 or 350 ms (plant 87) on any branch, since 400 ms is after both. This window is
+        placed from the start the reader states itself, read by a call with a window from before
+        the test, and so does not depend on the branch or on where create_time lies: it is
+        before the start plus 250 ms and the start plus 1 second whatever the start is. The start
+        is read twice by the reader a few milliseconds apart, and it does not move later in
+        that time (create_time moves earlier, and the time of the file moves only at a roll). It
+        runs once, in the first pass, since it does not use the bound.
+        */
+        IF @pass = 1
+        BEGIN
+            SELECT
+                @s = CONVERT(nvarchar(30), @before_restart, 126) + N'Z';
+
+            EXECUTE dbo.overnight_events_reader
+                @since = @s,
+                @output = 'none',
+                @result_json = @r OUTPUT;
+
+            SELECT
+                @covered_from = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
+
+            IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+            OR @covered_from IS NULL
+            BEGIN
+                SELECT
+                    @fail_message =
+                        N'restart: a window that starts before the test did not give the start of the restarted session. status ' +
+                        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
+                        N', covered_from ' +
+                        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
+                        N'.';
+
+                THROW 51211, @fail_message, 1;
+            END;
+
+            SELECT
+                @since_case = DATEADD(MILLISECOND, 100, @covered_from);
+
+            SELECT
+                @s = CONVERT(nvarchar(30), @since_case, 126) + N'Z';
+
+            EXECUTE dbo.overnight_events_reader
+                @since = @s,
+                @output = 'none',
+                @result_json = @r OUTPUT;
+
+            IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') NOT IN ('ok', 'empty')
+            OR TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23)) <> @since_case
+            BEGIN
+                SELECT
+                    @fail_message =
+                        N'restart: a window that starts 100 ms after the start the reader states (' +
+                        REPLACE(CONVERT(varchar(23), @covered_from, 121), ' ', 'T') +
+                        N'+00:00) was not ok or empty from @since. status ' +
+                        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
+                        N', covered_from ' +
+                        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
+                        N'.';
+
+                THROW 51213, @fail_message, 1;
+            END;
+
+            RAISERROR(N'PASS restart 1c: a window that starts 100 ms after the start the reader states is covered from @since', 0, 1) WITH NOWAIT;
+        END;
+
         SELECT
             @pass += 1;
     END;
+
+    /*
+    Restart 1d (#196): the start of the restarted session is create_time plus the gain of the
+    tick count, when the gain is above 0. A build whose tick count lags the clock has no gain, so
+    the reader reads create_time there, and a reader that drops the gain (plant 88) or reads
+    create_time alone (plant 89) reads the same start and no window above could tell them apart.
+    This runs a copy of the reader (as case 25 of test.sql does) with a create_time and a gain
+    of its own: create_time 200 ms after the start of the test and a gain of 400 ms, in the UTC
+    zone, so the start by the rule is create_time plus 400 ms, 400 ms or more before the first
+    file of the new run (the restart is issued 1 second or more after the start of the test). A
+    reader with no gain reads the time of the file, 400 ms or more after that, and one that reads
+    create_time reads 400 ms before it. It runs on every build
+    and every restart, and never skips.
+    */
+    SELECT
+        @def = OBJECT_DEFINITION(OBJECT_ID(N'dbo.overnight_events_reader')),
+        @fix_start = DATEADD(DAY, -1, CONVERT(datetime2(3), SYSUTCDATETIME())),
+        @fix_create = DATEADD(MILLISECOND, 200, @before_restart);
+
+    IF (LEN(@def) - LEN(REPLACE(@def, N'(i.ms_ticks - i.sqlserver_start_time_ms_ticks)', N''))) / LEN(N'(i.ms_ticks - i.sqlserver_start_time_ms_ticks)') <> 2
+    OR (LEN(REPLACE(@def, N'(i.ms_ticks - i.sqlserver_start_time_ms_ticks)', N'')) - LEN(REPLACE(REPLACE(@def, N'(i.ms_ticks - i.sqlserver_start_time_ms_ticks)', N''), N'i.sqlserver_start_time', N''))) / LEN(N'i.sqlserver_start_time') < 6
+    OR (LEN(@def) - LEN(REPLACE(@def, N'@sh_session_time = s.create_time,', N''))) / LEN(N'@sh_session_time = s.create_time,') <> 1
+    OR CHARINDEX(N'dbo.overnight_events_reader', @def) = 0
+    BEGIN
+        THROW 51215, N'restart: the installed procedure has not the two tick count readings, the instance start in the gain readings, and the one read of create_time that the copy of restart 1d replaces.', 1;
+    END;
+
+    SELECT
+        @def = STUFF(@def, CHARINDEX(N'dbo.overnight_events_reader', @def), LEN(N'dbo.overnight_events_reader'), N'dbo.oer_restart_reader_gain');
+
+    SELECT
+        @def =
+            REPLACE
+            (
+                @def,
+                N'(i.ms_ticks - i.sqlserver_start_time_ms_ticks)',
+                N'(DATEDIFF_BIG(MILLISECOND, CONVERT(datetime2(3), N''' + REPLACE(CONVERT(varchar(23), @fix_start, 121), ' ', 'T') + N''', 126), SYSUTCDATETIME()) + 400)'
+            );
+
+    SELECT
+        @def = REPLACE(@def, N'i.sqlserver_start_time', N'CONVERT(datetime2(3), N''' + REPLACE(CONVERT(varchar(23), @fix_start, 121), ' ', 'T') + N''', 126)');
+
+    SELECT
+        @def = REPLACE(@def, N'@sh_session_time = s.create_time,', N'@sh_session_time = CONVERT(datetime2(3), N''' + REPLACE(CONVERT(varchar(23), @fix_create, 121), ' ', 'T') + N''', 126),');
+
+    DROP PROCEDURE IF EXISTS dbo.oer_restart_reader_gain;
+
+    EXECUTE sys.sp_executesql
+        @def;
+
+    SELECT
+        @s = CONVERT(nvarchar(30), @before_restart, 126) + N'Z';
+
+    EXECUTE dbo.oer_restart_reader_gain
+        @since = @s,
+        @server_time_zone = N'UTC',
+        @output = 'none',
+        @result_json = @r OUTPUT;
+
+    SELECT
+        @covered_from = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
+
+    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+    OR ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @covered_from, DATEADD(MILLISECOND, 400, @fix_create))), 2000000) > 50
+    BEGIN
+        SELECT
+            @fail_message =
+                N'restart: a copy of the reader with a create_time of ' +
+                REPLACE(CONVERT(varchar(23), @fix_create, 121), ' ', 'T') +
+                N'+00:00 and a gain of 400 ms did not state create_time plus the gain as its start. status ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
+                N', covered_from ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
+                N', first file of the new run ' +
+                REPLACE(CONVERT(varchar(23), @first_utc, 121), ' ', 'T') +
+                N'+00:00, current file time ' +
+                REPLACE(CONVERT(varchar(23), @cur_utc, 121), ' ', 'T') +
+                N'+00:00, reason ' +
+                ISNULL(CONVERT(nvarchar(500), JSON_VALUE(@r, '$.parts.deadlocks.reason')), N'(none)') +
+                N'.';
+
+        THROW 51214, @fail_message, 1;
+    END;
+
+    DROP PROCEDURE dbo.oer_restart_reader_gain;
+
+    RAISERROR(N'PASS restart 1d: a start read with a gain above 0 is create_time plus the gain, not create_time and not the time of the file', 0, 1) WITH NOWAIT;
 
     /* A window that starts after the restart is covered */
     SELECT
@@ -764,6 +925,9 @@ SELECT
     RAISERROR(N'PASS restart 2: a window that starts after a restart of system_health is covered from @since', 0, 1) WITH NOWAIT;
 END TRY
 BEGIN CATCH
+    /* The copy of restart 1d is dropped whatever failed */
+    DROP PROCEDURE IF EXISTS dbo.oer_restart_reader_gain;
+
     /* system_health runs again whatever failed */
     IF NOT EXISTS
     (

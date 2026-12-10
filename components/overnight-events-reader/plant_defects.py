@@ -908,11 +908,50 @@ PLANTS = [
         "IF DATEADD(SECOND, 1, @sh_started_utc) > @since_utc\n",
         1,
         "restart",
-        # test-restart.sql, restart 1b, which comes before restart 2 (that one would fail too). The windows of
-        # restart 1 start before the start, so they read not_collected from this reader as they should. The first
-        # pass puts the window of 1b 400 ms after the start, so it fails there. The forced pass puts it 1600 ms after
-        # the first file and reads covered from this reader, which is why plant 86 does not show that pass.
-        51209,
+        # test-restart.sql, restart 1b where the first pass has the bound of 250 ms (error 51209): that pass
+        # puts the window of 1b 400 ms after the start, so it fails there, before 1c. Where the first pass has
+        # the bound of 1500 ms there is one pass and 1b puts the window 1650 ms after the first file, which this
+        # reader reads covered (the forced pass is not run there, and would read covered too), so restart 1c
+        # catches it (error 51213): its window is 100 ms after the start the reader states, which is
+        # before the start plus 1 second whatever the branch. Restart 1 comes before both and reads
+        # not_collected from this reader as it should.
+        (51209, 51213),
+    ),
+    (
+        87,
+        "the deadlock part reads a window that starts less than 250 ms after the start of the session as before the start: it compares @since with the start plus 250 ms, so a window 100 ms after the start of a restarted session reads not_collected instead of covered from @since (#196). The same reader with 350 ms is caught the same way, since 400 ms of restart 1b is after both",
+        "IF @sh_started_utc > @since_utc\n",
+        "IF DATEADD(MILLISECOND, 250, @sh_started_utc) > @since_utc\n",
+        1,
+        "restart",
+        # Restart 1b puts its window 400 ms after the start (1650 ms on the branch of 1500 ms), which is after the
+        # start plus 250 ms and plus 350 ms, so it passes this reader on both branches. Restart 1c puts the window
+        # 100 ms after the start the reader states, on every build and branch, so it is the case that catches it.
+        51213,
+    ),
+    (
+        88,
+        "the deadlock part reads its start without the gain of the tick count over the clock: the candidate start c is not create_time plus the gain, so the start is the later of create_time and the time of the file the session writes to now (#196)",
+        "                            @sh_cand_utc = DATEADD(MILLISECOND, CONVERT(integer, @tick_gain_ms), @sh_started_utc);\n",
+        "                            @sh_cand_utc = NULL;\n",
+        1,
+        "restart",
+        # On a build whose tick count lags the clock (a gain of 0 or less, as on Windows) the reader has no gain and
+        # reads create_time, so this reader is the real one and no window of restart 1 to 2 can tell them apart, on
+        # either bound branch. Restart 1d runs a copy of the reader with a gain of its own on every build, so it is
+        # the case that catches it (error 51214). test.sql case 25 (error 51272) catches it too.
+        51214,
+    ),
+    (
+        89,
+        "the deadlock part reads create_time as the start of system_health: the candidate start from the gain and from the time of the file is never taken (#196)",
+        "                    IF @sh_cand_utc > @sh_started_utc\n",
+        "                    IF 1 = 0\n",
+        1,
+        "restart",
+        # As plant 88, the real reader reads create_time on a build with no gain, so only the copy of restart 1d
+        # shows this reader, on every build (error 51214). test.sql case 25 catches it too (error 51271).
+        51214,
     ),
 ]
 
@@ -1029,6 +1068,10 @@ def sql_expected_text(expected):
     return " or ".join("case %d, error %d" % pair for pair in sql_expected(expected))
 
 
+def restart_expected_text(expected):
+    return " or ".join(str(number) for number in (expected if isinstance(expected, tuple) else (expected,)))
+
+
 def run_plant(args, runner, folder, source, plant, notes):
     """(ok, line). A plant that is not applicable on this build counts as ok, with a NOT APPLICABLE line."""
     number, defect, old, new, times, kind, expected = plant
@@ -1063,12 +1106,13 @@ def run_plant(args, runner, folder, source, plant, notes):
             code, out = run_sql(runner, [RESTART])
             match = re.search(r"^Msg (\d+), Level \d+", out, re.M)
             got = int(match.group(1)) if match else None
-            if code != 0 and "RESTART TEST PASSED" not in out and got == expected:
+            allowed = expected if isinstance(expected, tuple) else (expected,)
+            if code != 0 and "RESTART TEST PASSED" not in out and got in allowed:
                 return True, "CAUGHT %s: test-restart.sql error %d" % (label, got)
             if got is None:
                 detail = "the test passed" if "RESTART TEST PASSED" in out else "exit %d, no error number: %s" % (code, out.strip()[-300:])
             else:
-                detail = "error %d, expected %d" % (got, expected)
+                detail = "error %d, expected %s" % (got, restart_expected_text(expected))
             return False, "NOT CAUGHT %s: test-restart.sql %s" % (label, detail)
         code, out = run_events(args)
         fails = [line for line in out.splitlines() if line.startswith("FAIL ")]
@@ -1151,6 +1195,15 @@ def self_test():
         ("a restart plant whose test passes is not caught", 86, (0, "RESTART TEST PASSED"), (0, ""), [], "NOT CAUGHT "),
         ("a restart plant whose test crashes with no error number is not caught", 86, (1, "Sqlcmd: Error: lost connection"), (0, ""), [], "NOT CAUGHT "),
         ("a restart plant with its error number but exit 0 is not caught", 86, (0, "Msg 51209, Level 16, State 1, Server x, Line 650"), (0, ""), [], "NOT CAUGHT "),
+        ("plant 86 is caught by restart 1c where the first pass has the bound of 1500 ms (#196)", 86, (1, "Msg 51213, Level 16, State 1, Server x, Line 700\nrestart: x"), (0, ""), [], "CAUGHT "),
+        ("plant 86 is not caught by the copy of restart 1d", 86, (1, "Msg 51214, Level 16, State 1, Server x, Line 700\nrestart: x"), (0, ""), [], "NOT CAUGHT "),
+        ("plant 87 is caught by restart 1c", 87, (1, "Msg 51213, Level 16, State 1, Server x, Line 700\nrestart: x"), (0, ""), [], "CAUGHT "),
+        ("plant 87 is not caught by restart 1b, which the reader passes", 87, (1, "Msg 51209, Level 16, State 1, Server x, Line 650\nrestart: x"), (0, ""), [], "NOT CAUGHT "),
+        ("plant 87 whose test passes is not caught", 87, (0, "RESTART TEST PASSED"), (0, ""), [], "NOT CAUGHT "),
+        ("plant 88 is caught by the copy of restart 1d", 88, (1, "Msg 51214, Level 16, State 1, Server x, Line 800\nrestart: x"), (0, ""), [], "CAUGHT "),
+        ("plant 88 is not caught by restart 1c", 88, (1, "Msg 51213, Level 16, State 1, Server x, Line 700\nrestart: x"), (0, ""), [], "NOT CAUGHT "),
+        ("plant 89 is caught by the copy of restart 1d", 89, (1, "Msg 51214, Level 16, State 1, Server x, Line 800\nrestart: x"), (0, ""), [], "CAUGHT "),
+        ("plant 89 whose test passes is not caught", 89, (0, "RESTART TEST PASSED"), (0, ""), [], "NOT CAUGHT "),
     ]
     folder = tempfile.mkdtemp(prefix="oer-self-test-")
     failures = 0
@@ -1322,7 +1375,7 @@ def main():
             if kind == "sql":
                 how = "test.sql " + sql_expected_text(expected)
             elif kind == "restart":
-                how = "test-restart.sql error %d" % expected
+                how = "test-restart.sql error " + restart_expected_text(expected)
             else:
                 how = "test_events.py: " + expected
             if number in NOT_APPLICABLE:
