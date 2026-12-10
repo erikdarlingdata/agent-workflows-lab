@@ -115,7 +115,7 @@ class TheFlow(unittest.TestCase):
         # The fixed text may name the number that was not found, as a number. The agent's own sentences must not go out.
         self.assertNotIn("head blocker", json.dumps(row["submit_file"]))
         self.assertNotIn("head blocker", row["report_md"])
-        self.assertIn("None of the text the agent wrote is sent", row["submit_file"]["summary"])
+        self.assertIn("The summary that the agent wrote is not sent", row["submit_file"]["summary"])
 
     def test_a_collector_gap_is_needs_person_and_the_investigation_is_never_called(self):
         row = self.rows["collector-gap"]

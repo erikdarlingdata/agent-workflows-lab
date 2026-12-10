@@ -163,8 +163,9 @@ def evidence_rows(submit):
     return [[item["tool"], item["key_numbers"], item["basis"]] for item in json.loads(submit["evidence"])]
 
 
-# Lite's maskLiterals setting masks the text between two apostrophes as a SQL literal when a report is read back, so
-# a fixed sentence with an apostrophe loses text (#214: the closing sentence was read back as "agent'?'"). A right single
+# Lite's maskLiterals setting masks the text from an apostrophe to the next one (or to the end of the text when there is
+# no next one) as a SQL literal when a report is read back, so one unclosed apostrophe in a fixed sentence cuts the
+# text (#214: the closing sentence was read back as "agent'?'"). A right single
 # quotation mark is checked too, so a reworded sentence cannot swap one for the other.
 APOSTROPHES = ("'", chr(0x2019))
 
@@ -174,6 +175,20 @@ def apostrophe_problems(submit):
     whose text is the fixed text of the step: the agent's own text may hold any character."""
     return [f"{name} holds an apostrophe: {submit[name][:200]!r}"
             for name in ("root_cause", "summary", "evidence") if any(mark in submit[name] for mark in APOSTROPHES)]
+
+
+# A fixed text names the numbers, fields, values, tools and parts that the agent wrote, each in a checked shape and
+# each marked as one the step could not check. So a sentence that says none of the agent's text is sent is false on
+# those submits: the closing sentence says only that the summary is not sent (the second seat's review of the #214 fix).
+NONE_OF_THE_TEXT_IS_SENT = re.compile(r"\b(none|no|nothing)\b[^.]*\b(text|words|write-up)\b[^.]*\bsent\b", re.IGNORECASE)
+
+
+def false_claim_problems(submit):
+    """One line for each sentence of a fixed-text submit that claims none of the agent's text is sent. Call it only for
+    a submit whose text is the fixed text of the step."""
+    return [f"{name} claims none of the text is sent: {sentence!r}"
+            for name in ("root_cause", "summary") for sentence in re.split(r"(?<=\.) ", submit[name])
+            if NONE_OF_THE_TEXT_IS_SENT.search(sentence)]
 
 
 def summary_is_the_agents(submit, case_input):
@@ -231,6 +246,7 @@ def case_problems(output, expect, case_input):
         problems.append(f"the verdict {submit['verdict']!r} goes out with a text that is not the agent's")
     if not text_is_the_agents:
         problems.extend(apostrophe_problems(submit))
+        problems.extend(false_claim_problems(submit))
     if "evidence" in expect and evidence_rows(submit) != expect["evidence"]:
         problems.append(f"evidence is {evidence_rows(submit)!r}, expected {expect['evidence']!r}")
     if "evidence_count" in expect and len(evidence_rows(submit)) != expect["evidence_count"]:
@@ -755,7 +771,12 @@ class CaseTests(unittest.TestCase):
                 fixed += 1
                 with self.subTest(case=name, agent_text_refused=refused):
                     self.assertEqual(apostrophe_problems(submit), [])
+                    self.assertEqual(false_claim_problems(submit), [])
         self.assertGreater(fixed, 100, "too few cases send the fixed text for this test to mean anything")
+        # The check itself: it finds the two wordings that said none of the text is sent, and not the closing sentence.
+        for old in ("None of the agent" + chr(0x2019) + "s text is sent.", "None of the text the agent wrote is sent."):
+            self.assertEqual(len(false_claim_problems({"root_cause": "Could not check. " + old, "summary": "x"})), 1, old)
+        self.assertEqual(false_claim_problems({"root_cause": report.CLOSING, "summary": report.CLOSING}), [])
         for text in (report.CLOSING, report.SHORT_FIXED_TEXT, report.NO_PARTS_TEXT, report.GENERIC_PART, report.GENERIC_TOOL, report.GENERIC_FIELD):
             self.assertFalse(any(mark in text for mark in APOSTROPHES), text)
 

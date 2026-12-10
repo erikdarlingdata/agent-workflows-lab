@@ -49,7 +49,7 @@
       "Could not check.",
       "(status not_collected)",
       "The investigation did not run.",
-      "None of the text the agent wrote is sent."
+      "The summary that the agent wrote is not sent."
     ],
     "status": "ok",
     "continue": true
