@@ -188,11 +188,6 @@ STEP_OF = {"pick": "investigation-request-pick", "claim": "oncall-claim", "windo
            "investigation": "investigation-step", "investigation_check": "oncall-investigation-check",
            "check_input": "morning-check-check-input", "number_check": "number-check", "report": "investigation-report",
            "local": "oncall-write-report", "submit": "oncall-submit", "submit_effect": "run-ledger"}
-# Driver cases that the file's run does not take: the interpreter does not read start_run's decision (already_succeeded is the
-# driver's end with no work), which is beyond GW31 and GW34, so the file's run would do the whole night again.
-NOT_FOR_FILE = {"driver-already-succeeded": "the interpreter does not read the decision of start_run"}
-
-
 class FileFlow:
     """oncall.py's place for one run of workflows/oncall.json through engines/langgraph/interpreter.py (#148 part 8a): the same
     build_graph, run_config and run_end that run_graph calls on the hand graph. The `$run` input is the config's settings."""
@@ -326,7 +321,7 @@ def failing(call):
     return make
 
 
-ALREADY_RUN = "already-run-1"
+ALREADY_RUN = "alreadyrun1"  # letters and digits: the interpreter takes no other execution id
 
 
 def succeeded_before():
@@ -439,7 +434,7 @@ def check(name, module=None):
 
 
 def file_cases():
-    return [n for n in list(FIXTURE["cases"]) + list(DRIVER_CASES) + [SUBMIT_504] if n not in NOT_FOR_FILE]
+    return [n for n in list(FIXTURE["cases"]) + list(DRIVER_CASES) + [SUBMIT_504]]
 
 
 def check_file(name, flow=None):
@@ -559,6 +554,34 @@ PLANTS = {
 }
 
 
+# name -> ([(text of workflows/oncall.json, its planted text), ...], the case that must fail through the file). The on_false words
+# that the file's stops rest on (GW34, #148 part 8a round 1): each pin is a case of the fixture that fails when the word changes.
+FILE_PLANTS = {
+    "file check_input with the default stop": ([('"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "go_on", ',
+                                                  '"id": "check_input", "step": "morning-check-check-input", "when": "investigation", ')],
+                                                "check-input-fails"),
+    "file check_input with end": ([('"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "go_on"',
+                                     '"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "end"')],
+                                   "check-input-fails"),
+    "file to_gate with go_on": ([('"id": "to_gate", "step": "morning-check-lite-to-gate", "on_false": "end"',
+                                   '"id": "to_gate", "step": "morning-check-lite-to-gate", "on_false": "go_on"')], "to-gate-stops"),
+    "file finding with go_on": ([('"id": "finding", "step": "investigation-request-to-finding", "on_false": "end"',
+                                   '"id": "finding", "step": "investigation-request-to-finding", "on_false": "go_on"')], "finding-stops"),
+}
+
+
+def planted_file(name, folder):
+    """A copy of workflows/oncall.json with the plant's text changes, each of which must match once; returns its path."""
+    text = WORKFLOW_FILE.read_text(encoding="utf-8")
+    for old, new in FILE_PLANTS[name][0]:
+        if text.count(old) != 1:
+            raise AssertionError(f"plant {name}: the text occurs {text.count(old)} times in workflows/oncall.json")
+        text = text.replace(old, new)
+    path = Path(folder) / "oncall.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def planted(name):
     """A copy of the oncall module with the plant's text changes, each of which must match once."""
     path = LANGGRAPH / "oncall.py"
@@ -587,8 +610,13 @@ def run_checks(argv):
     if "--case" in argv:
         names = [argv[argv.index("--case") + 1]]
     if "--plants" in argv or "--plant" in argv:
-        plants = [argv[argv.index("--plant") + 1]] if "--plant" in argv else list(PLANTS)
+        plants = [argv[argv.index("--plant") + 1]] if "--plant" in argv else list(PLANTS) + list(FILE_PLANTS)
         for name in plants:
+            if name in FILE_PLANTS:
+                with tempfile.TemporaryDirectory() as folder:
+                    problem = check_file(FILE_PLANTS[name][1], FileFlow(planted_file(name, folder)))
+                flags.append((f"plant {name}", problem is not None, f"{FILE_PLANTS[name][1]}, {problem}"))
+                continue
             problem = check(PLANTS[name][1], planted(name))
             flags.append((f"plant {name}", problem is not None, f"{PLANTS[name][1]}, {problem}"))
     else:

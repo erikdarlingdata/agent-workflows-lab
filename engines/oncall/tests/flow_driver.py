@@ -146,10 +146,13 @@ class LedgerStub:
 class Case:
     """One case of the fixture: how the night is changed, whether another agent claimed first, the text of the model and how the
     allow list of the agent is changed. `model` is a function of the finding that returns the text of the answer, or None when the
-    model must not be called."""
+    model must not be called. `runner` is added to the runner config of the case (a limit of the agent step), and `commands` maps a
+    step name to the command that stands in for the step, as the wrappers of oncall-write-report and oncall-submit do (#148, part 8a:
+    a case that stops a step the night cannot stop)."""
 
-    def __init__(self, name, model=None, mutate=None, preclaim=False, tools=None):
+    def __init__(self, name, model=None, mutate=None, preclaim=False, tools=None, runner=None, commands=None):
         self.name, self.model, self.mutate, self.preclaim, self.tools = name, model, mutate, preclaim, tools
+        self.runner, self.commands = runner or {}, commands or {}
 
 
 def edit_json(path, change):
@@ -176,6 +179,14 @@ def with_collector_gap(night_dir):
     edit_json(night_dir / "get_collection_log.json", change)
 
 
+def with_hints_that_are_no_list(night_dir):
+    """The claim answer with brief.hints as text: investigation-request-to-finding refuses it (bad_input), and no step before it
+    reads the hints."""
+    def change(doc):
+        doc["_"]["brief"]["hints"] = "not a list"
+    edit_json(night_dir / "claim_investigation_request.json", change)
+
+
 def model_text(wait):
     """The model's answer for a finding, from its summary and the wait it cites."""
     def answer(finding):
@@ -197,6 +208,15 @@ CASES = [
     Case("already-claimed", preclaim=True),
     Case("correct-tool-allowed", model=model_text(67300), tools=["correct_investigation_report"]),
     Case("earlier-report-number", model=model_text(88888), mutate=with_earlier_report),
+    # The stops that the file's on_false words decide (#148 part 8a, GW34): each is a case that the file's run must take as the
+    # reference driver does, so a changed word in workflows/oncall.json fails one.
+    # check-input answers unavailable after an investigation that went on (tool_data cut at a limit of 200 bytes): on_false go_on, so
+    # the run goes on to the report and number-check, which has a `when` on check-input, does not run.
+    Case("check-input-fails", model=model_text(67300), runner={"max_tool_data_bytes": 200}),
+    # morning-check-lite-to-gate stops (a precondition, as it answers a bad input): on_false end, so the run ends with no report.
+    Case("to-gate-stops", commands={"morning-check-lite-to-gate": ["python", "engines/oncall/tests/gate_stops.py"]}),
+    # investigation-request-to-finding stops (bad_input): on_false end, so the run ends with no report.
+    Case("finding-stops", mutate=with_hints_that_are_no_list),
 ]
 
 
@@ -215,8 +235,10 @@ def environment(case, tmp, tools=None, reports=None):
     runner_config = tmp / "runner.json"
     runner_config.write_text(json.dumps({
         "lite_mcp_url": url, "lite_token_command": [sys.executable, "-c", f"print('{TOKEN}')"],
-        "claude_command": [sys.executable, str(HERE / "model_wrapper.py")], "model": "replay"}), encoding="utf-8")
+        "claude_command": [sys.executable, str(HERE / "model_wrapper.py")], "model": "replay", **case.runner}), encoding="utf-8")
     steps = step_runner.load_steps(STEPS_FILE)
+    for name, command in case.commands.items():
+        steps[name] = {**steps[name], "command": command}
     for name, wrapper in (("oncall-write-report", "write_report_to.py"), ("oncall-submit", "submit_to.py")):
         steps[name] = {**steps[name], "command": ["python", "engines/oncall/tests/" + wrapper]}
     reports = Path(reports) if reports else tmp / "reports"
@@ -586,7 +608,7 @@ def second_run_setup(env, ledger):
 
 
 def generate():
-    """The whole fixture: the six cases, and a second run with no open request, each from a fresh replay."""
+    """The whole fixture: the cases of CASES, and a second run with no open request, each from a fresh replay."""
     cases = {c.name: play(c) for c in CASES}
     cases["second-run-no-open-request"] = play(CASES[0], after=second_run_setup)
     return {"format": 1, "night": NIGHT, "engine": ENGINE, "workflow_name": WORKFLOW, "agent_id": oc.load_config()["agent_id"],
