@@ -1,0 +1,54 @@
+{
+ "id": "pm-10811",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10811,
+ "event": "ready",
+ "head_sha": "f4a40cf8d30eb8943ce4e70b8c9eeba65fba2813",
+ "base_sha": "93ed7ee5ad732732d9e6ae08343ac02041e9a568",
+ "diff_files": 2,
+ "diff_lines": 124,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "blocker",
+   "summary": "The drain clear is never saved, so the run stalls.",
+   "where": "",
+   "found_by": [
+    "claude",
+    "sol",
+    "grok",
+    "gemini"
+   ],
+   "verified": true
+  },
+  {
+   "id": "F2",
+   "severity": "should-fix",
+   "summary": "The drain pass falls into the one-time rewrite and overwrites an intact boundary day.",
+   "where": "",
+   "found_by": [
+    "sol",
+    "grok",
+    "gemini"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "Slice or long-day copy on drain (not verified)",
+   "found_by": [
+    "gemini"
+   ]
+  },
+  {
+   "summary": "1 speculative item",
+   "found_by": [
+    "muse"
+   ]
+  }
+ ],
+ "source": "catches.md line 234"
+}

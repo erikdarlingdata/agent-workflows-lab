@@ -1,0 +1,41 @@
+{
+ "id": "pm-10786",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10786,
+ "event": "ready",
+ "head_sha": "0a9af90677d96bc656fd781d25ed7c9105e4b11f",
+ "base_sha": "ab6a6285f072df0199a1d625b28aadafcdadc57b",
+ "diff_files": 3,
+ "diff_lines": 141,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "The 5 s test can pass on a FORCE kill when the checkpoint is slow, because elapsed time includes the drop.",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "False-red item raised earlier by claude, confirmed with the mechanism by all 3",
+   "found_by": [
+    "claude"
+   ]
+  },
+  {
+   "summary": "Admin connection per drop (low)",
+   "found_by": []
+  },
+  {
+   "summary": "3 nits",
+   "found_by": []
+  }
+ ],
+ "source": "catches.md line 216"
+}

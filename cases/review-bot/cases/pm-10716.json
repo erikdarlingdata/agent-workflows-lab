@@ -1,0 +1,51 @@
+{
+ "id": "pm-10716",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10716,
+ "event": "ready",
+ "head_sha": "5484890670b8d7a8f15a03405e738b7ba7e0480f",
+ "base_sha": "1140d07ec2602da2d825f2df8b22cbdb60f9acb0",
+ "diff_files": 3,
+ "diff_lines": 314,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "Green CI restored the PR's own trial caches, so a cache from the PR itself can mask the result (checked through the caches API).",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "Checkout vs dev-build file-time race can hide an edit",
+   "found_by": [
+    "gemini",
+    "sol"
+   ]
+  },
+  {
+   "summary": ".gitattributes is outside the cache key",
+   "found_by": [
+    "sol",
+    "gemini"
+   ]
+  },
+  {
+   "summary": "2 unclear items",
+   "found_by": [
+    "gemini"
+   ]
+  },
+  {
+   "summary": "3 nits",
+   "found_by": []
+  }
+ ],
+ "source": "catches.md line 181"
+}

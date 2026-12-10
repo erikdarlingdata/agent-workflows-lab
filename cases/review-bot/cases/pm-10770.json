@@ -1,0 +1,39 @@
+{
+ "id": "pm-10770",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10770,
+ "event": "ready",
+ "head_sha": "a86ea1630f623fb0f0ed952a0fcfbc2519c7164c",
+ "base_sha": "4eea79d979b2e42860060c888e600574e88d9252",
+ "diff_files": 12,
+ "diff_lines": 377,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "Mutual-nearest matching leaves a run with its own collection at zero, which suppresses or clears the alert.",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "ILIKE folds ASCII only",
+   "found_by": [
+    "sol"
+   ]
+  },
+  {
+   "summary": "1 nit",
+   "found_by": [
+    "muse"
+   ]
+  }
+ ],
+ "source": "catches.md line 198"
+}

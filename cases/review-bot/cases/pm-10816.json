@@ -1,0 +1,39 @@
+{
+ "id": "pm-10816",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10816,
+ "event": "ready",
+ "head_sha": "7238f2668f2afa23ccac067f6d454f28b53b5ddf",
+ "base_sha": "bfa953871946a4d06abca3ed3c3cb0a67bf609c2",
+ "diff_files": 4,
+ "diff_lines": 149,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "Unlock on an already-dead session sets the copy-lock-release flag, so the wrong cause is logged.",
+   "where": "",
+   "found_by": [
+    "sol",
+    "grok",
+    "gemini"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "2 low items",
+   "found_by": [
+    "sol"
+   ]
+  },
+  {
+   "summary": "1 nit and 2 speculative items",
+   "found_by": []
+  }
+ ],
+ "source": "catches.md line 237"
+}

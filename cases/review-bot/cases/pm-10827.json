@@ -1,0 +1,31 @@
+{
+ "id": "pm-10827",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10827,
+ "event": "ready",
+ "head_sha": "088e2e13ee6fd05d89a8abe7e1521b1d053fd46e",
+ "base_sha": "ecae70e200c29fc279bf2057b97ea5e61f410a2b",
+ "diff_files": 1,
+ "diff_lines": 35,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "The new 'as_of replay reads nothing later' claim is false for maintenance tags.",
+   "where": "",
+   "found_by": [
+    "sol"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "3 new nits",
+   "found_by": []
+  }
+ ],
+ "source": "catches.md line 244"
+}

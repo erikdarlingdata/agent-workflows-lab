@@ -1,0 +1,62 @@
+{
+ "id": "pm-10794",
+ "repo": "erikdarlingdata/PerformanceMonitor",
+ "pr": 10794,
+ "event": "ready",
+ "head_sha": "ab5aded9e704a3c5ec9adf92890eda53830cfde0",
+ "base_sha": "d1b231ae080a9b846ce99b6f190baabd35f1e76b",
+ "diff_files": 6,
+ "diff_lines": 527,
+ "group": "should-fix",
+ "reach": "github-only",
+ "known_findings": [
+  {
+   "id": "F1",
+   "severity": "should-fix",
+   "summary": "A link reads back nothing because server_name is missing from the args.",
+   "where": "",
+   "found_by": [
+    "sol",
+    "gemini"
+   ],
+   "verified": true
+  },
+  {
+   "id": "F2",
+   "severity": "should-fix",
+   "summary": "The plan-correction page misses the row.",
+   "where": "",
+   "found_by": [
+    "sol",
+    "grok",
+    "muse"
+   ],
+   "verified": true
+  },
+  {
+   "id": "F3",
+   "severity": "should-fix",
+   "summary": "Duplicate plan-correction links are emitted per hash.",
+   "where": "",
+   "found_by": [
+    "gemini"
+   ],
+   "verified": true
+  }
+ ],
+ "unverified_findings": [
+  {
+   "summary": "Spill link older than 96 h hits the hourly tier where spills is null (partly verified)",
+   "found_by": [
+    "sol",
+    "grok",
+    "gemini"
+   ]
+  },
+  {
+   "summary": "1 low and 2 nits",
+   "found_by": []
+  }
+ ],
+ "source": "catches.md line 222"
+}
