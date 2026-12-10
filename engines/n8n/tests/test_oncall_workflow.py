@@ -571,40 +571,30 @@ SANDBOX_NAME = re.compile(r"\b(process|require)\b")
 INDEX_THEN_OPTIONAL = re.compile(r"\[\s*[A-Za-z_$][\w$]*\s*\]\s*\?\.")
 
 
-def case_static(wf):
-    """The rules that no run shows: the credentials, the trigger, the settings against config.json, the limits of the nodes, the
-    names of the steps, and a graph with no node that is never reached and no If with one way."""
+def static_problems(wf, step_limits, lite_tools, triggers):
+    """The rules of an export that no run shows and that do not depend on the workflow: the credentials of the runner calls, the
+    limits of the nodes against `step_limits` ({step name: seconds}), the calls of Lite that `lite_tools` allows, a schedule that is the
+    only node saved switched off, the names and versions of the node types, no process or require in an expression, no index read
+    followed by ?., every node reached from `triggers`, and the shape of each If. The change review export
+    (test_change_review_workflow.py) uses it too."""
     problems = []
     nodes = {n["name"]: n for n in wf["nodes"]}
     for n in wf["nodes"]:
         if n["type"].endswith("httpRequest"):
             step = n["parameters"]["url"].rsplit("/", 1)[-1]
-            if not n["parameters"]["url"].startswith("http://host.docker.internal:5199/steps/") or step not in STEP_LIMITS:
+            if not n["parameters"]["url"].startswith("http://host.docker.internal:5199/steps/") or step not in step_limits:
                 problems.append(f"{n['name']}: {n['parameters']['url']} is not a step of steps.json")
                 continue
             if n["parameters"]["method"] != "POST" or n["credentials"] != {"httpHeaderAuth": {"id": "stepRunnerKey0001", "name": "Step runner key"}}:
                 problems.append(f"{n['name']}: must POST with the credential Step runner key")
-            if n["parameters"]["options"]["timeout"] <= STEP_LIMITS[step] * 1000:
+            if n["parameters"]["options"]["timeout"] <= step_limits[step] * 1000:
                 problems.append(f"{n['name']}: the wait of the node must be longer than the limit of the step")
             if n.get("onError") != "continueRegularOutput" or n["parameters"]["options"]["response"]["response"].get("neverError") is not True:
                 problems.append(f"{n['name']}: a refusal must be an answer to read")
-        if n["type"].endswith("mcpClient") and n["parameters"]["tool"]["value"] != flow_driver.LIST_TOOL:
-            problems.append(f"{n['name']}: the only call of Lite that the engine makes is {flow_driver.LIST_TOOL}")
+        if n["type"].endswith("mcpClient") and n["parameters"]["tool"]["value"] not in lite_tools:
+            problems.append(f"{n['name']}: the only call of Lite that the engine makes is {' or '.join(lite_tools)}")
         if n.get("disabled") and n["type"] != "n8n-nodes-base.scheduleTrigger":
             problems.append(f"{n['name']}: only the schedule is saved switched off")
-    hook = nodes["Run by webhook"]
-    if (hook["parameters"].get("authentication") != "headerAuth" or hook["parameters"].get("path") != "oncall" or
-            hook["credentials"]["httpHeaderAuth"]["name"] != "Morning check webhook key"):
-        problems.append("the webhook needs Header Auth with the credential Morning check webhook key")
-    schedule = nodes["Every minute"]
-    if schedule.get("disabled") is not True or schedule["parameters"]["rule"]["interval"] != [
-            {"field": "minutes", "minutesInterval": CONFIG["poll_minutes"]}]:
-        problems.append("the schedule is switched off and fires every poll_minutes of config.json")
-    rows = {r["name"]: r["value"] for r in nodes["Settings"]["parameters"]["assignments"]["assignments"]}
-    if json.loads(rows["families"][4:-3]) != CONFIG["families"] or int(rows["max_brief_bytes"][4:-3]) != CONFIG["max_brief_bytes"]:
-        problems.append("Settings must hold the families and max_brief_bytes of engines/oncall/config.json")
-    if rows["ledger_run_key"] != "={{ 'n8n:' + $execution.id }}":
-        problems.append("the run key is n8n:<execution id>")
     out = wf["connections"]
     for source, ways in out.items():
         for target in [c["node"] for outs in ways["main"] for c in outs] + ([] if source in nodes else [source]):
@@ -619,7 +609,7 @@ def case_static(wf):
             problems.append(f"{n['name']}: an expression names process or require, which the sandbox of n8n does not give")
         if INDEX_THEN_OPTIONAL.search(json.dumps(n["parameters"])):
             problems.append(f"{n['name']}: an expression reads an index by a name and then uses ?., which n8n 2.50.7 read as undefined")
-    reached, todo = set(), ["Run by webhook", "Every minute"]
+    reached, todo = set(), list(triggers)
     while todo:
         name = todo.pop()
         if name not in reached:
@@ -637,6 +627,27 @@ def case_static(wf):
             if (len(c["conditions"]) != 1 or (operator.get("type"), operator.get("operation")) != ("boolean", "true") or
                     c.get("combinator") != "and" or c["options"].get("typeValidation") != "strict"):
                 problems.append(f"{n['name']}: an If is one condition, boolean is true, combinator and, strict types")
+    return problems
+
+
+def case_static(wf):
+    """The rules that no run shows, for the on-call export: the general ones (static_problems), the trigger, the schedule and the
+    settings against config.json."""
+    problems = static_problems(wf, STEP_LIMITS, [flow_driver.LIST_TOOL], ["Run by webhook", "Every minute"])
+    nodes = {n["name"]: n for n in wf["nodes"]}
+    hook = nodes["Run by webhook"]
+    if (hook["parameters"].get("authentication") != "headerAuth" or hook["parameters"].get("path") != "oncall" or
+            hook["credentials"]["httpHeaderAuth"]["name"] != "Morning check webhook key"):
+        problems.append("the webhook needs Header Auth with the credential Morning check webhook key")
+    schedule = nodes["Every minute"]
+    if schedule.get("disabled") is not True or schedule["parameters"]["rule"]["interval"] != [
+            {"field": "minutes", "minutesInterval": CONFIG["poll_minutes"]}]:
+        problems.append("the schedule is switched off and fires every poll_minutes of config.json")
+    rows = {r["name"]: r["value"] for r in nodes["Settings"]["parameters"]["assignments"]["assignments"]}
+    if json.loads(rows["families"][4:-3]) != CONFIG["families"] or int(rows["max_brief_bytes"][4:-3]) != CONFIG["max_brief_bytes"]:
+        problems.append("Settings must hold the families and max_brief_bytes of engines/oncall/config.json")
+    if rows["ledger_run_key"] != "={{ 'n8n:' + $execution.id }}":
+        problems.append("the run key is n8n:<execution id>")
     return problems
 
 

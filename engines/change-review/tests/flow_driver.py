@@ -12,8 +12,9 @@ process with ledger_step.sqlcmd_call over the stub, wrapped as the runner wraps 
   cr_ledger.py (start_run, begin_step, finish_step) and the finish_run of ledger_step.pick_run_status, and records each answer.
 * The agent steps (12 and 13) are left out: `agent` of change-note is null, so a note says that no explanation was written. They have
   their own tests (components/investigation-step, change-note).
-* The components change-candidates, change-samples, change-verdict and change-note have no entry in steps.json, so the driver adds
-  one for each, and runs the two write steps through write_to.py so that no file lands under reports/.
+* The components change-candidates, change-samples, change-verdict and change-note have entries in steps.json and steps-no-server.json
+  (the driver reads the second). The driver runs the run report step through write_run_report_to.py, and the note step in this
+  process, so that no file lands under reports/.
 
 Where #147 has no word the driver uses cr_ledger's: `ledger_failed` for a ledger call that was not answered ok, and `step_failed` for
 a step that gave no output. Every ledger answer is read. A finish_step that the ledger refuses ends the set ledger_failed and the run
@@ -57,12 +58,6 @@ TOKEN = "change-review-test-token"
 WORKFLOW = cr_ledger.WORKFLOW
 STEPS_FILE = ROOT / "engines" / "step-runner" / "steps-no-server.json"
 PARITY = HERE / "parity.json"
-LOCAL_STEPS = {
-    "change-candidates": ["python", "components/change-candidates/change_candidates.py"],
-    "change-samples": ["python", "components/change-samples/change_samples.py"],
-    "change-verdict": ["python", "components/change-verdict/change_verdict.py"],
-    "change-note": ["python", "components/change-note/change_note.py"],
-}
 GATE_COLLECTORS = ["server_config"]
 
 
@@ -335,8 +330,6 @@ def environment(case, tmp, kind="note", reports=None):
         case.runner(runner_doc)
     runner_config.write_text(json.dumps(runner_doc), encoding="utf-8")
     steps = step_runner.load_steps(STEPS_FILE)
-    for name, command in LOCAL_STEPS.items():
-        steps[name] = {"name": name, "command": command, "timeout_seconds": 60}
     steps["change-review-write-run-report"] = {**steps["change-review-write-run-report"],
                                                "command": ["python", "engines/change-review/tests/write_run_report_to.py"]}
     if case.step_edit:

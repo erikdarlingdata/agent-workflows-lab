@@ -90,8 +90,9 @@ class Run:
             return self.ev.value(text, item, self.seen, prev, self.execution_id, self.clock() if self.clock else None, self.resume_url)
         return text
 
-    def run(self, start="Settings"):
-        queue = [(start, [{}], "trigger")]
+    def run(self, start="Settings", item=None):
+        """`item` is what the trigger hands to the first node (the webhook's {body, ...}); the default is an empty item."""
+        queue = [(start, [{} if item is None else item], "trigger")]
         try:
             while queue:
                 name, items, prev = queue.pop(0)
