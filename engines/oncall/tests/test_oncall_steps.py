@@ -30,6 +30,7 @@ import oncall_claim  # noqa: E402
 import oncall_window  # noqa: E402
 import oncall_submit  # noqa: E402
 import oncall_write_report  # noqa: E402
+import oncall_investigation_check  # noqa: E402
 import mc_common as mc  # noqa: E402
 import claude_cli  # noqa: E402
 import lite_replay  # noqa: E402
@@ -448,8 +449,9 @@ class TheReport(unittest.TestCase):
 
 class TheEnds(unittest.TestCase):
     # Every stop that the flow driver can make, as (status, outcome): the answer of a step that stopped (the outcomes of
-    # engines/oncall/README.md), the three words that the driver names itself (investigation_failed, step_failed, ledger_failed)
-    # and the two ends of begin_step (already_submitted, submit_in_progress). The ends are the ruling on PR 161: only submitted
+    # engines/oncall/README.md), the two words that the driver names itself (investigation_failed, ledger_failed), the runner-made
+    # stop of a step that gave no output (error, outcome null: GW33 point 3 on #148) and the two ends of begin_step
+    # (already_submitted, submit_in_progress). The ends are the ruling on PR 161: only submitted
     # and already_submitted succeed, a stop with ok or empty before the submit is incomplete, and a stop with error, unavailable
     # or precondition, or with a word that is not listed, is failed.
     STOPS = [
@@ -457,7 +459,7 @@ class TheEnds(unittest.TestCase):
         (("ok", "already_succeeded"), "incomplete"), (("empty", "claim_refused"), "incomplete"),
         (("empty", "no_request"), "incomplete"), (("ok", "submit_in_progress"), "incomplete"),
         (("error", "submit_refused"), "failed"), (("error", "submit_failed"), "failed"), (("error", "window_failed"), "failed"),
-        (("error", "write_failed"), "failed"), (("error", "step_failed"), "failed"), (("error", "claim_failed"), "failed"),
+        (("error", "write_failed"), "failed"), (("error", None), "failed"), (("error", "claim_failed"), "failed"),
         (("error", "investigation_failed"), "failed"), (("error", "ledger_failed"), "failed"),
         (("precondition", "submit_not_served"), "failed"), (("precondition", "bad_input"), "failed"),
         (("precondition", "investigation_failed"), "failed"), (("precondition", "report_not_made"), "failed"),
@@ -496,9 +498,79 @@ class TheRunner(unittest.TestCase):
                     self.assertEqual(doc["output"]["outcome"], "bad_input")
 
 
+class TheInvestigationCheck(unittest.TestCase):
+    """GW33 point 4 on #148: oncall-investigation-check is the rule that the flow driver had in its own code. The run stops, with
+    no report, when the investigation's continue is not true and its status is error or precondition or it gave no output."""
+
+    def check(self, **doc):
+        return oncall_investigation_check.run(doc, CONFIG)
+
+    def stops_with(self, out, status):
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), (status, False, "investigation_failed"), out)
+
+    def goes_on(self, out):
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, None), out)
+
+    def test_each_status_word_with_continue_false_stops_only_for_error_and_precondition(self):
+        for word in mc.STATUS_WORDS:
+            with self.subTest(status=word):
+                out = self.check(investigation={"status": word, "continue": False})
+                if word in ("error", "precondition"):
+                    self.stops_with(out, word)
+                else:
+                    self.goes_on(out)
+
+    def test_continue_true_goes_on_for_every_status_word(self):
+        for word in mc.STATUS_WORDS:
+            with self.subTest(status=word):
+                self.goes_on(self.check(investigation={"status": word, "continue": True}))
+
+    def test_a_continue_that_is_not_the_boolean_true_is_not_a_continue(self):
+        for value in (False, None, "true", 1):
+            with self.subTest(value=value):
+                self.stops_with(self.check(investigation={"status": "error", "continue": value}), "error")
+        self.stops_with(self.check(investigation={"status": "error"}), "error")
+
+    def test_an_answer_with_no_status_word_stops_with_error(self):
+        for answer in ({"continue": False}, {"status": None, "continue": False}, {}):
+            with self.subTest(answer=answer):
+                self.stops_with(self.check(investigation=answer), "error")
+
+    def test_no_output_stops_with_error_whether_the_key_is_null_or_left_out(self):
+        self.stops_with(self.check(investigation=None), "error")
+        self.stops_with(self.check(), "error")
+        for not_an_object in ([], "text", 7):
+            with self.subTest(value=not_an_object):
+                self.stops_with(self.check(investigation=not_an_object), "error")
+
+    def test_the_stop_holds_the_step_own_word_and_a_field_that_is_not_read_is_refused(self):
+        out = self.check(investigation=None)
+        self.assertEqual(out["outcome"], "investigation_failed")
+        self.assertEqual(oc.ledger_end(out["status"], out["outcome"]), "failed")
+        bad = self.check(investigation=None, extra=1)
+        self.assertEqual((bad["status"], bad["continue"], bad["outcome"]), ("precondition", False, "bad_input"))
+
+    def test_the_runner_runs_the_step_and_reads_its_exit_code_from_continue(self):
+        for steps_file in ("steps.json", "steps-no-server.json"):
+            steps = step_runner.load_steps(ROOT / "engines" / "step-runner" / steps_file)
+            for body, cont, code in ((b"{}", False, 1), (b'{"investigation": null}', False, 1),
+                                     (b'{"investigation": {"status": "unavailable", "continue": false}}', True, 0)):
+                with self.subTest(file=steps_file, body=body):
+                    http_status, doc = step_runner.run_step(steps["oncall-investigation-check"], "oncall-investigation-check", body, ROOT)
+                    self.assertEqual((http_status, doc["continue"], doc["exit_code"]), (200, cont, code), doc)
+
+
 class Plants(unittest.TestCase):
     """Each rule has a defective copy here, made by patching the step. The case that guards the rule must fail on it, and the same
     case passes on the unchanged step in the classes above."""
+
+    @staticmethod
+    def stops_for_every_word_but_ok():
+        return mock.patch.object(oncall_investigation_check, "STOPS_ON", ("error", "precondition", "unavailable", "not_collected"))
+
+    @staticmethod
+    def stops_for_error_only():
+        return mock.patch.object(oncall_investigation_check, "STOPS_ON", ("error",))
 
     @staticmethod
     def skips_the_tool_list():
@@ -659,8 +731,10 @@ class Plants(unittest.TestCase):
             ("the proposed fix is not written", self.the_fix_is_dropped(), TheReport, "test_the_two_files_are_written_with_the_report_and_a_fix_marked_for_a_person"),
             ("any text names a file", self.any_request_id_names_a_file(), TheReport, "test_a_request_id_that_is_not_a_guid_names_no_file"),
             ("a refused submit ends the run as a success", self.a_refused_submit_ends_the_run_as_succeeded(), TheEnds, "test_each_stop_has_the_ledger_end_of_r5"),
+            ("the check stops for unavailable and not_collected", self.stops_for_every_word_but_ok(), TheInvestigationCheck, "test_each_status_word_with_continue_false_stops_only_for_error_and_precondition"),
+            ("the check stops for error only", self.stops_for_error_only(), TheInvestigationCheck, "test_each_status_word_with_continue_false_stops_only_for_error_and_precondition"),
         ]
-        self.assertEqual(len(plants), 21)
+        self.assertEqual(len(plants), 23)
         for description, patch, case_class, method in plants:
             with self.subTest(plant=description):
                 self.assertTrue(self.caught(case_class, method, patch), f"the planted defect '{description}' passed its case")

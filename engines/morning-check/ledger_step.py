@@ -283,6 +283,10 @@ def pick_run_status(doc, workflow):
                      INCOMPLETE_OUTCOMES (on-call, R5 on #126) and no failing one -> incomplete, an empty list, an item that is not
                      a word of the workflow or any other word -> failed (CR6a and CR7 on #147 for change-review: held is such a
                      word, and change review never ends incomplete)
+      stop_outcome   on-call only, no outcomes, a report that went on and a stop with ok or empty: the stop's outcome by outcomes_end,
+                     so a word of no table and null -> failed (GW32, GW33 point 2 on #148)
+      went_on        on-call only, no outcomes, a report that went on and no stop -> succeeded: a file's flow sends stop null when every
+                     entry went on (GW33 point 1 on #148)
       report_ok      a report that went on: findings_complete the boolean true -> succeeded, otherwise incomplete (the three wirings)
       no_report      a stop with ok or empty and no report, for a workflow with a report step (REPORT_WORKFLOWS) -> failed: the
                      report step runs after start_run on every path, so its answer is missing
@@ -313,10 +317,13 @@ def pick_run_status(doc, workflow):
         return outcomes_end(outcomes, workflow), "outcomes"
     # GW32 on #148: a file's on-call flow sends {stop, report} and no `outcomes` (a file cannot build a list of words). The report
     # step of on-call has no findings_complete, so report_ok below would end every submitted run incomplete. The outcome of a clean
-    # stop that is a word of the on-call tables decides, by outcomes_end, as it does in the outcomes row.
-    if (outcomes is None and report is not None and workflow == "oncall" and isinstance(stop, dict)
-            and stop.get("outcome") in CLEAN_OUTCOMES["oncall"] + INCOMPLETE_OUTCOMES["oncall"]):
-        return outcomes_end([stop["outcome"]], workflow), "stop_outcome"
+    # stop decides, by outcomes_end, as it does in the outcomes row: a word of no table, and null, end the run failed (GW33 point 2).
+    if outcomes is None and report is not None and workflow == "oncall" and isinstance(stop, dict):
+        return outcomes_end([stop.get("outcome")], workflow), "stop_outcome"
+    # GW33 point 1: a file's flow sends stop null when every entry went on, so a report that went on with no stop and no outcomes is
+    # a run that went through. In a file a stop is the only way a run ends early. For on-call alone: the morning check keeps report_ok.
+    if outcomes is None and report is not None and workflow == "oncall" and stop is None:
+        return "succeeded", "went_on"
     if report is not None:
         return ("succeeded" if findings_are_complete(report) else "incomplete"), "report_ok"
     if stop is not None and workflow in REPORT_WORKFLOWS:

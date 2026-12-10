@@ -1043,10 +1043,30 @@ def check_finish_run_new_form_a_stop_with_no_report_ends_failed_for_a_workflow_w
     for outcome, word in (("submitted", "succeeded"), ("already_submitted", "succeeded"), ("submit_in_progress", "incomplete")):
         problems += word_of(f"oncall stop {outcome}, report went on", word, "stop_outcome", workflow="oncall", stop=stop_with("ok", outcome),
                             report=report_with())
-    problems += word_of("oncall stop with a word of no table, report went on", "incomplete", "report_ok", workflow="oncall",
-                        stop=stop_with("ok", "differs"), report=report_with())
+    # GW33 point 2: a word of no table, and null, end the run failed, as R5 and oc_common.ledger_end do.
+    for status in ("ok", "empty"):
+        for outcome in ("differs", "reported", None):
+            problems += word_of(f"oncall stop {status} {outcome}, report went on", "failed", "stop_outcome", workflow="oncall",
+                                stop=stop_with(status, outcome), report=report_with())
     problems += word_of("morning-check stop submitted, report went on", "incomplete", "report_ok", stop=stop_with("ok", "submitted"),
                         report=report_with())
+    return problems
+
+
+def check_finish_run_new_form_oncall_with_no_stop_and_a_report_that_went_on_ends_succeeded():
+    """GW33 point 1: a file's on-call flow sends stop null when every entry went on, and the report of on-call has no
+    findings_complete. The went_on row ends that run succeeded, and the morning check with the same body keeps report_ok."""
+    problems = word_of("oncall, no stop, report went on", "succeeded", "went_on", workflow="oncall", stop=None, report=report_with())
+    problems += word_of("morning-check, no stop, same report", "incomplete", "report_ok", workflow="morning-check", stop=None,
+                        report=report_with())
+    problems += word_of("morning-check, no stop, complete report", "succeeded", "report_ok", workflow="morning-check", stop=None,
+                        report=REPORT_COMPLETE)
+    # the row is for a report that went on: a report that did not, a stop that is not clean and a list of outcomes keep their rows.
+    failed_report = {"exit_code": 1, "output": None}
+    problems += word_of("oncall, no stop, report did not go on", "failed", "report_failed", workflow="oncall", stop=None, report=failed_report)
+    problems += word_of("oncall, no stop, no report", "failed", "nothing_ran", workflow="oncall", stop=None, report=None)
+    problems += word_of("oncall, no stop, outcomes win", "failed", "outcomes", workflow="oncall", stop=None, report=report_with(),
+                        outcomes=["differs"])
     return problems
 
 
@@ -1675,6 +1695,24 @@ def report_went_on_with_an_exit_code_that_equals_zero(report):
             and output.get("continue") is True)
 
 
+def report_ok_of(doc):
+    return ("succeeded" if ledger_step.findings_are_complete(doc["report"]) else "incomplete"), "report_ok"
+
+
+def pick_without_the_went_on_row(doc, workflow):
+    word, row = REAL_PICK(doc, workflow)
+    return report_ok_of(doc) if row == "went_on" else (word, row)
+
+
+def pick_with_the_word_test_of_stop_outcome(doc, workflow):
+    """The old stop_outcome row: it decided only for a word of the on-call tables, so any other word fell to report_ok."""
+    word, row = REAL_PICK(doc, workflow)
+    known = ledger_step.CLEAN_OUTCOMES["oncall"] + ledger_step.INCOMPLETE_OUTCOMES["oncall"]
+    if row == "stop_outcome" and doc["stop"].get("outcome") not in known:
+        return report_ok_of(doc)
+    return word, row
+
+
 def pick_with_a_clean_stop_failed(doc, workflow):
     word, row = REAL_PICK(doc, workflow)
     return ("failed", row) if row == "clean_stop" else (word, row)
@@ -2020,6 +2058,11 @@ DEFECTS = [
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
     ("the report is read before the outcomes", "pick_run_status", pick_with_the_report_before_the_outcomes,
      "check_finish_run_new_form_oncall_outcomes_follow_r5"),
+    # GW33 points 1 and 2: the went_on row, and the stop_outcome row with no word test.
+    ("the went_on row is missing", "pick_run_status", pick_without_the_went_on_row,
+     "check_finish_run_new_form_oncall_with_no_stop_and_a_report_that_went_on_ends_succeeded"),
+    ("stop_outcome keeps its word test", "pick_run_status", pick_with_the_word_test_of_stop_outcome,
+     "check_finish_run_new_form_a_stop_with_no_report_ends_failed_for_a_workflow_with_a_report_step"),
     ("a run with nothing ends succeeded", "pick_run_status", pick_with_nothing_ran_succeeded,
      "check_finish_run_new_form_a_run_with_no_stop_report_or_outcomes_ends_failed"),
     ("every new form ends succeeded", "pick_run_status", pick_that_always_succeeds,
@@ -2050,7 +2093,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 116)  # 107 on main before this branch, 6 of change review and 3 of the n8n on-call part
+        self.assertEqual(len(DEFECTS), 118)  # 107 on main before this branch, 6 of change review, 3 of the n8n on-call part and 2 of GW33
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:
