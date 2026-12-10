@@ -4065,6 +4065,18 @@
               "name": "authorization",
               "value": "={{ $('Wait for approval').last().json.headers.authorization ?? ('Bearer ' + (typeof $('Wait for approval').last().json.body === 'string' ? JSON.parse($('Wait for approval').last().json.body) : $('Wait for approval').last().json.body).token) }}",
               "type": "string"
+            },
+            {
+              "id": "53ef2b37-2ba2-50fd-b2c7-42022a2ee3af",
+              "name": "resume_check",
+              "value": "={{ $('Check resume').last().json.output ?? null }}",
+              "type": "object"
+            },
+            {
+              "id": "8e2b6ae1-e3ce-5776-8834-7b4d688d33d3",
+              "name": "wait_ran_out",
+              "value": "={{ false }}",
+              "type": "boolean"
             }
           ]
         },
