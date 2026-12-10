@@ -790,7 +790,7 @@ class RuleCases(unittest.TestCase):
 
     def test_the_builder_refuses_a_file_the_checker_refuses_with_the_reason_of_the_checker_and_a_manual_run_input_named_iter(self):
         # #222: a ledger.report that is a path (GW22a), and a duplicate id, which the builder's own check words differently.
-        check = BUILDER.checker()
+        check = load(ROOT / "components" / "workflow-spec" / "check_workflow.py", "check_workflow_for_the_builder_test")
         names = check.load_names()
         for report in ("write.output", "window", "$now", "nothing"):
             doc = copy.deepcopy(DOC)
