@@ -258,7 +258,17 @@ def state_key_ids_refused(module):
     refuse.append(("stop", {"doc": file_of([W, loop_of("each", [{"id": "stop", "step": "number-check", "in": "s"}])], [WRITE])}))
     accept = [(i, {"doc": file_of([W, {"id": i, "step": "number-check"}], [WRITE])}) for i in ["Stop", "stop_x", "x_", "decide"]]
     accept.append(("morning-check.json", {"path": ROOT / "workflows" / "morning-check.json"}))
-    return verdicts(module, refuse, accept, lambda n: f"a state key of the interpreter: {n}")
+    # GW38: check_workflow.py refuses these ids first, so the interpreter's own refusal (the second guard) is reached only with a
+    # checker that accepts the file. The stand-in checker says ok for any file; the real one is tested in test_engine_ids.py.
+    with tempfile.TemporaryDirectory() as d:
+        stand_in = Path(d) / "accepts_any_file.py"
+        stand_in.write_text('print(\'{"status": "ok", "continue": true, "reasons": []}\')\n', encoding="utf-8")
+        real = module.CHECKER
+        module.CHECKER = stand_in
+        try:
+            return verdicts(module, refuse, accept, lambda n: f"a state key of the interpreter: {n}")
+        finally:
+            module.CHECKER = real
 
 
 def when_null_skips(module):

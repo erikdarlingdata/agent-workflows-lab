@@ -73,6 +73,23 @@ Each rule has one valid and one refused file under `tests/`, and the test plants
 | `section-order` | A path in a section that reads an id of a later section (`parts` reads `report`, `report` reads `approval.then`), and a `ledger.run_key`, `ledger.scheduled_for` or `ledger.started_by` that reads one, and a `ledger.report` that is an id of `approval.then` (or `decide`). |
 | `ledger-start-after` | A `start_after` that is not a step of `parts`, or is inside a loop, in `report` or in `approval.then`. |
 | `approval-after` | An `approval.after` that is not a step in `parts` or `report`. |
+| `engine-id` | An id that an engine keeps for itself (GW38), at any depth. The list is below. |
+
+## Ids an engine keeps for itself
+
+The rule (GW38): the checker refuses every id that any engine keeps for itself, from one list (`ENGINE_IDS` and `ENGINE_ID_PATTERNS` in `check_workflow.py`), with the engine that keeps each name. The reason names the engine. An engine may keep its own refusal as a second guard, but it adds no name the checker does not have. A test in each engine's own tests builds a file with every name that engine keeps and checks that the checker refuses it, so a new engine name with no checker entry fails there. The approval step's own id, `decide`, is not on the list: `unique-id` keeps it as before. No file in `workflows/` uses any of these names.
+
+| Engine | Names it keeps | Where it comes from |
+|---|---|---|
+| langgraph | `wait_for_approval`, `start_run`, `finish_run`, `stopped` | `ENGINE_NODES` of `engines/langgraph/interpreter.py`, the nodes of the graph |
+| langgraph | `request`, `stop`, `answer`, `resume_check`, `call_check`, `ran_out` | `STATE_KEYS` of the interpreter, the keys of the graph's state |
+| langgraph | any id that starts with `_` | the rest of `STATE_KEYS` (`_run_at`, `_start` and the others), the `_begin_<id>` node and the `_began_<id>` key of an effect, and the `START` and `END` of the graph |
+| windmill | `engine_run`, `start_run`, `finish_run`, `run_stop`, `run_failed`, `wait_loop`, `wait_for_approval`, `answer`, `check_resume`, `wait_end`, `decide_input`, `stop` | `RESERVED` of `engines/windmill/workflow_flow.py` |
+| windmill | `run_failed_stop`, `parts_end`, `report_runs`, `finish_run_stopped`, `start_run_stopped`, `finish_run_continues`, `start_run_continues`, `approval_after` | the other module ids that `build()` makes with a fixed name |
+| windmill | `arm<N>_export` (`arm1_export`, `arm2_export` and so on) | the module that exports the ids of a numbered arm in `build()` |
+| n8n | `Schedule`, `Stopped` | the node names of `engines/n8n/generate.py` that are one word. Every other node name of the generator holds a space or a comma, which an id cannot |
+
+A name that an engine makes from an id of the file is not on the list. The n8n names hold a comma (`<id>, loop`), so no id can meet them. A Windmill module id such as `<id>_skipped` meets another id only when two ids of one file differ by that suffix, and the builder refuses that file as a second guard (`module()` in `workflow_flow.py`). The checker does not yet refuse it.
 
 ## Limits
 

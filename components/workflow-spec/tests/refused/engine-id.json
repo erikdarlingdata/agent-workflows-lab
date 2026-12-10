@@ -1,0 +1,16 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "stopped", "tool": "list_servers"},
+  {"id": "each", "for_each": "stopped.output.servers", "as": "srv", "do": [{"id": "answer", "step": "collection-health-gate"}]}
+ ],
+ "report": [
+  {"id": "_x", "step": "morning-check-write-report"},
+  {"id": "arm2_export", "step": "morning-check-write-report"},
+  {"id": "Schedule", "step": "morning-check-write-report"}
+ ]
+}
