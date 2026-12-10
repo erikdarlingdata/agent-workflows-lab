@@ -1,0 +1,29 @@
+{
+ "description": "A step that wrote no JSON object leaves its reason on stderr, which the runner gives back as stderr_tail. The failed read carries the last line of it that is not blank, as the hand graph does (#702, #192).",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": ["deadlocks"],
+  "schedules": {
+   "deadlocks": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}}
+  },
+  "logs": [
+   {
+    "row": {"server": "test-server-1", "display_name": null, "collector": "deadlocks"},
+    "log": {"exit_code": 1, "status": "error", "continue": false, "output": null, "error": "the step exited with 1", "stderr_tail": "Traceback (most recent call last):\n  first line\nValueError: bad input\n\n"}
+   }
+  ]
+ },
+ "expect": {
+  "status": "error",
+  "continue": true,
+  "gate_input": {
+   "runs": [],
+   "read_errors": [
+    {"source": "deadlocks", "message": "get_collection_log answered error: the log read gave no answer: ValueError: bad input"}
+   ]
+  }
+ }
+}

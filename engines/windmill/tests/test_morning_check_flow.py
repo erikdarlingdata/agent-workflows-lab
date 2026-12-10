@@ -170,6 +170,16 @@ def file_problems(paths):
     return problems
 
 
+def built_modules(modules):
+    """Every module of a flow that workflow_flow.py built, with those inside a branch or a loop."""
+    for m in modules:
+        yield m
+        v = m["value"]
+        arms = [b["modules"] for b in v["branches"]] + [v["default"]] if v["type"] == "branchone" else [v.get("modules", [])]
+        for arm in arms:
+            yield from built_modules(arm)
+
+
 def windmill_files():
     return sorted(p for p in WINDMILL.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
 
@@ -228,6 +238,11 @@ class TheFlow(unittest.TestCase):
 
     def test_every_inline_script_is_beside_the_flow_and_uses_the_standard_library_only(self):
         used = {inline_file(p[0]["module"]) for p in modules_of(FLOW).values()} - {None}
+        # The scripts that only the flow built from the workflow file runs (workflow_flow.py, part 6a of #148) sit beside the
+        # hand flow's: each one must be run by the built flow, so a script that nothing runs is still found.
+        built = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_scripts").build(
+            json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
+        used |= {inline_file(m) for m in built_modules(built["value"]["modules"])} - {None}
         beside = {p.name for p in FLOW_DIR.glob("*.py")}
         self.assertEqual(used, beside)
         for name in sorted(beside):

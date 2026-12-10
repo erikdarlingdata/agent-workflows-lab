@@ -277,6 +277,29 @@ def case_finish_step_refused(wf):
             differences("finish_step answer", got["ledger"][2]["answer"]["status"], "error"))
 
 
+LOG_TEXT = {
+    "line": "the log read gave no answer: the log tool refused the read (test)",
+    "none": "the log read gave no answer: the step stopped and gave no line that says why",
+}
+
+
+def case_failed_log_read(wf, mode):
+    """#210: a log read that stops with no collection_log makes the text of #192 in the entry that goes to the gate, the stop line of
+    the answer (mode line) or the text for no line (mode none), the text of the driver and of the morning check, and each collector
+    of the window has it."""
+    want = flow_driver.play(CASES["submitted-report"], read_gives=mode)
+    got = play(wf, "submitted-report", read_gives=mode)
+    problems = differences("failed read " + mode, as_fixture(got), want)
+    gate = [c for c in got["calls"] if c["step"] == "morning-check-lite-to-gate"]
+    if len(gate) != 1:
+        return problems + [f"failed read {mode}: {len(gate)} calls of the gate mapping, expected 1"]
+    reads = [c["body"]["collector"] for c in got["calls"] if c["step"] == "morning-check-read-collection-log"]
+    logs = gate[0]["body"]["collection_logs"]
+    texts = {collector: logs.get(collector) for collector in reads}
+    return problems + differences("failed read " + mode + " text", texts,
+                                  {collector: {"status": "error", "message": LOG_TEXT[mode]} for collector in reads})
+
+
 NOT_SENT = {
     "submit_refused": {"status": "error", "continue": False, "outcome": "submit_refused"},
     "submit_not_served": {"status": "precondition", "continue": False, "outcome": "submit_not_served"},
@@ -368,6 +391,10 @@ KNOWN_TYPE_VERSIONS = {"@n8n/n8n-nodes-langchain.mcpClient": 1.1, "n8n-nodes-bas
 # The offline run evaluates each expression in `node`, where process and require exist. The expression of n8n runs in a sandbox
 # that has neither, so the offline run would pass a node that fails in n8n.
 SANDBOX_NAME = re.compile(r"\b(process|require)\b")
+# The live run on n8n 2.50.7 (#133): inside a callback, `$json.logs[i]?.output` read undefined for every i, so each log read
+# became the fixed "gave no answer" text and the gate answered could not check. The same read in node returns the element, so
+# no offline case sees it. The form `($json.logs[i] ?? {}).output` returned the element in n8n, so the export uses it.
+INDEX_THEN_OPTIONAL = re.compile(r"\[\s*[A-Za-z_$][\w$]*\s*\]\s*\?\.")
 
 
 def case_static(wf):
@@ -416,6 +443,8 @@ def case_static(wf):
             problems.append(f"{n['name']}: a step is called with a body")
         if SANDBOX_NAME.search(json.dumps(n["parameters"])):
             problems.append(f"{n['name']}: an expression names process or require, which the sandbox of n8n does not give")
+        if INDEX_THEN_OPTIONAL.search(json.dumps(n["parameters"])):
+            problems.append(f"{n['name']}: an expression reads an index by a name and then uses ?., which n8n 2.50.7 read as undefined")
     reached, todo = set(), ["Run by webhook", "Every minute"]
     while todo:
         name = todo.pop()
@@ -449,6 +478,15 @@ def body_replace(name, old, new):
         assert old in p["jsonBody"], (name, old)
         p["jsonBody"] = p["jsonBody"].replace(old, new)
     return change
+
+
+def bare_log_text(wf):
+    """The plant of #210: the node writes the sentence of a failed log read with no stop line, as it did before."""
+    p = node(wf, "Lite to gate input")["parameters"]
+    text, n = re.subn(r"message: 'the log read gave no answer: ' \+ Array\.from\(.*\)\.slice\(0, 1224\)\.join\(''\)",
+                      "message: 'the log read gave no answer'", p["jsonBody"], flags=re.S)
+    assert n == 1
+    p["jsonBody"] = text
 
 
 def row_replace(name, row, old, new):
@@ -485,7 +523,8 @@ PLANTS = [
     ("the gate is ignored", condition_replace("Gate passed?", "$('Gate').first().json.output?.continue === true", "true"), ("row", "collector-gap")),
     ("the gate is not given to the report", body_replace("Report", "gate: $('Gate').first().json.output ?? null", "gate: null"), ("row", "collector-gap")),
     ("the number check is skipped", reroute("Check passed?", 0, "Report"), ("row", "invented-number")),
-    ("the collection logs are not merged into the entry", body_replace("Lite to gate input", "r.collector, $json.logs[i]?.output?.collection_log ??", "r.collector, null ??"), ("row", "submitted-report")),
+    ("the collection logs are not merged into the entry", body_replace("Lite to gate input", "r.collector, ($json.logs[i] ?? {}).output?.collection_log ??", "r.collector, null ??"), ("row", "submitted-report")),
+    ("a log is read by an index and ?. as n8n 2.50.7 read as undefined", body_replace("Lite to gate input", "($json.logs[i] ?? {}).output?.collection_log", "$json.logs[i]?.output?.collection_log"), ("static", None)),
     ("a refused claim goes on", condition_replace("Claimed?", "$json.output?.continue === true", "true"), ("row", "already-claimed")),
     ("an empty poll goes on", condition_replace("Request picked?", "$json.output?.continue === true", "true"), ("row", "second-run-no-open-request")),
     ("the submit has no effect key", reroute("Report written?", 0, "Submit"), ("row", "submitted-report")),
@@ -514,6 +553,8 @@ PLANTS = [
     ("finish_step finished sends attempt 1", body_replace("Finish step, finished", "attempt: $('Begin submit').first().json.output.attempts", "attempt: 1"), ("attempt", None)),
     ("finish_step failed sends attempt 1", body_replace("Finish step, failed", "attempt: $('Begin submit').first().json.output.attempts", "attempt: 1"), ("attempt", None)),
     ("an already succeeded run is read as a ledger failure", condition_replace("Already succeeded?", "=== 'already_succeeded'", "=== 'never'"), ("succeeded", None)),
+    ("a failed log read with a stop line writes the bare sentence", bare_log_text, ("failedlog", "line")),
+    ("a failed log read with no stop line writes the bare sentence", bare_log_text, ("failedlog", "none")),
     ("a connection names a node that is not there", lambda wf: wf["connections"]["Submit"]["main"][0][0].update(node="Submit sent"), ("static", None)),
     ("a node has a version that the export was not made with", lambda wf: node(wf, "Settings").update(typeVersion=99), ("static", None)),
     ("an If has an operator that does not exist", lambda wf: node(wf, "Window ok?")["parameters"]["conditions"]["conditions"][0]["operator"].update(operation="bogus"), ("static", None)),
@@ -546,6 +587,8 @@ def run_case(wf, kind, arg):
         return guarded(case_attempt_of_a_takeover, wf)
     if kind == "succeeded":
         return guarded(case_already_succeeded, wf)
+    if kind == "failedlog":
+        return guarded(case_failed_log_read, wf, arg)
     return guarded(case_static, wf)
 
 
@@ -596,6 +639,11 @@ class Wiring(unittest.TestCase):
 
     def test_a_run_key_that_already_succeeded_stops_with_no_finish_run(self):
         self.check("succeeded")
+
+    def test_a_failed_log_read_writes_the_text_of_the_driver_with_the_stop_line_or_the_no_line_text(self):
+        for mode in LOG_TEXT:
+            with self.subTest(mode):
+                self.check("failedlog", mode)
 
 
 class Plants(unittest.TestCase):
