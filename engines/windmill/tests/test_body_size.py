@@ -10,7 +10,7 @@ and the flow stops at it like at any other error. The cases run the real scripts
   stop of the run that the fixture names (the other engines read the same file);
 - the boundary: a body of exactly the limit is sent, and one byte more is not (the runner refuses only `length > max_body_bytes`),
   for runner_step.py and for the call of wait_step.py;
-- a call with no max_body_bytes (the hand flow's) is not checked.
+- a call with no max_body_bytes is not checked.
 Each case has plants, a script or the builder with one change that the case must catch: no check, `>=` for `>`, and a builder that
 leaves the limit out of its runner modules.
 """

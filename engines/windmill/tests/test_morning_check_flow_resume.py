@@ -1,9 +1,9 @@
-"""Test of the Windmill wiring of the morning check: the resume check, run in Node.js, and the isError answer of list_servers. One of the files of the flow test (#720), which share flow_support.py.
+"""Test of the Windmill wiring of the morning check: the resume check (the end of its loop is run in Node.js), the answered field of wait_end.py (run in Python), and the isError answer of list_servers. One of the files of the flow test (#720), which share flow_support.py.
 
     python engines/windmill/tests/test_morning_check_flow_resume.py
 
 The checks, the fake servers and the data are in flow_support.py. Windmill is not started. Standard library only,
-and the cases that run Node.js are skipped without node.
+and the cases that run Node.js (ResumeCheck) are skipped without node. The other cases need no node and have no skip.
 """
 
 import base64

@@ -1,6 +1,5 @@
-"""Builds a Windmill flow from a workflow file (schema 1, components/workflow-spec/README.md) (part 6a of #148). The hand-written
-flow.json that it replaced is gone. build(doc) returns the flow in the shape of a flow.json of the wmill CLI (summary, description, value.modules,
-schema), with the text of no script in it: each module names a script of f/lab/morning_check.flow as "!inline <file>", and
+"""Builds a Windmill flow from a workflow file (schema 1, components/workflow-spec/README.md) (part 6a of #148). build(doc) returns the flow
+in the shape of a flow.json of the wmill CLI (summary, description, value.modules, schema), with the text of no script in it: each module names a script of f/lab/morning_check.flow as "!inline <file>", and
 push.py puts the text in. The file must pass components/workflow-spec/check_workflow.py first. This module decides nothing
 about the morning check and holds no logic of it: a step is a call of runner_step.py, a Lite read a call of lite_call.py.
 
@@ -15,7 +14,7 @@ The shapes, from #148 section 4 and the rulings GW13 to GW16:
   arm, the ids of its own nest, and the stop. A path reads an id where it is (results.<id>) or through the nest that holds it.
 - for_each is a forloopflow that does not stop at an item (skip_failures false). Each arm of an item ends with a record
   (loop_record.py), so the loop's result is the list of records. key and collect are one script after the loop.
-- The approval wait is the whileloopflow of the hand flow: the suspend step, the answer, the check, the end of the round.
+- The approval wait is a whileloopflow, `wait_loop`: the suspend step, the answer, the check, the end of the round.
 - $now is read once per step run, in a module of its own before the step (`<id>_now`). $run_at and $run_key come from engine_run.
 
 THE PATH RULE, written once (field-2's rule, GW13). A value that a module takes is one of:
@@ -24,7 +23,7 @@ THE PATH RULE, written once (field-2's rule, GW13). A value that a module takes 
   - a plain path and `?? {}`, for a whole body read from a step that goes on (GW20);
 and nothing else. plain_problems(expr) says what is wrong with an expression. The only other expressions are the fixed templates:
 a branch test (a plain path === true, branch_problems), a loop iterator (a plain path), the clock of $now (NOW), and the end of
-the wait (STOP_AFTER_IF) and its retry (RETRY_IF), copied from the hand flow.
+the wait (STOP_AFTER_IF) and its retry (RETRY_IF).
 """
 import importlib.util
 import json
@@ -50,8 +49,8 @@ SUSPEND = {"required_events": 1, "timeout": 7260, "continue_on_disapprove_timeou
 STEP_SECONDS = {"morning-check-run-ledger": 100, "run-ledger": 100, "morning-check-read-collection-log": 330, "investigation-step": 420,
                 "query-variants": 270, "morning-check-write-report-with-ledger": 190, "fix-test": 375}
 TOOL_SECONDS = 60
-# The Lite tools whose call the hand flow makes with is_error_fails true: lite_call.py then reads an isError answer as a failed call
-# and hides the token from the result (#696). Only List servers has it in the hand flow, as its text holds the servers.
+# The Lite tools whose call is made with is_error_fails true: lite_call.py then reads an isError answer as a failed call
+# and hides the token from the result (#696). Only List servers has it, as its text holds the servers.
 ERROR_FAILS = {"list_servers"}
 RETRY_SECONDS = 2
 RUNNER = {"runner_url": "$var:f/lab/step_runner_url", "runner_key": "$var:f/lab/step_runner_key"}
