@@ -440,8 +440,8 @@
     {
      "answer": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "continue": true,
       "gate_entries": {
@@ -451,12 +451,11 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "get_query_store_duration_trend failed: LiteCallError: the answer of get_query_store_duration_trend is not a JSON object: no recording of get_query_store_duration_trend for server lab-f in night lab-change-1: the night holds the trend of quer",
        "get_server_properties gives no sqlserver_start_time, so the start time is not known"
       ],
       "server": "lab-f",
       "server_start": null,
-      "status": "unavailable"
+      "status": "ok"
      },
      "body": {
       "as_of": "2026-03-10T12:00:00Z",
@@ -918,100 +917,17 @@
      "answer": {
       "continue": true,
       "metrics": {
-       "bytes": 2002,
-       "sha256": "5fcdd3767c6cda4e61178962c1797f45d2902722b3d95df4ddc11fee2b4a6558"
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
       },
-      "outcomes": [
-       {
-        "name": "wait_time_ms_per_second:SOS_SCHEDULER_YIELD",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "name": "wait_time_ms_per_second:CXPACKET",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "name": "wait_time_ms_per_second:PAGEIOLATCH_SH",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "lite_status": "error",
-        "name": "query_store_elapsed_ms_per_second",
-        "reasons": [
-         "the answer of get_query_store_duration_trend is error"
-        ],
-        "status": "error",
-        "windows": null
-       }
-      ],
+      "outcomes": {
+       "bytes": 1698,
+       "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+      },
       "reasons": [
-       "3 of 4 metrics go to change-significance.",
-       "query_store_elapsed_ms_per_second: error. the answer of get_query_store_duration_trend is error"
+       "4 of 4 metrics go to change-significance."
       ],
-      "status": "unavailable",
+      "status": "ok",
       "windows": {
        "baseline": {
         "end": "2026-03-09T08:00:00Z",
@@ -1029,8 +945,8 @@
      },
      "body": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "windows": {
        "baseline": {
@@ -1056,18 +972,18 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "ran the check for 3 metric(s)"
+       "ran the check for 4 metric(s)"
       ],
       "results": {
-       "bytes": 2577,
-       "sha256": "12663d0faa95d2a0a6e0766bed25e23aa292cd6bb6d8037289c24aa36c3ec9f1"
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
       },
       "status": "ok"
      },
      "body": {
       "metrics": {
-       "bytes": 2002,
-       "sha256": "5fcdd3767c6cda4e61178962c1797f45d2902722b3d95df4ddc11fee2b4a6558"
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
       }
      },
      "continue": true,
@@ -1077,7 +993,7 @@
      "answer": {
       "continue": true,
       "finding": {
-       "detail": "{\"change_time\": \"2026-03-09T20:00:00Z\", \"metrics\": [{\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:SOS_SCHEDULER_YIELD\"}, {\"decision\": \"regression\", \"name\": \"wait_time_ms_per_second:CXPACKET\"}, {\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:PAGEIOLATCH_SH\"}, {\"decision\": null, \"name\": \"query_store_elapsed_ms_per_second\"}], \"rows\": [{\"change_description\": \"cost threshold for parallelism changed from 50 to 5\", \"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"configuration_name\": \"cost threshold for parallelism\", \"is_advanced\": \"Yes\", \"is_dynamic\": \"Yes\", \"new_value_configured\": 5, \"new_value_in_use\": 5, \"old_value_configured\": 50, \"old_value_in_use\": 50, \"previous_capture_time\": \"2026-03-09T19:00:00.0000000Z\", \"requires_restart\": \"No\"}], \"source\": \"server_config\", \"verdict\": \"regression\", \"windows\": {\"baseline\": {\"end\": \"2026-03-09T08:00:00Z\", \"start\": \"2026-03-08T20:00:00Z\"}, \"confirm\": {\"end\": \"2026-03-10T08:00:00Z\", \"start\": \"2026-03-10T02:00:00Z\"}, \"current\": {\"end\": \"2026-03-10T02:00:00Z\", \"start\": \"2026-03-09T20:00:00Z\"}}}",
+       "detail": "{\"change_time\": \"2026-03-09T20:00:00Z\", \"metrics\": [{\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:SOS_SCHEDULER_YIELD\"}, {\"decision\": \"regression\", \"name\": \"wait_time_ms_per_second:CXPACKET\"}, {\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:PAGEIOLATCH_SH\"}, {\"decision\": \"no_change\", \"name\": \"query_store_elapsed_ms_per_second\"}], \"rows\": [{\"change_description\": \"cost threshold for parallelism changed from 50 to 5\", \"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"configuration_name\": \"cost threshold for parallelism\", \"is_advanced\": \"Yes\", \"is_dynamic\": \"Yes\", \"new_value_configured\": 5, \"new_value_in_use\": 5, \"old_value_configured\": 50, \"old_value_in_use\": 50, \"previous_capture_time\": \"2026-03-09T19:00:00.0000000Z\", \"requires_restart\": \"No\"}], \"source\": \"server_config\", \"verdict\": \"regression\", \"windows\": {\"baseline\": {\"end\": \"2026-03-09T08:00:00Z\", \"start\": \"2026-03-08T20:00:00Z\"}, \"confirm\": {\"end\": \"2026-03-10T08:00:00Z\", \"start\": \"2026-03-10T02:00:00Z\"}, \"current\": {\"end\": \"2026-03-10T02:00:00Z\", \"start\": \"2026-03-09T20:00:00Z\"}}}",
        "id": "change-916327b862f7d114",
        "kind": "change",
        "server": "lab-f",
@@ -1086,9 +1002,7 @@
       },
       "listed": {
        "improvement": [],
-       "not_judged": [
-        "query_store_elapsed_ms_per_second"
-       ],
+       "not_judged": [],
        "watch": []
       },
       "page": {
@@ -1106,8 +1020,8 @@
         }
        },
        "per_metric": {
-        "bytes": 2126,
-        "sha256": "3410961630eb1d8c53064be681969dc23277100b833d45f36ea26fbd294397da"
+        "bytes": 2328,
+        "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
        },
        "restart": {
         "counted_from": "2026-03-09T19:00:00Z",
@@ -1150,8 +1064,8 @@
        }
       },
       "per_metric": {
-       "bytes": 2126,
-       "sha256": "3410961630eb1d8c53064be681969dc23277100b833d45f36ea26fbd294397da"
+       "bytes": 2328,
+       "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
       },
       "reasons": [
        "wait_time_ms_per_second:CXPACKET is a regression."
@@ -1180,12 +1094,37 @@
        }
       },
       "results": {
-       "bytes": 2577,
-       "sha256": "12663d0faa95d2a0a6e0766bed25e23aa292cd6bb6d8037289c24aa36c3ec9f1"
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
       },
       "samples": {
-       "bytes": 2022,
-       "sha256": "93cdff056bfc45850dda091200b6ef407605a1da9fab189a6f73d61106f74d31"
+       "continue": true,
+       "metrics": {
+        "bytes": 2289,
+        "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
+       },
+       "outcomes": {
+        "bytes": 1698,
+        "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+       },
+       "reasons": [
+        "4 of 4 metrics go to change-significance."
+       ],
+       "status": "ok",
+       "windows": {
+        "baseline": {
+         "end": "2026-03-09T08:00:00Z",
+         "start": "2026-03-08T20:00:00Z"
+        },
+        "confirm": {
+         "end": "2026-03-10T08:00:00Z",
+         "start": "2026-03-10T02:00:00Z"
+        },
+        "current": {
+         "end": "2026-03-10T02:00:00Z",
+         "start": "2026-03-09T20:00:00Z"
+        }
+       }
       },
       "server": "lab-f",
       "server_start": null,
@@ -1233,12 +1172,12 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 2957,
-       "sha256": "74d4cdfcebf870e65f0d9e35827b670780595e3c323d7d19b168f2df391f501a"
+       "bytes": 3179,
+       "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
       },
       "note": {
-       "bytes": 1667,
-       "sha256": "6a68de23f67b86ff77d8386929dd8976fe5c8b36475283bc1f64aea88820a5ff"
+       "bytes": 1630,
+       "sha256": "47c8742e0d5e9b378f9079b8fc670e6828914b7804ddfbcfe52120b2504f1426"
       },
       "reasons": [
        "The note says regression, from rule regression of change-verdict."
@@ -1296,8 +1235,8 @@
        }
       },
       "verdict": {
-       "bytes": 3110,
-       "sha256": "9a4d4be7fa92e355d30878d33ef472e1122e0164c8531d5846f55c3dddfe8029"
+       "bytes": 3084,
+       "sha256": "5d8178e6f674edbd44c783a385674d6a5ee6c350876fe910d0ad5c3fca854446"
       }
      },
      "continue": true,
@@ -1326,12 +1265,12 @@
      "body": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "markdown": {
-       "bytes": 2957,
-       "sha256": "74d4cdfcebf870e65f0d9e35827b670780595e3c323d7d19b168f2df391f501a"
+       "bytes": 3179,
+       "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
       },
       "note": {
-       "bytes": 1667,
-       "sha256": "6a68de23f67b86ff77d8386929dd8976fe5c8b36475283bc1f64aea88820a5ff"
+       "bytes": 1630,
+       "sha256": "47c8742e0d5e9b378f9079b8fc670e6828914b7804ddfbcfe52120b2504f1426"
       },
       "server": "lab-f"
      },
@@ -1805,12 +1744,12 @@
    ],
    "notes": {
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.json": {
-     "bytes": 5021,
-     "sha256": "0ff80bdc12d47f0bf782f483f9ac08a664995aa8d82964fa637e74d3526e24ef"
+     "bytes": 5203,
+     "sha256": "38a0807b57066ad97aacad89b59096f336f0102ea0516574c132a9cdf18bd29b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 2957,
-     "sha256": "74d4cdfcebf870e65f0d9e35827b670780595e3c323d7d19b168f2df391f501a"
+     "bytes": 3179,
+     "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
     },
     "lab-f/e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1.json": "{\n  \"server\": \"lab-f\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"change_key\": \"e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1\",\n  \"source\": \"trace_flags\",\n  \"change_time\": \"2026-03-09T20:00:00Z\",\n  \"previous_capture_times\": [],\n  \"windows\": {\n    \"baseline\": {\n      \"start\": \"2026-03-08T20:00:00Z\",\n      \"end\": \"2026-03-09T08:00:00Z\"\n    },\n    \"current\": {\n      \"start\": \"2026-03-09T20:00:00Z\",\n      \"end\": \"2026-03-10T02:00:00Z\"\n    },\n    \"confirm\": {\n      \"start\": \"2026-03-10T02:00:00Z\",\n      \"end\": \"2026-03-10T08:00:00Z\"\n    }\n  },\n  \"rows\": [\n    {\n      \"change_time\": \"2026-03-09T20:00:00.0000000Z\",\n      \"trace_flag\": 1117,\n      \"enabled\": true\n    }\n  ],\n  \"verdict\": \"could not check\",\n  \"rule\": \"not_placed\",\n  \"reasons\": [\n    \"The change was not checked: it is cannot_place. a trace flag row has no previous_capture_time\"\n  ],\n  \"per_metric\": [],\n  \"restart\": {\n    \"flag\": false,\n    \"flagged_settings\": [],\n    \"start_in_window\": false,\n    \"server_start\": null,\n    \"counted_from\": null\n  },\n  \"gates\": null,\n  \"not_judged\": [\n    \"CPU is not judged: the check has no percent unit, so no change in CPU is reported either way.\"\n  ],\n  \"explanation\": {\n    \"kept\": false,\n    \"text\": \"No explanation was asked for: the data of this change cannot be trusted.\"\n  },\n  \"proposed_fix\": null\n}\n",
     "lab-f/e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1.md": "# Change review: lab-f, trace_flags at 2026-03-09T20:00:00Z\nOnly server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds previous_capture_time to trace flag rows and captures database settings on a schedule.\nVerdict: could not check\n\nWhy: The change was not checked: it is cannot_place. a trace flag row has no previous_capture_time\n\n## Change\nKey: e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1\nRun time: 2026-03-10T12:00:00Z\nChanged at (T): 2026-03-09T20:00:00Z\nPrevious capture (P): none, so the change cannot be placed.\nWindow baseline: 2026-03-08T20:00:00Z to 2026-03-09T08:00:00Z\nWindow current: 2026-03-09T20:00:00Z to 2026-03-10T02:00:00Z\nWindow confirm: 2026-03-10T02:00:00Z to 2026-03-10T08:00:00Z\nRow: {\"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"enabled\": true, \"trace_flag\": 1117}\n\n## Metrics\nNo metric was read.\n\n## Gates and what was not judged\nGates: not run for this set.\nCPU is not judged: the check has no percent unit, so no change in CPU is reported either way.\n\n## Explanation\nNo explanation was asked for: the data of this change cannot be trusted.\n"
@@ -3058,8 +2997,8 @@
     {
      "answer": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "continue": true,
       "gate_entries": {
@@ -3069,12 +3008,11 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "get_query_store_duration_trend failed: LiteCallError: the answer of get_query_store_duration_trend is not a JSON object: no recording of get_query_store_duration_trend for server lab-f in night lab-change-1: the night holds the trend of quer",
        "get_server_properties gives no sqlserver_start_time, so the start time is not known"
       ],
       "server": "lab-f",
       "server_start": null,
-      "status": "unavailable"
+      "status": "ok"
      },
      "body": {
       "as_of": "2026-03-10T12:00:00Z",
@@ -4805,8 +4743,8 @@
     {
      "answer": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "continue": true,
       "gate_entries": {
@@ -4816,12 +4754,11 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "get_query_store_duration_trend failed: LiteCallError: the answer of get_query_store_duration_trend is not a JSON object: no recording of get_query_store_duration_trend for server lab-f in night lab-change-1: the night holds the trend of quer",
        "get_server_properties gives no sqlserver_start_time, so the start time is not known"
       ],
       "server": "lab-f",
       "server_start": null,
-      "status": "unavailable"
+      "status": "ok"
      },
      "body": {
       "as_of": "2026-03-10T12:00:00Z",
@@ -5283,100 +5220,17 @@
      "answer": {
       "continue": true,
       "metrics": {
-       "bytes": 2002,
-       "sha256": "5fcdd3767c6cda4e61178962c1797f45d2902722b3d95df4ddc11fee2b4a6558"
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
       },
-      "outcomes": [
-       {
-        "name": "wait_time_ms_per_second:SOS_SCHEDULER_YIELD",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "name": "wait_time_ms_per_second:CXPACKET",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "name": "wait_time_ms_per_second:PAGEIOLATCH_SH",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "lite_status": "error",
-        "name": "query_store_elapsed_ms_per_second",
-        "reasons": [
-         "the answer of get_query_store_duration_trend is error"
-        ],
-        "status": "error",
-        "windows": null
-       }
-      ],
+      "outcomes": {
+       "bytes": 1698,
+       "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+      },
       "reasons": [
-       "3 of 4 metrics go to change-significance.",
-       "query_store_elapsed_ms_per_second: error. the answer of get_query_store_duration_trend is error"
+       "4 of 4 metrics go to change-significance."
       ],
-      "status": "unavailable",
+      "status": "ok",
       "windows": {
        "baseline": {
         "end": "2026-03-09T08:00:00Z",
@@ -5394,8 +5248,8 @@
      },
      "body": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "windows": {
        "baseline": {
@@ -5421,18 +5275,18 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "ran the check for 3 metric(s)"
+       "ran the check for 4 metric(s)"
       ],
       "results": {
-       "bytes": 2577,
-       "sha256": "12663d0faa95d2a0a6e0766bed25e23aa292cd6bb6d8037289c24aa36c3ec9f1"
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
       },
       "status": "ok"
      },
      "body": {
       "metrics": {
-       "bytes": 2002,
-       "sha256": "5fcdd3767c6cda4e61178962c1797f45d2902722b3d95df4ddc11fee2b4a6558"
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
       }
      },
      "continue": true,
@@ -5442,7 +5296,7 @@
      "answer": {
       "continue": true,
       "finding": {
-       "detail": "{\"change_time\": \"2026-03-09T20:00:00Z\", \"metrics\": [{\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:SOS_SCHEDULER_YIELD\"}, {\"decision\": \"regression\", \"name\": \"wait_time_ms_per_second:CXPACKET\"}, {\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:PAGEIOLATCH_SH\"}, {\"decision\": null, \"name\": \"query_store_elapsed_ms_per_second\"}], \"rows\": [{\"change_description\": \"cost threshold for parallelism changed from 50 to 5\", \"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"configuration_name\": \"cost threshold for parallelism\", \"is_advanced\": \"Yes\", \"is_dynamic\": \"Yes\", \"new_value_configured\": 5, \"new_value_in_use\": 5, \"old_value_configured\": 50, \"old_value_in_use\": 50, \"previous_capture_time\": \"2026-03-09T19:00:00.0000000Z\", \"requires_restart\": \"No\"}], \"source\": \"server_config\", \"verdict\": \"regression\", \"windows\": {\"baseline\": {\"end\": \"2026-03-09T08:00:00Z\", \"start\": \"2026-03-08T20:00:00Z\"}, \"confirm\": {\"end\": \"2026-03-10T08:00:00Z\", \"start\": \"2026-03-10T02:00:00Z\"}, \"current\": {\"end\": \"2026-03-10T02:00:00Z\", \"start\": \"2026-03-09T20:00:00Z\"}}}",
+       "detail": "{\"change_time\": \"2026-03-09T20:00:00Z\", \"metrics\": [{\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:SOS_SCHEDULER_YIELD\"}, {\"decision\": \"regression\", \"name\": \"wait_time_ms_per_second:CXPACKET\"}, {\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:PAGEIOLATCH_SH\"}, {\"decision\": \"no_change\", \"name\": \"query_store_elapsed_ms_per_second\"}], \"rows\": [{\"change_description\": \"cost threshold for parallelism changed from 50 to 5\", \"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"configuration_name\": \"cost threshold for parallelism\", \"is_advanced\": \"Yes\", \"is_dynamic\": \"Yes\", \"new_value_configured\": 5, \"new_value_in_use\": 5, \"old_value_configured\": 50, \"old_value_in_use\": 50, \"previous_capture_time\": \"2026-03-09T19:00:00.0000000Z\", \"requires_restart\": \"No\"}], \"source\": \"server_config\", \"verdict\": \"regression\", \"windows\": {\"baseline\": {\"end\": \"2026-03-09T08:00:00Z\", \"start\": \"2026-03-08T20:00:00Z\"}, \"confirm\": {\"end\": \"2026-03-10T08:00:00Z\", \"start\": \"2026-03-10T02:00:00Z\"}, \"current\": {\"end\": \"2026-03-10T02:00:00Z\", \"start\": \"2026-03-09T20:00:00Z\"}}}",
        "id": "change-916327b862f7d114",
        "kind": "change",
        "server": "lab-f",
@@ -5451,9 +5305,7 @@
       },
       "listed": {
        "improvement": [],
-       "not_judged": [
-        "query_store_elapsed_ms_per_second"
-       ],
+       "not_judged": [],
        "watch": []
       },
       "page": {
@@ -5471,8 +5323,8 @@
         }
        },
        "per_metric": {
-        "bytes": 2126,
-        "sha256": "3410961630eb1d8c53064be681969dc23277100b833d45f36ea26fbd294397da"
+        "bytes": 2328,
+        "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
        },
        "restart": {
         "counted_from": "2026-03-09T19:00:00Z",
@@ -5515,8 +5367,8 @@
        }
       },
       "per_metric": {
-       "bytes": 2126,
-       "sha256": "3410961630eb1d8c53064be681969dc23277100b833d45f36ea26fbd294397da"
+       "bytes": 2328,
+       "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
       },
       "reasons": [
        "wait_time_ms_per_second:CXPACKET is a regression."
@@ -5545,12 +5397,37 @@
        }
       },
       "results": {
-       "bytes": 2577,
-       "sha256": "12663d0faa95d2a0a6e0766bed25e23aa292cd6bb6d8037289c24aa36c3ec9f1"
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
       },
       "samples": {
-       "bytes": 2022,
-       "sha256": "93cdff056bfc45850dda091200b6ef407605a1da9fab189a6f73d61106f74d31"
+       "continue": true,
+       "metrics": {
+        "bytes": 2289,
+        "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
+       },
+       "outcomes": {
+        "bytes": 1698,
+        "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+       },
+       "reasons": [
+        "4 of 4 metrics go to change-significance."
+       ],
+       "status": "ok",
+       "windows": {
+        "baseline": {
+         "end": "2026-03-09T08:00:00Z",
+         "start": "2026-03-08T20:00:00Z"
+        },
+        "confirm": {
+         "end": "2026-03-10T08:00:00Z",
+         "start": "2026-03-10T02:00:00Z"
+        },
+        "current": {
+         "end": "2026-03-10T02:00:00Z",
+         "start": "2026-03-09T20:00:00Z"
+        }
+       }
       },
       "server": "lab-f",
       "server_start": null,
@@ -5598,12 +5475,12 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 2957,
-       "sha256": "74d4cdfcebf870e65f0d9e35827b670780595e3c323d7d19b168f2df391f501a"
+       "bytes": 3179,
+       "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
       },
       "note": {
-       "bytes": 1667,
-       "sha256": "6a68de23f67b86ff77d8386929dd8976fe5c8b36475283bc1f64aea88820a5ff"
+       "bytes": 1630,
+       "sha256": "47c8742e0d5e9b378f9079b8fc670e6828914b7804ddfbcfe52120b2504f1426"
       },
       "reasons": [
        "The note says regression, from rule regression of change-verdict."
@@ -5661,8 +5538,8 @@
        }
       },
       "verdict": {
-       "bytes": 3110,
-       "sha256": "9a4d4be7fa92e355d30878d33ef472e1122e0164c8531d5846f55c3dddfe8029"
+       "bytes": 3084,
+       "sha256": "5d8178e6f674edbd44c783a385674d6a5ee6c350876fe910d0ad5c3fca854446"
       }
      },
      "continue": true,
@@ -5691,12 +5568,12 @@
      "body": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "markdown": {
-       "bytes": 2957,
-       "sha256": "74d4cdfcebf870e65f0d9e35827b670780595e3c323d7d19b168f2df391f501a"
+       "bytes": 3179,
+       "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
       },
       "note": {
-       "bytes": 1667,
-       "sha256": "6a68de23f67b86ff77d8386929dd8976fe5c8b36475283bc1f64aea88820a5ff"
+       "bytes": 1630,
+       "sha256": "47c8742e0d5e9b378f9079b8fc670e6828914b7804ddfbcfe52120b2504f1426"
       },
       "server": "lab-f"
      },
@@ -5800,12 +5677,12 @@
    ],
    "notes": {
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.json": {
-     "bytes": 5021,
-     "sha256": "0ff80bdc12d47f0bf782f483f9ac08a664995aa8d82964fa637e74d3526e24ef"
+     "bytes": 5203,
+     "sha256": "38a0807b57066ad97aacad89b59096f336f0102ea0516574c132a9cdf18bd29b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 2957,
-     "sha256": "74d4cdfcebf870e65f0d9e35827b670780595e3c323d7d19b168f2df391f501a"
+     "bytes": 3179,
+     "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
     }
    },
    "outcome": "noted",
@@ -6256,8 +6133,8 @@
     {
      "answer": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "continue": true,
       "gate_entries": {
@@ -6267,12 +6144,11 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "get_query_store_duration_trend failed: LiteCallError: the answer of get_query_store_duration_trend is not a JSON object: no recording of get_query_store_duration_trend for server lab-f in night lab-change-1: the night holds the trend of quer",
        "get_server_properties gives no sqlserver_start_time, so the start time is not known"
       ],
       "server": "lab-f",
       "server_start": null,
-      "status": "unavailable"
+      "status": "ok"
      },
      "body": {
       "as_of": "2026-03-10T12:00:00Z",
@@ -6734,100 +6610,17 @@
      "answer": {
       "continue": true,
       "metrics": {
-       "bytes": 2002,
-       "sha256": "5fcdd3767c6cda4e61178962c1797f45d2902722b3d95df4ddc11fee2b4a6558"
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
       },
-      "outcomes": [
-       {
-        "name": "wait_time_ms_per_second:SOS_SCHEDULER_YIELD",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "name": "wait_time_ms_per_second:CXPACKET",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "name": "wait_time_ms_per_second:PAGEIOLATCH_SH",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "lite_status": "error",
-        "name": "query_store_elapsed_ms_per_second",
-        "reasons": [
-         "the answer of get_query_store_duration_trend is error"
-        ],
-        "status": "error",
-        "windows": null
-       }
-      ],
+      "outcomes": {
+       "bytes": 1698,
+       "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+      },
       "reasons": [
-       "3 of 4 metrics go to change-significance.",
-       "query_store_elapsed_ms_per_second: error. the answer of get_query_store_duration_trend is error"
+       "4 of 4 metrics go to change-significance."
       ],
-      "status": "unavailable",
+      "status": "ok",
       "windows": {
        "baseline": {
         "end": "2026-03-09T08:00:00Z",
@@ -6845,8 +6638,8 @@
      },
      "body": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "windows": {
        "baseline": {
@@ -6872,18 +6665,18 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "ran the check for 3 metric(s)"
+       "ran the check for 4 metric(s)"
       ],
       "results": {
-       "bytes": 2577,
-       "sha256": "12663d0faa95d2a0a6e0766bed25e23aa292cd6bb6d8037289c24aa36c3ec9f1"
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
       },
       "status": "ok"
      },
      "body": {
       "metrics": {
-       "bytes": 2002,
-       "sha256": "5fcdd3767c6cda4e61178962c1797f45d2902722b3d95df4ddc11fee2b4a6558"
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
       }
      },
      "continue": true,
@@ -6893,7 +6686,7 @@
      "answer": {
       "continue": true,
       "finding": {
-       "detail": "{\"change_time\": \"2026-03-09T20:00:00Z\", \"metrics\": [{\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:SOS_SCHEDULER_YIELD\"}, {\"decision\": \"regression\", \"name\": \"wait_time_ms_per_second:CXPACKET\"}, {\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:PAGEIOLATCH_SH\"}, {\"decision\": null, \"name\": \"query_store_elapsed_ms_per_second\"}], \"rows\": [{\"change_description\": \"cost threshold for parallelism changed from 50 to 5\", \"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"configuration_name\": \"cost threshold for parallelism\", \"is_advanced\": \"Yes\", \"is_dynamic\": \"Yes\", \"new_value_configured\": 5, \"new_value_in_use\": 5, \"old_value_configured\": 50, \"old_value_in_use\": 50, \"previous_capture_time\": \"2026-03-09T19:00:00.0000000Z\", \"requires_restart\": \"No\"}], \"source\": \"server_config\", \"verdict\": \"regression\", \"windows\": {\"baseline\": {\"end\": \"2026-03-09T08:00:00Z\", \"start\": \"2026-03-08T20:00:00Z\"}, \"confirm\": {\"end\": \"2026-03-10T08:00:00Z\", \"start\": \"2026-03-10T02:00:00Z\"}, \"current\": {\"end\": \"2026-03-10T02:00:00Z\", \"start\": \"2026-03-09T20:00:00Z\"}}}",
+       "detail": "{\"change_time\": \"2026-03-09T20:00:00Z\", \"metrics\": [{\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:SOS_SCHEDULER_YIELD\"}, {\"decision\": \"regression\", \"name\": \"wait_time_ms_per_second:CXPACKET\"}, {\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:PAGEIOLATCH_SH\"}, {\"decision\": \"no_change\", \"name\": \"query_store_elapsed_ms_per_second\"}], \"rows\": [{\"change_description\": \"cost threshold for parallelism changed from 50 to 5\", \"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"configuration_name\": \"cost threshold for parallelism\", \"is_advanced\": \"Yes\", \"is_dynamic\": \"Yes\", \"new_value_configured\": 5, \"new_value_in_use\": 5, \"old_value_configured\": 50, \"old_value_in_use\": 50, \"previous_capture_time\": \"2026-03-09T19:00:00.0000000Z\", \"requires_restart\": \"No\"}], \"source\": \"server_config\", \"verdict\": \"regression\", \"windows\": {\"baseline\": {\"end\": \"2026-03-09T08:00:00Z\", \"start\": \"2026-03-08T20:00:00Z\"}, \"confirm\": {\"end\": \"2026-03-10T08:00:00Z\", \"start\": \"2026-03-10T02:00:00Z\"}, \"current\": {\"end\": \"2026-03-10T02:00:00Z\", \"start\": \"2026-03-09T20:00:00Z\"}}}",
        "id": "change-916327b862f7d114",
        "kind": "change",
        "server": "lab-f",
@@ -6902,9 +6695,7 @@
       },
       "listed": {
        "improvement": [],
-       "not_judged": [
-        "query_store_elapsed_ms_per_second"
-       ],
+       "not_judged": [],
        "watch": []
       },
       "page": {
@@ -6922,8 +6713,8 @@
         }
        },
        "per_metric": {
-        "bytes": 2126,
-        "sha256": "3410961630eb1d8c53064be681969dc23277100b833d45f36ea26fbd294397da"
+        "bytes": 2328,
+        "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
        },
        "restart": {
         "counted_from": "2026-03-09T19:00:00Z",
@@ -6966,8 +6757,8 @@
        }
       },
       "per_metric": {
-       "bytes": 2126,
-       "sha256": "3410961630eb1d8c53064be681969dc23277100b833d45f36ea26fbd294397da"
+       "bytes": 2328,
+       "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
       },
       "reasons": [
        "wait_time_ms_per_second:CXPACKET is a regression."
@@ -6996,12 +6787,37 @@
        }
       },
       "results": {
-       "bytes": 2577,
-       "sha256": "12663d0faa95d2a0a6e0766bed25e23aa292cd6bb6d8037289c24aa36c3ec9f1"
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
       },
       "samples": {
-       "bytes": 2022,
-       "sha256": "93cdff056bfc45850dda091200b6ef407605a1da9fab189a6f73d61106f74d31"
+       "continue": true,
+       "metrics": {
+        "bytes": 2289,
+        "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
+       },
+       "outcomes": {
+        "bytes": 1698,
+        "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+       },
+       "reasons": [
+        "4 of 4 metrics go to change-significance."
+       ],
+       "status": "ok",
+       "windows": {
+        "baseline": {
+         "end": "2026-03-09T08:00:00Z",
+         "start": "2026-03-08T20:00:00Z"
+        },
+        "confirm": {
+         "end": "2026-03-10T08:00:00Z",
+         "start": "2026-03-10T02:00:00Z"
+        },
+        "current": {
+         "end": "2026-03-10T02:00:00Z",
+         "start": "2026-03-09T20:00:00Z"
+        }
+       }
       },
       "server": "lab-f",
       "server_start": null,
@@ -7049,12 +6865,12 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 2957,
-       "sha256": "74d4cdfcebf870e65f0d9e35827b670780595e3c323d7d19b168f2df391f501a"
+       "bytes": 3179,
+       "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
       },
       "note": {
-       "bytes": 1667,
-       "sha256": "6a68de23f67b86ff77d8386929dd8976fe5c8b36475283bc1f64aea88820a5ff"
+       "bytes": 1630,
+       "sha256": "47c8742e0d5e9b378f9079b8fc670e6828914b7804ddfbcfe52120b2504f1426"
       },
       "reasons": [
        "The note says regression, from rule regression of change-verdict."
@@ -7112,8 +6928,8 @@
        }
       },
       "verdict": {
-       "bytes": 3110,
-       "sha256": "9a4d4be7fa92e355d30878d33ef472e1122e0164c8531d5846f55c3dddfe8029"
+       "bytes": 3084,
+       "sha256": "5d8178e6f674edbd44c783a385674d6a5ee6c350876fe910d0ad5c3fca854446"
       }
      },
      "continue": true,
@@ -7142,12 +6958,12 @@
      "body": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "markdown": {
-       "bytes": 2957,
-       "sha256": "74d4cdfcebf870e65f0d9e35827b670780595e3c323d7d19b168f2df391f501a"
+       "bytes": 3179,
+       "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
       },
       "note": {
-       "bytes": 1667,
-       "sha256": "6a68de23f67b86ff77d8386929dd8976fe5c8b36475283bc1f64aea88820a5ff"
+       "bytes": 1630,
+       "sha256": "47c8742e0d5e9b378f9079b8fc670e6828914b7804ddfbcfe52120b2504f1426"
       },
       "server": "lab-f"
      },
@@ -7257,12 +7073,12 @@
    ],
    "notes": {
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.json": {
-     "bytes": 5021,
-     "sha256": "0ff80bdc12d47f0bf782f483f9ac08a664995aa8d82964fa637e74d3526e24ef"
+     "bytes": 5203,
+     "sha256": "38a0807b57066ad97aacad89b59096f336f0102ea0516574c132a9cdf18bd29b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 2957,
-     "sha256": "74d4cdfcebf870e65f0d9e35827b670780595e3c323d7d19b168f2df391f501a"
+     "bytes": 3179,
+     "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
     }
    },
    "outcome": "too_recent",
@@ -7671,8 +7487,8 @@
     {
      "answer": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "continue": true,
       "gate_entries": {
@@ -7682,11 +7498,11 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "get_query_store_duration_trend failed: LiteCallError: the answer of get_query_store_duration_trend is not a JSON object: no recording of get_query_store_duration_trend for server lab-f in night lab-change-1: the night holds the trend of quer"
+       "read the samples of lab-f"
       ],
       "server": "lab-f",
       "server_start": "2026-03-09T20:30:00Z",
-      "status": "unavailable"
+      "status": "ok"
      },
      "body": {
       "as_of": "2026-03-10T12:00:00Z",
@@ -8148,100 +7964,17 @@
      "answer": {
       "continue": true,
       "metrics": {
-       "bytes": 2002,
-       "sha256": "5fcdd3767c6cda4e61178962c1797f45d2902722b3d95df4ddc11fee2b4a6558"
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
       },
-      "outcomes": [
-       {
-        "name": "wait_time_ms_per_second:SOS_SCHEDULER_YIELD",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "name": "wait_time_ms_per_second:CXPACKET",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "name": "wait_time_ms_per_second:PAGEIOLATCH_SH",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "lite_status": "error",
-        "name": "query_store_elapsed_ms_per_second",
-        "reasons": [
-         "the answer of get_query_store_duration_trend is error"
-        ],
-        "status": "error",
-        "windows": null
-       }
-      ],
+      "outcomes": {
+       "bytes": 1698,
+       "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+      },
       "reasons": [
-       "3 of 4 metrics go to change-significance.",
-       "query_store_elapsed_ms_per_second: error. the answer of get_query_store_duration_trend is error"
+       "4 of 4 metrics go to change-significance."
       ],
-      "status": "unavailable",
+      "status": "ok",
       "windows": {
        "baseline": {
         "end": "2026-03-09T08:00:00Z",
@@ -8259,8 +7992,8 @@
      },
      "body": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "windows": {
        "baseline": {
@@ -8286,18 +8019,18 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "ran the check for 3 metric(s)"
+       "ran the check for 4 metric(s)"
       ],
       "results": {
-       "bytes": 2577,
-       "sha256": "12663d0faa95d2a0a6e0766bed25e23aa292cd6bb6d8037289c24aa36c3ec9f1"
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
       },
       "status": "ok"
      },
      "body": {
       "metrics": {
-       "bytes": 2002,
-       "sha256": "5fcdd3767c6cda4e61178962c1797f45d2902722b3d95df4ddc11fee2b4a6558"
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
       }
      },
      "continue": true,
@@ -8309,9 +8042,7 @@
       "finding": null,
       "listed": {
        "improvement": [],
-       "not_judged": [
-        "query_store_elapsed_ms_per_second"
-       ],
+       "not_judged": [],
        "watch": []
       },
       "page": {
@@ -8329,8 +8060,8 @@
         }
        },
        "per_metric": {
-        "bytes": 2126,
-        "sha256": "3410961630eb1d8c53064be681969dc23277100b833d45f36ea26fbd294397da"
+        "bytes": 2328,
+        "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
        },
        "restart": {
         "counted_from": "2026-03-09T19:00:00Z",
@@ -8373,8 +8104,8 @@
        }
       },
       "per_metric": {
-       "bytes": 2126,
-       "sha256": "3410961630eb1d8c53064be681969dc23277100b833d45f36ea26fbd294397da"
+       "bytes": 2328,
+       "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
       },
       "reasons": [
        "The server restarted in the window.",
@@ -8404,12 +8135,37 @@
        }
       },
       "results": {
-       "bytes": 2577,
-       "sha256": "12663d0faa95d2a0a6e0766bed25e23aa292cd6bb6d8037289c24aa36c3ec9f1"
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
       },
       "samples": {
-       "bytes": 2022,
-       "sha256": "93cdff056bfc45850dda091200b6ef407605a1da9fab189a6f73d61106f74d31"
+       "continue": true,
+       "metrics": {
+        "bytes": 2289,
+        "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
+       },
+       "outcomes": {
+        "bytes": 1698,
+        "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+       },
+       "reasons": [
+        "4 of 4 metrics go to change-significance."
+       ],
+       "status": "ok",
+       "windows": {
+        "baseline": {
+         "end": "2026-03-09T08:00:00Z",
+         "start": "2026-03-08T20:00:00Z"
+        },
+        "confirm": {
+         "end": "2026-03-10T08:00:00Z",
+         "start": "2026-03-10T02:00:00Z"
+        },
+        "current": {
+         "end": "2026-03-10T02:00:00Z",
+         "start": "2026-03-09T20:00:00Z"
+        }
+       }
       },
       "server": "lab-f",
       "server_start": "2026-03-09T20:30:00Z",
@@ -8457,12 +8213,12 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 2954,
-       "sha256": "61556c41e5bffaaae4c331a99a4cf0b3afcbfea084af3ba0acbf2b7fb24106c7"
+       "bytes": 3176,
+       "sha256": "557e3f85fd17efe5eefe575d631ab2f2002e3efc9f270681ed067cce7f6d28f4"
       },
       "note": {
-       "bytes": 1827,
-       "sha256": "6be689d508b5241de1752c684b8f7109251421339e32949f9cbc38793c106fe8"
+       "bytes": 1790,
+       "sha256": "e415b6c0a3b0e4880fd4b1c636b31a62eda8a0657856d383d3f4c4e80ea76d28"
       },
       "reasons": [
        "The note says could not check, from rule restarted of change-verdict."
@@ -8520,8 +8276,8 @@
        }
       },
       "verdict": {
-       "bytes": 1942,
-       "sha256": "c8466b80a27bdc1fac477b88a5d0c74223ae09f43da6990fb7cc2b6fcfc706aa"
+       "bytes": 1907,
+       "sha256": "ccb59ea0e60a577939927e1c1df615dee431954b02d55ea2dc8dad46f1ff81cd"
       }
      },
      "continue": true,
@@ -8550,12 +8306,12 @@
      "body": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "markdown": {
-       "bytes": 2954,
-       "sha256": "61556c41e5bffaaae4c331a99a4cf0b3afcbfea084af3ba0acbf2b7fb24106c7"
+       "bytes": 3176,
+       "sha256": "557e3f85fd17efe5eefe575d631ab2f2002e3efc9f270681ed067cce7f6d28f4"
       },
       "note": {
-       "bytes": 1827,
-       "sha256": "6be689d508b5241de1752c684b8f7109251421339e32949f9cbc38793c106fe8"
+       "bytes": 1790,
+       "sha256": "e415b6c0a3b0e4880fd4b1c636b31a62eda8a0657856d383d3f4c4e80ea76d28"
       },
       "server": "lab-f"
      },
@@ -8659,12 +8415,12 @@
    ],
    "notes": {
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.json": {
-     "bytes": 5190,
-     "sha256": "c2582d0aac87539c5255c02b26e62380d15100d7e4669aee2c413bb6a4063182"
+     "bytes": 5372,
+     "sha256": "2c532e165d79e419861e4f1c89639bc1bc3fa7304544d897c9dd56c02ad17c0f"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 2954,
-     "sha256": "61556c41e5bffaaae4c331a99a4cf0b3afcbfea084af3ba0acbf2b7fb24106c7"
+     "bytes": 3176,
+     "sha256": "557e3f85fd17efe5eefe575d631ab2f2002e3efc9f270681ed067cce7f6d28f4"
     }
    },
    "outcome": "noted",
@@ -9153,12 +8909,12 @@
    ],
    "notes": {
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.json": {
-     "bytes": 5021,
-     "sha256": "0ff80bdc12d47f0bf782f483f9ac08a664995aa8d82964fa637e74d3526e24ef"
+     "bytes": 5203,
+     "sha256": "38a0807b57066ad97aacad89b59096f336f0102ea0516574c132a9cdf18bd29b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 2957,
-     "sha256": "74d4cdfcebf870e65f0d9e35827b670780595e3c323d7d19b168f2df391f501a"
+     "bytes": 3179,
+     "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
     }
    },
    "outcome": "already_reviewed",
@@ -9569,8 +9325,8 @@
     {
      "answer": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "continue": true,
       "gate_entries": {
@@ -9580,11 +9336,11 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "get_query_store_duration_trend failed: LiteCallError: the answer of get_query_store_duration_trend is not a JSON object: no recording of get_query_store_duration_trend for server lab-f in night lab-change-1: the night holds the trend of quer"
+       "read the samples of lab-f"
       ],
       "server": "lab-f",
       "server_start": "2026-03-09T10:00:00Z",
-      "status": "unavailable"
+      "status": "ok"
      },
      "body": {
       "as_of": "2026-03-10T12:00:00Z",
@@ -10046,100 +9802,17 @@
      "answer": {
       "continue": true,
       "metrics": {
-       "bytes": 2002,
-       "sha256": "5fcdd3767c6cda4e61178962c1797f45d2902722b3d95df4ddc11fee2b4a6558"
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
       },
-      "outcomes": [
-       {
-        "name": "wait_time_ms_per_second:SOS_SCHEDULER_YIELD",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "name": "wait_time_ms_per_second:CXPACKET",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "name": "wait_time_ms_per_second:PAGEIOLATCH_SH",
-        "reasons": [
-         "Samples: baseline 48, current 24, confirm 24.",
-         "The samples go to change-significance as they are, whatever their count."
-        ],
-        "status": "ok",
-        "windows": {
-         "baseline": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 48
-         },
-         "confirm": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         },
-         "current": {
-          "dropped_null": 0,
-          "dropped_partial": 0,
-          "samples": 24
-         }
-        }
-       },
-       {
-        "lite_status": "error",
-        "name": "query_store_elapsed_ms_per_second",
-        "reasons": [
-         "the answer of get_query_store_duration_trend is error"
-        ],
-        "status": "error",
-        "windows": null
-       }
-      ],
+      "outcomes": {
+       "bytes": 1698,
+       "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+      },
       "reasons": [
-       "3 of 4 metrics go to change-significance.",
-       "query_store_elapsed_ms_per_second: error. the answer of get_query_store_duration_trend is error"
+       "4 of 4 metrics go to change-significance."
       ],
-      "status": "unavailable",
+      "status": "ok",
       "windows": {
        "baseline": {
         "end": "2026-03-09T08:00:00Z",
@@ -10157,8 +9830,8 @@
      },
      "body": {
       "answers": {
-       "bytes": 1636,
-       "sha256": "3520dd3c624264b5c2790bc47bf4558ee6cd25055f2918025e5552189e8e030c"
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
       },
       "windows": {
        "baseline": {
@@ -10184,18 +9857,18 @@
       "lite_status": null,
       "outcome": null,
       "reasons": [
-       "ran the check for 3 metric(s)"
+       "ran the check for 4 metric(s)"
       ],
       "results": {
-       "bytes": 2577,
-       "sha256": "12663d0faa95d2a0a6e0766bed25e23aa292cd6bb6d8037289c24aa36c3ec9f1"
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
       },
       "status": "ok"
      },
      "body": {
       "metrics": {
-       "bytes": 2002,
-       "sha256": "5fcdd3767c6cda4e61178962c1797f45d2902722b3d95df4ddc11fee2b4a6558"
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
       }
      },
      "continue": true,
@@ -10205,7 +9878,7 @@
      "answer": {
       "continue": true,
       "finding": {
-       "detail": "{\"change_time\": \"2026-03-09T20:00:00Z\", \"metrics\": [{\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:SOS_SCHEDULER_YIELD\"}, {\"decision\": \"regression\", \"name\": \"wait_time_ms_per_second:CXPACKET\"}, {\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:PAGEIOLATCH_SH\"}, {\"decision\": null, \"name\": \"query_store_elapsed_ms_per_second\"}], \"rows\": [{\"change_description\": \"cost threshold for parallelism changed from 50 to 5\", \"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"configuration_name\": \"cost threshold for parallelism\", \"is_advanced\": \"Yes\", \"is_dynamic\": \"Yes\", \"new_value_configured\": 5, \"new_value_in_use\": 5, \"old_value_configured\": 50, \"old_value_in_use\": 50, \"previous_capture_time\": \"2026-03-09T19:00:00.0000000Z\", \"requires_restart\": \"No\"}], \"source\": \"server_config\", \"verdict\": \"regression\", \"windows\": {\"baseline\": {\"end\": \"2026-03-09T08:00:00Z\", \"start\": \"2026-03-08T20:00:00Z\"}, \"confirm\": {\"end\": \"2026-03-10T08:00:00Z\", \"start\": \"2026-03-10T02:00:00Z\"}, \"current\": {\"end\": \"2026-03-10T02:00:00Z\", \"start\": \"2026-03-09T20:00:00Z\"}}}",
+       "detail": "{\"change_time\": \"2026-03-09T20:00:00Z\", \"metrics\": [{\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:SOS_SCHEDULER_YIELD\"}, {\"decision\": \"regression\", \"name\": \"wait_time_ms_per_second:CXPACKET\"}, {\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:PAGEIOLATCH_SH\"}, {\"decision\": \"no_change\", \"name\": \"query_store_elapsed_ms_per_second\"}], \"rows\": [{\"change_description\": \"cost threshold for parallelism changed from 50 to 5\", \"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"configuration_name\": \"cost threshold for parallelism\", \"is_advanced\": \"Yes\", \"is_dynamic\": \"Yes\", \"new_value_configured\": 5, \"new_value_in_use\": 5, \"old_value_configured\": 50, \"old_value_in_use\": 50, \"previous_capture_time\": \"2026-03-09T19:00:00.0000000Z\", \"requires_restart\": \"No\"}], \"source\": \"server_config\", \"verdict\": \"regression\", \"windows\": {\"baseline\": {\"end\": \"2026-03-09T08:00:00Z\", \"start\": \"2026-03-08T20:00:00Z\"}, \"confirm\": {\"end\": \"2026-03-10T08:00:00Z\", \"start\": \"2026-03-10T02:00:00Z\"}, \"current\": {\"end\": \"2026-03-10T02:00:00Z\", \"start\": \"2026-03-09T20:00:00Z\"}}}",
        "id": "change-916327b862f7d114",
        "kind": "change",
        "server": "lab-f",
@@ -10214,9 +9887,7 @@
       },
       "listed": {
        "improvement": [],
-       "not_judged": [
-        "query_store_elapsed_ms_per_second"
-       ],
+       "not_judged": [],
        "watch": []
       },
       "page": {
@@ -10234,8 +9905,8 @@
         }
        },
        "per_metric": {
-        "bytes": 2126,
-        "sha256": "3410961630eb1d8c53064be681969dc23277100b833d45f36ea26fbd294397da"
+        "bytes": 2328,
+        "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
        },
        "restart": {
         "counted_from": "2026-03-09T19:00:00Z",
@@ -10278,8 +9949,8 @@
        }
       },
       "per_metric": {
-       "bytes": 2126,
-       "sha256": "3410961630eb1d8c53064be681969dc23277100b833d45f36ea26fbd294397da"
+       "bytes": 2328,
+       "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
       },
       "reasons": [
        "wait_time_ms_per_second:CXPACKET is a regression."
@@ -10308,12 +9979,37 @@
        }
       },
       "results": {
-       "bytes": 2577,
-       "sha256": "12663d0faa95d2a0a6e0766bed25e23aa292cd6bb6d8037289c24aa36c3ec9f1"
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
       },
       "samples": {
-       "bytes": 2022,
-       "sha256": "93cdff056bfc45850dda091200b6ef407605a1da9fab189a6f73d61106f74d31"
+       "continue": true,
+       "metrics": {
+        "bytes": 2289,
+        "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
+       },
+       "outcomes": {
+        "bytes": 1698,
+        "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+       },
+       "reasons": [
+        "4 of 4 metrics go to change-significance."
+       ],
+       "status": "ok",
+       "windows": {
+        "baseline": {
+         "end": "2026-03-09T08:00:00Z",
+         "start": "2026-03-08T20:00:00Z"
+        },
+        "confirm": {
+         "end": "2026-03-10T08:00:00Z",
+         "start": "2026-03-10T02:00:00Z"
+        },
+        "current": {
+         "end": "2026-03-10T02:00:00Z",
+         "start": "2026-03-09T20:00:00Z"
+        }
+       }
       },
       "server": "lab-f",
       "server_start": "2026-03-09T10:00:00Z",
@@ -10361,12 +10057,12 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 2813,
-       "sha256": "c67c4eae0f6807fc13ff5939677e49028d13c6771738e872a03acae0d7a1db9c"
+       "bytes": 3035,
+       "sha256": "bc9385cbc68124cc6512bb05060063e8b51904a6b7201f610c37f7646971b642"
       },
       "note": {
-       "bytes": 1685,
-       "sha256": "28a5d1379ac200057ff86c4f39276593918a6d72e759710da5c52be0d5464856"
+       "bytes": 1648,
+       "sha256": "3ac2c59293dd516d2feb8ad065c0f3a9764bac5c5bb7f2d274f35f93574bd1e9"
       },
       "reasons": [
        "The note says regression, from rule regression of change-verdict."
@@ -10424,8 +10120,8 @@
        }
       },
       "verdict": {
-       "bytes": 3146,
-       "sha256": "7cfc128670123c37f18b0e88810fd19b5a47c188e67a80c525a8b092ba2f9e51"
+       "bytes": 3120,
+       "sha256": "dd8ab625c30829b0d662a879273d411463a907bb70bb295835caa6cf99db2493"
       }
      },
      "continue": true,
@@ -10454,12 +10150,12 @@
      "body": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "markdown": {
-       "bytes": 2813,
-       "sha256": "c67c4eae0f6807fc13ff5939677e49028d13c6771738e872a03acae0d7a1db9c"
+       "bytes": 3035,
+       "sha256": "bc9385cbc68124cc6512bb05060063e8b51904a6b7201f610c37f7646971b642"
       },
       "note": {
-       "bytes": 1685,
-       "sha256": "28a5d1379ac200057ff86c4f39276593918a6d72e759710da5c52be0d5464856"
+       "bytes": 1648,
+       "sha256": "3ac2c59293dd516d2feb8ad065c0f3a9764bac5c5bb7f2d274f35f93574bd1e9"
       },
       "server": "lab-f"
      },
@@ -10563,12 +10259,12 @@
    ],
    "notes": {
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.json": {
-     "bytes": 5041,
-     "sha256": "e2f7e51115c07919934b90f0f7519cb492f94caf11dc0c3c413802e7dd3c4e2f"
+     "bytes": 5223,
+     "sha256": "18a7ffa907066b9f022e37ffc8be98ae83b6d75cb8d6099cfb43376fe661f29b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 2813,
-     "sha256": "c67c4eae0f6807fc13ff5939677e49028d13c6771738e872a03acae0d7a1db9c"
+     "bytes": 3035,
+     "sha256": "bc9385cbc68124cc6512bb05060063e8b51904a6b7201f610c37f7646971b642"
     }
    },
    "outcome": "noted",

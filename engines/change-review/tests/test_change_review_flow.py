@@ -8,8 +8,8 @@ The fixture is written by `python engines/change-review/tests/flow_driver.py --p
 checks that the driver makes the committed file again, so a change of a step, of the order or of a ledger call shows as a change of the
 file in review. There is a case for every end of the table in #147 section 2, and for the ends that the ledger adds (a finish_step that
 the ledger refused, a note step that died with no output). Each rule that the driver adds has a defective copy (a plant), and the case
-that names it must fail when the driver makes it. The Query Store metric of the change night is unavailable until the replay serves
-Lite's query-summed trend (#197), so a ready set is judged on the wait metrics. No case calls a model, a SQL Server or a service
+that names it must fail when the driver makes it. The replay serves Lite's query-summed Query Store
+trend (#197), so a ready set is judged on the wait metrics and the Query Store metric. No case calls a model, a SQL Server or a service
 outside 127.0.0.1.
 """
 import json
@@ -210,7 +210,7 @@ def scenario_held_by_the_same_run(plants=()):
     sent = [c["call"]["run_status"] for c in ledger.calls if c["call"]["call"] == "finish_run"]
     expect(problems, sent == ["failed", "failed"], f"finish_run words {sent}")
     expect(problems, all(c["answer"]["status"] == "ok" for c in ledger.calls if c["call"]["call"] == "finish_run"), "finish_run was refused")
-    expect(problems, ledger.runs[second["run_key"]] == "failed", f"the run row is {ledger.runs.get(second['run_key'])}")
+    expect(problems, list(ledger.runs.values()) == ["failed"], f"the run row is {list(ledger.runs.values())}")
     return problems
 
 
@@ -412,11 +412,12 @@ class TheEnds(unittest.TestCase):
         self.assertEqual((verdict["rule"], verdict["restart"]["start_in_window"], verdict["restart"]["server_start"]),
                          ("regression", False, None))
 
-    def test_the_query_store_metric_of_the_change_night_is_unavailable_and_the_waits_decide(self):
+    def test_the_query_store_metric_of_the_change_night_is_read_and_the_waits_decide(self):
+        # The replay serves Lite's query-summed Query Store trend (a call with no query_id, #197), so all four metrics are read.
         row = d.play(NOTED)
         outcomes = {o["name"]: o["status"] for o in answers_of(row, "change-samples")[0]["outcomes"]}
-        self.assertEqual(outcomes["query_store_elapsed_ms_per_second"], "error")
-        self.assertEqual(sum(1 for s in outcomes.values() if s == "ok"), 3)
+        self.assertEqual(outcomes["query_store_elapsed_ms_per_second"], "ok")
+        self.assertEqual(sum(1 for s in outcomes.values() if s == "ok"), 4)
         self.assertEqual(answers_of(row, "change-verdict")[0]["rule"], "regression")
 
 
