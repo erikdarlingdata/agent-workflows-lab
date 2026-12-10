@@ -22,9 +22,10 @@ How the file's parts become nodes (the names are the ids of the file, and every 
   (the ledger answers continue true for a finish that records `failed`) an If `Run stopped?` sends a run that had a stop to a Set
   `Run, stop` and the same end as a stop before `start_run`, so no approval wait follows a stop.
 - `Start run` sends `{call, run_key, workflow_name, scheduled_for, started_by}`: the last two are the paths of `ledger.scheduled_for` and
-  `ledger.started_by` (GW21), null when the file leaves one out. `Finish run` sends `{call, run_key, workflow_name, stop, report}`
-  (rule 7), where `report` is the whole answer of the step that `ledger.report` names (GW22a) and is left out when the file has no
-  `ledger.report`. `stop` is the first failure of the run, else the first clean stop (GW23). A whole body read from a `go_on` step
+  `ledger.started_by` (GW21), null when the file leaves one out or the path gives nothing. `Finish run` sends `{call, run_key, workflow_name, stop, report}`
+  (rule 7), where `report` is the whole answer of the step that `ledger.report` names (GW22a) and null when the file has no
+  `ledger.report` (the ledger step refuses a body with no `report` key). A stop record's status is the top-level status of the
+  runner's answer when it is one of the six words, else `error`. `stop` is the first failure of the run, else the first clean stop (GW23). A whole body read from a `go_on` step
   ends in `?? {}`. `approval` follows it: the JWT Wait of the README, with the check of an answer before the decide step.
 """
 import argparse
@@ -50,7 +51,12 @@ NOW = "$now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\")"
 WAIT_MARGIN_SECONDS = 30
 # a node that retries on fail makes at least 2 and at most 5 tries in n8n, whatever maxTries is set to
 N8N_MAX_TRIES = 5
-STOP_STATUS = "$json.output?.status ?? $json.status ?? 'error'"
+# the status of a stop record is the runner answer's top-level status when it is one of the six words, else error, as the
+# interpreter's stop_of reads it: an output that says ok next to a top-level error (no boolean continue) is a failure
+STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
+STOP_STATUS = "(" + json.dumps(list(STATUS_WORDS)).replace('"', "'") + ".includes($json.status) ? $json.status : 'error')"
+# the refusal answered to the approver keeps the read of the hand export (REFUSED_FIELDS of test_morning_check_workflow)
+REFUSED_STATUS = "$json.output?.status ?? $json.status ?? 'error'"
 ENTRY_KEYS = ("id", "step", "tool", "for_each", "in", "when", "on_false", "tries", "as", "do", "key", "collect")
 
 
@@ -231,8 +237,9 @@ class Builder:
     def start_run(self, frontier, scope, context):
         ledger = self.doc["ledger"]
         run_key = self.path(ledger["run_key"], scope)
-        # scheduled_for and started_by are paths read like run_key when the file states them (GW21), and null when it leaves one out
-        schedule = ", ".join(f"{key}: " + (self.path(ledger[key], scope) if key in ledger else "null") for key in ("scheduled_for", "started_by"))
+        # scheduled_for and started_by are paths read like run_key when the file states them (GW21), and null when it leaves one out or the path
+        # gives nothing, as the interpreter sends (at_start in interpreter.py)
+        schedule = ", ".join(f"{key}: " + (self.path(ledger[key], scope) + " ?? null" if key in ledger else "null") for key in ("scheduled_for", "started_by"))
         call = self.step_call("Start run", ledger["step"],
                               "{ call: 'start_run', run_key: " + run_key + ", workflow_name: " + js(self.name) + ", " + schedule + " }")
         self.wire(frontier, call)
@@ -361,9 +368,10 @@ class Builder:
     def finish(self, scope):
         ledger = self.doc["ledger"]
         stop = self.stop_expression()
-        # the whole answer of the step that ledger.report names (GW22a, a step of report: the checker refuses any other name), and no
-        # report in the body when the file has no ledger.report
-        report = ", report: " + self.path(ledger["report"], scope) if "report" in ledger else ""
+        # the whole answer of the step that ledger.report names (GW22a, a step of report: the checker refuses any other name), and null
+        # when the file has no ledger.report: the ledger step refuses a body that leaves the key out (pick_run_status wants stop and
+        # report both, null when there is none)
+        report = ", report: " + (self.path(ledger["report"], scope) if "report" in ledger else "null")
         body = ("{ call: 'finish_run', run_key: " + self.path(ledger["run_key"], scope) + ", workflow_name: " + js(self.name)
                 + ", stop: " + stop + report + " }")
         return self.step_call("Finish run", ledger["step"], body)
@@ -389,7 +397,7 @@ class Builder:
         accepted = self.add("Answer the approver, accepted", "n8n-nodes-base.respondToWebhook", 1.1,
                             {"respondWith": "json", "responseBody": expression("JSON.stringify({ status: 'ok', accepted: true })"), "options": {"responseCode": 200}})
         refused = self.add("Answer the approver, refused", "n8n-nodes-base.respondToWebhook", 1.1,
-                           {"respondWith": "json", "responseBody": expression("JSON.stringify({ status: " + STOP_STATUS + ", reasons: $json.output?.reasons ?? [$json.error ?? 'the check gave no answer'] })"),
+                           {"respondWith": "json", "responseBody": expression("JSON.stringify({ status: " + REFUSED_STATUS + ", reasons: $json.output?.reasons ?? [$json.error ?? 'the check gave no answer'] })"),
                             "options": {"responseCode": 403}})
         self.wire([(resume, 0)], accepted)
         self.wire([(resume, 1)], refused)

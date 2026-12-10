@@ -1,5 +1,6 @@
 """A small offline run of an n8n export, for the wiring test of the on-call workflow (#133). It is not n8n: it runs the nodes that
-oncall.json uses (the two triggers, Set, If, Split Out, Aggregate, Loop Over Items, HTTP Request and MCP Client) in the order of
+oncall.json uses (the two triggers, Set, If, Split Out, Aggregate, Loop Over Items, HTTP Request and MCP Client, and the NoOp and
+Stop and Error that the generated export adds) in the order of
 the connections, on one item list per node, and it evaluates every expression with `node`, as the export holds it.
 
 The calls leave through two hooks, which the caller gives:

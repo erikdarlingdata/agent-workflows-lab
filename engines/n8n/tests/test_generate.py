@@ -24,7 +24,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "engines" / "n8n"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / "engines" / "morning-check"))
 import generate  # noqa: E402
+import ledger_step  # noqa: E402  (the real check of a finish_run body, in run_offline)
 import n8n_offline  # noqa: E402
 import test_morning_check_workflow as hand  # noqa: E402  (its general rules run on the generated export too)
 
@@ -815,6 +817,10 @@ def run_offline(doc, answers=None):
     def step(name, body):
         if name == "run-ledger":
             bodies[body["call"]] = copy.deepcopy(body)
+            if body["call"] == "finish_run":
+                # the ledger step reads the body first and refuses one that leaves stop or report out (it answers precondition and
+                # the run never ends): a body it refuses fails the case, as it ends the run in n8n
+                ledger_step.pick_run_status(body, doc["workflow"])
             return {"output": {"continue": True}, "continue": True}
         return copy.deepcopy(answers.get(name, {"output": {"continue": True}, "continue": True}))
 
@@ -823,7 +829,8 @@ def run_offline(doc, answers=None):
 
 
 def stop_answer(status):
-    return {"output": {"continue": False, "status": status, "outcome": status + " outcome"}, "continue": False}
+    # the runner's answer carries the status at the top level and in the output of the step
+    return {"status": status, "output": {"continue": False, "status": status, "outcome": status + " outcome"}, "continue": False}
 
 
 class LedgerKeys(unittest.TestCase):
@@ -864,11 +871,23 @@ class LedgerKeys(unittest.TestCase):
         doc["ledger"]["report"] = "history"
         self.assertEqual(run_offline(doc, answers)["finish_run"]["report"], answers[step_of(DOC, "history")])
 
-    def test_finish_run_sends_no_report_when_the_file_has_no_ledger_report(self):
+    def test_start_run_sends_null_for_a_path_that_gives_nothing(self):
+        # the window answer holds no scheduled_for and no started_by: the interpreter sends null for each (at_start), not a missing key
+        answer = copy.deepcopy(self.WINDOW)
+        del answer["output"]["scheduled_for"], answer["output"]["started_by"]
+        body = run_offline(DOC, {step_of(DOC, "window"): answer})["start_run"]
+        self.assertEqual(body["run_key"], "key-1")
+        for key in ("scheduled_for", "started_by"):
+            self.assertIn(key, body)
+            self.assertIsNone(body[key])
+
+    def test_finish_run_sends_report_null_when_the_file_has_no_ledger_report(self):
         doc = copy.deepcopy(DOC)
         del doc["ledger"]["report"]
+        # run_offline gives each finish_run body to ledger_step.pick_run_status, which refuses a body with no report key
         body = run_offline(doc)["finish_run"]
-        self.assertNotIn("report", body)
+        self.assertIn("report", body)
+        self.assertIsNone(body["report"])
         self.assertIn("stop", body)
 
     def test_a_ledger_report_the_checker_refuses_is_refused_with_its_reason_before_anything_is_built(self):
@@ -891,6 +910,9 @@ class LedgerKeys(unittest.TestCase):
             (None, "error", ("write", "error")),
             ("empty", None, ("build", "empty")),
             (None, None, None),
+            ("empty", "unavailable", ("write", "unavailable")),  # unavailable and precondition are failures too, not clean stops
+            ("empty", "precondition", ("write", "precondition")),
+            ("unavailable", "ok", ("build", "unavailable")),
         ]
         for built, written, want in rows:
             answers = {build: stop_answer(built) if built else go, write: stop_answer(written) if written else go}
@@ -898,11 +920,41 @@ class LedgerKeys(unittest.TestCase):
             with self.subTest(build=built, write=written):
                 self.assertEqual(None if got is None else (got["step"], got["status"]), want)
 
+    def test_the_status_of_a_stop_is_the_top_level_status_of_the_runner_answer_as_the_interpreter_reads_it(self):
+        build, write = step_of(STOP_DOC, "build"), step_of(STOP_DOC, "write")
+        go = {"output": {"continue": True}, "continue": True}
+        rows = [
+            # (what build answers, the status the stop records)
+            ({"status": "error", "output": {"status": "ok"}}, "error"),  # the output says ok, has no boolean continue: the runner's error stands
+            ({"status": "empty", "output": {"status": "error", "continue": False}}, "empty"),  # the top level decides, as in stop_of
+            ({"output": {"status": "ok"}}, "error"),  # no top-level status
+            ({"status": "bogus", "output": {"status": "ok"}}, "error"),  # a word outside the six
+            ({"error": "the runner gave no answer"}, "error"),  # what n8n holds for a call that got no answer
+        ]
+        for answer, want in rows:
+            got = run_offline(STOP_DOC, {build: answer, write: go})["finish_run"]["stop"]
+            with self.subTest(answer=answer):
+                self.assertEqual((got["step"], got["status"]), ("build", want))
+
     def test_the_generated_export_has_no_index_then_optional_read(self):
         import test_oncall_workflow as oncall  # the rule of the live run on n8n 2.50.7 (#133), kept in one place
         for export in (EXPORT, STOP_EXPORT):
             for node in export["nodes"]:
                 self.assertIsNone(oncall.INDEX_THEN_OPTIONAL.search(json.dumps(node["parameters"])), node["name"])
+
+
+class OfflineEvaluator(unittest.TestCase):
+    def test_last_reads_the_last_item_of_a_node_and_throws_for_a_node_that_did_not_run(self):
+        # the generated export reads `$('Wait for approval').last()`, which the offline run never reaches (it ends before the Wait)
+        nodes = {"A": {"items": [{"x": 1}, {"x": 2}, {"x": 3}], "executed": True}, "B": {"items": [], "executed": False}}
+        ev = n8n_offline.Evaluator()
+        try:
+            self.assertEqual(ev.value("={{ $('A').last().json.x }}", {}, nodes, "A", "1"), 3)
+            self.assertEqual(ev.value("={{ $('A').first().json.x }}", {}, nodes, "A", "1"), 1)
+            with self.assertRaisesRegex(ValueError, "did not run"):
+                ev.value("={{ $('B').last().json.x }}", {}, nodes, "A", "1")
+        finally:
+            ev.close()
 
 
 class Plants(unittest.TestCase):
