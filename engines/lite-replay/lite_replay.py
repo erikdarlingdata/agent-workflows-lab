@@ -55,6 +55,12 @@ change reads are in tools.json like every other read, and the marker replaces no
 makes the replay refuse the night at start unless its recordings agree with each other (CHANGE_RULES). A night with no
 `change.json` has none of this.
 
+`log_windows` (off by default, #147 part 9a) answers a get_collection_log call for a window inside the night's window: the
+recorded runs with a collection_time from as_of - hours_back to as_of, both edges in, as Lite reads its log, newest first and
+cut at `limit` (Lite's default 200) with `truncated` true when more runs were in the window. A window with no run gets Lite's
+`empty` envelope. Only a recording that is a page of runs is cut this way. A window that is not inside the night, and every
+other tool, keep the window error above. Only the reference driver of the change review file turns it on.
+
 The server binds to 127.0.0.1 only, and answers 400 to a request whose Host header is not 127.0.0.1 or localhost, as Lite
 does, so an engine that works here also works against Lite. Python 3.10 or later, standard library only.
 """
@@ -834,8 +840,9 @@ class Replay:
     notification. `state_file` and `submit_file` are for an incident night only (see the top of the file): the file that holds
     the claim and the report between two replays, and the file that gets the arguments of the first accepted submit."""
 
-    def __init__(self, night, nights_dir=None, tools=None, state_file=None, submit_file=None):
+    def __init__(self, night, nights_dir=None, tools=None, state_file=None, submit_file=None, log_windows=False):
         self.night = night
+        self.log_windows = log_windows is True
         self.tools = list(tools if tools is not None else load_tools())
         check_night_name(night)  # before the name makes a path
         if (Path(nights_dir or NIGHTS) / night / INVESTIGATION_FILE).is_file():
@@ -1061,15 +1068,66 @@ class Replay:
         if (text := self.refused(name, arguments)) is not None:
             return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": False}}
         text, server = self.lookup(name, arguments)
+        inside = self.log_in_window(name, text, arguments) if self.log_windows and text is not None else None
         if text is None:
             text = f"no recording of {name} for server {server if server is not None else NO_SERVER} in night {self.night}"
             result = {"content": [{"type": "text", "text": text}], "isError": True}
+        elif inside is not None:
+            result = {"content": [{"type": "text", "text": inside}], "isError": False}
         elif (why := self.wrong_window(name, arguments)) is not None:
             text = f"no recording of {name} for server {server if server is not None else NO_SERVER} in night {self.night}: {why}"
             result = {"content": [{"type": "text", "text": text}], "isError": True}
         else:
             result = {"content": [{"type": "text", "text": self.with_read_time(name, text)}], "isError": False}
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+    def log_in_window(self, name, text, arguments):
+        """The text of get_collection_log for a window inside the night's window, when log_windows is on, else None (#147 part 9a).
+        The window is as_of - hours_back to as_of, and it must lie inside the night's window and differ from it: the night's own
+        window gets the recording as it is. The recording must be a page of runs whose times all read. The runs from the start
+        to as_of, both edges in (Lite's collection_time >= start AND <= as_of), are kept newest first and cut at `limit` (Lite's
+        default is 200), and `truncated` says that more runs were in the window. effective_start is the start of the window, or
+        the recorded one when the night's store starts later. A window with no run gets Lite's empty envelope."""
+        if name != "get_collection_log":
+            return None
+        hours, limit, end = arguments.get("hours_back"), arguments.get("limit", 200), parse_instant(arguments.get("as_of"))
+        if isinstance(hours, bool) or not isinstance(hours, int) or hours < 1 or end is None:
+            return None
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            return None
+        start, night_start = end - timedelta(hours=hours), self.window["as_of"] - timedelta(hours=self.window["hours_back"])
+        if not night_start <= start < end <= self.window["as_of"] or (end, hours) == (self.window["as_of"], self.window["hours_back"]):
+            return None
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            return None
+        if not isinstance(doc, dict) or doc.get("status") is not None or not isinstance(doc.get("runs"), list):
+            return None
+        timed = []
+        for run in doc["runs"]:
+            value = run.get("collection_time") if isinstance(run, dict) else None
+            moment = (parse_instant(value) or parse_instant(value + "Z")) if isinstance(value, str) else None  # Lite's "o" text has no offset
+            if moment is None:
+                return None
+            timed.append((moment, run))
+        recorded_start = parse_instant(doc.get("effective_start"))
+        if recorded_start is None:
+            return None
+        runs = [r for t, r in sorted(timed, key=lambda t_r: t_r[0], reverse=True) if start <= t <= end]
+        if not runs:
+            return json.dumps({"status": "empty", "message": f"No collector runs recorded for {doc.get('server')} in the last {hours} "
+                               "hour(s). This server HAS collected before, so this window is genuinely quiet rather than broken "
+                               "\u2014 widen hours_back to find the most recent runs."})
+        cut = doc.get("window_truncated") is True and recorded_start > start
+        page = {**{k: v for k, v in doc.items() if k != "truncation_note"}, "runs": runs[:limit], "run_count": len(runs[:limit]),
+                "truncated": len(runs) > limit, "window_truncated": cut,
+                "effective_start": doc["effective_start"] if cut else start.strftime("%Y-%m-%dT%H:%M:%S.0000000Z"),
+                "newest_returned_collection_time": runs[0]["collection_time"],
+                "oldest_returned_collection_time": runs[:limit][-1]["collection_time"]}
+        if cut and "truncation_note" in doc:
+            page["truncation_note"] = doc["truncation_note"]
+        return json.dumps(page)
 
     def investigate(self, name, arguments):
         """The tool result of one call to an investigation tool of an incident night. The state is read, changed and written

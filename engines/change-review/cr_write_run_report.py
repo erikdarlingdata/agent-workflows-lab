@@ -12,12 +12,25 @@ Input (JSON object):
     skipped       a list of {server, source, change_time, reason}: the server-config rows whose in-use value did not change.
                   They are listed here and in no note.
 
+The input of a file's flow (#147 part 9a) is the other form, {run_key, as_of, plan, sets}, and the step builds the four lists itself:
+    plan          the whole answer of change-review-plan (the runner's answer, with exit_code and output). Its output gives `outcome`
+                  (list_outcome), `servers`, `skipped`, the too_recent sets and the words of the run before any set was worked.
+    sets          the records of the set loop, in its order, or null when the loop did not run (a run that stopped at the plan):
+                  each {set, claim, ..., write_note}, where `set` is an item of the plan's sets ({server, set}) and each other key is
+                  the whole answer of that step, or null when it did not run. The word of a set is the claim's outcome when the
+                  claim did not go on, else the note step's outcome when it ran (step_failed when it gave no output), else
+                  step_failed (a stop between the claim and the note step ended the set).
+The sets of the report are the worked sets in the order of the loop, then the too_recent sets of the plan. A body with keys of both
+forms is not valid.
+
 The report is reports/change-review-runs/<run_key>.md and .json (the run key written as %XX for any other character). Both are written
 under temporary names and moved with os.replace, so a crash leaves no half file under the final name. A run that is written again with
 the same key replaces its report: a report holds the run, and there is no effect key on it.
 
-Output: status, lite_status, continue, outcome, run_key, written, reasons.
-    ok            written lists the two file names (md, json). continue true.
+Output: status, lite_status, continue, outcome, run_key, written, reasons, and `outcomes` for the plan form.
+    ok            written lists the two file names (md, json). continue true. With the plan form, `outcomes` is the list of the
+                  words of the run that ledger_step.pick_run_status reads (its row report_outcomes): the plan's words, then the word
+                  of each worked set, then too_recent for each too_recent set.
     precondition  the input is not valid. Outcome bad_input, continue false.
     error         a file could not be written. Outcome write_failed, continue false.
 """
@@ -32,6 +45,52 @@ import mc_common as mc
 
 ITEM_FIELDS = {"servers": ("server", "outcome"), "sets": ("server", "change_key", "state", "outcome"),
                "skipped": ("server", "source", "change_time", "reason")}
+OLD_FORM = ("run_key", "as_of", "outcome", "servers", "sets", "skipped")
+PLAN_FORM = ("run_key", "as_of", "plan", "sets")
+PLAN_FIELDS = ("servers", "skipped", "too_recent", "outcomes", "list_outcome")
+
+
+def set_word(record):
+    """The word of one set from its record of the set loop (see the top)."""
+    claim, written = record.get("claim"), record.get("write_note")
+    if not cr.went_on(claim):
+        outcome = cr.output_of(claim).get("outcome")
+        return outcome if isinstance(outcome, str) and outcome else "step_failed"
+    if isinstance(written, dict):
+        outcome = cr.output_of(written).get("outcome")
+        return outcome if isinstance(outcome, str) and outcome else "step_failed"
+    return "step_failed"
+
+
+def from_plan(doc):
+    """(the old form's input, outcomes) from the plan form, or raises ValueError."""
+    output = cr.output_of(doc["plan"])
+    if not isinstance(doc["plan"], dict) or any(f not in output for f in PLAN_FIELDS):
+        raise ValueError("plan must be the answer of change-review-plan, with " + ", ".join(PLAN_FIELDS))
+    records = [] if doc["sets"] is None else doc["sets"]
+    if not isinstance(records, list):
+        raise ValueError("sets must be the records of the set loop, a list, or null")
+    for name in ("servers", "skipped", "too_recent", "outcomes"):
+        if not isinstance(output[name], list):
+            raise ValueError(f"plan.output.{name} must be a list")
+    sets, words = [], []
+    for i, record in enumerate(records):
+        item = record.get("set") if isinstance(record, dict) else None
+        inner = item.get("set") if isinstance(item, dict) else None
+        if not isinstance(inner, dict):
+            raise ValueError(f"sets[{i}] must be a record of the set loop, with set {{server, set}}")
+        word = set_word(record)
+        sets.append({"server": item.get("server"), "change_key": inner.get("change_key"), "state": inner.get("state"), "outcome": word})
+        words.append(word)
+    for i, item in enumerate(output["too_recent"]):
+        if not isinstance(item, dict) or not isinstance(item.get("outcome"), str):
+            raise ValueError(f"plan.output.too_recent[{i}] must be a set with its outcome")
+        words.append(item["outcome"])
+    if not all(isinstance(w, str) for w in output["outcomes"]):
+        raise ValueError("plan.output.outcomes must be a list of words")
+    old = {"run_key": doc["run_key"], "as_of": doc["as_of"], "outcome": output["list_outcome"], "servers": output["servers"],
+           "sets": sets + output["too_recent"], "skipped": output["skipped"]}
+    return old, list(output["outcomes"]) + words
 
 
 def read_items(doc):
@@ -65,7 +124,19 @@ def markdown(run_key, as_of, outcome, items):
 
 
 def run(doc, config, report_dir=None):
-    problem = cr.check_fields(doc, ("run_key", "as_of", "outcome", "servers", "sets", "skipped"))
+    outcomes = None
+    if "plan" in doc:
+        mixed = sorted(k for k in doc if k in OLD_FORM and k not in PLAN_FORM)
+        if mixed:
+            return cr.bad_input("the input has keys of both forms: plan, and " + ", ".join(mixed))
+        problem = cr.check_fields(doc, PLAN_FORM)
+        if problem:
+            return cr.bad_input(problem)
+        try:
+            doc, outcomes = from_plan(doc)
+        except ValueError as e:
+            return cr.bad_input(str(e))
+    problem = cr.check_fields(doc, OLD_FORM)
     if problem:
         return cr.bad_input(problem)
     run_key, as_of, outcome = doc["run_key"], doc["as_of"], doc["outcome"]
@@ -103,7 +174,8 @@ def run(doc, config, report_dir=None):
             except OSError:
                 pass
     names = [p.name for p in final.values()]
-    return cr.result("ok", True, run_key=run_key, written=names, reasons=[f"wrote {', '.join(names)}"])
+    more = {} if outcomes is None else {"outcomes": outcomes}
+    return cr.result("ok", True, run_key=run_key, written=names, **more, reasons=[f"wrote {', '.join(names)}"])
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ sys.path.insert(0, str(HERE.parent / "step-runner" / "agents"))
 import mc_common as mc  # noqa: E402
 import claude_cli  # noqa: E402
 from read_collection_log import without_token  # noqa: E402
+import ledger_step  # noqa: E402
 
 # The folders of the files, under the root of the repository and listed in .gitignore (R10). A test points them elsewhere, so no
 # test leaves a file in the repository.
@@ -43,6 +44,24 @@ def result(status, cont, outcome=None, lite_status=None, reasons=None, **fields)
 
 def bad_input(reason, outcome="bad_input"):
     return result("precondition", False, outcome, reasons=[reason])
+
+
+def went_on(answer):
+    """True when the whole answer of a step (the runner's, with exit_code and output) went on: exit code 0, an output object with
+    a status word and continue the boolean true. It is the rule by which an engine's file flow reads a step (LangGraph's goes_on),
+    so cr_plan and cr_write_run_report read the records of a loop as the flow did. A missing answer (a step that did not run) did
+    not go on."""
+    if not isinstance(answer, dict):
+        return False
+    output, code = answer.get("output"), answer.get("exit_code")
+    return (isinstance(code, int) and not isinstance(code, bool) and code == 0 and isinstance(output, dict)
+            and output.get("status") in ledger_step.STATUS_WORDS and output.get("continue") is True)
+
+
+def output_of(answer):
+    """The output object of a step's whole answer, or {} when there is none."""
+    output = answer.get("output") if isinstance(answer, dict) else None
+    return output if isinstance(output, dict) else {}
 
 
 def check_fields(doc, required, optional=()):
