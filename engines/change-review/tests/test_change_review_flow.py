@@ -332,7 +332,7 @@ PLANTS = {
     "already_noted_goes_on": scenario_already_noted,
     "note_without_ledger": scenario_noted,
     "finish_step_failure_ignored": scenario_finish_step_refused,
-    "success_end_always": scenario_read_fails,
+    "success_end_always": scenario_held,
     "failed_start_run_goes_on": scenario_start_run_refused,
     "already_succeeded_fails": scenario_already_succeeded,
 }

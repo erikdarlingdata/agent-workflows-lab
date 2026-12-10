@@ -424,13 +424,16 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         if "gate_ignored_by_candidates" in plants and found and found.get("outcome") == "changes_not_watched":
             return server_end(server, "no_change")
         if not (found or {}).get("continue"):
+            # A server with only too recent sets ends here, so it sends no start_run (CR2). The plant is the run that starts for it.
+            if "start_run_for_too_recent" in plants and (found or {}).get("outcome") == "too_recent" and not start_run():
+                return False
             return server_end(server, (found or {}).get("outcome") or "step_failed")
         state["servers"].append({"server": server, "outcome": "reviewed"})
         state["skipped"] += [{"server": server, "source": s["source"], "change_time": s["change_time"], "reason": s["reason"]}
                              for s in found["skipped"]]
         # start_run runs here, after change-candidates, and only when a set is not too_recent (CR2 on #147). The plants make the two
         # earlier rules: a run that starts for every set, and a run that starts for a server that has only too recent sets.
-        if any(item["state"] != "too_recent" for item in found["sets"]) or "start_run_for_too_recent" in plants:
+        if any(item["state"] != "too_recent" for item in found["sets"]):
             if not start_run():
                 return False
         for item in found["sets"]:
