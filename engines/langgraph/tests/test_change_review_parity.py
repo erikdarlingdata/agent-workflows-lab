@@ -1,6 +1,6 @@
 """Parity of the LangGraph change review (engines/langgraph/change_review.py, #147 part 7) with the reference driver, case by case.
 
-For each of the 16 cases of engines/change-review/tests/parity.json (the 15 of flow_driver.CASES and the second run of the night after a
+For each of the 20 cases of engines/change-review/tests/parity.json (the 19 of flow_driver.CASES and the second run of the night after a
 first one, flow_driver.second_run_setup), flow_driver.play runs the case with flow_driver.run_flow replaced by one run of the graph:
 the case's environment of the driver (a fresh replay of the change night, the runner config, the steps), the driver's LedgerStub and
 its normalized row. The graph runs over a test runner that does what run_flow's `step` and `local_step` do: step_runner.run_step for
@@ -20,6 +20,12 @@ compact, because the notes and the run report hold the run key inside their dige
 
 Beside the parity, one rule that the row cannot show, because `calls` and `ledger` are two lists: the order of the ledger calls
 among the steps. start_run comes before the first claim and finish_run comes after the run report, the last step of the run.
+
+Two shapes that no case of the fixture has run through the driver itself: one night through flow_driver.play with the driver's own
+run_flow and once through the graph, each on a fresh ledger, and the two whole rows compared as above, the driver's row in the place of
+the fixture's (CROSS): a set whose claim answers held (a ledger stub in which another run holds the set's effect key, so begin_step
+answers in_progress), and a run report that lists a skipped row (beside the change, a server_config row whose value in use did not
+change). Each checks first that the driver's row has its shape, so a set-up that misses the shape fails.
 
 It prints one FLAG line for each case and each order check and exits 1 if one fails.
 """
@@ -66,6 +72,43 @@ def with_engine(value, engine):
             return RUN_KEY_ENGINE.sub(lambda m: engine + m.group(1), item)
         return item
     return walk(value)
+
+
+def noted_change_key():
+    """The change_key of the set of the change night: the body of the claim in the fixture's noted case."""
+    return next(c["body"]["change_key"] for c in FIXTURE["cases"]["noted"]["calls"] if c["step"] == "change-review-claim")
+
+
+def held_ledger():
+    """A ledger stub in which another run holds the claim of the night's set: begin_step answers in_progress for its effect key, so
+    the claim step answers held."""
+    ledger = d.LedgerStub()
+    ledger.steps[d.cr_ledger.effect_key(noted_change_key())] = {
+        "status": "started", "run_key": "n8n:anotherrun", "attempts": 1, "began": ledger.now,
+        "stale_after": d.cr.load_config()["effect_stale_after_seconds"]}
+    return ledger
+
+
+def with_a_skipped_row(night_dir):
+    """Beside the change, at its time, a server_config row whose value in use did not change: change-candidates skips it, so the run
+    report lists it under `skipped`. The night has no change.json, whose agreement checks allow one change only."""
+    d.without_marker(night_dir)
+
+    def change(doc):
+        server = doc["lab-f"]
+        server["changes"].append({**server["changes"][0], "configuration_name": "max degree of parallelism",
+                                  "old_value_configured": 8, "new_value_configured": 4, "old_value_in_use": 8, "new_value_in_use": 8,
+                                  "change_description": "max degree of parallelism changed from 8 to 4"})
+        server["change_count"] = len(server["changes"])
+    d.edit_json(night_dir / "get_server_config_changes.json", change)
+
+
+# (name, case, a fresh ledger, the shape that the driver's row must have)
+CROSS = [
+    ("held-claim", d.CASES[0], held_ledger, lambda row: row["outcome"] == "held"),
+    ("skipped-row", d.Case("skipped-row", mutate=with_a_skipped_row), d.LedgerStub,
+     lambda row: "value_in_use did not change" in json.dumps(row["run_report"])),
+]
 
 
 def local_step(env, ledger, name, body):
@@ -166,7 +209,7 @@ def main():
     cases = [(c.name, c, {}) for c in d.CASES] + [(SECOND_RUN, d.CASES[0], {"after": d.second_run_setup})]
     failed = 0
     names = sorted(n for n, _, _ in cases)
-    good = names == sorted(want) and len(names) == 16
+    good = names == sorted(want) and len(names) == 20
     failed += not good
     print(f"FLAG cases {'PASS' if good else 'FAIL'}: {len(names)} cases, fixture {len(want)}")
     with mock.patch.object(d, "run_flow", run_graph):
@@ -182,6 +225,23 @@ def main():
             problem = order_problem(ORDERS[-1]) if ORDERS else "the graph did not run"
             failed += bool(problem)
             print(f"FLAG order {name} {'PASS' if not problem else 'FAIL'}: {problem or 'start_run before the first claim, finish_run last'}")
+    for name, case, ledger_of, shape in CROSS:
+        del ORDERS[:]
+        try:
+            want_row = d.play(case, ledger=ledger_of())
+            if not shape(want_row):
+                problem = f"the driver's row has not the shape of the case: outcome {want_row['outcome']}"
+            else:
+                with mock.patch.object(d, "run_flow", run_graph):
+                    row = d.play(case, ledger=ledger_of())
+                problem = first_difference(d.compact(with_engine(want_row, engine)), d.compact(with_engine(row, engine)))
+        except Exception as e:
+            problem = f"raised {type(e).__name__}: {str(e)[:300]}"
+        failed += bool(problem)
+        print(f"FLAG driver {name} {'PASS' if not problem else 'FAIL'}: {problem or 'the graph equal to the driver'}")
+        problem = order_problem(ORDERS[-1]) if ORDERS else "the graph did not run"
+        failed += bool(problem)
+        print(f"FLAG order {name} {'PASS' if not problem else 'FAIL'}: {problem or 'start_run before the first claim, finish_run last'}")
     print(f"FLAG summary {'PASS' if not failed else 'FAIL'}: {failed} failed")
     return 1 if failed else 0
 

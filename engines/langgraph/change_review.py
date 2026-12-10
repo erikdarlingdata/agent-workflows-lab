@@ -7,7 +7,9 @@ The order of the steps and every body are those of run_flow in engines/change-re
 change-review-run-window (engine langgraph, so the ledger run key starts `langgraph:`), list_servers of Lite and
 morning-check-list-servers, then for each server change-review-read-changes, the gate of its `server_config` log
 (morning-check-lite-to-gate, collection-health-gate) and change-candidates. start_run is sent once, at the first server with a set
-that is not too_recent (CR2 on #147) or the first server that stops changes_not_watched (CR2b). Each set that is not too_recent gets
+that is not too_recent (CR2 on #147), the first server that stops changes_not_watched (CR2b), or the first failure stop before the
+first set (CR2c: a status that is not ok or empty on the server list, read-changes or change-candidates path, `failed_status`); an
+empty server list, no_change, only too_recent sets and a run window that failed send no ledger call. Each set that is not too_recent gets
 change-review-claim (begin_step), and a ready set the sample reads, the two gates of step 8 (baseline and current_confirm, each a
 read of its logs, morning-check-lite-to-gate and collection-health-gate), change-samples and change-review-significance; then
 change-verdict, change-note and change-review-write-note, which ends the claim itself (finish_step). Then
@@ -81,6 +83,13 @@ def output_of(answer):
     return o if isinstance(o, dict) else None
 
 
+def failed_status(out):
+    """A failure stop before the first set (CR2c on #147): an answer whose status is not ok or empty, a step that gave no answer and a
+    word that no step says included. The rule of failed_status in run_flow of engines/change-review/tests/flow_driver.py, whose clean
+    words are those of ledger_step.CLEAN_STOP_STATUSES."""
+    return (out or {}).get("status") not in ledger_step.CLEAN_STOP_STATUSES
+
+
 def gate_of(out):
     """The {status, continue} of a gate step's answer: what change-candidates and change-verdict read."""
     out = out or {}
@@ -115,10 +124,11 @@ def build_graph(step, lite, thread_id):
         t["started"] = True
         return True
 
-    def server_end(t, server, word):
+    def server_end(t, server, word, failed=False):
         """A server that ends before any set is reviewed: its word is the outcome, and the run goes on with the next server. A server
-        that is not watched starts the run first (CR2b). False when start_run stopped the run."""
-        if word == "changes_not_watched" and not start_run(t):
+        that is not watched (CR2b) or that stops with a failure status (`failed`, CR2c) starts the run first, so the ledger holds a run
+        that ends failed; a clean stop (no_change, too_recent) leaves no row. False when start_run stopped the run."""
+        if (word == "changes_not_watched" or failed) and not start_run(t):
             return False
         t["servers"].append({"server": server, "outcome": word})
         t["outcomes"].append(word)
@@ -129,7 +139,7 @@ def build_graph(step, lite, thread_id):
         as_of, hours = run["as_of"], run["hours"]
         changes = call("change-review-read-changes", {"server": server, "as_of": as_of, "window_hours": hours})
         if not (changes or {}).get("continue"):
-            return server_end(t, server, (changes or {}).get("outcome") or "step_failed")
+            return server_end(t, server, (changes or {}).get("outcome") or "step_failed", failed_status(changes))
         mapped = call("morning-check-lite-to-gate", {
             "server": server, "window_end": as_of, "window_hours": hours, "collectors": GATE_COLLECTORS,
             "collection_logs": changes["collection_logs"], "schedules": changes["schedules"]})
@@ -140,7 +150,7 @@ def build_graph(step, lite, thread_id):
                                            "answers": changes["answers"]})
         if not (found or {}).get("continue"):
             # A server with only too recent sets ends here, so it sends no start_run (CR2).
-            return server_end(t, server, (found or {}).get("outcome") or "step_failed")
+            return server_end(t, server, (found or {}).get("outcome") or "step_failed", failed_status(found))
         t["servers"].append({"server": server, "outcome": "reviewed"})
         t["skipped"] += [{"server": server, "source": x["source"], "change_time": x["change_time"], "reason": x["reason"]}
                          for x in found["skipped"]]
@@ -239,6 +249,9 @@ def build_graph(step, lite, thread_id):
             word = "no_server" if (listed or {}).get("status") == "empty" else "step_failed"
             t["run"]["outcome"] = word
             t["stop"] = {"step": "morning-check-list-servers", "status": (listed or {}).get("status") or "error", "outcome": word}
+            # A server list that failed starts the run, so the ledger holds a failed row; an empty list leaves none (CR2, CR2c).
+            if failed_status(listed):
+                start_run(t)
         else:
             t["listed"] = listed["servers"]
         return t
@@ -304,7 +317,7 @@ def build_graph(step, lite, thread_id):
         g.add_node(name, node)
     g.add_edge(START, "run_window")
     g.add_conditional_edges("run_window", lambda s: END if s.get("window_failed") else "list_servers", ["list_servers", END])
-    g.add_conditional_edges("list_servers", lambda s: "run_report" if s.get("stop") else after_work(s),
+    g.add_conditional_edges("list_servers", lambda s: "run_report" if s.get("stop") and not s.get("abort") else after_work(s),
                             ["serve", "run_report", "review", END])
     g.add_conditional_edges("serve", after_work, ["review", "serve", "run_report", END])
     g.add_conditional_edges("review", after_work, ["review", "serve", "run_report", END])
