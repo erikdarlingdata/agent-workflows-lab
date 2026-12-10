@@ -88,7 +88,9 @@ class TheFlow(unittest.TestCase):
         self.assertEqual(steps[:5], ["lite:list_investigation_requests", "investigation-request-pick", "oncall-claim",
                                      "oncall-window", "morning-check-read-collection-log"])
         for before, after in (("oncall-claim", "oncall-window"), ("collection-health-gate", "investigation-step"),
-                              ("investigation-step", "investigation-report"), ("investigation-report", "oncall-write-report"),
+                              ("investigation-step", "oncall-investigation-check"),
+                              ("oncall-investigation-check", "investigation-report"),
+                              ("investigation-report", "oncall-write-report"),
                               ("oncall-write-report", "oncall-submit")):
             self.assertLess(steps.index(before), steps.index(after), (before, after))
         self.assertEqual((row["outcome"], row["run_status"]), ("submitted", "succeeded"))
@@ -96,12 +98,35 @@ class TheFlow(unittest.TestCase):
         start, begin, finish_step, finish_run = [c["call"] for c in row["ledger"]]
         key = "step-runner:<execution_id>"
         self.assertEqual(row["run_key"], key)
-        self.assertEqual(start, {"call": "start_run", "workflow_name": "oncall", "run_key": key})
+        self.assertEqual(start, {"call": "start_run", "workflow_name": "oncall", "scheduled_for": None, "started_by": None,
+                                 "run_key": key})
         self.assertEqual(begin, {"call": "begin_step", "run_key": key, "step_name": "oncall-submit",
                                  "effect_key": f"submit:{REQUEST_ID}", "stale_after_seconds": 900, "take_over_stale": 1})
         self.assertEqual((finish_step["effect_key"], finish_step["attempt"], finish_step["step_status"]),
                          (f"submit:{REQUEST_ID}", 1, "finished"))
-        self.assertEqual(finish_run, {"call": "finish_run", "run_key": key, "workflow_name": "oncall", "run_status": "succeeded"})
+        # Part 3's form (GW32 on #148): the stop of the run and the whole answer of investigation-report (GW22a), and no run_status.
+        report = [c for c in row["calls"] if c["step"] == "investigation-report"][0]
+        self.assertEqual(set(finish_run), {"call", "run_key", "workflow_name", "stop", "report"})
+        self.assertEqual((finish_run["call"], finish_run["run_key"], finish_run["workflow_name"]), ("finish_run", key, "oncall"))
+        # A run that goes through has no stop: a file's flow makes a stop only for a step that did not go on (GW33 point 1). The run's
+        # own outcome stays the word of the submit step.
+        self.assertIsNone(finish_run["stop"])
+        self.assertEqual(row["outcome"], "submitted")
+        self.assertEqual((finish_run["report"]["output"], finish_run["report"]["continue"]), (report["answer"], True))
+        self.assertEqual(row["ledger"][-1]["answer"]["run_status"], "succeeded")  # the word the ledger step picked from the two
+
+    def test_the_keyed_logs_and_the_check_input_record_are_the_bodies_a_workflow_file_builds(self):
+        """GW32 on #148: lite-to-gate gets the keyed `logs` of part 2a, one {row, log} for each log read (the row is the read's input,
+        the log the runner's whole answer), and no collection_logs. check-input's finding is the check_finding of to-finding."""
+        row = self.rows["submitted-report"]
+        gate_body = body_of(row, "morning-check-lite-to-gate")
+        reads = [c for c in row["calls"] if c["step"] == "morning-check-read-collection-log"]
+        self.assertNotIn("collection_logs", gate_body)
+        self.assertEqual([r["row"] for r in gate_body["logs"]], [c["body"] for c in reads])
+        self.assertEqual([r["log"]["output"] for r in gate_body["logs"]], [c["answer"] for c in reads])
+        to_finding = [c for c in row["calls"] if c["step"] == "investigation-request-to-finding"][0]["answer"]
+        self.assertEqual(body_of(row, "morning-check-check-input")["finding"], to_finding["check_finding"])
+        self.assertEqual(sorted(to_finding["check_finding"]), ["data", "investigate", "server"])
         # The submit is the file of the replay, and the local report is there too.
         sent = body_of(row, "oncall-submit")["submit"]
         self.assertEqual({k: row["submit_file"][k] for k in sent}, sent)
@@ -141,6 +166,34 @@ class TheFlow(unittest.TestCase):
         self.assertFalse(set(names(row)) & {"investigation-report", "oncall-write-report", "oncall-submit"})
         self.assertEqual((row["submit_file"], row["report_md"]), (None, None))
         self.assertEqual(ledger_calls(row), ["start_run", "finish_run"])
+        # GW33 point 4: the stop is the one of oncall-investigation-check, which holds its own word (the stop of a file's record).
+        check = [c for c in row["calls"] if c["step"] == "oncall-investigation-check"]
+        self.assertEqual([(c["body"], c["continue"], c["answer"]["outcome"]) for c in check],
+                         [({"investigation": failed["answer"]}, False, "investigation_failed")])
+        self.assertEqual(names(row)[-1], "oncall-investigation-check")
+        self.assertEqual(row["ledger"][-1]["call"]["stop"],
+                         {"step": "oncall-investigation-check", "status": "precondition", "outcome": "investigation_failed"})
+
+    def test_an_investigation_that_gave_no_output_stops_the_run_with_the_check_sent_null(self):
+        """GW33 points 3 and 4: the runner's answer for a step with no output has `output` null, so the path `investigation.output`
+        gives null and the body keeps its key. The check stops the run with status error and its own outcome."""
+        row = d.play(d.CASES[0], silent_investigation=True)
+        asked = [c for c in row["calls"] if c["step"] == "investigation-step"]
+        self.assertEqual([(c["answer"], c["continue"]) for c in asked], [(None, False)])
+        self.assertEqual(names(row)[-1], "oncall-investigation-check")
+        self.assertEqual(body_of(row, "oncall-investigation-check"), {"investigation": None})
+        self.assertEqual(row["calls"][-1]["answer"]["status"], "error")
+        self.assertEqual((row["outcome"], row["run_status"]), ("investigation_failed", "failed"))
+        self.assertEqual(row["ledger"][-1]["call"]["stop"],
+                         {"step": "oncall-investigation-check", "status": "error", "outcome": "investigation_failed"})
+
+    def test_the_check_after_the_investigation_gets_the_output_of_the_step_whole(self):
+        row = self.rows["submitted-report"]
+        asked = [c for c in row["calls"] if c["step"] == "investigation-step"][0]
+        checked = [c for c in row["calls"] if c["step"] == "oncall-investigation-check"]
+        self.assertEqual([(c["body"], c["answer"]["status"], c["continue"]) for c in checked],
+                         [({"investigation": asked["answer"]}, "ok", True)])
+        self.assertNotIn("oncall-investigation-check", names(self.rows["collector-gap"]))  # the gate stopped it: the check never runs
 
     def test_a_number_of_an_earlier_report_in_the_brief_is_not_data(self):
         row = self.rows["earlier-report-number"]
@@ -165,7 +218,7 @@ class TheFlow(unittest.TestCase):
         self.assertIn(REQUEST_ID, row["report_md"])
         self.assertEqual(row["outcome"], "submitted")
         self.assertEqual(row["run_status"], d.oc.ledger_end("ok", "submitted"))
-        self.assertEqual(row["ledger"][-1]["call"]["run_status"], row["run_status"])
+        self.assertEqual(row["ledger"][-1]["answer"]["run_status"], row["run_status"])
 
     def test_an_investigation_that_answers_not_collected_still_writes_and_submits_a_report(self):
         row = d.play(NOT_COLLECTED)
@@ -211,7 +264,7 @@ def finish_step_refused(test, plants=(), as_answer=False):
     test.assertEqual((row["outcome"], row["run_status"]), ("ledger_failed", "failed"))
     # finish_run goes with failed, which 50022 does not refuse, and the step key stays started, for a person to clear or for a later run to take over after the stale limit
     test.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_step", "finish_run"])
-    test.assertEqual(row["ledger"][-1]["call"]["run_status"], d.oc.ledger_end("error", "ledger_failed"))
+    test.assertEqual(row["ledger"][-1]["answer"]["run_status"], d.oc.ledger_end("error", "ledger_failed"))
     test.assertEqual(ledger.runs["step-runner:run-9"], "failed")  # the run row is ended, not left running
     test.assertIn("finish_step", row["message"])
     test.assertIn(f"submit:{REQUEST_ID}", row["message"])
@@ -296,7 +349,7 @@ class TheLedger(unittest.TestCase):
         asked = [c for c in first["calls"] if c["step"] == "oncall-submit"]
         self.assertEqual([(c["answer"], c["continue"]) for c in asked], [(None, False)])
         self.assertIsNotNone(first["submit_file"])  # Lite holds the report
-        self.assertEqual((first["outcome"], first["run_status"]), ("step_failed", "failed"))
+        self.assertEqual((first["outcome"], first["run_status"]), (None, "failed"))  # GW33 point 3: the runner-made stop, outcome null
         self.assertEqual(ledger_calls(first), ["start_run", "begin_step", "finish_run"])
         self.assertEqual(ledger.steps[f"submit:{REQUEST_ID}"]["status"], "started")
         # The next run goes by the README of run-ledger: in progress at once, a takeover after the stale limit.
@@ -332,7 +385,7 @@ class TheLedger(unittest.TestCase):
                 steps["oncall-submit"] = real
         second = d.play(d.CASES[0], ledger=ledger, after=first_run_dies)
         (first, held), = died
-        self.assertEqual((first["outcome"], first["run_status"], held), ("step_failed", "failed", True))
+        self.assertEqual((first["outcome"], first["run_status"], held), (None, "failed", True))
         self.assertEqual(names(second), ["lite:list_investigation_requests", "investigation-request-pick"])
         self.assertEqual((second["outcome"], second["run_status"], second["ledger"]), ("no_request", None, []))
         self.assertIsNotNone(second["submit_file"])  # the report that Lite took is still the only one
@@ -355,7 +408,7 @@ class TheLedger(unittest.TestCase):
         self.assertEqual(row["run_status"], "failed")
         self.assertNotIn("oncall-submit", names(row))
         self.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_run"])
-        self.assertEqual(row["ledger"][-1]["call"]["run_status"], "failed")
+        self.assertEqual(row["ledger"][-1]["answer"]["run_status"], "failed")
 
 
 LOG_TEXT = {
@@ -369,7 +422,9 @@ def failed_read_texts(mode, plants=()):
     the collectors that were read."""
     row = d.play(d.CASES[0], plants=plants, read_gives=mode)
     reads = [c["body"]["collector"] for c in row["calls"] if c["step"] == "morning-check-read-collection-log"]
-    logs = body_of(row, "morning-check-lite-to-gate")["collection_logs"]
+    # The step reads the records as the gate does: the text of a failed read is written from the whole answer of each record.
+    body = body_of(row, "morning-check-lite-to-gate")
+    logs = d.step_records.collection_logs_of(body["logs"], body["server"])
     return reads, {collector: logs.get(collector) for collector in reads}
 
 
@@ -387,14 +442,20 @@ class TheFailedLogRead(unittest.TestCase):
         self.assertEqual(texts, {c: {"status": "error", "message": LOG_TEXT["none"]} for c in reads})
 
     def test_a_driver_that_writes_the_bare_sentence_is_caught_for_both_answers(self):
-        for mode in LOG_TEXT:
+        # The plant sends the output of each read and not the whole answer: the stop line is in the answer, so only the answer with
+        # a line differs ("none" has no line to lose).
+        for mode in ("line",):
             with self.subTest(mode):
                 reads, texts = failed_read_texts(mode, {"bare_log_text"})
                 self.assertNotEqual(texts, {c: {"status": "error", "message": LOG_TEXT[mode]} for c in reads})
 
 
 PLANTS = [("submit_before_write", "submitted-report"), ("no_effect_key", "submitted-report"), ("stale_300", "submitted-report"),
-          ("bare_run_key", "submitted-report"), ("success_end_always", "correct-tool-allowed"), ("gate_ignored", "collector-gap")]
+          ("bare_run_key", "submitted-report"), ("success_end_always", "correct-tool-allowed"), ("gate_ignored", "collector-gap"),
+          # GW32: finish_run in the old form (run_status in place of stop and report), and the check-input record with no `investigate`
+          ("finish_run_run_status", "submitted-report"), ("check_finding_without_investigate", "submitted-report"),
+          # GW33 point 4: the driver stops at investigation-step itself and never calls oncall-investigation-check
+          ("investigation_check_skipped", "correct-tool-allowed")]
 
 
 class Plants(unittest.TestCase):

@@ -116,6 +116,11 @@
       "timeout_seconds": 120
     },
     {
+      "name": "oncall-investigation-check",
+      "command": ["python", "engines/oncall/oncall_investigation_check.py"],
+      "timeout_seconds": 30
+    },
+    {
       "name": "oncall-submit",
       "command": ["python", "engines/oncall/oncall_submit.py"],
       "timeout_seconds": 90

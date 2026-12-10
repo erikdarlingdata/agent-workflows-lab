@@ -98,8 +98,8 @@ def case_problems(case, output):
 
     finding, page = output.get("finding"), output.get("page")
     if output.get("status") != "ok":
-        if finding is not None or page is not None:
-            problems.append(f"finding or page is set with status {output.get('status')!r}")
+        if finding is not None or page is not None or output.get("check_finding") is not None:
+            problems.append(f"finding, page or check_finding is set with status {output.get('status')!r}")
         if output.get("cut") is not False:
             problems.append(f"cut is {output.get('cut')!r} with no finding")
         return problems
@@ -108,6 +108,11 @@ def case_problems(case, output):
         return problems + ["status is ok and finding or page is not an object"]
     if inner.get("source") != "alert":
         problems.append(f"finding.source is {inner.get('source')!r}, expected 'alert'")
+    # GW32: the record that morning-check-check-input takes as `finding`: the server, the page as data, and the input of the
+    # investigation as `investigate`. check-input reads `investigate`, so a record without it is a different input.
+    want_record = {"server": inner.get("server"), "data": page, "investigate": finding}
+    if output.get("check_finding") != want_record:
+        problems.append(f"check_finding is {output.get('check_finding')!r}, expected {want_record!r}")
     for key, value in expect.get("finding", {}).items():
         if inner.get(key) != value:
             problems.append(f"finding.{key} is {inner.get(key)!r}, expected {value!r}")

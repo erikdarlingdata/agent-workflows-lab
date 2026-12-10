@@ -288,7 +288,11 @@ def to_finding(doc):
     reasons = [f"finding {finding['id']} of kind {finding['kind']} from the brief of {request['server']}"]
     if omitted:
         reasons.append("the brief was cut to " + str(limit) + " bytes: " + ", ".join(f"{count} {name}" for name, count in omitted.items()) + " dropped")
+    # `check_finding` is the record that morning-check-check-input takes as its `finding` (server, data, investigate), so a workflow
+    # file passes one path to it, as the morning check passes a finding of the build step (GW32 on #148). It holds the same
+    # objects as `finding` and `page`.
     return result("ok", reasons, True, None, "claimed", finding={"finding": finding}, page=kept,
+                  check_finding={"server": finding["server"], "data": kept, "investigate": {"finding": finding}},
                   window_start=window_start, window_end=window_end_text, cut=bool(omitted), omitted=omitted)
 
 
@@ -307,7 +311,7 @@ def step_function(step):
 def empty_fields(step):
     if step == "pick":
         return {"request": None}
-    return {"finding": None, "page": None, "window_start": None, "window_end": None, "cut": False, "omitted": {}}
+    return {"finding": None, "page": None, "check_finding": None, "window_start": None, "window_end": None, "cut": False, "omitted": {}}
 
 
 def decode(data):
