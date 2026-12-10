@@ -261,6 +261,73 @@ def case_claim_bad_input(wf):
     return problems + oncall.differences("claim-bad-input", got, d.play(CLAIM_BAD_INPUT))
 
 
+def ledger_down(call):
+    def setup(ledger):
+        ledger.failing = {call}
+    return setup
+
+
+def run_succeeded(ledger):
+    ledger.runs["n8n:fixed-run"] = "succeeded"
+
+
+class AsOf:
+    """Holds the end of the window that the engine passes (the driver and the export both read d.lite_replay_as_of at the start of a run),
+    patched by hand and put back."""
+
+    def __init__(self, value):
+        self.value, self.saved = value, None
+
+    def __enter__(self):
+        self.saved, d.lite_replay_as_of = d.lite_replay_as_of, lambda: self.value
+
+    def __exit__(self, *exc):
+        d.lite_replay_as_of = self.saved
+
+
+# M1 and M2 of round 1 on #235: the refusals of the ledger and the run window stop, which no row of parity.json holds. Each is the export against
+# the reference driver, run live on its own recording stub (the on-call test's case_ledger_down and case_already_succeeded shape), over the
+# case whose first start_run is at the node: label -> (case, the stub's setup, the end the driver makes: (outcome, run_status), window_end,
+# whether the driver's `message` is left out of the compare). The driver builds `message` (why the run ended ledger_failed) and the export
+# does not (the PR says so): that field is the one allowed difference, and it is left out for the three ends that have it.
+SITE_CASE = {"Sets": "noted", "Stop": "changes-not-watched-read", "List stop": "server-list-failed"}
+LIVE = {}
+for _site, _case in SITE_CASE.items():
+    LIVE[f"start_run down at {_site}"] = (_case, ledger_down("start_run"), ("ledger_failed", None), None, False)
+    LIVE[f"already_succeeded at {_site}"] = (_case, run_succeeded, ("already_succeeded", None), None, False)
+LIVE.update({
+    "begin_step down": ("noted", ledger_down("begin_step"), ("ledger_failed", "failed"), None, True),
+    "finish_step down": ("noted", ledger_down("finish_step"), ("ledger_failed", "failed"), None, True),
+    "finish_run down": ("noted", ledger_down("finish_run"), ("ledger_failed", None), None, True),
+    "run window stop": ("noted", None, ("bad_input", None), "not-a-time", False),
+    # M3: the run report step dies on a night with no stop. Not the ledger's: no refusal, the run ends with the report as the failure
+    "run report ends with no output": ("report-no-output", None, ("noted", "failed"), None, False),
+})
+REPORT_NO_OUTPUT = d.Case("report-no-output", step_edit=("change-review-write-run-report", d.with_no_output))
+
+
+def case_live(wf, label):
+    """The export against the reference driver on the same ledger set up the same way: the whole row, without the driver's `message` where
+    the label says so (the first path that differs is printed), and the end that the driver makes must be the one that the label names."""
+    name, setup, end, window_end, drop_message = LIVE[label]
+    case = REPORT_NO_OUTPUT if name == "report-no-output" else next(c for c in d.CASES if c.name == name)
+    ledgers = [d.LedgerStub(), d.LedgerStub()]
+    for ledger in ledgers:
+        if setup:
+            setup(ledger)
+    with AsOf(window_end or d.lite_replay_as_of()):
+        want = d.play(case, ledger=ledgers[0], execution_id="fixed-run")
+        got = play(wf, case, ledger=ledgers[1], execution_id="fixed-run")
+    problems = trigger_problems("Run by webhook")
+    if (want["outcome"], want["run_status"]) != end:
+        return problems + [f"{label}: the reference driver ends {(want['outcome'], want['run_status'])}, and the case needs {end}"]
+    if drop_message:
+        if not want.get("message") or "message" in got:
+            return problems + [f"{label}: the driver's row has a message ({want.get('message')!r}) and the export's row has none ({got.get('message')!r})"]
+        want = {k: v for k, v in want.items() if k != "message"}
+    return problems + oncall.differences(label, got, want)
+
+
 def case_static(wf):
     problems = oncall.static_problems(wf, LIMITS, ["list_servers"], TRIGGERS)
     nodes = {n["name"]: n for n in wf["nodes"]}
@@ -353,6 +420,21 @@ PLANTS = [
      ("schedule", {"Sets, start run": "noted", "Stop, start run": "changes-not-watched-read", "List stop, start run": "server-list-failed"}[site]))
     for site in START_RUN_SITES
 ] + [
+    # M1 of round 1 (#235): a refused start_run goes on, an already_succeeded run goes on, a refused finish_run counts as ended, and a
+    # window that is not a time goes on. Each keeps the graph reachable, so the static rule does not find it.
+    (f"{site}: a refused start_run goes on", condition_replace(f"{site}, run started?", "$json.output?.continue === true", "true"), ("live", f"start_run down at {site}"))
+    for site in ("Sets", "Stop", "List stop")
+] + [
+    (f"{site}: an already_succeeded run is never stopped", condition_replace(f"{site}, already succeeded?", "$json.output?.decision === 'already_succeeded'", "false"),
+     ("live", f"already_succeeded at {site}"))
+    for site in ("Sets", "Stop", "List stop")
+] + [
+    ("a refused finish_run counts as ended", condition_replace("Run ended?", "$json.output?.status === 'ok'", "true"), ("live", "finish_run down")),
+    ("a run window that is not a time goes on", condition_replace("Window ok?", "$json.output?.continue === true", "true"), ("live", "run window stop")),
+    # M3: the report that did not go on is dropped from the finish_run body
+    ("the run report is always null", row_replace("Report answer", "finish", ": { exit_code: $json.exit_code, output: $json.output }", ": null"),
+     ("live", "run report ends with no output")),
+] + [
     # the general rules
     ("the webhook has no key", lambda wf: node(wf, "Run by webhook")["parameters"].update(authentication="none"), ("static", None)),
     ("the schedule is on", lambda wf: node(wf, "Every hour").pop("disabled"), ("static", None)),
@@ -369,6 +451,8 @@ def run_case(wf, kind, arg):
         return guarded(case_attempt_of_a_takeover, wf)
     if kind == "claim":
         return guarded(case_claim_bad_input, wf)
+    if kind == "live":
+        return guarded(case_live, wf, arg)
     return guarded(case_static, wf)
 
 
@@ -386,6 +470,7 @@ def main():
     checks = [("static rules", guarded(case_static, wf))] + [(name, guarded(case_row, wf, name)) for name in sorted(PARITY["cases"])]
     checks += [(f"schedule {name}", guarded(case_schedule, wf, name)) for name in SCHEDULED] + [("the note step gets the attempts of a takeover", guarded(case_attempt_of_a_takeover, wf)),
                ("a claim that answers bad_input ends the run", guarded(case_claim_bad_input, wf))]
+    checks += [(f"live {label}", guarded(case_live, wf, label)) for label in LIVE]
     for label, change, (kind, arg) in PLANTS:
         planted = copy.deepcopy(wf)
         change(planted)
