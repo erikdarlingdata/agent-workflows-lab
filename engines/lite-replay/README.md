@@ -15,7 +15,7 @@ python3 engines/lite-replay/lite_replay.py
 The first line says the night, the number of tools and the address:
 
 ```
-lite-replay: night lab-night-1, 30 tools, listening on http://127.0.0.1:5161/ (test data only)
+lite-replay: night lab-night-1, 31 tools, listening on http://127.0.0.1:5161/ (test data only)
 ```
 
 | Flag | Default | Meaning |
@@ -90,7 +90,7 @@ A call with no recording answers a tool result with `isError` true, whose text n
 
 **Host.** The replay answers 400 to a request whose `Host` header is not `127.0.0.1` or `localhost`, with or without a port, for every method. Lite does the same (the relay `engines/n8n/lite-relay.js` says so), so an engine that works here works against Lite. The files of the lab describe only a `Host` check for Lite and none of `Origin`, so the replay checks `Host` and not `Origin`. The step runner is the one that also refuses an `Origin`.
 
-`tools.json` holds the 30 tools of the morning check and of the investigation step: the MCP Client steps of the n8n workflow, the Lite read of `read_collection_log.py` and the allow list of `components/investigation-step/tools.json`. The last four of the allow list, `get_server_config_changes`, `get_database_config_changes`, `get_trace_flag_changes` and `get_memory_trend`, are reads of change review (#147). The morning check never calls them and `lab-night-1` records an `empty` answer for each server, but the step runner refuses a step whose allow list names a tool that Lite does not serve, so the list holds them. A tool of the allow list that the night has nothing for on a server (such as the trend of a server with no blocking) answers an `empty` envelope.
+`tools.json` holds the 31 tools of the morning check and of the investigation step: the MCP Client steps of the n8n workflow, the Lite read of `read_collection_log.py` and the allow list of `components/investigation-step/tools.json`. The last four of the allow list, `get_server_config_changes`, `get_database_config_changes`, `get_trace_flag_changes` and `get_memory_trend`, are reads of change review (#147). The morning check never calls them and `lab-night-1` records an `empty` answer for each server, but the step runner refuses a step whose allow list names a tool that Lite does not serve, so the list holds them. A tool of the allow list that the night has nothing for on a server (such as the trend of a server with no blocking) answers an `empty` envelope.
 
 ## The incident night
 
@@ -122,8 +122,9 @@ The night is made up. One server, `lab-f`, has one recorded change: `cost thresh
 
 | What the marker does | Detail |
 |---|---|
-| `tools/list` | Nothing: there is no `tools-change.json` (#185). `get_server_config_changes`, `get_database_config_changes`, `get_trace_flag_changes`, `get_memory_trend` and `get_wait_trend` with its `wait_type` are in `tools.json`, with the parameters, required list and description of Lite's tools, so one definition serves every night. |
+| `tools/list` | Nothing: there is no `tools-change.json` (#185). `get_server_config_changes`, `get_database_config_changes`, `get_trace_flag_changes`, `get_memory_trend`, `get_server_properties` and `get_wait_trend` with its `wait_type` are in `tools.json`, with the parameters, required list and description of Lite's tools, so one definition serves every night. |
 | The wait type key | Nothing: every night keys `get_wait_trend` `<server>/<wait type>` (see the night above), and this one holds `lab-f/CXPACKET` and two more. The change night holds its own width, 15 minutes for its 48 hours. |
+| The start time | `get_server_properties` (in `tools.json`, with an optional `server_name` argument that defaults to the one enabled server of the night, as the other tools do) answers for the server of the night with `server_name`, `captured_at` (the `captured_at` of `night.json`) and a top-level `sqlserver_start_time`, the `server_start` of `change.json` as a UTC time with `Z`, or null when the marker has none (#191, the shape that PerformanceMonitor #11197 gives Lite). `server_start` is optional: an ISO 8601 time that is not after the end of the window, else the replay refuses the night. A server the night does not hold has no recording. |
 | The change reads | `get_server_config_changes` answers the recorded change, with `previous_capture_time`. `get_database_config_changes` and `get_trace_flag_changes` answer `empty`: the night records one change. |
 | The samples | `get_wait_stats` (the three top waits, no more), `get_wait_trend` for each of them (15-minute buckets, 192 points) and `get_query_store_duration_trend` (hourly), each over the run window, so the baseline, current and confirm windows are cut from one answer. The collection logs and schedules are those of `server_config` (hourly), `wait_stats` (every 15 minutes) and `query_store` (hourly), with no gap. |
 

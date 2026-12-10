@@ -16,5 +16,9 @@ __pycache__/
 # Reports written by engines/morning-check/write_report.py
 engines/morning-check/reports/
 
+# Notes and run reports written by engines/change-review (#147, R10)
+reports/change-review/
+reports/change-review-runs/
+
 # Local reports written by engines/oncall/oncall_write_report.py (#126, R10)
 reports/oncall/

@@ -86,6 +86,20 @@
    }
   },
   {
+   "name": "get_server_properties",
+   "description": "The properties of one server: its identity, and sqlserver_start_time, the UTC time the SQL Server instance started (null when the night records none). A change night serves it from the server_start of change.json.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "server_name": {
+      "type": "string",
+      "description": "The server name, as list_servers gives it."
+     }
+    },
+    "required": []
+   }
+  },
+  {
    "name": "get_query_store_health",
    "description": "The newest Query Store state of each database of one server.",
    "inputSchema": {

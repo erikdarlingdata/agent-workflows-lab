@@ -320,7 +320,7 @@
             {
               "id": "449ab950-7f59-5b37-aba9-3e7f1e0bbf73",
               "name": "stop",
-              "value": "={{ { step: \"window\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"window\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -400,7 +400,7 @@
         "url": "http://host.docker.internal:5199/steps/run-ledger",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"morning-check\" }) }}",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"morning-check\", scheduled_for: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.scheduled_for ?? null, started_by: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.started_by ?? null }) }}",
         "options": {
           "timeout": 120000,
           "response": {
@@ -538,7 +538,7 @@
             {
               "id": "2b8d13ef-7f3d-5162-a617-608bceb686eb",
               "name": "stop",
-              "value": "={{ { step: \"Start run\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"Start run\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -1010,7 +1010,7 @@
             {
               "id": "0f3bd830-df9f-5e22-927d-38146f99d6a4",
               "name": "stop",
-              "value": "={{ { step: \"log\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"log\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -1460,7 +1460,7 @@
             {
               "id": "3d169b97-ed4c-5332-8a78-6f1c9b982339",
               "name": "stop",
-              "value": "={{ { step: \"gate\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"gate\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -2204,7 +2204,7 @@
             {
               "id": "85de6166-2e5d-57e5-b805-5e2cbbfbc959",
               "name": "stop",
-              "value": "={{ { step: \"check_input\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"check_input\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -2365,7 +2365,7 @@
             {
               "id": "481fd649-f092-5669-9d67-25e325b05071",
               "name": "stop",
-              "value": "={{ { step: \"number_check\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"number_check\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -2925,7 +2925,7 @@
             {
               "id": "ea6afcae-5bb3-54a9-a5b5-9ae330d50b78",
               "name": "stop",
-              "value": "={{ { step: \"vcheck\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"vcheck\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -3396,7 +3396,7 @@
             {
               "id": "24cd0b33-a97c-57fe-b13a-bd7aa8c601c0",
               "name": "stop",
-              "value": "={{ { step: \"write\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"write\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -3568,7 +3568,7 @@
             {
               "id": "7947fda6-6b73-5104-bbc5-8283ed79d1f5",
               "name": "stop",
-              "value": "={{ { step: \"Finish run\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"Finish run\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -4462,7 +4462,7 @@
             {
               "id": "22905587-fc72-5532-ac6b-e5b59caf38ae",
               "name": "stop",
-              "value": "={{ { step: \"fix_test\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"fix_test\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
@@ -4719,7 +4719,7 @@
             {
               "id": "2ad094e6-223c-5acb-bb6c-af15fddfc1c0",
               "name": "stop",
-              "value": "={{ { step: \"fixes\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"fixes\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]

@@ -208,6 +208,21 @@ def check_a_value_that_fails_the_character_rule_never_reaches_the_tsql():
     return problems
 
 
+def check_a_run_key_that_fails_the_character_rule_never_reaches_the_tsql_of_an_effect_call():
+    """effect_call checks the run key itself (#191), so a caller that does not check it (the note step of the change review) cannot
+    send a quote to the ledger."""
+    problems = []
+    begin = {"step_name": "write-report", "effect_key": "key-1", "stale_after_seconds": 900, "take_over_stale": 1}
+    finish = {"effect_key": "key-1", "attempt": 1, "step_status": "finished"}
+    for bad in BAD_VALUES:
+        for call, doc in (("begin_step", begin), ("finish_step", finish)):
+            with fake_ledger() as folder:
+                out = ledger_step.effect_call(doc, call, bad, SETTINGS)
+                problems += is_exactly(f"{call} with run key {bad[:12]!r}", (out["status"], out["continue"], procedures(folder)),
+                                       ("precondition", False, []))
+    return problems
+
+
 def check_a_bad_time_or_started_by_never_reaches_the_tsql():
     problems = []
     for doc in ({"call": "start_run", "run_key": RUN, "scheduled_for": "2026-12-05'; DROP TABLE x; --"},
@@ -1106,19 +1121,26 @@ def check_finish_run_new_form_oncall_outcomes_follow_r5():
 
 
 def check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7():
-    """CR6 and CR7 on #147: succeeded when every item is noted, already noted or too recent, otherwise failed (a note that was
-    not written leaves its claim started, which only failed can end)."""
+    """CR6 and CR7 on #147 section 2 and the table of #191: succeeded when every item is noted, already noted, already reviewed, too
+    recent or without change, otherwise failed: a held set (a claim that is started, the run's own on a retry included) and a note that
+    was not written leave a claim started, which only failed can end. Change review never ends incomplete (CR6a on #147)."""
     problems = []
-    for word in ("noted", "already_noted", "too_recent"):
+    for word in ("noted", "already_noted", "already_reviewed", "too_recent", "no_change"):
         problems += word_of(f"change review {word}", "succeeded", "outcomes", workflow="change-review", stop=None, report=None, outcomes=[word])
-    problems += word_of("all three words", "succeeded", "outcomes", workflow="change-review", stop=None, report=None,
-                        outcomes=["noted", "already_noted", "too_recent", "noted"])
-    for word in ("note_not_written", "changes_not_watched", "held", "already_reviewed", "no_change", "submitted", "a_word_of_no_table"):
+    problems += word_of("all five words", "succeeded", "outcomes", workflow="change-review", stop=None, report=None,
+                        outcomes=["noted", "already_noted", "already_reviewed", "too_recent", "no_change", "noted"])
+    for word in ("held", "note_not_written", "changes_not_watched", "ledger_failed", "submitted", "a_word_of_no_table"):
         problems += word_of(f"change review {word}", "failed", "outcomes", workflow="change-review", stop=None, report=None, outcomes=[word])
     problems += word_of("one failure among noted sets", "failed", "outcomes", workflow="change-review", stop=None, report=None,
                         outcomes=["noted", "note_not_written", "too_recent"])
+    problems += word_of("a held set among noted sets", "failed", "outcomes", workflow="change-review", stop=None, report=None,
+                        outcomes=["noted", "held", "already_reviewed"])
+    problems += word_of("a held set beside a failure", "failed", "outcomes", workflow="change-review", stop=None, report=None,
+                        outcomes=["held", "note_not_written"])
     problems += word_of("noted with the run report ok", "succeeded", "outcomes", workflow="change-review", stop=None,
                         report=report_with(), outcomes=["noted"])
+    problems += word_of("a held set with the run report ok", "failed", "outcomes", workflow="change-review", stop=None,
+                        report=report_with(), outcomes=["held"])
     return problems
 
 
@@ -1208,6 +1230,32 @@ def check_the_effect_key_calls_of_an_engine():
         problems += is_exactly("bad step_status", (out["status"], len(calls(folder))), ("precondition", sent))
         out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": True, "step_status": "failed"})
         problems += is_exactly("attempt true", (out["status"], len(calls(folder))), ("precondition", sent))
+    return problems
+
+
+def check_a_second_begin_step_from_the_same_run_for_the_same_effect_key_is_not_a_go():
+    """What the ledger answers when one run begins the same effect key twice (the change review claim, #147 CR4): in_progress with the
+    attempt of the first claim, never go, until the claim ends. Finished is already_done, and a claim that ended failed is a go with
+    the next attempt. The call is the one of the change review, with step_name change-review-note, 1800 seconds and a take over."""
+    problems = []
+    key = "change-review:" + "ab" * 32
+    begin = {"call": "begin_step", "run_key": RUN, "step_name": "change-review-note", "effect_key": key, "stale_after_seconds": 1800,
+             "take_over_stale": 1}
+
+    def finish(status, attempt):
+        return ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": attempt, "step_status": status})
+
+    with fake_ledger() as folder:
+        first, second = ledger(begin), ledger(begin)
+        problems += is_exactly("first", (first["continue"], first["decision"], first["attempts"]), (True, "go", 1))
+        problems += is_exactly("second", (second["status"], second["continue"], second["decision"], second["attempts"]), ("ok", False, "in_progress", 1))
+        problems += is_exactly("both calls came from one run", {c["run_key"] for c in calls(folder)}, {RUN})
+        finish("failed", 1)
+        third = ledger(begin)
+        problems += is_exactly("after failed", (third["continue"], third["decision"], third["attempts"]), (True, "go", 2))
+        finish("finished", 2)
+        fourth = ledger(begin)
+        problems += is_exactly("after finished", (fourth["continue"], fourth["decision"], fourth["attempts"]), (False, "already_done", 2))
     return problems
 
 
@@ -1749,6 +1797,8 @@ DEFECTS = [
     ("an answer with no result row counts as a go", "parse_row", no_row_is_a_go, "check_an_answer_with_no_row_stops"),
     ("an exit code is not an error", "call_failed", lambda returncode: False, "check_an_error_of_the_ledger_stops"),
     ("every decision lets the report be written", "action_of", always_write, "check_a_claim_that_is_in_progress_writes_nothing"),
+    ("a second begin of the same run and key is a go", "action_of", always_write,
+     "check_a_second_begin_step_from_the_same_run_for_the_same_effect_key_is_not_a_go"),
     ("every decision lets the report be written, stale too", "action_of", always_write, "check_a_stale_answer_writes_nothing"),
     ("in_progress skips the write and says the night is done", "action_of", in_progress_is_skipped,
      "check_a_claim_that_is_in_progress_writes_nothing"),
@@ -1947,6 +1997,16 @@ DEFECTS = [
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
     ("note_not_written is clean for change review", "CLEAN_OUTCOMES", clean_outcomes_with("change-review", add="note_not_written"),
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
+    ("already_reviewed is a failure for change review", "CLEAN_OUTCOMES", clean_outcomes_with("change-review", drop="already_reviewed"),
+     "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
+    ("no_change is a failure for change review", "CLEAN_OUTCOMES", clean_outcomes_with("change-review", drop="no_change"),
+     "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
+    ("held is incomplete for change review", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("change-review", add="held"),
+     "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
+    ("already_reviewed is incomplete for change review", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("change-review", add="already_reviewed"),
+     "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
+    ("noted is incomplete for change review", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("change-review", add="noted"),
+     "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
     ("the two workflows share one table of outcome words", "outcomes_end", outcomes_end_by_one_table,
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
     ("the report is read before the outcomes", "pick_run_status", pick_with_the_report_before_the_outcomes,
@@ -1981,7 +2041,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 110)
+        self.assertEqual(len(DEFECTS), 116)  # 107 on main before this branch, 6 of change review and 3 of the n8n on-call part
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:

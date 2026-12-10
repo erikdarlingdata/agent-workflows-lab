@@ -1,0 +1,552 @@
+"""Test of the reference flow of the change review (#147 sections 2 and 6, #191, #193): flow_driver.py runs the real steps through the
+step runner's run_step against a fresh replay of lab-change-1 and a recording ledger stub, and the rows it makes are the shared fixture
+parity.json.
+
+    python -B engines/change-review/tests/test_change_review_flow.py
+
+The fixture is written by `python engines/change-review/tests/flow_driver.py --print > engines/change-review/tests/parity.json`. A test
+checks that the driver makes the committed file again, so a change of a step, of the order or of a ledger call shows as a change of the
+file in review. There is a case for every end of the table in #147 section 2, and for the ends that the ledger adds (a finish_step that
+the ledger refused, a note step that died with no output). Each rule that the driver adds has a defective copy (a plant), and the case
+that names it must fail when the driver makes it. The replay serves Lite's query-summed Query Store
+trend (#197), so a ready set is judged on the wait metrics and the Query Store metric. No case calls a model, a SQL Server or a service
+outside 127.0.0.1.
+"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import flow_driver as d  # noqa: E402
+
+(NOTED, RESTART, BEFORE, NO_SERVER, READ_FAILS, GATE_FAILS, NO_CHANGE, TOO_RECENT, TOO_OLD, CANNOT_PLACE, BESIDE_RECENT,
+ CURRENT_GATE, WINDOW_CUT, NO_CLIENT, NO_GATE_INPUT) = d.CASES
+STALE = 1801  # seconds: past the 1800 of config.json effect_stale_after_seconds
+
+
+def names(row):
+    return [c["step"] for c in row["calls"]]
+
+
+def ledger_calls(row):
+    return [c["call"]["call"] for c in row["ledger"]]
+
+
+def answers_of(row, step):
+    return [c["answer"] for c in row["calls"] if c["step"] == step]
+
+
+def bodies_of(row, step):
+    return [c["body"] for c in row["calls"] if c["step"] == step]
+
+
+def trail(row):
+    """The steps of a row with their words, for the message of a failed assertion."""
+    lines = []
+    for c in row["calls"]:
+        a = c["answer"] or {}
+        why = a.get("reasons") or a.get("messages") or a.get("message")
+        lines.append(f"{c['step']}: {a.get('status')} {a.get('outcome')} {json.dumps(why)[:300]}")
+    return "\n".join(lines)
+
+
+def change_key_of(row):
+    return answers_of(row, "change-candidates")[0]["sets"][0]["change_key"]
+
+
+def expect(problems, condition, text):
+    if not condition:
+        problems.append(text)
+
+
+# Each scenario below runs the driver (with `plants`) and returns the list of what is wrong. A behaviour test asserts that the list is
+# empty. A plant test asserts that it is not: a defective copy of one rule of the driver must trip the case that names it.
+
+def scenario_noted(plants=()):
+    row = d.play(NOTED, plants)
+    problems = []
+    expect(problems, (row["outcome"], row["run_status"]) == ("noted", "succeeded"), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(row)}")
+    expect(problems, str(row["run_key"]).startswith("n8n:"), f"run key {row['run_key']}")
+    order = names(row)
+    for before, after in (("change-review-run-window", "change-review-read-changes"), ("collection-health-gate", "change-candidates"),
+                          ("change-candidates", "change-review-claim"), ("change-review-claim", "change-review-read-samples"),
+                          ("change-review-read-samples", "change-samples"),
+                          ("change-samples", "change-review-significance"), ("change-review-significance", "change-verdict"),
+                          ("change-verdict", "change-note"), ("change-note", "change-review-write-note"),
+                          ("change-review-write-note", "change-review-write-run-report")):
+        expect(problems, before in order and after in order and order.index(before) < order.index(after), f"order {before} {after}")
+    try:
+        key = change_key_of(row)
+        begin, finish_step, finish_run = row["ledger"][1]["call"], row["ledger"][2]["call"], row["ledger"][3]["call"]
+        expect(problems, begin["effect_key"] == "change-review:" + key and begin["step_name"] == "change-review-note", f"begin {begin}")
+        expect(problems, (begin["stale_after_seconds"], begin["take_over_stale"]) == (1800, 1), f"begin {begin}")
+        expect(problems, (finish_step["effect_key"], finish_step["attempt"], finish_step["step_status"]) ==
+               ("change-review:" + key, 1, "finished"), f"finish_step {finish_step}")
+        expect(problems, finish_run["run_status"] == "succeeded", f"finish_run {finish_run}")
+        # CR3: the claim step answers decision and attempts, the note step gets the run key and the number and ends the claim itself
+        claim = answers_of(row, "change-review-claim")[0]
+        expect(problems, (claim["decision"], claim["attempts"], claim["continue"]) == ("go", 1, True), f"claim {claim}")
+        expect(problems, bodies_of(row, "change-review-claim")[0]["ledger_run_key"] == row["run_key"], "the claim got another run key")
+        sent = bodies_of(row, "change-review-write-note")[0]
+        expect(problems, (sent.get("ledger_run_key"), sent.get("attempts")) == (row["run_key"], 1), f"note body has {sorted(sent)}")
+        expect(problems, answers_of(row, "change-review-write-note")[0]["finish_step"] == "finished", "the note step sent no finish_step")
+        expect(problems, sorted(row["notes"]) == [f"lab-f/{key}.json", f"lab-f/{key}.md"], f"notes {sorted(row['notes'])}")
+        expect(problems, len(row["run_report"]) == 2, f"run report {sorted(row['run_report'])}")
+    except (IndexError, KeyError) as e:
+        problems.append(f"missing {e!r}")
+    return problems
+
+
+def scenario_no_server(plants=()):
+    row = d.play(NO_SERVER, plants)
+    problems = []
+    expect(problems, (row["outcome"], row["run_status"]) == ("no_server", None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == [], f"ledger {ledger_calls(row)}")
+    expect(problems, "change-review-read-changes" not in names(row), "the server was read")
+    return problems
+
+
+def not_watched_ledger(case, plants):
+    """Plays a case that ends changes_not_watched. Returns (row, problems for the end that CR2b on #147 rules): the ledger holds one run
+    that was started and finished failed, no step of it, no note, and the run report names the stop."""
+    ledger = d.LedgerStub()
+    row = d.play(case, plants, ledger)
+    problems = []
+    expect(problems, (row["outcome"], row["run_status"]) == ("changes_not_watched", "failed"), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == ["start_run", "finish_run"], f"ledger {ledger_calls(row)}")
+    expect(problems, list(ledger.runs.values()) == ["failed"], f"the ledger holds the runs {list(ledger.runs.values())}")
+    expect(problems, not row["notes"] and "change-review-claim" not in names(row), "a set was worked")
+    reports = [json.loads(v) for k, v in row["run_report"].items() if k.endswith(".json")]
+    expect(problems, [r["servers"][0]["outcome"] for r in reports if r["servers"]] == ["changes_not_watched"], f"run report {reports}")
+    return row, problems
+
+
+def scenario_read_fails(plants=()):
+    row, problems = not_watched_ledger(READ_FAILS, plants)
+    read = answers_of(row, "change-review-read-changes")[0]
+    expect(problems, (read["status"], read["continue"]) == ("unavailable", True), f"read {read['status']}")
+    return problems
+
+
+def scenario_gate_fails(plants=()):
+    row, problems = not_watched_ledger(GATE_FAILS, plants)
+    gate = answers_of(row, "collection-health-gate")[0]
+    expect(problems, gate["continue"] is False, f"the gate said {gate['status']}")
+    expect(problems, answers_of(row, "change-candidates")[0]["outcome"] == "changes_not_watched", "candidates did not stop")
+    return problems
+
+
+def scenario_window_cut(plants=()):
+    """Path 1 of CR2b: the candidates answer stops for a window that was cut."""
+    row, problems = not_watched_ledger(WINDOW_CUT, plants)
+    stop = answers_of(row, "change-candidates")[0]
+    expect(problems, (stop["continue"], stop["outcome"]) == (False, "changes_not_watched"), f"candidates {stop['outcome']}")
+    return problems
+
+
+def scenario_no_client(plants=()):
+    """Path 2 of CR2b: the read-changes step itself stops, because the client of Lite cannot start."""
+    row, problems = not_watched_ledger(NO_CLIENT, plants)
+    read = answers_of(row, "change-review-read-changes")[0]
+    expect(problems, (read["continue"], read["outcome"]) == (False, "changes_not_watched"), f"read {read['outcome']}")
+    expect(problems, "change-candidates" not in names(row), "candidates ran")
+    return problems
+
+
+def scenario_no_gate_input(plants=()):
+    """Path 3 of CR2b: the mapping step has no gate_input, so the gate and the candidates never run."""
+    row, problems = not_watched_ledger(NO_GATE_INPUT, plants)
+    mapped = answers_of(row, "morning-check-lite-to-gate")[0]
+    expect(problems, not mapped.get("gate_input"), "the mapping gave a gate_input")
+    expect(problems, "collection-health-gate" not in names(row) and "change-candidates" not in names(row), "the gate ran")
+    return problems
+
+
+def scenario_not_watched_start_run_refused(plants=()):
+    """A start_run that the ledger refuses at a stop that is not watched is ledger_failed, with no run report and no other call."""
+    ledger = d.LedgerStub()
+    ledger.failing = {"start_run"}
+    row = d.play(GATE_FAILS, plants, ledger)
+    problems = []
+    expect(problems, (row["outcome"], row["run_status"]) == ("ledger_failed", None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == ["start_run"], f"ledger {ledger_calls(row)}")
+    expect(problems, "change-review-write-run-report" not in names(row), "a run report was written")
+    return problems
+
+
+def scenario_no_change(plants=()):
+    row = d.play(NO_CHANGE, plants)
+    problems = []
+    # CR2: an hour with no change writes no ledger row, and the run report is still written
+    expect(problems, (row["outcome"], row["run_status"]) == ("no_change", None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == [], f"ledger {ledger_calls(row)}")
+    expect(problems, len(row["run_report"]) == 2, f"run report {sorted(row['run_report'])}")
+    return problems
+
+
+def scenario_only_too_recent(plants=()):
+    row = d.play(TOO_RECENT, plants)
+    problems = []
+    # CR2: only too_recent sets write no ledger row either
+    expect(problems, (row["outcome"], row["run_status"]) == ("too_recent", None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == [], f"ledger {ledger_calls(row)}")
+    expect(problems, "change-review-read-samples" not in names(row) and "change-review-claim" not in names(row) and not row["notes"],
+           "a too recent set was reviewed")
+    return problems
+
+
+def scenario_too_recent_beside_a_ready_set(plants=()):
+    row = d.play(BESIDE_RECENT, plants)
+    problems = []
+    expect(problems, ledger_calls(row) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(row)}")
+    expect(problems, len(answers_of(row, "change-verdict")) == 1 and len(row["notes"]) == 2, "the too recent set was worked")
+    sets = [(s["state"], s["outcome"]) for s in json.loads(next(v for k, v in row["run_report"].items() if k.endswith(".json")))["sets"]]
+    expect(problems, sets == [("ready", "noted"), ("too_recent", "too_recent")], f"run report sets {sets}")
+    expect(problems, row["run_status"] == "succeeded", f"run status {row['run_status']}")
+    return problems
+
+
+def scenario_gate_of_step_8_fails(plants=()):
+    row = d.play(CURRENT_GATE, plants)
+    problems = []
+    gates = bodies_of(row, "change-verdict")[0]["gates"]
+    expect(problems, (gates["baseline"]["continue"], gates["current_confirm"]["continue"]) == (True, False), f"gates {gates}")
+    verdict = answers_of(row, "change-verdict")[0]
+    expect(problems, (verdict["verdict"], verdict["rule"], verdict["continue"]) == ("could not check", "gate_failed", False), "verdict")
+    expect(problems, "change-samples" not in names(row) and "change-review-significance" not in names(row), "samples were cut")
+    expect(problems, "change-note" in names(row) and len(row["notes"]) == 2, "no note was written")
+    expect(problems, (row["outcome"], row["run_status"]) == ("noted", "succeeded"), f"end {row['outcome']} {row['run_status']}")
+    return problems
+
+
+def takeover(plants=()):
+    """A note step that dies after it placed the files, a run at once, and a run after the stale limit, on one ledger and one folder."""
+    ledger = d.LedgerStub()
+    with tempfile.TemporaryDirectory() as reports:
+        first = d.play(NOTED, plants, ledger, reports=reports, dying_note=True)
+        second = d.play(NOTED, plants, ledger, reports=reports)
+        ledger.advance(STALE)
+        third = d.play(NOTED, plants, ledger, reports=reports)
+    return ledger, first, second, third
+
+
+def scenario_died(plants=()):
+    ledger, first, second, _ = takeover(plants)
+    problems = []
+    asked = [(c["answer"], c["continue"]) for c in first["calls"] if c["step"] == "change-review-write-note"]
+    expect(problems, asked == [(None, False)], f"the note step answered {asked}")
+    expect(problems, ledger_calls(first) == ["start_run", "begin_step", "finish_run"], f"ledger {ledger_calls(first)}")
+    expect(problems, (first["outcome"], first["run_status"]) == ("step_failed", "failed"), f"end {first['outcome']} {first['run_status']}")
+    expect(problems, ledger.steps.get("change-review:" + change_key_of(first), {}).get("status") != "failed", "the key was freed")
+    expect(problems, (second["outcome"], second["run_status"]) == ("held", "failed"), f"second {second['outcome']}")
+    return problems
+
+
+def scenario_held(plants=()):
+    _, _, second, _ = takeover(plants)
+    problems = []
+    expect(problems, (second["outcome"], second["run_status"]) == ("held", "failed"), f"end {second['outcome']} {second['run_status']}")
+    expect(problems, ledger_calls(second) == ["start_run", "begin_step", "finish_run"], f"ledger {ledger_calls(second)}")
+    expect(problems, not set(names(second)) & {"change-review-read-samples", "change-note", "change-review-write-note"}, "a held set was worked")
+    return problems
+
+
+def scenario_held_by_the_same_run(plants=()):
+    """A retry with the run key of a run whose note step died: begin_step answers in_progress on the run's own claim, the set is held,
+    and the run ends failed, which the ledger accepts. The word that the table gave before CR6a, incomplete, is refused (50022)
+    while the run's own claim is started, so the run row stayed running (CR6a, M1 of the review of PR 195)."""
+    ledger = d.LedgerStub()
+    with tempfile.TemporaryDirectory() as reports:
+        first = d.play(NOTED, plants, ledger, execution_id="heldsamerun1", reports=reports, dying_note=True)
+        second = d.play(NOTED, plants, ledger, execution_id="heldsamerun1", reports=reports)
+    problems = []
+    expect(problems, first["run_key"] == second["run_key"], "the two runs have two keys")
+    expect(problems, (second["outcome"], second["run_status"]) == ("held", "failed"), f"end {second['outcome']} {second['run_status']}")
+    sent = [c["call"]["run_status"] for c in ledger.calls if c["call"]["call"] == "finish_run"]
+    expect(problems, sent == ["failed", "failed"], f"finish_run words {sent}")
+    expect(problems, all(c["answer"]["status"] == "ok" for c in ledger.calls if c["call"]["call"] == "finish_run"), "finish_run was refused")
+    expect(problems, list(ledger.runs.values()) == ["failed"], f"the run row is {list(ledger.runs.values())}")
+    return problems
+
+
+def scenario_already_noted(plants=()):
+    ledger, _, _, third = takeover(plants)
+    problems = []
+    decisions = [c["answer"]["decision"] for c in ledger.calls if c["call"]["call"] == "begin_step"]
+    expect(problems, decisions == ["go", "in_progress", "go"], f"decisions {decisions}")
+    expect(problems, (third["outcome"], third["run_status"]) == ("already_noted", "succeeded"), f"end {third['outcome']} {third['run_status']}")
+    finished = [c["call"] for c in ledger.calls if c["call"]["call"] == "finish_step"]
+    expect(problems, [(c["attempt"], c["step_status"]) for c in finished] == [(2, "finished")], f"finish_step {finished}")
+    # CR4: the note files were there, so the claim step finished the claim at once and the set made no model call
+    claim = answers_of(third, "change-review-claim")[0]
+    expect(problems, (claim["status"], claim["continue"], claim["outcome"], claim["decision"]) == ("ok", False, "already_noted", "go"),
+           f"claim {claim}")
+    expect(problems, not set(names(third)) & {"change-review-read-samples", "change-note", "change-review-write-note"},
+           f"the already noted set was worked: {names(third)}")
+    expect(problems, ledger_calls(third) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(third)}")
+    return problems
+
+
+def scenario_already_reviewed(plants=()):
+    ledger = d.LedgerStub()
+    d.play(NOTED, plants, ledger)
+    second = d.play(NOTED, plants, ledger)
+    problems = []
+    expect(problems, (second["outcome"], second["run_status"]) == ("already_reviewed", "succeeded"), f"end {second['outcome']}")
+    expect(problems, ledger_calls(second) == ["start_run", "begin_step", "finish_run"], f"ledger {ledger_calls(second)}")
+    expect(problems, "change-review-write-note" not in names(second) and not second["notes"], "the note was written again")
+    return problems
+
+
+def scenario_finish_step_refused(plants=()):
+    ledger = d.LedgerStub()
+    ledger.failing = {"finish_step"}
+    row = d.play(NOTED, plants, ledger)
+    problems = []
+    expect(problems, row["outcome"] == "ledger_failed", f"outcome {row['outcome']}")
+    expect(problems, ledger_calls(row) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(row)}")
+    sent = [c for c in row["ledger"] if c["call"]["call"] == "finish_run"]
+    expect(problems, [c["call"]["run_status"] for c in sent] == ["failed"] and row["run_status"] == "failed", f"finish_run {sent}")
+    expect(problems, ledger.steps["change-review:" + change_key_of(row)]["status"] == "started", "the step key was not left started")
+    expect(problems, "finish_step" in row.get("message", ""), "no message")
+    return problems
+
+
+def scenario_begin_step_refused(plants=()):
+    ledger = d.LedgerStub()
+    ledger.failing = {"begin_step"}
+    row = d.play(NOTED, plants, ledger)
+    problems = []
+    expect(problems, (row["outcome"], row["run_status"]) == ("ledger_failed", "failed"), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == ["start_run", "begin_step", "finish_run"], f"ledger {ledger_calls(row)}")
+    expect(problems, "change-review-write-note" not in names(row), "a note was written")
+    return problems
+
+
+def scenario_start_run_refused(plants=()):
+    ledger = d.LedgerStub()
+    ledger.failing = {"start_run"}
+    row = d.play(NOTED, plants, ledger)
+    problems = []
+    expect(problems, (row["outcome"], row["run_status"]) == ("ledger_failed", None), f"end {row['outcome']} {row['run_status']}")
+    # start_run follows change-candidates (CR2), so the reads ran, and nothing after it
+    expect(problems, ledger_calls(row) == ["start_run"] and "change-review-claim" not in names(row), f"went on: {names(row)}")
+    expect(problems, "change-review-write-run-report" not in names(row), "a run report was written")
+    return problems
+
+
+def scenario_already_succeeded(plants=()):
+    ledger = d.LedgerStub()
+    ledger.runs["n8n:abc"] = "succeeded"
+    row = d.play(NOTED, plants, ledger, execution_id="abc")
+    problems = []
+    expect(problems, (row["outcome"], row["run_status"]) == ("already_succeeded", None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == ["start_run"] and "change-review-claim" not in names(row), f"went on: {names(row)}")
+    expect(problems, "change-review-write-run-report" not in names(row), "a run report was written")
+    return problems
+
+
+def scenario_finish_run_refused(plants=()):
+    """A ledger that answers {status: error} for finish_run, an answer and not a raised error: the run is not recorded as ended."""
+    ledger = d.LedgerStub()
+    ledger.answering = {"finish_run": {"status": "error", "message": "50022 the run has a started step"}}
+    row = d.play(NOTED, plants, ledger)
+    problems = []
+    expect(problems, ledger_calls(row)[-1] == "finish_run", f"ledger {ledger_calls(row)}")
+    expect(problems, row["run_status"] is None, f"run status {row['run_status']}")
+    expect(problems, row["outcome"] == "ledger_failed", f"outcome {row['outcome']}")
+    expect(problems, "finish_run" in row.get("message", ""), "no message")
+    return problems
+
+
+# plant name -> (scenario that must catch it)
+PLANTS = {
+    "finish_run_refusal_ignored": scenario_finish_run_refused,
+    "bare_run_key": scenario_noted,
+    "begin_step_for_too_recent": scenario_too_recent_beside_a_ready_set,
+    "held_goes_on": scenario_held,
+    "held_ends_incomplete": scenario_held_by_the_same_run,
+    "already_done_writes": scenario_already_reviewed,
+    "gate_ignored": scenario_gate_of_step_8_fails,
+    "gate_ignored_by_candidates": scenario_gate_fails,
+    "start_run_first": scenario_no_change,
+    "start_run_for_too_recent": scenario_only_too_recent,
+    "start_run_skipped_when_not_watched": scenario_gate_fails,
+    "already_noted_goes_on": scenario_already_noted,
+    "note_without_ledger": scenario_noted,
+    "finish_step_failure_ignored": scenario_finish_step_refused,
+    "success_end_always": scenario_held,
+    "failed_start_run_goes_on": scenario_start_run_refused,
+    "already_succeeded_fails": scenario_already_succeeded,
+}
+
+
+class TheEnds(unittest.TestCase):
+    """One case for each end of the table in #147 section 2, and the ends of the ledger."""
+
+    def check(self, scenario):
+        self.assertEqual(scenario(), [])
+
+    def test_already_succeeded_from_start_run_ends_with_no_finish_run(self):
+        self.check(scenario_already_succeeded)
+
+    def test_no_server_is_a_clean_stop(self):
+        self.check(scenario_no_server)
+
+    def test_a_change_read_that_fails_is_changes_not_watched_and_the_run_fails(self):
+        self.check(scenario_read_fails)
+
+    def test_a_server_config_gate_that_fails_is_changes_not_watched_and_the_run_fails(self):
+        self.check(scenario_gate_fails)
+
+    def test_a_window_that_was_cut_is_changes_not_watched_and_the_ledger_holds_a_failed_run(self):
+        self.check(scenario_window_cut)
+
+    def test_a_client_of_lite_that_cannot_start_is_changes_not_watched_and_the_ledger_holds_a_failed_run(self):
+        self.check(scenario_no_client)
+
+    def test_a_missing_gate_input_is_changes_not_watched_and_the_ledger_holds_a_failed_run(self):
+        self.check(scenario_no_gate_input)
+
+    def test_a_start_run_that_the_ledger_refuses_at_a_stop_that_is_not_watched_is_ledger_failed(self):
+        self.check(scenario_not_watched_start_run_refused)
+
+    def test_no_row_is_no_change_and_a_clean_stop(self):
+        self.check(scenario_no_change)
+
+    def test_only_a_too_recent_set_waits_and_the_run_is_a_clean_stop(self):
+        self.check(scenario_only_too_recent)
+
+    def test_a_too_recent_set_beside_a_ready_one_waits_with_no_begin_step(self):
+        self.check(scenario_too_recent_beside_a_ready_set)
+
+    def test_a_step_that_the_ledger_holds_as_finished_is_already_reviewed_and_not_written_again(self):
+        self.check(scenario_already_reviewed)
+
+    def test_a_step_that_another_run_holds_is_held_and_the_run_ends_failed(self):
+        self.check(scenario_held)
+
+    def test_a_retry_with_the_run_key_that_holds_the_claim_ends_failed_and_the_ledger_accepts_it(self):
+        self.check(scenario_held_by_the_same_run)
+
+    def test_a_ready_set_is_noted_in_the_order_of_the_table_and_the_ledger_wraps_the_note(self):
+        self.check(scenario_noted)
+
+    def test_a_note_that_is_already_there_after_a_takeover_is_already_noted(self):
+        self.check(scenario_already_noted)
+
+    def test_the_gate_of_step_8_that_fails_still_writes_a_could_not_check_note(self):
+        self.check(scenario_gate_of_step_8_fails)
+
+    def test_a_finish_step_that_the_ledger_refuses_ends_ledger_failed_and_sends_finish_run_failed(self):
+        self.check(scenario_finish_step_refused)
+
+    def test_a_finish_run_that_the_ledger_answers_with_an_error_is_ledger_failed_and_records_no_run_status(self):
+        self.check(scenario_finish_run_refused)
+
+    def test_a_note_step_that_died_with_no_output_sends_no_finish_step_and_the_key_stays_begun(self):
+        self.check(scenario_died)
+
+    def test_a_begin_step_that_the_ledger_refuses_ends_ledger_failed_with_no_note(self):
+        self.check(scenario_begin_step_refused)
+
+    def test_a_start_run_that_the_ledger_refuses_stops_the_flow_with_no_finish_run(self):
+        self.check(scenario_start_run_refused)
+
+    def test_a_set_that_is_too_old_is_noted_as_could_not_check_with_no_sample_reads(self):
+        row = d.play(TOO_OLD)
+        self.assertEqual((row["outcome"], row["run_status"]), ("noted", "succeeded"), trail(row))
+        self.assertEqual(answers_of(row, "change-candidates")[0]["sets"][0]["state"], "too_old")
+        self.assertEqual((answers_of(row, "change-verdict")[0]["rule"], answers_of(row, "change-verdict")[0]["verdict"]),
+                         ("not_placed", "could not check"))
+        self.assertFalse(set(names(row)) & {"change-review-read-samples", "change-samples", "change-review-significance"})
+        self.assertIsNone(bodies_of(row, "change-note")[0]["gates"])
+        self.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_step", "finish_run"])
+
+    def test_a_set_that_cannot_be_placed_is_noted_beside_a_ready_one(self):
+        row = d.play(CANNOT_PLACE)
+        self.assertEqual((row["outcome"], row["run_status"]), ("noted", "succeeded"), trail(row))
+        states = [s["state"] for s in answers_of(row, "change-candidates")[0]["sets"]]
+        self.assertEqual(states, ["ready", "cannot_place"])
+        self.assertEqual([a["rule"] for a in answers_of(row, "change-verdict")], ["regression", "not_placed"])
+        self.assertEqual(len(answers_of(row, "change-review-read-samples")), 1)  # only the ready set is read
+        self.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_step", "begin_step", "finish_step", "finish_run"])
+        self.assertEqual(len(row["notes"]), 4)
+
+    def test_a_start_inside_the_span_is_a_restart_and_the_note_says_could_not_check(self):
+        row = d.play(RESTART)
+        verdict = answers_of(row, "change-verdict")[0]
+        self.assertEqual((verdict["rule"], verdict["verdict"], verdict["restart"]["start_in_window"]), ("restarted", "could not check", True))
+        self.assertEqual(bodies_of(row, "change-verdict")[0]["server_start"], "2026-03-09T20:30:00Z")
+        self.assertEqual((row["outcome"], row["run_status"]), ("noted", "succeeded"))
+
+    def test_a_start_before_the_span_is_not_a_restart(self):
+        row = d.play(BEFORE)
+        verdict = answers_of(row, "change-verdict")[0]
+        self.assertEqual((verdict["rule"], verdict["restart"]["start_in_window"]), ("regression", False))
+        self.assertEqual(bodies_of(row, "change-verdict")[0]["server_start"], "2026-03-09T10:00:00Z")
+
+    def test_a_null_start_is_not_a_restart_and_the_set_is_judged_on_the_rows(self):
+        row = d.play(NOTED)
+        verdict = answers_of(row, "change-verdict")[0]
+        self.assertIsNone(bodies_of(row, "change-verdict")[0]["server_start"])
+        self.assertEqual((verdict["rule"], verdict["restart"]["start_in_window"], verdict["restart"]["server_start"]),
+                         ("regression", False, None))
+
+    def test_the_query_store_metric_of_the_change_night_is_read_and_the_waits_decide(self):
+        # The replay serves Lite's query-summed Query Store trend (a call with no query_id, #197), so all four metrics are read.
+        row = d.play(NOTED)
+        outcomes = {o["name"]: o["status"] for o in answers_of(row, "change-samples")[0]["outcomes"]}
+        self.assertEqual(outcomes["query_store_elapsed_ms_per_second"], "ok")
+        self.assertEqual(sum(1 for s in outcomes.values() if s == "ok"), 4)
+        self.assertEqual(answers_of(row, "change-verdict")[0]["rule"], "regression")
+
+
+class TheFixture(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.doc = d.generate()
+
+    def test_the_generated_fixture_equals_the_committed_one(self):
+        committed = json.loads(d.PARITY.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(self.doc["cases"]), sorted(committed["cases"]))
+        for name in self.doc["cases"]:
+            with self.subTest(case=name):
+                self.assertEqual(self.doc["cases"][name], committed["cases"][name], "run flow_driver.py --print to rewrite parity.json")
+        self.assertEqual({k: v for k, v in self.doc.items() if k != "cases"}, {k: v for k, v in committed.items() if k != "cases"})
+
+    def test_a_second_run_of_the_night_with_its_note_files_there_is_already_noted_and_makes_no_model_call(self):
+        # The second run shares the first run's note folder, so the claim step finds the .json (CR4) and the set ends already_noted.
+        row = self.doc["cases"]["second-run-already-reviewed"]
+        self.assertEqual((row["outcome"], row["run_status"]), ("already_noted", "succeeded"))
+        self.assertEqual([c["step"] for c in row["calls"]].count("change-note"), 0)
+
+    def test_the_fixture_prints_the_same_bytes_twice(self):
+        self.assertEqual(d.dump(d.generate()), d.dump(self.doc))
+
+    def test_every_run_status_in_the_fixture_is_the_one_that_the_ledger_step_gives_for_its_outcome(self):
+        # A run that sent no start_run (CR2: no change, only too recent sets, no server) has no run status. A server that is not
+        # watched sends one (CR2b), and the run ends failed.
+        words = {"noted": "succeeded", "already_reviewed": "succeeded", "already_noted": "succeeded", "too_recent": "succeeded",
+                 "changes_not_watched": "failed"}
+        for name, row in self.doc["cases"].items():
+            with self.subTest(case=name):
+                sent = [c["call"]["call"] for c in row["ledger"]]
+                self.assertEqual(row["run_status"], words[row["outcome"]] if "start_run" in sent else None)
+
+
+class Plants(unittest.TestCase):
+    """Each rule that the driver adds has a defective copy. The scenario that names it must report a problem when the driver makes it."""
+
+    def test_each_plant_is_caught_by_its_case(self):
+        for plant, scenario in PLANTS.items():
+            with self.subTest(plant=plant, case=scenario.__name__):
+                self.assertNotEqual(scenario({plant}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
