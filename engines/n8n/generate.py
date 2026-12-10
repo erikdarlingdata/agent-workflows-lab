@@ -165,6 +165,12 @@ class Builder:
         fits = self.if_node(f"{call}, body fits?", f"{measure} <= {self.max_body_bytes}")
         too_large = self.set_node(f"{call}, body too large", [("status", expression("'error'"), "string"), ("continue", expression("false"), "boolean"),
                                                               ("output", expression("{ outcome: " + js(BODY_TOO_LARGE) + " }"), "object")])
+        # a wire made before the call existed (a stop that was routed to "Finish run" first) points at the check, not at the call
+        for outputs in self.connections.values():
+            for output in outputs["main"]:
+                for link in output:
+                    if link["node"] == call:
+                        link["node"] = fits
         self.wire([(fits, 0)], call)
         self.wire([(fits, 1)], too_large)
         self.guards[call] = (fits, too_large)

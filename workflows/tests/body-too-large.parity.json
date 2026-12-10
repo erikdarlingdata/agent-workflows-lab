@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "point": "body-too-large",
-  "about": "Parity point of #212 (ruling GW2 of #148): one body over the runner's max_body_bytes, which every engine that reads a workflow file stops the same way. The step `big` has a body that holds a constant text of well over 100 bytes and the limit is 100 bytes, so the run makes no runner call for `big` and the stop of the run is `expect.stop` (status error, outcome body_too_large). A body of exactly the limit is sent and one byte more is not: each engine's own test checks that boundary against the bytes its own call sends, since the engines write the same JSON with different spaces.",
-  "limit": 100,
+  "about": "Parity point of #212 (ruling GW2 of #148): one body over the runner's max_body_bytes, which every engine that reads a workflow file stops the same way. The step `big` has a body that holds a constant text of well over 1000 bytes and the limit is 1000 bytes, so the run makes no runner call for `big` and the stop of the run is `expect.stop` (status error, outcome body_too_large). A body of exactly the limit is sent and one byte more is not: each engine's own test checks that boundary against the bytes its own call sends, since the engines write the same JSON with different spaces.",
+  "limit": 1000,
   "step": "big",
   "expect": {
     "stop": {"step": "big", "status": "error", "outcome": "body_too_large"},
@@ -21,7 +21,7 @@
     "ledger": {"step": "morning-check-run-ledger", "start_after": "w", "run_key": "$run_key"},
     "parts": [
       {"id": "w", "step": "morning-check-run-window"},
-      {"id": "big", "step": "morning-check-lite-to-gate", "in": {"text": {"value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}}
+      {"id": "big", "step": "morning-check-lite-to-gate", "in": {"text": {"value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}}
     ],
     "report": [
       {"id": "r", "step": "morning-check-write-report-with-ledger"}
