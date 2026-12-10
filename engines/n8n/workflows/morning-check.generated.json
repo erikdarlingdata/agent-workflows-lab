@@ -1034,7 +1034,7 @@
             {
               "id": "ee5893d8-5e57-5872-a17d-327794d974d0",
               "name": "row",
-              "value": "={{ $('logs, loop').item.json.value }}",
+              "value": "={{ $('logs, loop').item.json }}",
               "type": "object"
             },
             {
@@ -1644,7 +1644,7 @@
             {
               "id": "6d56297b-6fc2-5d75-9854-63eba6fc6007",
               "name": "srv",
-              "value": "={{ $('servers, loop').item.json.value }}",
+              "value": "={{ $('servers, loop').item.json }}",
               "type": "object"
             },
             {
@@ -2389,7 +2389,7 @@
             {
               "id": "009a1aa9-7cd5-5e90-ba74-65a15b2b0435",
               "name": "f",
-              "value": "={{ $('investigations, loop').item.json.value }}",
+              "value": "={{ $('investigations, loop').item.json }}",
               "type": "object"
             },
             {
@@ -2949,7 +2949,7 @@
             {
               "id": "3ae7dbb1-435f-5d7c-af27-f7f467d56b57",
               "name": "v",
-              "value": "={{ $('variants_checks, loop').item.json.value }}",
+              "value": "={{ $('variants_checks, loop').item.json }}",
               "type": "object"
             },
             {
@@ -3000,7 +3000,7 @@
             {
               "id": "20e6d2e3-e43e-5d0a-92cb-9c11b780579d",
               "name": "variants_checks",
-              "value": "={{ Object.fromEntries(($json.records ?? []).map((r) => [r.v?.finding_id, r.vcheck])) }}",
+              "value": "={{ Object.fromEntries(($json.records ?? []).map((r) => [r.v?.value?.finding_id, r.vcheck])) }}",
               "type": "object"
             }
           ]
@@ -4542,7 +4542,7 @@
             {
               "id": "ea0cd727-4c13-5e67-977b-ee9bafc393e5",
               "name": "a",
-              "value": "={{ $('fix_tests, loop').item.json.value }}",
+              "value": "={{ $('fix_tests, loop').item.json }}",
               "type": "object"
             },
             {

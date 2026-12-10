@@ -301,7 +301,7 @@
             {
               "id": "9b80471e-736d-56ea-82ac-c3f6cdbc95c8",
               "name": "fam",
-              "value": "={{ $('lists, loop').item.json.value }}",
+              "value": "={{ $('lists, loop').item.json }}",
               "type": "object"
             },
             {
@@ -1467,7 +1467,7 @@
             {
               "id": "cce6268e-727f-5c68-9d80-396a84b6b172",
               "name": "row",
-              "value": "={{ $('logs, loop').item.json.value }}",
+              "value": "={{ $('logs, loop').item.json }}",
               "type": "object"
             },
             {
