@@ -521,7 +521,7 @@ def edited(change):
 def cut(source, target):
     def change(names, export):
         for way in export["connections"][source]["main"]:
-            way[:] = [t for t in way if t["node"] != target]
+            way[:] = [t for t in way if t["node"] not in (target, target + ", body fits?")]  # a call is wired through its check (#212)
     return change
 
 
