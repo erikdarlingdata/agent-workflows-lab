@@ -808,7 +808,9 @@ class RuleCases(unittest.TestCase):
             BUILDER.build(doc)
         self.assertIn(reasons[0], str(raised.exception))
         # flow_input.iter is the item of a loop, so $run.iter is no input of the run
+        # (the checker refuses $run.iter for a file whose input does not list iter, so the input lists it here)
         doc = copy.deepcopy(DOC)
+        doc["input"] = list(doc.get("input", [])) + ["iter"]
         next(e for e in doc["parts"] if e["id"] == "window")["in"]["rerun"] = "$run.iter"
         with self.assertRaisesRegex(ValueError, "named iter"):
             BUILDER.build(doc)
