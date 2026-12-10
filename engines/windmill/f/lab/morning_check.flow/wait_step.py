@@ -19,7 +19,7 @@ wait, and reused, which is true on every rebuild and which no later step reads.
 It calls Windmill and the runner with no proxy, and it follows no redirect, so the job's token and the key go to their own
 addresses only. A redirect fails the run with its code and no part of its new address.
 A rebuild with no answer (no status line and headers came: the runner may not have got the request) fails the step with
-RunnerDidNotAnswer. The retry of this step in flow.json takes only that error, by its name (retry_if), and runs the step
+RunnerDidNotAnswer. The retry of this step in the built flow takes only that error, by its name (retry_if), and runs the step
 again as a new job, so the new try gets a new link and makes the requests again for it (#495). The step raises that error
 only while a retry starts DEADLINE_LEAD_SECONDS or more before wait_until (retry_left), so a retry moves no end of the
 wait. A refusal, an answer that is not JSON and every other failure raise RuntimeError, and they fail the run at once.
@@ -63,7 +63,7 @@ class FollowNoRedirect(urllib.request.HTTPRedirectHandler):
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), FollowNoRedirect)
 # A job set for a time that has passed may cancel the wait before the flow suspends, so it starts about this far ahead.
 DEADLINE_LEAD_SECONDS = 5
-# The retry of this step in flow.json starts a new try this many seconds after a try that failed (its constant seconds).
+# The retry of this step in the built flow starts a new try this many seconds after a try that failed (its constant seconds).
 RETRY_SECONDS = 2
 # The two fields of a request made again that may differ from the first build's request of the same ID:
 # - request.resume_url, the link that the rebuild was made for. It is checked on its own to be the link of this wait.
@@ -78,7 +78,7 @@ MISSING = object()
 
 class RunnerDidNotAnswer(RuntimeError):
     """The runner gave the rebuild no status line and headers, and a retry still has time before wait_until. Windmill gives
-    the flow the name of the class of the error, and the retry_if of this step in flow.json retries only this name."""
+    the flow the name of the class of the error, and the retry_if of this step in the built flow retries only this name."""
 
 
 def retry_left(wait_until):

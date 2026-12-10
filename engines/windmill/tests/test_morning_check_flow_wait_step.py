@@ -25,24 +25,12 @@ from flow_support import (
     NO_PROXY,
     ROOT,
     WAIT_RETRY_ERROR,
-    WINDMILL,
+    built_flow,
     load,
     module,
+    plant,
     planted,
 )
-
-
-def built_flow():
-    """The morning check as workflow_flow.py builds it from workflows/morning-check.json: the flow that Windmill runs (#148 part 9)."""
-    builder = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_wait_step")
-    return builder.build(json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
-
-
-def plant(change):
-    """A copy of the built flow with change made to it."""
-    flow = copy.deepcopy(built_flow())
-    change(flow)
-    return flow
 
 
 class WaitStep(unittest.TestCase):

@@ -7,8 +7,6 @@ and the cases that run Node.js are skipped without node.
 """
 
 import ast
-import copy
-import json
 import re
 import unittest
 from pathlib import Path
@@ -16,11 +14,11 @@ from pathlib import Path
 from flow_support import (
     LOOP_END,
     WAIT_RETRY_IF,
-    ROOT,
     WINDMILL,
+    built_flows,
     expressions,
-    load,
     module,
+    plant,
     set_expr,
 )
 
@@ -664,28 +662,6 @@ SEMICOLON_PLANTS = [
      [("kind = kinds.pop() if kinds else None", "kind = kinds[-1] if kinds else None")],
      ["a block that holds an object, then a regular expression after its }"]),
 ]
-
-
-# The flows that Windmill runs: each workflow file through workflow_flow.py, as the push builds it (#148 part 9). The
-# check scans these, not a hand-made flow.json.
-BUILT_FLOW_FILES = {
-    "morning-check": ROOT / "workflows" / "morning-check.json",
-    "oncall": ROOT / "workflows" / "oncall.json",
-    "effect": WINDMILL / "tests" / "effect_flow.json",
-}
-
-
-def built_flows():
-    """The built flow of each of BUILT_FLOW_FILES, by name."""
-    builder = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_semicolons")
-    return {name: builder.build(json.loads(path.read_text(encoding="utf-8"))) for name, path in BUILT_FLOW_FILES.items()}
-
-
-def plant(change, name="morning-check"):
-    """A copy of the built flow of name with change made to it."""
-    flow = copy.deepcopy(built_flows()[name])
-    change(flow)
-    return flow
 
 
 # The semicolon of a generator body that main 56ca100 had in the value of wait_end, now in an input of the step that runs

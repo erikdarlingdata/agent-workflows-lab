@@ -19,8 +19,8 @@ from unittest import mock
 
 from flow_support import (
     ADDRESS,
+    BUILT_FILES,
     CONFIG,
-    FLOW,
     FLOW_DIR,
     FLOW_TEST_PREFIX,
     HERE,
@@ -33,6 +33,7 @@ from flow_support import (
     ROOT,
     STEPS,
     WINDMILL,
+    built_flow,
     credential_problems,
     expression_problems,
     inline_file,
@@ -41,6 +42,7 @@ from flow_support import (
     modules_of,
     plant_part_files,
     plant_part_problems,
+    plant,
     plants_of_part,
     set_expr,
     step_of,
@@ -150,23 +152,6 @@ def built_modules(modules):
 
 def windmill_files():
     return sorted(p for p in WINDMILL.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
-
-
-# The flows that workflow_flow.py builds, which are the flows Windmill runs (#148 part 9): the rules below read these, not a
-# hand-written flow.
-BUILT_FILES = {"morning-check": ROOT / "workflows" / "morning-check.json", "oncall": ROOT / "workflows" / "oncall.json",
-               "effect": WINDMILL / "tests" / "effect_flow.json"}
-
-
-def built_flow(name):
-    builder = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_rules")
-    return builder.build(json.loads(BUILT_FILES[name].read_text(encoding="utf-8")))
-
-
-def built_plant(name, change):
-    flow = built_flow(name)
-    change(flow)
-    return flow
 
 
 CONTAINERS = ("branchone", "forloopflow", "whileloopflow")
@@ -289,15 +274,11 @@ class TheFlow(unittest.TestCase):
                     self.assertEqual(check(flow), [])
 
     def test_every_inline_script_is_beside_the_flow_and_uses_the_standard_library_only(self):
-        used = {inline_file(p[0]["module"]) for p in modules_of(FLOW).values()} - {None}
-        # The scripts that only the flow built from the workflow file runs (workflow_flow.py, part 6a of #148) sit beside the
-        # hand flow's: each one must be run by the built flow, so a script that nothing runs is still found.
-        builder = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_scripts")
-        built = builder.build(json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
-        used |= {inline_file(m) for m in built_modules(built["value"]["modules"])} - {None}
-        # part 8b of #148: the effect, on_false end and the effect's scripts are run by the flow of a file that has them
-        built = builder.build(json.loads((WINDMILL / "tests" / "effect_flow.json").read_text(encoding="utf-8")))
-        used |= {inline_file(m) for m in built_modules(built["value"]["modules"])} - {None}
+        # Each script beside the flow must be run by a flow that workflow_flow.py builds (#148 part 9), so a script that
+        # nothing runs is still found.
+        used = set()
+        for name in BUILT_FILES:
+            used |= {inline_file(m) for m in built_modules(built_flow(name)["value"]["modules"])} - {None}
         beside = {p.name for p in FLOW_DIR.glob("*.py")}
         self.assertEqual(used, beside)
         for name in sorted(beside):
@@ -337,11 +318,11 @@ class Plants(unittest.TestCase):
         for name, change, check in BUILT_RULE_PLANTS:
             with self.subTest(plant=name):
                 self.assertEqual(check(built_flow("morning-check")), [])
-                self.assertNotEqual(check(built_plant("morning-check", change)), [], f"{name} was not found")
+                self.assertNotEqual(check(plant(change, "morning-check")), [], f"{name} was not found")
 
     def test_a_suspending_module_in_a_flow_with_no_wait_fails(self):
         self.assertEqual(wait_problems(built_flow("effect"), False), [])
-        self.assertNotEqual(wait_problems(built_plant("effect", lambda f: add_suspend(f, "window")), False), [])
+        self.assertNotEqual(wait_problems(plant(lambda f: add_suspend(f, "window"), "effect"), False), [])
 
     def test_a_schedule_that_is_switched_on_or_at_another_hour_fails(self):
         self.assertEqual(schedule_problems(), [])
