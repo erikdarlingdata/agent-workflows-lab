@@ -763,19 +763,23 @@ class RecordLogs(unittest.TestCase):
          "logs-records-give-the-gate-input-of-collection-logs"),
         ("duplicate: two records for one server and collector are accepted", "if collector in found:", "if False:",
          "two-records-for-one-server-and-collector-are-a-precondition"),
-        ("no collection_log: a log with none reads as a clean empty log", "given or failed_log(log)",
+        ("no collection_log: a log with none reads as a clean empty log", "given or failed_log(answer)",
          'given or {"runs": []}', "a-record-with-no-collection-log-is-a-failed-read"),
-        # #192: the reason of a failed log read is carried, and the fixed sentence is for an answer with no message.
-        ("a runner refusal of the log read reads as no answer", "given or failed_log(log)",
+        # #192: a failed log read says why, in the form of the hand graph (error, "the log read gave no answer: <line>").
+        ("a runner refusal of the log read reads as the fixed sentence", "given or failed_log(answer)",
          'given or {"status": "error", "message": NO_LOG}', "a-runner-refusal-of-the-log-read-says-why"),
-        ("an answer with no message gets an empty message", 'return {"status": "error", "message": NO_LOG}',
-         'return {"status": "error", "message": ""}', "a-record-with-no-collection-log-is-a-failed-read"),
-        ("the status of the step answer is not carried", 'word = status if status in mc.NON_DATA and status != "empty" else "error"',
-         'word = "error"', "a-step-answer-with-no-collection-log-keeps-its-status-and-message"),
+        ("an answer with no message gets an empty message", 'return {"status": word, "message": NO_LOG}',
+         'return {"status": word, "message": ""}', "a-record-with-no-collection-log-is-a-failed-read"),
+        ("the step's own word is written, as a precondition", 'word = "error"',
+         'word = answer.get("status") if isinstance(answer, dict) and isinstance(answer.get("status"), str) else "error"',
+         "a-step-answer-with-no-collection-log-reads-as-the-hand-graph-reads-it"),
+        ("the step's own word is written, as empty, which reads as a clean log", 'word = "error"',
+         'word = answer.get("status") if isinstance(answer, dict) and isinstance(answer.get("status"), str) else "error"',
+         "an-empty-step-answer-with-no-message-is-not-a-clean-log"),
         ("only the first message of the step answer is carried", '"; ".join(lines)', "lines[0]",
-         "a-step-answer-with-no-collection-log-keeps-its-status-and-message"),
-        ("an empty step answer with no collection_log reads as Lite's empty", 'status in mc.NON_DATA and status != "empty"',
-         "status in mc.NON_DATA", "an-empty-step-answer-with-no-collection-log-is-not-a-clean-log"),
+         "a-step-answer-with-no-collection-log-reads-as-the-hand-graph-reads-it"),
+        ("the last line of stderr_tail is skipped", "    if lines:\n        return lines[-1]\n", "",
+         "a-step-that-wrote-no-json-gives-its-last-stderr-line"),
         ("a list that is not records is accepted",
          'if not isinstance(logs, list) or not all(isinstance(r, dict) and isinstance(r.get("row"), dict) for r in logs):',
          "if not isinstance(logs, list):", "logs-that-are-not-records-are-a-precondition"),
@@ -801,7 +805,66 @@ class RecordLogs(unittest.TestCase):
         doc["logs"][0]["log"]["error"] = "refused for the token tok-1234 here"
         got = lite_to_gate.run(doc, CONFIG, token_reader=lambda: "tok-1234")
         message = got["gate_input"]["read_errors"][0]["message"]
-        self.assertEqual(message, "get_collection_log answered error: refused for the token [hidden] here")
+        self.assertEqual(message, "get_collection_log answered error: the log read gave no answer: refused for the token [hidden] here")
+
+    # A made-up token, built at run time: Lite's real token is never in this file.
+    CROSSING_TOKEN = "".join(chr(0x51 + (n * 7) % 26) if n % 3 else str(n % 10) for n in range(24))
+
+    def crossing_answers(self, start):
+        """The three shapes of a failed log answer whose message holds the token from character `start` on (200 is the cut): the messages of a step that stopped, the `error` of a refusal of the runner, and the `stderr_tail` of a step that
+        gave no JSON."""
+        # The message of the read is NO_LOG, ": " and the line, so the line starts that many characters in.
+        text = "a" * (start - len(lite_to_gate.step_records.NO_LOG) - 3) + " " + self.CROSSING_TOKEN + " end"
+        return {
+            "a step message": {"exit_code": 1, "status": "error", "continue": False,
+                               "output": {"status": "error", "continue": False, "messages": [text]}},
+            "a runner refusal": {"status": "error", "continue": False, "error": text},
+            "a stderr_tail": {"exit_code": 1, "status": "error", "continue": False, "output": None, "stderr_tail": text},
+        }
+
+    def crossing_problems(self, run_logs, starts=(150, 190, 192)):
+        """What is left of the token in the read error of each shape, for a token that crosses character 200 of the message of
+        a failed log read (#192): a prefix of it (4 characters or more), or no `[hidden]` where the token stood."""
+        problems = []
+        for start in starts:
+            for shape, answer in self.crossing_answers(start).items():
+                doc = {"server": "test-server-1", "window_end": "2026-01-15T06:00:00Z", "window_hours": 6,
+                       "as_of": "2026-01-15T06:00:30Z", "collectors": ["deadlocks"],
+                       "schedules": {"deadlocks": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": True}}},
+                       "logs": [{"row": {"server": "test-server-1", "display_name": None, "collector": "deadlocks"}, "log": answer}]}
+                got = run_logs(doc)
+                message = got["gate_input"]["read_errors"][0]["message"]
+                shown = json.dumps(got["gate_input"])
+                left = [k for k in range(4, len(self.CROSSING_TOKEN) + 1) if self.CROSSING_TOKEN[:k] in shown]
+                if left:
+                    problems.append(f"{shape} at {start}: {left[-1]} characters of the token are shown")
+                elif "[hidden]" not in message:
+                    problems.append(f"{shape} at {start}: the token was cut out, not hidden")
+        return problems
+
+    def test_a_token_that_crosses_the_cut_of_a_failed_log_read_is_hidden_whole(self):
+        """The token is hidden before the message is cut at 200, so a token that starts before character 200 and ends after it
+        leaves no readable prefix, in a step message, a runner refusal and a stderr_tail (#192)."""
+        def run_logs(doc):
+            return lite_to_gate.run(doc, CONFIG, token_reader=lambda: self.CROSSING_TOKEN)
+        self.assertEqual(self.crossing_problems(run_logs), [])
+
+    CUT_PLANTS = [
+        ("failed_log cuts at 200 before the token is hidden", 'f"{NO_LOG}: {mc.shown(line)}"}',
+         'mc.cut_whole_escapes(f"{NO_LOG}: {mc.shown(line)}", 200)}'),
+        ("failed_log cuts at 150, so a token after it is cut out", 'f"{NO_LOG}: {mc.shown(line)}"}',
+         'mc.cut_whole_escapes(f"{NO_LOG}: {mc.shown(line)}", 150)}'),
+    ]
+
+    def test_each_planted_cut_of_failed_log_fails_the_crossing_case(self):
+        for description, old, new in self.CUT_PLANTS:
+            with self.subTest(defect=description):
+                plant = cb.planted("step_records.py", old, new)
+
+                def run_logs(doc):
+                    with mock.patch.object(lite_to_gate.step_records, "collection_logs_of", plant.collection_logs_of):
+                        return lite_to_gate.run(doc, CONFIG, token_reader=lambda: self.CROSSING_TOKEN)
+                self.assertNotEqual(self.crossing_problems(run_logs), [], f"the planted defect {description!r} passed")
 
     def test_logs_and_collection_logs_together_fail_without_the_check(self):
         name = "logs-and-collection-logs-together-are-a-precondition"

@@ -1,5 +1,5 @@
 {
- "description": "A step answer with the status empty and a message but no collection_log is a failed read, never Lite's empty envelope (which lite_to_gate reads as no runs in the window). Its message is carried and its word is error (#192).",
+ "description": "A step answer with the status empty, no message and no collection_log is a failed read with the bare fixed sentence and the word error, never Lite's empty envelope (which lite_to_gate reads as no runs in the window, a clean read) (#192).",
  "input": {
   "server": "test-server-1",
   "window_end": "2026-01-15T06:00:00Z",
@@ -12,7 +12,7 @@
   "logs": [
    {
     "row": {"server": "test-server-1", "display_name": null, "collector": "deadlocks"},
-    "log": {"exit_code": 1, "status": "empty", "continue": false, "output": {"status": "empty", "continue": false, "messages": ["nothing to read"]}}
+    "log": {"exit_code": 1, "status": "empty", "continue": false, "output": {"status": "empty", "continue": false, "messages": []}}
    }
   ]
  },
@@ -22,7 +22,7 @@
   "gate_input": {
    "runs": [],
    "read_errors": [
-    {"source": "deadlocks", "message": "get_collection_log answered error: nothing to read"}
+    {"source": "deadlocks", "message": "get_collection_log answered error: the log read gave no answer"}
    ]
   }
  }

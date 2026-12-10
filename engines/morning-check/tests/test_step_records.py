@@ -224,9 +224,10 @@ def case_build_findings_null_log():
     log_record(recs, server, first)["log"] = None
     log_record(recs, server, second)["log"] = envelope({"status": "precondition", "continue": False, "messages": ["no server"]})
     today = entries()
-    # The step that stopped said why (#192), so its status and message are the read error. A null log has no message.
+    # The step that stopped said why (#192), so its message follows the sentence of the hand graph, with the word error.
+    # A null log has no message.
     today[2]["collection_logs"][first] = {"status": "error", "message": step_records.NO_LOG}
-    today[2]["collection_logs"][second] = {"status": "precondition", "message": "no server"}
+    today[2]["collection_logs"][second] = {"status": "error", "message": step_records.NO_LOG + ": no server"}
     problems = differences("a null log", build_of(today), build_findings.run(
         {"servers": recs, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG))
     got = step_records.normalize({"servers": recs})["servers"][2]["collection_logs"]
@@ -276,8 +277,9 @@ def failed_logs_of(answers):
 
 
 def case_logs_runner_refusal_says_why():
-    """A log answer that is the refusal of the runner (429: Lite was never called) gives its text as the message, and its word
-    as the status. A step answer with a status and messages gives both, and an `empty` with no collection_log is an error."""
+    """A log answer that gave no collection_log is the hand graph's form (#192): the word error, whatever word the answer had,
+    and "the log read gave no answer: " with the stop line, which is the refusal's text for a runner refusal (429: Lite was never
+    called), the messages of the step joined, else the last line of stderr_tail, else the runner's error, in that order."""
     said = "step morning-check-read-collection-log is already running, the most at once is 2. Try again later"
     got = failed_logs_of([
         {"status": "error", "continue": False, "error": said},
@@ -285,19 +287,36 @@ def case_logs_runner_refusal_says_why():
          "output": {"status": "precondition", "continue": False, "messages": ["no server", "again"]}},
         {"exit_code": 1, "status": "empty", "continue": False, "output": {"status": "empty", "messages": ["none"]}},
         {"exit_code": 1, "status": "error", "continue": False, "output": {"status": "error", "messages": ["a" + chr(0x202e) + "b"]}},
+        {"exit_code": 1, "status": "error", "continue": False, "output": None, "error": "exited 1",
+         "stderr_tail": "Traceback\n  File x\nValueError: bad\n\n"},
+        {"exit_code": 1, "status": "error", "continue": False, "output": {"messages": ["from the step"]},
+         "stderr_tail": "from stderr", "error": "from the runner"},
+        {"status": "error", "continue": False, "error": "the runner timed out"},
     ])
-    want = {"x0": {"status": "error", "message": said}, "x1": {"status": "precondition", "message": "no server; again"},
-            "x2": {"status": "error", "message": "none"}, "x3": {"status": "error", "message": "a\\u202eb"}}
+    lead = step_records.NO_LOG + ": "
+    want = {"x0": {"status": "error", "message": lead + said}, "x1": {"status": "error", "message": lead + "no server; again"},
+            "x2": {"status": "error", "message": lead + "none"}, "x3": {"status": "error", "message": lead + "a\\u202eb"},
+            "x4": {"status": "error", "message": lead + "ValueError: bad"},
+            "x5": {"status": "error", "message": lead + "from the step"},
+            "x6": {"status": "error", "message": lead + "the runner timed out"}}
     return differences("the reasons of the failed log reads", want, got)
 
 
+def case_logs_message_is_not_cut():
+    """failed_log does not cut its message: lite_to_gate hides the token first and cuts at 200 after (#192)."""
+    long = "w" * 450
+    got = failed_logs_of([{"exit_code": 1, "status": "error", "continue": False, "output": {"messages": [long]}}])
+    return differences("a long message", {"x0": {"status": "error", "message": step_records.NO_LOG + ": " + long}}, got)
+
+
 def case_logs_answer_with_no_message():
-    """A log answer that says nothing (null, an object with no messages, text that is not an object, a blank message) keeps the
-    fixed sentence and the word error."""
+    """A log answer that says nothing (null, an object with no messages, text that is not an object, a blank message, an
+    `empty` answer with no message) keeps the bare sentence and the word error, never the word of the answer."""
     fixed = {"status": "error", "message": step_records.NO_LOG}
-    got = failed_logs_of([None, {"exit_code": 1, "status": "precondition", "continue": False, "output": {"messages": []}},
-                          "text", {"status": "error", "error": "  "}])
-    return differences("the answers with no message", {f"x{n}": fixed for n in range(4)}, got)
+    answers = [None, {"exit_code": 1, "status": "precondition", "continue": False, "output": {"messages": []}},
+               "text", {"status": "error", "error": "  "},
+               {"exit_code": 1, "status": "empty", "continue": False, "output": {"status": "empty", "messages": []}}]
+    return differences("the answers with no message", {f"x{n}": fixed for n in range(len(answers))}, failed_logs_of(answers))
 
 
 def case_logs_cross_lite_to_gate_and_normalize():
@@ -593,7 +612,7 @@ def logs_read_wrongly(logs, server, same=None, key=None, refuse_duplicates=True,
             raise step_records.DuplicateRecord("twice")
         out = step_records.step_output(record.get("log"))
         given = out.get("collection_log") if isinstance(out, dict) else None
-        found[key(record["row"], place)] = given or failed(out)
+        found[key(record["row"], place)] = given or failed(record.get("log"))
     return found
 
 
@@ -603,6 +622,19 @@ def plant_logs_with_the_fixed_sentence(logs, server):
 
 def plant_logs_without_a_message_say_nothing(logs, server):
     return logs_read_wrongly(logs, server, failed=lambda answer: {"status": "error", "message": ""})
+
+
+def plant_logs_with_the_word_of_the_step(logs, server):
+    def written(answer):
+        got = step_records.failed_log(answer)
+        word = answer.get("status") if isinstance(answer, dict) else None
+        return {**got, "status": word} if isinstance(word, str) else got
+    return logs_read_wrongly(logs, server, failed=written)
+
+
+def plant_failed_log_cut_at_200(answer):
+    got = ORIGINAL["failed_log"](answer)
+    return {**got, "message": mc_common.cut_whole_escapes(got["message"], 200)}
 
 
 def plant_logs_of_every_server(logs, server):
@@ -688,7 +720,7 @@ def plant_normalize_that_keeps_only_the_ids(doc):
     return out
 
 
-ORIGINAL = {name: getattr(step_records, name) for name in ("entry_of", "collection_logs_of", "stand_in_of", "servers_of",
+ORIGINAL = {name: getattr(step_records, name) for name in ("entry_of", "collection_logs_of", "failed_log", "stand_in_of", "servers_of",
                                                            "investigations_of", "fix_tests_of", "normalize")}
 
 PLANTS = [
@@ -713,6 +745,12 @@ PLANTS = [
      plant_logs_with_the_fixed_sentence, "logs_runner_refusal_says_why"),
     ("failed-log-no-message", "an answer with no message gets no sentence", "collection_logs_of",
      plant_logs_without_a_message_say_nothing, "logs_answer_with_no_message"),
+    ("failed-log-word", "the word of the step is written, so a 429 reads as its word", "collection_logs_of",
+     plant_logs_with_the_word_of_the_step, "logs_runner_refusal_says_why"),
+    ("failed-log-word", "the word of the step is written, so an empty answer with no message reads as Lite's empty",
+     "collection_logs_of", plant_logs_with_the_word_of_the_step, "logs_answer_with_no_message"),
+    ("failed-log-no-cut", "the message is cut at 200 before the token is hidden", "failed_log", plant_failed_log_cut_at_200,
+     "logs_message_is_not_cut"),
     ("no-servers-key-added", "normalize adds a null servers key to a document that has none", "normalize",
      plant_normalize_adds_a_servers_key, "stand_in_without_a_servers_key"),
     ("stand-in-without-key", "the stand-in is made only when the document has a servers key", "normalize",
@@ -757,7 +795,7 @@ class Cases(unittest.TestCase):
                 self.assertTrue(found, f"the planted defect '{description}' passed {case}")
         self.assertEqual(sorted({rule for rule, *_ in PLANTS}), sorted({
             "server-name", "null-read-is-missing", "display-name", "logs-read", "logs-server-filter", "logs-collector-key",
-            "logs-duplicate-is-a-precondition", "logs-cross-test", "null-log-is-an-error", "failed-log-says-why", "failed-log-no-message", "no-servers-key-added",
+            "logs-duplicate-is-a-precondition", "logs-cross-test", "null-log-is-an-error", "failed-log-says-why", "failed-log-no-message", "failed-log-word", "failed-log-no-cut", "no-servers-key-added",
             "stand-in-without-key", "stand-in-server", "stand-in-only-when-stopped", "neither-shape-refused", "investigation-id", "fix-test-id",
             "fix-test-null", "today-shape-kept"}))
 

@@ -11,8 +11,8 @@ left as it is, and a value that holds a record of another shape reaches the step
                     `[{"row": {server, display_name, collector}, "log": the answer of read-collection-log}]`, for every
                     server. `collection_logs_of` keeps the records whose row.server is the server of the record (by
                     controls.name_key) and keys them by row.collector. lite-to-gate reads its `logs` input through the same
-                    function. A `log` with no `collection_log` reads as a failed read that says why when the answer says (#192: the status and
-                    messages of the step, or the `error` of a runner refusal), else with the fixed sentence NO_LOG. Two records for one server and
+                    function. A `log` with no `collection_log` reads as a failed read that says why when the answer says (#192: "the log read gave no answer: " and the
+                    stop line of the answer, as the hand graph writes it, with the word error), else with the fixed sentence NO_LOG. Two records for one server and
                     one collector are a precondition: the records are left as they are, so the step refuses them.
                     An answer that is null (the item was skipped or stopped, rule 4) is left out, so it reads as a missing
                     answer, as an entry with no such key does today. With no records at all (null, [] or {}) and a `listed`
@@ -69,27 +69,50 @@ def collection_logs_of(logs, server):
             continue
         if collector in found:
             raise DuplicateRecord("logs holds two records for one server and one collector")
-        log = step_output(record.get("log"))
+        answer = record.get("log")
+        log = step_output(answer)
         given = log.get("collection_log") if isinstance(log, dict) else None
-        found[collector] = given or failed_log(log)
+        found[collector] = given or failed_log(answer)
     return found
 
 
-def failed_log(log):
-    """The collection_log that stands for a log answer that gave none (#192). The answer of a step that stopped has a status and
-    its messages, and the refusal of the runner (429, say, where Lite was never called) has its `error` as the one message
-    (check_input.step_output). Their reason is carried: the status when it is one of Lite's words that is not `empty` (an
-    `empty` that carries no collection_log must never read as a clean log), else `error`, and the messages joined, with the
-    escapes written and the cut at 200 as lite_to_gate cuts Lite's message. lite_to_gate hides the token in it when it reads
-    the envelope (run_rows), as it does in every other message of a read error. An answer with no message, and an answer that
-    is not an object, give the fixed NO_LOG sentence."""
-    said = log.get("messages") if isinstance(log, dict) else None
+def failed_log(answer):
+    """The collection_log that stands for a log answer that gave none (#192), in the form of the hand graph (engines/langgraph/
+    morning_check.py, the ruling on #192): the word `error`, whatever word the step answered with (an `empty` that carries no
+    collection_log must never read as a clean log), and "the log read gave no answer: " with the stop line of the whole answer
+    (stop_line), where a runner refusal such as a 429 gives its `error`. An answer with no line (null, not an object, no
+    messages, no stderr_tail, no error) gives the bare NO_LOG sentence. The escapes are written and there is no cut:
+    lite_to_gate hides the token in the message first and cuts at 200 after, when it reads the envelope (run_rows), as it
+    does for every other message of a read error. A cut here would come before the hide, and a token that starts before
+    character 200 and ends after it would be left as a prefix that no longer matches. The message is not hidden for the
+    build step: entry_of puts it into collection_logs as it is, and nothing there reads the message, only the status."""
+    line = stop_line(answer)
+    word = "error"
+    if line is None:
+        return {"status": word, "message": NO_LOG}
+    return {"status": word, "message": f"{NO_LOG}: {mc.shown(line)}"}
+
+
+def stop_line(answer):
+    """The line that says why a step stopped, from the whole answer of the runner, or None when the answer gives none. It reads
+    the answer as the hand graph does (engines/langgraph/morning_check.py step_stop_line, #702): the messages of the step's
+    output joined with "; ", else the last line of stderr_tail that is not blank (a step that wrote no JSON), else the
+    runner's `error`. A test of the LangGraph engine compares the two at run time."""
+    if not isinstance(answer, dict):
+        return None
+    output = answer.get("output")
+    said = output.get("messages") if isinstance(output, dict) else None
     lines = [m for m in said if isinstance(m, str) and m.strip()] if isinstance(said, list) else []
-    if not lines:
-        return {"status": "error", "message": NO_LOG}
-    status = log.get("status")
-    word = status if status in mc.NON_DATA and status != "empty" else "error"
-    return {"status": word, "message": mc.cut_whole_escapes(mc.shown("; ".join(lines)), 200)}
+    if lines:
+        return "; ".join(lines)
+    tail = answer.get("stderr_tail")
+    lines = [line for line in tail.splitlines() if line.strip()] if isinstance(tail, str) else []
+    if lines:
+        return lines[-1]
+    error = answer.get("error")
+    if isinstance(error, str) and error.strip():
+        return error
+    return None
 
 
 def entry_of(record):

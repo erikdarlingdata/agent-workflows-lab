@@ -1,5 +1,5 @@
 {
- "description": "The runner refused the read-collection-log step (429, so Lite was never called). Its refusal text is the reason of the failed read, not the fixed sentence that says the log read gave no answer (#192). The refusal carries the word error and an error text, and no messages.",
+ "description": "The runner refused the read-collection-log step (429, so Lite was never called). Its refusal text follows the sentence that says the log read gave no answer, as the hand graph writes it (#192). The refusal carries the word error and an error text, and no messages.",
  "input": {
   "server": "test-server-1",
   "window_end": "2026-01-15T06:00:00Z",
@@ -22,7 +22,7 @@
   "gate_input": {
    "runs": [],
    "read_errors": [
-    {"source": "deadlocks", "message": "get_collection_log answered error: step morning-check-read-collection-log is already running, the most at once is 2. Try again later"}
+    {"source": "deadlocks", "message": "get_collection_log answered error: the log read gave no answer: step morning-check-read-collection-log is already running, the most at once is 2. Try again later"}
    ]
   }
  }

@@ -30,6 +30,9 @@ A raw socket server on 127.0.0.1 gives each answer, and a second listener on 127
   mc_common's, the pattern of its ESCAPE equals mc_common's, and its cut_whole_escapes gives the answer of mc_common's on
   eleven texts at the limits 40 and 200: an escape before, across and after the cut, one that ends at the cut and one
   that starts at it, an eight-digit escape across it, a text with no escape and a text shorter than the limit (#619).
+- log-read-same-as-step-records: at run time, for the answers of the log read that give a stop line, the collection log
+  that the engine writes (NO_ANSWER and one_line of step_stop_line) is the one that morning-check's step_records.failed_log
+  gives (the ruling on #192): the word error, and the same text with no cut and no token.
 - lite-server-rows-not-objects, lite-server-rows-one-bad: each server row that is not an object gets a record with no
   server and a gate error, beside the records of the good rows, so build_findings refuses the list.
 - lite-rpc-error-odd-token: a token of its own that holds a +, a . and U+00AD is hidden in two letter cases.
@@ -87,6 +90,7 @@ import morning_check as mc  # noqa: E402
 
 sys.path.insert(0, str(HERE.parents[2] / "engines" / "morning-check"))
 import mc_common  # noqa: E402
+import step_records  # noqa: E402
 
 # Test values, built at run time: the key the runner call sends, the token the Lite call sends, and a word in every
 # answer that no result may hold.
@@ -914,6 +918,20 @@ def main():
              f"status text same={mc.STATUS_NOT_TEXT == mc_common.STATUS_NOT_TEXT} "
              f"pattern same={mc.ESCAPE.pattern == mc_common.ESCAPE.pattern} "
              f"{len(texts) * 2 - len(differ)} of {len(texts) * 2} cuts same")
+
+        # failed_log of step_records writes the log read's failure as this engine does (the ruling on #192), compared here
+        # at run time on answers that give a stop line: the messages of the step, a stderr_tail with a last line, a runner
+        # error, a hidden character, and the order of the three. With no limit and no token, one_line only writes escapes.
+        stops = [{"exit_code": 1, "status": "error", "output": {"messages": ["no server", "again"]}},
+                 {"exit_code": 1, "status": "error", "output": {"messages": ["a" + chr(0x202e) + "b", "  "]}},
+                 {"exit_code": 1, "output": None, "stderr_tail": "Traceback\n  File x\nValueError: bad\n\n", "error": "e"},
+                 {"exit_code": 1, "output": {"messages": []}, "stderr_tail": "  \n", "error": "the runner timed out"},
+                 {"status": "error", "error": "step is already running, the most at once is 2"},
+                 {"exit_code": 1, "output": {"messages": ["from the step"]}, "stderr_tail": "from stderr", "error": "from the runner"}]
+        differ = [i for i, a in enumerate(stops)
+                  if step_records.failed_log(a) != {"status": "error", "message": NO_ANSWER + mc.one_line(mc.step_stop_line(a), 10 ** 6)}]
+        flag("log-read-same-as-step-records", not differ and len(stops) == 6,
+             f"{len(stops) - len(differ)} of {len(stops)} answers give the same collection log")
 
         # One good row and one bad row: the good server's record and the bad row's, so build_findings refuses the list.
         gate = {"status": "error", "continue": False, "messages": ["a gate of the test"]}
