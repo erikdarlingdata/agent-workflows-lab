@@ -591,12 +591,13 @@ STOP_STEPS = [
 ]
 
 
-def case_stop_steps(wf):
+def case_stop_steps(wf, only=None):
     """Each step that stops the run through "Stopped, step answer" is named in the stop (`stop.step`) with its own status and outcome,
     and a step with no output stops {status error, outcome null} (GW33 point 3 on #148). The poll that gives no output ends the
-    run with a null outcome and no ledger call."""
+    run with a null outcome and no ledger call. `only` is one node of STOP_STEPS (a plant of one entry runs one step, not all), "poll"
+    for the poll alone, or None for all."""
     problems = []
-    for node_name, step in STOP_STEPS:
+    for node_name, step in [] if only == "poll" else [e for e in STOP_STEPS if only in (None, e[0])]:
         # "Key freed?" is the false way of the submit: an outcome that does not free the key, so no finish_step is sent
         refused = {"status": "error", "continue": False, "outcome": "word_of_" + step.replace("-", "_"), "lite_status": None, "reasons": []}
         for label, doc, want in (("answer", {"output": refused, "continue": False}, {"step": step, "status": "error", "outcome": refused["outcome"]}),
@@ -604,8 +605,9 @@ def case_stop_steps(wf):
             got = play(wf, "submitted-report", overrides={step: doc})
             problems += differences(f"{node_name} {label} stop", stop_of(got), want)
             problems += differences(f"{node_name} {label} end", got["outcome"], want["outcome"])
-    got = play(wf, "submitted-report", overrides={"investigation-request-pick": {"output": None, "continue": None}})
-    problems += differences("no output poll", (got["outcome"], got["ledger"]), (None, []))
+    if only in (None, "poll"):
+        got = play(wf, "submitted-report", overrides={"investigation-request-pick": {"output": None, "continue": None}})
+        problems += differences("no output poll", (got["outcome"], got["ledger"]), (None, []))
     return problems
 
 
@@ -779,10 +781,9 @@ PLANTS = [
     ("the check step is sent the output of the step before it", body_replace("Investigation check", "investigation: $json.output", "investigation: $json"), ("investigation", None)),
     ("a step with no output stops with the outcome step_failed", lambda wf: [row_replace(n, "outcome", "?? null", "?? 'step_failed'")(wf) for n in (
         "Stopped, no run", "Stopped, step answer", "Stopped, submit answer")], ("stopsteps", None)),
-    ("a step with no output stops with the outcome step_failed (submit)", row_replace("Stopped, submit answer", "outcome", "?? null", "?? 'step_failed'"), ("timeout", None)),
     ("a refused finish_step names a node and not run-ledger", row_replace("Stopped, finish_step refused", "step", "'run-ledger'", "'Submit'"), ("refused", None)),
     *[(f"the stop after {key} names {'oncall-write-report' if step != 'oncall-write-report' else 'oncall-window'}", lookup_replace(
-        key, "oncall-write-report" if step != "oncall-write-report" else "oncall-window"), ("stopsteps", None)) for key, step in STOP_STEPS],
+        key, "oncall-write-report" if step != "oncall-write-report" else "oncall-window"), ("stopsteps", key)) for key, step in STOP_STEPS],
     ("the stop after the check names investigation-step", lookup_replace("Investigation check passed?", "investigation-step"), ("investigation", None)),
     ("start_run leaves out scheduled_for and started_by", body_replace("Start run", ", scheduled_for: null, started_by: null", ""), ("row", "submitted-report")),
     ("lite-to-gate gets the entry with collection_logs beside logs", body_replace("Lite to gate input", "k !== 'collection_logs'", "k !== 'never'"), ("row", "submitted-report")),
@@ -849,7 +850,7 @@ def run_case(wf, kind, arg):
     if kind == "investigation":
         return guarded(case_investigation_failed, wf)
     if kind == "stopsteps":
-        return guarded(case_stop_steps, wf)
+        return guarded(case_stop_steps, wf, arg)
     if kind == "timeout":
         return guarded(case_submit_timed_out, wf)
     if kind == "freedrefused":
