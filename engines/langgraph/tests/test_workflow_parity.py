@@ -23,6 +23,8 @@ It prints one FLAG line for each point and exits 1 if one fails:
 - workflow-file-cross-check: every step and tool that workflows/morning-check.json names has a row in the fixture (except the
   names of NOT_IN_ROWS, with the reason), every step and tool of the rows is named in the file, and each id of IDS calls the
   step of the rows (workflow-plant-cross-*: one plant for each direction, a stale NOT_IN_ROWS and an id that calls another step);
+- workflow-file-to-gate-stop: the stop-to_gate case of the rows shows the gate called after a to_gate stop (GW20 on #148), and the
+  file's to_gate entry says `on_false: go_on`, so the file reaches the gate call too (workflow-plant-to-gate-stop-*);
 - workflow-fixture-reach: a stop at every id, a stop in a `for_each` item that leaves its other items running, a stop in `report`,
   a skipped `when`, a wait that ends with a signed answer and one that ends because it ran out (GW16: and a case with two rounds),
   and a row for each Lite tool of the morning check;
@@ -765,6 +767,21 @@ def cross_problems(doc, fixture):
     return bad
 
 
+def to_gate_stop_problems(doc, fixture):
+    """GW20 on #148: the rows of stop-to_gate show the gate called after a to_gate stop (the hand graph goes on to the gate with an
+    empty input), so the to_gate entry of the file must say `on_false: go_on`, or its stop skips the gate call."""
+    case = next((c for c in fixture["cases"] if c["case"] == "stop-to_gate"), None)
+    steps = [r for r in (case or {"rows": []})["rows"] if r["kind"] == "step"]
+    after = [b for a, b in zip(steps, steps[1:]) if a["step"] == STEP_OF["to_gate"] and a["continue"] is False]
+    bad = []
+    if not after or any(b["step"] != STEP_OF["gate"] for b in after):
+        bad.append("the rows of stop-to_gate show no gate call after the to_gate stop")
+    entry = next((e for _, e in cw.all_entries(doc) if isinstance(e, dict) and e.get("id") == "to_gate"), {})
+    if entry.get("on_false") != "go_on":
+        bad.append(f"the file's to_gate stop skips the gate, the rows call it (on_false {entry.get('on_false')!r})")
+    return bad
+
+
 def cross_points(fixture_text):
     """The file `workflows/morning-check.json` against the fixture, and a plant for each direction, for a stale NOT_IN_ROWS and for
     an id that calls another step."""
@@ -803,6 +820,29 @@ def cross_points(fixture_text):
     ]
     for name, problems, expect in plants:
         ok &= flag(f"workflow-plant-cross-{name}", any(expect in p for p in problems), f"problems: {problems[:2]}")
+    found = to_gate_stop_problems(doc, fixture)
+    ok &= flag("workflow-file-to-gate-stop", not found, f"differences: {found[:2]}")
+
+    def to_gate_with(**keys):
+        planted = json.loads(json.dumps(doc))
+        for _, e in cw.all_entries(planted):
+            if isinstance(e, dict) and e.get("id") == "to_gate":
+                e.pop("on_false", None)
+                e.update(keys)
+        return planted
+
+    def without_gate_row():
+        planted = json.loads(fixture_text)
+        case = next(c for c in planted["cases"] if c["case"] == "stop-to_gate")
+        case["rows"] = [r for r in case["rows"] if not (r["kind"] == "step" and r["step"] == STEP_OF["gate"] and r["body"] == {})]
+        return planted
+
+    for name, problems, expect in [
+        ("default-stop", to_gate_stop_problems(to_gate_with(), fixture), "skips the gate"),
+        ("explicit-stop", to_gate_stop_problems(to_gate_with(on_false="stop"), fixture), "skips the gate"),
+        ("rows-without-the-gate-call", to_gate_stop_problems(doc, without_gate_row()), "show no gate call"),
+    ]:
+        ok &= flag(f"workflow-plant-to-gate-stop-{name}", any(expect in p for p in problems), f"problems: {problems[:2]}")
     return ok
 
 
