@@ -7,6 +7,7 @@ and the cases that run Node.js are skipped without node.
 """
 
 import ast
+import copy
 import json
 import re
 import shutil
@@ -27,7 +28,6 @@ from flow_support import (
     expressions,
     load,
     module,
-    plant,
     set_expr,
     transforms,
 )
@@ -868,20 +868,49 @@ SEMICOLON_PLANTS = [
 ]
 
 
-SEMICOLONS_BACK = ("the semicolons of main 56ca100 put back in wait_end", lambda f: set_expr(
-    f, "wait_end", "value", transforms(module(f, "wait_end"))["value"]["expr"].replace(
-        "yield JSON.parse(text) }", "yield JSON.parse(text); }").replace("yield null }", "yield null; }")), "wait_end")
+# The flows that Windmill runs: each workflow file through workflow_flow.py, as the push builds it (#148 part 9). The
+# check scans these, not a hand-made flow.json.
+BUILT_FLOW_FILES = {
+    "morning-check": ROOT / "workflows" / "morning-check.json",
+    "oncall": ROOT / "workflows" / "oncall.json",
+    "effect": WINDMILL / "tests" / "effect_flow.json",
+}
 
 
-# Each plant of the flow: (its name, the change, the id of the module that the check must name).
+def built_flows():
+    """The built flow of each of BUILT_FLOW_FILES, by name."""
+    builder = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_semicolons")
+    return {name: builder.build(json.loads(path.read_text(encoding="utf-8"))) for name, path in BUILT_FLOW_FILES.items()}
+
+
+def plant(change, name="morning-check"):
+    """A copy of the built flow of name with change made to it."""
+    flow = copy.deepcopy(built_flows()[name])
+    change(flow)
+    return flow
+
+
+# The semicolon of a generator body that main 56ca100 had in the value of wait_end, now in an input of the step that runs
+# wait_end.py: the smallest input of #606.
+SEMICOLONS_BACK = ("a semicolon in a generator body in an input of wait_end", lambda f: set_expr(
+    f, "wait_end", "answer_body", "[...(function* () { yield results.answer?.body; })()][0]"), "wait_end")
+
+
+# Each plant of a flow: (its flow, its name, the change, the id of the module that the check must name).
 FLOW_SEMICOLON_PLANTS = [
-    SEMICOLONS_BACK,
-    ("a semicolon at the end of the stop_after_if of wait_end", lambda f: module(f, "wait_end")["stop_after_if"].update(
-        expr=LOOP_END["expr"] + ";"), "wait_end"),
-    ("a semicolon in the retry_if of the wait step", lambda f: module(f, "wait_for_approval")["retry"][
+    ("morning-check",) + SEMICOLONS_BACK,
+    ("morning-check", "a semicolon at the end of the stop_after_if of wait_end", lambda f: module(f, "wait_end")[
+        "stop_after_if"].update(expr=LOOP_END["expr"] + ";"), "wait_end"),
+    ("morning-check", "a semicolon in the retry_if of the wait step", lambda f: module(f, "wait_for_approval")["retry"][
         "retry_if"].update(expr=WAIT_RETRY_IF + "; "), "wait_for_approval"),
-    ("a semicolon in ${...} of a template in a branch test", lambda f: module(f, "report_written")["value"][
-        "branches"][0].update(expr="`${results.write_report.output?.continue;}` === 'true'"), "report_written"),
+    ("morning-check", "a semicolon in ${...} of a template in a branch test", lambda f: module(f, "finish_run_continues")[
+        "value"]["branches"][0].update(expr="`${results.finish_run?.output?.continue;}` === 'true'"), "finish_run_continues"),
+    ("oncall", "a semicolon in a generator body in an input of the second submit_effect_end",
+     lambda f: set_expr(f, "submit_effect_end2", "ids", "[...(function* () { yield results.submit; })()][0]"),
+     "submit_effect_end2"),
+    ("effect", "a semicolon in a generator body in an input of the second submit_effect_end",
+     lambda f: set_expr(f, "submit_effect_end2", "ids", "[...(function* () { yield results.submit; })()][0]"),
+     "submit_effect_end2"),
 ]
 
 
@@ -891,13 +920,20 @@ SEMICOLON_README = ("- An expression must not hold a semicolon outside a string 
 
 
 class Semicolons(unittest.TestCase):
-    def test_no_expression_of_the_flow_holds_a_semicolon_outside_a_string(self):
-        self.assertEqual(semicolon_problems(FLOW), [])
+    def test_no_expression_of_a_built_flow_holds_a_semicolon_outside_a_string(self):
+        for name, flow in built_flows().items():
+            with self.subTest(flow=name):
+                self.assertEqual(semicolon_problems(flow), [])
 
     def test_the_walk_reads_every_expression_and_the_tests_of_the_loop_and_the_retry(self):
-        found = {(mid, expr) for mid, _, expr in flow_exprs(FLOW)}
-        want = {(mid, expr) for mid, _, expr in expressions(FLOW)}
-        self.assertEqual(want - found, set())
+        flows = built_flows()
+        for name, flow in flows.items():
+            with self.subTest(flow=name):
+                found = {(mid, expr) for mid, _, expr in flow_exprs(flow)}
+                want = {(mid, expr) for mid, _, expr in expressions(flow)}
+                self.assertTrue(want, "the flow has no expression to read")
+                self.assertEqual(want - found, set())
+        found = {(mid, expr) for mid, _, expr in flow_exprs(flows["morning-check"])}
         self.assertIn(("wait_end", LOOP_END["expr"]), found)
         self.assertIn(("wait_for_approval", WAIT_RETRY_IF), found)
 
@@ -915,9 +951,9 @@ class Semicolons(unittest.TestCase):
                     self.assertIn(case, wrong)
 
     def test_each_plant_of_the_flow_fails_and_the_failure_names_its_module_and_path(self):
-        for name, change, mid in FLOW_SEMICOLON_PLANTS:
-            with self.subTest(plant=name):
-                problems = semicolon_problems(plant(change))
+        for flow, name, change, mid in FLOW_SEMICOLON_PLANTS:
+            with self.subTest(flow=flow, plant=name):
+                problems = semicolon_problems(plant(change, flow))
                 self.assertEqual(len(problems), 1, problems)
                 self.assertTrue(problems[0].startswith(mid + " (value.modules["), problems)
 

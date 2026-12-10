@@ -20,17 +20,29 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from flow_support import (
-    FLOW,
     FLOW_DIR,
     FakeServer,
     NO_PROXY,
     ROOT,
     WAIT_RETRY_ERROR,
+    WINDMILL,
     load,
     module,
-    plant,
     planted,
 )
+
+
+def built_flow():
+    """The morning check as workflow_flow.py builds it from workflows/morning-check.json: the flow that Windmill runs (#148 part 9)."""
+    builder = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_wait_step")
+    return builder.build(json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
+
+
+def plant(change):
+    """A copy of the built flow with change made to it."""
+    flow = copy.deepcopy(built_flow())
+    change(flow)
+    return flow
 
 
 class WaitStep(unittest.TestCase):
@@ -395,7 +407,7 @@ lines.on('line', (line) => {
         """What goes wrong in RETRY_CASES with the retry of flow and the step that make gives. A retry must start the wait
         as a try in time does, at the link of its own job. No case may start a deadline job after wait_until, so the retry
         moves no end of the wait, and a refusal or an answer that is not JSON must fail the run at its first try."""
-        flow = flow or FLOW
+        flow = flow or built_flow()
         problems = []
         for name, now, down, answered, (want_tries, want_error, want_rebuilds, want_deadlines) in self.RETRY_CASES:
             built = (lambda doc, answered=answered: answered) if answered is not None else None
