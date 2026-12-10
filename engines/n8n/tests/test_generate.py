@@ -884,6 +884,9 @@ class LedgerKeys(unittest.TestCase):
     def test_finish_run_sends_report_null_when_the_file_has_no_ledger_report(self):
         doc = copy.deepcopy(DOC)
         del doc["ledger"]["report"]
+        # a name outside REPORT_WORKFLOWS: the checker refuses a morning-check or oncall file with no ledger.report (GW25), and only
+        # the node ids and the webhook path of the generated export read the name
+        doc["workflow"] = "change-review"
         # run_offline gives each finish_run body to ledger_step.pick_run_status, which refuses a body with no report key
         body = run_offline(doc)["finish_run"]
         self.assertIn("report", body)
