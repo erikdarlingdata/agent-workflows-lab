@@ -374,6 +374,12 @@ class GeneratedParity(unittest.TestCase):
                 problems = case_problems(fixture_case(name), got)
                 self.assertEqual([p[:300] for p in problems], [])
 
+    def test_the_export_that_is_run_reads_the_resume_link_that_n8n_gives(self):
+        # the run above hands the export the fixture's own link, so a link built by hand from the execution id gives the same rows
+        # there: the export is read for it here, by the rule of test_generate.py (which has its plant)
+        import test_generate  # noqa: E402
+        self.assertEqual(test_generate.resume_link_problems(EXPORT, DOC), [])
+
     def test_the_open_cases_still_differ(self):
         cases = run_cases()
         self.assertEqual([n for n in OPEN if not case_problems(fixture_case(n), cases[n])], [])
@@ -495,8 +501,8 @@ class Plants(unittest.TestCase):
     # -- the whole-valued float of fixes.md
 
     def test_a_whole_valued_float_of_fixes_md_is_read_as_the_int_and_nothing_else_of_a_number(self):
-        self.assertEqual(file_form("a.fixes.md", ["x 1.0, y 21.0.", "z 1.5", "w 1.05", "v 3.10", "u 0.50", "s 10.01", "t 1"]),
-                         ["x 1, y 21.", "z 1.5", "w 1.05", "v 3.10", "u 0.50", "s 10.01", "t 1"])
+        self.assertEqual(file_form("a.fixes.md", ["x 1.0, y 21.0.", "z 1.5", "w 1.05", "v 3.10", "u 0.50", "s 10.01", "t 1", "r 3.0.1", "q 1.0.0"]),
+                         ["x 1, y 21.", "z 1.5", "w 1.05", "v 3.10", "u 0.50", "s 10.01", "t 1", "r 3.0.1", "q 1.0.0"])
         self.assertEqual(file_form("a.json", ["x 1.0"]), ["x 1.0"])
 
     def test_a_number_of_fixes_md_changed_to_another_number_fails(self):
@@ -508,6 +514,53 @@ class Plants(unittest.TestCase):
             got["files"][name] = [line.replace("duration_vs_original 1,", f"duration_vs_original {other},", 1) for line in lines]
             with self.subTest(other=other):
                 self.assertTrue([p for p in self.added(want, got) if p.startswith("file " + name)])
+
+    def test_a_dotted_version_of_fixes_md_is_not_joined_with_another_number(self):
+        # 3.0.1 is a version, not the float 3.0 and a dot: the rule must not read it as 3.1
+        want, got = self.night()
+        name = next(n for n in got["files"] if n.endswith(".fixes.md"))
+        want["files"][name] = [want["files"][name][0] + " 3.1"] + want["files"][name][1:]
+        got["files"][name] = [got["files"][name][0] + " 3.0.1"] + got["files"][name][1:]
+        self.assertTrue([p for p in self.added(want, got) if p.startswith("file " + name)])
+
+    # -- the run key of the export is the n8n form (a key of the other engine is not rewritten)
+
+    def test_a_run_key_of_another_engine_in_the_export_is_not_rewritten_to_the_ledger_key(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        keys = {"langgraph-abc123-20260101T000000Z": "langgraph-abc123-20260101T000000Z",
+                "n8n-abc123-20260101T000000Z": "<ledger-run-key>", "xn8n-abc123-20260101T000000Z": "xn8n-abc123-20260101T000000Z",
+                "n8n-offline": "n8n-offline"}
+        saved = twp.LEDGER_KEY
+        twp.LEDGER_KEY = NORMAL_KEY
+        try:
+            got = twp.normalize({"run_key": list(keys)}, [], now)["run_key"]
+        finally:
+            twp.LEDGER_KEY = saved
+        self.assertEqual(got, list(keys.values()))
+
+    # -- the check-input body: its digest has no scalars, so the whole body is read
+
+    @staticmethod
+    def first_string_changed(value):
+        """`value` with its first string leaf changed (a nested value of the body), and whether one was found."""
+        if isinstance(value, str):
+            return value + "x", True
+        items = list(value.items()) if isinstance(value, dict) else list(enumerate(value)) if isinstance(value, list) else []
+        out = copy.deepcopy(value)
+        for key, item in items:
+            changed, found = Plants.first_string_changed(item)
+            if found:
+                out[key] = changed
+                return out, True
+        return out, False
+
+    def test_a_check_input_body_that_changed_fails(self):
+        for what, change in (("a nested value", lambda body: self.first_string_changed(body)[0]),
+                             ("an added key", lambda body: {**body, "planted": 1})):
+            want, got = self.night()
+            self.replant(got, "morning-check-check-input", change)
+            with self.subTest(what=what):
+                self.assertTrue([p for p in self.added(want, got) if "check-input" in p])
 
     def test_a_listed_difference_taken_out_of_the_table_fails(self):
         want, got = self.night()
