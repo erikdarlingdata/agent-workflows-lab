@@ -45,7 +45,7 @@ MARK = "WINDMILL-WALK"
 FLOW_JOB = "wmtestflow"
 # The three kinds of text that the engines' own ids and links change: the ledger key of a run (windmill:<id> here, langgraph-<thread>
 # there) and the resume link of the wait. They are one word on both sides.
-RESUME_LINK = re.compile(r"http://127\.0\.0\.1:<port>/(?:api/w/[\w-]+/jobs_u/flow/resume_suspended|langgraph/morning-check/resume)/[\w-]+")
+RESUME_LINK = re.compile(re.escape("http://127.0.0.1") + r":<port>/(?:api/w/[\w-]+/jobs_u/flow/resume_suspended|langgraph/morning-check/resume)/[\w-]+")
 
 # The row bodies that differ from the fixture because of what Windmill is, by name, in the form of INTERPRETER_DIFFERENCES:
 # (step, ledger call or None, the body keys left out of both sides, the reason).

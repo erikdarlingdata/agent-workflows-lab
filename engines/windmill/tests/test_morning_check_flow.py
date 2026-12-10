@@ -106,8 +106,8 @@ ALLOWED_HASHES = {"7cdc719b3a03836fcb9034fd2e39003ad9b7e63ec1800599d9cc75d8d218f
 
 
 # The fakes of these tests listen on this machine only, so their files may name the loopback address. The README names it
-# as the address of the server of a lab instance (#495).
-LOOPBACK_FILES = {"fake_lite.py", "flow_support.py", "README.md"}
+# as the address of the server of a lab instance (#495). test_workflow_rows.py compares the resume links of those fakes.
+LOOPBACK_FILES = {"fake_lite.py", "flow_support.py", "README.md", "test_workflow_rows.py"}
 
 
 def is_flow_test_file(path):
