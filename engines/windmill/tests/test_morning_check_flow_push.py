@@ -7,6 +7,7 @@ and the cases that run Node.js are skipped without node.
 """
 
 import ast
+import copy
 import io
 import json
 import os
@@ -34,6 +35,7 @@ from flow_support import (
     NO_CTRL_C,
     NO_PROXY,
     PLAIN_TEXT,
+    ROOT,
     STAND_INS,
     TIMED_HIDE,
     TOKEN_IN_ERROR,
@@ -221,6 +223,77 @@ class Push(unittest.TestCase):
         create = next(b for _, p, b, _ in calls if p == "/api/w/lab/schedules/create")
         self.assertIs(create["enabled"], False)
         self.assertEqual(next(b for _, p, b, _ in calls if p.startswith("/api/w/lab/schedules/setenabled/")), {"enabled": False})
+
+    def workflow_push(self, doc, *flags):
+        """Push of a workflow file made from doc to a fake instance. Returns the exit code, the printed text and the calls."""
+        calls = []
+
+        def answer(h, path, body):
+            calls.append((h.command, path))
+            return 200, b"false" if "/exists/" in path else b"\"ok\"", "application/json"
+        server = FakeServer(answer)
+        self.addCleanup(server.close)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = Path(folder) / "workflow.json"
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        out = io.StringIO()
+        env = {"WINDMILL_URL": server.url, "WINDMILL_WORKSPACE": "lab", "WINDMILL_TOKEN": "test-token-never-printed"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(self.push.time, "sleep"):
+            code = self.push.main(["push", "--workflow", str(path), *flags], out)
+        return code, out.getvalue(), calls
+
+    def refused_workflow_docs(self):
+        """(case, file) for a file the checker refuses, a file the builder refuses and a file with no hand flow to take its place."""
+        base = json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8"))
+        checker = copy.deepcopy(base)
+        checker["ledger"]["not_a_key"] = "window.output.run_key"
+        builder = copy.deepcopy(base)
+        next(e for e in builder["parts"] if e["id"] == "window")["in"]["a-b"] = "$run.rerun"
+        no_flow = copy.deepcopy(base)
+        no_flow["workflow"] = "no-such-flow"
+        return (("checker", checker, "refused by check_workflow.py"), ("builder", builder, "cannot be built"),
+                ("no hand flow", no_flow, "no hand flow of the name"))
+
+    def test_push_says_which_check_refused_a_workflow_file_and_prints_no_flow_for_it(self):
+        # #223: push.py takes the verdict of check_workflow.py as its own. Without the refusal a file with a key that the
+        # checker names builds, and --print gives a flow for it.
+        for case, doc, said in self.refused_workflow_docs()[:1]:
+            with self.subTest(case=case):
+                code, text, calls = self.workflow_push(doc, "--print")
+                self.assertEqual(code, 1, text[:300])
+                self.assertIn(said, text)
+                self.assertIn("ledger.not_a_key", text)
+                self.assertNotIn('"modules"', text)
+                self.assertEqual(calls, [])
+
+    def test_the_builder_refuses_an_input_key_that_is_not_a_plain_name_and_push_says_so_without_a_traceback(self):
+        # #223: the checker lets such a key through, so only the name check of the builder stops it. A key such as a-b would
+        # reach the flow as a-b: ..., which is no object key in JavaScript.
+        for key in ("a-b", "a b", "é", "1a"):
+            with self.subTest(key=key):
+                base = json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8"))
+                next(e for e in base["parts"] if e["id"] == "window")["in"][key] = "$run.rerun"
+                code, text, _ = self.workflow_push(base, "--print")
+                self.assertEqual(code, 1, text[:300])
+                self.assertIn("plain name", text)
+                self.assertNotIn("Traceback", text)
+
+    def test_a_workflow_file_that_is_refused_makes_no_call_to_windmill(self):
+        # #223: push built the flows after ensure_folder, so a refused file still looked up (and could create) the folder.
+        for case, doc, said in self.refused_workflow_docs():
+            with self.subTest(case=case):
+                code, text, calls = self.workflow_push(doc)
+                self.assertEqual(code, 1, text[:300])
+                self.assertIn(said, text)
+                self.assertEqual(calls, [])
+
+    def test_a_workflow_file_that_builds_is_pushed_after_the_folder_is_looked_up(self):
+        base = json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8"))
+        code, text, calls = self.workflow_push(base)
+        self.assertEqual(code, 0, text[:300])
+        self.assertEqual(calls[0], ("GET", "/api/w/lab/folders/exists/lab"))
+        self.assertIn(("POST", "/api/w/lab/flows/create"), calls)
 
     def push_over_a_schedule(self, get_status, get_body, schedules=None):
         """Push over a schedule that is already there, the `schedules/get` answering get_status and get_body. Returns the
