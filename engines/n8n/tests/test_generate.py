@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "engines" / "n8n"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import generate  # noqa: E402
+import n8n_offline  # noqa: E402
 import test_morning_check_workflow as hand  # noqa: E402  (its general rules run on the generated export too)
 
 SOURCE = ROOT / "workflows" / "morning-check.json"
@@ -651,14 +652,6 @@ class Generated(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate.generate(doc)
 
-    def test_the_report_of_finish_run_is_the_answer_of_the_report_writer_and_another_last_report_step_is_refused(self):
-        self.assertEqual(DOC["report"][-1]["step"], generate.REPORT_WRITER)
-        self.assertIn("$('write').first().json", nodes_of(EXPORT)["Finish run"]["parameters"]["jsonBody"])
-        doc = copy.deepcopy(DOC)
-        doc["report"][-1]["step"] = "morning-check-write-report"  # the last entry of report is another step, as submit is in the on-call file
-        with self.assertRaisesRegex(ValueError, r"GW22"):
-            generate.generate(doc)
-
     def test_a_workflow_name_that_starts_with_an_equals_sign_is_refused(self):
         doc = copy.deepcopy(DOC)
         doc["workflow"] = "=" + doc["workflow"]
@@ -806,6 +799,109 @@ class Rules(unittest.TestCase):
     def test_a_skipped_step_leaves_its_node_unrun_and_a_path_to_it_reads_null(self):
         text = nodes_of(EXPORT)["variants_checks, list"]["parameters"]["assignments"]["assignments"][0]["value"]
         self.assertIn("catch (e) { return null; }", text)
+
+
+def step_of(doc, entry_id):
+    return next(e for e, _, _ in entries_of(doc) if e["id"] == entry_id)["step"]
+
+
+def run_offline(doc, answers=None):
+    """The export of doc, run offline with the runner answering `answers` (step name -> its whole answer, default: continue true).
+    Returns the body of each run-ledger call by call name."""
+    answers = answers or {}
+    bodies = {}
+
+    def step(name, body):
+        if name == "run-ledger":
+            bodies[body["call"]] = copy.deepcopy(body)
+            return {"output": {"continue": True}, "continue": True}
+        return copy.deepcopy(answers.get(name, {"output": {"continue": True}, "continue": True}))
+
+    n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42").run(start="Schedule")
+    return bodies
+
+
+def stop_answer(status):
+    return {"output": {"continue": False, "status": status, "outcome": status + " outcome"}, "continue": False}
+
+
+class LedgerKeys(unittest.TestCase):
+    """What start_run and finish_run receive from the keys of the ledger object (GW21, GW22a) and which stop finish_run gets (GW23)."""
+    WINDOW = {"output": {"continue": True, "ledger_run_key": "key-1", "scheduled_for": "2026-01-01T07:00:00Z", "started_by": "schedule",
+                         "window_end": "2026-01-01T07:00:00Z"}, "continue": True}
+
+    def window_answers(self, doc):
+        return {step_of(doc, "window"): self.WINDOW}
+
+    def test_start_run_sends_scheduled_for_and_started_by_from_the_paths_of_the_file(self):
+        body = run_offline(DOC, self.window_answers(DOC))["start_run"]
+        self.assertEqual((body["run_key"], body["scheduled_for"], body["started_by"]), ("key-1", "2026-01-01T07:00:00Z", "schedule"))
+        # each key is read by its own path: the values follow the file, not the names of the fields
+        doc = copy.deepcopy(DOC)
+        doc["ledger"].update(scheduled_for="window.output.started_by", started_by="window.output.window_end")
+        body = run_offline(doc, self.window_answers(doc))["start_run"]
+        self.assertEqual((body["scheduled_for"], body["started_by"]), ("schedule", "2026-01-01T07:00:00Z"))
+
+    def test_start_run_sends_null_for_a_key_the_file_leaves_out(self):
+        for left_out in (("scheduled_for",), ("started_by",), ("scheduled_for", "started_by")):
+            doc = copy.deepcopy(DOC)
+            for key in left_out:
+                del doc["ledger"][key]
+            body = run_offline(doc, self.window_answers(doc))["start_run"]
+            with self.subTest(left_out=left_out):
+                self.assertEqual(body["run_key"], "key-1")
+                for key in ("scheduled_for", "started_by"):
+                    self.assertIn(key, body)
+                    self.assertEqual(body[key], None if key in left_out else self.WINDOW["output"][key])
+
+    def test_finish_run_sends_the_whole_answer_of_the_step_that_ledger_report_names(self):
+        answers = {step_of(DOC, "write"): {"output": {"continue": True, "status": "ok", "findings_complete": True}, "continue": True, "exit_code": 0},
+                   step_of(DOC, "history"): {"output": {"continue": True, "status": "ok", "note": "history"}, "continue": True}}
+        self.assertEqual(run_offline(DOC, answers)["finish_run"]["report"], answers[step_of(DOC, "write")])
+        # a step of report that is not the last one: the key names the step, the last entry of report does not
+        doc = copy.deepcopy(DOC)
+        doc["ledger"]["report"] = "history"
+        self.assertEqual(run_offline(doc, answers)["finish_run"]["report"], answers[step_of(DOC, "history")])
+
+    def test_finish_run_sends_no_report_when_the_file_has_no_ledger_report(self):
+        doc = copy.deepcopy(DOC)
+        del doc["ledger"]["report"]
+        body = run_offline(doc)["finish_run"]
+        self.assertNotIn("report", body)
+        self.assertIn("stop", body)
+
+    def test_a_ledger_report_the_checker_refuses_is_refused_with_its_reason_before_anything_is_built(self):
+        for name, reason in (("window", "path-report"), ("write.output", "path-report"), ("decide", "section-order"), ("nowhere", "path-report")):
+            doc = copy.deepcopy(DOC)
+            doc["ledger"]["report"] = name
+            with self.subTest(report=name), self.assertRaisesRegex(ValueError, "the workflow file is refused.*" + reason + ".*ledger.report"):
+                generate.generate(doc)
+
+    def test_the_stop_that_finish_run_gets_is_the_first_failure_else_the_first_clean_stop(self):
+        build, write = step_of(STOP_DOC, "build"), step_of(STOP_DOC, "write")
+        go = {"output": {"continue": True}, "continue": True}
+        rows = [
+            # (what build answers, what write answers, the stop finish_run gets: the step and its status)
+            ("empty", "error", ("write", "error")),  # a clean stop in parts, then a failed report write: the failure is the night's stop
+            ("ok", "error", ("write", "error")),
+            ("error", "error", ("build", "error")),  # nothing replaces a failure
+            ("error", "empty", ("build", "error")),
+            ("empty", "ok", ("build", "empty")),  # two clean stops: the first
+            (None, "error", ("write", "error")),
+            ("empty", None, ("build", "empty")),
+            (None, None, None),
+        ]
+        for built, written, want in rows:
+            answers = {build: stop_answer(built) if built else go, write: stop_answer(written) if written else go}
+            got = run_offline(STOP_DOC, answers)["finish_run"]["stop"]
+            with self.subTest(build=built, write=written):
+                self.assertEqual(None if got is None else (got["step"], got["status"]), want)
+
+    def test_the_generated_export_has_no_index_then_optional_read(self):
+        import test_oncall_workflow as oncall  # the rule of the live run on n8n 2.50.7 (#133), kept in one place
+        for export in (EXPORT, STOP_EXPORT):
+            for node in export["nodes"]:
+                self.assertIsNone(oncall.INDEX_THEN_OPTIONAL.search(json.dumps(node["parameters"])), node["name"])
 
 
 class Plants(unittest.TestCase):

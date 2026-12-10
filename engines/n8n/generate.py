@@ -21,9 +21,11 @@ How the file's parts become nodes (the names are the ids of the file, and every 
   through `Report stopped` to `Finish run`. A stop in an item ends the item. A stop in `approval.then` ends the n8n run. After `Finish run`
   (the ledger answers continue true for a finish that records `failed`) an If `Run stopped?` sends a run that had a stop to a Set
   `Run, stop` and the same end as a stop before `start_run`, so no approval wait follows a stop.
-- `Finish run` sends `{call, run_key, workflow_name, stop, report}` (rule 7), where `report` is the answer of the last entry of
-  `report`, taken only when that entry is the report writer of the morning check (the file does not name its report step yet, GW22,
-  so any other file is refused). A whole body read from a `go_on` step ends in `?? {}`. `approval` follows it: the JWT Wait of the README, with the check of an answer before the decide step.
+- `Start run` sends `{call, run_key, workflow_name, scheduled_for, started_by}`: the last two are the paths of `ledger.scheduled_for` and
+  `ledger.started_by` (GW21), null when the file leaves one out. `Finish run` sends `{call, run_key, workflow_name, stop, report}`
+  (rule 7), where `report` is the whole answer of the step that `ledger.report` names (GW22a) and is left out when the file has no
+  `ledger.report`. `stop` is the first failure of the run, else the first clean stop (GW23). A whole body read from a `go_on` step
+  ends in `?? {}`. `approval` follows it: the JWT Wait of the README, with the check of an answer before the decide step.
 """
 import argparse
 import json
@@ -49,8 +51,6 @@ WAIT_MARGIN_SECONDS = 30
 # a node that retries on fail makes at least 2 and at most 5 tries in n8n, whatever maxTries is set to
 N8N_MAX_TRIES = 5
 STOP_STATUS = "$json.output?.status ?? $json.status ?? 'error'"
-# the step of workflows/morning-check.json that writes the report (its last `report` entry): finish_run takes its answer as the report
-REPORT_WRITER = "morning-check-write-report-with-ledger"
 ENTRY_KEYS = ("id", "step", "tool", "for_each", "in", "when", "on_false", "tries", "as", "do", "key", "collect")
 
 
@@ -229,9 +229,12 @@ class Builder:
         return frontier
 
     def start_run(self, frontier, scope, context):
-        run_key = self.path(self.doc["ledger"]["run_key"], scope)
-        call = self.step_call("Start run", self.doc["ledger"]["step"],
-                              "{ call: 'start_run', run_key: " + run_key + ", workflow_name: " + js(self.name) + " }")
+        ledger = self.doc["ledger"]
+        run_key = self.path(ledger["run_key"], scope)
+        # scheduled_for and started_by are paths read like run_key when the file states them (GW21), and null when it leaves one out
+        schedule = ", ".join(f"{key}: " + (self.path(ledger[key], scope) if key in ledger else "null") for key in ("scheduled_for", "started_by"))
+        call = self.step_call("Start run", ledger["step"],
+                              "{ call: 'start_run', run_key: " + run_key + ", workflow_name: " + js(self.name) + ", " + schedule + " }")
         self.wire(frontier, call)
         ok = self.if_node("Start run, continued?", "$json.output?.continue === true")
         self.wire([(call, 0)], ok)
@@ -343,20 +346,26 @@ class Builder:
         return [("Run clock", 0)]
 
     def stop_expression(self):
-        """The stop record of the run (the Set of the first stop that reached `Stopped` or `Report stopped`), or null when none ran."""
+        """The stop record of the run, or null when no stop ran (GW23). A run has at most one stop in parts (it goes on to report) and one
+        in report, so there are two records at most. The first failure is the record, else the first clean stop (ok or empty): a failure
+        in report replaces the clean stop of parts, and nothing replaces a failure."""
         stops = [name for name in (self.stopped, self.report_stopped) if name]
-        return " ?? ".join(f"{self.answer_of(name, False)}?.stop" for name in stops) + " ?? null" if stops else "null"
+        if not stops:
+            return "null"
+        reads = [f"{self.answer_of(name, False)}?.stop ?? null" for name in stops]
+        if len(reads) == 1:
+            return reads[0]
+        return ("(() => { const first = " + reads[0] + "; const second = " + reads[1] + "; const failed = (stop) => stop != null && !['ok', 'empty'].includes(stop.status); "
+                "return failed(first) ? first : failed(second) ? second : first ?? second; })()")
 
     def finish(self, scope):
         ledger = self.doc["ledger"]
         stop = self.stop_expression()
-        last = self.doc["report"][-1] if self.doc["report"] else None
-        if last is not None and last.get("step") != REPORT_WRITER:
-            # the file does not name the report step yet (ruling GW22 on #148), so only the report writer of the morning check is read
-            raise ValueError(f"{last['id']}: the last entry of report is not {REPORT_WRITER}, and the report step must be named in the file (GW22)")
-        report = self.answer_of(last["id"], False) if last else "null"
+        # the whole answer of the step that ledger.report names (GW22a, a step of report: the checker refuses any other name), and no
+        # report in the body when the file has no ledger.report
+        report = ", report: " + self.path(ledger["report"], scope) if "report" in ledger else ""
         body = ("{ call: 'finish_run', run_key: " + self.path(ledger["run_key"], scope) + ", workflow_name: " + js(self.name)
-                + ", stop: " + stop + ", report: " + report + " }")
+                + ", stop: " + stop + report + " }")
         return self.step_call("Finish run", ledger["step"], body)
 
     def approval(self, scope):
