@@ -16,6 +16,13 @@ The shapes, from #148 section 4 and the rulings GW13 to GW16:
   (loop_record.py), so the loop's result is the list of records. key and collect are one script after the loop.
 - The approval wait is a whileloopflow, `wait_loop`: the suspend step, the answer, the check, the end of the round.
 - $now is read once per step run, in a module of its own before the step (`<id>_now`). $run_at and $run_key come from engine_run.
+- ledger.report_before_start true (GW37 of #148, the rule of engines/langgraph/interpreter.py): the arm of a stop with the default
+  on_false at or before start_after makes the stop record, which raises for a failure (GW37a: no report, no ledger call). For a
+  clean stop (ok or empty, GW37b) the arm then holds a copy of `report`, with no start_run and no finish_run, and the run ends
+  with the first stop of the stop and the report (GW23): it raises for a failure of the report, else it answers {stop, stopped}.
+  A module id is one name in the whole flow, so each module of the copy ends in `_at_<id of the stop>`; the file's ids stay the
+  keys of the records and the exports. A path of the copy to an id of `parts` after the stop, which did not run, reads null for
+  the id and nothing for a path into it, as the interpreter reads it. An `end` stop there ends the run with no report (GW34).
 
 THE PATH RULE, written once (field-2's rule, GW13). A value that a module takes is one of:
   - a plain path: results.<id>, flow_input.<key>, flow_input.iter.value or resume, then ?.<field> for each field;
@@ -100,8 +107,11 @@ def js(expr):
 class Scope:
     """One list of modules (the flow, a branch arm or a loop body): the ids it defines, its nest, and the ids that nest exports."""
 
-    def __init__(self, parent=None, as_name=None):
+    def __init__(self, parent=None, as_name=None, suffix=None):
         self.parent, self.as_name = parent, as_name
+        # GW37: the end of each module id made in this list, `_at_<id>` in the copy of `report` for a stop before start_run, else
+        # empty. A list inside takes its parent's. The ids in defs are the file's (and the builder's own), with no suffix.
+        self.suffix = suffix if suffix is not None else (parent.suffix if parent is not None else "")
         # (nest module id, ids it exports): a list may hold two, the nest of `parts` and the nest of `report`.
         self.defs, self.nests = [], []
         # nest module id -> the key of its answer that holds the exported ids (#255): an effect's unit keeps its around answers
@@ -125,6 +135,9 @@ class Builder:
         self.counts = {}
         # The ids of the steps with on_false go_on: a step that stopped leaves no output, so a path through it can be missing.
         self.go_on = set()
+        # GW37: while the copy of `report` for a stop before start_run is built, the end of each module id it makes, and the ids
+        # of `parts` (an id of them that is not readable there did not run: did_not_run). Else "" and None.
+        self.suffix, self.not_run = "", None
 
         def collect(entries):
             for e in entries:
@@ -148,6 +161,7 @@ class Builder:
 
     # ---- modules
     def module(self, mid, summary, value, **extra):
+        mid += self.suffix
         if mid in self.ids:
             raise ValueError(f"the module id {mid!r} is used twice: a file id may not be one of the builder's own ids")
         self.ids.add(mid)
@@ -174,7 +188,7 @@ class Builder:
     def locate(self, name, scope):
         for s in scope.chain():
             if name in s.defs:
-                return f"results.{name}"
+                return f"results.{name}{s.suffix}"
             for nest_id, exported in s.nests:
                 if name in exported:
                     return f"{self.nest_path(s, nest_id)}?.{name}"
@@ -209,10 +223,30 @@ class Builder:
             return json.dumps(v["value"], allow_nan=False)
         return self.path(v, scope, now_id)
 
+    def did_not_run(self, text, scope):
+        """GW37: True for a path of the copy of `report` (for a stop before start_run) whose head is an id of `parts` that is not
+        readable there. Such an entry comes after the stop and did not run. The interpreter reads it as null, and a path into it
+        as nothing (resolve in engines/langgraph/interpreter.py). False everywhere else, where such a path raises in locate."""
+        if self.not_run is None or not isinstance(text, str) or text.startswith("$"):
+            return False
+        head = text.split(".")[0]
+        if head not in self.not_run or any(s.as_name == head for s in scope.chain()):
+            return False
+        try:
+            self.locate(head, scope)
+        except ValueError:
+            return True
+        return False
+
     def body(self, spec, scope, now_id=None, drop=()):
         if spec is None:
             return "({})"
         if isinstance(spec, str):
+            if self.did_not_run(spec, scope):
+                if "." not in spec:
+                    # the interpreter sends a body of null here, and a body of the runner is an object
+                    raise ValueError(f"{spec}: a whole body that is an id of parts after the stop is null, which is no body")
+                return "({})"  # a path into an entry that did not run gives nothing, and the interpreter sends {}
             # A whole body read from a step that goes on is {} when that step stopped and left no object (ruling GW20 on #148: the
             # gate gets {} after a to_gate stop, as the hand export sends), since a body of null is no object for the runner.
             return self.path(spec, scope, now_id) + (" ?? {}" if spec.split(".")[0] in self.go_on else "")
@@ -220,8 +254,14 @@ class Builder:
         for key, v in spec.items():
             if not re.fullmatch(NAME, key) or key == "__proto__":
                 raise ValueError(f"the key {key!r} of an input map is not a plain name")
-            if key not in drop:
-                pairs.append(f"{key}: {self.value(v, scope, now_id)}")
+            if key in drop:
+                continue
+            if self.did_not_run(v, scope):
+                # GW37: an entry that did not run reads null, and a path into it leaves its key out, as in the interpreter
+                if "." not in v:
+                    pairs.append(f"{key}: null")
+                continue
+            pairs.append(f"{key}: {self.value(v, scope, now_id)}")
         return "({ " + ", ".join(pairs) + " })" if pairs else "({})"
 
     def uses_now(self, spec):
@@ -259,6 +299,9 @@ class Builder:
         eid, out = e["id"], []
         if "for_each" in e:
             out = self.loop(e, scope)
+        elif self.did_not_run(e.get("when"), scope):
+            # GW37: the `when` names an entry after the stop, which did not run, so this one is skipped and answers null
+            out.append(self.script(eid, f"{eid} skipped", "set_fields.py", {"value": static(None)}))
         else:
             # A step with `when` and a stop (the default or end) stops only when it ran and did not continue: a skip answers null and
             # goes on (workflows/oncall.json, oncall-investigation-check, GW33 and GW34). build_list reads that in its test.
@@ -279,12 +322,16 @@ class Builder:
 
     def loop(self, e, scope):
         eid, item = e["id"], e["as"]
+        if self.did_not_run(e.get("when"), scope) or self.did_not_run(e["for_each"], scope):
+            # GW37: a loop whose `when` or list is an entry after the stop has no item: {} for a keyed loop, else []
+            return [self.script(eid, f"{eid} skipped", "set_fields.py", {"value": static({} if "key" in e else [])})]
         inner = Scope(scope, as_name=item)
         do_ids = [d["id"] for d in e["do"]]
 
         def record(s):
             seen = {i for sc in s.chain() for i in sc.defs}
-            answers = "({ " + ", ".join(f"{i}: results.{i}" for i in do_ids if i in seen) + " })" if seen & set(do_ids) else "({})"
+            answers = ("({ " + ", ".join(f"{i}: results.{i}{s.suffix}" for i in do_ids if i in seen) + " })" if seen & set(do_ids)
+                       else "({})")
             return [self.script(self.numbered(f"{eid}_record"), f"Record of an item of {eid}", "loop_record.py",
                                 {"as_name": static(item), "item": js("flow_input.iter.value"), "ids": static(do_ids),
                                  "answers": js(answers)})]
@@ -297,7 +344,7 @@ class Builder:
                             "parallel": False, "modules": modules})
         arm = [loop]
         if keyed:
-            transforms = {"records": js(f"results.{loop_id}"), "key_path": static(e.get("key"))}
+            transforms = {"records": js(f"results.{loop['id']}"), "key_path": static(e.get("key"))}
             if "collect" in e:
                 transforms["collect"] = static(e["collect"])
             arm.append(self.script(f"{eid}_keyed" if e.get("when") else eid, f"Keyed records of {eid}", "loop_collect.py", transforms))
@@ -309,7 +356,7 @@ class Builder:
         return arm
 
     def export(self, nest_id, scope):
-        pairs = [f"{i}: results.{i}" for i in scope.defs]
+        pairs = [f"{i}: results.{i}{scope.suffix}" for i in scope.defs]
         for nest, exported in scope.nests:
             pairs += [f"{i}: {self.nest_path(scope, nest)}?.{i}" for i in exported if i not in scope.defs]
             pairs.append(f"stop: results.{nest}?.stop")
@@ -417,6 +464,9 @@ class Builder:
         modules = []
         for n, e in enumerate(entries):
             if kind != "group" and e["id"] in self.starts:
+                if self.suffix:
+                    # the checker refuses an effect in report when report_before_start is true (GW37b), so a copy holds none
+                    raise ValueError(f"{e['id']}: an effect in the report of a run that never started is not built (GW37b)")
                 # GW31: the effect is one unit from its first around entry to its own entry, and the rest of the list follows it
                 effect = self.starts[e["id"]]
                 count = len(effect["effect"]["around"])
@@ -438,18 +488,23 @@ class Builder:
             arm = Scope(scope)
             arm_modules, _ = self.build_list(entries[n + 1:], arm, kind, leaf, nest_arm=kind == "export", on_stop=on_stop)
             default_scope = Scope(scope)
-            default = {"raise": lambda: [self.stop_record(eid, scope, True)],
+            # kind raise with on_stop: the stops before start_run of a file with report_before_start (GW37). Only a stop with the
+            # default on_false runs the report there: an `end` stop ends the run with no report, as before (GW34).
+            default = {"raise": lambda: (on_stop(eid, scope) if on_stop and e.get("on_false", "stop") == "stop"
+                                         else [self.stop_record(eid, scope, True)]),
                        "export": lambda: [self.stop_record(eid, scope, False)],
                        "record": lambda: leaf(default_scope),
                        "group": lambda: on_stop(eid, scope)}[kind]()
             where = self.locate(eid, scope)
             # A skipped step (its `when` did not continue) answers null and is no stop; one that ran must continue.
             test = f"{where} === null || {where}?.output?.continue === true" if e.get("when") else f"{where}?.output?.continue === true"
-            modules.append(self.branch(nest_id, f"{eid} continues?", test, arm_modules, default))
-            scope.nests.append((nest_id, arm.exports()))
+            nest = self.branch(nest_id, f"{eid} continues?", test, arm_modules, default)
+            modules.append(nest)
+            # the id of the module as made: in a copy of `report` it ends in the copy's suffix (GW37)
+            scope.nests.append((nest["id"], arm.exports()))
             if kind == "export" and nest_arm:
                 modules.append(self.export(self.numbered("arm"), scope))
-            return modules, (f"results.{nest_id}?.stop" if kind == "export" else None)
+            return modules, (f"results.{nest['id']}?.stop" if kind == "export" else None)
         if kind in ("raise", "record", "group") and leaf:
             modules += leaf(scope)
         if kind == "export" and nest_arm:
@@ -465,8 +520,6 @@ def build(doc):
     reasons = check.evaluate(doc, steps, tools)
     if reasons:
         raise ValueError("the workflow file is refused: " + "; ".join(reasons))
-    if doc["ledger"].get("report_before_start") is True:
-        raise ValueError("ledger.report_before_start true is not built yet: the Windmill builder does not build it (#147 part 9 builds it)")
     b = Builder(doc)
     if "iter" in doc.get("input", []):
         raise ValueError("a manual-run input named iter is refused: flow_input.iter is the item of a loop inside a loop")
@@ -571,7 +624,32 @@ def build(doc):
                                           {"step": static("start_run"), "answer": js("results.start_run"),
                                            "raise_when_failed": static(True), "decision_outcome": static(True)})])]
 
-    more, _ = b.build_list(pre, top, "raise", tail)
+    def never_started(eid, scope):
+        """GW37: the arm of a stop with the default on_false at or before start_after. The stop record raises for a failure (GW37a),
+        so a failure runs no report. A clean stop (GW37b) runs a copy of `report` with no start_run and no finish_run, whose
+        module ids end in `_at_<eid>`. Then the run ends with the first stop of the two (GW23): it raises for a failure of the
+        report, else its answer is {stop, stopped}, as the stop record of a stop before start_run answers."""
+        record = b.stop_record(eid, scope, True)
+        copy = Scope(scope, suffix=f"_at_{eid}")
+        b.suffix, b.not_run = copy.suffix, {e["id"] for e in doc["parts"]}
+        try:
+            report, report_stop = b.build_list(doc["report"], copy, "export")
+            given = {"parts_stop": js(f"results.{record['id']}?.stop")}
+            if report_stop:
+                given["report_stop"] = js(report_stop)
+            stop = b.script("run_stop", "The stop of a run that never started", "first_stop.py", given)
+            where = f"results.{stop['id']}"
+            failed = b.script("run_failed_stop", "End the run as failed", "stop_run.py", {"message": js(f"{where}?.message")})
+            end = b.script("run_end", "The run ends with its stop", "set_fields.py",
+                           {"value": js(f"({{ stop: {where}?.stop, stopped: {where}?.stop?.outcome }})")})
+            ended = b.branch("run_failed", "Did a stop fail the run?", f"{where}?.failed === true", [failed], [end])
+        finally:
+            b.suffix, b.not_run = "", None
+        return [record] + report + [stop, ended]
+
+    # GW37 holds only for a file with a report to run, as in the interpreter (report_first)
+    report_first = ledger.get("report_before_start") is True and bool(doc["report"])
+    more, _ = b.build_list(pre, top, "raise", tail, on_stop=never_started if report_first else None)
     modules += more
     props = {k: {"description": f"The key {k} of a manual run ($run.{k})."} for k in doc.get("input", [])}
     return {"summary": f"lab: {name} (built from the workflow file)",

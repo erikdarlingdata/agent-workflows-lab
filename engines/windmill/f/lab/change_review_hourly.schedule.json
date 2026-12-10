@@ -1,0 +1,13 @@
+{
+  "schedule": "0 0 * * * *",
+  "timezone": "UTC",
+  "script_path": "f/lab/change_review",
+  "is_flow": true,
+  "args": {
+    "trigger": "schedule",
+    "change_log_collectors": [
+      "server_config"
+    ]
+  },
+  "enabled": false
+}

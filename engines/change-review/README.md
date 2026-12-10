@@ -4,6 +4,8 @@ The host steps of the change review flow (#147, part 5a, #191). They are fixed s
 
 `tests/flow_driver.py` runs the flow as a workflow file runs it (#147 part 9a). Its table `FLOW` has the shape of a workflow file, and the driver runs it with the rules of `engines/langgraph/interpreter.py`. Its rows in `tests/parity.json` are the rows that `workflows/change-review.json` must give.
 
+`workflows/change-review.json` is `FLOW` with the trigger, an hourly schedule and a manual start (#147 part 9b). `TheFlowTable` in `tests/test_change_review_flow.py` checks that the two are the same and that the checker takes the file. `engines/langgraph/tests/test_change_review_file.py` runs the file through the LangGraph interpreter against every row.
+
 The hand wirings were built on the driver before part 9a. They are `engines/langgraph/change_review.py` (#147 part 7) and the n8n export `engines/n8n/workflows/change-review.json` (part 8). Their tests read frozen copies: `tests/flow_driver_hand.py` and `tests/parity-hand.json`. #148 part 9 removes the hand wirings and the two copies.
 
 | Step (`steps.json`) | File | What it does |
@@ -109,7 +111,7 @@ The two ends of a run read the same list in different ways:
 - When the report gave no `outcomes`, or an empty list, the run has the outcome of its stop. A run with no server ends `no_server`, the plan's outcome. A plan step that crashes writes no report, so the run ends with the outcome of that stop, which is null.
 - The plan picks its own outcome the same way: the last word of its `outcomes`, or `no_server` for an empty list.
 
-The interpreter of part 9b gives a run its outcome with this rule. The rows of `tests/parity.json` hold it.
+The rows of `tests/parity.json` hold this rule. The engine tests of the file read a run's outcome with the same rule.
 
 ## File shape (#147 part 9a)
 
