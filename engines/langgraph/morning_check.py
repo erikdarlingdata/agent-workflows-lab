@@ -1530,6 +1530,54 @@ def json_object_file(path, flag):
     return doc, None
 
 
+def approval_nodes(step, resume_url, after="approvals", check="approval-check-resume",
+                   decide_step="morning-check-approval-decide"):
+    """The approval wait (wait_for_approval, resume_checked and decide), for build_graph and for interpreter.py: `after` is
+    the state key of the step whose output holds the requests and wait_until, `check` and `decide_step` the step names."""
+    def wait_for_approval(s):
+        # LangGraph checks nothing on a resume, so the answer goes to the approval gate's check-resume before any other
+        # step: only a token signed by the approver's key, for the requests of this wait, ends the wait (the n8n Wait
+        # checks its JWT itself). Any other answer goes back to a new wait, and no other step runs, until the wait ends.
+        # The end is build_approvals' wait_until, read from the state on every wait, so a refused answer never moves it.
+        # An answer at or after the end with no verified token goes to decide with no token, as the n8n Wait at its
+        # limit: every request is then expired, and the fixes record is written.
+        requests = s[after]["output"].get("requests")
+        wait_until = s[after]["output"].get("wait_until")
+        answer = interrupt({"requests": requests, "resume_url": resume_url, "wait_until": wait_until})
+        answer = answer if isinstance(answer, dict) else {}
+        c = step(check, {"authorization": answer.get("authorization"), "body": answer.get("body"),
+                                           "requests": requests})
+        new = {"answer": {"authorization": answer_authorization(answer)}, "resume_check": c,
+               "ran_out": not verified(c) and (LISTENER_WAKE.get() or wait_ran_out(wait_until))}
+        # An answer with neither a header nor a body is no call that came in: the listener sends it at wait_until. Only
+        # the check of a call that came in is kept for decide, so the wake's own check never reads as a refused answer.
+        if answer.get("authorization") is not None or answer.get("body") is not None:
+            new["call_check"] = c
+        return new
+
+    def resume_checked(s):
+        return "decide" if verified(s["resume_check"]) or s.get("ran_out") is True else "wait_for_approval"
+
+    def decide(s):
+        # The claims are the ones check-resume verified, not the ones the answer says it has. A wait that ran out with no
+        # verified token passes null for both, so nothing the answer holds reaches decide. resume_check is the output of
+        # the check of the last call that came in, or null when no call came in or that check has no output (a dropped
+        # call), as n8n's `$('Check resume').last().json.output ?? null`. The same check, not the same calls: every POST
+        # the listener takes, and every approval file with a header or a body, is a call that came in, where n8n's Wait
+        # refuses a call with no valid token before "Check resume" runs.
+        ok = verified(s["resume_check"])
+        d = step(decide_step, {"requests": s[after]["output"].get("requests"),
+                                                   "jwt_payload": out(s["resume_check"]).get("jwt_payload") if ok else None,
+                                                   "authorization": s["answer"].get("authorization") if ok else None,
+                                                   # The engine's own end of the wait (ran_out, from wait_until or the listener's wake),
+                                                   # never a field of the answer, so no call can end a request early (#576).
+                                                   "wait_ran_out": s.get("ran_out") is True and not ok,
+                                                   "resume_check": (s.get("call_check") or {}).get("output")})
+        return {"decide": d}
+
+    return wait_for_approval, resume_checked, decide
+
+
 def build_graph(step, lite, thread_id, resume_base=None):
     resume_url = resume_link(resume_base or RESUME_BASE, thread_id)
 
@@ -1708,46 +1756,7 @@ def build_graph(step, lite, thread_id, resume_base=None):
     def any_approval(s):
         return "wait_for_approval" if goes_on(s["approvals"]) else END
 
-    def wait_for_approval(s):
-        # LangGraph checks nothing on a resume, so the answer goes to the approval gate's check-resume before any other
-        # step: only a token signed by the approver's key, for the requests of this wait, ends the wait (the n8n Wait
-        # checks its JWT itself). Any other answer goes back to a new wait, and no other step runs, until the wait ends.
-        # The end is build_approvals' wait_until, read from the state on every wait, so a refused answer never moves it.
-        # An answer at or after the end with no verified token goes to decide with no token, as the n8n Wait at its
-        # limit: every request is then expired, and the fixes record is written.
-        requests = s["approvals"]["output"].get("requests")
-        wait_until = s["approvals"]["output"].get("wait_until")
-        answer = interrupt({"requests": requests, "resume_url": resume_url, "wait_until": wait_until})
-        answer = answer if isinstance(answer, dict) else {}
-        c = step("approval-check-resume", {"authorization": answer.get("authorization"), "body": answer.get("body"),
-                                           "requests": requests})
-        new = {"answer": {"authorization": answer_authorization(answer)}, "resume_check": c,
-               "ran_out": not verified(c) and (LISTENER_WAKE.get() or wait_ran_out(wait_until))}
-        # An answer with neither a header nor a body is no call that came in: the listener sends it at wait_until. Only
-        # the check of a call that came in is kept for decide, so the wake's own check never reads as a refused answer.
-        if answer.get("authorization") is not None or answer.get("body") is not None:
-            new["call_check"] = c
-        return new
-
-    def resume_checked(s):
-        return "decide" if verified(s["resume_check"]) or s.get("ran_out") is True else "wait_for_approval"
-
-    def decide(s):
-        # The claims are the ones check-resume verified, not the ones the answer says it has. A wait that ran out with no
-        # verified token passes null for both, so nothing the answer holds reaches decide. resume_check is the output of
-        # the check of the last call that came in, or null when no call came in or that check has no output (a dropped
-        # call), as n8n's `$('Check resume').last().json.output ?? null`. The same check, not the same calls: every POST
-        # the listener takes, and every approval file with a header or a body, is a call that came in, where n8n's Wait
-        # refuses a call with no valid token before "Check resume" runs.
-        ok = verified(s["resume_check"])
-        d = step("morning-check-approval-decide", {"requests": s["approvals"]["output"].get("requests"),
-                                                   "jwt_payload": out(s["resume_check"]).get("jwt_payload") if ok else None,
-                                                   "authorization": s["answer"].get("authorization") if ok else None,
-                                                   # The engine's own end of the wait (ran_out, from wait_until or the listener's wake),
-                                                   # never a field of the answer, so no call can end a request early (#576).
-                                                   "wait_ran_out": s.get("ran_out") is True and not ok,
-                                                   "resume_check": (s.get("call_check") or {}).get("output")})
-        return {"decide": d}
+    wait_for_approval, resume_checked, decide = approval_nodes(step, resume_url)
 
     def fix_tests(s):
         tests = []
@@ -2087,7 +2096,35 @@ def tracing_off():
 tracing_off()
 
 
-def main(argv=None):
+def hand_pick_up(graph, config, a):
+    """The hand graph's pick-up of a thread that stopped: the link check of a run past the wait, and the ledger reopen of a
+    run that stopped at the report write. Returns the stop line, or None."""
+    snap = graph.get_state(config)
+    # A run past the wait ends with the fixes write, which refuses a link that is not the approval file's, the one the
+    # night's requests carry: the link is checked before any step runs.
+    if set(snap.next) & {"decide", "fix_tests", "write_fix_results"}:
+        stop = link_refused(urllib.parse.urlsplit(resume_link(a.resume_url, a.thread)),
+                            [((snap.values or {}).get("approvals") or {}).get("output")], a.thread, "run")
+        if stop:
+            return f"Not picked up: {stop}"
+    # A run that stopped at the report write has its ledger run finished as failed, so write_report is told to open it
+    # again before it writes.
+    if tuple(graph.get_state(config).next) == ("write_report",):
+        graph.update_state(config, {"reopen": True})
+    return None
+
+
+def hand_ended(graph, config):
+    """The hand graph's last line after a run that raised no stop: the next nodes and the interrupts. Returns the exit code."""
+    snap = graph.get_state(config)
+    print(json.dumps({"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}))
+    return 0
+
+
+def main(argv=None, build=None, pick_up=None, ended=None):
+    """The command line. `build`, `pick_up` and `ended` are the hand graph's build_graph, hand_pick_up and hand_ended when
+    not given (interpreter.py gives its own)."""
+    build, pick_up, ended = build or build_graph, pick_up or hand_pick_up, ended or hand_ended
     if not tracing_off():
         print(json.dumps({"stopped": "Not run: LangSmith tracing is still on after the engine turned it off"}))
         return 1
@@ -2151,7 +2188,7 @@ def main(argv=None):
         except KeyFileUnread as e:
             print(json.dumps({"stopped": str(e)}))
             return 1
-        graph = build_graph(runner, lite, a.thread, a.resume_url).compile(checkpointer=saver)
+        graph = build(runner, lite, a.thread, a.resume_url).compile(checkpointer=saver)
         if a.command == "state":
             snap = graph.get_state(config)
             print(json.dumps({"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}))
@@ -2184,19 +2221,11 @@ def main(argv=None):
                 return 1
             arg = Command(resume=answer)
         elif graph.get_state(config).next:
-            # A pick-up from the checkpoint. A run past the wait ends with the fixes write, which refuses a link that is
-            # not the approval file's, the one the night's requests carry: the link is checked before any step runs.
-            snap = graph.get_state(config)
-            if set(snap.next) & {"decide", "fix_tests", "write_fix_results"}:
-                stop = link_refused(urllib.parse.urlsplit(resume_link(a.resume_url, a.thread)),
-                                    [((snap.values or {}).get("approvals") or {}).get("output")], a.thread, "run")
-                if stop:
-                    print(json.dumps({"stopped": f"Not picked up: {stop}"}))
-                    return 1
-            # A run that stopped at the report write has its ledger run finished as failed, so write_report is told to
-            # open it again before it writes.
-            if tuple(graph.get_state(config).next) == ("write_report",):
-                graph.update_state(config, {"reopen": True})
+            # A pick-up from the checkpoint.
+            stop = pick_up(graph, config, a)
+            if stop:
+                print(json.dumps({"stopped": stop}))
+                return 1
             arg = None
         elif graph.get_state(config).created_at is not None:
             # A thread that finished keeps its night and its resume link: a new night needs a new --thread.
@@ -2215,15 +2244,13 @@ def main(argv=None):
         except StepStopped as e:
             print(json.dumps({"stopped": str(e)}))
             return 1
-        snap = graph.get_state(config)
-        print(json.dumps({"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}))
-        return 0
+        return ended(graph, config)
 
 
-def main_or_stopped(argv=None):
+def main_or_stopped(argv=None, **graph):
     """main, with an error of the SQLite file (locked, read-only, not a database) as a `stopped` line and exit 1."""
     try:
-        return main(argv)
+        return main(argv, **graph)
     except sqlite3.Error as e:
         print(json.dumps({"stopped": f"Checkpoint file error: {type(e).__name__}: {e}"}))
         return 1

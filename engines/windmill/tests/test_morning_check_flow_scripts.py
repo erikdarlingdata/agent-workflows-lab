@@ -1142,6 +1142,27 @@ class Scripts(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "test stop"):
             load(FLOW_DIR / "stop_run.py", "stop_run").main("test stop")
 
+    def test_decide_input_takes_the_check_of_the_last_round_with_a_call_and_the_rest_of_the_last_round(self):
+        # #223 (GW16): the check is the one of the last round that came in, not the first and not the last round of all. The
+        # rounds come in with different checks, and the last round is a wake with no call.
+        decide = load(FLOW_DIR / "decide_input.py", "decide_input")
+        rounds = [
+            {"came_in": True, "resume_check": "first-check", "requests": ["r1"], "resume_url": "url-1"},
+            {"came_in": True, "resume_check": "second-check", "requests": ["r2"], "resume_url": "url-2"},
+            {"came_in": False, "resume_check": "wake-check", "requests": ["r3"], "jwt_payload": {"sub": "p"},
+             "authorization": "Bearer x", "resumed": True, "resume_url": "url-3"},
+        ]
+        got = decide.main(rounds)
+        self.assertEqual(got["body"]["resume_check"], "second-check")
+        self.assertEqual(got["body"]["requests"], ["r3"])
+        self.assertEqual(got["body"]["jwt_payload"], {"sub": "p"})
+        self.assertEqual(got["body"]["authorization"], "Bearer x")
+        self.assertIs(got["body"]["wait_ran_out"], False)
+        self.assertEqual(got["resume_url"], "url-3")
+        self.assertIsNone(decide.main(rounds[2:])["body"]["resume_check"])
+        with self.assertRaisesRegex(RuntimeError, "no round"):
+            decide.main([])
+
 
 if __name__ == "__main__":
     unittest.main()
