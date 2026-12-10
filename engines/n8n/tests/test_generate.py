@@ -561,7 +561,7 @@ PLANTS = [
     ("an If with the combinator or", if_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"].update(combinator="or"))),
     ("an If with loose types", if_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["options"].update(typeValidation="loose"))),
     ("a wire to a node that is not there", wired_problems, edited(lambda n, e: e["connections"]["Start run"]["main"][0].append({"node": "Nowhere", "type": "main", "index": 0}))),
-    ("a node that nothing feeds", wired_problems, edited(cut("Start run", "Start run, continued?"))),
+    ("a node that nothing feeds", wired_problems, edited(lambda n, e: [cut("Start run", "Start run, continued?")(n, e), cut("Start run, body too large", "Start run, continued?")(n, e)])),
     ("Resume? with its ways swapped", gate_problems, edited(lambda n, e: e["connections"]["Resume?"]["main"].reverse())),
     ("Resume? that is always true", gate_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ true }}"))),
     ("Resume? that reads another answer", gate_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ $json.headers != null }}"))),

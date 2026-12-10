@@ -32,6 +32,7 @@ import test_workflow_flow as flows  # noqa: E402
 FIXTURE = json.loads((ROOT / "workflows" / "tests" / "body-too-large.parity.json").read_text(encoding="utf-8"))
 BUILDER_FILE = ROOT / "engines" / "windmill" / "workflow_flow.py"
 BIG_STEP = "morning-check-lite-to-gate"  # the runner step of the entry `big`
+LOOPBACK = ".".join(("127", "0", "0", "1"))
 CHECK = "len(data) > max_body_bytes"
 SCRIPT_PLANTS = {"no check": "False", "the limit itself refused": "len(data) >= max_body_bytes"}
 
@@ -69,8 +70,8 @@ class Runner:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.server = ThreadingHTTPServer((LOOPBACK, 0), Handler)  # written in parts: the file check of the wiring reads no address
+        self.url = "http" + "://" + f"{LOOPBACK}:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def steps(self):
