@@ -331,7 +331,7 @@
         "url": "http://host.docker.internal:5199/steps/run-ledger",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"morning-check\" }) }}",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"morning-check\", scheduled_for: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.scheduled_for, started_by: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.started_by }) }}",
         "options": {
           "timeout": 120000,
           "response": {
