@@ -147,10 +147,11 @@ def pickup_other_file_refused(module):
 
 
 def body_too_large(module):
-    doc = doc_of([step_entry("w"), step_entry("big", **{"in": {"text": {"value": "x" * 200}}, "on_false": "go_on"})],
+    # every runner call is measured (GW2b), so the limit is over the ledger's bodies and under the body of `big`
+    doc = doc_of([step_entry("w"), step_entry("big", **{"in": {"text": {"value": "x" * 2000}}, "on_false": "go_on"})],
                  [step_entry("r", **{"in": {"big": "big"}})])
     steps = Steps()
-    graph, config, _ = run(module, doc, steps, max_body_bytes=100)
+    graph, config, _ = run(module, doc, steps, max_body_bytes=1000)
     big = (graph.get_state(config).values or {}).get("big") or {}
     stop = module.stop_of("big", big)
     ok = "step-big" not in steps.names() and stop == {"step": "big", "status": "error", "outcome": "body_too_large"}
@@ -345,8 +346,8 @@ PLANTS = [
     ("interp-plant-stop-not-to-report", "interp-stop-routes-to-report",
      "                        return after_stop_in_parts\n", "                        return nxt\n"),
     ("interp-plant-tries-on-answer", "interp-tries-not-on-answer",
-     '            return step(entry["step"], body, tries=entry.get("tries", 1))\n',
-     '            return [step(entry["step"], body, tries=entry.get("tries", 1)) for _ in range(entry.get("tries", 1))][-1]\n'),
+     "            return step(name, body, tries=tries)\n",
+     "            return [step(name, body, tries=tries) for _ in range(tries)][-1]\n"),
     ("interp-plant-now-once-per-run", "interp-now-per-step-run",
      "            now = mc.now_utc()  # once per step run (GW7)\n", '            now = s.get("_run_at")\n'),
     ("interp-plant-pickup-other-file", "interp-pickup-other-file-refused",
