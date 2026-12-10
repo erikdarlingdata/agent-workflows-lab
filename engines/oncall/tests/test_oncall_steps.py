@@ -512,7 +512,7 @@ class TheInvestigationCheck(unittest.TestCase):
         self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, None), out)
 
     def test_each_status_word_with_continue_false_stops_only_for_error_and_precondition(self):
-        for word in mc.STATUS_WORDS:
+        for word in step_runner.STATUS_WORDS:
             with self.subTest(status=word):
                 out = self.check(investigation={"status": word, "continue": False})
                 if word in ("error", "precondition"):
@@ -521,7 +521,7 @@ class TheInvestigationCheck(unittest.TestCase):
                     self.goes_on(out)
 
     def test_continue_true_goes_on_for_every_status_word(self):
-        for word in mc.STATUS_WORDS:
+        for word in step_runner.STATUS_WORDS:
             with self.subTest(status=word):
                 self.goes_on(self.check(investigation={"status": word, "continue": True}))
 
