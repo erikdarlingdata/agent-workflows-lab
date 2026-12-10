@@ -8,9 +8,6 @@ wiring holds no logic, as the hand export does not: every call is an HTTP Reques
 `continue` of the step before, and every mapping is a field expression.
 
 How the file's parts become nodes (the names are the ids of the file, and every other node has a comma or a space in its name):
-- a runner call has an If `<id>, body fits?` before it (the bytes of its JSON body against MAX_BODY_BYTES, #212). A body over the limit goes to a
-  Set `<id>, body too large` that answers `{status: error, continue: false, output: {outcome: body_too_large}}` in place of the call,
-  so the stop of the step is the one of any other error. A `go_on` step goes on with no answer, as for a call that did not run.
 - a `step` or a `tool` is one call node named by its id. `on_false` stop (the default) puts an If `<id>, continued?` after a
   step, and its false way goes to a Set `<id>, stop` holding `{step, status, outcome}`. `when` puts an If `<id>, when` before it
   and a Set `<id>, skipped` on the false way, which leaves the call node unrun, so a path to it reads null.
@@ -43,11 +40,6 @@ sys.path.insert(0, str(ROOT / "components" / "workflow-spec"))
 import check_workflow  # noqa: E402  (the checker: an engine part reads a file only after it answers continue true)
 
 RUNNER_URL = "http://host.docker.internal:5199/steps/"
-# The runner's own default max_body_bytes (step_runner.DEFAULT_MAX_BODY_BYTES, and the interpreter's MAX_BODY_BYTES): a call whose
-# body is over it is not made, and the step stops with status error and outcome body_too_large (#212). A body of exactly this many
-# bytes is sent, as the runner refuses only `length > max_body_bytes`. generate(doc, max_body_bytes=...) states another limit.
-MAX_BODY_BYTES = 6_000_000
-BODY_TOO_LARGE = "body_too_large"
 LITE_URL = "http://127.0.0.1:5151/"
 NAMESPACE = uuid.UUID("5f0b2d4e-8c1a-4f63-9a57-2d6c1e0b7a90")
 RUNNER_CREDENTIAL = {"httpHeaderAuth": {"id": "stepRunnerKey0001", "name": "Step runner key"}}
@@ -93,9 +85,8 @@ class Scope:
 
 
 class Builder:
-    def __init__(self, doc, limits, max_body_bytes=MAX_BODY_BYTES):
-        self.doc, self.limits, self.max_body_bytes = doc, limits, max_body_bytes
-        self.guards = {}  # call node -> (its `body fits?` If, its `body too large` Set)
+    def __init__(self, doc, limits):
+        self.doc, self.limits = doc, limits
         self.name = doc["workflow"]
         self.nodes, self.connections, self.names = [], {}, set()
         self.kinds = {}  # id -> "step", "tool" or "for_each"
@@ -117,10 +108,6 @@ class Builder:
         return name
 
     def wire(self, sources, target):
-        # a runner call sits behind its `body fits?` If (size_guard), and what leaves it also leaves its `body too large` Set, which
-        # stands in for the answer of a call that was not made (#212)
-        sources = list(sources) + [(self.guards[s][1], 0) for s, output in sources if s in self.guards and output == 0]
-        target = self.guards[target][0] if target in self.guards else target
         for source, output in sources:
             outputs = self.connections.setdefault(source, {"main": []})["main"]
             while len(outputs) <= output:
@@ -156,30 +143,7 @@ class Builder:
             # n8n makes 2 to 5 tries whatever maxTries says, so one try (GW9) is no retry setting at all
             extra.update({"retryOnFail": True, "maxTries": tries, "waitBetweenTries": 2000})
         extra["onError"] = "continueRegularOutput"
-        call = self.add(name, "n8n-nodes-base.httpRequest", 4.2, parameters, **extra)
-        self.size_guard(call, body)
-        return call
-
-    def size_guard(self, call, body):
-        """An If before the runner call that measures the bytes the call sends: the UTF-8 length of the text of its jsonBody,
-        JSON.stringify(body). A body over the limit goes to a Set that answers as a runner error with outcome body_too_large, so
-        the stop of the step is the one of any other step error and the call is not made (#212). The length is counted by code
-        point of the text, since an expression has no Buffer or TextEncoder to rely on."""
-        measure = ("(() => { const text = JSON.stringify(" + body + "); let bytes = 0; for (let i = 0; i < text.length; i++) { "
-                   "const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } "
-                   "return bytes; })()")
-        fits = self.if_node(f"{call}, body fits?", f"{measure} <= {self.max_body_bytes}")
-        too_large = self.set_node(f"{call}, body too large", [("status", expression("'error'"), "string"), ("continue", expression("false"), "boolean"),
-                                                              ("output", expression("{ outcome: " + js(BODY_TOO_LARGE) + " }"), "object")])
-        # a wire made before the call existed (a stop that was routed to "Finish run" first) points at the check, not at the call
-        for outputs in self.connections.values():
-            for output in outputs["main"]:
-                for link in output:
-                    if link["node"] == call:
-                        link["node"] = fits
-        self.wire([(fits, 0)], call)
-        self.wire([(fits, 1)], too_large)
-        self.guards[call] = (fits, too_large)
+        return self.add(name, "n8n-nodes-base.httpRequest", 4.2, parameters, **extra)
 
     def tool_call(self, name, tool, body):
         parameters = {"serverTransport": "httpStreamable", "endpointUrl": LITE_URL, "authentication": "bearerAuth",
@@ -500,7 +464,7 @@ def load_limits(steps_file=None):
     return {s["name"]: s["timeout_seconds"] for s in json.loads(Path(path).read_text(encoding="utf-8"))["steps"]}
 
 
-def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES):
+def generate(doc, limits=None):
     """The n8n export of a workflow file. Raises ValueError, with the reasons of the checker, for a file it refuses."""
     steps, tools = check_workflow.load_names()
     reasons = check_workflow.evaluate(doc, steps, tools)
@@ -509,7 +473,7 @@ def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES):
     if doc["workflow"].startswith("="):
         # the name is the webhook path, and n8n reads a parameter that starts with "=" as an expression
         raise ValueError(f"the workflow name {doc['workflow']!r} starts with '=', which n8n reads as an expression in the webhook path")
-    return Builder(doc, limits or load_limits(), max_body_bytes).build()
+    return Builder(doc, limits or load_limits()).build()
 
 
 def render(export):

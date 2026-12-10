@@ -31,16 +31,9 @@ def error(text):
 
 
 def main(step: str, body: dict, runner_url: str, runner_key: str, timeout_seconds: int = 60,
-         raise_when_unreachable: bool = False, max_body_bytes: int = None):
-    data = json.dumps(body).encode("utf-8")
-    # A body over max_body_bytes is not sent, as the runner would refuse it with a 413: the answer is an error whose output
-    # names the outcome body_too_large, and the step stops like any other error (#212). A body of exactly max_body_bytes is sent,
-    # as the runner refuses only length > max_body_bytes. None (the hand flow's calls) checks nothing.
-    if max_body_bytes is not None and len(data) > max_body_bytes:
-        return {"status": "error", "continue": False, "output": {"outcome": "body_too_large"},
-                "error": f"a body of {len(data)} bytes is over max_body_bytes ({max_body_bytes}): not sent"}
+         raise_when_unreachable: bool = False):
     request = urllib.request.Request(
-        runner_url.rstrip("/") + "/steps/" + step, data=data, method="POST",
+        runner_url.rstrip("/") + "/steps/" + step, data=json.dumps(body).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "X-Step-Runner-Key": runner_key})
     # open returns, or raises an HTTPError, only after it read a status line and the headers.
     try:

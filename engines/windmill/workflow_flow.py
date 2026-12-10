@@ -55,9 +55,6 @@ TOOL_SECONDS = 60
 ERROR_FAILS = {"list_servers"}
 RETRY_SECONDS = 2
 RUNNER = {"runner_url": "$var:f/lab/step_runner_url", "runner_key": "$var:f/lab/step_runner_key"}
-# The runner's default max_body_bytes (step_runner.DEFAULT_MAX_BODY_BYTES, the interpreter's MAX_BODY_BYTES): runner_step.py and
-# wait_step.py do not send a body of more bytes, and the step stops with status error and outcome body_too_large (#212).
-MAX_BODY_BYTES = 6_000_000
 LITE = {"lite_url": "$var:f/lab/lite_mcp_url", "lite_token": "$var:f/lab/lite_mcp_token"}
 # Names the builder makes for itself. A file id may not use them: a module id is one name in the whole flow.
 RESERVED = {"engine_run", "start_run", "finish_run", "run_stop", "run_failed", "wait_loop", "wait_for_approval", "answer",
@@ -206,7 +203,7 @@ class Builder:
     # ---- entries
     def runner(self, mid, step, body, tries=1, seconds=None):
         transforms = {"step": static(step), "body": js(body), "timeout_seconds": static(seconds or STEP_SECONDS.get(step, 60)),
-                      **{k: static(v) for k, v in RUNNER.items()}, "max_body_bytes": static(MAX_BODY_BYTES)}
+                      **{k: static(v) for k, v in RUNNER.items()}}
         extra = {"continue_on_error": True}
         if tries > 1:
             transforms["raise_when_unreachable"] = static(True)
@@ -391,8 +388,7 @@ def build(doc):
         rebuild = b.body(entry["in"], scope, now_id, drop=("resume_url",))
         first = f"({{ requests: {where}?.output?.requests, wait_until: {where}?.output?.wait_until }})"
         wait = b.script("wait_for_approval", "Wait for approval", "wait_step.py",
-                        {"rebuild": js(rebuild), "first": js(first), "timeout_seconds": static(60), **{k: static(v) for k, v in RUNNER.items()},
-                         "max_body_bytes": static(MAX_BODY_BYTES)},
+                        {"rebuild": js(rebuild), "first": js(first), "timeout_seconds": static(60), **{k: static(v) for k, v in RUNNER.items()}},
                         suspend=SUSPEND, retry={"constant": {"attempts": 2, "seconds": RETRY_SECONDS}, "retry_if": {"expr": RETRY_IF}})
         answer = b.script("answer", "Answer", "set_fields.py", {"value": js("({ body: resume })")})
         check = b.runner("check_resume", spec["check"], "({ authorization: null, body: results.answer?.body, "

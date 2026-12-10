@@ -5,8 +5,7 @@ this file holds no call, so an engine and the test of the flow read one table.
 The calls, in order (workflow `change-review`, the run key of cr_run_window `ledger_run_key`):
 
     start_run    once per run, after change-candidates (CR2), at the first server with a set that is not too_recent or that stops
-                 changes_not_watched (CR2b on #147), or that stops with a failure status on any other path before the first set (CR2c:
-                 a status that is not ok or empty). A clean stop with nothing to do sends none. started, restarted and resumed go on. already_succeeded ends the flow with the
+                 changes_not_watched (CR2b on #147). started, restarted and resumed go on. already_succeeded ends the flow with the
                  outcome already_succeeded and NO finish_run, because that run already ended as succeeded.
     begin_step   once per set that is not too_recent, before the sample reads (step 6), effect key `change-review:<change_key>`
                  (effect_key), stale after `effect_stale_after_seconds` (1800) with take_over_stale 1. It is safe to take over, because

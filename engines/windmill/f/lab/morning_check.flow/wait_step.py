@@ -111,16 +111,12 @@ def windmill(method, path, body=None):
         raise RuntimeError(f"Windmill did not answer: {problem.__class__.__name__}") from None
 
 
-def build_again(runner_url, runner_key, body, timeout_seconds, wait_until, max_body_bytes=None):
+def build_again(runner_url, runner_key, body, timeout_seconds, wait_until):
     """The output of morning-check-build-approvals, as runner_step.py calls it, but through DIRECT and so with no proxy. Any
     answer that is not one is an error, and so is a redirect. A call with no answer raises RunnerDidNotAnswer while
-    retry_left(wait_until) is true, and RuntimeError after that. A body over max_body_bytes is not sent (#212, as runner_step.py):
-    RuntimeError, which the wait does not retry."""
-    data = json.dumps(body).encode("utf-8")
-    if max_body_bytes is not None and len(data) > max_body_bytes:
-        raise RuntimeError(f"body_too_large: a body of {len(data)} bytes is over max_body_bytes ({max_body_bytes}): not sent")
+    retry_left(wait_until) is true, and RuntimeError after that."""
     call = urllib.request.Request(
-        runner_url.rstrip("/") + "/steps/morning-check-build-approvals", data=data, method="POST",
+        runner_url.rstrip("/") + "/steps/morning-check-build-approvals", data=json.dumps(body).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "X-Step-Runner-Key": runner_key})
     # open returns, or raises an HTTPError, only after it read a status line and the headers. Only a failure before that is
     # a call with no answer, after which the runner may not have got the request. Once they came, the runner got it.
@@ -190,7 +186,7 @@ def fields_that_differ(again, before):
     return ", ".join(json.dumps(name) for name in names)
 
 
-def main(rebuild: dict, first: dict, runner_url: str, runner_key: str, timeout_seconds: int = 60, max_body_bytes: int = None):
+def main(rebuild: dict, first: dict, runner_url: str, runner_key: str, timeout_seconds: int = 60):
     workspace, job = os.environ["WM_WORKSPACE"], os.environ["WM_JOB_ID"]
     links = json.loads(windmill("GET", f"/api/w/{workspace}/jobs/resume_urls/{job}/0"))
     resume_url, cancel_url = links.get("resume"), links.get("cancel")
@@ -199,7 +195,7 @@ def main(rebuild: dict, first: dict, runner_url: str, runner_key: str, timeout_s
     if "resume_url" in rebuild or "now" not in rebuild:
         raise RuntimeError("the input of the rebuild must hold the now of the first build and no resume_url")
     out = build_again(runner_url, runner_key, dict(rebuild, resume_url=resume_url), timeout_seconds,
-                      first.get("wait_until") if isinstance(first, dict) else None, max_body_bytes)
+                      first.get("wait_until") if isinstance(first, dict) else None)
     requests = out.get("requests")
     try:
         ids = sorted(r["request"]["request_id"] for r in requests)

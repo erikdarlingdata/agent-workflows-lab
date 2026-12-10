@@ -23,8 +23,7 @@ sys.path.insert(0, str(HERE))
 import flow_driver as d  # noqa: E402
 
 (NOTED, RESTART, BEFORE, NO_SERVER, READ_FAILS, GATE_FAILS, NO_CHANGE, TOO_RECENT, TOO_OLD, CANNOT_PLACE, BESIDE_RECENT,
- CURRENT_GATE, WINDOW_CUT, NO_CLIENT, NO_GATE_INPUT, READ_BAD_INPUT, READ_NO_OUTPUT, CANDIDATES_NO_OUTPUT,
- LIST_FAILED) = d.CASES
+ CURRENT_GATE, WINDOW_CUT, NO_CLIENT, NO_GATE_INPUT) = d.CASES
 STALE = 1801  # seconds: past the 1800 of config.json effect_stale_after_seconds
 
 
@@ -164,53 +163,6 @@ def scenario_no_gate_input(plants=()):
     mapped = answers_of(row, "morning-check-lite-to-gate")[0]
     expect(problems, not mapped.get("gate_input"), "the mapping gave a gate_input")
     expect(problems, "collection-health-gate" not in names(row) and "change-candidates" not in names(row), "the gate ran")
-    return problems
-
-
-def failure_stop_ledger(case, outcome, plants):
-    """Plays a case that stops with a failure status before the first set, and that is not changes_not_watched (CR2c on #147). Returns
-    (row, problems): the ledger holds one run that was started and finished failed, no step of it and no note, and the run report
-    names the stop."""
-    ledger = d.LedgerStub()
-    row = d.play(case, plants, ledger)
-    problems = []
-    expect(problems, (row["outcome"], row["run_status"]) == (outcome, "failed"), f"end {row['outcome']} {row['run_status']}")
-    expect(problems, ledger_calls(row) == ["start_run", "finish_run"], f"ledger {ledger_calls(row)}")
-    expect(problems, list(ledger.runs.values()) == ["failed"], f"the ledger holds the runs {list(ledger.runs.values())}")
-    expect(problems, not row["notes"] and "change-review-claim" not in names(row), "a set was worked")
-    return row, problems
-
-
-def scenario_read_bad_input(plants=()):
-    """CR2c: a read-changes step that answers bad_input is a failure stop before the first set."""
-    row, problems = failure_stop_ledger(READ_BAD_INPUT, "bad_input", plants)
-    read = answers_of(row, "change-review-read-changes")[0]
-    expect(problems, (read["status"], read["continue"], read["outcome"]) == ("precondition", False, "bad_input"), f"read {read['status']}")
-    expect(problems, "change-candidates" not in names(row), "candidates ran")
-    return problems
-
-
-def scenario_read_no_output(plants=()):
-    """CR2c: a read-changes step that gave no output is a failure stop, with the word step_failed."""
-    row, problems = failure_stop_ledger(READ_NO_OUTPUT, "step_failed", plants)
-    expect(problems, answers_of(row, "change-review-read-changes") == [None], "the read gave an output")
-    expect(problems, "change-candidates" not in names(row), "candidates ran")
-    return problems
-
-
-def scenario_candidates_no_output(plants=()):
-    """CR2c: a change-candidates step that gave no output is a failure stop, with the word step_failed."""
-    row, problems = failure_stop_ledger(CANDIDATES_NO_OUTPUT, "step_failed", plants)
-    expect(problems, answers_of(row, "change-candidates") == [None], "candidates gave an output")
-    return problems
-
-
-def scenario_list_failed(plants=()):
-    """CR2c: a server list that failed is a failure stop before any server is read. The no_server case (an empty list) leaves no row."""
-    row, problems = failure_stop_ledger(LIST_FAILED, "step_failed", plants)
-    listed = answers_of(row, "morning-check-list-servers")[0]
-    expect(problems, (listed["status"], listed["continue"]) == ("error", False), f"list {listed['status']}")
-    expect(problems, "change-review-read-changes" not in names(row), "a server was read")
     return problems
 
 
@@ -424,9 +376,6 @@ PLANTS = {
     "start_run_first": scenario_no_change,
     "start_run_for_too_recent": scenario_only_too_recent,
     "start_run_skipped_when_not_watched": scenario_gate_fails,
-    "bad_input_is_clean": scenario_read_bad_input,
-    "step_failed_is_clean": scenario_candidates_no_output,
-    "failed_server_list_is_clean": scenario_list_failed,
     "already_noted_goes_on": scenario_already_noted,
     "note_without_ledger": scenario_noted,
     "finish_step_failure_ignored": scenario_finish_step_refused,
@@ -462,19 +411,6 @@ class TheEnds(unittest.TestCase):
 
     def test_a_missing_gate_input_is_changes_not_watched_and_the_ledger_holds_a_failed_run(self):
         self.check(scenario_no_gate_input)
-
-    def test_a_read_changes_step_that_answers_bad_input_leaves_a_failed_row(self):
-        self.check(scenario_read_bad_input)
-
-    def test_a_read_changes_step_with_no_output_leaves_a_failed_row(self):
-        self.check(scenario_read_no_output)
-
-    def test_a_change_candidates_step_with_no_output_leaves_a_failed_row(self):
-        self.check(scenario_candidates_no_output)
-
-    def test_a_server_list_that_failed_leaves_a_failed_row_and_an_empty_one_leaves_none(self):
-        self.check(scenario_list_failed)
-        self.check(scenario_no_server)
 
     def test_a_start_run_that_the_ledger_refuses_at_a_stop_that_is_not_watched_is_ledger_failed(self):
         self.check(scenario_not_watched_start_run_refused)
@@ -596,7 +532,7 @@ class TheFixture(unittest.TestCase):
         # A run that sent no start_run (CR2: no change, only too recent sets, no server) has no run status. A server that is not
         # watched sends one (CR2b), and the run ends failed.
         words = {"noted": "succeeded", "already_reviewed": "succeeded", "already_noted": "succeeded", "too_recent": "succeeded",
-                 "changes_not_watched": "failed", "bad_input": "failed", "step_failed": "failed"}
+                 "changes_not_watched": "failed"}
         for name, row in self.doc["cases"].items():
             with self.subTest(case=name):
                 sent = [c["call"]["call"] for c in row["ledger"]]
