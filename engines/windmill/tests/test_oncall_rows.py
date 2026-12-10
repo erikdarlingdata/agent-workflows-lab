@@ -142,10 +142,9 @@ def ledger_answer(ledger, body):
     except d.LedgerError as e:
         return {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "messages": [str(e)]},
                 "exit_code": 1}
-    return {"status": answer.get("status"),
-            "continue": answer.get("status") == "ok" and answer.get("decision") not in (
-                "already_done", "in_progress", "stale", "already_succeeded"),
-            "output": answer, "exit_code": 0}
+    goes_on = answer.get("status") == "ok" and answer.get("decision") not in ("already_done", "in_progress", "stale", "already_succeeded")
+    # the run-ledger step's output carries `continue` too, which the flow reads (ledger_step.py)
+    return {"status": answer.get("status"), "continue": goes_on, "output": {**answer, "continue": goes_on}, "exit_code": 0}
 
 
 def runner_names(body):
