@@ -40,10 +40,24 @@ It prints one FLAG line for each point and exits 1 if one fails:
   that the runner gave the graph for that call;
 - workflow-volatile-fractions: normalize reads a stamp of the run's own clock the same for a fraction of 0 to 6 digits, and
   for Python 3.10's fromisoformat (3 or 6 digits only), which the point runs under on every Python;
+- workflow-interpreter-parity: interpreter.py on workflows/morning-check.json gives lab-night-1's rows (GW19): the rows of
+  each server in call order, the run-level calls in the fixture's order, the order across servers free; a row body that
+  differs by one of PR 201's differences is listed in INTERPRETER_DIFFERENCES with its reason and compared by its whole
+  body without the listed keys (nested keys too: the whole bodies of the hand graph's run of the night in the same process,
+  the fixture's digest only where that run's row is not the fixture's), each finish_run by the run_status that
+  ledger_step.pick_run_status picks from the interpreter's stop and report, and its report by the whole answer of the write
+  row before it (report_problems), and INTERPRETER_ONLY names the rows only the
+  interpreter has (workflow-interpreter-differences-used: each listed difference names a row;
+  workflow-interpreter-servers-free: another order across servers compares equal);
+- workflow-interpreter-stop-to-gate-parity: the same compare for the stop-to_gate case, where one server's to_gate stops
+  and the run goes on (GW20), against the hand graph's run of that case (its plant: the history row left out);
 - workflow-plant-*: a plant for each rule, which the rule must catch: a fixture with one row edited, a `server` of `prod-1`, a
   workflow file with a collectors value, a fixture with the stop at one id removed, a fixture with a Lite tool call left out,
   a fixture with a start_run, gate, write or tool row changed (workflow-plant-night-*, caught by the reach point's reader), and
-  the bare fromisoformat in volatile (workflow-plant-volatile-bare-parse).
+  the bare fromisoformat in volatile (workflow-plant-volatile-bare-parse), a row moved within one server and a run-level
+  call moved in the interpreter's rows, each listed difference and each of its keys taken out of the table, a write body
+  with approvals or history of the wrong id or an unlisted nested key changed, and a finish_run with no report, with a
+  stop of error or with history's answer as its report (workflow-plant-interpreter-*).
 """
 
 import argparse
@@ -70,6 +84,8 @@ import test_offline as t  # noqa: E402
 ROOT = t.ROOT
 sys.path.insert(0, str(ROOT / "components" / "workflow-spec"))
 import check_workflow as cw  # noqa: E402
+sys.path.append(str(ROOT / "engines" / "morning-check"))
+import ledger_step  # noqa: E402
 
 FIXTURE = ROOT / "workflows" / "tests" / "morning-check.parity.json"
 WORKFLOWS = ROOT / "workflows"
@@ -175,6 +191,11 @@ def canon(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def top_scalars(value):
+    """The scalars of a dict's top level that a digest keeps: None, a flag, a number or a string of 200 characters at most."""
+    return {k: v for k, v in value.items() if v is None or isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= 200)}
+
+
 def shrink(value):
     """A body, answer or file over LIMIT bytes of canonical JSON, as its digest: {"sha256", "bytes"}, the scalars of its top level
     (a status, a count, a flag: what a reader branches on), and the ids of its `findings`. The digest is of the normalized
@@ -185,8 +206,7 @@ def shrink(value):
         return value
     digest = {"sha256": hashlib.sha256(text.encode("ascii")).hexdigest(), "bytes": len(text)}
     if isinstance(value, dict):
-        digest["scalars"] = {k: v for k, v in value.items() if v is None or isinstance(v, (bool, int, float))
-                             or (isinstance(v, str) and len(v) <= 200)}
+        digest["scalars"] = top_scalars(value)
         if isinstance(value.get("findings"), list):
             digest["findings"] = [f.get("id") if isinstance(f, dict) else f for f in value["findings"]]
     return digest
@@ -285,16 +305,18 @@ def snapshot(repo, folders, now):
     return found
 
 
-def graph_args(d, proxy_port, lite_url, command, thread, *extra):
-    return [sys.executable, str(t.ENGINE / "morning_check.py"), command, "--thread", thread, "--checkpoints",
+def graph_args(d, proxy_port, lite_url, command, thread, *extra, interpreted=False):
+    head = [str(t.ENGINE / "interpreter.py"), "--workflow", str(WORKFLOW_FILE)] if interpreted else [str(t.ENGINE / "morning_check.py")]
+    return [sys.executable, *head, command, "--thread", thread, "--checkpoints",
             str(d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{proxy_port}", "--key-file", str(d / "key"),
             "--steps", str(d / "steps.json"), "--lite-url", lite_url, *extra]
 
 
-def run_case(name, plant, resume):
+def run_case(name, plant, resume, interpreted=False):
     """One case: the night on its own runner and replay server, with `plant` = (step, word, contains) or None, and `resume` one
     of None, "signed" (the wait ends with the signed answer), "two-rounds" (a refused answer, then the signed one) and "ran-out"
-    (the wait's end has passed, so the process that resumes it reads the wait as run out). Returns the case's dict."""
+    (the wait's end has passed, so the process that resumes it reads the wait as run out). `interpreted` runs interpreter.py on
+    workflows/morning-check.json in place of the hand graph (run and the signed resume). Returns the case's dict."""
     sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
     import lite_replay  # noqa: E402
     events = Events()
@@ -352,14 +374,14 @@ def run_case(name, plant, resume):
             case["runs"].append({"process": label, "exit": p.returncode, "next": said.get("next"),
                                  "stopped": said.get("stopped")})
 
-        process("run", graph_args(d, pport, lite_url, "run", thread, "--request", str(d / "request.json")))
+        process("run", graph_args(d, pport, lite_url, "run", thread, "--request", str(d / "request.json"), interpreted=interpreted))
         window = t.NIGHT_END
         if resume == "two-rounds":
             process("resume-refused", graph_args(d, pport, lite_url, "resume", thread, "--approval",
                                                  str(t.approve(d, thread, name="refused", signed=False, window_end=window))))
         if resume in ("signed", "two-rounds"):
             process("resume-signed", graph_args(d, pport, lite_url, "resume", thread, "--approval",
-                                                str(t.approve(d, thread, window_end=window))))
+                                                str(t.approve(d, thread, window_end=window)), interpreted=interpreted))
         elif resume == "ran-out":
             # The clock of the wait is the wall clock, and wait_until is minutes after the build: the process that resumes
             # reads that end as passed, as it does when the box waited that long.
@@ -379,15 +401,17 @@ def run_case(name, plant, resume):
         lite.server_close()
     now = datetime.datetime.now(datetime.timezone.utc)
     folders = [d, tempfile.gettempdir()]
-    rows = []
+    rows, whole = [], []
     for n, item in enumerate(events.items, 1):
         row = {"case": name, "n": n, **item}
         row = normalize(row, folders, now)
+        whole.append(row)
         rows.append({**row, "body": shrink(row["body"]), "answer": shrink(row.get("answer"))})
     case["files"] = snapshot(repo, folders, now)
     case["ledger"] = [{"call": field(r["body"], "call"), "run_status": field(r["body"], "run_status"), "status": r["status"]}
                       for r in rows if r["kind"] == "step" and r["step"] in LEDGER_STEPS]
     case["rows"] = rows
+    case["_whole"] = whole  # the rows before shrink, for the interpreter's compare (with_whole)
     # record_step.py's own rows of the case, for the envelope check: (step, status, continue) of each, in call order.
     case["_recorded"] = [(c["step"], c.get("status", UNSET), c.get("continue", UNSET)) for c in t.calls(d) if c.get("real")]
     case["_envelopes"] = [(r["step"], r["status"], r["continue"]) for r in events.items if r["kind"] == "step"]
@@ -946,6 +970,233 @@ def cross_points(fixture_text):
     return ok
 
 
+# ---------------------------------------------------------------- the interpreter against the fixture (GW19)
+
+RUN_LEVEL = "run"
+# Rows that only the interpreter has, with the reason (PR 201's difference 3).
+INTERPRETER_ONLY = {"morning-check-list-servers": "PR 201 difference 3: the file calls part 2a's list step, where the hand graph "
+                                                  "parses list_servers' answer in read_servers"}
+# The row bodies of the interpreter that differ from the fixture because of one of PR 201's differences, by name:
+# (step, ledger call or None, the body keys left out of both sides, the reason). A listed row is compared by its whole body
+# without those keys (every other key, nested ones too), and by its status, continue and answer.
+# The lines are of engines/langgraph/morning_check.py.
+INTERPRETER_DIFFERENCES = {
+    "window-trigger": ("morning-check-run-window", None, ("trigger",),
+                       "PR 201 difference 8: trigger comes from $run.trigger and is left out when the run gives none, where "
+                       "the hand graph defaults it to webhook (1589)"),
+    "ledger-start": ("run-ledger", "start_run", ("workflow_name",),
+                     "PR 201 difference 2: the interpreter adds the file's workflow_name to start_run (and the window's "
+                     "scheduled_for and started_by, as the hand graph sends them)"),
+    "to-gate-logs": ("morning-check-lite-to-gate", None, ("collection_logs", "schedules", "logs"),
+                     "PR 201 difference 5: the run-level logs records {row, schedule, log} (GW17 amended, GW18), where the "
+                     "hand graph sends collection_logs and schedules maps (1643, 1656)"),
+    "build-records": ("morning-check-build-findings", None, ("servers", "logs", "listed"),
+                      "PR 201 difference 6: whole server records {srv, to_gate, gate, ...} with no logs of their own, the "
+                      "run-level logs and the list's answer, where the hand graph sends its entries with collection_logs (1673)"),
+    "variants-input-records": ("morning-check-variants-input", None, ("investigations",),
+                               "PR 201 difference 7: the investigations leaves are records {f, investigation, check_input, "
+                               "number_check} with whole answers, where the hand graph keeps finding_id and strips "
+                               "tool_data and number_check_input (1690)"),
+    "approvals-records": ("morning-check-build-approvals", None, ("investigations", "variants_checks"),
+                          "PR 201 difference 7: the investigations records, and variants_checks by finding id holds vcheck's "
+                          "whole answer, where the hand graph keeps its output only (1704)"),
+    "history-records": ("morning-check-finding-history", None, ("servers", "listed", "investigations"),
+                        "PR 201 differences 6 and 7: whole server records and the list's answer, where the hand graph strips "
+                        "servers to {server, gate} (1715); the investigations records"),
+    "write-records": ("morning-check-write-report-with-ledger", None, ("servers", "listed", "investigations"),
+                      "PR 201 differences 6 and 7: whole server records and the list's answer, where the hand graph strips "
+                      "servers to {server, gate} (1731); the investigations records"),
+    "ledger-finish": ("run-ledger", "finish_run", ("run_status", "workflow_name", "stop", "report"),
+                      "PR 201 difference 2: {call, run_key, workflow_name, stop, report}, and the ledger step picks run_status"),
+    "fixes-records": ("morning-check-write-report", None, ("fix_tests",),
+                      "PR 201 difference 7's record rule (GW15), which its list names for investigations and variants_checks "
+                      "only: the fix_tests leaves are {a, fix_test}, the approved entry and fix-test's whole answer, where "
+                      "the hand graph keeps {request_id, fix_test} (1766)"),
+}
+
+
+def server_of(row):
+    """The server a row belongs to (its body's `server` or `server_name`, or the scalars of a body kept as its digest), or
+    RUN_LEVEL for a call of the whole run (the ledger, the server list, the findings build, the report)."""
+    body = row.get("body")
+    for value in (body, body.get("scalars") if isinstance(body, dict) else None):
+        if isinstance(value, dict):
+            for key in ("server", "server_name"):
+                if isinstance(value.get(key), str) and value[key].startswith("lab-"):
+                    return value[key]
+    return RUN_LEVEL
+
+
+def with_whole(rows, case):
+    """Copies of `rows`, each with the whole body of the row at its place in `case` (a run of this process, whose `_whole` rows
+    are its rows before shrink) as `whole`, where that run's row is the same row; any other row keeps only its digest."""
+    pairs = list(zip(case["rows"], case["_whole"])) if case else []
+    return [{**r, "whole": pairs[n][1]["body"]} if n < len(pairs) and canon(pairs[n][0]) == canon(r) else dict(r)
+            for n, r in enumerate(rows)]
+
+
+def listed_form(row, differences):
+    """The row as the comparison reads it: the ledger under one name, and for each difference of the table that names the
+    row's step (and `call`), the whole body (with_whole's, or the row's own when it was not shrunk) without the listed keys;
+    a digest's own scalars without them where no whole body is there."""
+    step = LEDGER_NAME if row["step"] in LEDGER_STEPS else row["step"]
+    body, answer = row.get("body"), row.get("answer")
+    for name, (of_step, call, keys, _why) in differences.items():
+        if of_step != step or (call is not None and field(body, "call") != call):
+            continue
+        whole = row.get("whole", body)
+        if isinstance(whole, dict):
+            kept = (whole.get("scalars") or {}) if "sha256" in whole else whole
+            body = {"kept": {k: v for k, v in kept.items() if k not in keys}}
+    return canon([row["kind"], step, body, row["status"], row["continue"], answer])
+
+
+def is_finish(row):
+    return row["kind"] == "step" and row["step"] in LEDGER_STEPS and field(row.get("body"), "call") == "finish_run"
+
+
+def run_status_problems(fixture_rows, rows):
+    """The run_status of each finish_run: the fixture's against the word ledger_step.pick_run_status picks from the
+    interpreter's stop and report (its finish_run leaves run_status to the ledger step)."""
+    want = [field(r.get("body"), "run_status") for r in fixture_rows if is_finish(r)]
+    got = []
+    for r in filter(is_finish, rows):
+        body = r.get("whole", r.get("body"))
+        try:
+            got.append(field(body, "run_status") or ledger_step.pick_run_status(body, "morning-check")[0])
+        except (ValueError, AttributeError) as e:
+            got.append(f"{type(e).__name__}: {e}")
+    return [] if want == got else [f"run_status: fixture {want}, interpreter {got}"]
+
+
+def report_problems(whole_rows):
+    """The report of each finish_run (rows before shrink): the whole answer (its status, continue and output) of the last row
+    before it of the step that the file's ledger.report names (GW22a: the write step), or null when that step did not run.
+    The run_status word alone does not tell history's answer from the writer's."""
+    named = STEP_OF[json.loads(WORKFLOW_FILE.read_text(encoding="utf-8"))["ledger"]["report"]]
+    problems, write = [], None
+    for r in whole_rows:
+        if r["kind"] == "step" and r["step"] == named:
+            write = {"status": r["status"], "continue": r["continue"], "output": r.get("answer")}
+        elif is_finish(r):
+            report = field(r.get("body"), "report")
+            got = {k: report.get(k) for k in ("status", "continue", "output")} if isinstance(report, dict) else report
+            if canon(got) != canon(write):
+                problems.append(f"finish_run {r.get('n')}: report {canon(got)[:200]}, the write answer {canon(write)[:200]}")
+    return problems
+
+
+def with_change(rows, step, change):
+    """A copy of rows with change(whole body) applied to the whole body of the first row of `step`."""
+    rows = [dict(r) for r in rows]
+    r = next(r for r in rows if r["step"] == step)
+    r["whole"] = change(json.loads(json.dumps(r.get("whole", r["body"]))))
+    return rows
+
+
+def by_server(rows, differences):
+    groups = {}
+    for row in rows:
+        if row["step"] in INTERPRETER_ONLY:
+            continue
+        groups.setdefault(server_of(row), []).append(listed_form(row, differences))
+    return groups
+
+
+def order_problems(fixture_rows, rows, differences):
+    """GW19: the rows of each server in call order, and the run-level calls in the fixture's order; the order across servers is
+    free. One line for each group that differs, at its first row that differs."""
+    want, got = by_server(fixture_rows, differences), by_server(rows, differences)
+    problems = []
+    for key in sorted(set(want) | set(got)):
+        a, b = want.get(key, []), got.get(key, [])
+        if a != b:
+            i = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            problems.append(f"{key}: row {i + 1} (fixture {len(a)} rows, interpreter {len(b)}): fixture "
+                            f"{a[i][:300] if i < len(a) else None} interpreter {b[i][:300] if i < len(b) else None}")
+    return problems
+
+
+def moved(rows, key):
+    """A copy of rows with the first two rows of group `key` that differ swapped."""
+    rows = [dict(r) for r in rows]
+    at = [n for n, r in enumerate(rows) if server_of(r) == key and r["step"] not in INTERPRETER_ONLY]
+    i, j = next((x, y) for x, y in zip(at, at[1:]) if listed_form(rows[x], INTERPRETER_DIFFERENCES)
+                != listed_form(rows[y], INTERPRETER_DIFFERENCES))
+    rows[i], rows[j] = rows[j], rows[i]
+    return rows
+
+
+def interpreter_points(fixture_text, case, hand=None):
+    """The interpreter's lab-night-1 against the fixture's (with the whole bodies of `hand`, the hand graph's run of the night
+    in this process), and the plants of the comparison."""
+    fixture_rows = with_whole(next(c for c in json.loads(fixture_text)["cases"] if c["case"] == NIGHT)["rows"], hand)
+    rows = with_whole(case["rows"], case)
+    problems = (order_problems(fixture_rows, rows, INTERPRETER_DIFFERENCES) + run_status_problems(fixture_rows, rows)
+                + report_problems(case["_whole"]))
+    ok = flag("workflow-interpreter-parity", not problems and case["runs"] and all(r["exit"] == 0 for r in case["runs"]),
+              f"runs {case['runs']}, differ: {problems[:3]}")
+    stale = [n for n, (s, call, _k, _w) in INTERPRETER_DIFFERENCES.items()
+             if not any((LEDGER_NAME if r["step"] in LEDGER_STEPS else r["step"]) == s
+                        and (call is None or field(r.get("body"), "call") == call) for r in rows)]
+    ok &= flag("workflow-interpreter-differences-used", not stale, f"differences no row of the interpreter has: {stale}")
+    within = order_problems(fixture_rows, moved(rows, "lab-a"), INTERPRETER_DIFFERENCES)
+    ok &= flag("workflow-plant-interpreter-row-moved-in-server", any(p.startswith("lab-a:") for p in within), f"{within[:1]}")
+    run_moved = order_problems(fixture_rows, moved(rows, RUN_LEVEL), INTERPRETER_DIFFERENCES)
+    ok &= flag("workflow-plant-interpreter-run-call-moved", any(p.startswith(RUN_LEVEL + ":") for p in run_moved),
+               f"{run_moved[:1]}")
+    for name in INTERPRETER_DIFFERENCES:
+        fewer = {k: v for k, v in INTERPRETER_DIFFERENCES.items() if k != name}
+        left = order_problems(fixture_rows, rows, fewer)
+        ok &= flag(f"workflow-plant-interpreter-unlisted-{name}", bool(left), f"{left[:1]}")
+        for key in INTERPRETER_DIFFERENCES[name][2]:
+            one = {**INTERPRETER_DIFFERENCES, name: (*INTERPRETER_DIFFERENCES[name][:2],
+                                                     tuple(k for k in INTERPRETER_DIFFERENCES[name][2] if k != key),
+                                                     INTERPRETER_DIFFERENCES[name][3])}
+            left = order_problems(fixture_rows, rows, one)
+            ok &= flag(f"workflow-plant-interpreter-key-{name}-{key}", bool(left), f"{left[:1]}")
+    history = next(r for r in rows if r["step"] == STEP_OF["history"])
+    write = STEP_OF["write"]
+    for name, change in [("write-approvals-wrong-id", lambda b: {**b, "approvals": history.get("answer")}),
+                         ("write-history-wrong-id", lambda b: {**b, "history": b.get("approvals")}),
+                         ("write-build-changed", lambda b: {**b, "build": {"planted": True}})]:
+        caught = order_problems(fixture_rows, with_change(rows, write, change), INTERPRETER_DIFFERENCES)
+        ok &= flag(f"workflow-plant-interpreter-{name}", any(p.startswith(RUN_LEVEL + ":") for p in caught), f"{caught[:1]}")
+    for name, change in [("finish-report-null", {"report": None}),
+                         ("finish-stop-error", {"stop": {"step": write, "status": "error", "outcome": None}})]:
+        status = run_status_problems(fixture_rows, [{**r, "whole": {**r.get("whole", r["body"]), **change}} if is_finish(r)
+                                                    else r for r in rows])
+        ok &= flag(f"workflow-plant-interpreter-{name}", bool(status), f"{status[:1]}")
+    told = next(r for r in case["_whole"] if r["step"] == STEP_OF["history"])
+    sent = {"status": told["status"], "continue": told["continue"], "output": told.get("answer")}
+    wrong = report_problems([{**r, "body": {**r["body"], "report": sent}} if is_finish(r) else r for r in case["_whole"]])
+    ok &= flag("workflow-plant-interpreter-finish-report-history", bool(wrong), f"{wrong[:1]}")
+    across = sorted(rows, key=lambda r: (server_of(r) != "lab-b",))  # lab-b's rows first: the order across servers is free
+    ok &= flag("workflow-interpreter-servers-free", not order_problems(fixture_rows, across, INTERPRETER_DIFFERENCES),
+               "the rows of lab-b put first still compare equal")
+    return ok
+
+
+def interpreter_stop_points(fixture_text, fresh, name="stop-to_gate"):
+    """The interpreter's stop-to_gate (one server's to_gate stops, and the run goes on: GW20) against the fixture's, by the
+    night's rule, with the whole bodies of the hand graph's run of that case in this process; and its plant."""
+    _, plant, resume = next(c for c in plan() if c[0] == name)
+    want = next(c for c in json.loads(fixture_text)["cases"] if c["case"] == name)
+    case = run_case(name, plant, resume, interpreted=True)
+    fixture_rows = with_whole(want["rows"], next(c for c in fresh["_cases"] if c["case"] == name))
+    rows = with_whole(case["rows"], case)
+    problems = (order_problems(fixture_rows, rows, INTERPRETER_DIFFERENCES) + run_status_problems(fixture_rows, rows)
+                + report_problems(case["_whole"]))
+    exits = [r["exit"] for r in case["runs"]] == [r["exit"] for r in want["runs"]]
+    ok = flag("workflow-interpreter-stop-to-gate-parity", not problems and exits,
+              f"runs {case['runs']}, differ: {problems[:3]}")
+    fewer = [r for r in rows if r["step"] != STEP_OF["history"]]
+    left = order_problems(fixture_rows, fewer, INTERPRETER_DIFFERENCES)
+    ok &= flag("workflow-plant-interpreter-stop-to-gate-row-left-out", any(p.startswith(RUN_LEVEL + ":") for p in left),
+               f"{left[:1]}")
+    return ok
+
+
 def ten_fromisoformat(text):
     """Python 3.10's datetime.fromisoformat for a time: a fraction of 3 or 6 digits only (3.11 takes any length)."""
     m = re.search(r"\.(\d+)", text)
@@ -1011,7 +1262,10 @@ def main(argv):
             Path(args.print_to).write_text(text, encoding="utf-8", newline="\n")
         return 0
     text = FIXTURE.read_text(encoding="utf-8")  # a Windows checkout's CRLF reads as the LF that --print writes
-    return 0 if check_all(text, fresh) else 1
+    ok = check_all(text, fresh)
+    hand = next(c for c in fresh["_cases"] if c["case"] == NIGHT)
+    ok &= interpreter_stop_points(text, fresh)
+    return 0 if interpreter_points(text, run_case(NIGHT, None, "signed", interpreted=True), hand) and ok else 1
 
 
 if __name__ == "__main__":

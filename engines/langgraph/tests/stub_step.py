@@ -15,7 +15,10 @@ components:
   variant (steps-no-server.json uses it, because the first run runs no query and its report must not say that one did);
 - the report write with the ledger writes the body it got to a file, which stands for the report, and answers
   `findings_complete` as ledger_step.py does: true only when that body's build is complete by write_report.py's own rule
-  and that body's history did not fail by its history_failed (#418, #494), with `history_failed` beside it.
+  and that body's history did not fail by its history_failed (#418, #494), with `history_failed` beside it;
+- the server list (morning-check-list-servers, which interpreter.py calls for workflows/morning-check.json) answers as
+  engines/morning-check/list_servers.py does for the body it got, with no token to hide: the servers of the replay's
+  list_servers answer and a row for each server and collector. The stub exits 0, so the runner's answer has exit_code 0.
 """
 
 import json
@@ -97,6 +100,10 @@ elif name == "morning-check-write-report-with-ledger":
     failed = history_failed(history_of(body.get("history")))
     a = {**ok, "md_path": str(path), "run_key": body.get("run_key"),
          "findings_complete": findings_complete(body) and not failed, "history_failed": failed}
+elif name == "morning-check-list-servers":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "morning-check"))
+    import list_servers  # noqa: E402
+    a = list_servers.run(body, {"expected_collectors": None})
 elif name in ("morning-check-run-ledger", "run-ledger"):
     a = ok
 else:
