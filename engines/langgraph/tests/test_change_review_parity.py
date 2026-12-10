@@ -57,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 LANGGRAPH = HERE.parent
 ROOT = LANGGRAPH.parents[1]
 sys.path.insert(0, str(ROOT / "engines" / "change-review" / "tests"))
-import flow_driver as d  # noqa: E402
+import flow_driver_hand as d  # noqa: E402  (the frozen driver of the hand wiring, beside parity-hand.json)
 sys.path.insert(0, str(LANGGRAPH))
 import change_review as graph_flow  # noqa: E402
 

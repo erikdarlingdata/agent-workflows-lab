@@ -166,6 +166,21 @@
       "timeout_seconds": 180
     },
     {
+      "name": "change-review-plan",
+      "command": ["python", "engines/change-review/cr_plan.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "change-review-ready",
+      "command": ["python", "engines/change-review/cr_ready.py"],
+      "timeout_seconds": 30
+    },
+    {
+      "name": "change-review-gates",
+      "command": ["python", "engines/change-review/cr_gates.py"],
+      "timeout_seconds": 60
+    },
+    {
       "name": "change-review-claim",
       "command": ["python", "engines/change-review/cr_claim.py"],
       "timeout_seconds": 180

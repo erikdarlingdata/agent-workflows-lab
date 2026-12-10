@@ -47,7 +47,7 @@ import n8n_cases as oncall  # noqa: E402  (first: it loads the on-call flow_driv
 import n8n_offline  # noqa: E402
 
 # The change review driver has the same file name as the on-call one, so it is loaded under its own name.
-_spec = importlib.util.spec_from_file_location("change_review_flow_driver", ROOT / "engines" / "change-review" / "tests" / "flow_driver.py")
+_spec = importlib.util.spec_from_file_location("change_review_flow_driver", ROOT / "engines" / "change-review" / "tests" / "flow_driver_hand.py")
 d = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = d
 _spec.loader.exec_module(d)
