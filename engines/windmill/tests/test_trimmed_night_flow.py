@@ -8,7 +8,8 @@ test_trimmed_night.py makes the copy) runs lab-night-1 twice on the harness of t
 runner, the replay server of the night): once through interpreter.py, and once through the flow that engines/windmill/workflow_flow.py
 builds from the copy, its expressions in Node.js. The body of each of the four steps that the Windmill run sent to the step runner
 must equal the body that the interpreter sent for the same step, in the JSON text of the whole body (the rows are the harness's own,
-with its volatile values written as one word on both sides). The bodies must also hold the trim (no tool_data in any record, only
+with its volatile values written as one word on both sides, and a number of a zero fraction read as a whole number: the flow's
+JavaScript has one number type, as test_workflow_rows.py says of its own rows). The bodies must also hold the trim (no tool_data in any record, only
 srv and gate in the records of `servers` in history and write), so that two untrimmed runs would not pass. The cases are skipped
 without node.
 """
@@ -31,6 +32,18 @@ NIGHT = "lab-night-1"
 def four_bodies(case):
     """step name -> the whole bodies of its calls, in call order, from the rows before they are shrunk."""
     return {name: [r["body"] for r in case["_whole"] if r["kind"] == "step" and r["step"] == name] for name in T.FOUR}
+
+
+def by_value(value):
+    """The value with each number of a zero fraction as a whole number: the JavaScript of the flow has one number type, so the
+    cost_usd of 0.0 that a step answered is 0 in the flow's body (test_workflow_rows.py reads numbers by value for this)."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {k: by_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [by_value(v) for v in value]
+    return value
 
 
 def size(body):
@@ -68,7 +81,7 @@ class TrimmedNightCases(unittest.TestCase):
 
     def test_each_of_the_four_bodies_of_the_flow_is_the_body_of_the_interpreter(self):
         for name in T.FOUR:
-            wm, interp = json.dumps(self.wm_bodies[name][0]), json.dumps(self.int_bodies[name][0])
+            wm, interp = json.dumps(by_value(self.wm_bodies[name][0])), json.dumps(by_value(self.int_bodies[name][0]))
             at = next((i for i, (a, b) in enumerate(zip(wm, interp)) if a != b), min(len(wm), len(interp)))
             self.assertEqual(wm, interp, f"{name}: bodies of {size(self.wm_bodies[name][0])} and {size(self.int_bodies[name][0])} bytes "
                                          f"differ at {at}: {wm[max(0, at - 60):at + 60]!r} and {interp[max(0, at - 60):at + 60]!r}")
