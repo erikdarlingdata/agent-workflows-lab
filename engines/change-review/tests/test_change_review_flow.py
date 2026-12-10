@@ -7,8 +7,9 @@ parity.json.
 The fixture is written by `python engines/change-review/tests/flow_driver.py --print > engines/change-review/tests/parity.json`. A test
 checks that the driver makes the committed file again, so a change of a step, of the order or of a ledger call shows as a change of the
 file in review. There is a case for every end of the table in #147 section 2, and for the ends that the ledger adds (a finish_step that
-the ledger refused, a note step that died with no output). Each rule that the driver adds has a defective copy (a plant), and the case
-that names it must fail when the driver makes it. The replay serves Lite's query-summed Query Store
+the ledger refused, a note step that died with no output). Each rule of the flow has a defective copy (a plant): a change of the
+driver's FLOW table, a rule of the run, or a host step with one rule planted (planted_step.py). The case that names it must fail when
+the driver makes it. The replay serves Lite's query-summed Query Store
 trend (#197), so a ready set is judged on the wait metrics and the Query Store metric. No case calls a model, a SQL Server or a service
 outside 127.0.0.1.
 """
@@ -25,7 +26,7 @@ import flow_driver as d  # noqa: E402
 (NOTED, RESTART, BEFORE, NO_SERVER, READ_FAILS, GATE_FAILS, NO_CHANGE, TOO_RECENT, TOO_OLD, CANNOT_PLACE, BESIDE_RECENT,
  CURRENT_GATE, WINDOW_CUT, NO_CLIENT, NO_GATE_INPUT, READ_BAD_INPUT, READ_NO_OUTPUT, CANDIDATES_NO_OUTPUT,
  LIST_FAILED, THREE_SERVERS, AGENT_INVENTED, AGENT_CONTRADICTS, AGENT_NO_WRITE_UP, AGENT_STOPPED, AGENT_CHECK_STOPS, AGENT_TIMES_OUT, AGENT_NUMBER_CHECK_ERRORS,
- AGENT_UNAVAILABLE, AGENT_NOT_COLLECTED) = d.CASES
+ AGENT_UNAVAILABLE, AGENT_NOT_COLLECTED, PLAN_DIES) = d.CASES
 AGENT_STEPS = ["investigation-step", "morning-check-check-input", "number-check"]
 STALE = 1801  # seconds: past the 1800 of config.json effect_stale_after_seconds
 
@@ -89,7 +90,8 @@ def scenario_noted(plants=()):
         expect(problems, (begin["stale_after_seconds"], begin["take_over_stale"]) == (1800, 1), f"begin {begin}")
         expect(problems, (finish_step["effect_key"], finish_step["attempt"], finish_step["step_status"]) ==
                ("change-review:" + key, 1, "finished"), f"finish_step {finish_step}")
-        expect(problems, finish_run["run_status"] == "succeeded", f"finish_run {finish_run}")
+        expect(problems, row["ledger"][3]["answer"]["run_status"] == "succeeded", f"finish_run {row['ledger'][3]['answer']}")
+        expect(problems, finish_run["stop"] is None and finish_run["report"]["output"]["outcomes"] == ["noted"], f"finish_run {finish_run}")
         # CR3: the claim step answers decision and attempts, the note step gets the run key and the number and ends the claim itself
         claim = answers_of(row, "change-review-claim")[0]
         expect(problems, (claim["decision"], claim["attempts"], claim["continue"]) == ("go", 1, True), f"claim {claim}")
@@ -99,8 +101,9 @@ def scenario_noted(plants=()):
         expect(problems, answers_of(row, "change-review-write-note")[0]["finish_step"] == "finished", "the note step sent no finish_step")
         expect(problems, sorted(row["notes"]) == [f"lab-f/{key}.json", f"lab-f/{key}.md"], f"notes {sorted(row['notes'])}")
         expect(problems, len(row["run_report"]) == 2, f"run report {sorted(row['run_report'])}")
-    except (IndexError, KeyError) as e:
+    except (IndexError, KeyError, TypeError) as e:
         problems.append(f"missing {e!r}")
+    expect(problems, "unbuilt" not in row, f"bodies built in code: {row.get('unbuilt')}")
     return problems
 
 
@@ -231,10 +234,24 @@ def scenario_not_watched_start_run_refused(plants=()):
 def scenario_no_change(plants=()):
     row = d.play(NO_CHANGE, plants)
     problems = []
-    # CR2: an hour with no change writes no ledger row, and the run report is still written
+    # CR2: an hour with no change writes no ledger row, and the run report is still written (GW37: the plan stops with status ok)
     expect(problems, (row["outcome"], row["run_status"]) == ("no_change", None), f"end {row['outcome']} {row['run_status']}")
     expect(problems, ledger_calls(row) == [], f"ledger {ledger_calls(row)}")
     expect(problems, len(row["run_report"]) == 2, f"run report {sorted(row['run_report'])}")
+    plan = answers_of(row, "change-review-plan")
+    expect(problems, [(p["status"], p["continue"], p["outcome"]) for p in plan] == [("ok", False, "no_change")], f"plan {plan}")
+    return problems
+
+
+def scenario_plan_dies(plants=()):
+    """GW37a on #148: a plan step that gives no output stops with a failure before start_run. The run writes no run report and sends no
+    ledger call, and its outcome is the stop's (null for a step that gave no output)."""
+    row = d.play(PLAN_DIES, plants)
+    problems = []
+    expect(problems, (row["outcome"], row["run_status"]) == (None, None), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == [], f"ledger {ledger_calls(row)}")
+    expect(problems, names(row)[-1] == "change-review-plan" and answers_of(row, "change-review-plan") == [None], f"steps {names(row)}")
+    expect(problems, not row["run_report"] and not row["notes"], f"files {sorted(row['run_report'])}")
     return problems
 
 
@@ -254,7 +271,8 @@ def scenario_too_recent_beside_a_ready_set(plants=()):
     problems = []
     expect(problems, ledger_calls(row) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(row)}")
     expect(problems, len(answers_of(row, "change-verdict")) == 1 and len(row["notes"]) == 2, "the too recent set was worked")
-    sets = [(s["state"], s["outcome"]) for s in json.loads(next(v for k, v in row["run_report"].items() if k.endswith(".json")))["sets"]]
+    reports = [json.loads(v) for k, v in row["run_report"].items() if k.endswith(".json")]
+    sets = [(s["state"], s["outcome"]) for s in reports[0]["sets"]] if reports else None
     expect(problems, sets == [("ready", "noted"), ("too_recent", "too_recent")], f"run report sets {sets}")
     expect(problems, row["run_status"] == "succeeded", f"run status {row['run_status']}")
     return problems
@@ -263,10 +281,13 @@ def scenario_too_recent_beside_a_ready_set(plants=()):
 def scenario_gate_of_step_8_fails(plants=()):
     row = d.play(CURRENT_GATE, plants)
     problems = []
-    gates = bodies_of(row, "change-verdict")[0]["gates"]
-    expect(problems, (gates["baseline"]["continue"], gates["current_confirm"]["continue"]) == (True, False), f"gates {gates}")
-    verdict = answers_of(row, "change-verdict")[0]
-    expect(problems, (verdict["verdict"], verdict["rule"], verdict["continue"]) == ("could not check", "gate_failed", False), "verdict")
+    try:
+        gates = bodies_of(row, "change-verdict")[0]["gates"]
+        expect(problems, (gates["baseline"]["continue"], gates["current_confirm"]["continue"]) == (True, False), f"gates {gates}")
+        verdict = answers_of(row, "change-verdict")[0]
+        expect(problems, (verdict["verdict"], verdict["rule"], verdict["continue"]) == ("could not check", "gate_failed", False), "verdict")
+    except (IndexError, KeyError, TypeError) as e:
+        problems.append(f"missing {e!r}")
     expect(problems, "change-samples" not in names(row) and "change-review-significance" not in names(row), "samples were cut")
     expect(problems, "change-note" in names(row) and len(row["notes"]) == 2, "no note was written")
     expect(problems, (row["outcome"], row["run_status"]) == ("noted", "succeeded"), f"end {row['outcome']} {row['run_status']}")
@@ -316,7 +337,7 @@ def scenario_held_by_the_same_run(plants=()):
     problems = []
     expect(problems, first["run_key"] == second["run_key"], "the two runs have two keys")
     expect(problems, (second["outcome"], second["run_status"]) == ("held", "failed"), f"end {second['outcome']} {second['run_status']}")
-    sent = [c["call"]["run_status"] for c in ledger.calls if c["call"]["call"] == "finish_run"]
+    sent = [c["answer"].get("run_status") for c in ledger.calls if c["call"]["call"] == "finish_run"]
     expect(problems, sent == ["failed", "failed"], f"finish_run words {sent}")
     expect(problems, all(c["answer"]["status"] == "ok" for c in ledger.calls if c["call"]["call"] == "finish_run"), "finish_run was refused")
     expect(problems, list(ledger.runs.values()) == ["failed"], f"the run row is {list(ledger.runs.values())}")
@@ -360,9 +381,57 @@ def scenario_finish_step_refused(plants=()):
     expect(problems, row["outcome"] == "ledger_failed", f"outcome {row['outcome']}")
     expect(problems, ledger_calls(row) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(row)}")
     sent = [c for c in row["ledger"] if c["call"]["call"] == "finish_run"]
-    expect(problems, [c["call"]["run_status"] for c in sent] == ["failed"] and row["run_status"] == "failed", f"finish_run {sent}")
+    expect(problems, [c["answer"].get("run_status") for c in sent] == ["failed"] and row["run_status"] == "failed", f"finish_run {sent}")
     expect(problems, ledger.steps["change-review:" + change_key_of(row)]["status"] == "started", "the step key was not left started")
-    expect(problems, "finish_step" in row.get("message", ""), "no message")
+    written = answers_of(row, "change-review-write-note")
+    expect(problems, [(w or {}).get("outcome") for w in written] == ["ledger_failed"]
+           and "finish_step" in " ".join(written[0].get("reasons") or []), f"the note step answered {written}")
+    return problems
+
+
+def scenario_a_stop_ends_only_its_set(plants=()):
+    """A stop in the set loop ends that set alone (the interpreter's loop): on a night of two sets whose claims are both held, each set
+    gets its claim, and the run ends failed with held twice."""
+    ledger = d.LedgerStub()
+    ledger.answering = {"begin_step": {"status": "ok", "decision": "in_progress", "attempts": 1}}
+    row = d.play(CANNOT_PLACE, plants, ledger)
+    problems = []
+    claims = [(a or {}).get("outcome") for a in answers_of(row, "change-review-claim")]
+    expect(problems, claims == ["held", "held"], f"claims {claims}")
+    expect(problems, (row["outcome"], row["run_status"]) == ("held", "failed"), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, ledger_calls(row) == ["start_run", "begin_step", "begin_step", "finish_run"], f"ledger {ledger_calls(row)}")
+    return problems
+
+
+def scenario_three_servers(plants=()):
+    """#147 part 10a and part 9a: a night of three servers with the set on the middle one. Every server is read before the plan, and
+    a server loop that ends at the first stop never reads the set."""
+    row = d.play(THREE_SERVERS, plants)
+    problems = []
+    reads = [c["body"]["server"] for c in row["calls"] if c["step"] == "change-review-read-changes"]
+    expect(problems, reads == ["lab-a", "lab-f", "lab-b"], f"reads {reads}")
+    expect(problems, (row["outcome"], row["run_status"]) == ("noted", "succeeded"), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, names(row).count("change-review-claim") == 1, f"claims {names(row).count('change-review-claim')}")
+    return problems
+
+
+def scenario_too_old(plants=()):
+    """A set that is too old is not ready: it gets no sample reads, and the note says could not check."""
+    row = d.play(TOO_OLD, plants)
+    problems = []
+    expect(problems, (row["outcome"], row["run_status"]) == ("noted", "succeeded"), f"end {row['outcome']} {row['run_status']}")
+    try:
+        expect(problems, answers_of(row, "change-candidates")[0]["sets"][0]["state"] == "too_old", "the set is not too_old")
+        verdict = answers_of(row, "change-verdict")[0]
+        expect(problems, (verdict["rule"], verdict["verdict"]) == ("not_placed", "could not check"), f"verdict {verdict['rule']}")
+        expect(problems, bodies_of(row, "change-note")[0].get("gates") is None, "the note got gates")
+    except (IndexError, KeyError, TypeError) as e:
+        problems.append(f"missing {e!r}")
+    expect(problems, not set(names(row)) & {"change-review-read-samples", "change-samples", "change-review-significance"},
+           f"a set that is not ready was read: {names(row)}")
+    ready = [(a or {}).get("outcome") for a in answers_of(row, "change-review-ready")]
+    expect(problems, ready == ["not_ready"], f"ready {ready}")
+    expect(problems, ledger_calls(row) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(row)}")
     return problems
 
 
@@ -422,14 +491,15 @@ def note_lines(row):
 
 
 def built_by_path(row, problems):
-    """Every body of the agent steps is one that a workflow file can build (#147 part 10c): the driver sends check-input the
-    `check_finding` of change-verdict and the investigation, and change-note the verdict, the investigation and the number check, each
-    an object of an earlier answer or null, never a record it builds itself (the row's `unbuilt` lists the keys that were)."""
+    """Every body is one that a workflow file can build (#147 part 10c, part 9a): the driver sends check-input the `check_finding` of
+    change-verdict and the investigation, and change-note the verdict, the investigation and the number check, each an object of an
+    earlier answer, never a record it builds itself (the row's `unbuilt` lists the keys that were). A path to a step that did not run
+    leaves its key out, which the step reads as null."""
     expect(problems, "unbuilt" not in row, f"bodies built in code: {row.get('unbuilt')}")
     for call in row["calls"]:
         if call["step"] == "change-note":
-            expect(problems, set(call["body"]) == {"server", "as_of", "set", "gates", "verdict", "investigation", "number_check"},
-                   f"change-note body keys {sorted(call['body'])}")
+            expect(problems, set(call["body"]) <= {"server", "as_of", "set", "gates", "verdict", "investigation", "number_check"}
+                   and {"server", "as_of", "set", "verdict"} <= set(call["body"]), f"change-note body keys {sorted(call['body'])}")
         if call["step"] == "morning-check-check-input":
             expect(problems, set(call["body"]) == {"finding", "investigation"}, f"check-input body keys {sorted(call['body'])}")
 
@@ -480,7 +550,7 @@ def scenario_agent_not_run_without_continue(plants=()):
     expect(problems, verdict["continue"] is False and verdict["check_finding"] is None, f"the verdict continued: {verdict['rule']}")
     expect(problems, agent_calls(row) == [], f"agent steps {agent_calls(row)}")
     body = bodies_of(row, "change-note")[0]
-    expect(problems, (body["investigation"], body["number_check"]) == (None, None), "the note got an investigation or a number check")
+    expect(problems, (body.get("investigation"), body.get("number_check")) == (None, None), "the note got an investigation or a number check")
     built_by_path(row, problems)
     expect(problems, any(l.startswith("No explanation was asked for") for l in note_lines(row)), "the note does not say none was asked for")
     return problems
@@ -556,7 +626,7 @@ def scenario_agent_no_write_up(plants=()):
     investigation = answers_of(row, "investigation-step")[0]
     expect(problems, (investigation["status"], investigation["continue"], investigation["result"]) == ("error", False, None),
            f"investigation {investigation['status']} {investigation['continue']}")
-    expect(problems, body is not None and body["investigation"] == investigation and body["number_check"] is None, f"body {body}")
+    expect(problems, body is not None and body.get("investigation") == investigation and body.get("number_check") is None, f"body {body}")
     return problems
 
 
@@ -567,7 +637,7 @@ def scenario_agent_stopped_with_a_summary(plants=()):
                                            "The explanation was not kept: the investigation did not finish (status error).", plants)
     investigation = answers_of(row, "investigation-step")[0]
     expect(problems, (investigation["status"], investigation["continue"]) == ("error", False), f"investigation {investigation['status']}")
-    expect(problems, body is not None and body["investigation"] == investigation and body["number_check"] is None, f"body {body}")
+    expect(problems, body is not None and body.get("investigation") == investigation and body.get("number_check") is None, f"body {body}")
     expect(problems, investigation["result"]["summary"] not in answers_of(row, "change-note")[0]["markdown"], "the text was kept")
     return problems
 
@@ -580,7 +650,7 @@ def scenario_agent_check_input_stops(plants=()):
     investigation, checked = answers_of(row, "investigation-step")[0], answers_of(row, "morning-check-check-input")[0]
     expect(problems, (investigation["status"], investigation["continue"]) == ("ok", True), f"investigation {investigation['status']}")
     expect(problems, checked["continue"] is False, f"check-input {checked['status']} {checked['continue']}")
-    expect(problems, body is not None and body["investigation"] == investigation and body["number_check"] is None, f"body {body}")
+    expect(problems, body is not None and body.get("investigation") == investigation and body.get("number_check") is None, f"body {body}")
     expect(problems, investigation["result"]["summary"] not in answers_of(row, "change-note")[0]["markdown"], "the text was kept")
     return problems
 
@@ -592,7 +662,7 @@ def scenario_agent_step_times_out(plants=()):
                                            "No explanation was written: the agent step gave no answer.", plants)
     call = next(c for c in row["calls"] if c["step"] == "investigation-step")
     expect(problems, (call["answer"], call["continue"]) == (None, None), f"investigation {call['answer']} {call['continue']}")
-    expect(problems, body is not None and (body["investigation"], body["number_check"]) == (None, None), f"body {body}")
+    expect(problems, body is not None and (body.get("investigation"), body.get("number_check")) == (None, None), f"body {body}")
     return problems
 
 
@@ -629,31 +699,47 @@ def scenario_agent_investigation_not_collected(plants=()):
     return not_read_row(AGENT_NOT_COLLECTED, "not_collected", "These parts were not read: get_server_config_changes (not_collected).", plants)
 
 
-# plant name -> (scenario that must catch it)
+# plant name -> (scenario that must catch it). The plants held_goes_on, already_done_writes and already_noted_goes_on of the driver
+# before part 9a are one plant now, claim_goes_on: a file has one on_false for the claim, and the words held, already_reviewed and
+# already_noted are the claim step's own (test_cr_claim.py).
 PLANTS = {
+    # Changes of the driver's FLOW table (flow_driver.flow_of).
     "agent_for_no_continue": scenario_agent_not_run_without_continue,
     "agent_dropped": scenario_agent_kept,
     "number_check_skipped": scenario_agent_invented_number,
-    "finish_run_refusal_ignored": scenario_finish_run_refused,
-    "bare_run_key": scenario_noted,
-    "begin_step_for_too_recent": scenario_too_recent_beside_a_ready_set,
-    "held_goes_on": scenario_held,
-    "held_ends_incomplete": scenario_held_by_the_same_run,
-    "already_done_writes": scenario_already_reviewed,
+    "note_without_ledger": scenario_noted,
     "gate_ignored": scenario_gate_of_step_8_fails,
-    "gate_ignored_by_candidates": scenario_gate_fails,
+    "gate_stops": scenario_gate_of_step_8_fails,
+    "claim_goes_on": scenario_held,
+    "ready_stops": scenario_too_old,
     "start_run_first": scenario_no_change,
+    "report_before_start_off": scenario_no_change,
+    "bare_run_key": scenario_noted,
+    # Rules of the run (flow_driver.run_flow) and of the ledger step.
+    "finish_run_refusal_ignored": scenario_finish_run_refused,
+    "failed_start_run_goes_on": scenario_start_run_refused,
+    "already_succeeded_fails": scenario_already_succeeded,
+    "success_end_always": scenario_held,
+    "held_ends_incomplete": scenario_held_by_the_same_run,
+    "gate_of_for_candidates": scenario_noted,
+    "stop_ends_the_loop": scenario_a_stop_ends_only_its_set,
+    "server_stop_ends_the_loop": scenario_three_servers,
+    "report_for_a_failed_plan": scenario_plan_dies,
+    # Host steps with one rule planted (planted_step.py): the plan's needs-a-row rule (CR2, CR2b, CR2c), the ready step, the gates
+    # step and the words of the run report.
     "start_run_for_too_recent": scenario_only_too_recent,
-    "start_run_skipped_when_not_watched": scenario_gate_fails,
+    "start_run_skipped_when_not_watched": scenario_no_gate_input,  # the CR2b path the plan reads as no failure (CR2c covers the others)
+    "gate_ignored_by_candidates": scenario_gate_fails,
     "bad_input_is_clean": scenario_read_bad_input,
     "step_failed_is_clean": scenario_candidates_no_output,
     "failed_server_list_is_clean": scenario_list_failed,
-    "already_noted_goes_on": scenario_already_noted,
-    "note_without_ledger": scenario_noted,
+    "reviewed_in_outcomes": scenario_noted,
+    "begin_step_for_too_recent": scenario_too_recent_beside_a_ready_set,
+    "ready_for_every_state": scenario_too_old,
+    "any_gate_continues": scenario_gate_of_step_8_fails,
+    "report_without_outcomes": scenario_noted,
     "finish_step_failure_ignored": scenario_finish_step_refused,
-    "success_end_always": scenario_held,
-    "failed_start_run_goes_on": scenario_start_run_refused,
-    "already_succeeded_fails": scenario_already_succeeded,
+    "claim_stop_read_from_the_note": scenario_already_reviewed,
 }
 
 
@@ -702,6 +788,15 @@ class TheEnds(unittest.TestCase):
 
     def test_no_row_is_no_change_and_a_clean_stop(self):
         self.check(scenario_no_change)
+
+    def test_a_plan_step_that_dies_writes_no_run_report_and_sends_no_ledger_call(self):
+        self.check(scenario_plan_dies)
+
+    def test_a_stop_in_the_set_loop_ends_only_its_set(self):
+        self.check(scenario_a_stop_ends_only_its_set)
+
+    def test_a_night_of_three_servers_reads_every_server_and_notes_the_middle(self):
+        self.check(scenario_three_servers)
 
     def test_only_a_too_recent_set_waits_and_the_run_is_a_clean_stop(self):
         self.check(scenario_only_too_recent)
@@ -776,14 +871,7 @@ class TheEnds(unittest.TestCase):
         self.check(scenario_start_run_refused)
 
     def test_a_set_that_is_too_old_is_noted_as_could_not_check_with_no_sample_reads(self):
-        row = d.play(TOO_OLD)
-        self.assertEqual((row["outcome"], row["run_status"]), ("noted", "succeeded"), trail(row))
-        self.assertEqual(answers_of(row, "change-candidates")[0]["sets"][0]["state"], "too_old")
-        self.assertEqual((answers_of(row, "change-verdict")[0]["rule"], answers_of(row, "change-verdict")[0]["verdict"]),
-                         ("not_placed", "could not check"))
-        self.assertFalse(set(names(row)) & {"change-review-read-samples", "change-samples", "change-review-significance"})
-        self.assertIsNone(bodies_of(row, "change-note")[0]["gates"])
-        self.assertEqual(ledger_calls(row), ["start_run", "begin_step", "finish_step", "finish_run"])
+        self.check(scenario_too_old)
 
     def test_a_set_that_cannot_be_placed_is_noted_beside_a_ready_one(self):
         row = d.play(CANNOT_PLACE)
@@ -844,27 +932,32 @@ class TheFixture(unittest.TestCase):
         self.assertEqual([c["step"] for c in row["calls"]].count("change-note"), 0)
 
     def test_a_night_of_three_servers_with_the_set_on_the_middle_one_reads_all_three_and_notes_the_middle(self):
-        # #147 part 10a: a loop over the servers that ends after the first server writes no note. One that ends after the last set of a
-        # server never reads the third. The last server ends no_change, and that is the word of the run, as the driver gives it.
+        # #147 part 10a: a loop over the servers that ends after the first server writes no note. Part 9a: every server is read before
+        # the plan, so the third is read before the set's claim. The run's words are the servers' first (no_change twice), then the
+        # set's (noted), so the last word, the row's outcome, is noted.
         row = self.doc["cases"]["three-servers-the-middle-has-a-set"]
+        steps = [c["step"] for c in row["calls"]]
         reads = [c["body"]["server"] for c in row["calls"] if c["step"] == "change-review-read-changes"]
         self.assertEqual(reads, ["lab-a", "lab-f", "lab-b"])
-        self.assertEqual((row["outcome"], row["run_status"]), ("no_change", "succeeded"))
+        self.assertLess(max(i for i, s in enumerate(steps) if s == "change-review-read-changes"), steps.index("change-review-claim"))
+        self.assertEqual((row["outcome"], row["run_status"]), ("noted", "succeeded"))
         self.assertEqual(len([c for c in row["calls"] if c["step"] == "change-review-claim"]), 1)
         self.assertEqual(len([p for p in row["notes"] if p.endswith(".json")]), 1)
         self.assertEqual([c["call"]["call"] for c in row["ledger"]], ["start_run", "begin_step", "finish_step", "finish_run"])
 
-    def test_the_finish_run_of_every_row_holds_its_report_and_a_stop_that_went_on_has_none(self):
-        # #147 part 10a: the word of a stop is failed whatever the report holds, so the report is in the ledger call for the engines to compare.
-        finished = [(name, c["call"]) for name, row in self.doc["cases"].items() for c in row["ledger"] if c["call"]["call"] == "finish_run"]
+    def test_the_finish_run_of_every_row_holds_its_stop_and_report_and_the_ledger_step_picks_the_word(self):
+        # #147 part 9a: finish_run sends {stop, report} as the interpreter does, the report is the run report's whole answer, and the
+        # ledger picks the word from the report's outcomes (pick_run_status, report_outcomes). A server list that failed is no stop of
+        # the run (its step goes on to the plan), so its report goes on and holds the word step_failed.
+        finished = [(name, c) for name, row in self.doc["cases"].items() for c in row["ledger"] if c["call"]["call"] == "finish_run"]
         self.assertTrue(finished)
-        for name, call in finished:
-            self.assertIn("report", call, name)
-        stop = dict(finished)["server-list-failed"]
-        self.assertEqual((stop["run_status"], stop["report"]), ("failed", None))
-        noted = dict(finished)["noted"]["report"]
-        self.assertEqual(noted["exit_code"], 0)
-        self.assertIn("output", noted)
+        for name, c in finished:
+            self.assertEqual(sorted(c["call"]), ["call", "report", "run_key", "stop", "workflow_name"], name)
+        failed = dict(finished)["server-list-failed"]
+        self.assertEqual((failed["call"]["stop"], failed["call"]["report"]["output"]["outcomes"], failed["answer"]["run_status"]),
+                         (None, ["step_failed"], "failed"))
+        noted = dict(finished)["noted"]["call"]["report"]
+        self.assertEqual((noted["exit_code"], noted["output"]["outcomes"]), (0, ["noted"]))
 
     def test_the_agent_steps_are_in_every_row_whose_verdict_continued_and_in_no_other(self):
         # #147 part 10b, CR5: steps 12 and 13 run for a verdict whose continue is true, and the note gets the outputs of that run (part
@@ -878,7 +971,7 @@ class TheFixture(unittest.TestCase):
                 verdicts = [c["answer"]["continue"] for c in row["calls"] if c["step"] == "change-verdict"]
                 steps = [c["step"] for c in row["calls"] if c["step"] in AGENT_STEPS]
                 self.assertEqual(steps, stops.get(name, AGENT_STEPS) * verdicts.count(True))
-                notes = [c["body"]["investigation"] for c in row["calls"] if c["step"] == "change-note"]
+                notes = [c["body"].get("investigation") for c in row["calls"] if c["step"] == "change-note"]
                 self.assertEqual([a is not None for a in notes], [v and name != "agent-step-times-out" for v in verdicts])
                 seen += len(steps)
         self.assertGreater(seen, 0)
@@ -887,8 +980,8 @@ class TheFixture(unittest.TestCase):
         self.assertEqual(d.dump(d.generate()), d.dump(self.doc))
 
     def test_every_run_status_in_the_fixture_is_the_one_that_the_ledger_step_gives_for_its_outcome(self):
-        # A run that sent no start_run (CR2: no change, only too recent sets, no server) has no run status. A server that is not
-        # watched sends one (CR2b), and the run ends failed.
+        # A run that sent no start_run (CR2: no change, only too recent sets, no server, and a plan that died) has no run status. A
+        # server that is not watched sends one (CR2b), and the run ends failed.
         words = {"noted": "succeeded", "no_change": "succeeded", "already_reviewed": "succeeded", "already_noted": "succeeded", "too_recent": "succeeded",
                  "changes_not_watched": "failed", "bad_input": "failed", "step_failed": "failed"}
         for name, row in self.doc["cases"].items():
@@ -897,13 +990,42 @@ class TheFixture(unittest.TestCase):
                 self.assertEqual(row["run_status"], words[row["outcome"]] if "start_run" in sent else None)
 
 
+class TheFlowTable(unittest.TestCase):
+    """The driver's FLOW is a table that a workflow file can hold (#147 part 9a): the checker of components/workflow-spec takes it.
+    ledger.report_before_start is left out, because GW37 on #148 adds that key to the checker in another part."""
+
+    def test_the_checker_takes_the_flow_table(self):
+        import copy
+        import subprocess
+        flow = copy.deepcopy(d.FLOW)
+        self.assertIs(flow["ledger"].pop("report_before_start"), True)
+        doc = {**flow, "trigger": {"schedule": "0 * * * *", "manual": True}}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "change-review.json"
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            done = subprocess.run([sys.executable, str(d.ROOT / "components" / "workflow-spec" / "check_workflow.py"), str(path)],
+                                  capture_output=True, text=True, timeout=120)
+        self.assertEqual((done.returncode, json.loads(done.stdout)["continue"]), (0, True), done.stdout)
+
+    def test_each_flow_plant_is_one_change_of_the_table(self):
+        for plant in d.FLOW_PLANTS:
+            with self.subTest(plant=plant):
+                self.assertNotEqual(d.flow_of({plant}), d.FLOW)
+        self.assertEqual(d.flow_of(set(d.ROUTER_PLANTS)), d.FLOW)
+
+
 class Plants(unittest.TestCase):
     """Each rule that the driver adds has a defective copy. The scenario that names it must report a problem when the driver makes it."""
+
+    def test_every_plant_of_the_driver_and_of_the_host_steps_has_a_case(self):
+        self.assertEqual(sorted(PLANTS), sorted(set(d.FLOW_PLANTS) | set(d.ROUTER_PLANTS) | set(d.planted_step.PLANTS)))
 
     def test_each_plant_is_caught_by_its_case(self):
         for plant, scenario in PLANTS.items():
             with self.subTest(plant=plant, case=scenario.__name__):
-                self.assertNotEqual(scenario({plant}), [])
+                problems = scenario({plant})
+                print(f"plant {plant} ({scenario.__name__}): {problems[:1]}"[:300], file=sys.stderr)
+                self.assertNotEqual(problems, [])
 
 
 if __name__ == "__main__":

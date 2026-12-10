@@ -1173,6 +1173,33 @@ def check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7():
     return problems
 
 
+def check_finish_run_new_form_change_review_with_no_outcomes_reads_the_list_of_the_run_report():
+    """#147 part 9a: a file's change review flow sends {stop, report} and no `outcomes`. The `outcomes` list of the run report's
+    output decides, by outcomes_end as the outcomes row does. A report with no list, or with a value that is not a list, ends the
+    run failed, findings_complete or not. The row is for change review alone, and `outcomes` given beside the report keep their row."""
+    cr = "change-review"
+    problems = []
+    for words in (["noted"], ["no_change", "already_reviewed", "noted"], ["too_recent", "already_noted"]):
+        problems += word_of(f"report outcomes {words}", "succeeded", "report_outcomes", workflow=cr, stop=None,
+                            report=report_with(outcomes=words))
+    for label, words in (("held", ["noted", "held"]), ("step_failed", ["step_failed"]), ("empty", []), ("a null item", ["noted", None]),
+                         ("a word of no change review table", ["submitted"]), ("changes_not_watched", ["changes_not_watched"])):
+        problems += word_of(f"report outcomes {label}", "failed", "report_outcomes", workflow=cr, stop=None, report=report_with(outcomes=words))
+    for label, report in (("no list", report_with()), ("a null list", report_with(outcomes=None)), ("a word", report_with(outcomes="noted")),
+                          ("an object", report_with(outcomes={"noted": 1})), ("no list, findings complete", report_with(findings_complete=True))):
+        problems += word_of(f"report {label}", "failed", "report_outcomes", workflow=cr, stop=None, report=report)
+    problems += word_of("a clean stop, the list noted", "succeeded", "report_outcomes", workflow=cr, stop=stop_with("ok", "held"),
+                        report=report_with(outcomes=["noted"]))
+    problems += word_of("outcomes given win", "failed", "outcomes", workflow=cr, stop=None, report=report_with(outcomes=["noted"]),
+                        outcomes=["held"])
+    problems += word_of("a report that did not go on", "failed", "report_failed", workflow=cr, stop=None,
+                        report={"exit_code": 1, "output": {"status": "error", "continue": False, "outcomes": ["noted"]}})
+    problems += word_of("morning-check keeps report_ok", "succeeded", "report_ok", workflow="morning-check", stop=None,
+                        report=report_with(outcomes=["held"], findings_complete=True))
+    problems += word_of("oncall keeps went_on", "succeeded", "went_on", workflow="oncall", stop=None, report=report_with(outcomes=["held"]))
+    return problems
+
+
 def check_finish_run_new_form_an_outcomes_list_that_is_not_clean_ends_failed():
     """M1 of the review of PR 160: an empty list, or an item that is not a word of the workflow (the null outcome of an item that a
     stop ended, a number, a boolean, a list, an object), is a list that is not clean. The run ends failed by the outcomes row, not
@@ -1795,6 +1822,45 @@ def pick_with_no_report_succeeded(doc, workflow):
     return ("succeeded", row) if row == "no_report" else (word, row)
 
 
+def list_of_the_report(doc):
+    report = doc.get("report")
+    output = report.get("output") if isinstance(report, dict) else None
+    return output.get("outcomes") if isinstance(output, dict) else None
+
+
+def pick_without_the_report_outcomes_row(doc, workflow):
+    word, row = REAL_PICK(doc, workflow)
+    return report_ok_of(doc) if row == "report_outcomes" else (word, row)
+
+
+def pick_with_a_missing_report_list_read_by_findings_complete(doc, workflow):
+    word, row = REAL_PICK(doc, workflow)
+    if row == "report_outcomes" and not isinstance(list_of_the_report(doc), list):
+        return report_ok_of(doc)[0], row
+    return word, row
+
+
+def pick_with_the_report_list_succeeded_when_any_word_is_clean(doc, workflow):
+    word, row = REAL_PICK(doc, workflow)
+    if row == "report_outcomes" and isinstance(list_of_the_report(doc), list):
+        return outcomes_succeed_when_any_is_clean(list_of_the_report(doc), workflow), row
+    return word, row
+
+
+def pick_with_the_report_list_for_every_workflow(doc, workflow):
+    word, row = REAL_PICK(doc, workflow)
+    if row in ("report_ok", "went_on") and isinstance(list_of_the_report(doc), list):
+        return REAL_OUTCOMES_END(list_of_the_report(doc), "change-review"), "report_outcomes"
+    return word, row
+
+
+def pick_with_the_report_list_before_the_given_outcomes(doc, workflow):
+    report = doc.get("report")
+    if workflow == "change-review" and isinstance(report, dict) and REAL_WENT_ON(report) and isinstance(list_of_the_report(doc), list):
+        doc = {**doc, "outcomes": None}
+    return REAL_PICK(doc, workflow)
+
+
 class EveryWord:
     def __contains__(self, word):
         return True
@@ -2063,6 +2129,17 @@ DEFECTS = [
      "check_finish_run_new_form_oncall_with_no_stop_and_a_report_that_went_on_ends_succeeded"),
     ("stop_outcome keeps its word test", "pick_run_status", pick_with_the_word_test_of_stop_outcome,
      "check_finish_run_new_form_a_stop_with_no_report_ends_failed_for_a_workflow_with_a_report_step"),
+    # #147 part 9a: the report_outcomes row of change review.
+    ("the report_outcomes row is missing", "pick_run_status", pick_without_the_report_outcomes_row,
+     "check_finish_run_new_form_change_review_with_no_outcomes_reads_the_list_of_the_run_report"),
+    ("a report with no list ends by findings_complete", "pick_run_status", pick_with_a_missing_report_list_read_by_findings_complete,
+     "check_finish_run_new_form_change_review_with_no_outcomes_reads_the_list_of_the_run_report"),
+    ("the report list succeeds when any word is clean", "pick_run_status", pick_with_the_report_list_succeeded_when_any_word_is_clean,
+     "check_finish_run_new_form_change_review_with_no_outcomes_reads_the_list_of_the_run_report"),
+    ("the report list decides for every workflow", "pick_run_status", pick_with_the_report_list_for_every_workflow,
+     "check_finish_run_new_form_change_review_with_no_outcomes_reads_the_list_of_the_run_report"),
+    ("the report list beats the outcomes given", "pick_run_status", pick_with_the_report_list_before_the_given_outcomes,
+     "check_finish_run_new_form_change_review_with_no_outcomes_reads_the_list_of_the_run_report"),
     ("a run with nothing ends succeeded", "pick_run_status", pick_with_nothing_ran_succeeded,
      "check_finish_run_new_form_a_run_with_no_stop_report_or_outcomes_ends_failed"),
     ("every new form ends succeeded", "pick_run_status", pick_that_always_succeeds,
@@ -2093,7 +2170,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 118)  # 107 on main before this branch, 6 of change review, 3 of the n8n on-call part and 2 of GW33
+        self.assertEqual(len(DEFECTS), 123)  # 107 on main before this branch, 6 of change review, 3 of the n8n on-call part, 2 of GW33, 5 of report_outcomes
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:

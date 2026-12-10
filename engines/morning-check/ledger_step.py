@@ -287,7 +287,10 @@ def pick_run_status(doc, workflow):
                      so a word of no table and null -> failed (GW32, GW33 point 2 on #148)
       went_on        on-call only, no outcomes, a report that went on and no stop -> succeeded: a file's flow sends stop null when every
                      entry went on (GW33 point 1 on #148)
-      report_ok      a report that went on: findings_complete the boolean true -> succeeded, otherwise incomplete (the three wirings)
+      report_outcomes  change-review only, no outcomes and a report that went on: the `outcomes` list of the report's output by
+                     outcomes_end, and failed when that list is missing or not a list (#147 part 9a: a file's flow sends {stop, report},
+                     and the run report step builds the list of words)
+      report_ok     a report that went on: findings_complete the boolean true -> succeeded, otherwise incomplete (the three wirings)
       no_report      a stop with ok or empty and no report, for a workflow with a report step (REPORT_WORKFLOWS) -> failed: the
                      report step runs after start_run on every path, so its answer is missing
       clean_stop     a stop with ok or empty, no report and no outcomes, for a workflow with no report step -> succeeded (GW5)
@@ -324,6 +327,11 @@ def pick_run_status(doc, workflow):
     # a run that went through. In a file a stop is the only way a run ends early. For on-call alone: the morning check keeps report_ok.
     if outcomes is None and report is not None and workflow == "oncall" and stop is None:
         return "succeeded", "went_on"
+    # #147 part 9a: a file's change review flow sends {stop, report} and no `outcomes`. The run report step answers the list of the
+    # words of the run (cr_write_run_report), so that list decides, by outcomes_end. A report with no list ends the run failed.
+    if outcomes is None and report is not None and workflow == "change-review":
+        words = report["output"].get("outcomes")
+        return (outcomes_end(words, workflow) if isinstance(words, list) else "failed"), "report_outcomes"
     if report is not None:
         return ("succeeded" if findings_are_complete(report) else "incomplete"), "report_ok"
     if stop is not None and workflow in REPORT_WORKFLOWS:
