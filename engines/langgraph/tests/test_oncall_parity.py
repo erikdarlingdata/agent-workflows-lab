@@ -413,7 +413,7 @@ PLANTS = {
                                                         '{"finding": {k: v for k, v in t["check_finding"].items() if k != "investigate"},'
                                                         ' "investigation": inv}')], "submitted-report"),
     # GW32: finish_run sends the old form, a word the graph chose, in place of {stop, report}.
-    "finish_run sends run_status": ([('"stop": end,\n                           "report": s.get("report_answer")})',
+    "finish_run sends run_status": ([('"stop": None if s.get("went_on") else end,\n                           "report": s.get("report_answer")})',
                                      '"run_status": oc.ledger_end(end["status"], end["outcome"])})')], "submitted-report"),
     "a failed local write goes on to the submit": ([('            return stopped(output_of(answer), "oncall-write-report")\n        return {"written": True}\n',
                                                      '            pass\n        return {"written": True}\n')], "driver-write-fails"),
