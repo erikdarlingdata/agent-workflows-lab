@@ -203,7 +203,7 @@ def continue_problems(flow):
 HAND = json.loads((FLOW_DIR / "flow.json").read_text(encoding="utf-8"))
 CALL_FILES = ("runner_step.py", "lite_call.py")
 # What the builder decides for a call by the step or the tool, as the hand flow does not: the body, and the raise of a step with tries.
-NOT_COMPARED = {"body", "arguments", "raise_when_unreachable"}
+NOT_COMPARED = {"body", "arguments", "raise_when_unreachable", "max_body_bytes"}  # max_body_bytes: the size check of #212, which the hand flow does not make
 
 
 def hand_walk(ms):
@@ -531,6 +531,8 @@ class SmokeCases(unittest.TestCase):
         self.assertEqual(self.ledger_bodies(BUILDER.build(named), answers)[1]["report"], history)
         none = copy.deepcopy(DOC)
         del none["ledger"]["report"]
+        # GW25 (#227) refuses a morning-check file with no ledger.report, so the copy takes a name outside REPORT_WORKFLOWS
+        none["workflow"] = "change-review"
         self.assertIsNone(self.ledger_bodies(BUILDER.build(none), answers)[1]["report"])
 
     def test_a_clean_stop_in_parts_followed_by_a_failed_report_write_gives_finish_run_the_failed_write(self):

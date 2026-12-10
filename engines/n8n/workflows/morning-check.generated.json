@@ -204,12 +204,81 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "cc38a9bc-dd14-5c20-ab62-851c1aa39a1f",
+      "name": "window, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "8807b412-d345-5c94-8e14-ce5eafc784cc",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"window_end\": $('Run input').first().json.run?.window_end, \"window_hours\": $('Run input').first().json.run?.window_hours, \"rerun\": $('Run input').first().json.run?.rerun, \"trigger\": $('Run input').first().json.run?.trigger, \"execution_id\": String($execution.id), \"engine\": 'n8n' }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3f65b1af-4415-5d06-be62-44f010da3df2",
+      "name": "window, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2160,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9d2acf11-1c66-5e55-866e-82d57eb75081",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "6f868b47-7d11-574d-a33d-11c82c1fc1b5",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "e3fd267f-bc91-5fe8-a1e1-4978bf2da4d2",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "f4daeeaf-3678-5db5-aaba-2e7ceec125e7",
       "name": "window, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1920,
+        2400,
         0
       ],
       "parameters": {
@@ -242,7 +311,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2160,
+        2640,
         0
       ],
       "parameters": {
@@ -266,7 +335,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2400,
+        2880,
         0
       ],
       "parameters": {
@@ -299,7 +368,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        2640,
+        3120,
         0
       ],
       "parameters": {}
@@ -310,7 +379,7 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        2880,
+        3360,
         0
       ],
       "parameters": {
@@ -323,7 +392,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3120,
+        3600,
         0
       ],
       "parameters": {
@@ -353,12 +422,81 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "3c04545b-173f-5e71-8fb1-5b80d9260754",
+      "name": "Start run, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3840,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cb1f3768-3577-5a7b-b311-952d6846e601",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"morning-check\", scheduled_for: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.scheduled_for ?? null, started_by: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.started_by ?? null }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4ab4a9dc-2ea9-5b09-a8af-e85d6b911c56",
+      "name": "Start run, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4080,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "71684f35-c4cd-5219-94d3-8936e23e6c55",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "d64cee2e-43b6-54d5-8ff1-cf5175735b92",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "859b1acd-e13c-5760-8f5b-bc6c1681e9e8",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "a0ad479f-776e-5f22-b3d6-30a7055d2416",
       "name": "Start run, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3360,
+        4320,
         0
       ],
       "parameters": {
@@ -391,7 +529,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3600,
+        4560,
         0
       ],
       "parameters": {
@@ -415,7 +553,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3840,
+        4800,
         0
       ],
       "parameters": {
@@ -448,7 +586,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        4080,
+        5040,
         0
       ],
       "parameters": {}
@@ -459,7 +597,7 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        4320,
+        5280,
         0
       ],
       "parameters": {
@@ -472,7 +610,7 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClient",
       "typeVersion": 1.1,
       "position": [
-        4560,
+        5520,
         0
       ],
       "parameters": {
@@ -504,7 +642,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        4800,
+        5760,
         0
       ],
       "parameters": {
@@ -534,12 +672,81 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "37bb595a-4702-5c32-a4f9-e18139ee5270",
+      "name": "listed, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6000,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "531eb302-a431-5a3a-8a22-0c09029db6e8",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"list\": (() => { try { return $('list').first().json; } catch (e) { return null; } })(), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "467370f8-575a-5fce-848b-545da95d770c",
+      "name": "listed, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6240,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9a097737-5ee5-5d89-8b14-96b36d796ad9",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "ac8cb159-8229-5c25-ab25-b54ee8a51683",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "5dda6798-af5a-5d34-9684-387efb8f5ba1",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "24dfe564-be9f-57a4-bdd2-031539decd15",
       "name": "logs, list",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5040,
+        6480,
         0
       ],
       "parameters": {
@@ -563,7 +770,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        5280,
+        6720,
         0
       ],
       "parameters": {
@@ -596,7 +803,7 @@
       "type": "n8n-nodes-base.splitOut",
       "typeVersion": 1,
       "position": [
-        5520,
+        6960,
         0
       ],
       "parameters": {
@@ -611,7 +818,7 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        5760,
+        7200,
         0
       ],
       "parameters": {
@@ -625,7 +832,7 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClient",
       "typeVersion": 1.1,
       "position": [
-        6000,
+        7440,
         0
       ],
       "parameters": {
@@ -657,7 +864,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        6240,
+        7680,
         0
       ],
       "parameters": {
@@ -687,12 +894,81 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "48dd9991-b423-5b22-84d0-c0b70925f7dc",
+      "name": "log, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7920,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "f1252c96-0c60-56e3-87f5-848a3b92d464",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('logs, loop').item.json?.server, \"collector\": $('logs, loop').item.json?.collector, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fc7526a6-8fe0-5b80-a2eb-3d9d26fc33b9",
+      "name": "log, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8160,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7025ac93-aa01-579b-98bd-98f98863474c",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "47e66d1d-b9bc-5de5-bcc4-6dd13e04a20f",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "982bcab8-a38b-5617-b002-480bcbfa0d07",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "b5ecf107-0a28-5472-b1d1-c9356ebea1ad",
       "name": "log, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6480,
+        8400,
         0
       ],
       "parameters": {
@@ -725,7 +1001,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6720,
+        8640,
         0
       ],
       "parameters": {
@@ -749,7 +1025,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6960,
+        8880,
         0
       ],
       "parameters": {
@@ -785,7 +1061,7 @@
       "type": "n8n-nodes-base.aggregate",
       "typeVersion": 1,
       "position": [
-        7200,
+        9120,
         0
       ],
       "parameters": {
@@ -800,7 +1076,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7440,
+        9360,
         0
       ],
       "parameters": {
@@ -824,8 +1100,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7680,
-        0
+        0,
+        240
       ],
       "parameters": {
         "assignments": {
@@ -848,8 +1124,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7920,
-        0
+        240,
+        240
       ],
       "parameters": {
         "assignments": {
@@ -872,8 +1148,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        8160,
-        0
+        480,
+        240
       ],
       "parameters": {
         "conditions": {
@@ -905,8 +1181,8 @@
       "type": "n8n-nodes-base.splitOut",
       "typeVersion": 1,
       "position": [
-        8400,
-        0
+        720,
+        240
       ],
       "parameters": {
         "fieldToSplitOut": "items",
@@ -920,8 +1196,8 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        8640,
-        0
+        960,
+        240
       ],
       "parameters": {
         "batchSize": 1,
@@ -934,8 +1210,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        8880,
-        0
+        1200,
+        240
       ],
       "parameters": {
         "method": "POST",
@@ -964,13 +1240,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "ad2a6c18-4f7f-59f4-b862-0580d44be76b",
+      "name": "to_gate, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "591787f6-61c8-5efd-aafd-25bf77d5eff3",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('servers, loop').item.json?.server, \"display_name\": $('servers, loop').item.json?.display_name, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": $now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\"), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors, \"logs\": (() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f35707ab-a40b-502b-8990-373272faedb2",
+      "name": "to_gate, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1680,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6ff67c64-c5f6-5484-9c97-93d642c820a5",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "e82f55b2-25e4-5d71-b40b-b9f4f1701aaf",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "61642c92-ea0c-5713-9426-cebe5c6a8088",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "01ebbde2-f712-5b51-9a09-2ce15456c75a",
       "name": "gate",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        9120,
-        0
+        1920,
+        240
       ],
       "parameters": {
         "method": "POST",
@@ -999,13 +1344,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "7fb30e2c-a850-5ba9-a42c-2264f208987b",
+      "name": "gate, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2160,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c5bf363c-901f-5c8a-8d65-5790fcc37ef6",
+              "leftValue": "={{ (() => { const text = JSON.stringify((() => { try { return $('to_gate').item.json; } catch (e) { return null; } })()?.output?.gate_input ?? {}); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f850df3c-fa95-5f19-abe2-154c7a915b49",
+      "name": "gate, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2400,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "53f150f6-8393-563e-a0c6-f3bd14afbf77",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "270a0c90-4711-5b46-b0e0-b63df2a25da3",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "1d35e07a-4384-5c67-9c64-b1022d807a8a",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "e2c63e1c-0e35-5a38-8100-ebf5daf9b381",
       "name": "gate, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        9360,
-        0
+        2640,
+        240
       ],
       "parameters": {
         "conditions": {
@@ -1037,7 +1451,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        0,
+        2880,
         240
       ],
       "parameters": {
@@ -1061,7 +1475,7 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClient",
       "typeVersion": 1.1,
       "position": [
-        240,
+        3120,
         240
       ],
       "parameters": {
@@ -1093,7 +1507,7 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClient",
       "typeVersion": 1.1,
       "position": [
-        480,
+        3360,
         240
       ],
       "parameters": {
@@ -1125,7 +1539,7 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClient",
       "typeVersion": 1.1,
       "position": [
-        720,
+        3600,
         240
       ],
       "parameters": {
@@ -1157,7 +1571,7 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClient",
       "typeVersion": 1.1,
       "position": [
-        960,
+        3840,
         240
       ],
       "parameters": {
@@ -1189,7 +1603,7 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClient",
       "typeVersion": 1.1,
       "position": [
-        1200,
+        4080,
         240
       ],
       "parameters": {
@@ -1221,7 +1635,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1440,
+        4320,
         240
       ],
       "parameters": {
@@ -1287,7 +1701,7 @@
       "type": "n8n-nodes-base.aggregate",
       "typeVersion": 1,
       "position": [
-        1680,
+        4560,
         240
       ],
       "parameters": {
@@ -1302,7 +1716,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1920,
+        4800,
         240
       ],
       "parameters": {
@@ -1326,7 +1740,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2160,
+        5040,
         240
       ],
       "parameters": {
@@ -1350,7 +1764,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2400,
+        5280,
         240
       ],
       "parameters": {
@@ -1380,12 +1794,81 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "fcab4720-eea7-5df4-b0ec-da4178ef2d30",
+      "name": "build, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5520,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "5400d13f-8227-5684-8285-6a179711cbc4",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"servers\": (() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers, \"logs\": (() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs, \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ccaea759-acee-56a6-858f-43f553f9e77e",
+      "name": "build, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5760,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4cf4100b-21e1-51f3-94f2-83a9889c20a1",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "e56b6008-8f83-5947-b683-e9a5c4f84034",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "338d91f9-5b69-5d8f-be7b-0070fa98a639",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "027d3334-cdbf-5a05-83b9-0ed7499ad218",
       "name": "investigations, list",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2640,
+        6000,
         240
       ],
       "parameters": {
@@ -1409,7 +1892,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2880,
+        6240,
         240
       ],
       "parameters": {
@@ -1442,7 +1925,7 @@
       "type": "n8n-nodes-base.splitOut",
       "typeVersion": 1,
       "position": [
-        3120,
+        6480,
         240
       ],
       "parameters": {
@@ -1457,7 +1940,7 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        3360,
+        6720,
         240
       ],
       "parameters": {
@@ -1471,7 +1954,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3600,
+        6960,
         240
       ],
       "parameters": {
@@ -1501,12 +1984,81 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "55841a90-1a1e-5c0b-8ea4-b9d2b3feb6d4",
+      "name": "investigation, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7200,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "2c7d4511-38f9-5b41-bb79-9965db7831b6",
+              "leftValue": "={{ (() => { const text = JSON.stringify($('investigations, loop').item.json?.investigate); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d214b9a8-1957-527c-8876-0840c7ceacda",
+      "name": "investigation, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7440,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "20798374-4fec-565b-bb69-70034d34926e",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "00c1dc98-5c22-5d99-8875-a3ed23fa8bec",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "ab9b801a-9089-53dd-9d39-8fb5b02e9d05",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "247fb454-8de2-5656-96c2-f03330bab978",
       "name": "check_input",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3840,
+        7680,
         240
       ],
       "parameters": {
@@ -1536,12 +2088,81 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "e184f3a2-55a9-5ad4-a67d-9d4133446202",
+      "name": "check_input, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7920,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "3ef1eb7f-5b04-5f75-9eef-785a4e95feff",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"finding\": $('investigations, loop').item.json, \"investigation\": (() => { try { return $('investigation').item.json; } catch (e) { return null; } })() }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f7877b98-7a8e-52e6-847a-798db13af2e5",
+      "name": "check_input, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8160,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f09a6073-0476-52a5-b1e0-141b70aeb50d",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "1269184f-7d6f-526f-9c2b-cec292dd8a87",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "860ab168-39c2-531a-b7d4-c0733d3dc3be",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "8730bcca-8910-59da-a36e-da967568ab6a",
       "name": "check_input, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4080,
+        8400,
         240
       ],
       "parameters": {
@@ -1574,7 +2195,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4320,
+        8640,
         240
       ],
       "parameters": {
@@ -1598,7 +2219,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        4560,
+        8880,
         240
       ],
       "parameters": {
@@ -1628,13 +2249,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "22a0ac80-2f68-5f36-a62e-c372e0ea721d",
+      "name": "number_check, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9120,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "3c73b9ef-65ac-5e12-adfb-a5f345a788dd",
+              "leftValue": "={{ (() => { const text = JSON.stringify((() => { try { return $('check_input').item.json; } catch (e) { return null; } })()?.output?.number_check_input); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "82fc7b96-98b0-5bae-a1a7-730200c4e6ea",
+      "name": "number_check, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        9360,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2d2224c2-5797-5882-9a28-4fe16773ee5b",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "273bd588-1684-5e60-ba0c-f202253c5a67",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "ae888ace-fd09-5f40-bbc6-344ea21c594e",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "b74cbd40-6a4d-5304-aa95-2d966b294071",
       "name": "number_check, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4800,
-        240
+        0,
+        480
       ],
       "parameters": {
         "conditions": {
@@ -1666,8 +2356,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5040,
-        240
+        240,
+        480
       ],
       "parameters": {
         "assignments": {
@@ -1690,8 +2380,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5280,
-        240
+        480,
+        480
       ],
       "parameters": {
         "assignments": {
@@ -1732,8 +2422,8 @@
       "type": "n8n-nodes-base.aggregate",
       "typeVersion": 1,
       "position": [
-        5520,
-        240
+        720,
+        480
       ],
       "parameters": {
         "aggregate": "aggregateAllItemData",
@@ -1747,8 +2437,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5760,
-        240
+        960,
+        480
       ],
       "parameters": {
         "assignments": {
@@ -1771,8 +2461,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6000,
-        240
+        1200,
+        480
       ],
       "parameters": {
         "assignments": {
@@ -1795,8 +2485,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        6240,
-        240
+        1440,
+        480
       ],
       "parameters": {
         "method": "POST",
@@ -1825,13 +2515,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "73696fd1-4bf0-5512-8e51-bb3890d1cb9c",
+      "name": "variants_input, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1680,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "19ace394-578a-5908-a158-138404d76d54",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"build\": (() => { try { return $('build').first().json; } catch (e) { return null; } })(), \"investigations\": (() => { try { return $('investigations').first().json; } catch (e) { return null; } })()?.investigations, \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.run_key }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "adcdcd83-ce45-5f06-92fa-2334fb446761",
+      "name": "variants_input, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1920,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "20a65f95-bbbf-5900-b06d-4e9dcde1e2b2",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "0bcc8f69-a809-5fb5-86fe-c4df8a59041a",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "9bd0c547-2d6e-579b-8351-6043e24da786",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "17829c16-879b-548f-8380-9b15a91a4784",
       "name": "variants_checks, list",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6480,
-        240
+        2160,
+        480
       ],
       "parameters": {
         "assignments": {
@@ -1854,8 +2613,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6720,
-        240
+        2400,
+        480
       ],
       "parameters": {
         "conditions": {
@@ -1887,8 +2646,8 @@
       "type": "n8n-nodes-base.splitOut",
       "typeVersion": 1,
       "position": [
-        6960,
-        240
+        2640,
+        480
       ],
       "parameters": {
         "fieldToSplitOut": "items",
@@ -1902,8 +2661,8 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        7200,
-        240
+        2880,
+        480
       ],
       "parameters": {
         "batchSize": 1,
@@ -1916,8 +2675,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        7440,
-        240
+        3120,
+        480
       ],
       "parameters": {
         "method": "POST",
@@ -1946,13 +2705,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "2c8122e6-ee49-521f-a077-79a74f71dbcf",
+      "name": "variants, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3360,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "230dadd3-d7ab-5230-aac1-072fb6c52ef0",
+              "leftValue": "={{ (() => { const text = JSON.stringify($('variants_checks, loop').item.json); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "670dafe8-31cf-5fce-a1c1-9d925b003c2c",
+      "name": "variants, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3600,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "89f795c8-8534-50b6-a924-166740de0215",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "d2fd6108-fd27-5083-b6ac-a54265785a2f",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "6abb1c44-0526-5a32-bd73-fc73cc0cbe8e",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "9e2d5000-58e9-534d-9a9e-fe5f93fead43",
       "name": "vcheck",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        7680,
-        240
+        3840,
+        480
       ],
       "parameters": {
         "method": "POST",
@@ -1981,13 +2809,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "fc116110-3241-52d6-89b4-14742d2ad644",
+      "name": "vcheck, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4080,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "a12fb9ea-e13f-5646-baa3-2cf1e682daba",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"input\": $('variants_checks, loop').item.json, \"output\": (() => { try { return $('variants').item.json; } catch (e) { return null; } })()?.output }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "bae7cc35-e70c-5c86-b4d9-18d33d625220",
+      "name": "vcheck, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4320,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "8de12e96-3207-50cb-926b-45eadd26b9bf",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "9750ef94-6236-5650-9016-53efcae920b8",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "1eec7ec5-af91-575e-9314-543ad2d38e81",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "93f0deb3-8f76-52b6-8e9c-0662541ee848",
       "name": "vcheck, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        7920,
-        240
+        4560,
+        480
       ],
       "parameters": {
         "conditions": {
@@ -2019,8 +2916,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8160,
-        240
+        4800,
+        480
       ],
       "parameters": {
         "assignments": {
@@ -2043,8 +2940,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8400,
-        240
+        5040,
+        480
       ],
       "parameters": {
         "assignments": {
@@ -2079,8 +2976,8 @@
       "type": "n8n-nodes-base.aggregate",
       "typeVersion": 1,
       "position": [
-        8640,
-        240
+        5280,
+        480
       ],
       "parameters": {
         "aggregate": "aggregateAllItemData",
@@ -2094,8 +2991,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8880,
-        240
+        5520,
+        480
       ],
       "parameters": {
         "assignments": {
@@ -2118,8 +3015,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        9120,
-        240
+        5760,
+        480
       ],
       "parameters": {
         "assignments": {
@@ -2142,8 +3039,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        9360,
-        240
+        6000,
+        480
       ],
       "parameters": {
         "method": "POST",
@@ -2172,12 +3069,81 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "4874e399-a125-5087-af23-ad9a335752af",
+      "name": "approvals, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6240,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "b3fa1f64-eab8-5cef-9c4f-dfdc0493dba7",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"build\": (() => { try { return $('build').first().json; } catch (e) { return null; } })(), \"investigations\": (() => { try { return $('investigations').first().json; } catch (e) { return null; } })()?.investigations, \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.run_key, \"variants_checks\": (() => { try { return $('variants_checks').first().json; } catch (e) { return null; } })()?.variants_checks, \"resume_url\": $execution.resumeUrl, \"now\": $now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\") }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f09e7560-3dbf-5d6d-b536-ce23eec144d4",
+      "name": "approvals, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6480,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7b916129-b024-586e-8d99-276753f691e9",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "1a1668ea-8837-5066-9ed7-bb5a299e9e02",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "de48404e-e5cc-5181-9cb4-d77dff721db1",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "c8361bff-4829-5c09-b5d4-83bbd041b8a7",
       "name": "history",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        0,
+        6720,
         480
       ],
       "parameters": {
@@ -2207,12 +3173,81 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "99a97a38-52d4-5bb7-82ac-c2ceab0873ff",
+      "name": "history, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6960,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "0d6a84fd-ba14-5269-9dcc-3f360159e7a8",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"servers\": (() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers, \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"build\": (() => { try { return $('build').first().json; } catch (e) { return null; } })(), \"investigations\": (() => { try { return $('investigations').first().json; } catch (e) { return null; } })()?.investigations }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e997f178-6d65-562f-9b49-037bfeac570f",
+      "name": "history, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7200,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6f977d65-442b-51b7-ab24-a6c772181cea",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "480c62d3-d693-5101-ac5b-6add4009be37",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "b77ff5f6-5e8b-5e2e-9c56-ac33971822db",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "0e00e25f-f2a4-53e8-800c-8e5d510695bd",
       "name": "write",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        240,
+        7440,
         480
       ],
       "parameters": {
@@ -2245,12 +3280,81 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "a1a7f051-16b6-5ea4-9ffa-be2bcd286bfd",
+      "name": "write, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7680,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cfb545a3-d44f-5da5-9d25-da032faa1c60",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.run_key, \"run_at\": $('Run clock').first().json.run_at, \"servers\": (() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers, \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"build\": (() => { try { return $('build').first().json; } catch (e) { return null; } })(), \"investigations\": (() => { try { return $('investigations').first().json; } catch (e) { return null; } })()?.investigations, \"history\": (() => { try { return $('history').first().json; } catch (e) { return null; } })(), \"approvals\": (() => { try { return $('approvals').first().json; } catch (e) { return null; } })(), \"ledger_run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"rerun\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.rerun }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "158082eb-633d-5d57-bb27-74a602a5a96e",
+      "name": "write, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7920,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "805db8c9-5ee2-5b21-afa6-4a8ff8229a5c",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "da85df9f-37dd-5ffb-bff2-2e08b104d8ad",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "f20d0836-0de1-5098-855b-e3de9c91c99b",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "c635f7cd-5989-564d-ae7e-08cbac7f2433",
       "name": "write, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        480,
+        8160,
         480
       ],
       "parameters": {
@@ -2283,7 +3387,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        720,
+        8400,
         480
       ],
       "parameters": {
@@ -2307,7 +3411,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        960,
+        8640,
         480
       ],
       "parameters": {}
@@ -2318,7 +3422,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1200,
+        8880,
         480
       ],
       "parameters": {
@@ -2348,13 +3452,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "de4c5afe-27e4-5584-a3b7-c5502266fa63",
+      "name": "Finish run, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9120,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c610be60-b661-5326-b550-d4da4933cf63",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ call: 'finish_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"morning-check\", stop: (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null, report: (() => { try { return $('write').first().json; } catch (e) { return null; } })() }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ee0b1ccc-85ea-5b66-a12a-8a6ae6e5db6d",
+      "name": "Finish run, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        9360,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "481cee06-db20-58b8-be0d-64532893bef4",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "7d4be2a9-d94a-56fa-93e4-0fc3d4091ba0",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "3238ec19-f1ad-54e0-b13c-e2841f80efe2",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "09bac55e-111c-52f9-b6f9-4e55330f76ad",
       "name": "Finish run, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1440,
-        480
+        0,
+        720
       ],
       "parameters": {
         "conditions": {
@@ -2386,8 +3559,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1680,
-        480
+        240,
+        720
       ],
       "parameters": {
         "assignments": {
@@ -2410,8 +3583,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1920,
-        480
+        480,
+        720
       ],
       "parameters": {
         "conditions": {
@@ -2443,8 +3616,8 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        2160,
-        480
+        720,
+        720
       ],
       "parameters": {}
     },
@@ -2454,8 +3627,8 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        2400,
-        480
+        960,
+        720
       ],
       "parameters": {
         "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
@@ -2467,8 +3640,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2640,
-        480
+        1200,
+        720
       ],
       "parameters": {
         "conditions": {
@@ -2500,8 +3673,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2880,
-        480
+        1440,
+        720
       ],
       "parameters": {
         "assignments": {
@@ -2524,8 +3697,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3120,
-        480
+        1680,
+        720
       ],
       "parameters": {
         "conditions": {
@@ -2557,8 +3730,8 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        3360,
-        480
+        1920,
+        720
       ],
       "parameters": {}
     },
@@ -2568,8 +3741,8 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        3600,
-        480
+        2160,
+        720
       ],
       "parameters": {
         "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
@@ -2581,8 +3754,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3840,
-        480
+        2400,
+        720
       ],
       "parameters": {
         "conditions": {
@@ -2614,8 +3787,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4080,
-        480
+        2640,
+        720
       ],
       "parameters": {
         "assignments": {
@@ -2638,8 +3811,8 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        4320,
-        480
+        2880,
+        720
       ],
       "parameters": {
         "resume": "webhook",
@@ -2665,8 +3838,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4560,
-        480
+        3120,
+        720
       ],
       "parameters": {
         "conditions": {
@@ -2698,8 +3871,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        4800,
-        480
+        3360,
+        720
       ],
       "parameters": {
         "method": "POST",
@@ -2728,13 +3901,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "aecddb61-9737-5a84-836e-01ad8ae7d2b9",
+      "name": "Check resume, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3600,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "533e4991-ebf0-5148-ba33-acbea30964d4",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ authorization: $json.headers.authorization ?? null, body: $json.body ?? null, requests: (() => { try { return $('approvals').first().json; } catch (e) { return null; } })()?.output?.requests }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "33fc6be2-692b-5494-a128-52f439067acb",
+      "name": "Check resume, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3840,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "27c01d4f-b0d8-58a2-a8f8-f643c90ada3f",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "22ff7d2b-fdcf-525a-bdd2-12adbabb0464",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "6306790e-4273-53b7-8c5f-b270d0425fbb",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "34a5f3f9-1ffb-55cd-bbfa-754a89194549",
       "name": "Resume?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        5040,
-        480
+        4080,
+        720
       ],
       "parameters": {
         "conditions": {
@@ -2766,8 +4008,8 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        5280,
-        480
+        4320,
+        720
       ],
       "parameters": {
         "respondWith": "json",
@@ -2783,8 +4025,8 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        5520,
-        480
+        4560,
+        720
       ],
       "parameters": {
         "respondWith": "json",
@@ -2800,8 +4042,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5760,
-        480
+        4800,
+        720
       ],
       "parameters": {
         "assignments": {
@@ -2836,8 +4078,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6000,
-        480
+        5040,
+        720
       ],
       "parameters": {
         "assignments": {
@@ -2884,8 +4126,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        6240,
-        480
+        5280,
+        720
       ],
       "parameters": {
         "method": "POST",
@@ -2914,13 +4156,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "123080b1-cbe5-502a-89aa-ddb7cf97a1c8",
+      "name": "decide, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5520,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "1f3e9058-8fed-5362-b380-2715ea6cc0d2",
+              "leftValue": "={{ (() => { const text = JSON.stringify($json); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b803fe41-282b-5eb2-ba24-cb6ea365b6d7",
+      "name": "decide, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5760,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "adb3cf5d-2b2f-5123-bdec-c718e1faafb5",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "5932e341-f2c6-5c0b-bd00-4078de3bf1c7",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "2ef7a125-6cfb-5446-a0c4-1e6632d9644d",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "500ec6b5-a6fa-5c58-8ff4-4a117cf8d46e",
       "name": "fix_tests, list",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6480,
-        480
+        6000,
+        720
       ],
       "parameters": {
         "assignments": {
@@ -2943,8 +4254,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6720,
-        480
+        6240,
+        720
       ],
       "parameters": {
         "conditions": {
@@ -2976,8 +4287,8 @@
       "type": "n8n-nodes-base.splitOut",
       "typeVersion": 1,
       "position": [
-        6960,
-        480
+        6480,
+        720
       ],
       "parameters": {
         "fieldToSplitOut": "items",
@@ -2991,8 +4302,8 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        7200,
-        480
+        6720,
+        720
       ],
       "parameters": {
         "batchSize": 1,
@@ -3005,8 +4316,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        7440,
-        480
+        6960,
+        720
       ],
       "parameters": {
         "method": "POST",
@@ -3035,13 +4346,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "b9efaf29-581f-5536-9099-a240b7525083",
+      "name": "fix_test, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7200,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "10bcca4e-7d82-5f0d-b9b6-1a59f42f1068",
+              "leftValue": "={{ (() => { const text = JSON.stringify($('fix_tests, loop').item.json); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9335819a-f217-5c53-a409-e66d8a0e8671",
+      "name": "fix_test, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7440,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c36baa0e-eb1d-5e9b-bce1-11a7d3673697",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "09aa279c-0683-5edf-8bb7-41e8fb28dc69",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "ae4a138b-4059-5a95-8d48-2ed193a1945f",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "1024af23-add3-5cb9-a9fb-d22524aef9bf",
       "name": "fix_test, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
         7680,
-        480
+        720
       ],
       "parameters": {
         "conditions": {
@@ -3074,7 +4454,7 @@
       "typeVersion": 3.4,
       "position": [
         7920,
-        480
+        720
       ],
       "parameters": {
         "assignments": {
@@ -3098,7 +4478,7 @@
       "typeVersion": 3.4,
       "position": [
         8160,
-        480
+        720
       ],
       "parameters": {
         "assignments": {
@@ -3128,7 +4508,7 @@
       "typeVersion": 1,
       "position": [
         8400,
-        480
+        720
       ],
       "parameters": {
         "aggregate": "aggregateAllItemData",
@@ -3143,7 +4523,7 @@
       "typeVersion": 3.4,
       "position": [
         8640,
-        480
+        720
       ],
       "parameters": {
         "assignments": {
@@ -3167,7 +4547,7 @@
       "typeVersion": 3.4,
       "position": [
         8880,
-        480
+        720
       ],
       "parameters": {
         "assignments": {
@@ -3191,7 +4571,7 @@
       "typeVersion": 4.2,
       "position": [
         9120,
-        480
+        720
       ],
       "parameters": {
         "method": "POST",
@@ -3223,13 +4603,82 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "38d5c416-8d67-5f5d-a402-b57720bb0b01",
+      "name": "fixes, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9360,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "d0cd1616-5844-51a5-a09e-5867c95598bb",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"mode\": \"fixes\", \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.run_key, \"run_at\": $('Run clock').first().json.run_at, \"resume_url\": $execution.resumeUrl, \"decide\": (() => { try { return $('decide').first().json; } catch (e) { return null; } })(), \"fix_tests\": (() => { try { return $('fix_tests').first().json; } catch (e) { return null; } })()?.fix_tests }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ff7df5ea-ce49-5e6f-8c63-d6efbd625858",
+      "name": "fixes, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        960
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c621ecd8-47f9-501d-b059-547ee7d49c5a",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "c3d5aa50-ad11-51db-aa3d-cf058654f6a0",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "5f9321a6-7a22-5977-a9b2-e6ff7dd71c35",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "181094e0-4c76-59a9-9352-5aff5a7ccdbe",
       "name": "fixes, continued?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        9360,
-        480
+        240,
+        960
       ],
       "parameters": {
         "conditions": {
@@ -3261,8 +4710,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        0,
-        720
+        480,
+        960
       ],
       "parameters": {
         "assignments": {
@@ -3285,8 +4734,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        240,
-        720
+        720,
+        960
       ],
       "parameters": {
         "conditions": {
@@ -3318,8 +4767,8 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        480,
-        720
+        960,
+        960
       ],
       "parameters": {}
     },
@@ -3329,8 +4778,8 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        720,
-        720
+        1200,
+        960
       ],
       "parameters": {
         "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
@@ -3342,8 +4791,8 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        960,
-        720
+        1440,
+        960
       ],
       "parameters": {}
     },
@@ -3353,8 +4802,8 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        1200,
-        720
+        1680,
+        960
       ],
       "parameters": {}
     }
@@ -3415,11 +4864,29 @@
         ]
       ]
     },
-    "Run clock": {
+    "window, body fits?": {
       "main": [
         [
           {
             "node": "window",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "window, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run clock": {
+      "main": [
+        [
+          {
+            "node": "window, body fits?",
             "type": "main",
             "index": 0
           }
@@ -3437,11 +4904,22 @@
         ]
       ]
     },
+    "window, body too large": {
+      "main": [
+        [
+          {
+            "node": "window, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "window, continued?": {
       "main": [
         [
           {
-            "node": "Start run",
+            "node": "Start run, body fits?",
             "type": "main",
             "index": 0
           }
@@ -3484,7 +4962,36 @@
         ]
       ]
     },
+    "Start run, body fits?": {
+      "main": [
+        [
+          {
+            "node": "Start run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Start run, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Start run": {
+      "main": [
+        [
+          {
+            "node": "Start run, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run, body too large": {
       "main": [
         [
           {
@@ -3542,7 +5049,7 @@
         ]
       ]
     },
-    "list": {
+    "listed, body fits?": {
       "main": [
         [
           {
@@ -3550,10 +5057,39 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "listed, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "list": {
+      "main": [
+        [
+          {
+            "node": "listed, body fits?",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
     "listed": {
+      "main": [
+        [
+          {
+            "node": "logs, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "listed, body too large": {
       "main": [
         [
           {
@@ -3622,7 +5158,7 @@
         ]
       ]
     },
-    "schedule": {
+    "log, body fits?": {
       "main": [
         [
           {
@@ -3630,10 +5166,39 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "log, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "schedule": {
+      "main": [
+        [
+          {
+            "node": "log, body fits?",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
     "log": {
+      "main": [
+        [
+          {
+            "node": "log, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "log, body too large": {
       "main": [
         [
           {
@@ -3757,6 +5322,24 @@
         ]
       ]
     },
+    "to_gate, body fits?": {
+      "main": [
+        [
+          {
+            "node": "to_gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "to_gate, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "servers, loop": {
       "main": [
         [
@@ -3768,7 +5351,25 @@
         ],
         [
           {
-            "node": "to_gate",
+            "node": "to_gate, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gate, body fits?": {
+      "main": [
+        [
+          {
+            "node": "gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "gate, body too large",
             "type": "main",
             "index": 0
           }
@@ -3779,7 +5380,18 @@
       "main": [
         [
           {
-            "node": "gate",
+            "node": "gate, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "to_gate, body too large": {
+      "main": [
+        [
+          {
+            "node": "gate, body fits?",
             "type": "main",
             "index": 0
           }
@@ -3787,6 +5399,17 @@
       ]
     },
     "gate": {
+      "main": [
+        [
+          {
+            "node": "gate, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gate, body too large": {
       "main": [
         [
           {
@@ -3914,7 +5537,7 @@
         ]
       ]
     },
-    "servers": {
+    "build, body fits?": {
       "main": [
         [
           {
@@ -3922,10 +5545,39 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "build, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers": {
+      "main": [
+        [
+          {
+            "node": "build, body fits?",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
     "build": {
+      "main": [
+        [
+          {
+            "node": "investigations, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "build, body too large": {
       "main": [
         [
           {
@@ -3976,6 +5628,24 @@
         ]
       ]
     },
+    "investigation, body fits?": {
+      "main": [
+        [
+          {
+            "node": "investigation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "investigation, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "investigations, loop": {
       "main": [
         [
@@ -3987,7 +5657,25 @@
         ],
         [
           {
-            "node": "investigation",
+            "node": "investigation, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_input, body fits?": {
+      "main": [
+        [
+          {
+            "node": "check_input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "check_input, body too large",
             "type": "main",
             "index": 0
           }
@@ -3998,7 +5686,18 @@
       "main": [
         [
           {
-            "node": "check_input",
+            "node": "check_input, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigation, body too large": {
+      "main": [
+        [
+          {
+            "node": "check_input, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4016,11 +5715,22 @@
         ]
       ]
     },
+    "check_input, body too large": {
+      "main": [
+        [
+          {
+            "node": "check_input, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "check_input, continued?": {
       "main": [
         [
           {
-            "node": "number_check",
+            "node": "number_check, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4045,7 +5755,36 @@
         ]
       ]
     },
+    "number_check, body fits?": {
+      "main": [
+        [
+          {
+            "node": "number_check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "number_check, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "number_check": {
+      "main": [
+        [
+          {
+            "node": "number_check, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "number_check, body too large": {
       "main": [
         [
           {
@@ -4118,7 +5857,7 @@
         ]
       ]
     },
-    "investigations": {
+    "variants_input, body fits?": {
       "main": [
         [
           {
@@ -4126,10 +5865,39 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "variants_input, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigations": {
+      "main": [
+        [
+          {
+            "node": "variants_input, body fits?",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
     "variants_input": {
+      "main": [
+        [
+          {
+            "node": "variants_checks, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_input, body too large": {
       "main": [
         [
           {
@@ -4180,6 +5948,24 @@
         ]
       ]
     },
+    "variants, body fits?": {
+      "main": [
+        [
+          {
+            "node": "variants",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "variants, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "variants_checks, loop": {
       "main": [
         [
@@ -4191,7 +5977,25 @@
         ],
         [
           {
-            "node": "variants",
+            "node": "variants, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "vcheck, body fits?": {
+      "main": [
+        [
+          {
+            "node": "vcheck",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "vcheck, body too large",
             "type": "main",
             "index": 0
           }
@@ -4202,7 +6006,18 @@
       "main": [
         [
           {
-            "node": "vcheck",
+            "node": "vcheck, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants, body too large": {
+      "main": [
+        [
+          {
+            "node": "vcheck, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4210,6 +6025,17 @@
       ]
     },
     "vcheck": {
+      "main": [
+        [
+          {
+            "node": "vcheck, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "vcheck, body too large": {
       "main": [
         [
           {
@@ -4282,11 +6108,29 @@
         ]
       ]
     },
-    "variants_checks": {
+    "approvals, body fits?": {
       "main": [
         [
           {
             "node": "approvals",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "approvals, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_checks": {
+      "main": [
+        [
+          {
+            "node": "approvals, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4304,11 +6148,58 @@
         ]
       ]
     },
-    "Report section": {
+    "approvals, body too large": {
+      "main": [
+        [
+          {
+            "node": "Report section",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "history, body fits?": {
       "main": [
         [
           {
             "node": "history",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "history, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report section": {
+      "main": [
+        [
+          {
+            "node": "history, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "write, body fits?": {
+      "main": [
+        [
+          {
+            "node": "write",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "write, body too large",
             "type": "main",
             "index": 0
           }
@@ -4319,7 +6210,18 @@
       "main": [
         [
           {
-            "node": "write",
+            "node": "write, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "history, body too large": {
+      "main": [
+        [
+          {
+            "node": "write, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4337,11 +6239,22 @@
         ]
       ]
     },
+    "write, body too large": {
+      "main": [
+        [
+          {
+            "node": "write, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Report stopped": {
       "main": [
         [
           {
-            "node": "Finish run",
+            "node": "Finish run, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4352,7 +6265,7 @@
       "main": [
         [
           {
-            "node": "Finish run",
+            "node": "Finish run, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4377,7 +6290,36 @@
         ]
       ]
     },
+    "Finish run, body fits?": {
+      "main": [
+        [
+          {
+            "node": "Finish run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish run, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Finish run": {
+      "main": [
+        [
+          {
+            "node": "Finish run, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run, body too large": {
       "main": [
         [
           {
@@ -4522,11 +6464,29 @@
         ]
       ]
     },
-    "Answer came?": {
+    "Check resume, body fits?": {
       "main": [
         [
           {
             "node": "Check resume",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check resume, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer came?": {
+      "main": [
+        [
+          {
+            "node": "Check resume, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4541,6 +6501,17 @@
       ]
     },
     "Check resume": {
+      "main": [
+        [
+          {
+            "node": "Resume?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check resume, body too large": {
       "main": [
         [
           {
@@ -4591,11 +6562,29 @@
         ]
       ]
     },
-    "Decide input, signed": {
+    "decide, body fits?": {
       "main": [
         [
           {
             "node": "decide",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "decide, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide input, signed": {
+      "main": [
+        [
+          {
+            "node": "decide, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4606,7 +6595,7 @@
       "main": [
         [
           {
-            "node": "decide",
+            "node": "decide, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4614,6 +6603,17 @@
       ]
     },
     "decide": {
+      "main": [
+        [
+          {
+            "node": "fix_tests, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "decide, body too large": {
       "main": [
         [
           {
@@ -4664,6 +6664,24 @@
         ]
       ]
     },
+    "fix_test, body fits?": {
+      "main": [
+        [
+          {
+            "node": "fix_test",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "fix_test, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "fix_tests, loop": {
       "main": [
         [
@@ -4675,7 +6693,7 @@
         ],
         [
           {
-            "node": "fix_test",
+            "node": "fix_test, body fits?",
             "type": "main",
             "index": 0
           }
@@ -4683,6 +6701,17 @@
       ]
     },
     "fix_test": {
+      "main": [
+        [
+          {
+            "node": "fix_test, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_test, body too large": {
       "main": [
         [
           {
@@ -4755,7 +6784,7 @@
         ]
       ]
     },
-    "fix_tests": {
+    "fixes, body fits?": {
       "main": [
         [
           {
@@ -4763,10 +6792,39 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "fixes, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_tests": {
+      "main": [
+        [
+          {
+            "node": "fixes, body fits?",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
     "fixes": {
+      "main": [
+        [
+          {
+            "node": "fixes, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fixes, body too large": {
       "main": [
         [
           {
