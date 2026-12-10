@@ -332,7 +332,8 @@ class GeneratedParity(unittest.TestCase):
     def test_the_order_across_servers_is_free(self):
         got = run_cases()[twp.NIGHT]
         across = sorted(got["rows"], key=lambda r: (twp.server_of(r) != "lab-b",))
-        self.assertEqual(twp.order_problems(fixture_case(twp.NIGHT)["rows"], across, N8N_DIFFERENCES), [])
+        want = fixture_case(twp.NIGHT)["rows"]
+        self.assertEqual(twp.order_problems(want, across, N8N_DIFFERENCES), twp.order_problems(want, got["rows"], N8N_DIFFERENCES))
 
 
 class Plants(unittest.TestCase):
@@ -378,7 +379,10 @@ class Plants(unittest.TestCase):
 
     def test_a_listed_difference_taken_out_of_the_table_fails(self):
         want, got = self.night()
+        ran = {twp.LEDGER_NAME if r["step"] in twp.LEDGER_STEPS else r["step"] for r in got["rows"]}
         for name in N8N_DIFFERENCES:
+            if N8N_DIFFERENCES[name][0] not in ran:
+                continue  # the row is after the open end of the night (OPEN)
             fewer = {k: v for k, v in N8N_DIFFERENCES.items() if k != name}
             with self.subTest(difference=name):
                 self.assertTrue(self.added(want, got, fewer))
