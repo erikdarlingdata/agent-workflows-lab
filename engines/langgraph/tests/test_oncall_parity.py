@@ -68,13 +68,15 @@ def engine_neutral(value, engine):
     return json.loads(rule.sub("<engine>:", json.dumps(value)))
 
 
-def ledger_answer(ledger, body):
+def ledger_answer(ledger, body, with_continue=False):
     """The run-ledger step's answer over the driver's LedgerStub: its answer as the output, or an error output for a ledger error."""
     try:
         answer = ledger.call(body)
     except d.LedgerError as e:
         return {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "messages": [str(e)]},
                 "exit_code": 1}
+    if with_continue:  # the run-ledger step's output carries `continue`, which the interpreter reads (the stub's answer is the row)
+        answer = {**answer, "continue": answer.get("status") == "ok"}
     return {"status": answer.get("status"), "continue": answer.get("status") == "ok", "output": answer, "exit_code": 0}
 
 
@@ -98,7 +100,7 @@ def run_graph(env, ledger, execution_id, module, seen, timed_out=()):
         if name == module.LEDGER_STEP:
             order.append("ledger:" + str(body.get("call")))
             body = module.runner_names(body) if hasattr(module, "runner_names") else body
-            return ledger_answer(ledger, copy.deepcopy(body))
+            return ledger_answer(ledger, copy.deepcopy(body), getattr(module, "STOPS_RAISE", False))
         if name == "investigation-step":
             finding = body["finding"]
             model = env["case"].model or d.model_text(67300)
