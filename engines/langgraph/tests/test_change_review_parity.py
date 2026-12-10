@@ -1,6 +1,6 @@
 """Parity of the LangGraph change review (engines/langgraph/change_review.py, #147 part 7) with the reference driver, case by case.
 
-For each of the 20 cases of engines/change-review/tests/parity.json (the 19 of flow_driver.CASES and the second run of the night after a
+For each of the 21 cases of engines/change-review/tests/parity.json (the 20 of flow_driver.CASES and the second run of the night after a
 first one, flow_driver.second_run_setup), flow_driver.play runs the case with flow_driver.run_flow replaced by one run of the graph:
 the case's environment of the driver (a fresh replay of the change night, the runner config, the steps), the driver's LedgerStub and
 its normalized row. The graph runs over a test runner that does what run_flow's `step` and `local_step` do: step_runner.run_step for
@@ -211,6 +211,7 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
     """flow_driver.run_flow's place: one run of the graph. `plants` and `engine` are the driver's own and are not read: the graph
     has no plants and its engine is langgraph. `request` is added to the request of the run (the schedule case's trigger)."""
     calls, order = [], []
+    before = len(ledger.calls)  # a ledger that outlives an earlier run holds its calls
 
     def step(name, body, tries=1):
         edit = env["case"].body_edit
@@ -245,6 +246,12 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
         graph.invoke({"request": {"window_end": d.lite_replay_as_of(), **(request or {})}}, config, durability="sync")
         values = graph.get_state(config).values
         end = graph_flow.run_end(values)
+    # #147 part 10a: the ledger step gets the word of finish_run, and its report is in the final state (`finish_input`), where the graph
+    # keeps what it made the word of. The row holds it beside the word, as the driver's does, so a wrong or empty report on a stop (the word
+    # is failed whatever it holds) is a difference. A run that sent no finish_run has no call to hold it.
+    for entry in ledger.calls[before:]:
+        if entry["call"]["call"] == "finish_run":
+            entry["call"]["report"] = copy.deepcopy((values.get("finish_input") or {}).get("report"))
     ORDERS.append({"order": order, "calls": [c["step"] for c in calls], "sets": copy.deepcopy(values.get("sets"))})
     return {"calls": calls, **end}
 
@@ -332,7 +339,7 @@ def main():
     cases = [(c.name, c, {}) for c in d.CASES] + [(SECOND_RUN, d.CASES[0], {"after": d.second_run_setup})]
     failed = 0
     names = sorted(n for n, _, _ in cases)
-    good = names == sorted(want) and len(names) == 20
+    good = names == sorted(want) and len(names) == 21
     failed += not good
     print(f"FLAG cases {'PASS' if good else 'FAIL'}: {len(names)} cases, fixture {len(want)}")
     with mock.patch.object(d, "run_flow", run_graph):

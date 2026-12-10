@@ -64,10 +64,11 @@ def read_tsql(tsql):
     return {m.group(1): m.group(2) if m.group(2) is not None else int(m.group(3)) for m in d.TSQL_ARGUMENT.finditer(tsql)}
 
 
-def stub_in_place_of_sqlcmd(ledger):
+def stub_in_place_of_sqlcmd(ledger, report=None):
     """A sqlcmd_call for ledger_step: begin_step and finish_step as the driver's reader does it, and start_run and finish_run, which the
     driver's stub does not get as T-SQL. The stub keeps the call as the fixture holds it: start_run with its started_by and finish_run with
-    the workflow name (the T-SQL does not carry it)."""
+    the workflow name and the report (the T-SQL carries neither: `report` is the one that the export sent to the ledger step, #147 part
+    10a, so a wrong report on a stop, which the word failed hides, is in the row)."""
     base = d.stub_in_place_of_sqlcmd(ledger)
 
     def sqlcmd_call(procedure, tsql, settings):
@@ -77,6 +78,7 @@ def stub_in_place_of_sqlcmd(ledger):
         body = {"call": procedure, **args}
         if procedure == "finish_run":
             body["workflow_name"] = d.WORKFLOW
+            body["report"] = copy.deepcopy(report)
         try:
             answer = ledger.call(body)
         except d.LedgerError as e:
@@ -87,10 +89,10 @@ def stub_in_place_of_sqlcmd(ledger):
     return sqlcmd_call
 
 
-def with_stub(ledger, kind, function):
+def with_stub(ledger, kind, function, report=None):
     """Runs function() with ledger_step.sqlcmd_call over the stub (patched by hand and put back)."""
     saved = d.ledger_step.sqlcmd_call
-    d.ledger_step.sqlcmd_call = stub_in_place_of_sqlcmd(ledger) if kind is None else d.stub_in_place_of_sqlcmd(ledger, kind == "note-dies")
+    d.ledger_step.sqlcmd_call = stub_in_place_of_sqlcmd(ledger, report) if kind is None else d.stub_in_place_of_sqlcmd(ledger, kind == "note-dies")
     try:
         return function()
     finally:
@@ -130,7 +132,8 @@ def make_run_flow(workflow, start="Run by webhook"):
                 body = {k: v for k, v in body.items() if k != "trigger"}
             if name == "run-ledger":
                 # The call of the ledger is not a step of the fixture: its calls are in `ledger`. The step answers as the runner does.
-                out = with_stub(ledger, None, lambda: d.ledger_step.run_ledger(json.loads(json.dumps(body)), {}, settings={}))
+                out = with_stub(ledger, None, lambda: d.ledger_step.run_ledger(json.loads(json.dumps(body)), {}, settings={}),
+                                report=json.loads(json.dumps(body)).get("report"))
                 return {"output": out, "continue": out["continue"], "exit_code": 0}
             edit = env["case"].body_edit
             if edit and edit[0] == name:
@@ -404,6 +407,11 @@ PLANTS = [
      ("row", "noted")),
     # the loops
     ("the loop over the sets stops after the first set", condition_replace("Sets go on?", "$json.st.ended !== true", "false"), ("row", "cannot-place")),
+    # #147 part 10a: a night of two servers, the first with no set, and the report that finish_run gets on a stop
+    ("the loop over the servers stops after the first server", condition_replace("Servers go on?", "$json.st.ended !== true", "false"),
+     ("row", "two-servers-the-second-has-a-set")),
+    ("finish_run on a stop gets an empty report", row_replace("Report answer", "finish", "? null : { exit_code: $json.exit_code, output: $json.output }",
+                                                            "? {} : { exit_code: $json.exit_code, output: $json.output }"), ("row", "server-list-failed")),
     ("the word of a set is always noted", row_replace("Set done", "st", "outcome: $json.word", "outcome: 'noted'"), ("row", "ready-beside-too-recent")),
     ("a set that the claim refused does not end the run", row_replace("Set done", "st", "'step_failed', 'bad_input'", "'step_failed'"), ("claim", None)),
     # the claim and the note

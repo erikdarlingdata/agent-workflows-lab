@@ -589,6 +589,28 @@ class TheFixture(unittest.TestCase):
         self.assertEqual((row["outcome"], row["run_status"]), ("already_noted", "succeeded"))
         self.assertEqual([c["step"] for c in row["calls"]].count("change-note"), 0)
 
+    def test_a_night_of_two_servers_with_no_set_on_the_first_notes_the_second(self):
+        # #147 part 10a: a loop over the servers that ends after the first server writes no note, so the row shows both servers.
+        row = self.doc["cases"]["two-servers-the-second-has-a-set"]
+        reads = [c["body"]["server"] for c in row["calls"] if c["step"] == "change-review-read-changes"]
+        self.assertEqual(reads, ["lab-a", "lab-f"])
+        self.assertEqual((row["outcome"], row["run_status"]), ("noted", "succeeded"))
+        self.assertEqual(len([c for c in row["calls"] if c["step"] == "change-review-claim"]), 1)
+        self.assertEqual(len([p for p in row["notes"] if p.endswith(".json")]), 1)
+        self.assertEqual([c["call"]["call"] for c in row["ledger"]], ["start_run", "begin_step", "finish_step", "finish_run"])
+
+    def test_the_finish_run_of_every_row_holds_its_report_and_a_stop_that_went_on_has_none(self):
+        # #147 part 10a: the word of a stop is failed whatever the report holds, so the report is in the ledger call for the engines to compare.
+        finished = [(name, c["call"]) for name, row in self.doc["cases"].items() for c in row["ledger"] if c["call"]["call"] == "finish_run"]
+        self.assertTrue(finished)
+        for name, call in finished:
+            self.assertIn("report", call, name)
+        stop = dict(finished)["server-list-failed"]
+        self.assertEqual((stop["run_status"], stop["report"]), ("failed", None))
+        noted = dict(finished)["noted"]["report"]
+        self.assertEqual(noted["exit_code"], 0)
+        self.assertIn("output", noted)
+
     def test_the_fixture_prints_the_same_bytes_twice(self):
         self.assertEqual(d.dump(d.generate()), d.dump(self.doc))
 
