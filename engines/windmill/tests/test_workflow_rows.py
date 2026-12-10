@@ -207,9 +207,10 @@ def case_of(name, node, flow=FLOW, direct=False):
     case = Case(node, flow)
     saved = (P.subprocess, P.graph_args, P.LEDGER_KEY, P.normalize)
     P.subprocess, P.graph_args = Shim(case), saved[1] if direct else case.graph_args
-    # Only the key that this flow's job gives its ledger calls is one word. The fixture's own key is already <ledger-run-key> there, and
-    # a flow that sends another key, in any engine's form, keeps it as written and differs from the fixture.
-    P.LEDGER_KEY = re.compile(re.escape(f"windmill:{FLOW_JOB}"))
+    # Only the key that this flow's job gives its ledger calls is one word: windmill-<job>-<UTC time> (the window step makes it from the
+    # engine and the id of the flow job). The fixture's own key is already <ledger-run-key> there, and a flow that sends another key,
+    # of another engine or job or in another form, keeps it as written and differs from the fixture.
+    P.LEDGER_KEY = re.compile(re.escape(f"windmill-{FLOW_JOB}-") + r"\d{8}T\d{6}Z")
 
     def normalize(value, folders, now, key=None):
         # The resume link of the flow's wait is written as the fixture's link, before a body is kept as its digest, so that a
@@ -376,7 +377,7 @@ def ran_problems(case):
 
 
 def key_problems(case):
-    """Every ledger call of the run carries the one key of the flow's job (windmill:<job>, one word <ledger-run-key> in the rows,
+    """Every ledger call of the run carries the one key of the flow's job (windmill-<job>-<time>, one word <ledger-run-key> in the rows,
     and only that key is rewritten to it): a call that sends another key, whatever its form, keeps it as written."""
     keys = {P.field(r["body"], "run_key") for r in case["_whole"] if r["kind"] == "step" and r["step"] in P.LEDGER_STEPS}
     keys.discard(None)
@@ -532,10 +533,12 @@ class RowCases(unittest.TestCase):
                     self.assertTrue(order_problems(fixture, rows, fewer), f"{key} is listed for {name} and the rows do not need it")
 
     def test_plant_a_ledger_call_with_another_run_key_fails(self):
-        # The flow itself sends the run key: the ledger calls get it from engine_run, and the key is changed there.
-        for other in ('"windmill-other-run-id"', '"windmill:other-run-id"', '"langgraph-" + results.engine_run?.execution_id'):
+        # The flow itself sends the run key: the ledger calls get it from the window's output, and the key is changed there.
+        stamp = "20261210T070721Z"
+        for other in ('"windmill-other-run-id"', '"windmill:other-run-id"', f'"langgraph-{FLOW_JOB}-{stamp}"',
+                      f'"windmill-otherjob-{stamp}"', f'"windmill:{FLOW_JOB}"'):
             flow = json.loads(json.dumps(FLOW))
-            self.assertTrue(replace_in_exprs(flow, "results.engine_run?.run_key", other), "the plant changed nothing")
+            self.assertTrue(replace_in_exprs(flow, "results.window?.output?.ledger_run_key", other), "the plant changed nothing")
             with self.subTest(run_key=other):
                 case = case_of(P.NIGHT, self.node, flow)
                 self.assertTrue(key_problems(case), "a ledger call with another run key was one word with the flow's own")
