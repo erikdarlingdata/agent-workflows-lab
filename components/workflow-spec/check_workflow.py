@@ -47,6 +47,10 @@ FILE_KEYS = ("schema", "workflow", "trigger", "input", "parts", "report", "ledge
 REQUIRED_KEYS = ("schema", "workflow", "trigger", "parts", "report", "ledger")
 TRIGGER_KEYS = ("schedule", "poll_minutes", "manual")
 LEDGER_KEYS = ("step", "start_after", "run_key")
+# GW21 and GW22 of #148 (#208): the paths of start_run's schedule fields (read at start_after, as run_key is), and the path of the
+# run report that finish_run sends (read at the end of report). A file may leave each out.
+LEDGER_OPTIONAL_KEYS = ("scheduled_for", "started_by", "report")
+LEDGER_START_PATHS = ("run_key", "scheduled_for", "started_by")
 APPROVAL_KEYS = ("after", "check", "decide", "then")
 ENTRY_KEYS = ("id", "step", "tool", "for_each", "as", "do", "key", "collect", "in", "when", "on_false", "tries", "effect")
 KINDS = ("step", "tool", "for_each")
@@ -187,7 +191,8 @@ def check_file_shape(doc):
         elif len(set(keys)) != len(keys):
             problems.append(reason(rule, "input", "names a key twice"))
     if "ledger" in doc:
-        problems += object_keys_problems(rule, "ledger", doc["ledger"], LEDGER_KEYS, text_keys=LEDGER_KEYS)
+        problems += object_keys_problems(rule, "ledger", doc["ledger"], LEDGER_KEYS, text_keys=LEDGER_KEYS + LEDGER_OPTIONAL_KEYS,
+                                         optional=LEDGER_OPTIONAL_KEYS)
     if "approval" in doc:
         problems += object_keys_problems(rule, "approval", doc["approval"], APPROVAL_KEYS, text_keys=("after", "check", "decide"))
         approval = doc["approval"]
@@ -196,17 +201,18 @@ def check_file_shape(doc):
     return problems
 
 
-def object_keys_problems(rule, label, value, keys, text_keys):
-    """An object that has exactly these keys, and text in the text keys."""
+def object_keys_problems(rule, label, value, keys, text_keys, optional=()):
+    """An object that has these keys, may have the optional ones, and has text in the text keys that it holds."""
     if not isinstance(value, dict):
         return [reason(rule, label, f"must be an object, got {shown(value)}")]
     problems = []
     for key in value:
-        if key not in keys:
+        if key not in keys and key not in optional:
             problems.append(reason(rule, f"{label}.{key}", "is not a key of this object"))
-    for key in keys:
+    for key in keys + tuple(optional):
         if key not in value:
-            problems.append(reason(rule, f"{label}.{key}", "is required and missing"))
+            if key in keys:
+                problems.append(reason(rule, f"{label}.{key}", "is required and missing"))
         elif key in text_keys and not (isinstance(value[key], str) and value[key]):
             problems.append(reason(rule, f"{label}.{key}", f"must be a non-empty string, got {shown(value[key])}"))
     return problems
@@ -653,10 +659,11 @@ def check_start_after(doc):
 
 
 def check_run_key(doc, ctx):
-    """ledger.run_key is a path that start_run can read: a $ value, or what ran up to start_after."""
+    """ledger.run_key, scheduled_for and started_by (GW21, #208) are paths that start_run can read: a $ value, or what ran up to
+    start_after. A value that is not text is the file-shape reason alone."""
     role = "path-run-key"
     ledger = doc.get("ledger")
-    if not isinstance(ledger, dict) or "run_key" not in ledger:
+    if not isinstance(ledger, dict):
         return []
     parts = doc.get("parts") if isinstance(doc.get("parts"), list) else []
     ids = [e.get("id") if isinstance(e, dict) else None for e in parts]
@@ -664,7 +671,29 @@ def check_run_key(doc, ctx):
     index = ids.index(start) + 1 if start in ids else 0
     scope = scope_at(parts, index, {})
     ctx.current_section = "parts"
-    return resolve_path(ledger["run_key"], scope, ctx, "ledger.run_key", role)
+    problems = []
+    for key in LEDGER_START_PATHS:
+        if isinstance(ledger.get(key), str) and ledger[key]:
+            problems += resolve_path(ledger[key], scope, ctx, f"ledger.{key}", role)
+    return problems
+
+
+def check_ledger_report(doc, ctx):
+    """ledger.report (GW22, #208) is a path that finish_run can read: a $ value, or what ran in parts and report."""
+    ledger = doc.get("ledger")
+    if not isinstance(ledger, dict) or not (isinstance(ledger.get("report"), str) and ledger["report"]):
+        return []
+    scope = report_end_scope(doc)
+    ctx.current_section = "report"
+    return resolve_path(ledger["report"], scope, ctx, "ledger.report", "path-report")
+
+
+def report_end_scope(doc):
+    """What is readable once the report section has run: the ids of parts and of every entry of report."""
+    scope = outer_scope(doc, "report")
+    entries = list_of_section(doc, "report")
+    scope.update(scope_at(entries, len(entries), {}))
+    return scope
 
 
 def check_approval_after(doc):
@@ -700,6 +729,7 @@ def evaluate(doc, steps, tools):
     problems += check_paths(doc, ctx)
     problems += check_start_after(doc)
     problems += check_run_key(doc, ctx)
+    problems += check_ledger_report(doc, ctx)
     problems += check_approval_after(doc)
     return problems
 

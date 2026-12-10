@@ -25,6 +25,9 @@ It prints one FLAG line for each point and exits 1 if one fails:
   step of the rows (workflow-plant-cross-*: one plant for each direction, a stale NOT_IN_ROWS and an id that calls another step);
 - workflow-file-to-gate-stop: the stop-to_gate case of the rows shows the gate called after a to_gate stop (GW20 on #148), and the
   file's to_gate entry says `on_false: go_on`, so the file reaches the gate call too (workflow-plant-to-gate-stop-*);
+- workflow-file-build-logs: the in maps of the file's build and to_gate entries each give the `logs` loop as `logs`, and the loop
+  runs before them (PR 201 B1 and #208: the steps read the collection logs only from that input), with a plant for logs removed
+  from each in map (workflow-plant-build-logs-*);
 - workflow-fixture-reach: a stop at every id, a stop in a `for_each` item that leaves its other items running, a stop in `report`,
   a skipped `when`, a wait that ends with a signed answer and one that ends because it ran out (GW16: and a case with two rounds),
   and a row for each Lite tool of the morning check;
@@ -773,6 +776,26 @@ def to_gate_stop_problems(doc, fixture):
     return bad
 
 
+def build_logs_problems(doc):
+    """PR 201 B1 and #208: the file runs the log loop once, as `logs`, before the server loop, so build-findings and (in the server
+    loop) lite-to-gate read the collection logs only from their own `logs` input. Each of their in maps must name that loop as
+    `logs`, and the loop must run before both (a removed key leaves the step with no logs, and every server reads as unchecked)."""
+    parts = doc.get("parts") if isinstance(doc.get("parts"), list) else []
+    ids = [e.get("id") for e in parts if isinstance(e, dict)]
+    entries = {e.get("id"): e for _, e in cw.all_entries(doc) if isinstance(e, dict)}
+    loop = entries.get("logs") or {}
+    bad = []
+    if "for_each" not in loop or "logs" not in ids:
+        bad.append("the file has no `logs` loop in parts")
+    for id_, outer in (("build", "build"), ("to_gate", "servers")):
+        given = (entries.get(id_) or {}).get("in")
+        if not isinstance(given, dict) or given.get("logs") != "logs":
+            bad.append(f"the in map of {id_} does not give the `logs` loop as `logs`")
+        elif "logs" in ids and outer in ids and ids.index("logs") > ids.index(outer):
+            bad.append(f"the `logs` loop runs after {outer}, which reads it as `logs` in {id_}")
+    return bad
+
+
 def cross_points(fixture_text):
     """The file `workflows/morning-check.json` against the fixture, and a plant for each direction, for a stale NOT_IN_ROWS and for
     an id that calls another step."""
@@ -834,6 +857,19 @@ def cross_points(fixture_text):
         ("rows-without-the-gate-call", to_gate_stop_problems(doc, without_gate_row()), "show no gate call"),
     ]:
         ok &= flag(f"workflow-plant-to-gate-stop-{name}", any(expect in p for p in problems), f"problems: {problems[:2]}")
+    found = build_logs_problems(doc)
+    ok &= flag("workflow-file-build-logs", not found, f"differences: {found[:2]}")
+
+    def without_logs(id_):
+        planted = json.loads(json.dumps(doc))
+        for _, e in cw.all_entries(planted):
+            if isinstance(e, dict) and e.get("id") == id_:
+                e["in"].pop("logs", None)
+        return planted
+
+    for id_ in ("build", "to_gate"):
+        ok &= flag(f"workflow-plant-build-logs-{id_}", any(f"in map of {id_} " in p for p in build_logs_problems(without_logs(id_))),
+                   f"problems: {build_logs_problems(without_logs(id_))[:2]}")
     return ok
 
 

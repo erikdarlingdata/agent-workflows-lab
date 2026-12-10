@@ -228,6 +228,20 @@ def case_build_findings_file_shape():
     problems += differences("records that each carry the logs", today, build_findings.run(
         {"servers": nested, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG))
     problems += differences("own logs over the run level", today, build_findings.run(run_doc(nested, logs=[]), CONFIG))
+    # #208: a record's own logs win over a run level that is not empty (here a list whose every log is null).
+    nulled = copy.deepcopy(LOGS)
+    for record in nulled:
+        record["log"] = None
+    problems += differences("own logs over a run level that is not empty", today, build_findings.run(run_doc(nested, logs=nulled), CONFIG))
+    # #208: a server with no record in the run-level list gets no logs, not the logs of every server.
+    gated = next(i for i, e in enumerate(ENTRIES) if e.get("collection_logs"))
+    left = [r for r in LOGS if controls.name_key(r["row"]["server"]) != controls.name_key(ENTRIES[gated]["server"])]
+    bare = entries()
+    bare[gated]["collection_logs"] = {}
+    want = build_of(bare)
+    if want == today:
+        problems.append("the premise: a server with no log records reads the same as one with its logs")
+    problems += differences("a server with no record in the run level", want, build_findings.run(run_doc(records(), logs=left), CONFIG))
     return problems
 
 
@@ -602,6 +616,21 @@ def plant_logs_keyed_by_place(logs, server):
     return logs_read_wrongly(logs, server, key=lambda row, place: place)
 
 
+def plant_logs_of_every_server_when_none_match(logs, server):
+    """#208: a server that has no record in the list gets every record of it."""
+    found = ORIGINAL["collection_logs_of"](logs, server)
+    if isinstance(found, dict) and not found:
+        return logs_read_wrongly(logs, server, same=lambda row, wanted: True, refuse_duplicates=False)
+    return found
+
+
+def plant_entry_run_level_wins(record, run_logs=None):
+    """#208: a run-level list that is not empty is read in place of the record's own `logs`."""
+    if isinstance(run_logs, list) and run_logs:
+        record = {k: v for k, v in record.items() if k != "logs"}
+    return ORIGINAL["entry_of"](record, run_logs)
+
+
 def plant_logs_with_duplicates(logs, server):
     return logs_read_wrongly(logs, server, refuse_duplicates=False)
 
@@ -694,6 +723,10 @@ PLANTS = [
      plant_servers_drop_the_run_level_logs, "build_findings_file_shape"),
     ("logs-server-filter", "the logs of every server are kept", "collection_logs_of", plant_logs_of_every_server,
      "logs_of_each_server"),
+    ("logs-no-record-no-logs", "a server with no record in the run-level list gets every server's logs", "collection_logs_of",
+     plant_logs_of_every_server_when_none_match, "build_findings_file_shape"),
+    ("logs-own-wins", "a run-level list that is not empty is read in place of the record's own logs", "entry_of",
+     plant_entry_run_level_wins, "build_findings_file_shape"),
     ("logs-server-filter", "the server of a log record is compared as written", "collection_logs_of", plant_logs_server_as_written,
      "logs_of_each_server"),
     ("logs-collector-key", "the log records are keyed by their place, not by the collector", "collection_logs_of",
@@ -747,7 +780,7 @@ class Cases(unittest.TestCase):
                     found = problems_of(case)
                 self.assertTrue(found, f"the planted defect '{description}' passed {case}")
         self.assertEqual(sorted({rule for rule, *_ in PLANTS}), sorted({
-            "server-name", "null-read-is-missing", "display-name", "logs-read", "logs-run-level", "logs-server-filter", "logs-collector-key",
+            "server-name", "null-read-is-missing", "display-name", "logs-read", "logs-run-level", "logs-server-filter", "logs-no-record-no-logs", "logs-own-wins", "logs-collector-key",
             "logs-duplicate-is-a-precondition", "logs-cross-test", "null-log-is-an-error", "no-servers-key-added",
             "stand-in-without-key", "stand-in-server", "stand-in-only-when-stopped", "neither-shape-refused", "investigation-id", "fix-test-id",
             "fix-test-null", "today-shape-kept"}))
