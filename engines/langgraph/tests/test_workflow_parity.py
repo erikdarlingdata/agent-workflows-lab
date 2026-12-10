@@ -30,10 +30,17 @@ It prints one FLAG line for each point and exits 1 if one fails:
   that the runner gave the graph for that call;
 - workflow-volatile-fractions: normalize reads a stamp of the run's own clock the same for a fraction of 0 to 6 digits, and
   for Python 3.10's fromisoformat (3 or 6 digits only), which the point runs under on every Python;
+- workflow-interpreter-parity: interpreter.py on workflows/morning-check.json gives lab-night-1's rows (GW19): the rows of
+  each server in call order, the run-level calls in the fixture's order, the order across servers free; a row body that
+  differs by one of PR 201's differences is listed in INTERPRETER_DIFFERENCES with its reason and compared without the
+  listed keys, and INTERPRETER_ONLY names the rows only the interpreter has (workflow-interpreter-differences-used: each
+  listed difference names a row; workflow-interpreter-servers-free: another order across servers compares equal);
 - workflow-plant-*: a plant for each rule, which the rule must catch: a fixture with one row edited, a `server` of `prod-1`, a
   workflow file with a collectors value, a fixture with the stop at one id removed, a fixture with a Lite tool call left out,
   a fixture with a start_run, gate, write or tool row changed (workflow-plant-night-*, caught by the reach point's reader), and
-  the bare fromisoformat in volatile (workflow-plant-volatile-bare-parse).
+  the bare fromisoformat in volatile (workflow-plant-volatile-bare-parse), a row moved within one server and a run-level
+  call moved in the interpreter's rows, and each listed difference taken out of the table
+  (workflow-plant-interpreter-*).
 """
 
 import argparse
@@ -275,16 +282,18 @@ def snapshot(repo, folders, now):
     return found
 
 
-def graph_args(d, proxy_port, lite_url, command, thread, *extra):
-    return [sys.executable, str(t.ENGINE / "morning_check.py"), command, "--thread", thread, "--checkpoints",
+def graph_args(d, proxy_port, lite_url, command, thread, *extra, interpreted=False):
+    head = [str(t.ENGINE / "interpreter.py"), "--workflow", str(WORKFLOW_FILE)] if interpreted else [str(t.ENGINE / "morning_check.py")]
+    return [sys.executable, *head, command, "--thread", thread, "--checkpoints",
             str(d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{proxy_port}", "--key-file", str(d / "key"),
             "--steps", str(d / "steps.json"), "--lite-url", lite_url, *extra]
 
 
-def run_case(name, plant, resume):
+def run_case(name, plant, resume, interpreted=False):
     """One case: the night on its own runner and replay server, with `plant` = (step, word, contains) or None, and `resume` one
     of None, "signed" (the wait ends with the signed answer), "two-rounds" (a refused answer, then the signed one) and "ran-out"
-    (the wait's end has passed, so the process that resumes it reads the wait as run out). Returns the case's dict."""
+    (the wait's end has passed, so the process that resumes it reads the wait as run out). `interpreted` runs interpreter.py on
+    workflows/morning-check.json in place of the hand graph (run and the signed resume). Returns the case's dict."""
     sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
     import lite_replay  # noqa: E402
     events = Events()
@@ -342,14 +351,14 @@ def run_case(name, plant, resume):
             case["runs"].append({"process": label, "exit": p.returncode, "next": said.get("next"),
                                  "stopped": said.get("stopped")})
 
-        process("run", graph_args(d, pport, lite_url, "run", thread, "--request", str(d / "request.json")))
+        process("run", graph_args(d, pport, lite_url, "run", thread, "--request", str(d / "request.json"), interpreted=interpreted))
         window = t.NIGHT_END
         if resume == "two-rounds":
             process("resume-refused", graph_args(d, pport, lite_url, "resume", thread, "--approval",
                                                  str(t.approve(d, thread, name="refused", signed=False, window_end=window))))
         if resume in ("signed", "two-rounds"):
             process("resume-signed", graph_args(d, pport, lite_url, "resume", thread, "--approval",
-                                                str(t.approve(d, thread, window_end=window))))
+                                                str(t.approve(d, thread, window_end=window)), interpreted=interpreted))
         elif resume == "ran-out":
             # The clock of the wait is the wall clock, and wait_until is minutes after the build: the process that resumes
             # reads that end as passed, as it does when the box waited that long.
@@ -797,6 +806,111 @@ def cross_points(fixture_text):
     return ok
 
 
+# ---------------------------------------------------------------- the interpreter against the fixture (GW19)
+
+RUN_LEVEL = "run"
+# Rows that only the interpreter has, with the reason (PR 201's difference 3).
+INTERPRETER_ONLY = {"morning-check-list-servers": "PR 201 difference 3: the file calls part 2a's list step, where the hand graph "
+                                                  "parses list_servers' answer in read_servers"}
+# The row bodies of the interpreter that differ from the fixture because of one of PR 201's differences, by name:
+# (step, ledger call or None, the body keys left out of both sides, whether the answer is left out too, the reason).
+INTERPRETER_DIFFERENCES = {
+    "ledger-start": ("run-ledger", "start_run", ("workflow_name",), False,
+                     "PR 201 difference 2: the interpreter adds the file's workflow_name to start_run"),
+    "ledger-finish": ("run-ledger", "finish_run", ("run_status", "workflow_name", "stop", "report"), False,
+                      "PR 201 difference 2: {call, run_key, workflow_name, stop, report}, and the ledger step picks run_status"),
+}
+
+
+def server_of(row):
+    """The server a row belongs to (its body's `server` or `server_name`, or the scalars of a body kept as its digest), or
+    RUN_LEVEL for a call of the whole run (the ledger, the server list, the findings build, the report)."""
+    body = row.get("body")
+    for value in (body, body.get("scalars") if isinstance(body, dict) else None):
+        if isinstance(value, dict):
+            for key in ("server", "server_name"):
+                if isinstance(value.get(key), str) and value[key].startswith("lab-"):
+                    return value[key]
+    return RUN_LEVEL
+
+
+def listed_form(row, differences):
+    """The row as the comparison reads it: the ledger under one name, and for each difference of the table that names the
+    row's step (and `call`), the body without the listed keys (a digest keeps only its scalars, without them) and, when the
+    difference says so, no answer."""
+    step = LEDGER_NAME if row["step"] in LEDGER_STEPS else row["step"]
+    body, answer = row.get("body"), row.get("answer")
+    for name, (of_step, call, keys, drop_answer, _why) in differences.items():
+        if of_step != step or (call is not None and field(body, "call") != call):
+            continue
+        if isinstance(body, dict) and "sha256" in body:
+            body = {"scalars": {k: v for k, v in (body.get("scalars") or {}).items() if k not in keys}}
+        elif isinstance(body, dict):
+            body = {k: v for k, v in body.items() if k not in keys}
+        if drop_answer:
+            answer = None
+    return canon([row["kind"], step, body, row["status"], row["continue"], answer])
+
+
+def by_server(rows, differences):
+    groups = {}
+    for row in rows:
+        if row["step"] in INTERPRETER_ONLY:
+            continue
+        groups.setdefault(server_of(row), []).append(listed_form(row, differences))
+    return groups
+
+
+def order_problems(fixture_rows, rows, differences):
+    """GW19: the rows of each server in call order, and the run-level calls in the fixture's order; the order across servers is
+    free. One line for each group that differs, at its first row that differs."""
+    want, got = by_server(fixture_rows, differences), by_server(rows, differences)
+    problems = []
+    for key in sorted(set(want) | set(got)):
+        a, b = want.get(key, []), got.get(key, [])
+        if a != b:
+            i = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            problems.append(f"{key}: row {i + 1} (fixture {len(a)} rows, interpreter {len(b)}): fixture "
+                            f"{a[i][:300] if i < len(a) else None} interpreter {b[i][:300] if i < len(b) else None}")
+    return problems
+
+
+def moved(rows, key):
+    """A copy of rows with the first two rows of group `key` that differ swapped."""
+    rows = [dict(r) for r in rows]
+    at = [n for n, r in enumerate(rows) if server_of(r) == key and r["step"] not in INTERPRETER_ONLY]
+    i, j = next((x, y) for x, y in zip(at, at[1:]) if listed_form(rows[x], INTERPRETER_DIFFERENCES)
+                != listed_form(rows[y], INTERPRETER_DIFFERENCES))
+    rows[i], rows[j] = rows[j], rows[i]
+    return rows
+
+
+def interpreter_points(fixture_text, case):
+    """The interpreter's lab-night-1 against the fixture's, and the plants of the comparison."""
+    fixture_rows = next(c for c in json.loads(fixture_text)["cases"] if c["case"] == NIGHT)["rows"]
+    rows = case["rows"]
+    problems = order_problems(fixture_rows, rows, INTERPRETER_DIFFERENCES)
+    ok = flag("workflow-interpreter-parity", not problems and case["runs"] and all(r["exit"] == 0 for r in case["runs"]),
+              f"runs {case['runs']}, differ: {problems[:3]}")
+    stale = [n for n, (s, call, _k, _a, _w) in INTERPRETER_DIFFERENCES.items()
+             if not any((LEDGER_NAME if r["step"] in LEDGER_STEPS else r["step"]) == s
+                        and (call is None or field(r.get("body"), "call") == call) for r in rows)]
+    ok &= flag("workflow-interpreter-differences-used", not stale, f"differences no row of the interpreter has: {stale}")
+    within = order_problems(fixture_rows, moved(rows, "lab-a"), INTERPRETER_DIFFERENCES)
+    ok &= flag("workflow-plant-interpreter-row-moved-in-server", any(p.startswith("lab-a:") for p in within), f"{within[:1]}")
+    run_moved = order_problems(fixture_rows, moved(rows, RUN_LEVEL), INTERPRETER_DIFFERENCES)
+    ok &= flag("workflow-plant-interpreter-run-call-moved", any(p.startswith(RUN_LEVEL + ":") for p in run_moved),
+               f"{run_moved[:1]}")
+    for name in INTERPRETER_DIFFERENCES:
+        fewer = {k: v for k, v in INTERPRETER_DIFFERENCES.items() if k != name}
+        left = order_problems(fixture_rows, rows, fewer)
+        ok &= flag(f"workflow-plant-interpreter-unlisted-{name}", bool(left), f"{left[:1]}")
+    across = sorted(rows, key=lambda r: (server_of(r) != "lab-b",))  # lab-b's rows first: the order across servers is free
+    ok &= flag("workflow-interpreter-servers-free", not order_problems(fixture_rows, across, INTERPRETER_DIFFERENCES),
+               "the rows of lab-b put first still compare equal")
+    return ok
+
+
 def ten_fromisoformat(text):
     """Python 3.10's datetime.fromisoformat for a time: a fraction of 3 or 6 digits only (3.11 takes any length)."""
     m = re.search(r"\.(\d+)", text)
@@ -862,7 +976,8 @@ def main(argv):
             Path(args.print_to).write_text(text, encoding="utf-8", newline="\n")
         return 0
     text = FIXTURE.read_text(encoding="utf-8")  # a Windows checkout's CRLF reads as the LF that --print writes
-    return 0 if check_all(text, fresh) else 1
+    ok = check_all(text, fresh)
+    return 0 if interpreter_points(text, run_case(NIGHT, None, "signed", interpreted=True)) and ok else 1
 
 
 if __name__ == "__main__":
