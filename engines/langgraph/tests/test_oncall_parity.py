@@ -554,6 +554,34 @@ PLANTS = {
 }
 
 
+# name -> ([(text of workflows/oncall.json, its planted text), ...], the case that must fail through the file). The on_false words
+# that the file's stops rest on (GW34, #148 part 8a round 1): each pin is a case of the fixture that fails when the word changes.
+FILE_PLANTS = {
+    "file check_input with the default stop": ([('"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "go_on", ',
+                                                  '"id": "check_input", "step": "morning-check-check-input", "when": "investigation", ')],
+                                                "check-input-fails"),
+    "file check_input with end": ([('"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "go_on"',
+                                     '"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "end"')],
+                                   "check-input-fails"),
+    "file to_gate with go_on": ([('"id": "to_gate", "step": "morning-check-lite-to-gate", "on_false": "end"',
+                                   '"id": "to_gate", "step": "morning-check-lite-to-gate", "on_false": "go_on"')], "to-gate-stops"),
+    "file finding with go_on": ([('"id": "finding", "step": "investigation-request-to-finding", "on_false": "end"',
+                                   '"id": "finding", "step": "investigation-request-to-finding", "on_false": "go_on"')], "finding-stops"),
+}
+
+
+def planted_file(name, folder):
+    """A copy of workflows/oncall.json with the plant's text changes, each of which must match once; returns its path."""
+    text = WORKFLOW_FILE.read_text(encoding="utf-8")
+    for old, new in FILE_PLANTS[name][0]:
+        if text.count(old) != 1:
+            raise AssertionError(f"plant {name}: the text occurs {text.count(old)} times in workflows/oncall.json")
+        text = text.replace(old, new)
+    path = Path(folder) / "oncall.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def planted(name):
     """A copy of the oncall module with the plant's text changes, each of which must match once."""
     path = LANGGRAPH / "oncall.py"
@@ -582,8 +610,13 @@ def run_checks(argv):
     if "--case" in argv:
         names = [argv[argv.index("--case") + 1]]
     if "--plants" in argv or "--plant" in argv:
-        plants = [argv[argv.index("--plant") + 1]] if "--plant" in argv else list(PLANTS)
+        plants = [argv[argv.index("--plant") + 1]] if "--plant" in argv else list(PLANTS) + list(FILE_PLANTS)
         for name in plants:
+            if name in FILE_PLANTS:
+                with tempfile.TemporaryDirectory() as folder:
+                    problem = check_file(FILE_PLANTS[name][1], FileFlow(planted_file(name, folder)))
+                flags.append((f"plant {name}", problem is not None, f"{FILE_PLANTS[name][1]}, {problem}"))
+                continue
             problem = check(PLANTS[name][1], planted(name))
             flags.append((f"plant {name}", problem is not None, f"{PLANTS[name][1]}, {problem}"))
     else:
