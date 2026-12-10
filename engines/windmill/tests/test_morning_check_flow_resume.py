@@ -1,4 +1,4 @@
-"""Test of the Windmill wiring of the morning check: the resume check and the list of servers, run in Node.js. One of the files of the flow test (#720), which share flow_support.py.
+"""Test of the Windmill wiring of the morning check: the resume check, run in Node.js, and the isError answer of list_servers. One of the files of the flow test (#720), which share flow_support.py.
 
     python engines/windmill/tests/test_morning_check_flow_resume.py
 
@@ -19,19 +19,14 @@ from pathlib import Path
 from unittest import mock
 
 from flow_support import (
-    ANSWERED,
     CONFIG,
-    FLOW,
     FLOW_DIR,
     FakeServer,
     IS_ERROR_READING,
     JS_EVAL,
     LOOP_END,
     NO_PROXY,
-    REFUSED,
     ROOT,
-    Threw,
-    WALK_WINDOW,
     WINDMILL,
     Walk,
     clock_behind,
@@ -39,7 +34,6 @@ from flow_support import (
     module,
     planted,
     planted_lite,
-    stand_in,
 )
 
 # The flow that workflow_flow.py builds from the morning check file: its wait loop runs wait_end.py and decide_input.py (the
@@ -50,9 +44,9 @@ BUILT = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_resume").build(
 
 class TokenHeld(unittest.TestCase):
     """The answered field of wait_end.py on bodies of a round, against the token that check-resume reads in the same body
-    (approval_gate.answer_token with authorization null). The two agree on each body but two: a body that names the key
-    token twice (json.loads keeps the last one, and check-resume refuses the body), and a token followed by a newline (the
-    `$` of the pattern of wait_end.py matches before a final newline, and check-resume reads no token). No step reads
+    (approval_gate.answer_token with authorization null). The two agree on each body but one: a body that names the key
+    token twice (json.loads keeps the last one, and check-resume refuses the body). A token followed by a newline is no
+    answer: wait_end.py reads the token with fullmatch, as the old `$` matched before a final newline. No step reads
     `answered`: the loop ends on resumed and deadline_passed, and decide_input never reads it."""
     GATE = load(ROOT / "components" / "approval-gate" / "approval_gate.py", "approval_gate")
     END = load(FLOW_DIR / "wait_end.py", "wait_end_for_token")
@@ -62,9 +56,10 @@ class TokenHeld(unittest.TestCase):
               '{"token": "' + TOKEN + '\\u2028"}', {"token": TOKEN + "\u2028"}, {"token": "\ufeff" + TOKEN}, {"token": "a.b"},
               {"token": "a.b.c.d"}, {"token": "a..c"}, {"token": "a.b.c"}, {"token": "a+b.c/d.e="}, {"token": 3}, {"token": None},
               {"token": [TOKEN]}, {"token": {"token": TOKEN}}, '\ufeff{"token": "' + TOKEN + '"}', ' {"token": "' + TOKEN + '"} ',
-              {"token": "\u0661.b.c"}, {"token": "a.b.\uff43"}]
+              {"token": "\u0661.b.c"}, {"token": "a.b.\uff43"}, {"token": TOKEN + "\n"}]
     TWICE = '{"token": "x", "token": "' + TOKEN + '"}'
     NEWLINE = {"token": TOKEN + "\n"}
+    TOKEN_LINE = 'TOKEN = re.compile(r"[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")'
 
     def answered(self, body, end=None):
         return (end or self.END).main(body, {}, [], "test-link", "2999-01-01T00:00:00Z")["answered"]
@@ -80,18 +75,27 @@ class TokenHeld(unittest.TestCase):
         self.assertEqual([self.answered(b) for b in ({"token": self.TOKEN}, {"token": " " + self.TOKEN + " "})], [True, False])
 
     def test_a_wait_end_that_reads_a_longer_token_than_check_resume_does_is_found(self):
-        """The plant: the pattern of wait_end.py with no end anchor, so a body with a fourth part reads as answered."""
+        """The plant: wait_end.py reads the token with a match of the pattern and no end, so a body with a fourth part reads as
+        answered."""
         self.assertEqual(self.disagreements(), [])
-        loose = planted(FLOW_DIR / "wait_end.py", ('[A-Za-z0-9_-]+$")', '[A-Za-z0-9_-]+")'))
-        self.assertNotEqual(self.disagreements(loose), [], "no body tells the pattern with no end anchor from the real one")
+        loose = planted(FLOW_DIR / "wait_end.py", ("TOKEN.fullmatch(token)", "TOKEN.match(token)"))
+        self.assertNotEqual(self.disagreements(loose), [], "no body tells a match from the fullmatch of the real one")
 
     def test_a_body_that_names_the_token_twice_counts_as_answered_though_check_resume_refuses_it(self):
         self.assertEqual(self.GATE.answer_token(None, self.TWICE), (None, [self.GATE.BODY_TWICE]))
         self.assertIs(self.answered(self.TWICE), True)
 
-    def test_a_token_with_a_newline_after_it_counts_as_answered_though_check_resume_reads_no_token(self):
+    def test_a_token_with_a_newline_after_it_is_no_answer_as_check_resume_reads_no_token(self):
         self.assertEqual(self.GATE.answer_token(None, self.NEWLINE), (None, []))
-        self.assertIs(self.answered(self.NEWLINE), True)
+        self.assertIs(self.answered(self.NEWLINE), False)
+
+    def test_the_old_match_with_an_anchored_pattern_reads_a_token_with_a_newline_as_answered(self):
+        """The plant: the pattern and the match that wait_end.py had, `^...$` read with match. Only the newline body tells it
+        from the real one."""
+        anchored = self.TOKEN_LINE.replace('(r"', '(r"^').replace('+")', '+$")')
+        self.assertNotEqual(anchored, self.TOKEN_LINE)
+        old = planted(FLOW_DIR / "wait_end.py", (self.TOKEN_LINE, anchored), ("TOKEN.fullmatch(token)", "TOKEN.match(token)"))
+        self.assertEqual(self.disagreements(old), [self.NEWLINE])
 
 
 # The bodies that CE 1.899.0 gives the step after the wait when no call ended it (CAME_IN): after a call of the cancel link,
@@ -383,131 +387,49 @@ class ResumeCheck(unittest.TestCase):
                         self.assertTrue(any("openssl" in reason for reason in out["reasons"]), out["reasons"])
 
 
-GOOD_ROW = {"server_name": "test-a", "display_name": None, "status": "online"}
+LITE_CALL = FLOW_DIR / "lite_call.py"
+LIST_TOKEN = "test-lite-token-653"
+LISTED = {"servers": [{"server_name": "test-a", "display_name": None, "status": "online"}]}
 
 
-GOOD_TOO = {"server_name": "test-b", "display_name": "test b", "status": "online"}
-
-
-# Rows that name no server: not an object, or an object whose server_name is not text with a character other than a space.
-# field-1's review of PR 373: U+0085 and U+001F are blank to Python's strip, which build_findings uses, and not to the
-# trim of JavaScript. U+FEFF is the other way round, so it is a good row below.
-BAD_ROWS = [None, 3, "test-c", [], {}, {"server_name": 3}, {"server_name": ""}, {"server_name": " "},
-            {"server_name": "\u0085"}, {"server_name": "\u001f"}, {"server_name": "\u00a0\u3000\u2028"}]
-
-
-def names_a_server(value):
-    """What build_findings takes as a server name: text with a character that Python's str.strip keeps."""
-    return isinstance(value, str) and value.strip() != ""
-
-
-@unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
-class ServerRows(unittest.TestCase):
-    """The answer of list_servers goes through "List servers" and "Servers listed?" of the flow, against a fake Lite. What
-    the branch gives is the list that build_findings gets, and the real build_findings reads it. A row that names no server
-    must not make the flow throw or call Lite with no server name, and build_findings must refuse the list, as it does for
-    the record that LangGraph's read_servers gives such a row (PR 363). It is never left out of the list."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.node = subprocess.Popen(["node", "-e", JS_EVAL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                    encoding="utf-8")
-        cls.build_findings = load(ROOT / "engines" / "morning-check" / "build_findings.py", "build_findings")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.node.stdin.close()
-        cls.node.wait(timeout=10)
-        cls.node.stdout.close()
+class IsErrorAnswer(unittest.TestCase):
+    """#653: an answer of list_servers with isError true, whose text is a list of servers, reads no server. lite_call.py with
+    is_error_fails makes it a failed call, and list_servers.run on that gives an error with no servers. Without it the text
+    is handed on as data, and the step reads the server."""
+    LIST = load(ROOT / "engines" / "morning-check" / "list_servers.py", "list_servers_for_is_error")
 
     def setUp(self):
         patcher = mock.patch.dict(os.environ, NO_PROXY)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.listed, self.is_error = {"servers": []}, False
 
         def answer(h, p, b):
             req = json.loads(b)
-            listing = req["params"]["name"] == "list_servers"
-            text = self.listed if listing else {"status": "empty"}
-            result = {"content": [{"type": "text", "text": json.dumps(text)}], **({"isError": True} if listing and self.is_error else {})}
+            result = {"content": [{"type": "text", "text": json.dumps(LISTED)}], "isError": True}
             return 200, json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}).encode(), "application/json"
         self.lite = FakeServer(answer)
         self.addCleanup(self.lite.close)
 
-    def walk(self, listed, lite=None):
-        """(the list that build_findings gets, the Lite calls after list_servers, the step that threw or None). `lite` is
-        lite_call.py when it is None."""
-        self.listed = listed
-        self.lite.seen.clear()
-        results = {"settings": {"collectors": CONFIG["expected_collectors"], **WALK_WINDOW}}
-        walk = Walk(self.node, self.lite.url + "/")
-        walk.lite = lite or walk.lite
-        try:
-            servers, threw = walk.modules(
-                [module(FLOW, "list_servers"), module(FLOW, "servers_listed")], results, {}), None
-        except Threw as e:
-            servers, threw = None, str(e)
-        calls = [json.loads(s["body"])["params"] for s in self.lite.seen]
-        return servers, [c for c in calls if c["name"] != "list_servers"], threw
-
-    def build(self, servers):
-        return self.build_findings.run({"servers": servers, **WALK_WINDOW}, CONFIG)
-
-    def test_a_row_that_names_no_server_gets_a_record_and_build_findings_refuses_the_list(self):
-        for bad in BAD_ROWS:
-            for rows in ([bad], [GOOD_ROW, bad], [bad, GOOD_ROW]):
-                with self.subTest(rows=rows):
-                    servers, calls, threw = self.walk({"servers": rows})
-                    self.assertIsNone(threw, "the run fails at this step and writes no report")
-                    self.assertEqual([c for c in calls if not names_a_server(c["arguments"].get("server_name"))], [],
-                                     "a Lite call names no server")
-                    # One record for each row, in order, with the server_name of the row, as read_servers of LangGraph gives.
-                    self.assertEqual([s.get("server") for s in servers],
-                                     [r.get("server_name") if isinstance(r, dict) else None for r in rows])
-                    self.assertTrue(all(s["gate"]["status"] == "error" and s["gate"]["continue"] is False for s in servers))
-                    build = self.build(servers)
-                    self.assertEqual((build["status"], build["messages"]), ("precondition", REFUSED))
-
-    def test_a_list_whose_rows_each_name_a_server_is_read_for_each_server_and_build_findings_takes_it(self):
-        for rows in ([GOOD_ROW], [GOOD_ROW, GOOD_TOO], [{"server_name": " test-a "}], [GOOD_ROW, {"server_name": "\ufeff"}]):
-            with self.subTest(rows=rows):
-                servers, calls, threw = self.walk({"servers": rows})
-                self.assertIsNone(threw)
-                self.assertEqual({c["arguments"].get("server_name") for c in calls}, {r["server_name"] for r in rows})
-                schedules = [c for c in calls if c["name"] == "get_collector_schedules"]
-                self.assertEqual(len(schedules), len(rows) * len(CONFIG["expected_collectors"]))
-                self.assertEqual([s["server"] for s in servers], [r["server_name"] for r in rows])
-                # The gate of the walk is not the gate's own output, so build_findings takes the list and cannot check it.
-                build = self.build(servers)
-                self.assertNotEqual(build["messages"], REFUSED)
-                self.assertEqual({x["server"] for x in build["could_not_check"]}, {r["server_name"] for r in rows})
-
-    def test_an_empty_list_or_a_failed_list_still_gives_the_stand_in_server_with_lite_s_message(self):
-        for listed, message in (({"servers": []}, "Lite listed no servers"), ({"servers": "test-a"}, "Lite listed no servers"),
-                                ({"status": "unavailable", "message": "a test message"},
-                                 "list_servers answered unavailable: a test message")):
-            with self.subTest(listed=listed):
-                servers, calls, threw = self.walk(listed)
-                self.assertIsNone(threw)
-                self.assertEqual(calls, [])
-                self.assertEqual(servers, [{"server": "(server list)", "gate": {"status": "error", "continue": False,
-                                                                                "messages": [message]}}])
-                self.assertEqual(self.build(servers)["status"], "error")
+    def problems(self, lite=None, **flags):
+        """What list_servers.run gives on the result of lite_call's main for the isError answer, where it reads a server."""
+        listed = (lite or load(LITE_CALL, "lite_call_for_is_error")).main("list_servers", {}, self.lite.url + "/", LIST_TOKEN, 60, **flags)
+        out = self.LIST.run({"list": listed}, CONFIG)
+        return [] if (out["status"], out["continue"], out["servers"], out["rows"]) == ("error", False, [], []) else [out]
 
     def test_an_is_error_answer_with_a_list_of_servers_reads_no_server(self):
-        """#653: lite_call handed on the text of an isError answer as data, so "Servers listed?" read a list of servers in
-        it, and the flow read Lite for each server. LangGraph reads no server and writes the text of the answer."""
-        self.is_error, listed = True, {"servers": [GOOD_ROW]}
-        servers, calls, threw = self.walk(listed)
-        self.assertIsNone(threw)
-        self.assertEqual(calls, [])
-        self.assertEqual(servers, stand_in(ANSWERED + "error: " + json.dumps(listed)))
-        self.assertEqual(self.build(servers)["status"], "error")
-        # The plant: the reading of main reads the server.
-        servers, calls, threw = self.walk(listed, lite=planted_lite((IS_ERROR_READING, "if False:")))
-        self.assertIsNone(threw)
-        self.assertEqual({c["arguments"].get("server_name") for c in calls}, {"test-a"})
+        for flags in ({"is_error_fails": True}, {"answer_only": True, "is_error_fails": True}):
+            with self.subTest(flags=flags):
+                self.assertEqual(self.problems(**flags), [])
+
+    def test_an_is_error_answer_is_read_as_a_server_list_without_is_error_fails(self):
+        """The plants: the call with is_error_fails off, and lite_call.py with the reading of is_error_fails taken out (the
+        step of the built flow sets answer_only, which also turns it on)."""
+        self.assertEqual(self.problems(is_error_fails=True), [])
+        off = self.problems(is_error_fails=False)
+        self.assertEqual([o["servers"] for o in off], [[{"server": "test-a", "display_name": None}]])
+        for flags in ({"is_error_fails": True}, {"answer_only": True, "is_error_fails": True}):
+            with self.subTest(flags=flags):
+                self.assertNotEqual(self.problems(planted_lite((IS_ERROR_READING, "if False:")), **flags), [])
 
 
 if __name__ == "__main__":

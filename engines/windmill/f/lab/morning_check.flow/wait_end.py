@@ -6,7 +6,9 @@ import json
 import re
 from datetime import datetime, timezone
 
-TOKEN = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+# Read with fullmatch, not match with a `$`: `$` also matches before a final newline, and a token followed by a newline is no
+# token for approval_gate.answer_token (#148 part 9).
+TOKEN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 # GW28 and GW29 of #243: an answer refused for its size before the check ran is no check, so decide keeps the check before it.
 # The 413 of the runner says so with `refused` body_too_large. The refusal of runner_step.py says so with the outcome
 # body_too_large of its output. Any other answer with no output, such as a call that the runner did not answer, is a check
@@ -43,7 +45,7 @@ def main(answer_body, check_resume, requests, resume_url, wait_until):
     reasons = output.get("reasons") if output is not None and output.get("reasons") is not None else \
         [check.get("error") or "approval-check-resume gave no answer"]
     came_in = not (isinstance(answer_body, dict) and isinstance(answer_body.get("error"), dict))
-    return {"resumed": resumed, "answered": isinstance(token, str) and bool(TOKEN.match(token)), "came_in": came_in,
+    return {"resumed": resumed, "answered": isinstance(token, str) and bool(TOKEN.fullmatch(token)), "came_in": came_in,
             "checked": check_ran(check), "resume_check": output, "jwt_payload": output.get("jwt_payload") if resumed else None,
             "authorization": "Bearer " + str(token) if resumed else None, "requests": requests, "resume_url": resume_url,
             "status": (output or {}).get("status") or check.get("status") or "error", "reasons": reasons,

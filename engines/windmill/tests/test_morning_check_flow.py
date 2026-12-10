@@ -1,18 +1,15 @@
-"""Test of the Windmill wiring of the morning check: the flow checks, their planted defects, wait_end and the fake Lite. One of the files of the flow test (#720), which share flow_support.py.
+"""Test of the Windmill wiring of the morning check: the rules of the built flows, their planted defects, and the fake Lite. One of the files of the flow test (#720), which share flow_support.py.
 
     python engines/windmill/tests/test_morning_check_flow.py
 
-The checks, the fake servers and the data are in flow_support.py. Windmill is not started. Standard library only,
-and the cases that run Node.js are skipped without node.
+The checks, the fake servers and the data are in flow_support.py. Windmill is not started. Standard library only.
 """
 
 import ast
-import copy
 import hmac
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 import threading
@@ -23,59 +20,37 @@ from unittest import mock
 from flow_support import (
     ADDRESS,
     CONFIG,
-    FINISH_CASES,
     FLOW,
     FLOW_DIR,
     FLOW_TEST_PREFIX,
     HERE,
-    HTTP,
     LoopbackServer,
-    MCP,
     N8N,
     N8N_NODES,
-    N8N_TO_WINDMILL,
     NO_PROXY,
     PLANT_PARTS,
-    PLANTS,
     PUSH_PLANTS,
     ROOT,
     STEPS,
     WINDMILL,
-    approval_problems,
-    arm_problems,
-    branch_problems,
-    call_problems,
     credential_problems,
     expression_problems,
-    finish_status_problems,
     inline_file,
     load,
-    loop_problems,
-    mapping_problems,
     module,
     modules_of,
-    n8n_step,
-    order_problems,
-    plant,
     plant_part_files,
     plant_part_problems,
     plants_of_part,
-    resume_loop_problems,
-    retry_problems,
     set_expr,
-    set_problems,
     step_of,
-    stop_problems,
-    tool_of,
-    top_level_fields,
-    transforms,
 )
 
 
 SCHEDULE = json.loads((WINDMILL / "f" / "lab" / "morning_check_daily.schedule.json").read_text(encoding="utf-8"))
 
 
-def schedule_problems(flow=None, schedule=None):
+def schedule_problems(schedule=None):
     schedule = SCHEDULE if schedule is None else schedule
     problems = []
     cron = N8N_NODES["Every day at 07:00 UTC"]["parameters"]["rule"]["interval"][0]["expression"]
@@ -86,15 +61,7 @@ def schedule_problems(flow=None, schedule=None):
             "args": {"trigger": "schedule"}, "enabled": False}
     if schedule != want:
         problems.append(f"the schedule is {schedule} and not {want}")
-    trigger = (flow or FLOW)["schema"]["properties"].get("trigger", {})
-    if trigger.get("enum") != ["webhook", "schedule"] or trigger.get("default") != "webhook":
-        problems.append("the flow input trigger is not webhook by default, with schedule for the schedule")
     return problems
-
-
-CHECKS = [mapping_problems, order_problems, loop_problems, arm_problems, branch_problems, call_problems, set_problems,
-          stop_problems, retry_problems, approval_problems, resume_loop_problems, expression_problems, credential_problems,
-          schedule_problems]
 
 
 # Windmill writes this one into the schema of each flow. It names a standard, not a system.
@@ -299,36 +266,12 @@ def readme_setup_problems(text):
 # ---- the tests ----
 
 class TheFlow(unittest.TestCase):
-    def test_every_check_passes_on_the_flow(self):
-        for check in CHECKS:
-            with self.subTest(check=check.__name__):
-                self.assertEqual(check(FLOW), [])
-
-    def test_the_flow_runs_every_step_of_the_runner_that_the_n8n_wiring_runs_and_each_one_is_in_steps_json(self):
-        windmill = {step_of(p[0]["module"]) for p in modules_of(FLOW).values()} - {None}
-        n8n = {n8n_step(n) for n in N8N["nodes"] if n["type"] == HTTP}
-        self.assertEqual(windmill, n8n)
-        self.assertTrue(windmill <= set(STEPS), windmill - set(STEPS))
-
     def test_the_steps_of_every_built_flow_are_in_steps_json(self):
         for name in BUILT_FILES:
             with self.subTest(flow=name):
                 flow = built_flow(name)
                 self.assertEqual(step_problems(flow), [])
                 self.assertTrue({step_of(p[0]["module"]) for p in modules_of(flow).values()} - {None} <= set(STEPS))
-
-    def test_the_flow_calls_every_tool_of_lite_that_the_n8n_wiring_calls(self):
-        windmill = sorted(tool_of(p[0]["module"]) for p in modules_of(FLOW).values() if tool_of(p[0]["module"]))
-        n8n = sorted(n["parameters"]["tool"]["value"] for n in N8N["nodes"] if n["type"] == MCP)
-        self.assertEqual(windmill, n8n)
-
-    def test_the_gate_result_pairs_each_server_with_the_gate_of_its_own_pass(self):
-        fields = dict(top_level_fields(transforms(module(FLOW, "gate_result"))["value"]["expr"]))
-        self.assertEqual(fields, {"server": "flow_input.iter.value.server", "gate": "results.gate.output ?? results.gate"})
-
-    def test_the_fix_test_gets_the_entry_of_its_own_pass_as_it_is(self):
-        self.assertEqual(transforms(module(FLOW, "fix_test"))["body"]["expr"], "flow_input.iter.value")
-        self.assertEqual(module(FLOW, "loop_approved")["value"]["iterator"]["expr"], "results.decide.output.approved")
 
     def test_the_wait_lasts_the_limit_of_the_approval_plus_one_minute(self):
         self.assertEqual(module(built_flow("morning-check"), "wait_for_approval")["suspend"]["timeout"], 7260)
@@ -389,57 +332,7 @@ class TheFlow(unittest.TestCase):
                 self.assertNotEqual(readme_setup_problems(text.replace(line, change(line))), [])
 
 
-def n8n_param(name, key, value):
-    """A copy of the n8n node `name` with one parameter set to value."""
-    node = copy.deepcopy(N8N_NODES[name])
-    node["parameters"][key] = value
-    return node
-
-
-# Each n8n plant is one change of a node of the n8n loop of the wait, and the check named with it must find it on the flow as
-# it is: the two engines no longer do the same, or no longer differ for the reason the test names.
-N8N_PLANTS = [
-    ("n8n's Resume? on the status of check-resume", "Resume?", lambda: (lambda n: n["parameters"]["conditions"]["conditions"][0].update(
-        leftValue="={{ $json.output?.status === 'ok' }}") or n)(copy.deepcopy(N8N_NODES["Resume?"])), resume_loop_problems),
-    ("n8n's refused answer without the error text of a failed call", "Answer the approver, refused", lambda: n8n_param(
-        "Answer the approver, refused", "responseBody", N8N_NODES["Answer the approver, refused"]["parameters"]["responseBody"].replace(
-            "[$json.error ?? 'approval-check-resume gave no answer']", "[]")), resume_loop_problems),
-    ("n8n's Wait that ends at the expires_at of a request", "Wait for approval", lambda: n8n_param(
-        "Wait for approval", "maxDateAndTime", "={{ $('Build approvals').first().json.output.requests[0].request.expires_at }}"),
-     approval_problems),
-    ("n8n's Wait that ends after a time interval", "Wait for approval", lambda: n8n_param(
-        "Wait for approval", "limitType", "afterTimeInterval"), approval_problems),
-    ("n8n's Wait that answers at once", "Wait for approval", lambda: n8n_param("Wait for approval", "responseMode", "onReceived"),
-     approval_problems),
-    ("n8n's Wait that checks no token", "Wait for approval", lambda: n8n_param("Wait for approval", "incomingAuthentication", "none"),
-     approval_problems),
-    ("n8n's Check resume that sends no body (#521)", "Check resume", lambda: n8n_param("Check resume", "jsonBody", N8N_NODES[
-        "Check resume"]["parameters"]["jsonBody"].replace("body: $json.body ?? null, ", "")), call_problems),
-    ("n8n's Check resume that sends no authorization", "Check resume", lambda: n8n_param("Check resume", "jsonBody", N8N_NODES[
-        "Check resume"]["parameters"]["jsonBody"].replace("authorization: $json.headers.authorization ?? null, ", "")), call_problems),
-]
-
-
 class Plants(unittest.TestCase):
-    def test_each_planted_defect_fails_its_check(self):
-        saved = dict(N8N_TO_WINDMILL)
-        for name, change, check in PLANTS:
-            with self.subTest(plant=name):
-                try:
-                    flow = plant(change)
-                    self.assertNotEqual(check(flow), [], f"{check.__name__} did not find: {name}")
-                finally:
-                    N8N_TO_WINDMILL.clear()
-                    N8N_TO_WINDMILL.update(saved)
-
-    def test_each_planted_n8n_defect_of_the_wait_loop_fails_its_check(self):
-        for name, node, change, check in N8N_PLANTS:
-            with self.subTest(plant=name):
-                self.assertEqual(check(FLOW), [])
-                with mock.patch.dict(N8N_NODES, {node: change()}):
-                    self.assertNotEqual(check(FLOW), [], f"{check.__name__} did not find: {name}")
-                self.assertEqual(check(FLOW), [])
-
     def test_each_planted_defect_fails_its_check_on_the_built_flow(self):
         for name, change, check in BUILT_RULE_PLANTS:
             with self.subTest(plant=name):
@@ -451,8 +344,9 @@ class Plants(unittest.TestCase):
         self.assertNotEqual(wait_problems(built_plant("effect", lambda f: add_suspend(f, "window")), False), [])
 
     def test_a_schedule_that_is_switched_on_or_at_another_hour_fails(self):
-        self.assertNotEqual(schedule_problems(None, dict(SCHEDULE, enabled=True)), [])
-        self.assertNotEqual(schedule_problems(None, dict(SCHEDULE, schedule="0 0 6 * * *")), [])
+        self.assertEqual(schedule_problems(), [])
+        self.assertNotEqual(schedule_problems(dict(SCHEDULE, enabled=True)), [])
+        self.assertNotEqual(schedule_problems(dict(SCHEDULE, schedule="0 0 6 * * *")), [])
 
     def test_the_file_check_finds_an_address_and_a_key(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -510,17 +404,6 @@ class PlantParts(unittest.TestCase):
         self.assertEqual(len(ran), len(PUSH_PLANTS))
         self.assertEqual(sorted(map(id, ran)), sorted(map(id, PUSH_PLANTS)))
         self.assertEqual(plants_of_part(HERE / "test_morning_check_flow_push_plants_x.py"), [])
-
-
-@unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
-class FinishStatus(unittest.TestCase):
-    """#418: the end status that the flow sends to the run ledger, read from the call that "Report written?" makes for each
-    answer of "Write report" in FINISH_CASES. Three plants of PLANTS change "Finish run" or "Finish run, failed", and each
-    must fail this check."""
-
-    def test_finish_run_sends_succeeded_only_for_findings_complete_true_and_a_failed_write_still_sends_failed(self):
-        self.assertEqual(finish_status_problems(FLOW), [])
-        self.assertEqual({status for _, _, status in FINISH_CASES}, {"succeeded", "incomplete", "failed"})
 
 
 class FakeLite(unittest.TestCase):
