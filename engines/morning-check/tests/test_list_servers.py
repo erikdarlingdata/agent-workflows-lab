@@ -1,9 +1,9 @@
 """Test of list_servers.py (morning-check-list-servers, #168): every case in cases/list_servers, the rules a case cannot show,
-the parity rows against the wirings (n8n and Windmill on the nights of engines/lite-replay, LangGraph on lab-night-1 in test_offline.py), and a planted defect for each rule.
+the parity rows against the wirings (n8n on the nights of engines/lite-replay, LangGraph on lab-night-1 in test_offline.py), and a planted defect for each rule.
 
     python engines/morning-check/tests/test_list_servers.py
 
-The parity rows read each wiring's own text, not a copy of it: the expressions of the n8n workflow and of the Windmill flow
+The parity rows read each wiring's own text, not a copy of it: the expressions of the n8n workflow
 run under node (a test that finds no node skips, and prints the skip), and LangGraph's row is in
 engines/langgraph/tests/test_offline.py, where the graph reads the same night over MCP.
 """
@@ -26,7 +26,6 @@ CONFIG = mc_common.load_config()
 ROOT = cb.MC.parents[1]
 NIGHTS = ROOT / "engines" / "lite-replay" / "nights"
 N8N = json.loads((ROOT / "engines" / "n8n" / "workflows" / "morning-check.json").read_text(encoding="utf-8"))
-FLOW = json.loads((ROOT / "engines" / "windmill" / "f" / "lab" / "morning_check.flow" / "flow.json").read_text(encoding="utf-8"))
 NODE = shutil.which("node")
 TOKEN = "test-lite-token-168"
 
@@ -156,20 +155,6 @@ def js(expr, **variables):
     return json.loads(r.stdout.decode("utf-8"))
 
 
-def find(node, key, value):
-    """The first object under `node` (a parsed JSON file) whose `key` is `value`."""
-    if isinstance(node, dict):
-        if node.get(key) == value:
-            return node
-        node = list(node.values())
-    if isinstance(node, list):
-        for item in node:
-            found = find(item, key, value)
-            if found is not None:
-                return found
-    return None
-
-
 def night_list(night):
     """The answer of list_servers that the replay of the night gives."""
     return json.loads((NIGHTS / night / "list_servers.json").read_text(encoding="utf-8"))["_"]
@@ -195,19 +180,9 @@ def n8n_servers(answer):
     return [(js(wanted["server"][4:-3], **{"$json": r}), js(wanted["display_name"][4:-3], **{"$json": r})) for r in rows]
 
 
-def windmill_servers(answer):
-    """The servers that the Windmill flow reads: the condition of "servers_listed" and the expression of "server_rows"."""
-    results = {"list_servers": {"content": [{"type": "text", "text": answer}]}, "settings": {"collectors": ["deadlocks"]}}
-    branch = find(FLOW, "id", "servers_listed")["value"]["branches"][0]
-    if js(branch["expr"], results=results) is not True:
-        return None
-    expr = find(branch, "id", "server_rows")["value"]["input_transforms"]["value"]["expr"]
-    return [(r["server"], r["display_name"]) for r in js(expr, results=results)]
-
-
-@unittest.skipIf(NODE is None, "node is not on the PATH, so the expressions of the n8n workflow and the Windmill flow cannot run")
+@unittest.skipIf(NODE is None, "node is not on the PATH, so the expressions of the n8n workflow cannot run")
 class Parity(unittest.TestCase):
-    """The server list of the step equals what each wiring parses today, on each night of the replay (#148 part 2a)."""
+    """The server list of the step equals what the n8n workflow parses today, on each night of the replay (#148 part 2a). The Windmill flow parses nothing in JavaScript: the runner step runs list_servers.py."""
 
     def nights(self):
         found = sorted(p.name for p in NIGHTS.iterdir() if (p / "list_servers.json").is_file())
@@ -221,12 +196,6 @@ class Parity(unittest.TestCase):
                 self.assertEqual(out["status"], "ok")
                 self.assertEqual(pairs(out["servers"]), n8n_servers(night_list(night)))
 
-    def test_the_step_and_the_windmill_flow_read_the_same_servers_on_each_night(self):
-        for night in self.nights():
-            with self.subTest(night=night):
-                out = list_servers.run({"list": night_list(night), "collectors": ["deadlocks"]}, CONFIG)
-                self.assertEqual(pairs(out["servers"]), windmill_servers(night_list(night)))
-
     def test_the_rows_of_each_night_are_the_servers_times_the_collectors(self):
         for night in self.nights():
             with self.subTest(night=night):
@@ -236,13 +205,12 @@ class Parity(unittest.TestCase):
                                  [(s, c) for s in names for c in CONFIG["expected_collectors"]])
 
     def test_a_wiring_that_read_another_list_would_differ(self):
-        # The row reads what it compares: a night with one server fewer is not the list of the wiring.
+        # The row reads what it compares: a night with one server fewer is not the list of the workflow.
         night = self.nights()[0]
         answer = night_list(night)
         fewer = {**answer, "servers": answer["servers"][:-1]}
         out = list_servers.run({"list": fewer, "collectors": ["deadlocks"]}, CONFIG)
         self.assertNotEqual(pairs(out["servers"]), n8n_servers(answer))
-        self.assertNotEqual(pairs(out["servers"]), windmill_servers(answer))
 
 
 # Each plant: what it breaks, the text it replaces in list_servers.py, the text that stands in, and the check that must fail:
