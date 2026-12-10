@@ -67,7 +67,7 @@ def stopped_list_answer(lite):
     """What the real step list_servers.py says of the answer that `lite` gives to the interpreter's list_servers call: the
     interpreter builds workflows/morning-check.json with `lite`, the steps before the list step answer as a run that goes on,
     and the run is stopped (Stop) at the list step, after the step answered."""
-    data, doc, refused = interpreter.checked(HERE.parents[1] / "workflows" / "morning-check.json")
+    data, doc, refused = interpreter.checked(HERE.parents[2] / "workflows" / "morning-check.json")
     if refused:
         raise RuntimeError(refused)
     seen = []
