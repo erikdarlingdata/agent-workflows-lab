@@ -1,6 +1,6 @@
 # change-review
 
-The host steps of the change review flow (#147, part 5a, #191). They are fixed steps that the step runner runs like the steps of `engines/morning-check` and `engines/oncall`: one JSON object in, one JSON object out, exit code 0 when `continue` is true and 1 otherwise. The agent never calls them. The offline flow test (`tests/test_change_review_flow.py`, played by `tests/flow_driver.py` with a stand-in for the run ledger) and `tests/parity.json` are here. No engine wires these steps yet.
+The host steps of the change review flow (#147, part 5a, #191). They are fixed steps that the step runner runs like the steps of `engines/morning-check` and `engines/oncall`: one JSON object in, one JSON object out, exit code 0 when `continue` is true and 1 otherwise. The agent never calls them. The offline flow test (`tests/test_change_review_flow.py`, played by `tests/flow_driver.py` with a stand-in for the run ledger) and `tests/parity.json` are here. LangGraph wires them in `engines/langgraph/change_review.py` (#147 part 7), in the order of the driver, and `engines/langgraph/tests/test_change_review_parity.py` compares its run of each case with `tests/parity.json`; no other engine wires them yet.
 
 | Step (`steps.json`) | File | What it does |
 |---|---|---|

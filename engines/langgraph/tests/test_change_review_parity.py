@@ -14,7 +14,8 @@ The row is compared with the case's row of the committed fixture: `calls` (step,
 The one allowed difference is the engine word: the fixture is n8n's (its `engine`), so its run key starts `n8n:` and its run window
 body has no `engine` (n8n is the default of cr_run_window.py), while the graph sends engine langgraph and its run key starts
 `langgraph:`. `with_engine` is the one place that normalizes it, on both sides, to the fixture's engine: the prefix of each run key
-(the run's, and the first run's of the second-run case) and the `engine` of the run window body. It runs before the row is made
+(the run's, and the first run's of the second-run case, plain and percent-encoded as the file names of the notes and the run
+report hold it) and the `engine` of the run window body. It runs before the row is made
 compact, because the notes and the run report hold the run key inside their digests.
 
 Beside the parity, one rule that the row cannot show, because `calls` and `ledger` are two lists: the order of the ledger calls
@@ -43,9 +44,9 @@ mock = d.mock
 FIXTURE = json.loads(d.PARITY.read_text(encoding="utf-8"))
 SECOND_RUN = "second-run-already-reviewed"
 LOCAL_STEPS = ("change-review-claim", "change-review-write-note")
-# A run key of either engine: the run's own (its execution id is normalized by flow_driver.normalized) and the first run's of the
-# second-run case.
-RUN_KEY_ENGINE = re.compile(r"\b(?:n8n|windmill|langgraph):(?=<execution_id>|setuprun\b)")
+# A run key of any engine, plain or percent-encoded as the two write steps put it in a file name: the run's own (its execution id is
+# normalized by flow_driver.normalized) and the first run's of the second-run case.
+RUN_KEY_ENGINE = re.compile(r"\b(?:n8n|windmill|langgraph)(:|%3A)(?=<execution_id>|setuprun\b)")
 ORDERS = []
 
 
@@ -62,7 +63,7 @@ def with_engine(value, engine):
         if isinstance(item, list):
             return [walk(v) for v in item]
         if isinstance(item, str):
-            return RUN_KEY_ENGINE.sub(engine + ":", item)
+            return RUN_KEY_ENGINE.sub(lambda m: engine + m.group(1), item)
         return item
     return walk(value)
 
