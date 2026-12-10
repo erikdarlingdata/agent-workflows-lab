@@ -1218,6 +1218,32 @@ def check_the_effect_key_calls_of_an_engine():
     return problems
 
 
+def check_a_second_begin_step_from_the_same_run_for_the_same_effect_key_is_not_a_go():
+    """What the ledger answers when one run begins the same effect key twice (the change review claim, #147 CR4): in_progress with the
+    attempt of the first claim, never go, until the claim ends. Finished is already_done, and a claim that ended failed is a go with
+    the next attempt. The call is the one of the change review, with step_name change-review-note, 1800 seconds and a take over."""
+    problems = []
+    key = "change-review:" + "ab" * 32
+    begin = {"call": "begin_step", "run_key": RUN, "step_name": "change-review-note", "effect_key": key, "stale_after_seconds": 1800,
+             "take_over_stale": 1}
+
+    def finish(status, attempt):
+        return ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": attempt, "step_status": status})
+
+    with fake_ledger() as folder:
+        first, second = ledger(begin), ledger(begin)
+        problems += is_exactly("first", (first["continue"], first["decision"], first["attempts"]), (True, "go", 1))
+        problems += is_exactly("second", (second["status"], second["continue"], second["decision"], second["attempts"]), ("ok", False, "in_progress", 1))
+        problems += is_exactly("both calls came from one run", {c["run_key"] for c in calls(folder)}, {RUN})
+        finish("failed", 1)
+        third = ledger(begin)
+        problems += is_exactly("after failed", (third["continue"], third["decision"], third["attempts"]), (True, "go", 2))
+        finish("finished", 2)
+        fourth = ledger(begin)
+        problems += is_exactly("after finished", (fourth["continue"], fourth["decision"], fourth["attempts"]), (False, "already_done", 2))
+    return problems
+
+
 CHECKS = {name: fn for name, fn in globals().items() if name.startswith("check_")}
 
 
@@ -1756,6 +1782,8 @@ DEFECTS = [
     ("an answer with no result row counts as a go", "parse_row", no_row_is_a_go, "check_an_answer_with_no_row_stops"),
     ("an exit code is not an error", "call_failed", lambda returncode: False, "check_an_error_of_the_ledger_stops"),
     ("every decision lets the report be written", "action_of", always_write, "check_a_claim_that_is_in_progress_writes_nothing"),
+    ("a second begin of the same run and key is a go", "action_of", always_write,
+     "check_a_second_begin_step_from_the_same_run_for_the_same_effect_key_is_not_a_go"),
     ("every decision lets the report be written, stale too", "action_of", always_write, "check_a_stale_answer_writes_nothing"),
     ("in_progress skips the write and says the night is done", "action_of", in_progress_is_skipped,
      "check_a_claim_that_is_in_progress_writes_nothing"),

@@ -256,6 +256,80 @@ class TheNote(unittest.TestCase):
         self.assertIn(b'"bad_input"', done.stdout)
 
 
+class TheEndOfTheClaim(unittest.TestCase):
+    """CR3 on #147: with `ledger_run_key` and `attempts` the step ends the claim itself, after the write, with finish_step."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name) / "notes"
+        self.dir.mkdir()
+        self.sent = []
+        self.refuse = False
+
+    def write(self, doc=None, **more):
+        def sqlcmd_call(procedure, tsql, settings):
+            self.sent.append((procedure, tsql))
+            if self.refuse:
+                raise cr_write_note.ledger_step.LedgerFailure("error", "finish_step failed with exit code 1: the ledger refused this call")
+            return ["1", "x", "finished", "t"]
+        with mock.patch.object(cr_write_note.ledger_step, "sqlcmd_call", sqlcmd_call):
+            return cr_write_note.run({**(DOC if doc is None else doc), **more}, cc.CONFIG, note_dir=self.dir, settings={})
+
+    def test_a_note_that_is_written_ends_the_claim_finished_with_the_attempt_of_the_claim(self):
+        out = self.write(ledger_run_key="n8n:run-1", attempts=3)
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["finish_step"]), ("ok", True, "noted", "finished"))
+        self.assertEqual([p for p, _ in self.sent], ["finish_step"])
+        tsql = self.sent[0][1]
+        for text in ("@run_key = N'n8n:run-1'", f"@effect_key = N'change-review:{cc.KEY}'", "@attempt = 3", "@step_status = 'finished'"):
+            self.assertIn(text, tsql)
+
+    def test_a_note_that_was_already_there_also_ends_the_claim_finished(self):
+        self.write()
+        self.sent.clear()
+        out = self.write(ledger_run_key="n8n:run-1", attempts=1)
+        self.assertEqual((out["outcome"], out["finish_step"]), ("already_noted", "finished"))
+        self.assertEqual([p for p, _ in self.sent], ["finish_step"])
+
+    def test_a_write_that_failed_with_no_final_file_ends_the_claim_failed_so_the_next_run_can_write(self):
+        (self.dir / cc.SERVER).mkdir()
+        (self.dir / cc.SERVER / f"{cc.KEY}.md").write_text("only the md\n")
+        out = self.write(ledger_run_key="n8n:run-1", attempts=1)
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["finish_step"]), ("error", False, "write_failed", "failed"))
+        self.assertIn("@step_status = 'failed'", self.sent[0][1])
+
+    def test_a_file_of_this_call_that_could_not_be_removed_sends_no_finish_step_and_the_claim_stays_started(self):
+        left = cr_write_note.FileLeft(f"{cc.KEY}.md", OSError("moved"), OSError("removal"))
+        with mock.patch.object(cr_write_note, "settle", side_effect=left):
+            out = self.write(ledger_run_key="n8n:run-1", attempts=1)
+        self.assertEqual((out["outcome"], out["finish_step"]), ("write_left_file", None))
+        self.assertEqual(self.sent, [])
+
+    def test_a_finish_step_that_the_ledger_refuses_is_ledger_failed_with_the_note_on_disk(self):
+        self.refuse = True
+        out = self.write(ledger_run_key="n8n:run-1", attempts=1)
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["finish_step"]), ("error", False, "ledger_failed", None))
+        self.assertTrue((self.dir / cc.SERVER / f"{cc.KEY}.json").exists())
+        self.assertIn("claim stays started", " ".join(out["reasons"]))
+
+    def test_one_of_the_two_ledger_fields_writes_nothing_and_calls_nothing(self):
+        for field in ({"ledger_run_key": "n8n:run-1"}, {"attempts": 1}):
+            out = self.write(**field)
+            self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"))
+        self.assertEqual(self.sent, [])
+        self.assertFalse((self.dir / cc.SERVER).exists())
+
+    def test_with_neither_field_no_ledger_call_is_made_and_the_answer_has_no_finish_step(self):
+        out = self.write()
+        self.assertEqual((out["outcome"], "finish_step" in out, self.sent), ("noted", False, []))
+
+    def test_a_bad_attempt_is_a_ledger_failure_and_sends_nothing(self):
+        for attempts in (0, True, "1"):
+            self.sent.clear()
+            out = self.write(ledger_run_key="n8n:run-1", attempts=attempts)
+            self.assertEqual((out["outcome"], out["continue"], self.sent), ("ledger_failed", False, []))
+
+
 class Plants(unittest.TestCase):
     def test_each_plant_fails_its_case(self):
         real_settle = cr_write_note.settle
@@ -370,6 +444,17 @@ class Plants(unittest.TestCase):
         for description, patch, method in plants:
             with self.subTest(plant=description):
                 self.assertTrue(cc.caught(TheNote, method, patch), f"the planted defect '{description}' passed its case")
+        end = [
+            ("the claim is never ended", mock.patch.object(cr_write_note.cr_ledger, "finish_step_word", lambda answer: None),
+             "test_a_note_that_is_written_ends_the_claim_finished_with_the_attempt_of_the_claim"),
+            ("a file that could not be removed ends the claim finished", mock.patch.object(cr_write_note.cr_ledger, "finish_step_word", lambda answer: "finished"),
+             "test_a_file_of_this_call_that_could_not_be_removed_sends_no_finish_step_and_the_claim_stays_started"),
+            ("a write that failed ends the claim finished", mock.patch.object(cr_write_note.cr_ledger, "finish_step_word", lambda answer: "finished"),
+             "test_a_write_that_failed_with_no_final_file_ends_the_claim_failed_so_the_next_run_can_write"),
+        ]
+        for description, patch, method in end:
+            with self.subTest(plant=description):
+                self.assertTrue(cc.caught(TheEndOfTheClaim, method, patch), f"the planted defect '{description}' passed its case")
 
 
 if __name__ == "__main__":
