@@ -42,14 +42,23 @@ graph's run key starts `langgraph:`.
 The attempts of each set in the checkpoint (CR7): the noted night through the graph, and the `sets` of the graph's final state hold
 the attempts that the claim answered, which the note step got.
 
+The checkpoint file (#271): change_review.main refuses a --checkpoints path that resolves inside the repository, as morning_check.main
+does (one rule, morning_check.inside_repo): a plain path, ones that come back in through `..`, one through `~` with HOME and
+USERPROFILE set to a folder of the repository, and one through a symlink outside it (skipped with a SKIP line where no link can be
+made) each print one stopped line, exit 1 and make no file. A plant of change_review.py that drops the call must fail the same check.
+
 It prints one FLAG line for each case and each order check and exits 1 if one fails.
 """
 import copy
+import io
 import json
 import os
 import re
 import sys
-from contextlib import closing
+import tempfile
+import types
+import uuid
+from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -354,6 +363,92 @@ def order_problem(seen):
     return None
 
 
+REPO_STOP = "outside the repository"
+REPO_CALL = "    if mc.inside_repo(a.checkpoints):"
+
+
+def repo_problem(module):
+    """`module.main` (change_review, or a plant of it) on `run` with a --checkpoints path inside the repository prints one stopped
+    line that says the file lives outside the repository, exits 1 and makes no file (no -wal or -shm either), with the runner and
+    Lite at a port that nothing listens on. The paths are the plain one, two that come back in through `..`, one through `~` and
+    one through a symlink outside the repository. A path in a temporary folder is not refused with that line. Files that a run
+    without the check made are removed."""
+    token = os.environ.pop("LITE_MCP_TOKEN", None)
+    saved_home = {name: os.environ.get(name) for name in ("HOME", "USERPROFILE")}
+    saved_cwd = os.getcwd()
+    stem = f"in-repo-{uuid.uuid4().hex}"
+    # (label, the --checkpoints text, the file a run without the check would make, the working folder (None: the temporary
+    # folder), HOME (None: left alone))
+    inside = [
+        ("plain", str(LANGGRAPH / f"{stem}-plain.sqlite"), LANGGRAPH / f"{stem}-plain.sqlite", None, None),
+        ("out-and-back", str(ROOT / ".." / ROOT.name / f"{stem}-back.sqlite"), ROOT / f"{stem}-back.sqlite", None, None),
+        ("relative-out-and-back", f"../{ROOT.name}/{stem}-rel.sqlite", ROOT / f"{stem}-rel.sqlite", ROOT, None),
+        ("tilde", f"~/{stem}-home.sqlite", LANGGRAPH / f"{stem}-home.sqlite", None, str(LANGGRAPH)),
+    ]
+
+    def made(real):
+        return list(real.parent.glob(real.name + "*"))
+
+    def run(folder, text, cwd=None, home=None):
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            os.chdir(cwd or folder)
+            for name in saved_home:
+                if home is not None:
+                    os.environ[name] = home
+            with redirect_stdout(out), redirect_stderr(err):
+                try:
+                    code = module.main(["run", "--checkpoints", text, "--thread", "abc", "--lite-url", "http://127.0.0.1:9/",
+                                        "--runner", "http://127.0.0.1:9", "--key-file", str(Path(folder) / "key")])
+                except SystemExit as e:
+                    code = e.code
+        finally:
+            os.chdir(saved_cwd)
+            for name, value in saved_home.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+        return code, out.getvalue().splitlines(), err.getvalue()
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "key").write_text("test-key\n", encoding="utf-8")
+            link = Path(folder) / "link"
+            try:
+                os.symlink(LANGGRAPH, link, target_is_directory=True)
+                inside.append(("symlink", str(link / f"{stem}-link.sqlite"), LANGGRAPH / f"{stem}-link.sqlite", None, None))
+            except (OSError, NotImplementedError, AttributeError) as e:
+                print(f"SKIP change review symlink case: no symlink here ({type(e).__name__})")
+            for label, text, real, cwd, home in inside:
+                code, lines, err = run(folder, text, cwd, home)
+                if code != 1 or len(lines) != 1 or REPO_STOP not in lines[0] or '"stopped"' not in lines[0]:
+                    return f"{label}: exit {code}, {len(lines)} lines: {' '.join(lines)[:160]} {err[-120:]}"
+                if made(real):
+                    return f"{label}: a file was made: {[p.name for p in made(real)]}"
+            code, lines, err = run(folder, str(Path(folder) / "outside.sqlite"))
+            if any(REPO_STOP in line for line in lines):
+                return f"a path in a temporary folder is refused as inside the repository: {' '.join(lines)[:160]}"
+    finally:
+        for _, _, real, _, _ in inside:
+            for left in made(real):
+                left.unlink()
+        if token is not None:
+            os.environ["LITE_MCP_TOKEN"] = token
+    return None
+
+
+def planted_change_review():
+    """A copy of change_review.py without the call of the checkpoint check, to run in place of the real module."""
+    path = LANGGRAPH / "change_review.py"
+    text = path.read_text(encoding="utf-8")
+    if text.count(REPO_CALL) != 1:
+        raise AssertionError(f"the text of the checkpoint check occurs {text.count(REPO_CALL)} times in change_review.py")
+    module = types.ModuleType("change_review_planted")
+    module.__file__ = str(path)
+    exec(compile(text.replace(REPO_CALL, "    if False:"), str(path), "exec"), module.__dict__)
+    return module
+
+
 def main():
     engine = FIXTURE["engine"]
     want = FIXTURE["cases"]
@@ -410,6 +505,19 @@ def main():
         problem = f"raised {type(e).__name__}: {str(e)[:300]}"
     failed += bool(problem)
     print(f"FLAG state attempts {'PASS' if not problem else 'FAIL'}: {problem or 'each set of the final state holds the attempts of its claim'}")
+    try:
+        problem = repo_problem(graph_flow)
+    except Exception as e:
+        problem = f"raised {type(e).__name__}: {str(e)[:300]}"
+    failed += bool(problem)
+    print(f"FLAG checkpoint-in-repo {'PASS' if not problem else 'FAIL'}: {problem or 'every path inside the repository refused with one stopped line'}")
+    try:
+        problem = repo_problem(planted_change_review())
+    except Exception as e:
+        problem = f"raised {type(e).__name__}: {str(e)[:300]}"
+    caught = bool(problem) and not problem.startswith("raised")
+    failed += not caught
+    print(f"FLAG plant checkpoint check removed {'PASS' if caught else 'FAIL'}: {problem or 'the plant was not caught'}"[:400])
     print(f"FLAG summary {'PASS' if not failed else 'FAIL'}: {failed} failed")
     return 1 if failed else 0
 

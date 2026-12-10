@@ -89,6 +89,62 @@ SECTIONS_BEFORE = {"parts": (), "report": ("parts",), "then": ("parts", "report"
 # The approval step whose answer `then` reads, as `decide.output.approved` (GW16).
 DECIDE_ID = "decide"
 
+# GW38 (#148): the ids that an engine keeps for itself, each with the engine that keeps it. An id on this list is refused at any
+# depth, so one file cannot run on one engine and be refused by another. `decide` is not here: it is the approval step's own id,
+# which unique-id already keeps. An engine may keep its own refusal as a second guard, but it adds no name that is not here: each
+# engine's tests build a file with every name that engine keeps and check that the checker refuses it.
+ENGINE_IDS = {
+    # engines/langgraph/interpreter.py: ENGINE_NODES (the nodes of the graph) and the state keys of STATE_KEYS without a `_`
+    "wait_for_approval": ("langgraph", "windmill"), "start_run": ("langgraph", "windmill"), "finish_run": ("langgraph", "windmill"),
+    "stopped": ("langgraph",),
+    "request": ("langgraph",), "stop": ("langgraph", "windmill"), "answer": ("langgraph", "windmill"), "resume_check": ("langgraph",),
+    "call_check": ("langgraph",), "ran_out": ("langgraph",),
+    # engines/windmill/workflow_flow.py: RESERVED, and the other module ids that build() makes with a fixed name (the builder's own
+    # duplicate guard would refuse them, after the checker had passed the file)
+    "engine_run": ("windmill",), "run_stop": ("windmill",), "run_failed": ("windmill",), "wait_loop": ("windmill",),
+    "check_resume": ("windmill",), "wait_end": ("windmill",), "decide_input": ("windmill",),
+    "run_failed_stop": ("windmill",), "parts_end": ("windmill",), "report_runs": ("windmill",), "finish_run_stopped": ("windmill",),
+    "start_run_stopped": ("windmill",), "finish_run_continues": ("windmill",), "start_run_continues": ("windmill",),
+    "approval_after": ("windmill",),
+    # engines/n8n/generate.py: the node names of the generator that are one word, so that an id can be one (the others hold a space
+    # or a comma, which an id cannot). `decide` is also a node name, and is the approval step's own id.
+    "Schedule": ("n8n",), "Stopped": ("n8n",),
+}
+# Kept as a pattern: (the pattern, the engine, what it is). LangGraph makes `_begin_<id>` and `_began_<id>` and keeps every other
+# `_` name for its state (_run_at, _start and the rest of STATE_KEYS, and the START and END of the graph), so an id may not start
+# with `_`. Windmill numbers its arms and names the module that exports the ids of one `arm1_export`.
+ENGINE_ID_PATTERNS = (
+    (re.compile(r"_.*", re.DOTALL), "langgraph", "a name that starts with _ is one of its state keys and nodes"),
+    (re.compile(r"arm[0-9]+_export"), "windmill", "arm<N>_export is the module that exports the ids of its numbered arm N"),
+)
+
+# #277 (GW38 part 2): the module ids that engines/windmill/workflow_flow.py makes from the id of an entry and a suffix of its own. A
+# flow holds one module of each id, so an id of the file that is another id of the file plus one of these suffixes builds as one
+# id, and the builder refuses the file after this checker passed it. A plain prefix rule would refuse `submit` with `submit_effect`,
+# which the shipped files hold and which build, so each suffix carries the kind of entry that gets it (WINDMILL_ENTRY_KINDS says what
+# a kind is). <N> is any number: the builder counts up for each prefix of one list (Builder.numbered). Each row is
+# (the suffix as a pattern, the suffix as shown, the kind, what the module is).
+WINDMILL_ID_SUFFIXES = (
+    (re.compile(r"_now"), "_now", "clock", "the clock module of a step whose input holds $now"),
+    (re.compile(r"_call"), "_call", "step-when", "the call inside the branch of a step or tool with a when"),
+    (re.compile(r"_skipped"), "_skipped", "when", "the module that answers when the when of an entry did not continue"),
+    (re.compile(r"_loop"), "_loop", "loop-module", "the loop module of a for_each with a key, a collect or a when"),
+    (re.compile(r"_keyed"), "_keyed", "loop-keyed-when", "the keyed records of a for_each with a when and a key or a collect"),
+    (re.compile(r"_record[0-9]+"), "_record<N>", "loop", "the record module of an item of a for_each"),
+    (re.compile(r"_continues"), "_continues", "continues", "the branch that tells whether a stopping step or an effect went on"),
+    (re.compile(r"_stopped[0-9]+"), "_stopped<N>", "stop-record", "the record of the stop of a step that stops its list"),
+    (re.compile(r"_stopped"), "_stopped", "effect", "the stop of the list that an effect makes"),
+    (re.compile(r"_key"), "_key", "effect", "the key module of an effect"),
+    (re.compile(r"_begin"), "_begin", "effect", "the begin_step call of an effect"),
+    (re.compile(r"_began"), "_began", "effect-when", "the branch on begin_step of an effect with a when"),
+    (re.compile(r"_finish"), "_finish", "effect", "the finish_step call of an effect"),
+    (re.compile(r"_end[0-9]+"), "_end<N>", "effect", "an end module of an effect"),
+    (re.compile(r"_release[0-9]+"), "_release<N>", "effect-release", "the release check of an effect with release_on and a stopping around entry"),
+    (re.compile(r"_finish_failed[0-9]+"), "_finish_failed<N>", "effect-release", "the finish_step failed call of an effect with release_on"),
+    (re.compile(r"_finish_failed[0-9]+_skipped"), "_finish_failed<N>_skipped", "effect-release", "the no-call side of that finish_step failed branch"),
+    (re.compile(r"_finish_failed[0-9]+_if"), "_finish_failed<N>_if", "effect-release", "the branch that sends finish_step failed"),
+)
+
 
 def shown(value):
     """A short form of a value for a reason."""
@@ -322,6 +378,105 @@ def check_unique_ids(doc):
             problems.append(reason(rule, where, f"id {name} is already used by {seen[name]}"))
         else:
             seen[name] = where
+    return problems
+
+
+def engine_id_reason(name):
+    """Why an engine keeps this id, as text, or None when none does."""
+    if name in ENGINE_IDS:
+        engines = ENGINE_IDS[name]
+        many = len(engines) > 1
+        return f"the {' and '.join(engines)} engine{'s' if many else ''} keep{'' if many else 's'} this id for {'themselves' if many else 'itself'}"
+    for pattern, engine, what in ENGINE_ID_PATTERNS:
+        if pattern.fullmatch(name):
+            return f"the {engine} engine keeps this id for itself: {what}"
+    return None
+
+
+def stops_its_list(entry):
+    """A step entry whose stop ends its list: on_false stop (the default) or end (Builder.stops of the Windmill builder)."""
+    return "step" in entry and entry.get("on_false", "stop") in ("stop", "end")
+
+
+def windmill_entry_kinds(entry, in_loop, in_around, by_id):
+    """The kinds of one entry, as WINDMILL_ID_SUFFIXES names them, read the way engines/windmill/workflow_flow.py builds the entry.
+    in_loop: the entry is in the do list of a for_each. in_around: an effect names it in its around list. by_id: the entries by id."""
+    kinds = set()
+    has_when = "when" in entry
+    if "for_each" in entry:
+        keyed = "key" in entry or "collect" in entry
+        kinds.add("loop")
+        if keyed or has_when:
+            kinds.add("loop-module")
+        if keyed and has_when:
+            kinds.add("loop-keyed-when")
+    elif "effect" in entry:
+        kinds.update(("effect", "continues"))
+        if has_when:
+            kinds.add("effect-when")
+        effect = entry["effect"]
+        around = effect.get("around") if isinstance(effect, dict) else None
+        stopping = [name for name in around if isinstance(name, str) and name in by_id and stops_its_list(by_id[name])] \
+            if isinstance(around, list) else []
+        # at_stop builds the release modules only for an around entry that stops
+        if isinstance(effect, dict) and effect.get("release_on") and stopping:
+            kinds.add("effect-release")
+    else:
+        spec = entry.get("in")
+        if spec == "$now" or (isinstance(spec, dict) and any(v == "$now" for v in spec.values())):
+            kinds.add("clock")
+        if has_when:
+            kinds.add("step-when")
+    if has_when:
+        kinds.add("when")
+    if stops_its_list(entry):
+        kinds.add("continues")
+        # a stop in a loop's do list makes a record, and a stop in an around list sends finish_step: neither makes a stop record
+        if not in_loop and not in_around:
+            kinds.add("stop-record")
+    return kinds
+
+
+def windmill_suffix_reasons(entries):
+    """(where, name, text) for each entry of `entries` (the pairs of where and entry that all_entries gives) whose id is the id of
+    another entry plus a suffix that the Windmill builder gives that other entry (#277)."""
+    found = [(where, entry) for where, entry in entries if isinstance(entry, dict) and isinstance(entry.get("id"), str)]
+    by_id = {entry["id"]: entry for _, entry in found}
+    around = set()
+    for _, entry in found:
+        effect = entry.get("effect")
+        if isinstance(effect, dict) and isinstance(effect.get("around"), list):
+            around.update(name for name in effect["around"] if isinstance(name, str))
+    found_reasons = []
+    for where, entry in found:
+        name = entry["id"]
+        for base_where, base in found:
+            base_id = base["id"]
+            if base is entry or not name.startswith(base_id):
+                continue
+            kinds = windmill_entry_kinds(base, ".do[" in base_where, base_id in around, by_id)
+            for pattern, shown_suffix, kind, what in WINDMILL_ID_SUFFIXES:
+                if kind in kinds and pattern.fullmatch(name, len(base_id)):
+                    found_reasons.append((where, name, f"id {name}: the windmill engine builds {what} under the id {base_id} + {shown_suffix}, "
+                                                       f"which is this id ({base_id} is at {base_where}), so the two ids build as one module id"))
+                    break
+    return found_reasons
+
+
+def check_engine_ids(doc):
+    """No id of any entry, at any depth, is one that an engine keeps for itself (GW38), or the id of another entry plus a suffix
+    that the Windmill builder adds to that entry's id (#277). `decide` stays as unique-id has it."""
+    rule = "engine-id"
+    problems = []
+    entries = all_entries(doc)
+    for where, entry in entries:
+        name = entry.get("id") if isinstance(entry, dict) else None
+        if isinstance(name, str):
+            why = engine_id_reason(name)
+            if why:
+                problems.append(reason(rule, where, f"id {name}: {why}"))
+    for where, _, text in windmill_suffix_reasons(entries):
+        problems.append(reason(rule, where, text))
     return problems
 
 
@@ -860,6 +1015,7 @@ def evaluate(doc, steps, tools):
     ctx = Context(doc)
     problems += check_entries(doc, ctx)
     problems += check_unique_ids(doc)
+    problems += check_engine_ids(doc)
     problems += check_names(doc, steps, tools)
     problems += check_paths(doc, ctx)
     problems += check_start_after(doc)

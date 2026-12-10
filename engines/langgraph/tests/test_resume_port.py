@@ -6,7 +6,7 @@ step runner, no step and no checkpoint file. The socket is the engine's own Answ
 is refused with the PermissionError (errno 13) that Linux gives an account that is not root, so a case gives the same
 answer as root and on every system. The real bind as an account that is not root was run once on a Linux test box
 (named in the pull request of #491).
-- default-port: `resume --listen` through `main()` with no --resume-url gives build_graph and the listener the
+- default-port: `resume --listen` through `main()` with no --resume-url gives the build and the listener the
   default's link (RESUME_BASE, the parser's default), and its port is 1024 or more (the stand-in refuses that bind with
   EADDRINUSE, so the case never holds the fixed port).
 - no-port: a --resume-url with no port ends with exit 1 and one line that names --resume-url, 127.0.0.1:80, the note
@@ -24,10 +24,11 @@ answer as root and on every system. The real bind as an account that is not root
 - approval-link: `resume --approval` through `main()` on the night picked up with the default: with no --resume-url it
   ends with exit 1 and the same line, before any step; with the night's base it resumes once with the file's answer.
 - pickup-link: `run` through `main()` on a night that stopped past the wait (at decide, fix_tests and
-  write_fix_results, as a failed fixes write leaves it: no interrupt, the night's link in the requests of the state's
+  fixes, or at `stopped` with one of them in the stop record, as a failed fixes write leaves it: no interrupt, the night's link in the requests of the state's
   approvals) with no --resume-url ends with exit 1 and one line that names the night's link, says `give run the base
   that run had` and ends with the night's base, before any step; with the night's base it picks up once. A night that
-  stopped at the report write (before the wait) is picked up with another base, as its requests keep their link. The
+  stopped at the report write (at `stopped`, stop step `write`, before the wait) is picked up with another base, as its
+  requests keep their link, and told to run the stopped step again. The
   night's base with a CR or LF at its end, a tab in its host, an empty query (`?#x`) or a full-width slash in its host
   ends with the parser's exit 2 and a line that names --resume-url and the tab, CR or LF, before any step. A night whose
   link differs from the base given only by what a split drops (a CR, an empty query) is not picked up (exit 1), as the
@@ -102,8 +103,11 @@ from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+import interpreter  # noqa: E402
 import morning_check as m  # noqa: E402
 
+# main() runs the pick-up of workflows/morning-check.json as interpreter.py gives it (the hand graph's pick-up is not used).
+PICK_UP = interpreter.pick_up_of(json.loads((m.ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
 THREAD = "port-night"
 OLD_BASE = "http://127.0.0.1/langgraph/morning-check/resume"
 CASES = 10
@@ -134,14 +138,17 @@ class Graph:
 
 
 class PastWait(Graph):
-    """A thread that stopped at `at` with no interrupt (past the wait when `at` is decide, fix_tests or
-    write_fix_results), `asked` in the one request of the state's approvals, as the approval file holds it."""
+    """A thread that stopped with no interrupt: at the node `at` (past the wait when `at` is decide, fix_tests or fixes), or
+    at `stopped` with the failed step `step` in its stop record, as the interpreter leaves a run whose step failed.
+    `asked` is in the one request of the state's approvals, as the approval file holds it."""
 
-    def __init__(self, at, asked):
+    def __init__(self, at, asked, step=None):
         super().__init__(None, end_in(3), asked)
         requests = self.snap.interrupts[0].value["requests"]
-        self.snap = SimpleNamespace(next=(at,), created_at="2026-01-15T08:00:00Z", interrupts=[],
-                                    values={"approvals": {"output": {"requests": requests, "wait_until": end_in(3)}}})
+        values = {"approvals": {"output": {"requests": requests, "wait_until": end_in(3)}}}
+        if step:
+            values["stop"] = {"step": step, "status": "error", "outcome": None}
+        self.snap = SimpleNamespace(next=(at,), created_at="2026-01-15T08:00:00Z", interrupts=[], values=values)
         self.updates = []
 
     def update_state(self, config, values):
@@ -149,7 +156,7 @@ class PastWait(Graph):
 
 
 class Built:
-    """build_graph's stand-in for main(): records the base it is given and compiles to the case's graph."""
+    """The `build` main() is given, as a stand-in: records the base it is given and compiles to the case's graph."""
 
     def __init__(self, graph):
         self.graph, self.bases, self.steps = graph, [], []
@@ -220,23 +227,23 @@ def run_listen(base, cls, night=None, seconds=3, probe=None, asked=None):
 def run_main(args, graph, cls=None, command="resume", runner=False, err=None, keys=None):
     """main([command, ...]) on the stand-in graph, with no checkpoint file or saver, and no runner unless `runner` (the
     engine's Runner, which reads the key file and builds nothing else): the exit code (or the error), the printed JSON
-    lines, and the bases main gave build_graph. stderr goes to `err` when it is given, and the key of each runner main
-    gave build_graph to the list `keys`."""
+    lines, and the bases main gave the build. stderr goes to `err` when it is given, and the key of each runner main
+    gave the build to the list `keys`. The pick-up and the last line are interpreter.py's, as `interpreter.main` gives them."""
     built, buf = Built(graph), io.StringIO()
-    saved = {k: getattr(m, k) for k in ("build_graph", "checkpoint_file", "Runner", "WrittenLastSaver", "AnswerServer")}
-    m.build_graph, m.checkpoint_file = built, (lambda path, command: sqlite3.connect(":memory:"))
+    saved = {k: getattr(m, k) for k in ("checkpoint_file", "Runner", "WrittenLastSaver", "AnswerServer")}
+    m.checkpoint_file = lambda path, command: sqlite3.connect(":memory:")
     m.Runner, m.WrittenLastSaver = (m.Runner if runner else (lambda *a: None)), (lambda conn: None)
     if cls:
         cls.tried = []
         m.AnswerServer = cls
     try:
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err if err is not None else sys.stderr):
-            # run and resume need a Lite flag; build_graph is a stand-in, so no request goes to this address.
+            # run and resume need a Lite flag; the build is a stand-in, so no request goes to this address.
             # A path in the temp folder: a path inside the repository is refused (#267). No file is made, the saver is a
             # stand-in.
             night = str(Path(tempfile.gettempdir()) / "night.sqlite")
             code = m.main([command, "--checkpoints", night, "--thread", THREAD, "--lite-url",
-                           "http://127.0.0.1:9/", *args])
+                           "http://127.0.0.1:9/", *args], build=built, pick_up=PICK_UP, ended=interpreter.ended)
     except BaseException as e:
         code = f"{type(e).__name__}: {e}"
     finally:
@@ -345,24 +352,31 @@ def main():
 
     # pickup-link
     oks, details = [], []
-    for at in ("decide", "fix_tests", "write_fix_results"):
-        graph = PastWait(at, night)
+    # The nodes past the wait wait at their own name, or (a failed step) at `stopped` with the step in the stop record. A
+    # run at `stopped` is told to run its stopped step again (`_pickup`) once the link is checked.
+    for at, step in (("decide", None), ("fix_tests", None), ("fixes", None), ("stopped", "decide"),
+                     ("stopped", "fix_tests"), ("stopped", "fixes")):
+        graph = PastWait(at, night, step)
         code1, lines1, _ = run_main([], graph, command="run")
-        calls1 = list(graph.calls)
+        calls1, updates1 = list(graph.calls), list(graph.updates)
         code2, lines2, bases2 = run_main(["--resume-url", OLD_BASE], graph, command="run")
         text = lines1[0].get("stopped", "") if len(lines1) == 1 and isinstance(lines1[0], dict) else ""
         oks.append(code1 == 1 and text.startswith("Not picked up: --resume-url") and night in text
                    and "give run the base that run had" in text and text.endswith(tail) and "\n" not in text
-                   and calls1 == [] and code2 == 0 and bases2 == [OLD_BASE] and graph.calls == [None])
-        details.append(f"{at}: default code={code1} {text[-80:]!r} calls={calls1} old base code={code2} calls={graph.calls}")
-    graph = PastWait("write_report", night)
+                   and calls1 == [] and updates1 == [] and code2 == 0 and bases2 == [OLD_BASE] and graph.calls == [None]
+                   and graph.updates == ([{"_pickup": True}] if at == "stopped" else []))
+        details.append(f"{at}/{step}: default code={code1} {text[-80:]!r} calls={calls1} old base code={code2} "
+                       f"calls={graph.calls} updates={graph.updates}")
+    # A run that stopped at the report write (before the wait) has no link check: it is picked up with any base, and told to
+    # run the stopped step again (`_pickup`).
+    graph = PastWait("stopped", night, "write")
     code, lines, _ = run_main([], graph, command="run")
-    oks.append(code == 0 and graph.calls == [None] and graph.updates == [{"reopen": True}])
-    details.append(f"write_report: code={code} calls={graph.calls} lines={lines}")
+    oks.append(code == 0 and graph.calls == [None] and graph.updates == [{"_pickup": True}])
+    details.append(f"stopped/write: code={code} calls={graph.calls} lines={lines}")
     for shape, base in (("cr-end", OLD_BASE + "\r"), ("lf-end", OLD_BASE + "\n"),
                         ("tab-host", OLD_BASE.replace("127.0.0.1", "127.0.\t0.1")), ("empty-query", OLD_BASE + "?#x"),
                         ("wide-slash-host", OLD_BASE.replace("127.0.0.1", "127.0.0.1" + chr(0xFF0F) + "5170"))):
-        graph, err = PastWait("write_fix_results", night), io.StringIO()
+        graph, err = PastWait("fixes", night), io.StringIO()
         with contextlib.redirect_stderr(err):
             code, lines, bases = run_main(["--resume-url", base], graph, command="run")
         oks.append(code == "SystemExit: 2" and lines == [] and bases == [] and graph.calls == []
@@ -372,7 +386,7 @@ def main():
     # reads it: the fixes write compares the links as text and would refuse it after the fix tests.
     for shape, asked, base in (("cr-night", f"{OLD_BASE}\r/{THREAD}", OLD_BASE),
                                ("empty-query-night", f"{OLD_BASE}?#x/{THREAD}", OLD_BASE + "#x")):
-        graph = PastWait("write_fix_results", asked)
+        graph = PastWait("fixes", asked)
         code, lines, _ = run_main(["--resume-url", base], graph, command="run")
         text = lines[0].get("stopped", "") if len(lines) == 1 and isinstance(lines[0], dict) else ""
         oks.append(code == 1 and text.startswith("Not picked up: --resume-url") and graph.calls == [])
@@ -399,7 +413,7 @@ def main():
             bad.write_text("" if inside is None else token + inside + token, encoding="utf-8")
             shapes.append((shape, str(bad), "ValueError"))
         for shape, typed, why in shapes:
-            graph, err = PastWait("write_fix_results", night), io.StringIO()
+            graph, err = PastWait("fixes", night), io.StringIO()
             code, lines, _ = run_main(["--key-file", typed, "--resume-url", OLD_BASE], graph, command="run", runner=True,
                                       err=err)
             text = lines[0].get("stopped", "") if len(lines) == 1 and isinstance(lines[0], dict) else ""
@@ -420,7 +434,7 @@ def main():
                                  ("base64url", b64.encode("ascii"), b64)):
             good = Path(d) / f"good-{shape}"
             good.write_bytes(data)
-            graph, err, keys = PastWait("write_fix_results", night), io.StringIO(), []
+            graph, err, keys = PastWait("fixes", night), io.StringIO(), []
             code, lines, _ = run_main(["--key-file", str(good), "--resume-url", OLD_BASE], graph, command="run",
                                       runner=True, err=err, keys=keys)
             oks.append(code == 0 and graph.calls == [None] and keys == [key] and err.getvalue() == "")

@@ -830,8 +830,8 @@ class SmokeCases(unittest.TestCase):
 
     # ---- #255: an around entry named like a key of the effect's answer (stopped, go_on) is read from the around answers, not shadowed.
     # The interpreter (engines/langgraph/interpreter.py) gives finish_run `report` = the answer of the entry ledger.report names
-    # (s.get(report_step)), stop null, and the run succeeds; for `go_on` that is what it does today. (It refuses an id `stopped`
-    # before it runs, as an engine node, so for that one the expected values are the ones the `go_on` case gives.)
+    # (s.get(report_step)), stop null, and the run succeeds; for `go_on` that is what it does today. An id `stopped` is an engine
+    # node of the interpreter, which GW38 makes the checker refuse, so the builder refuses that file (the case below).
     def renamed_submit(self, name):
         doc = self.oncall_doc(report=name)
         entry = next(e for e in doc["report"] if e["id"] == "submit")
@@ -857,8 +857,10 @@ class SmokeCases(unittest.TestCase):
         self.assertNotIn("oncall-submit", self.steps(walk))
         self.assertIsNone(self.oncall_ledger(walk)[-1]["report"])
 
-    def test_an_around_entry_named_stopped_gives_finish_run_its_answer_and_the_run_succeeds(self):
-        self.check_renamed_submit("stopped")
+    def test_an_around_entry_named_stopped_is_refused_by_the_builder_because_the_checker_refuses_the_id(self):
+        doc = self.renamed_submit("stopped")
+        with self.assertRaisesRegex(ValueError, r"the workflow file is refused: .*id stopped: the langgraph engine keeps"):
+            BUILDER.build(doc)
 
     def test_an_around_entry_named_go_on_gives_finish_run_its_answer_and_the_run_succeeds(self):
         self.check_renamed_submit("go_on")

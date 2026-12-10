@@ -582,7 +582,7 @@ def build(doc):
         out.append(b.branch("finish_run_continues", "Run finished?", "results.finish_run?.output?.continue === true", after,
                             [b.script("finish_run_stopped", "The ledger did not finish the run", "stop_record.py",
                                       {"step": static("finish_run"), "answer": js("results.finish_run"),
-                                       "raise_when_failed": static(True)})]))
+                                       "raise_when_failed": static(True), "earlier": js("results.run_stop?.stop")})]))
         return out
 
     def approval(spec, scope):

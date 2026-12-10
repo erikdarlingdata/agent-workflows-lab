@@ -376,7 +376,12 @@ def build_from(doc, sha, max_body_bytes):
                                           "workflow_name": workflow, "stop": stop,
                                           "report": s.get(report_step) if isinstance(s.get(report_step), dict) else None})
             if not mc.goes_on(f):
-                raise mc.StepStopped(f"Run not finished: {json.dumps(f)[:500]}")
+                refused = f"Run not finished: {json.dumps(f)[:500]}"
+                # #148 part 9: a run that had stopped first keeps why in the same line, in the words of `stopped`; a shared cause
+                # such as a ledger database that is down fails both, and the ledger's refusal alone hid the stop
+                why = (f". Stopped at {stop.get('step')}: {json.dumps(stop)}: {mc.step_stop_line(s.get(stop.get('step')))}"
+                       if stop is not None else "")
+                raise mc.StepStopped(refused + why)
             failed = stop is not None and stop.get("status") not in CLEAN
             return {"_finish": f, "_finished_failed": failed}
 

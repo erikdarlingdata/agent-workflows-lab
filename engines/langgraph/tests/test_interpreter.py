@@ -38,6 +38,8 @@ step saw. It prints one FLAG line for each point and exits 1 if one fails:
 - interp-first-failure-kept: of two stops in one run, finish_run gets the first failure, else the first clean stop (GW23), a
   stop in report goes to finish_run, and the pick-up runs the failed step again and then the rest of the run;
 - interp-stopped-line-says-why: the stopped line of a failure ends with mc.step_stop_line of the step's answer;
+- interp-finish-refused-after-stop: a run of workflows/morning-check.json whose write step crashes and whose ledger refuses
+  finish_run exits 1 with one stopped line that holds the ledger's refusal and the write's cause (#148 part 9);
 - interp-plant-*: a plant for each point, a copy of interpreter.py with that rule broken, which the point must catch.
 """
 
@@ -258,7 +260,17 @@ def state_key_ids_refused(module):
     refuse.append(("stop", {"doc": file_of([W, loop_of("each", [{"id": "stop", "step": "number-check", "in": "s"}])], [WRITE])}))
     accept = [(i, {"doc": file_of([W, {"id": i, "step": "number-check"}], [WRITE])}) for i in ["Stop", "stop_x", "x_", "decide"]]
     accept.append(("morning-check.json", {"path": ROOT / "workflows" / "morning-check.json"}))
-    return verdicts(module, refuse, accept, lambda n: f"a state key of the interpreter: {n}")
+    # GW38: check_workflow.py refuses these ids first, so the interpreter's own refusal (the second guard) is reached only with a
+    # checker that accepts the file. The stand-in checker says ok for any file; the real one is tested in test_engine_ids.py.
+    with tempfile.TemporaryDirectory() as d:
+        stand_in = Path(d) / "accepts_any_file.py"
+        stand_in.write_text('print(\'{"status": "ok", "continue": true, "reasons": []}\')\n', encoding="utf-8")
+        real = module.CHECKER
+        module.CHECKER = stand_in
+        try:
+            return verdicts(module, refuse, accept, lambda n: f"a state key of the interpreter: {n}")
+        finally:
+            module.CHECKER = real
 
 
 def when_null_skips(module):
@@ -613,6 +625,32 @@ def stopped_line_says_why(module):
     return stopped is not None and stopped.startswith("Stopped at x: ") and stopped.endswith(": planted"), f"stopped {stopped}"
 
 
+class RefusingLedger(Steps):
+    """The stand-in runner with a ledger that refuses finish_run, and a write step that crashes with its own cause."""
+
+    def __call__(self, name, body, tries=1):
+        answer = super().__call__(name, body, tries)
+        if name == LEDGER and body.get("call") == "finish_run":
+            return {"status": "error", "continue": False, "error": "ledger refused finish"}
+        return answer
+
+
+def finish_refused_after_stop(module):
+    """#148 part 9: the write step of workflows/morning-check.json crashes and the ledger then refuses finish_run: exit 1 with one
+    stopped line that holds the ledger's refusal and the write's cause; a run with no stop keeps the refusal alone."""
+    doc = json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8"))
+    write = "morning-check-write-report-with-ledger"
+    steps = RefusingLedger({write: {"status": "error", "continue": False, "error": "write crashed"}})
+    _, _, stopped = run(module, doc, steps)
+    calls = [c[1].get("call") for c in steps.calls if c[0] == LEDGER]
+    alone = RefusingLedger()
+    _, _, plain = run(module, doc, alone)
+    ok = (stopped is not None and stopped.startswith("Run not finished: ") and "ledger refused finish" in stopped
+          and "Stopped at write: " in stopped and stopped.endswith(": write crashed") and "finish_run" in calls
+          and plain is not None and plain.startswith("Run not finished: ") and "Stopped at" not in plain)
+    return ok, f"stopped {stopped}, plain {plain}, ledger calls {calls}"
+
+
 POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-tries-not-on-answer", tries_not_on_answer),
           ("interp-now-per-step-run", now_per_step_run), ("interp-pickup-other-file-refused", pickup_other_file_refused),
           ("interp-body-too-large", body_too_large), ("interp-report-named-by-ledger", report_named_by_ledger),
@@ -620,6 +658,7 @@ POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-trie
           ("interp-state-key-ids-refused", state_key_ids_refused), ("interp-when-null-skips", when_null_skips),
           ("interp-start-after-continues", start_after_continues), ("interp-effect-in-loop-refused", effect_in_loop_refused),
           ("interp-first-failure-kept", first_failure_kept), ("interp-stopped-line-says-why", stopped_line_says_why),
+          ("interp-finish-refused-after-stop", finish_refused_after_stop),
           ("interp-effect-runs", effect_runs), ("interp-effect-when-skips", effect_when_skips),
           ("interp-effect-picked-up", effect_picked_up), ("interp-end-skips-report", end_skips_report),
           ("interp-start-run-decision", start_run_decision), ("interp-report-before-start", report_before_start)]
@@ -744,6 +783,8 @@ PLANTS = [
     ("interp-plant-stop-line-no-cause", "interp-stopped-line-says-why",
      "                                     f\"{mc.step_stop_line(s.get(stop.get('step')))}\")\n",
      "                                     \"\")\n"),
+    ("interp-plant-finish-refusal-drops-stop", "interp-finish-refused-after-stop",
+     "                raise mc.StepStopped(refused + why)\n", "                raise mc.StepStopped(refused)\n"),
 ]
 
 

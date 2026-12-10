@@ -1,0 +1,22 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "stopped_at", "tool": "list_servers"},
+  {"id": "each", "for_each": "stopped_at.output.servers", "as": "srv", "do": [{"id": "Stop", "step": "collection-health-gate"}]}
+ ],
+ "report": [
+  {"id": "stop_x", "step": "morning-check-write-report"},
+  {"id": "x_", "step": "morning-check-write-report"},
+  {"id": "arm2", "step": "morning-check-write-report"},
+  {"id": "arm2b", "step": "morning-check-write-report"},
+  {"id": "schedule", "step": "morning-check-write-report"},
+  {"id": "decide", "step": "morning-check-write-report"},
+  {"id": "tail", "tool": "list_servers"},
+  {"id": "tail_skipped", "tool": "list_servers"},
+  {"id": "tail_continues", "tool": "list_servers"}
+ ]
+}
