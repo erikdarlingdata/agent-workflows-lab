@@ -3,7 +3,7 @@
     python engines/n8n/generate.py workflows/morning-check.json --out engines/n8n/workflows/morning-check.generated.json
 
 generate(doc) returns the export as a dict, and refuses a file that components/workflow-spec/check_workflow.py refuses. The
-wiring holds no logic, as the hand export does not: every call is an HTTP Request node to the step runner (the credential
+wiring holds no logic: every call is an HTTP Request node to the step runner (the credential
 `Step runner key`, Never Error, On Error continue) or an MCP Client node for a Lite read, every branch is an If node on the
 `continue` of the step before, and every mapping is a field expression.
 
@@ -70,7 +70,7 @@ LITE_CREDENTIAL = {"httpBearerAuth": {"id": "liteMcpToken0001", "name": "Lite MC
 HOOK_CREDENTIAL = {"httpHeaderAuth": {"id": "morningCheckHook001", "name": "Morning check webhook key"}}
 APPROVER_CREDENTIAL = {"jwtAuth": {"id": "approverKey0001", "name": "Approver key"}}
 NOW = "$now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\")"
-# the runner waits for a step as long as its limit, so n8n waits longer (the wiring test of the hand export checks the same rule)
+# the runner waits for a step as long as its limit, so n8n waits longer (wait_limit_problems of test_generate.py checks the rule)
 WAIT_MARGIN_SECONDS = 30
 # a node that retries on fail makes at least 2 and at most 5 tries in n8n, whatever maxTries is set to
 N8N_MAX_TRIES = 5
@@ -78,7 +78,7 @@ N8N_MAX_TRIES = 5
 # interpreter's stop_of reads it: an output that says ok next to a top-level error (no boolean continue) is a failure
 STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
 STOP_STATUS = "(" + json.dumps(list(STATUS_WORDS)).replace('"', "'") + ".includes($json.status) ? $json.status : 'error')"
-# the refusal answered to the approver keeps the read of the hand export (REFUSED_FIELDS of test_morning_check_workflow)
+# the refusal answered to the approver reads the status of the step's output first, then the runner's own top-level status
 REFUSED_STATUS = "$json.output?.status ?? $json.status ?? 'error'"
 # GW29 (#243): a check answer refused for its size before the check ran. The runner's 413 has `refused` body_too_large, and the
 # `body too large` Set of a call has the outcome body_too_large in its output. Any other answer, with or without an output, is a check.
@@ -255,8 +255,33 @@ class Builder:
             if given.split(".")[0] in self.go_on:
                 return self.path(given, scope) + " ?? {}"
             return self.path(given, scope)
-        rows = [f"{js(key)}: " + (js(value["value"]) if isinstance(value, dict) else self.path(value, scope)) for key, value in given.items()]
+        rows = []
+        for key, value in given.items():
+            if isinstance(value, dict) and "path" in value:
+                rows.append(f"{js(key)}: " + self.trimmed(self.path(value["path"], scope), value.get("keep"), value.get("drop")))
+            elif isinstance(value, dict):
+                rows.append(f"{js(key)}: " + js(value["value"]))
+            else:
+                rows.append(f"{js(key)}: " + self.path(value, scope))
         return "{ " + ", ".join(rows) + " }"
+
+    def trimmed(self, read, keep, drop):
+        """The records of a loop that `read` gives, cut by the rules of components/workflow-spec/project_records.py (#276): what is not a list
+        as it is, a record that is not an object as it is, `keep` filters the record's keys in the record's own order and adds none, each
+        path of `drop` removes its last part from a copy of each object on the way and changes nothing where a part is missing or is not
+        an object, and the order of the records is kept. Nothing is deleted in place, so the stored records stay whole. A key is looked
+        up with Object.keys and not Object.prototype.hasOwnProperty, since n8n's expression sandbox refuses a `.prototype` access."""
+        plain = "(v) => v !== null && typeof v === 'object' && !Array.isArray(v)"
+        without = ("(v, p) => { if (!plain(v) || !Object.keys(v).includes(p[0])) return v; "
+                   "if (p.length === 1) return Object.fromEntries(Object.entries(v).filter(([k]) => k !== p[0])); "
+                   "const inner = without(v[p[0]], p.slice(1)); "
+                   "return inner === v[p[0]] ? v : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === p[0] ? inner : x])); }")
+        cut = ("(r) => { if (!plain(r)) return r; "
+               "const kept = keep === null ? r : Object.fromEntries(Object.entries(r).filter(([k]) => keep.includes(k))); "
+               "return drop.reduce((o, p) => without(o, p), kept); }")
+        parts = [path.split(".") for path in drop or ()]
+        return (f"((records, keep, drop) => {{ if (!Array.isArray(records)) return records; const plain = {plain}; const without = {without}; "
+                f"return records.map({cut}); }})({read}, {js(keep)}, {js(parts)})")
 
     def continued(self, text, scope):
         return f"{self.answer_of(text, scope.reads_item(text))}?.output?.continue === true"
