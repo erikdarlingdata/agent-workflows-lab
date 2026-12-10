@@ -2147,6 +2147,11 @@ def inside_repo(path):
         return False
 
 
+# The stopped line of a --checkpoints path inside the repository: morning_check.py, interpreter.py and change_review.py print it (#267, #271).
+IN_REPO_STOP = ("Not run: the checkpoint file holds the claim answer of an on-call night and the approver's token of a "
+                "morning-check night, so it lives outside the repository")
+
+
 def main(argv=None, build=None, pick_up=None, ended=None):
     """The command line. `build`, `pick_up` and `ended` are the hand graph's build_graph, hand_pick_up and hand_ended when
     not given (interpreter.py gives its own)."""
@@ -2190,8 +2195,7 @@ def main(argv=None, build=None, pick_up=None, ended=None):
     # night, so a path inside the repository, where a commit could pick it up, is refused before anything is made. This is
     # the one check for morning_check.py and for interpreter.py (its main hands the command line to this main).
     if inside_repo(a.checkpoints):
-        print(json.dumps({"stopped": "Not run: the checkpoint file holds the claim answer of an on-call night and the "
-                                     "approver's token of a morning-check night, so it lives outside the repository"}))
+        print(json.dumps({"stopped": IN_REPO_STOP}))
         return 1
     # Every command (run, resume, resume --listen, state) checks the token here, before any request and before the
     # checkpoint file is opened.
