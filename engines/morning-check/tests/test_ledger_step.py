@@ -1177,6 +1177,40 @@ def check_finish_run_old_form_still_takes_the_word_of_the_caller_as_given():
     return problems
 
 
+def check_the_effect_key_calls_of_an_engine():
+    """begin_step and finish_step for a key that the engine names (the on-call submit, #133): only `go` goes on, the attempt is
+    handed back, a bad field sends nothing, and a refused finish_step is an error."""
+    problems = []
+    key = "submit:req-1"
+    begin = {"call": "begin_step", "run_key": RUN, "step_name": "oncall-submit", "effect_key": key, "stale_after_seconds": 900,
+             "take_over_stale": 1}
+    with fake_ledger() as folder:
+        out = ledger(begin)
+        problems += is_exactly("go", (out["status"], out["continue"], out["decision"], out["attempts"]), ("ok", True, "go", 1))
+        problems += is_exactly("the step name is a quoted text in the T-SQL", "@step_name = N'oncall-submit'," in calls(folder)[0]["tsql"], True)
+        out = ledger(begin)
+        problems += is_exactly("second begin", (out["status"], out["continue"], out["decision"]), ("ok", False, "in_progress"))
+        out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": 1, "step_status": "finished"})
+        problems += is_exactly("finish", (out["status"], out["continue"]), ("ok", True))
+        out = ledger(begin)
+        problems += is_exactly("done", (out["status"], out["continue"], out["decision"]), ("ok", False, "already_done"))
+        out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": 2, "step_status": "failed"})
+        problems += is_exactly("refused finish", (out["status"], out["continue"]), ("error", False))
+        sent = len(calls(folder))
+        for label, change in (("stale 0", {"stale_after_seconds": 0}), ("stale 86401", {"stale_after_seconds": 86401}), ("stale 1.5", {"stale_after_seconds": 1.5}), ("take over 2", {"take_over_stale": 2}),
+                              ("key with a quote", {"effect_key": "submit:'x"}), ("no step name", {"step_name": None}),
+                              ("step name with a quote", {"step_name": "oncall'submit"}),
+                              # review of PR 200, L3: a bool is not a whole number (True would go into the T-SQL as the text True)
+                              ("take over true", {"take_over_stale": True}), ("stale after true", {"stale_after_seconds": True})):
+            out = ledger({**begin, **change})
+            problems += is_exactly(label, (out["status"], out["continue"], len(calls(folder))), ("precondition", False, sent))
+        out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": 1, "step_status": "done"})
+        problems += is_exactly("bad step_status", (out["status"], len(calls(folder))), ("precondition", sent))
+        out = ledger({"call": "finish_step", "run_key": RUN, "effect_key": key, "attempt": True, "step_status": "failed"})
+        problems += is_exactly("attempt true", (out["status"], len(calls(folder))), ("precondition", sent))
+    return problems
+
+
 CHECKS = {name: fn for name, fn in globals().items() if name.startswith("check_")}
 
 
@@ -1191,6 +1225,25 @@ def stop_that_continues(word, message, **more):
 
 def accepts_anything(name, value):
     return value
+
+
+REAL_CHECK_VALUE = ledger_step.check_value
+REAL_WHOLE_NUMBER = ledger_step.whole_number
+
+
+REAL_N = ledger_step.n
+
+
+def n_that_leaves_the_step_name_bare(text):
+    return text if text == "oncall-submit" else REAL_N(text)
+
+
+def step_name_is_not_checked(name, value):
+    return value if name == "step_name" and isinstance(value, str) else REAL_CHECK_VALUE(name, value)
+
+
+def whole_number_takes_a_bool(name, value, low, high):
+    return value if isinstance(value, bool) and low <= value <= high else REAL_WHOLE_NUMBER(name, value, low, high)
 
 
 def key_with_the_run(doc, config):
@@ -1905,6 +1958,10 @@ DEFECTS = [
     ("the new form is never taken", "NEW_FORM_FIELDS", (), "check_finish_run_new_form_a_clean_stop_ends_succeeded"),
     ("a run_status makes the call the new form", "NEW_FORM_FIELDS", ("stop", "report", "outcomes", "run_status"),
      "check_finish_run_old_form_still_takes_the_word_of_the_caller_as_given"),
+    ("the step name is not checked against the character rule", "check_value", step_name_is_not_checked,
+     "check_the_effect_key_calls_of_an_engine"),
+    ("a bool is a whole number", "whole_number", whole_number_takes_a_bool, "check_the_effect_key_calls_of_an_engine"),
+    ("the step name goes into the T-SQL without its quotes", "n", n_that_leaves_the_step_name_bare, "check_the_effect_key_calls_of_an_engine"),
 ]
 
 
@@ -1924,7 +1981,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 107)
+        self.assertEqual(len(DEFECTS), 110)
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:
