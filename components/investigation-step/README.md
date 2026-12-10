@@ -19,7 +19,7 @@ An agent that reads data that someone else wrote can be told what to do by that 
 
 An agent that is asked "was there blocking last night" and gets no answer from a tool tends to say there was none. The collector can be down, the feature can be off, and the read can fail, and each of those looks like an empty night. So the prompt makes the agent say "could not check" for any part where a tool did not answer, and the status of the output says so, in the word of that part.
 
-An agent also writes numbers that look right and are not in the data. So every number in the write-up comes from a tool result, the evidence list gives the tool and the field for each one, and a check runs next that finds any number that no tool result holds.
+An agent also writes numbers that look right and are not in the data. So every number in the write-up comes from a tool result, the evidence list gives the tool and the field for each one, and a check runs next that finds any number that no tool result holds. An evidence value is a number, a text or true/false, copied exactly from under its field, so an empty list or object is never cited as evidence (the report step checks each cited value against the value under its field, and a word such as `empty` is not an empty list). The item with the field `status` and the value `empty`, for a part reported as empty, is the only place where `empty` is an evidence value. A number is cited as it is, `0` included: a count of `0` deadlocks is an evidence item with the value `0`. For an empty list or object in an answer that counts as data, the summary says that nothing was found in that field and names the tool and the window, with no evidence item for that field. An answer that holds only empty lists is still "could not check", and a part whose tool answered `empty` keeps its `status` item.
 
 ## Files
 
@@ -85,7 +85,7 @@ An output when the blocking tools answered and the deadlock tool had nothing col
 }
 ```
 
-The numbers above are test values.
+The numbers above are test values. The evidence list holds only numbers, texts and true/false copied from under a field. A field that holds an empty list or an empty object is never cited there: if a read had given data for blocking and a field `deadlock_severity` that holds an empty list, the summary would say that no deadlocks were found and name the tool and the window, and the evidence would have no item for `deadlock_severity`.
 
 ## For a runner
 
