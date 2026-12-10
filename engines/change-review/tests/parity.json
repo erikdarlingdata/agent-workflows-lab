@@ -6085,8 +6085,8 @@
        "sha256": "3757f508e5dc8258cd4091bad10a376c413170fc7014d3f04905acd9ebc8bc6e"
       },
       "note": {
-       "bytes": 1658,
-       "sha256": "2de461e15a84c0862870fa29e245d87b589fa9ae3011b308917f7ba0310e2a4f"
+       "bytes": 1729,
+       "sha256": "3a34eb25ef89a35ace19c9c74177c5f3c26237eac857e48525ddae6eeaf4969a"
       },
       "reasons": [
        "The note says regression, from rule regression of change-verdict."
@@ -6191,8 +6191,8 @@
        "sha256": "3757f508e5dc8258cd4091bad10a376c413170fc7014d3f04905acd9ebc8bc6e"
       },
       "note": {
-       "bytes": 1658,
-       "sha256": "2de461e15a84c0862870fa29e245d87b589fa9ae3011b308917f7ba0310e2a4f"
+       "bytes": 1729,
+       "sha256": "3a34eb25ef89a35ace19c9c74177c5f3c26237eac857e48525ddae6eeaf4969a"
       },
       "server": "lab-f"
      },
@@ -6311,8 +6311,8 @@
    ],
    "notes": {
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.json": {
-     "bytes": 5231,
-     "sha256": "52a073ba966bf6e1aea89d8f1d86a6ea502751572dc7a36af29369726c0c6b34"
+     "bytes": 5303,
+     "sha256": "79499a74919ca5c420d84691a9e1edda52f88272839f08cf0bb62b33352dc21c"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
      "bytes": 3278,
@@ -7693,8 +7693,8 @@
        "sha256": "d33978ec486f0f09c38d0772d2b650a77e1a9523854922c54e2ddccb906f9a91"
       },
       "note": {
-       "bytes": 1656,
-       "sha256": "353b6942e926489a261ae862b172fbf1dedb1bb8fd0f94d1d76abcdaad61efce"
+       "bytes": 1721,
+       "sha256": "5d872fc6804284ea52b29ecfbd5ef011161629d7374c1f040fd050b73678623f"
       },
       "reasons": [
        "The note says regression, from rule regression of change-verdict."
@@ -7799,8 +7799,8 @@
        "sha256": "d33978ec486f0f09c38d0772d2b650a77e1a9523854922c54e2ddccb906f9a91"
       },
       "note": {
-       "bytes": 1656,
-       "sha256": "353b6942e926489a261ae862b172fbf1dedb1bb8fd0f94d1d76abcdaad61efce"
+       "bytes": 1721,
+       "sha256": "5d872fc6804284ea52b29ecfbd5ef011161629d7374c1f040fd050b73678623f"
       },
       "server": "lab-f"
      },
@@ -7919,8 +7919,8 @@
    ],
    "notes": {
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.json": {
-     "bytes": 5229,
-     "sha256": "07619a2de7b6c7d8b83767d10fdc5dc514674576d7fdbf3045dcb0bd1e5de36f"
+     "bytes": 5295,
+     "sha256": "2fe600d684370d2139f9283fea4b7acfcb82b26227da2bf459f5dd68f769f25f"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
      "bytes": 3270,
