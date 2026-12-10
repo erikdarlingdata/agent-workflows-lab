@@ -3354,7 +3354,7 @@ class Graph(unittest.TestCase):
 
     def test_a_log_read_that_gave_no_answer_is_an_error_envelope_and_never_an_empty_log(self):
         log = [a["value"] for a in NODES["Log record"]["parameters"]["assignments"]["assignments"] if a["name"] == "log"][0]
-        self.assertIn("$json.output?.collection_log ?? { status: 'error'", log)
+        self.assertIn("($json.output?.collection_log) ?? { status: 'error'", log)
 
     def test_a_credential_in_the_export_is_a_name_and_a_placeholder_id(self):
         for n in WORKFLOW["nodes"]:
