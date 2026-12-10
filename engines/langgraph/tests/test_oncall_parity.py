@@ -318,14 +318,13 @@ SUBMIT_504 = "graph-submit-504"
 def submit_504_problem(module):
     """The runner's 504 of oncall-submit. The reference driver raises on it, so the graph's row is checked against the end that
     engines/langgraph/README.md names: step_failed, start_run and begin_step and then finish_run failed, no finish_step (the key
-    stays begun until its stale limit), nothing submitted, the local report written, the submit the last step."""
+    stays begun until its stale limit), nothing submitted, and the local report step and the submit the last two steps."""
     row, seen = play(case_named("submitted-report"), module, ledger=d.LedgerStub(), timed_out=("oncall-submit",))
     want = {"outcome": "step_failed", "run_status": "failed", "ledger": ["start_run", "begin_step", "finish_run"],
-            "finish_run": "failed", "submitted": None, "report written": True, "last step": "oncall-submit"}
+            "finish_run": "failed", "submitted": None, "last steps": ["oncall-write-report", "oncall-submit"]}
     got = {"outcome": row["outcome"], "run_status": row["run_status"], "ledger": [c["call"]["call"] for c in row["ledger"]],
            "finish_run": row["ledger"][-1]["call"].get("run_status") if row["ledger"] else None,
-           "submitted": row["submit_file"], "report written": row["report_md"] is not None,
-           "last step": row["calls"][-1]["step"] if row["calls"] else None}
+           "submitted": row["submit_file"], "last steps": [c["step"] for c in row["calls"]][-2:]}
     return first_difference(want, got) or order_problem(seen)
 
 
