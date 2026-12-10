@@ -1,0 +1,228 @@
+"""The generated n8n on-call export against the on-call rows (#148 part 8c, step 2).
+
+    python engines/n8n/tests/test_generated_oncall_parity.py
+
+engines/n8n/workflows/oncall.generated.json (generate.py on workflows/oncall.json) is run offline by n8n_offline.py, with the real
+steps, the replay of Lite and the recorded model of engines/oncall/tests/flow_driver.py and its recording ledger stub (the harness of
+test_oncall_workflow.py, imported), for every row of engines/oncall/tests/parity.json and for the cases that the reference driver runs
+on the same night (the driver is the reference there). The cases, their ledgers and options, STEP_OF and the two test rules are those of
+engines/langgraph/tests/test_oncall_parity.py, imported, not copied:
+
+* the stop records of a file name entry ids, so STEP_OF maps each id to the runner step name that the rows hold before the ledger sees
+  finish_run (the effect's id stands for the ledger step);
+* a null body key equals an absent key (a path to a step that did not run leaves its key out, and each step reads an absent key as null:
+  investigation-report's `investigation` and `number_check`), and the driver's free-text `message` is not compared.
+
+The run key is `n8n:<execution_id>` here and `step-runner:<execution_id>` in the rows (the one allowed difference, as in
+test_oncall_workflow.py). driver-already-succeeded runs through the export too (GW35): start_run's decision ends the run with no later
+call and no finish_run. The committed export must equal generate() of the file, and the hand wiring engines/n8n/workflows/oncall.json
+stays the default of test_oncall_workflow.py (part 9 removes it).
+"""
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(ROOT / "engines" / "n8n"))
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "engines" / "langgraph" / "tests"))
+import generate  # noqa: E402
+import n8n_offline  # noqa: E402
+import test_oncall_parity as lg  # noqa: E402  (the rows, the cases, STEP_OF and the test rules of the LangGraph on-call test)
+import test_oncall_workflow as hand  # noqa: E402  (the ledger hook of the hand wiring's test: ledger_step over the recording stub)
+
+d = lg.d
+SOURCE = ROOT / "workflows" / "oncall.json"
+COMMITTED = ROOT / "engines" / "n8n" / "workflows" / "oncall.generated.json"
+DOC = json.loads(SOURCE.read_bytes().decode("utf-8"))
+EXPORT = generate.generate(DOC)
+START = "Run by webhook"
+ENGINE = "n8n"
+REFERENCE_ENGINE = lg.REFERENCE_ENGINE
+TIMED_OUT = hand.TIMED_OUT
+CONFIG = d.oc.load_config()
+PRE_START_STOPS = ("pick, stop", "claim, stop")
+
+
+def runner_names(body):
+    """The ledger body with the stop's step as the runner step name that the rows hold (STEP_OF of the LangGraph on-call test)."""
+    stop = body.get("stop")
+    if isinstance(stop, dict) and stop.get("step") in lg.STEP_OF:
+        return {**body, "stop": {**stop, "step": lg.STEP_OF[stop["step"]]}}
+    return body
+
+
+def outcome_of(offline, finished, started):
+    """The outcome of the run, as the driver words it: the stop's word, the submit's word for a run that went through, ledger_failed for a
+    refused finish_run or start_run. `finished` is the finish_run (body, answer) or None, `started` the start_run answer or None."""
+    seen = lambda name: (offline.seen.get(name) or {}).get("items") or []  # noqa: E731
+    if finished is not None:
+        body, answer = finished
+        if (answer.get("output") or {}).get("status") != "ok":
+            return "ledger_failed"
+        if body["stop"] is None:
+            return (((seen("submit") or [{}])[0].get("output")) or {}).get("outcome")
+        return body["stop"]["outcome"]
+    if started is not None:  # start_run was refused (ledger_failed) or answered already_succeeded: the stop of `Start run, stop`
+        return ((seen("Start run, stop") or [{"stop": {}}])[0]["stop"].get("outcome")) or "ledger_failed"
+    for name in PRE_START_STOPS:  # a stop before start_run ends the run with that stop's word
+        if seen(name):
+            return seen(name)[0]["stop"].get("outcome")
+    return None
+
+
+def make_run_flow(seen_order, overrides=None):
+    """flow_driver.run_flow's place: one run of the generated export. `overrides` gives the whole answer of a step by name (a runner
+    timeout). seen_order gets the order of the last run: each step and each ledger call by name, as test_oncall_parity's order check reads."""
+    def run_flow(env, ledger, execution_id, plants=()):
+        run = {"calls": [], "outcome": None, "run_status": None, "run_key": f"{ENGINE}:{execution_id}"}
+        order, ends = [], {"started": None, "finished": None}
+
+        def step(name, body):
+            if name == "run-ledger":
+                order.append("ledger:" + str(body.get("call")))
+                body = runner_names(body)
+                answer = hand.ledger_answer(ledger, body)
+                if body["call"] == "start_run" and not answer["continue"]:
+                    ends["started"] = answer
+                if body["call"] == "finish_run":
+                    ends["finished"] = (body, answer)
+                    if answer["output"]["status"] == "ok":
+                        run["run_status"] = ledger.calls[-1]["answer"]["run_status"]
+                return answer
+            if overrides and name in overrides:
+                doc = overrides[name]
+            else:
+                if name == "investigation-step":
+                    model = env["case"].model or d.model_text(67300)
+                    env["models"].mkdir(parents=True, exist_ok=True)
+                    (env["models"] / f"{body['finding']['id']}.json").write_text(json.dumps(model(body["finding"])), encoding="utf-8")
+                # a status other than 200 is no stop of the run: the HTTP Request node has Never Error and reads the body as the answer
+                http_status, doc = d.step_runner.run_step(env["steps"][name], name, json.dumps(body).encode("utf-8"), d.ROOT,
+                                                          config_path=env["step_configs"].get(name, env["runner_config"]))
+            order.append(name)
+            run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc.get("continue")})
+            if name == "investigation-request-pick" and env["case"].preclaim and doc["output"].get("continue"):
+                d.lite_call(env, d.oc.CLAIM_TOOL, {"request_id": doc["output"]["request"]["request_id"], "agent_id": "another-agent"})
+            return doc
+
+        def lite(tool, arguments):
+            arguments = json.loads(arguments) if isinstance(arguments, str) else arguments
+            answer = d.lite_call(env, tool, arguments)
+            order.append("lite:" + tool)
+            run["calls"].append({"step": "lite:" + tool, "body": arguments, "answer": answer, "continue": None})
+            return answer
+
+        offline = n8n_offline.Run(EXPORT, step, lite, execution_id)
+        offline.run(start=START, item={"body": {"families": CONFIG["families"], "max_brief_bytes": CONFIG["max_brief_bytes"]}})
+        run["outcome"] = outcome_of(offline, ends["finished"], ends["started"])
+        seen_order[:] = order
+        return run
+    return run_flow
+
+
+def play(case, ledger=None, overrides=None, **options):
+    """One run of the case through the driver's play() with the export in place of run_flow (play() and second_run_setup() call the
+    module's run_flow, so the export takes its place for this run only)."""
+    seen = []
+    reference = d.run_flow
+    d.run_flow = make_run_flow(seen, overrides)
+    try:
+        return d.play(case, ledger=ledger, **options), seen
+    finally:
+        d.run_flow = reference
+
+
+def succeeded_before():
+    """A ledger whose runs hold both run keys of the execution id of lg.ALREADY_RUN as succeeded (the reference's and this export's)."""
+    ledger = d.LedgerStub()
+    for engine in (REFERENCE_ENGINE, ENGINE):
+        ledger.runs[f"{engine}:{lg.ALREADY_RUN}"] = "succeeded"
+    return ledger
+
+
+# the driver cases of the LangGraph on-call test, with the ledger that holds this export's run key where it matters
+DRIVER_CASES = {**lg.DRIVER_CASES, "driver-already-succeeded": ("submitted-report", succeeded_before, {"execution_id": lg.ALREADY_RUN})}
+
+
+def row_problems(name):
+    """One case through the export, compared with the rows or with the driver's own run. Returns a list of problems."""
+    try:
+        if name in DRIVER_CASES:
+            case, ledger, options = DRIVER_CASES[name]
+            want = d.play(lg.case_named(case), ledger=ledger(), **options)
+            got, seen = play(lg.case_named(case), ledger=ledger(), **options)
+        elif name == lg.SECOND_RUN:
+            want = lg.FIXTURE["cases"][name]
+            got, seen = play(lg.case_named("submitted-report"), after=d.second_run_setup)
+        else:
+            want = lg.FIXTURE["cases"][name]
+            got, seen = play(lg.case_named(name))
+    except Exception as e:  # noqa: BLE001  (a run that raises is a failed case with its error)
+        return [f"{name}: the run raised {e.__class__.__name__}: {str(e)[:200]}"]
+    problems = hand.differences(name, lg.for_file(lg.engine_neutral(got, ENGINE)), lg.for_file(lg.engine_neutral(want, REFERENCE_ENGINE)))
+    order = lg.order_problem(seen)
+    return problems + ([f"{name}: {order}"] if order else [])
+
+
+class Folder(unittest.TestCase):
+    """The folder that main() of the LangGraph test makes for driver-write-fails: a file at the report folder's path."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        blocked = Path(cls.tmp.name) / "reports"
+        blocked.write_text("a file where the report folder goes\n", encoding="utf-8")
+        lg.WRITE_BLOCKED["reports"] = str(blocked)
+
+    @classmethod
+    def tearDownClass(cls):
+        lg.WRITE_BLOCKED.clear()
+        cls.tmp.cleanup()
+
+
+class GeneratedFile(unittest.TestCase):
+    def test_the_committed_export_is_what_generate_makes_of_the_file(self):
+        self.assertEqual(COMMITTED.read_bytes(), generate.render(EXPORT))
+
+    def test_the_committed_export_has_unix_line_ends(self):
+        self.assertNotIn(b"\r", COMMITTED.read_bytes())
+
+
+class Rows(Folder):
+    def test_every_row_of_the_fixture_runs_through_the_export(self):
+        for name in list(lg.FIXTURE["cases"]):
+            with self.subTest(case=name):
+                self.assertEqual(row_problems(name), [])
+
+    def test_every_case_of_the_reference_driver_runs_through_the_export(self):
+        for name in DRIVER_CASES:
+            with self.subTest(case=name):
+                self.assertEqual(row_problems(name), [])
+
+    def test_a_run_that_was_already_succeeded_ends_at_start_run_with_no_later_call_and_no_finish_run(self):
+        """GW35: start_run's decision already_succeeded ends the run right there, with the outcome already_succeeded."""
+        case, ledger, options = DRIVER_CASES["driver-already-succeeded"]
+        got, seen = play(lg.case_named(case), ledger=ledger(), **options)
+        self.assertEqual(seen[-1], "ledger:start_run")
+        self.assertEqual([c["call"]["call"] for c in got["ledger"]], ["start_run"])
+        self.assertEqual((got["outcome"], got["run_status"]), ("already_succeeded", None))
+
+    def test_a_submit_that_the_runner_timed_out_stops_with_the_runner_made_stop_and_keeps_the_key_begun(self):
+        """The runner's 504 (output null): n8n reads its body as the answer, so the run sends finish_run failed with the runner-made stop
+        and no finish_step. The reference driver raises on it (the same end as test_oncall_workflow.py keeps)."""
+        ledger = d.LedgerStub()
+        got, seen = play(lg.case_named("submitted-report"), ledger=ledger, overrides={"oncall-submit": TIMED_OUT})
+        self.assertEqual([c["call"]["call"] for c in got["ledger"]], ["start_run", "begin_step", "finish_run"])
+        self.assertEqual(got["ledger"][-1]["call"]["stop"], {"step": "oncall-submit", "status": "error", "outcome": None})
+        self.assertEqual((got["outcome"], got["run_status"], got["submit_file"]), (None, "failed", None))
+        self.assertEqual(ledger.steps[next(iter(ledger.steps))]["status"], "started")
+        self.assertIsNone(lg.order_problem(seen))
+
+
+if __name__ == "__main__":
+    unittest.main()
