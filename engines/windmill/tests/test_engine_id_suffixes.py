@@ -142,6 +142,8 @@ def suffix_problems(check):
     bad = []
     for doc, section, made, ids in built_pairs():
         for mid in sorted(made):
+            if check.engine_id_reason(mid):
+                continue  # a fixed name of the builder that starts like an id of the file (report_runs, after report): test_engine_ids.py
             bases = [i for i in ids if mid.startswith(i + "_")]
             if not refused_for(check, with_extra(doc, section, tool(mid), False), mid, bases):
                 bad.append(mid)
