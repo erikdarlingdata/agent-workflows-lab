@@ -13,6 +13,9 @@ only, and the cases that run Node.js are skipped without node.
 import copy
 import io
 import json
+import os
+import re
+import tempfile
 import shutil
 import subprocess
 import unittest
@@ -247,10 +250,62 @@ def whole_body_problems(flow, doc):
     return problems
 
 
+def hand_expressions():
+    return [t["expr"] for m in hand_walk(HAND["value"]["modules"]) for t in transforms(m).values() if t["type"] == "javascript"]
+
+
+def spacing_problems(flow):
+    """A retry waits as long as the hand flow's retries do (GW9: 2 seconds)."""
+    hand = {m["retry"]["constant"]["seconds"] for m in hand_walk(HAND["value"]["modules"]) if "retry" in m}
+    return [f"{m['id']}: a retry {m['retry']['constant']['seconds']} seconds apart, the hand flow's is {sorted(hand)}"
+            for m in walk(flow["value"]["modules"]) if "retry" in m and {m["retry"]["constant"]["seconds"]} != hand]
+
+
+# The clock of the hand flow, which the step that has $now takes once per run of the step (GW7).
+CLOCK = "new Date().toISOString().replace(/\\.\\d+Z$/, 'Z')"
+
+
+def now_problems(flow, doc):
+    """Each $now of the file is read from the clock module of its own step (`<id>_now`, the hand flow's clock), in the step and in the
+    wait that builds the step's input again, and never from the clock of the run (run_at)."""
+    problems = [] if any(CLOCK in expr for expr in hand_expressions()) else ["the hand flow has no clock of this form"]
+    everything = list(walk(flow["value"]["modules"]))
+    for e in doc_entries(doc):
+        if "step" not in e or not isinstance(e.get("in"), dict):
+            continue
+        for key, spec in e["in"].items():
+            if spec != "$now":
+                continue
+            clock = next((x for x in everything if x["id"] == e["id"] + "_now"), None)
+            if clock is None or CLOCK not in transforms(clock)["value"]["expr"]:
+                problems.append(f"{e['id']}: no clock module of its own in the form of the hand flow's")
+            read = re.compile(rf"\b{key}: results\.(?:[A-Za-z0-9_]+\?\.)*{e['id']}_now\?\.now\b")
+            bodies = [transforms(x)["body"]["expr"] for x in everything if x["id"] in (e["id"], e["id"] + "_call")
+                      and x["value"]["type"] == "rawscript"]
+            if doc.get("approval", {}).get("after") == e["id"]:
+                bodies.append(transforms(next(x for x in everything if x["id"] == "wait_for_approval"))["rebuild"]["expr"])
+            problems += [f"{e['id']}: {key} is not read from {e['id']}_now" for body in bodies if not read.search(body)]
+    return problems
+
+
+def ledger_stop_problems(flow):
+    """A ledger that did not start or finish the run fails the job (rule 6): both stop records raise."""
+    return [f"{mid}: a stop record that does not raise for a failed stop" for mid in ("start_run_stopped", "finish_run_stopped")
+            if transforms(find(flow, mid))["raise_when_failed"]["value"] is not True]
+
+
+def identity_problems(flow):
+    """The window gets the execution id of the run, which run_window.py checks (GW3: 1 to 40 letters and digits), and the engine."""
+    body = transforms(find(flow, "window"))["body"]["expr"]
+    return [f"window: {want} is not in the body" for want in ("execution_id: results.engine_run?.execution_id", 'engine: "windmill"')
+            if want not in body]
+
+
 def all_problems(flow, doc, report_first):
     return (module_problems(flow, doc) + call_problems(flow, doc) + transform_problems(flow) + loop_problems(flow)
             + wait_problems(flow) + stop_problems(flow, report_first) + finish_problems(flow) + continue_problems(flow)
-            + setting_problems(flow) + whole_body_problems(flow, doc))
+            + setting_problems(flow) + whole_body_problems(flow, doc) + spacing_problems(flow) + now_problems(flow, doc)
+            + ledger_stop_problems(flow) + identity_problems(flow))
 
 
 def printed_flow():
@@ -320,7 +375,7 @@ class Smoke(Walk):
     def script(self, m, file, given):
         if file == "set_fields.py":
             return given["value"]
-        if file == "engine_run.py":
+        if file == "built_engine_run.py":
             return {"execution_id": "abc", "resume_url": "wm/resume", "run_key": "windmill:abc", "run_at": "2026-12-05T06:00:00Z"}
         if file == "runner_step.py":
             self.calls.append((given["step"], given["body"]))
@@ -376,6 +431,8 @@ class SmokeCases(unittest.TestCase):
         walk = self.run_flow(BUILDER.build(DOC), {})
         steps = [s for s, _ in walk.calls]
         self.assertEqual(steps[0], "morning-check-run-window")
+        window = walk.calls[0][1]
+        self.assertEqual((window["execution_id"], window["engine"]), ("abc", "windmill"))
         ledger = [b for s, b in walk.calls if s == "run-ledger"]
         self.assertEqual([b["call"] for b in ledger], ["start_run", "finish_run"])
         self.assertEqual(ledger[0]["run_key"], "k")
@@ -639,6 +696,58 @@ class RuleCases(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "named iter"):
             BUILDER.build(doc)
 
+    def test_the_builder_refuses_a_constant_that_is_not_finite_and_a_body_key_that_sets_a_prototype(self):
+        for bad in (float("nan"), float("inf")):
+            doc = copy.deepcopy(DOC)
+            next(e for e in doc["parts"] if e["id"] == "window")["in"]["rerun"] = {"value": bad}
+            with self.assertRaises(ValueError):
+                BUILDER.build(doc)
+        doc = copy.deepcopy(DOC)
+        next(e for e in doc["parts"] if e["id"] == "window")["in"]["__proto__"] = "$run.rerun"
+        with self.assertRaisesRegex(ValueError, "plain name"):
+            BUILDER.build(doc)
+
+    def push_with(self, doc, *flags):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "workflow.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(doc, handle)
+            out = io.StringIO()
+            code = PUSH.main(["push", "--workflow", path, *flags], out)
+        return code, out.getvalue()
+
+    def test_push_says_why_a_file_cannot_be_built_and_refuses_a_name_with_no_hand_flow_and_an_input_named_iter(self):
+        doc = copy.deepcopy(DOC)
+        doc["input"] = list(doc.get("input", [])) + ["iter"]
+        code, text = self.push_with(doc, "--print")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be built", text)
+        self.assertIn("named iter", text)
+        self.assertNotIn("Traceback", text)
+        doc = copy.deepcopy(DOC)
+        doc["workflow"] = "no-such-flow"
+        code, text = self.push_with(doc, "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("no hand flow of the name 'no_such_flow'", text)
+
+    def test_the_hand_flow_engine_run_gives_what_it_gave_and_only_the_built_flows_own_script_gives_the_run_key_and_time(self):
+        keys = {"WM_ROOT_FLOW_JOB_ID": "12345678-aaaa-bbbb-cccc-1234567890ab", "WM_BASE_URL": "http://wm.test/", "WM_WORKSPACE": "lab"}
+        old = {k: os.environ.get(k) for k in keys}
+        os.environ.update(keys)
+        try:
+            hand = load(FLOW_DIR / "engine_run.py", "engine_run_hand").main()
+            built = load(FLOW_DIR / "built_engine_run.py", "engine_run_built").main()
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertEqual(sorted(hand), ["execution_id", "resume_url"])
+        self.assertEqual(built["run_key"], "windmill:12345678aaaabbbbcccc1234567890ab")
+        self.assertRegex(built["run_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual({k: built[k] for k in hand}, hand)
+
     def test_the_path_rule_takes_a_whole_body_that_ends_in_an_empty_object(self):
         self.assertEqual(BUILDER.plain_problems("results.a?.output?.gate_input ?? {}"), [])
         self.assertNotEqual(BUILDER.plain_problems("results.a?.output?.gate_input ?? { x: 1 }"), [])
@@ -724,6 +833,37 @@ class RuleCases(unittest.TestCase):
             body = transforms(find(flow, "gate"))["body"]
             body["expr"] = body["expr"][:-len(" ?? {}")]
         self.assertTrue(self.planted(bare, lambda f: whole_body_problems(f, DOC)))
+
+    def test_plant_a_now_from_the_clock_of_the_run_is_caught_by_the_now_rule(self):
+        self.assertIn("approvals_now", ids_of(self.FLOW))
+
+        def run_clock(flow):
+            body = transforms(find(flow, "approvals"))["body"]
+            body["expr"] = body["expr"].replace("results.approvals_now?.now", "results.engine_run?.run_at")
+        self.assertTrue(self.planted(run_clock, lambda f: now_problems(f, DOC)))
+
+        def rebuild(flow):
+            body = transforms(find(flow, "wait_for_approval"))["rebuild"]
+            body["expr"] = body["expr"].replace("results.approvals_now?.now", "results.engine_run?.run_at")
+        self.assertTrue(self.planted(rebuild, lambda f: now_problems(f, DOC)))
+
+    def test_plant_a_ledger_stop_that_does_not_raise_is_caught_by_the_ledger_stop_rule(self):
+        for mid in ("start_run_stopped", "finish_run_stopped"):
+            def goes_on(flow, mid=mid):
+                transforms(find(flow, mid))["raise_when_failed"]["value"] = False
+            with self.subTest(stop=mid):
+                self.assertTrue(self.planted(goes_on, ledger_stop_problems))
+
+    def test_plant_a_retry_with_no_spacing_is_caught_by_the_spacing_rule(self):
+        for mid in ("write", "wait_for_approval"):
+            with self.subTest(module=mid):
+                self.assertTrue(self.planted(lambda f, mid=mid: find(f, mid)["retry"]["constant"].update(seconds=0), spacing_problems))
+
+    def test_plant_a_window_with_no_execution_id_is_caught_by_the_identity_rule(self):
+        def none(flow):
+            body = transforms(find(flow, "window"))["body"]
+            body["expr"] = body["expr"].replace(", execution_id: results.engine_run?.execution_id", "")
+        self.assertTrue(self.planted(none, identity_problems))
 
     def test_plant_a_print_that_differs_is_caught_by_the_print_rule(self):
         _, printed = printed_flow()

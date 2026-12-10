@@ -931,11 +931,16 @@ def built_flow(workflow_file):
     if verdict.get("continue") is not True:
         raise ApiError("the workflow file is refused by check_workflow.py: " + "; ".join(verdict.get("reasons") or [verdict.get("status", "?")]))
     doc = json.loads(Path(workflow_file).read_text(encoding="utf-8"))
-    return doc["workflow"].replace("-", "_"), load_module("workflow_flow", HERE / "workflow_flow.py").build(doc)
+    try:
+        return doc["workflow"].replace("-", "_"), load_module("workflow_flow", HERE / "workflow_flow.py").build(doc)
+    except ValueError as problem:
+        raise ApiError(f"the workflow file cannot be built: {problem}") from None
 
 
 def flows(workflow_file=None):
     built = built_flow(workflow_file) if workflow_file else None
+    if built and not (TREE / f"{built[0]}.flow" / "flow.json").is_file():
+        raise ApiError(f"there is no hand flow of the name {built[0]!r} for the built flow to take the place of, so nothing would be pushed")
     for flow_file in sorted(TREE.glob("*.flow/flow.json")):
         name = flow_file.parent.name[: -len(".flow")]
         if built and built[0] == name:

@@ -170,7 +170,7 @@ class Builder:
         if isinstance(v, dict):
             if set(v) != {"value"} or isinstance(v["value"], (dict, list)):
                 raise ValueError(f"a constant is {{\"value\": <text, number, true, false or null>}}, not {v!r}")
-            return json.dumps(v["value"])
+            return json.dumps(v["value"], allow_nan=False)
         return self.path(v, scope, now_id)
 
     def body(self, spec, scope, now_id=None, drop=()):
@@ -182,7 +182,7 @@ class Builder:
             return self.path(spec, scope, now_id) + (" ?? {}" if spec.split(".")[0] in self.go_on else "")
         pairs = []
         for key, v in spec.items():
-            if not re.fullmatch(NAME, key):
+            if not re.fullmatch(NAME, key) or key == "__proto__":
                 raise ValueError(f"the key {key!r} of an input map is not a plain name")
             if key not in drop:
                 pairs.append(f"{key}: {self.value(v, scope, now_id)}")
@@ -314,13 +314,15 @@ class Builder:
 def build(doc):
     """The flow (summary, description, value, schema) of a workflow file."""
     b = Builder(doc)
+    if "iter" in doc.get("input", []):
+        raise ValueError("a manual-run input named iter is refused: flow_input.iter is the item of a loop inside a loop")
     for section in (doc["parts"], doc["report"], doc.get("approval", {}).get("then", [])):
         for e in section:
             if e["id"] in RESERVED:
                 raise ValueError(f"the id {e['id']!r} is one of the builder's own")
     ledger, name = doc["ledger"], doc["workflow"]
     top = Scope()
-    modules = [b.script("engine_run", "Run ids", "engine_run.py", {})]
+    modules = [b.script("engine_run", "Run ids", "built_engine_run.py", {})]
     top.defs.append("engine_run")
     k = next(i for i, e in enumerate(doc["parts"]) if e["id"] == ledger["start_after"])
     pre, post = doc["parts"][:k + 1], doc["parts"][k + 1:]
