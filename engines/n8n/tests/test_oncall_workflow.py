@@ -20,6 +20,7 @@ end (R5: the ledger takes failed while a step is started), and case_submit_timed
 """
 import copy
 import json
+import random
 import re
 import sys
 import unittest
@@ -300,6 +301,179 @@ def case_failed_log_read(wf, mode):
                                   {collector: {"status": "error", "message": LOG_TEXT[mode]} for collector in reads})
 
 
+LOG_PREFIX = flow_driver.step_records.NO_LOG + ": "
+LOG_CUT = 1224  # the cut of the node, in code points: lite_to_gate cuts at 200 after it hides the token (the morning-check export too)
+BREAKS = ["\n", "\r\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", " ", " "]  # every break the node splits on
+BLANKS = ["", " ", "\t", " ", " ", " ", "　", "\x1f", "\x85", " ", "\n"]
+NOT_BLANK = ["﻿", "​"]  # str.strip of Python does not take these as blank, and the node's pattern does not either
+GOOD_LOG = {"status": "ok", "runs": [{"run_id": 1, "outcome": "ok"}]}
+
+
+def fixed_answers():
+    """The answers of the runner to one log read, by name: the branches of the node, one at a time and the edges of each."""
+    long_line = "z" * (LOG_CUT + 76)
+    answers = {
+        "a good answer with collection_log": {"status": "ok", "continue": True, "output": {"collection_log": GOOD_LOG, "messages": ["m"]}},
+        "a good answer, a failed tail and an error beside it": {"output": {"collection_log": GOOD_LOG}, "stderr_tail": "a\nb", "error": "e"},
+        "an empty collection_log": {"output": {"collection_log": {}, "messages": ["the log is empty"]}},
+        "an empty collection_log and no line": {"output": {"collection_log": {}}},
+        "a null collection_log": {"output": {"collection_log": None, "messages": ["gone"]}},
+        "a collection_log that is an empty list": {"output": {"collection_log": [], "messages": ["gone"]}},
+        "a collection_log that is empty text": {"output": {"collection_log": "", "messages": ["gone"]}},
+        "a collection_log that is zero": {"output": {"collection_log": 0, "messages": ["gone"]}},
+        "a collection_log that is text": {"output": {"collection_log": "x"}},
+        "one message": {"output": {"messages": ["the log tool refused the read"]}},
+        "several messages": {"output": {"messages": ["one", "two", "three"]}},
+        "messages with blank ones between": {"output": {"messages": ["one", " ", "", "\t　", "two", "\x1f"]}},
+        "messages that are only blank": {"output": {"messages": [" ", "", " "]}, "stderr_tail": "from stderr"},
+        "messages that are not text": {"output": {"messages": [3, None, ["a"], {"b": 1}, True, "kept"]}},
+        "messages that are not text, nothing else": {"output": {"messages": [3, None]}, "error": "the error"},
+        "messages the blank test does not take": {"output": {"messages": ["one", *NOT_BLANK, "two"]}},
+        "messages that are not a list": {"output": {"messages": "not a list"}, "stderr_tail": "tail"},
+        "messages with a long line": {"output": {"messages": [long_line]}},
+        "messages that join past the cut": {"output": {"messages": ["a" * 1000, "b" * 400]}},
+        "an astral line past the cut": {"output": {"messages": ["\U0001F600" * (LOG_CUT + 1)]}},
+        "a line of exactly the cut": {"output": {"messages": ["y" * LOG_CUT]}},
+        "a line one past the cut": {"output": {"messages": ["y" * (LOG_CUT + 1)]}},
+        "no messages": {"output": {"messages": []}, "stderr_tail": "only the tail"},
+        "no messages key": {"output": {"other": 1}, "error": "runner error"},
+        "output null": {"output": None, "stderr_tail": "Traceback\n  File x\nValueError: why", "error": "no json"},
+        "output missing": {"stderr_tail": "one\ntwo"},
+        "output is a list": {"output": ["a"], "stderr_tail": "t"},
+        "output is text": {"output": "text", "error": "e"},
+        "stderr_tail with several lines": {"stderr_tail": "first\nsecond\nthird"},
+        "stderr_tail with blank lines": {"stderr_tail": "first\n\n  \nlast\n\n \t\n"},
+        "stderr_tail that is only blank": {"stderr_tail": " \n\n\t", "error": "the error"},
+        "stderr_tail with CRLF": {"stderr_tail": "a\r\nb\r\n\r\n"},
+        "stderr_tail that is not text": {"stderr_tail": 5, "error": "e"},
+        "stderr_tail that is a list": {"stderr_tail": ["a", "b"]},
+        "stderr_tail empty": {"stderr_tail": "", "error": "e"},
+        "an error that is text": {"error": "the runner refused"},
+        "an error that is blank": {"error": "  \t"},
+        "an error that is empty text": {"error": ""},
+        "an error that is an object with a message": {"error": {"message": "the call threw"}},
+        "an error that is an object with no message": {"error": {"code": 5}},
+        "an error that is a list": {"error": ["a"]},
+        "an error that is a number": {"error": 5},
+        "an error that is null": {"error": None},
+        "a long error": {"error": long_line},
+        "a long last line of stderr_tail": {"stderr_tail": "short\n" + long_line},
+        "nothing at all": {},
+        "status and continue only": {"status": "error", "continue": False},
+        "null": None,
+        "a list": ["a list"],
+        "an empty list": [],
+        "text": "an answer that is text",
+        "a number": 7,
+        "true": True,
+    }
+    for i, sep in enumerate(BREAKS):
+        answers[f"stderr_tail broken by break {i}"] = {"stderr_tail": f"first{sep}middle{sep}last{sep}{sep}"}
+        answers[f"stderr_tail with a blank line between break {i}"] = {"stderr_tail": f"first{sep}{sep}last"}
+    for i, blank in enumerate(BLANKS):
+        answers[f"stderr_tail with blank {i} as the last line"] = {"stderr_tail": f"real\n{blank}"}
+        answers[f"an error that is blank {i}"] = {"error": blank, "stderr_tail": blank}
+    return answers
+
+
+def generated_answers(count, seed=218):
+    """`count` answers made from the same parts with a fixed seed: the same answers on every run."""
+    rng = random.Random(seed)
+    words = ["alpha", "the log tool refused the read", "back\\slash", "tab\there", "café", "\U0001F600\U0001F4A5", "a;b", "x" * 300,
+             "q" * 1300, "﻿bom", "​", "end."]
+
+    def text():
+        return rng.choice(words + BLANKS + NOT_BLANK)
+
+    def messages():
+        return [rng.choice([text(), text(), 3, None, ["a"], {"k": "v"}, True]) for _ in range(rng.randint(0, 4))]
+
+    def tail():
+        return rng.choice(BREAKS).join(text() for _ in range(rng.randint(0, 4))) + rng.choice(["", "\n", "\r\n", "\n\n"])
+
+    def error():
+        return rng.choice([text(), text(), {"message": text()}, {"message": 5}, {"code": 1}, None, 5, ["e"]])
+
+    def output():
+        kind = rng.randrange(8)
+        if kind == 0:
+            return None
+        if kind == 1:
+            return rng.choice(["text", 5, ["a"], True])
+        out = {}
+        if rng.random() < 0.7:
+            out["messages"] = messages() if rng.random() < 0.9 else rng.choice(["m", 3, None, {}])
+        if kind == 2:
+            out["collection_log"] = rng.choice([GOOD_LOG, {}, [], "", 0, None, "x", {"status": "empty", "runs": []}, [1], False])
+        return out
+
+    made = []
+    for _ in range(count):
+        if rng.random() < 0.05:
+            made.append(rng.choice([None, [1, 2], "text", 5, True, []]))
+            continue
+        answer = {}
+        if rng.random() < 0.9:
+            answer["output"] = output()
+        if rng.random() < 0.6:
+            answer["stderr_tail"] = tail() if rng.random() < 0.9 else rng.choice([5, None, ["a"]])
+        if rng.random() < 0.6:
+            answer["error"] = error()
+        if rng.random() < 0.3:
+            answer["status"] = "error"
+        made.append(answer)
+    return made
+
+
+def entry_problems(answer, got, want):
+    """How the entry of the export (got) differs from the one the driver writes (want), for one answer. The driver writes the text of
+    #192 with the escapes of mc.shown and no cut, and lite_to_gate hides the token and cuts at 200 after it reads the entry; the node
+    writes the raw line cut at 1224 code points. So the text of the node, escaped as the driver escapes, is the driver's text, up to
+    the cut."""
+    if want != flow_driver.step_records.failed_log(answer):  # a collection_log that the answer gave: kept as it is, by both
+        return [] if got == want else [f"the collection_log is {got!r}, the driver keeps {want!r}"]
+    if not (isinstance(got, dict) and set(got) == {"status", "message"} and isinstance(got["message"], str)
+            and got["message"].startswith(LOG_PREFIX)):
+        return [f"the entry is {got!r}, the driver writes {want!r}"]
+    body = got["message"][len(LOG_PREFIX):]
+    line = flow_driver.step_records.stop_line(answer) or flow_driver.step_records.NO_STOP_LINE
+    shown = LOG_PREFIX + flow_driver.step_records.mc.shown(body)
+    cut = len(line) > LOG_CUT
+    if got["status"] != want["status"]:
+        return [f"the status is {got['status']!r}, the driver writes {want['status']!r}"]
+    if cut and len(body) != LOG_CUT:
+        return [f"the line is cut at {len(body)} code points, not {LOG_CUT}"]
+    if (not cut and shown != want["message"]) or (cut and not want["message"].startswith(shown)):
+        return [f"the text is {got['message'][:120]!r}, the driver writes {want['message'][:120]!r}"]
+    return []
+
+
+def evaluate_logs(wf, answers):
+    """The entry of "Lite to gate input" for each answer: the node's jsonBody evaluated by `node` (one process for all of them), with a
+    Window answer of one log read and `$json.logs` holding the one answer."""
+    body = node(wf, "Lite to gate input")["parameters"]["jsonBody"]
+    window = {"Window": {"executed": True, "items": [
+        {"output": {"entry": {"collection_logs": {}}, "log_reads": [{"collector": "c1"}]}}]}}
+    ev = n8n_offline.Evaluator()
+    try:
+        return [json.loads(ev.value(body, {"logs": [a]}, window, "Aggregate", "e1"))["collection_logs"]["c1"] for a in answers]
+    finally:
+        ev.close()
+
+
+def case_failed_log_answers(wf):
+    """#218: the entry that the export writes for one log read is the entry that the driver writes (flow_driver.log_entry: the
+    collection_log of the answer, else step_records.failed_log), for a fixed list of answers and a few hundred made with a fixed seed."""
+    fixed = fixed_answers()
+    answers = list(fixed.values()) + generated_answers(400)
+    names = list(fixed) + [f"generated {i}" for i in range(400)]
+    problems = []
+    for name, answer, got in zip(names, answers, evaluate_logs(wf, answers)):
+        for p in entry_problems(answer, got, flow_driver.log_entry(copy.deepcopy(answer))):
+            problems.append(f"{name} {json.dumps(answer)[:100]}: {p}")
+    return problems[:6] + ([f"... {len(problems)} answers differ"] if problems else [])
+
+
 NOT_SENT = {
     "submit_refused": {"status": "error", "continue": False, "outcome": "submit_refused"},
     "submit_not_served": {"status": "precondition", "continue": False, "outcome": "submit_not_served"},
@@ -489,6 +663,11 @@ def bare_log_text(wf):
     p["jsonBody"] = text
 
 
+def log_replace(old, new):
+    """A change of the failed-log expression of "Lite to gate input" (#218): only that node's body changes."""
+    return body_replace("Lite to gate input", old, new)
+
+
 def row_replace(name, row, old, new):
     def change(wf):
         r = next(r for r in node(wf, name)["parameters"]["assignments"]["assignments"] if r["name"] == row)
@@ -555,6 +734,18 @@ PLANTS = [
     ("an already succeeded run is read as a ledger failure", condition_replace("Already succeeded?", "=== 'already_succeeded'", "=== 'never'"), ("succeeded", None)),
     ("a failed log read with a stop line writes the bare sentence", bare_log_text, ("failedlog", "line")),
     ("a failed log read with no stop line writes the bare sentence", bare_log_text, ("failedlog", "none")),
+    ("the last line of stderr_tail is read as the first", log_replace("tail[tail.length - 1]", "tail[0]"), ("failedlogs", None)),
+    ("the error branch of the stop line is removed", log_replace(": typeof error === 'string' && !blank(error) ? error : none", ": none"),
+     ("failedlogs", None)),
+    ("the messages are joined with a comma", log_replace("lines.join('; ')", "lines.join(', ')"), ("failedlogs", None)),
+    ("the line is cut at 1225", log_replace(".slice(0, 1224)", ".slice(0, 1225)"), ("failedlogs", None)),
+    ("blank messages are not filtered", log_replace("typeof m === 'string' && !blank(m)", "typeof m === 'string'"), ("failedlogs", None)),
+    ("blank lines of stderr_tail are not filtered", log_replace(".filter((l) => !blank(l))", ""), ("failedlogs", None)),
+    ("the non-object check is removed", log_replace("!object(answer) ? none : ", ""), ("failedlogs", None)),
+    ("error.message is read as the error", log_replace("error = answer?.error)", "error = answer?.error?.message ?? answer?.error)"),
+     ("failedlogs", None)),
+    ("an empty collection_log is kept", log_replace("((g) => g && (typeof g !== 'object' || Object.keys(g).length) ? g : null)(($json.logs[i] ?? {}).output?.collection_log)",
+                                                   "($json.logs[i] ?? {}).output?.collection_log"), ("failedlogs", None)),
     ("a connection names a node that is not there", lambda wf: wf["connections"]["Submit"]["main"][0][0].update(node="Submit sent"), ("static", None)),
     ("a node has a version that the export was not made with", lambda wf: node(wf, "Settings").update(typeVersion=99), ("static", None)),
     ("an If has an operator that does not exist", lambda wf: node(wf, "Window ok?")["parameters"]["conditions"]["conditions"][0]["operator"].update(operation="bogus"), ("static", None)),
@@ -589,6 +780,8 @@ def run_case(wf, kind, arg):
         return guarded(case_already_succeeded, wf)
     if kind == "failedlog":
         return guarded(case_failed_log_read, wf, arg)
+    if kind == "failedlogs":
+        return guarded(case_failed_log_answers, wf)
     return guarded(case_static, wf)
 
 
@@ -644,6 +837,9 @@ class Wiring(unittest.TestCase):
         for mode in LOG_TEXT:
             with self.subTest(mode):
                 self.check("failedlog", mode)
+
+    def test_the_entry_of_a_failed_log_read_is_the_one_the_driver_writes_over_many_answers(self):
+        self.check("failedlogs")
 
 
 class Plants(unittest.TestCase):
