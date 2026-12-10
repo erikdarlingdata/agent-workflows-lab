@@ -55,7 +55,9 @@ FIXTURES = {
         "engine-id: parts[2] (each).do[0] (answer): id answer: the langgraph and windmill engines keep this id for themselves",
         "engine-id: report[0] (_x): id _x: the langgraph engine keeps this id for itself: a name that starts with _",
         "engine-id: report[1] (arm2_export): id arm2_export: the windmill engine keeps this id for itself: arm<N>_export",
-        "engine-id: report[2] (Schedule): id Schedule: the n8n engine keeps this id for itself"]),
+        "engine-id: report[2] (Schedule): id Schedule: the n8n engine keeps this id for itself",
+        # #277: a step that stops its list gets note_continues from the Windmill builder
+        "engine-id: report[4] (note_continues): id note_continues: the windmill engine builds"]),
     "step-name": ("step-name", [
         "step-name: parts[0] (window): step 'no-such-step'", "step-name: ledger.step: step 'no-such-ledger'",
         "step-name: approval.decide: step 'no-such-decide'"]),
@@ -552,6 +554,12 @@ PLANTS = [
     ("engine-id", "an id that only starts like an engine name is refused", "ENGINE_ID_PATTERNS",
      cw.ENGINE_ID_PATTERNS + ((re.compile(r"(?i)stop.*"), "langgraph", "a plant"),), "valid/engine-id"),
     ("engine-id", "decide is refused as an engine id", "ENGINE_IDS", {**cw.ENGINE_IDS, "decide": ("langgraph",)}, "valid/engine-id"),
+    # #277: an id that is another id plus a suffix of the Windmill builder
+    ("engine-id", "an id plus a suffix of the Windmill builder is accepted", "windmill_suffix_reasons", lambda entries: [], "refused/engine-id"),
+    ("engine-id", "the suffix _continues is dropped from the table", "WINDMILL_ID_SUFFIXES",
+     tuple(row for row in cw.WINDMILL_ID_SUFFIXES if row[1] != "_continues"), "refused/engine-id"),
+    ("engine-id", "every suffix is refused for every entry (a plain prefix rule)", "windmill_entry_kinds",
+     lambda entry, in_loop, in_around, by_id: {row[2] for row in cw.WINDMILL_ID_SUFFIXES}, "valid/engine-id"),
     ("path-in", "an empty key of in is accepted", "check_in", dropping("check_in", "empty key"), "refused/path-in--empty-key"),
     ("path-in", "a path with a trailing newline is accepted", "IDENT", OLD_IDENT, "refused/path-in--newline"),
     ("path-when", "a when that is not text is accepted", "check_when", dropping("check_when", "must be an id"), "refused/path-when--not-id"),

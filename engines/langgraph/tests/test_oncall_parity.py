@@ -407,42 +407,75 @@ REPO_STOP = "outside the repository"
 
 
 def repo_problem(module, workflow):
-    """`interpreter.main` (`module`) on `workflow` with a --checkpoints path inside the repository (a plain one, and one that
-    reaches the same folder through `..`) prints one stopped line that says the file lives outside the repository, exits 1 and
-    makes no file, with the runner and Lite at a port that nothing listens on. A path in a temporary folder is not refused
-    with that line (the check does not refuse every path). Files that a run without the check made are removed."""
+    """`interpreter.main` (`module`) on `workflow` with a --checkpoints path inside the repository (a plain one, ones that reach
+    the same folder through `..`, one through `~` with HOME and USERPROFILE set to a folder of the repository, and one through
+    a symlink outside it) prints one stopped line that says the file lives outside the repository, exits 1 and makes no file
+    (no -wal or -shm either), with the runner and Lite at a port that nothing listens on. A path in a temporary folder is not
+    refused with that line (the check does not refuse every path). Files that a run without the check made are removed."""
     token = os.environ.pop("LITE_MCP_TOKEN", None)
-    inside = [LANGGRAPH / f"in-repo-{uuid.uuid4().hex}.sqlite", LANGGRAPH / "tests" / ".." / f"in-repo-{uuid.uuid4().hex}.sqlite"]
+    saved_home = {name: os.environ.get(name) for name in ("HOME", "USERPROFILE")}
+    saved_cwd = os.getcwd()
+    stem = f"in-repo-{uuid.uuid4().hex}"
+    # Each case: (label, the --checkpoints text, the file a run without the check would make, the working folder, HOME).
+    # None for the working folder is the temporary folder of the run; None for HOME leaves it alone. #271: the paths that only
+    # a resolve after `~` and symlinks refuses are the symlink (given below), the `~` one (a working folder outside the
+    # repository, so the text is not inside it as written either) and the relative one that comes back in through `..`.
+    inside = [
+        ("plain", str(LANGGRAPH / f"{stem}-plain.sqlite"), LANGGRAPH / f"{stem}-plain.sqlite", None, None),
+        ("dots", str(LANGGRAPH / "tests" / ".." / f"{stem}-dots.sqlite"), LANGGRAPH / f"{stem}-dots.sqlite", None, None),
+        ("out-and-back", str(ROOT / ".." / ROOT.name / f"{stem}-back.sqlite"), ROOT / f"{stem}-back.sqlite", None, None),
+        ("relative-out-and-back", f"../{ROOT.name}/{stem}-rel.sqlite", ROOT / f"{stem}-rel.sqlite", ROOT, None),
+        ("tilde", f"~/{stem}-home.sqlite", LANGGRAPH / f"{stem}-home.sqlite", None, str(LANGGRAPH)),
+    ]
 
-    def made(path):
-        resolved = path.resolve()
-        return [p for p in resolved.parent.glob(resolved.name + "*")]
+    def made(real):
+        return [p for p in real.parent.glob(real.name + "*")]
 
-    def run(folder, path):
+    def run(folder, text, cwd=None, home=None):
         out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            try:
-                code = module.main(["--workflow", str(workflow), "run", "--checkpoints", str(path), "--thread", "abc",
-                                    "--lite-url", "http://127.0.0.1:9/", "--runner", "http://127.0.0.1:9",
-                                    "--key-file", str(Path(folder) / "key")])
-            except SystemExit as e:
-                code = e.code
+        try:
+            os.chdir(cwd or folder)
+            for name in saved_home:
+                if home is not None:
+                    os.environ[name] = home
+            with redirect_stdout(out), redirect_stderr(err):
+                try:
+                    code = module.main(["--workflow", str(workflow), "run", "--checkpoints", text, "--thread", "abc",
+                                        "--lite-url", "http://127.0.0.1:9/", "--runner", "http://127.0.0.1:9",
+                                        "--key-file", str(Path(folder) / "key")])
+                except SystemExit as e:
+                    code = e.code
+        finally:
+            os.chdir(saved_cwd)
+            for name, value in saved_home.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
         return code, out.getvalue().splitlines(), err.getvalue()
     try:
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "key").write_text("test-key\n", encoding="utf-8")
-            for path in inside:
-                code, lines, err = run(folder, path)
+            # A link outside the repository to the folder of the engine inside it: the text is not inside the repository as
+            # written. Where the runner cannot make a link (Windows without the right), the case is skipped with a SKIP line.
+            link = Path(folder) / "link"
+            try:
+                os.symlink(LANGGRAPH, link, target_is_directory=True)
+                inside.append(("symlink", str(link / f"{stem}-link.sqlite"), LANGGRAPH / f"{stem}-link.sqlite", None, None))
+            except (OSError, NotImplementedError, AttributeError) as e:
+                print(f"SKIP {workflow.name} symlink case: no symlink here ({type(e).__name__})")
+            for label, text, real, cwd, home in inside:
+                code, lines, err = run(folder, text, cwd, home)
                 if code != 1 or len(lines) != 1 or REPO_STOP not in lines[0] or '"stopped"' not in lines[0]:
-                    return f"{workflow.name} {path.name}: exit {code}, {len(lines)} lines: {' '.join(lines)[:160]} {err[-120:]}"
-                if made(path):
-                    return f"{workflow.name} {path.name}: a file was made: {[p.name for p in made(path)]}"
-            code, lines, err = run(folder, Path(folder) / "outside.sqlite")
+                    return f"{workflow.name} {label}: exit {code}, {len(lines)} lines: {' '.join(lines)[:160]} {err[-120:]}"
+                if made(real):
+                    return f"{workflow.name} {label}: a file was made: {[p.name for p in made(real)]}"
+            code, lines, err = run(folder, str(Path(folder) / "outside.sqlite"))
             if any(REPO_STOP in line for line in lines):
                 return f"{workflow.name}: a path in a temporary folder is refused as inside the repository: {' '.join(lines)[:160]}"
     finally:
-        for path in inside:
-            for left in made(path):
+        for _, _, real, _, _ in inside:
+            for left in made(real):
                 left.unlink()
         if token is not None:
             os.environ["LITE_MCP_TOKEN"] = token
@@ -531,11 +564,19 @@ def main(argv):
 # rule takes (the ids that THREADS_REFUSED names after "poll\n1"), or the checkpoint check of morning_check.py is removed (the
 # one check that interpreter.main reaches, #267), so no path is refused as inside the repository.
 EXECUTION_RULE = 'EXECUTION_ID = re.compile(r"[A-Za-z0-9]{1,40}")'
+INSIDE_RESOLVE = "Path(path).expanduser().resolve().relative_to(ROOT)"
 CODE_PLANTS = {
     "the thread rule removed": ("interpreter.py", EXECUTION_RULE, 'EXECUTION_ID = re.compile(r".*")', [THREAD_CASE]),
     "the thread rule widened": ("interpreter.py", EXECUTION_RULE, 'EXECUTION_ID = re.compile(r"[A-Za-z0-9._:-]{1,40}")',
                                 [THREAD_CASE]),
     "the checkpoint check removed": ("morning_check.py", "    if inside_repo(a.checkpoints):", "    if False:", list(REPO_CASES)),
+    # #271: the compare after one of the two steps only, or of the path as written. No expanduser leaves `~` as a folder
+    # name of the working folder (caught by `tilde`). No resolve leaves the relative path and the link as written, not under
+    # the repository (caught by `relative-out-and-back`, and by `symlink` where a link can be made). Neither is caught by all.
+    "the path resolved without ~": ("morning_check.py", INSIDE_RESOLVE, "Path(path).resolve().relative_to(ROOT)", list(REPO_CASES)),
+    "the path expanded without a resolve": ("morning_check.py", INSIDE_RESOLVE, "Path(path).expanduser().relative_to(ROOT)",
+                                            list(REPO_CASES)),
+    "the path compared as written": ("morning_check.py", INSIDE_RESOLVE, "Path(path).relative_to(ROOT)", list(REPO_CASES)),
 }
 
 

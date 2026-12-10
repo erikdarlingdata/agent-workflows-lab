@@ -5,9 +5,13 @@ A raw socket server on 127.0.0.1 gives each answer, and a second listener on 127
 - runner-<answer>: the runner call (Runner) on an answer that is not HTTP (BadStatusLine), a header line over 65536
   bytes (LineTooLong), a body shorter than its Content-Length and a chunked body cut mid-chunk (IncompleteRead), and a
   refusal (500) with a body cut in either way. Each is an error answer whose text names only the error's class, and
-  run_window stops the run with it (StepStopped "Run window failed").
+  the window entry of workflows/morning-check.json, run by interpreter.py, stops the run with it (StepStopped "Stopped at
+  window: ..." with the error's text).
 - lite-<answer>: the Lite call (LiteMCP) on the same answers. Each is an error answer whose text names only the error's
-  class, and read_servers hands build_findings one server record with a gate error that carries that text.
+  class, and the real morning-check-list-servers step, which the interpreter calls with that answer, gives build_findings
+  one server record (the stand-in "(server list)") with a gate error that carries that text.
+- Every graph in this file is workflows/morning-check.json run by interpreter.build_from, with the steps of the run as
+  stand-ins and the list and gate-input steps run for real (#148 part 9 step 6).
 - runner-redirect-<code>, lite-redirect-<code>: a 301, 302, 303, 307 or 308 to the second listener, with a body that
   reads as a step that went on. Each is an error answer, and the second listener gets no request.
 - runner-<body>, lite-<body>: JSON nested 100000 deep (at 200, in a refusal, in an event-stream data line and in the
@@ -33,11 +37,11 @@ A raw socket server on 127.0.0.1 gives each answer, and a second listener on 127
 - log-read-same-as-step-records: at run time, for the answers of the log read that give a stop line, the collection log
   that the engine writes (NO_ANSWER and one_line of step_stop_line) is the one that morning-check's step_records.failed_log
   gives (the ruling on #192): the word error, and the same text with no cut and no token.
-- lite-server-rows-not-objects, lite-server-rows-one-bad: each server row that is not an object gets a record with no
-  server and a gate error, beside the records of the good rows, so build_findings refuses the list.
+- lite-server-rows-not-objects, lite-server-rows-one-bad: a list with a row that is not an object is refused whole by
+  morning-check-list-servers (one gate error, no server read, no Lite call but list_servers), so build_findings refuses it.
 - lite-rpc-error-odd-token: a token of its own that holds a +, a . and U+00AD is hidden in two letter cases.
 - runner-log-read-text, runner-log-read-token: the log read's error text in the collection log is one line of at most
-  200 characters, with Lite's token hidden.
+  200 characters, with Lite's token hidden, filed under its collector (c1) with the status word error.
 - log-read-config-missing, log-read-stderr-line, log-read-no-line: a log read that stops with no collection_log gives
   the collection log the step's own stop line (#702): the real read_collection_log, run by the runner's run_step on a
   config file that is not there, names the quoted path; a stop with no JSON object gives the last line of its stderr
@@ -54,6 +58,9 @@ A raw socket server on 127.0.0.1 gives each answer, and a second listener on 127
   the wait alone, on a refused answer, a signed one whose check gets the case's answer, and the listener's wake. The
   runner's 413, the answer of runner-413-cut and measured's answer are no check, so decide gets the refused check's
   output (GW28 of #212). A runner error with no output and no `refused` is a check that ran, so decide gets null.
+  Each also reads decide's answer back from the final state.
+- wait-answer-signed: in the same graph, a signed answer whose check verifies ends the wait at once, decide gets the
+  check's claims and the answer's token, and its answer is in the final state.
 - listen-drain, listen-drain-bound, listen-drain-time: the listener of `resume --listen` refuses a body over
   LISTEN_BODY_MAX before reading it, and its 413 still reaches a sender of a body past the socket buffers; of a body
   past LISTEN_DRAIN_MAX (pinned at 1 MiB) the listener's reads come to at most the head and 1 MiB (with the time
@@ -78,6 +85,7 @@ point and exits 1 if one fails.
 
 import contextlib
 import datetime
+import hashlib
 import importlib
 import importlib.util
 import io
@@ -90,14 +98,19 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from typing import TypedDict
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import morning_check as mc  # noqa: E402
 
 sys.path.insert(0, str(HERE.parents[2] / "engines" / "morning-check"))
+import list_servers  # noqa: E402  the real step that reads Lite's answer (it imports lite_to_gate)
 import mc_common  # noqa: E402
 import step_records  # noqa: E402
+import interpreter  # noqa: E402
+
+lite_to_gate = list_servers.lite_to_gate
 
 # Test values, built at run time: the key the runner call sends, the token the Lite call sends, and a word in every
 # answer that no result may hold.
@@ -400,20 +413,98 @@ class Stop(Exception):
     """Raised by the test's step at build_findings, with the body it was given."""
 
 
-def lite_step(seen):
-    """The steps before read_servers answer as a run that goes on, in the runner's own shape (exit code 0, an output with a
-    status word and continue true); build_findings keeps its body and ends the test run."""
+WORKFLOW = HERE.parents[2] / "workflows" / "morning-check.json"
+LEDGER = "run-ledger"
+LIST_STEP = "morning-check-list-servers"
+TO_GATE = "morning-check-lite-to-gate"
+BUILD = "morning-check-build-findings"
+CONFIG = mc_common.load_config()
+LOADED = []
+
+
+def workflow():
+    """(the document, its SHA-256) of workflows/morning-check.json, read through the interpreter's own checker once."""
+    if not LOADED:
+        data, doc, refused = interpreter.checked(WORKFLOW)
+        if refused:
+            raise RuntimeError(refused)
+        LOADED.append((doc, hashlib.sha256(data).hexdigest()))
+    return LOADED[0]
+
+
+def run_graph(step, lite, thread, m=None):
+    """One run of workflows/morning-check.json by interpreter.build_from, with no checkpoint, until it ends or a step or the
+    graph raises. With `m`, the interpreter reads that module as its morning_check (a planted copy)."""
+    doc, sha = workflow()
+    saved = interpreter.mc
+    if m is not None:
+        interpreter.mc = m
+    try:
+        interpreter.build_from(doc, sha, interpreter.MAX_BODY_BYTES)(step, lite, thread).compile().invoke({"request": {}})
+    finally:
+        interpreter.mc = saved
+
+
+def window_answer(collectors=("c1",)):
+    return {"status": "ok", "continue": True, "exit_code": 0,
+            "output": {"status": "ok", "continue": True, "window_hours": 24, "window_end": "2026-12-01T06:00:00Z",
+                       "run_key": "r1", "expected_collectors": list(collectors), "ledger_run_key": "r1"}}
+
+
+def listed_answer(body, token):
+    """The runner's answer of morning-check-list-servers: the real step (engines/morning-check/list_servers.py) run on the
+    body the interpreter sent, with Lite's token read as the step reads it."""
+    out = list_servers.run(body, CONFIG, token_reader=(lambda: token) if token is not None else None)
+    return {"status": out["status"], "continue": out["continue"], "exit_code": 0 if out["continue"] else 1, "output": out}
+
+
+def lite_step(seen, token=TOKEN, log=None):
+    """The steps of workflows/morning-check.json before the one the test looks at answer as a run that goes on, in the
+    runner's own shape (exit code 0, an output with a status word and continue true): the window, the ledger, and the list
+    of servers by the real step. `log` is the answer of the log read, when the run gets that far. The first step with no
+    answer here keeps its body in `seen` and ends the test run (Stop): the log read, the gate input or build_findings."""
 
     def step(name, body, tries=1):
         if name == WINDOW:
-            return {"status": "ok", "continue": True, "exit_code": 0,
-                    "output": {"status": "ok", "continue": True, "window_hours": 24, "window_end": "2026-12-01T06:00:00Z",
-                               "run_key": "r1", "expected_collectors": [], "ledger_run_key": "r1"}}
-        if name == "morning-check-run-ledger":
+            return window_answer()
+        if name == LEDGER:
             return {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
+        if name == LIST_STEP:
+            return listed_answer(body, token)
+        if name == LOG_READ and log is not None:
+            return log
         seen.append({"name": name, "body": body})
         raise Stop(name)
     return step
+
+
+class Tools:
+    """A stand-in Lite for the interpreter: `answer` for list_servers, a good schedule (the shipped default, no override) for
+    get_collector_schedules and {} for any other tool, every tool name called. The schedules read is good so that the gate
+    input's status and read_errors come from the log read alone: a schedules read that also errored would keep the status
+    at error whatever word the log read gives (the runner-log-read cases, #273)."""
+
+    def __init__(self, answer, token=TOKEN):
+        self.answer, self.token, self.calls = answer, token, []
+
+    def __call__(self, tool, args):
+        self.calls.append(tool)
+        if tool == "get_collector_schedules":
+            return {"status": "ok", "overrides": [], "code_default": {"frequency_minutes": 5, "enabled": True}}
+        return self.answer if tool == "list_servers" else {}
+
+
+def stand_in_servers(seen):
+    """The servers that the build step reads when the run reached it, after the one normalisation that step reads its input
+    through (step_records.normalize): the stand-in "(server list)" that says what the list step said; None when the run
+    stopped elsewhere."""
+    if not seen or seen[0]["name"] != BUILD:
+        return None
+    return step_records.normalize(seen[0]["body"]).get("servers")
+
+
+def refused_list(message):
+    return [{"server": step_records.STAND_IN, "gate": {"status": "error", "continue": False, "messages": [message]}}]
 
 
 def clean(*texts):
@@ -424,11 +515,12 @@ def clean(*texts):
 LOG_READ = "morning-check-read-collection-log"
 NO_ANSWER = "the log read gave no answer: "
 
-# Plants of morning_check.py for the log read's stop line (#702), each on its own copy: (what it changes, [(text, its
-# replacement)]). Each must fail at least one case of log_line_cases.
+# Plants of morning_check.py for the stop line of a step (#702), each on its own copy: (what it changes, [(text, its
+# replacement)]). Each must fail at least one case of log_line_cases. The collection log of a log read that gave no line is
+# written by step_records.failed_log, not by morning_check.py, so no plant of morning_check.py reaches it. The cases of
+# engines/morning-check/cases/lite_to_gate (a-step-answer-with-no-collection-log-reads-as-the-hand-graph-reads-it and the
+# cases beside it) catch that text.
 PLANTS = [
-    ("the runner's error only, the read before #702",
-     [("one_line(step_stop_line(log), 200,", 'one_line(log.get("error"), 200,')], "log-line"),
     ("the stderr line skipped", [("    if lines:\n        return lines[-1]\n", "")], "log-line"),
     ("None when no line is there", [("        return error\n    return NO_STOP_LINE\n", "        return error\n    return None\n")],
      "log-line"),
@@ -454,11 +546,11 @@ PLANT_DRAIN_BODY = 4 << 20
 
 
 def log_line_cases(m, d):
-    """The collection log that the graph of module `m` gives lite_to_gate for three stops of the log read, as
-    {case: (ok, detail)}:
+    """The line that interpreter.py's `stopped` node writes after "Stopped at window: <the stop record>: " (module `m` is its
+    morning_check, for the plants) for three stops of a step, as {case: (ok, detail)}. The stop line comes from
+    mc.step_stop_line, which the interpreter uses for the log read:
     - log-read-config-missing: the real read_collection_log, run by the real runner's run_step with a config file that is
-      not there. Its line names the quoted path in its output's messages, with no runner error, and the collection log
-      holds that line.
+      not there. Its line names the quoted path in its output's messages, with no runner error, and the stop line holds it.
     - log-read-stderr-line: a stop that wrote no JSON object: the last line of its stderr_tail, before the runner's error.
     - log-read-no-line: a stop with no messages, no stderr_tail and no error: the fixed text, never None."""
     sys.path.insert(0, str(HERE.parents[1] / "step-runner"))
@@ -468,7 +560,10 @@ def log_line_cases(m, d):
     runs = []
 
     def real_stop(body):
-        status, doc = step_runner.run_step(steps[LOG_READ], LOG_READ, json.dumps(body).encode("utf-8"), HERE.parents[2],
+        # The window's place in the run is taken by a stop of the log read's step, which the file's window entry would give
+        # the same way: the interpreter writes the line of any step that stops the run, whichever step it is.
+        read = {"server": "s1", "collector": "c1", "window_end": "2026-12-01T06:00:00Z", "window_hours": 24}
+        status, doc = step_runner.run_step(steps[LOG_READ], LOG_READ, json.dumps(read).encode("utf-8"), HERE.parents[2],
                                            config_path=missing)
         runs.append({"http": status, "error": doc.get("error"), "exit_code": doc.get("exit_code")})
         return doc
@@ -477,42 +572,35 @@ def log_line_cases(m, d):
                    "stderr_tail": "Traceback (most recent call last):\n  File \"x\"\nValueError: the stop line 702\n\n",
                    "error": "the step wrote no JSON object (exit code 1)"}
     cases = {
-        "log-read-config-missing": (real_stop, lambda msg: msg.startswith(NO_ANSWER + "the step failed: ")
-                                    and f'"{missing}"' in msg and runs == [{"http": 200, "error": None, "exit_code": 1}]),
-        "log-read-stderr-line": (lambda body: stderr_stop, lambda msg: msg == NO_ANSWER + "ValueError: the stop line 702"),
+        "log-read-config-missing": (real_stop, lambda line: line.startswith("the step failed: ")
+                                    and f'"{missing}"' in line and runs == [{"http": 200, "error": None, "exit_code": 1}]),
+        "log-read-stderr-line": (lambda body: stderr_stop, lambda line: line == "ValueError: the stop line 702"),
         "log-read-no-line": (lambda body: {"status": "error", "continue": False},
-                             lambda msg: msg == NO_ANSWER + "the step stopped and gave no line that says why"),
+                             lambda line: line == "the step stopped and gave no line that says why"),
     }
     results = {}
     for name, (answer, want) in cases.items():
-        seen = []
+        given = []
 
         def step(step_name, body, tries=1, answer=answer):
             if step_name == WINDOW:
-                return {"status": "ok", "continue": True, "exit_code": 0,
-                        "output": {"status": "ok", "continue": True, "window_hours": 24,
-                                   "window_end": "2026-12-01T06:00:00Z", "run_key": "r1",
-                                   "expected_collectors": ["c1"], "ledger_run_key": "r1"}}
-            if step_name == "morning-check-run-ledger":
-                return {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
-            if step_name == LOG_READ:
-                return answer(body)
-            seen.append({"name": step_name, "body": body})
-            raise Stop(step_name)
+                given.append(answer(body))
+                return given[-1]
+            raise AssertionError(f"{step_name} ran after the window stopped the run")
 
         try:
+            line = None
             try:
-                m.build_graph(step, lambda tool, args: (
-                    {"servers": [{"server_name": "s1"}]} if tool == "list_servers" else {}), "t702").compile().invoke(
-                    {"request": {}})
-            except Stop:
-                pass
-            logs = seen[0]["body"].get("collection_logs") if seen and seen[0]["name"] == "morning-check-lite-to-gate" else None
-            log = logs.get("c1") if isinstance(logs, dict) else None
-            msg = log.get("message") if isinstance(log, dict) else None
-            ok = (isinstance(msg, str) and log.get("status") == "error" and set(logs) == {"c1"} and want(msg)
-                  and "None" not in msg)
-            results[name] = (ok, f"message={ascii(msg)[:200]} runs={runs if name == 'log-read-config-missing' else '-'}")
+                run_graph(step, lambda tool, args: {}, "t702", m=m)
+                msg = None
+            except m.StepStopped as e:
+                msg = str(e)
+            # The stop message of the interpreter's `stopped` node: the stop record, then the line of step_stop_line.
+            head = f"Stopped at window: {json.dumps(interpreter.stop_of('window', given[0]))}: " if given else None
+            if isinstance(msg, str) and head and msg.startswith(head):
+                line = msg[len(head):]
+            ok = isinstance(line, str) and want(line) and "None" not in line
+            results[name] = (ok, f"line={ascii(line)[:200]} runs={runs if name == 'log-read-config-missing' else '-'}")
         except Exception as e:  # noqa: BLE001
             results[name] = (False, f"the graph raised {type(e).__name__}")
     return results
@@ -590,6 +678,21 @@ WAKE_CHECK = {"status": "ok", "continue": False, "exit_code": 0,
               "output": {"status": "ok", "continue": False, "resume": False, "reasons": ["no token"]}}
 
 
+SIGNED_CHECK = {"status": "ok", "continue": True, "exit_code": 0,
+                "output": {"status": "ok", "continue": True, "resume": True, "jwt_payload": {"sub": "r1"}}}
+DECIDE_ANSWER = {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
+
+
+class WaitState(TypedDict, total=False):
+    """The keys approval_nodes reads and writes, for a graph of the wait alone."""
+    approvals: dict
+    answer: dict
+    resume_check: dict
+    call_check: dict
+    decide: dict
+    ran_out: bool
+
+
 def wait_size_cases(m, cut):
     """decide's resume_check on module `m`'s approval_nodes, in a graph of the wait alone, for a refused answer, then a
     signed one whose check gets the answer of the case, then the listener's wake, as {case: (ok, detail)}:
@@ -597,7 +700,10 @@ def wait_size_cases(m, cut):
     - wait-size-runner-413-cut: the same for `cut`, m.Runner's answer to a 413 whose body was cut;
     - wait-size-measured: the same for the answer of interpreter.py's measured (outcome body_too_large, no output);
     - wait-size-other-error: a runner error with no output and no `refused`, as a 429, is a check that ran, so decide gets null
-      (GW29 of #243: every other answer with no output keeps the reading it had)."""
+      (GW29 of #243: every other answer with no output keeps the reading it had).
+    Each of these four also reads decide's answer back from the final state. And wait-answer-signed: a signed answer whose
+    check verifies ends the wait at once, decide gets the check's claims and the answer's token, and its answer is in
+    the state."""
     from langgraph.checkpoint.memory import MemorySaver
     from langgraph.graph import END, START, StateGraph
     from langgraph.types import Command
@@ -618,11 +724,11 @@ def wait_size_cases(m, cut):
             seen.append((step_name, body))
             if step_name == CHECK:
                 return answers[min(sum(1 for n, _ in seen if n == CHECK), 3) - 1]
-            return {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
+            return DECIDE_ANSWER
 
         try:
             wait, checked, decide = m.approval_nodes(step, "http://127.0.0.1:9/approve/t243")
-            g = StateGraph(m.State)
+            g = StateGraph(WaitState)
             g.add_node("wait_for_approval", wait)
             g.add_node("decide", decide)
             g.add_edge(START, "wait_for_approval")
@@ -636,16 +742,48 @@ def wait_size_cases(m, cut):
             app.invoke(Command(resume={"authorization": "Bearer d.e.f", "body": "x" * 30000}), config)
             woke = m.LISTENER_WAKE.set(True)
             try:
-                app.invoke(Command(resume={"authorization": None, "body": None}), config)
+                final = app.invoke(Command(resume={"authorization": None, "body": None}), config)
             finally:
                 m.LISTENER_WAKE.reset(woke)
             checks = sum(1 for n, _ in seen if n == CHECK)
             decides = [b for n, b in seen if n == DECIDE]
             got = decides[0].get("resume_check") if decides else "no decide"
-            ok = checks == 3 and len(decides) == 1 and got == want and decides[0].get("wait_ran_out") is True
-            results[name] = (ok, f"checks={checks} decides={len(decides)} resume_check={json.dumps(got)[:160]}")
+            ok = (checks == 3 and len(decides) == 1 and got == want and decides[0].get("wait_ran_out") is True
+                  and final.get("decide") == DECIDE_ANSWER)
+            results[name] = (ok, f"checks={checks} decides={len(decides)} resume_check={json.dumps(got)[:160]} "
+                                 f"decide in state={final.get('decide') == DECIDE_ANSWER}")
         except Exception as e:  # noqa: BLE001 - an error that gets out of the graph is the failure shown
             results[name] = (False, f"the graph raised {type(e).__name__}")
+
+    # A signed answer: its check verifies it, so the wait ends at once and decide gets the check's claims and the token of
+    # the answer that the wait kept in the state (answer), and the answer of decide is kept in the state (decide).
+    seen = []
+
+    def step_signed(step_name, body, tries=1):
+        seen.append((step_name, body))
+        return SIGNED_CHECK if step_name == CHECK else DECIDE_ANSWER
+
+    try:
+        wait, checked, decide = m.approval_nodes(step_signed, "http://127.0.0.1:9/approve/t243")
+        g = StateGraph(WaitState)
+        g.add_node("wait_for_approval", wait)
+        g.add_node("decide", decide)
+        g.add_edge(START, "wait_for_approval")
+        g.add_conditional_edges("wait_for_approval", checked, ["decide", "wait_for_approval"])
+        g.add_edge("decide", END)
+        app = g.compile(checkpointer=MemorySaver())
+        config = {"configurable": {"thread_id": "wait-answer-signed"}}
+        app.invoke({"approvals": {"output": {"requests": [{"request_id": "r1"}], "wait_until": "2999-01-01T00:00:00Z"}}}, config)
+        final = app.invoke(Command(resume={"authorization": "Bearer a.b.c", "body": None}), config)
+        decides = [b for n, b in seen if n == DECIDE]
+        d = decides[0] if decides else {}
+        ok = (len(decides) == 1 and d.get("authorization") == "Bearer a.b.c"
+              and d.get("jwt_payload") == SIGNED_CHECK["output"]["jwt_payload"]
+              and d.get("wait_ran_out") is False and final.get("decide") == DECIDE_ANSWER)
+        results["wait-answer-signed"] = (ok, f"decides={len(decides)} authorization={d.get('authorization')!r} "
+                                             f"decide in state={final.get('decide') == DECIDE_ANSWER}")
+    except Exception as e:  # noqa: BLE001
+        results["wait-answer-signed"] = (False, f"the graph raised {type(e).__name__}")
     return results
 
 
@@ -708,11 +846,14 @@ def main():
                 text = str(a.get("error"))
                 stop = ""
                 try:
-                    mc.build_graph(runner, lambda tool, args: {}, "t129").compile().invoke({"request": {}})
+                    run_graph(runner, lambda tool, args: {}, "t129")
                 except mc.StepStopped as e:
                     stop = str(e)
+                # The window entry stops the run, and interpreter.py's `stopped` node says where, the stop record and the
+                # runner's error text.
                 ok = (a.get("status") == "error" and a.get("continue") is False and text == want
-                      and stop == "Run window failed: " + json.dumps(a)[:500] and clean(json.dumps(a), stop))
+                      and stop == f'Stopped at window: {json.dumps({"step": "window", "status": "error", "outcome": None})}: '
+                                  f'{want}' and clean(json.dumps(a), stop))
                 detail = f"status={a.get('status')} continue={a.get('continue')} text={text[:160]!r} stopped={bool(stop)}"
             except Exception as e:  # noqa: BLE001 - an error that gets out of the call is the failure shown
                 ok, detail = False, f"the call raised {type(e).__name__}"
@@ -724,12 +865,11 @@ def main():
                 text = str(a.get("message"))
                 seen = []
                 try:
-                    mc.build_graph(lite_step(seen), lite, "t129").compile().invoke({"request": {}})
+                    run_graph(lite_step(seen), lite, "t129")
                 except Stop:
                     pass
-                servers = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
-                gate_ok = servers == [{"server": "(server list)", "gate": {"status": "error", "continue": False,
-                                                               "messages": [f"list_servers answered error: {want}"]}}]
+                servers = stand_in_servers(seen)
+                gate_ok = servers == refused_list(f"list_servers answered error: {want}")
                 ok = a.get("status") == "error" and text == want and gate_ok and clean(json.dumps(a), json.dumps(seen))
                 detail = f"status={a.get('status')} text={text[:160]!r} gate_record={gate_ok}"
             except Exception as e:  # noqa: BLE001
@@ -900,18 +1040,20 @@ def main():
             ok, detail = False, f"the call raised {type(e).__name__}"
         flag("lite-rpc-error-odd-token", ok, detail)
 
-        # Server rows that are not objects name no server: each gets a record with no server and a gate error.
-        not_object = {"server": None, "gate": {"status": "error", "continue": False,
-                                               "messages": ["list_servers gave a row that is not an object"]}}
+        # Server rows that are not objects name no server. morning-check-list-servers refuses the whole list with one
+        # message (BAD_ROW, written out here so that a change of its text fails the case), so no server is read and none is
+        # skipped without a word, and build_findings reads the stand-in "(server list)".
+        bad_list = refused_list("list_servers gave a row that names no server, so no server was read")
+        tools = Tools({"servers": ["x", 3, None, [MARK]]})
         seen = []
         try:
             try:
-                mc.build_graph(lite_step(seen), lambda tool, args: {"servers": ["x", 3, None, [MARK]]},
-                               "t137").compile().invoke({"request": {}})
+                run_graph(lite_step(seen), tools, "t137")
             except Stop:
                 pass
-            got = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
-            ok, detail = got == [not_object] * 4, f"build_findings servers={json.dumps(got)[:120]}"
+            got = stand_in_servers(seen)
+            ok = got == bad_list and tools.calls == ["list_servers"] and clean(json.dumps(got))
+            detail = f"build_findings servers={json.dumps(got)[:160]} lite calls={tools.calls}"
         except Exception as e:  # noqa: BLE001
             ok, detail = False, f"the graph raised {type(e).__name__}"
         flag("lite-server-rows-not-objects", ok, detail)
@@ -927,12 +1069,11 @@ def main():
                 text = str(a.get("message"))
                 seen = []
                 try:
-                    mc.build_graph(lite_step(seen), lite, "t142").compile().invoke({"request": {}})
+                    run_graph(lite_step(seen), lite, "t142")
                 except Stop:
                     pass
-                servers = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
-                gate_ok = servers == [{"server": "(server list)", "gate": {"status": "error", "continue": False,
-                                                               "messages": [f"list_servers answered error: {want}"]}}]
+                servers = stand_in_servers(seen)
+                gate_ok = servers == refused_list(f"list_servers answered error: {want}")
                 ok = a.get("status") == "error" and text == want and gate_ok and clean(json.dumps(a), json.dumps(seen))
                 detail = f"status={a.get('status')} text={text[:160]!r} gate_record={gate_ok}"
             except Exception as e:  # noqa: BLE001
@@ -942,45 +1083,40 @@ def main():
         # A list_servers answer with no servers whose status is not text gets the fixed text of the morning-check steps,
         # and one whose status is text gets Lite's text the way the steps give it: the token hidden, the escapes written,
         # the word cut at 40 and the message at 200 (#619). Nothing of a repr, of the token or of a raw escape is left.
-        class StatusLite:
-            token = TOKEN
-
-            def __init__(self, answer):
-                self.answer = answer
-
-            def __call__(self, tool, args):
-                return self.answer if tool == "list_servers" else {}
-
+        # The words of list_servers.run, the step that every engine reads Lite's answer with: "the answer has a status that
+        # is not text", "the answer has no servers list", and for an unknown word "unknown status '<word>'" with no message
+        # of Lite's (mc_common.classify, #481).
+        no_text = "list_servers answered error: the answer has a status that is not text"
         for name, status, message, want in [
-                ("list", ["a\x1bb\n", 7], "m", "list_servers has a status that is not text"),
-                ("object", {"k": "a\x1bb", TOKEN: 1}, "m", "list_servers has a status that is not text"),
-                ("number", 7, "m", "list_servers has a status that is not text"),
-                ("number-zero", 0, "m", "list_servers has a status that is not text"),
-                ("boolean", False, "m", "list_servers has a status that is not text"),
+                ("list", ["a\x1bb\n", 7], "m", no_text),
+                ("object", {"k": "a\x1bb", TOKEN: 1}, "m", no_text),
+                ("number", 7, "m", no_text),
+                ("number-zero", 0, "m", no_text),
+                ("boolean", False, "m", no_text),
                 ("message-list", "unavailable", ["x\x1b", TOKEN], "list_servers answered unavailable: the message is not text"),
                 ("message-object", "unavailable", {TOKEN: 1}, "list_servers answered unavailable: the message is not text"),
                 ("message-missing", "unavailable", None, "list_servers answered unavailable: "),
                 ("word-token-cut", TOKEN.upper() + "x" * 60 + "\x1b", "m",
-                 "list_servers answered [hidden]" + "x" * 32 + ": m"),
+                 "list_servers answered error: unknown status '[hidden]" + "x" * 32 + "'"),
                 ("message-token-escape-cut", "error", "a\x1bb " + TOKEN + " " + "y" * 300,
                  "list_servers answered error: a\\u001bb [hidden] " + "y" * 182),
-                # A null status and an empty one are no status of Lite: the old text (#619).
-                ("null", None, "m", "Lite listed no servers"),
-                ("empty", "", "m", "Lite listed no servers"),
+                # A null status and an empty one are no status of Lite.
+                ("null", None, "m", "list_servers answered error: the answer has no servers list"),
+                ("empty", "", "m", "list_servers answered error: unknown status ''"),
                 # A backslash-u that Lite wrote across character 40 is left out whole, as mc_common.status_text does.
-                ("word-escape-cut", "a" * 37 + chr(92) + "u2028zz", "m", "list_servers answered " + "a" * 37 + ": m")]:
+                ("word-escape-cut", "a" * 37 + chr(92) + "u2028zz", "m",
+                 "list_servers answered error: unknown status '" + "a" * 37 + "'")]:
             answer = {"status": status}
             if message is not None:
                 answer["message"] = message
             seen = []
             try:
                 try:
-                    mc.build_graph(lite_step(seen), StatusLite(answer), "t619").compile().invoke({"request": {}})
+                    run_graph(lite_step(seen), Tools(answer), "t619")
                 except Stop:
                     pass
-                servers = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
-                ok = servers == [{"server": "(server list)", "gate": {"status": "error", "continue": False,
-                                                                      "messages": [want]}}] and clean(json.dumps(seen))
+                servers = stand_in_servers(seen)
+                ok = servers == refused_list(want) and clean(json.dumps(seen))
                 detail = f"messages={json.dumps(servers)[:200]}"
             except Exception as e:  # noqa: BLE001
                 ok, detail = False, f"the graph raised {type(e).__name__}"
@@ -1000,12 +1136,11 @@ def main():
             seen = []
             try:
                 try:
-                    mc.build_graph(lite_step(seen), lite, "t619").compile().invoke({"request": {}})
+                    run_graph(lite_step(seen), lite, "t619")
                 except Stop:
                     pass
-                servers = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
-                ok = servers == [{"server": "(server list)", "gate": {"status": "error", "continue": False,
-                                                                      "messages": [want]}}]
+                servers = stand_in_servers(seen)
+                ok = servers == refused_list(want)
                 detail = f"messages={json.dumps(servers)[:300]}"
             except Exception as e:  # noqa: BLE001
                 ok, detail = False, f"the graph raised {type(e).__name__}"
@@ -1044,82 +1179,55 @@ def main():
         flag("log-read-same-as-step-records", not differ and len(stops) == 11,
              f"{len(stops) - len(differ)} of {len(stops)} answers give the same collection log")
 
-        # One good row and one bad row: the good server's record and the bad row's, so build_findings refuses the list.
-        gate = {"status": "error", "continue": False, "messages": ["a gate of the test"]}
-
-        def one_bad_step(seen):
-            inner = lite_step(seen)
-
-            def step(name, body, tries=1):
-                if name == "morning-check-lite-to-gate":
-                    return {"status": "ok", "continue": True, "output": {"gate_input": {}}}
-                if name == "collection-health-gate":
-                    return dict(gate)
-                return inner(name, body, tries)
-            return step
-
+        # One good row and one bad row. morning-check-list-servers refuses the whole list before any server is read (the
+        # bad row, BAD_ROW), so the good server's gate and reads are never made and no server is skipped without a word.
+        tools = Tools({"servers": [{"server_name": "s1"}, 7]})
         seen = []
         try:
             try:
-                mc.build_graph(one_bad_step(seen), lambda tool, args: {"servers": [{"server_name": "s1"}, 7]},
-                               "t142").compile().invoke({"request": {}})
+                run_graph(lite_step(seen), tools, "t142")
             except Stop:
                 pass
-            got = seen[0]["body"]["servers"] if seen and seen[0]["name"] == "morning-check-build-findings" else None
-            ok = got == [{"server": "s1", "display_name": None, "gate": gate}, not_object]
-            detail = f"build_findings servers={json.dumps(got)[:160]}"
+            got = stand_in_servers(seen)
+            ok = got == bad_list and tools.calls == ["list_servers"]
+            detail = f"build_findings servers={json.dumps(got)[:160]} lite calls={tools.calls}"
         except Exception as e:  # noqa: BLE001
             ok, detail = False, f"the graph raised {type(e).__name__}"
         flag("lite-server-rows-one-bad", ok, detail)
 
-        # The log read's error text: one line of at most 200 characters in the server's collection log.
-        def log_step(seen, error=said):
-            def step(name, body, tries=1):
-                if name == WINDOW:
-                    return {"status": "ok", "continue": True, "exit_code": 0,
-                            "output": {"status": "ok", "continue": True, "window_hours": 24,
-                                       "window_end": "2026-12-01T06:00:00Z", "run_key": "r1",
-                                       "expected_collectors": ["c1"], "ledger_run_key": "r1"}}
-                if name == "morning-check-run-ledger":
-                    return {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
-                if name == "morning-check-read-collection-log":
-                    return {"status": "error", "continue": False, "error": error}
-                seen.append({"name": name, "body": body})
-                raise Stop(name)
-            return step
-
-        seen = []
-        try:
+        # The log read's error text in the collection log: the log loop of the file leaves the read's answer, and the real
+        # morning-check-lite-to-gate (engines/morning-check/lite_to_gate.py) turns it into one line of at most 200 characters
+        # with Lite's token hidden, as read_errors of the gate input, filed under the collector (source c1) with the status word
+        # error as the gate input's status.
+        def log_read_errors(error, token=TOKEN):
+            seen = []
+            tools = Tools({"servers": [{"server_name": "s1"}]}, token)
+            log = {"status": "error", "continue": False, "error": error}
             try:
-                mc.build_graph(log_step(seen), lambda tool, args: (
-                    {"servers": [{"server_name": "s1"}]} if tool == "list_servers" else {}), "t142").compile().invoke(
-                    {"request": {}})
+                run_graph(lite_step(seen, token, log=log), tools, "t142")
             except Stop:
                 pass
-            logs = seen[0]["body"].get("collection_logs") if seen and seen[0]["name"] == "morning-check-lite-to-gate" else None
-            ok = logs == {"c1": {"status": "error", "message": "the log read gave no answer: " + said_shown[:200]}}
-            detail = f"collection_logs={ascii(json.dumps(logs))[:160]}"
+            body = seen[0]["body"] if seen and seen[0]["name"] == TO_GATE else None
+            out = lite_to_gate.run(body, CONFIG, token_reader=lambda: token) if body is not None else {}
+            records = [e for e in (out.get("gate_input") or {}).get("read_errors", [])
+                       if e["message"].startswith("get_collection_log answered")]
+            return out.get("status"), records
+
+        said_line = mc_common.cut_whole_escapes("the log read gave no answer: " + said_shown, 200)
+        try:
+            got = log_read_errors(said)
+            ok = got == ("error", [{"source": "c1", "message": "get_collection_log answered error: " + said_line}])
+            detail = f"status and read_errors={ascii(json.dumps(got))[:260]}"
         except Exception as e:  # noqa: BLE001
             ok, detail = False, f"the graph raised {type(e).__name__}"
         flag("runner-log-read-text", ok, detail)
 
-        # The log read's error text holds Lite's token: the graph hides the token of its Lite call there too.
-        class TokenLite:
-            token = TOKEN
-
-            def __call__(self, tool, args):
-                return {"servers": [{"server_name": "s1"}]} if tool == "list_servers" else {}
-
-        seen = []
+        # The log read's error text holds Lite's token: the step hides the token it reads from the runner's config there too.
         try:
-            try:
-                mc.build_graph(log_step(seen, f"log {TOKEN.upper()} end"), TokenLite(), "t142").compile().invoke(
-                    {"request": {}})
-            except Stop:
-                pass
-            logs = seen[0]["body"].get("collection_logs") if seen and seen[0]["name"] == "morning-check-lite-to-gate" else None
-            ok = logs == {"c1": {"status": "error", "message": "the log read gave no answer: log [hidden] end"}}
-            detail = f"collection_logs={json.dumps(logs)[:160]}"
+            got = log_read_errors(f"log {TOKEN.upper()} end")
+            ok = got == ("error", [{"source": "c1", "message":
+                                    "get_collection_log answered error: the log read gave no answer: log [hidden] end"}])
+            detail = f"status and read_errors={json.dumps(got)[:240]}"
         except Exception as e:  # noqa: BLE001
             ok, detail = False, f"the graph raised {type(e).__name__}"
         flag("runner-log-read-token", ok, detail)

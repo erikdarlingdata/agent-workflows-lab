@@ -113,7 +113,7 @@ NO_LITE = "give --lite-url or --lite-replay"
 def engine(d, port, *args, checkpoints, lite=None):
     """One command of morning_check.py. `lite` is the thread whose replay file is given, or None for no Lite flag.
     Gives (exit code, the last stdout line as JSON or {}, stdout, stderr)."""
-    cmd = [sys.executable, str(t.ENGINE / "morning_check.py"), *args, "--checkpoints", str(checkpoints), "--runner",
+    cmd = [sys.executable, str(t.ENGINE / "interpreter.py"), "--workflow", str(t.ROOT / "workflows" / "morning-check.json"), *args, "--checkpoints", str(checkpoints), "--runner",
            f"http://127.0.0.1:{port}", "--key-file", str(d / "key"), "--steps", str(d / "steps.json")]
     if lite:
         cmd += ["--lite-replay", str(d / f"lite-{lite}.json")]
@@ -1626,34 +1626,66 @@ def request_file_refused(d, port):
 
 
 def checkpoint_in_repo(d, port):
-    """#267: `run`, `resume` and `state` with a --checkpoints path that resolves inside the repository (a plain one, and one that
-    reaches the same folder through `..`) print one `stopped` line that says the file lives outside the repository, exit 1, run
-    no step and make no file. A path in the case's temporary folder is not refused with that line. Files that a run without the
-    check made are removed."""
+    """#267, #271: `run`, `resume` and `state` with a --checkpoints path that resolves inside the repository (a plain one, ones that
+    reach the same folder through `..`, one through `~` with HOME and USERPROFILE set to a folder of the repository for that run
+    only, and one through a symlink outside the repository) print one `stopped` line that says the file lives outside the
+    repository, exit 1, run no step and make no file (no -wal or -shm either). A path in the case's temporary folder is not
+    refused with that line. Files and the link that a case made are removed. Where no symlink can be made (a Windows runner
+    without the right) that case prints a SKIP line."""
     bad = []
     stem = f"in-repo-{os.getpid()}"
-    inside = [t.ENGINE / f"{stem}-plain.sqlite", t.ENGINE / "tests" / ".." / f"{stem}-dots.sqlite"]
-
-    def made(path):
-        resolved = path.resolve()
-        return list(resolved.parent.glob(resolved.name + "*"))
+    # (label, the --checkpoints text, the file a run without the check would make, the working folder of the run, HOME).
+    # `~` runs from the case's folder, outside the repository, so a path that is not expanded is not inside it as written.
+    inside = [
+        ("plain", str(t.ENGINE / f"{stem}-plain.sqlite"), t.ENGINE / f"{stem}-plain.sqlite", t.ROOT, None),
+        ("dots", str(t.ENGINE / "tests" / ".." / f"{stem}-dots.sqlite"), t.ENGINE / f"{stem}-dots.sqlite", t.ROOT, None),
+        ("out-and-back", str(t.ROOT / ".." / t.ROOT.name / f"{stem}-back.sqlite"), t.ROOT / f"{stem}-back.sqlite", t.ROOT, None),
+        ("relative-out-and-back", f"../{t.ROOT.name}/{stem}-rel.sqlite", t.ROOT / f"{stem}-rel.sqlite", t.ROOT, None),
+        ("tilde", f"~/{stem}-home.sqlite", t.ENGINE / f"{stem}-home.sqlite", d, str(t.ENGINE)),
+    ]
+    link = d / "link-to-engine"
     try:
-        for path in inside:
+        os.symlink(t.ENGINE, link, target_is_directory=True)
+        inside.append(("symlink", str(link / f"{stem}-link.sqlite"), t.ENGINE / f"{stem}-link.sqlite", t.ROOT, None))
+    except (OSError, NotImplementedError, AttributeError) as e:
+        print(f"SKIP checkpoint-in-repo symlink case: no symlink here ({type(e).__name__})")
+
+    def made(real):
+        return list(real.parent.glob(real.name + "*"))
+
+    def engine_at(cwd, home, args, text, lite):
+        """The command of `engine`, run in `cwd` and with HOME and USERPROFILE at `home` when it is given."""
+        env = t.home_env(home) if home is not None else dict(os.environ)  # the FLAG home-env-everywhere (#383)
+        cmd = [sys.executable, str(t.ENGINE / "morning_check.py"), *args, "--checkpoints", text, "--runner",
+               f"http://127.0.0.1:{port}", "--key-file", str(d / "key"), "--steps", str(d / "steps.json")]
+        if lite:
+            cmd += ["--lite-replay", str(d / f"lite-{lite}.json")]
+        p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=180)
+        last = (p.stdout.strip().splitlines() or ["{}"])[-1]
+        try:
+            doc = json.loads(last)
+        except ValueError:
+            doc = {}
+        return p.returncode, doc, p.stdout, p.stderr
+    try:
+        for label, text, real, cwd, home in inside:
             for args in (("run", "--thread", "cpd"), ("resume", "--thread", "cpa", "--approval", str(d / "none.json")),
                          ("state", "--thread", "cpa")):
                 before = len(t.calls(d))
-                rc, st, out, err = engine(d, port, *args, checkpoints=path, lite=None if args[0] == "state" else "cpd")
+                rc, st, out, err = engine_at(cwd, home, args, text, None if args[0] == "state" else "cpd")
                 good = (rc == 1 and "outside the repository" in st.get("stopped", "") and "Traceback" not in err
-                        and len(out.strip().splitlines()) == 1 and not made(path) and t.steps_of(t.calls(d)[before:]) == [])
+                        and len(out.strip().splitlines()) == 1 and not made(real) and t.steps_of(t.calls(d)[before:]) == [])
                 if not good:
-                    bad.append(f"{args[0]} {path.name}: rc={rc} stopped={st.get('stopped', '')[:60]!r} made={len(made(path))} "
+                    bad.append(f"{args[0]} {label}: rc={rc} stopped={st.get('stopped', '')[:60]!r} made={len(made(real))} "
                                f"err={err[-60:]!r}")
         rc, st, _, _ = engine(d, port, "state", "--thread", "cpa", checkpoints=d / "private.sqlite")
         outside_ok = rc == 0 and st.get("next") == ["wait_for_approval"]
     finally:
-        for path in inside:
-            for left in made(path):
+        for _, _, real, _, _ in inside:
+            for left in made(real):
                 left.unlink()
+        if link.is_symlink():
+            link.unlink()
     ok = not bad and outside_ok
     print(f"FLAG checkpoint-in-repo {'PASS' if ok else 'FAIL'}: outside_path_still_runs={outside_ok} failed={json.dumps(bad)[:600]}")
     return ok
