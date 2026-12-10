@@ -214,8 +214,18 @@ ALL_SKIP_ALLOWED = {}
 NO_PACKAGE_LANGGRAPH_TESTS = ("engines/langgraph/tests/test_requirements.py",)
 
 
+# Test files outside engines/langgraph/tests that import LangGraph code (a sys.path insert of an engines/langgraph folder, then an
+# import that reaches morning_check or another module that imports the packages), so a shard that holds one installs the packages
+# too. A list and not a read of each test file's imports at plan time: the plan stays a function of the paths, and the import graph
+# (a path insert, then modules that import modules) is read once, by a case in tools/test_ci_select.py that walks the tree and fails
+# for a file that reaches the packages and is not named here.
+LANGGRAPH_IMPORTER_TESTS = ("engines/n8n/tests/test_generated_oncall_parity.py",)
+
+
 def needs_langgraph(path):
-    return path.startswith("engines/langgraph/tests/") and path not in NO_PACKAGE_LANGGRAPH_TESTS and path not in SKIPPED
+    if path in SKIPPED:
+        return False
+    return path in LANGGRAPH_IMPORTER_TESTS or (path.startswith("engines/langgraph/tests/") and path not in NO_PACKAGE_LANGGRAPH_TESTS)
 
 
 def find_test_files(root=ROOT):
