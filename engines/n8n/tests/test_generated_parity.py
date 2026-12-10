@@ -61,12 +61,6 @@ N8N_DIFFERENCES = {
 # Cases that still differ, with what is open (the handoff of part 7b): they are run and their differences are kept by
 # test_the_open_cases_still_differ, which fails the day one of them matches, so that it leaves this table.
 OPEN = {
-    "lab-night-1": "the decide body of a signed answer has no resume_check and wait_ran_out (the hand graph sends both), and fixes.md differs",
-    "wait-two-rounds": "the same decide body and fixes.md as the night",
-    "wait-ran-out": "n8n runs no approval-check-resume when the wait ran out, and the hand graph checks the late answer (the fixture has the row)",
-    "stop-decide": "the decide body, as the night",
-    "stop-fix_test": "the decide body, as the night",
-    "stop-fixes": "the decide body, as the night",
     "stop-log": "lab-a's to_gate row: the stop of a collection log read gives another to_gate answer (open)",
 }
 
@@ -270,13 +264,92 @@ def number_form(rows):
     """The rows with the numbers of every body and answer that is not a digest in the form of JS (a digest's own sha cannot be read)."""
     def plain(value):
         return value if isinstance(value, dict) and "sha256" in value else whole_numbers(value)
-    return [{**r, "body": plain(r.get("body")), "answer": plain(r.get("answer"))} for r in rows]
+    return [{**r, "body": plain(r.get("body")), "answer": plain(r.get("answer")), **({"whole": whole_numbers(r["whole"])} if "whole" in r else {})}
+            for r in rows]
 
 
-def case_problems(want, got, differences=None):
-    """What differs between a fixture case and a run of the export (GW19 for the rows, the night's own compare for files and ledger)."""
+def row_key(row, seen):
+    """A row's place among the rows of its server and step (the n-th row of that step), the same on the fixture's side and the export's."""
+    step = twp.LEDGER_NAME if row["step"] in twp.LEDGER_STEPS else row["step"]
+    key = (twp.server_of(row), step)
+    seen[key] = seen.get(key, 0) + 1
+    return key + (seen[key],)
+
+
+def is_digest(body):
+    return isinstance(body, dict) and "sha256" in body
+
+
+def aligned(want_rows, got):
+    """The export's rows, each with its whole body (`whole`, which a listed difference reads) where the fixture's row is not a digest.
+    A body over twp.LIMIT bytes is kept as its digest, and the export's file-form bodies are larger than the hand graph's, so a row can
+    be whole in the fixture and a digest in the export: its listed difference is then read on the whole body of both, not on the
+    scalars of one side against all the keys of the other (the to_gate row of stop-log, the write row of the night)."""
+    seen = {}
+    fixture = {row_key(r, seen): r for r in want_rows}
+    seen, rows = {}, []
+    for row in twp.with_whole(got["rows"], got):
+        want = fixture.get(row_key(row, seen))
+        if want is not None and is_digest(want.get("body")):
+            row = {k: v for k, v in row.items() if k != "whole"}
+        rows.append(row)
+    return rows
+
+
+# GW27: an engine whose wait refuses a call to its resume link after its limit never runs the check of a late answer. n8n's Wait step
+# is one (engines/langgraph/tests/test_wait.py names this n8n form), so in the cases that wait for a late answer the export has no
+# approval-check-resume row for it and decide gets resume_check null. LangGraph (and Windmill, if its deadline loop runs the check)
+# runs the check and has no such difference.
+WAIT_REFUSES_LATE_CALL = ("wait-ran-out",)
+CHECK_STEP, DECIDE_STEP = twp.STEP_OF["check"], twp.STEP_OF["decide"]
+
+
+def without_late_check(want_rows, got, got_rows):
+    """The rows of a case of WAIT_REFUSES_LATE_CALL with exactly what GW27 names set aside: the fixture's check row of the late answer
+    is dropped, and the export's decide body is replaced by the fixture's when it is the fixture's own body with resume_check null
+    (the export's whole body with the check's answer put in resume_check has the fixture's digest). Anything else is left as it is,
+    so that it shows as a difference: a second check row, a resume_check that is not null, a decide field that differs, a row missing."""
+    checks = [n for n, r in enumerate(want_rows) if r["step"] == CHECK_STEP]
+    decides = [n for n, r in enumerate(got_rows) if r["step"] == DECIDE_STEP]
+    fixture_decide = [r for r in want_rows if r["step"] == DECIDE_STEP]
+    if len(checks) != 1 or len(decides) != 1 or len(fixture_decide) != 1 or any(r["step"] == CHECK_STEP for r in got_rows):
+        return want_rows, got_rows
+    whole = got["_whole"][decides[0]]["body"]
+    if not isinstance(whole, dict) or whole.get("resume_check", "absent") is not None or canon_shrunk(whole) != twp.canon(got_rows[decides[0]]["body"]):
+        return want_rows, got_rows
+    check = want_rows[checks[0]]
+    if twp.canon(twp.shrink({**whole, "resume_check": check.get("answer")})) != twp.canon(fixture_decide[0]["body"]):
+        return want_rows, got_rows
+    rows = list(got_rows)
+    rows[decides[0]] = {k: v for k, v in rows[decides[0]].items() if k != "whole"} | {"body": fixture_decide[0]["body"]}
+    return [r for n, r in enumerate(want_rows) if n != checks[0]], rows
+
+
+def canon_shrunk(body):
+    return twp.canon(twp.shrink(body))
+
+
+# fixes.md: JS writes a whole-valued float as an int (the body that the real write step gets from the export has 1 where the hand
+# graph's has 1.0), so the text of the step differs by that number alone. A token that is digits, ".0", not preceded by a digit or a dot and not
+# followed by a digit is read as the int, on both sides; any other change of a number (1.5, 2) still differs.
+WHOLE_FLOAT = re.compile(r"(?<![\d.])(\d+)\.0(?!\d)")
+
+
+def file_form(name, value):
+    if name.endswith(".fixes.md") and isinstance(value, list):
+        return [WHOLE_FLOAT.sub(r"\1", line) if isinstance(line, str) else line for line in value]
+    return value
+
+
+def case_problems(want, got, differences=None, wait_refuses=None):
+    """What differs between a fixture case and a run of the export (GW19 for the rows, the night's own compare for files and ledger).
+    `wait_refuses` is the tuple of case names that GW27's difference applies to (WAIT_REFUSES_LATE_CALL by default)."""
     differences = N8N_DIFFERENCES if differences is None else differences
-    problems = twp.order_problems(number_form(want["rows"]), number_form(got["rows"]), differences)
+    wait_refuses = WAIT_REFUSES_LATE_CALL if wait_refuses is None else wait_refuses
+    want_rows, got_rows = want["rows"], aligned(want["rows"], got)
+    if want["case"] in wait_refuses:
+        want_rows, got_rows = without_late_check(want_rows, got, got_rows)
+    problems = twp.order_problems(number_form(want_rows), number_form(got_rows), differences)
     problems += twp.run_status_problems(want["rows"], twp.with_whole(got["rows"], got))
     problems += twp.report_problems(got["_whole"])
     # the ledger calls and their answers; the run_status of a finish_run is compared above, by what the ledger step picks from the body
@@ -284,7 +357,7 @@ def case_problems(want, got, differences=None):
     if calls(want) != calls(got):
         problems.append(f"ledger: fixture {calls(want)}, export {calls(got)}")
     for name in sorted(set(want["files"]) | set(got["files"])):
-        if want["files"].get(name) != got["files"].get(name):
+        if file_form(name, want["files"].get(name)) != file_form(name, got["files"].get(name)):
             problems.append(f"file {name}: fixture {twp.canon(want['files'].get(name))[:200]}, export {twp.canon(got['files'].get(name))[:200]}")
     return problems
 
