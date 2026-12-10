@@ -36,12 +36,16 @@ import threading
 import time
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = Path(HERE).resolve().parents[1]
 sys.path.insert(0, HERE)
+sys.path.insert(0, str(ROOT / "engines" / "morning-check"))
 sys.dont_write_bytecode = True
 
+import approval_decide  # noqa: E402  (the decide step: where it reads the settings file of the fix test)
 import fix_test  # noqa: E402
 import approval_gate  # noqa: E402  (fix_test put approval-gate on the path)
 
@@ -5189,6 +5193,108 @@ class HarnessOptionsOffTests(unittest.TestCase):
             for _ in range(3):
                 require_harness_options(self)
         self.assertEqual(len(reads), 1)
+
+
+# The whole fix-test entry (issue 156). The limit is the 300 seconds of the sqlcmd call, the 30 seconds of the signature check and 15 seconds
+# for start-up, the claim and the result file. A step killed after its claim leaves an approval that cannot be used again.
+FIX_TEST_ENTRY = {"name": "fix-test", "command": ["python", "components/fix-test/fix_test.py"], "timeout_seconds": 345}
+STEPS_LIST = json.loads((ROOT / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
+CONFIG = json.loads((ROOT / "engines" / "morning-check" / "config.json").read_text(encoding="utf-8"))
+
+
+def settings_problems(steps, config, sqlcmd_limit=fix_test.DEFAULT_TIMEOUT_SECONDS, openssl_limit=fix_test.OPENSSL_TIMEOUT_SECONDS):
+    """The fix test reads the settings file that config.json names in fix_test.settings_file, the file the decide step reads (the key
+    owner and the folder of the claims). The runner starts a command with no shell, so a ~ in an argument stays a ~. Its time limit is
+    over the 300 seconds that the fix test gives its one sqlcmd call by default."""
+    problems = []
+    entries = [s for s in steps if s["name"] == "fix-test"]
+    if len(entries) != 1:
+        return ["steps.json has no single fix-test entry"]
+    command = entries[0]["command"]
+    if command[:2] != ["python", "components/fix-test/fix_test.py"]:
+        problems.append("the entry does not run fix_test.py")
+    read = Path(command[command.index("--settings") + 1]) if "--settings" in command else fix_test.default_settings_path()
+    named = approval_decide.settings_path(config["fix_test"]["settings_file"])
+    if read != named:
+        problems.append(f"the fix test reads {read} and the decide step reads {named}")
+    if entries[0]["timeout_seconds"] <= fix_test.DEFAULT_TIMEOUT_SECONDS:
+        problems.append("the time limit of the entry is not over the default time limit of the fix test")
+    if entries[0]["timeout_seconds"] < sqlcmd_limit + openssl_limit + fix_test.START_UP_MARGIN_SECONDS:
+        problems.append("the time limit of the entry is under the sqlcmd limit of the fix test, its openssl limit and 15 seconds")
+    if entries[0] != FIX_TEST_ENTRY:
+        problems.append("the fix-test entry is not the one that was pinned")
+    return problems
+
+
+def in_steps(change):
+    def planted(steps, config):
+        change([s for s in steps if s["name"] == "fix-test"][0])
+    return planted
+
+
+def other_settings_in_config(steps, config):
+    config["fix_test"]["settings_file"] = "~/.step-runner/other.json"
+
+
+STEP_PLANTS = [
+    ("config.json names another settings file", other_settings_in_config),
+    ("the entry names the file with a ~ that the runner does not expand", in_steps(lambda s: s["command"].extend(["--settings", "~/.step-runner/fix-test.json"]))),
+    ("the entry names another file", in_steps(lambda s: s["command"].extend(["--settings", str(Path.home() / "elsewhere" / "fix-test.json")]))),
+    ("the entry runs another script", in_steps(lambda s: s["command"].__setitem__(1, "components/fix-test/install.sql"))),
+    ("the time limit is the default limit of the fix test", in_steps(lambda s: s.__setitem__("timeout_seconds", fix_test.DEFAULT_TIMEOUT_SECONDS))),
+    ("the time limit is 301 seconds, over the default and with no margin (P08)", in_steps(lambda s: s.__setitem__("timeout_seconds", 301))),
+    ("the command gets a - and every fix test answers precondition (P09)", in_steps(lambda s: s["command"].append("-"))),
+]
+
+# The two plants that only the pin of the entry fails (the 301 seconds also leaves no margin), and what they say.
+MARGIN_MESSAGE = "the time limit of the entry is under the sqlcmd limit of the fix test, its openssl limit and 15 seconds"
+STEP_MESSAGES = {
+    STEP_PLANTS[-2][0]: [MARGIN_MESSAGE, "the fix-test entry is not the one that was pinned"],
+    STEP_PLANTS[-1][0]: ["the fix-test entry is not the one that was pinned"],
+}
+
+
+class StepEntryTests(unittest.TestCase):
+    """The fix-test entry of engines/step-runner/steps.json and the openssl limit of run_openssl. They came from the n8n workflow test
+    that went with the hand export (PR 288 review, High 1): none of them reads the export, they read steps.json, config.json and
+    fix_test.py. problems_time_limits checks the same limits from the fix test's side."""
+
+    def test_the_fix_test_reads_the_settings_file_that_config_json_names_and_has_a_limit_over_its_default(self):
+        self.assertEqual(settings_problems(STEPS_LIST, CONFIG), [])
+
+    def test_every_planted_defect_of_the_steps_file_fails_its_case(self):
+        for what, plant in STEP_PLANTS:
+            with self.subTest(plant=what):
+                copy_steps, copy_config = json.loads(json.dumps(STEPS_LIST)), json.loads(json.dumps(CONFIG))
+                plant(copy_steps, copy_config)
+                self.assertNotEqual((copy_steps, copy_config), (STEPS_LIST, CONFIG))
+                self.assertNotEqual(settings_problems(copy_steps, copy_config), [])
+                if what in STEP_MESSAGES:
+                    self.assertEqual(settings_problems(copy_steps, copy_config), STEP_MESSAGES[what])
+
+    def test_the_limit_of_the_entry_covers_the_sqlcmd_limit_the_openssl_limit_and_15_seconds_whichever_of_them_the_fix_test_raises(self):
+        self.assertEqual(settings_problems(STEPS_LIST, CONFIG, 300, 30), [])
+        # X1 and X2 of field-2: the fix test raises the limit of its sqlcmd call to 330, or of its openssl call to 60
+        self.assertEqual(settings_problems(STEPS_LIST, CONFIG, 330, 30), [MARGIN_MESSAGE])
+        self.assertEqual(settings_problems(STEPS_LIST, CONFIG, 300, 60), [MARGIN_MESSAGE])
+        # The three parts named in fix_test.py add up to the pinned entry, so a margin that is cut to 0 or raised is seen (#175, #158). The
+        # check above is only a floor, and 300 + 30 + 0 is still under 345.
+        self.assertEqual(fix_test.DEFAULT_TIMEOUT_SECONDS + fix_test.OPENSSL_TIMEOUT_SECONDS + fix_test.START_UP_MARGIN_SECONDS,
+                         FIX_TEST_ENTRY["timeout_seconds"])
+
+    def test_the_openssl_call_of_the_fix_test_uses_the_limit_that_the_entry_is_checked_against(self):
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen.update(kwargs)
+
+        real = fix_test.subprocess.run
+        fix_test.subprocess.run = fake_run
+        try:
+            fix_test.run_openssl(["openssl", "version"])
+        finally:
+            fix_test.subprocess.run = real
+        self.assertEqual(seen["timeout"], fix_test.OPENSSL_TIMEOUT_SECONDS)
 
 
 if __name__ == "__main__":

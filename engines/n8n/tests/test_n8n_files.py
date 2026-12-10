@@ -1,17 +1,10 @@
-"""Tests of the files that stay when the hand wiring of the n8n morning check is removed (#148 part 9 step 5a).
+"""Tests of the n8n exports that hold no generated wiring (#148 part 9).
 
     python engines/n8n/tests/test_n8n_files.py
 
 The webhook key of every export (WebhookKeys), the Lite check export lite-mcp-check.json (LiteCheck) and the message of its failure
-step (LiteCheckMessage). The classes are moved from test_morning_check_workflow.py as they were: the same checks, the same plants and
-the same case names. The helpers that only they use came with them. LIST_JS_EVAL and NODE are copies, because the hand test still runs
-its own list_servers and log reads with them.
-
-Reads of the hand export that are left here for the step that deletes it (they name morning-check.json and read it as a file, not
-through test_morning_check_workflow.py):
-- NODES["Run by webhook"]["credentials"], which lite_check_problems compares with the credential of the Lite check webhook.
-- sorted(EXPORTS) in WebhookKeys, which names morning-check.json and oncall.json, and the plant "the morning check drops the
-  authentication", which edits the copy of morning-check.json.
+step (LiteCheckMessage). The credential that the Lite check webhook must share with the morning check is HOOK_CREDENTIAL of
+n8n_rules.py. LIST_JS_EVAL and NODE are defined here: the Lite check expressions are run in node through them.
 """
 import json
 import shutil
@@ -22,10 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from n8n_rules import EXPORTS, UNPUBLISH_HEADING, unpublished_in, webhook_key_problems  # noqa: E402
+from n8n_rules import EXPORTS, HOOK_CREDENTIAL, UNPUBLISH_HEADING, unpublished_in, webhook_key_problems  # noqa: E402
 
-WORKFLOW = json.loads((ROOT / "engines" / "n8n" / "workflows" / "morning-check.json").read_bytes().decode("utf-8"))
-NODES = {n["name"]: n for n in WORKFLOW["nodes"]}
 NODE = shutil.which("node")
 
 
@@ -54,14 +45,14 @@ WEBHOOK_PLANTS = [
     ("spike-crash-step drops its credential", without("spike-crash-step.json", lambda n: n.pop("credentials"))),
     ("spike-timed-wait takes another credential", without("spike-timed-wait.json", lambda n: n["credentials"]["httpHeaderAuth"].update(name="Another key"))),
     ("the Lite check takes basic authentication", without("lite-mcp-check.json", lambda n: n["parameters"].update(authentication="basicAuth"))),
-    ("the morning check drops the authentication", without("morning-check.json", lambda n: n["parameters"].pop("authentication"))),
+    ("the morning check drops the authentication", without("morning-check.generated.json", lambda n: n["parameters"].pop("authentication"))),
     ("an open Form Trigger is added to spike-timed-wait", with_open_form("spike-timed-wait.json")),
 ]
 
 
 class WebhookKeys(unittest.TestCase):
     def test_every_webhook_of_every_export_takes_the_key_of_the_morning_check_or_is_named_for_unpublishing(self):
-        self.assertEqual(sorted(EXPORTS), ["change-review.json", "lite-mcp-check.json", "morning-check.generated.json", "morning-check.json", "oncall.generated.json", "oncall.json", "spike-approval.json", "spike-crash-step.json", "spike-timed-wait.json"])
+        self.assertEqual(sorted(EXPORTS), ["change-review.json", "lite-mcp-check.json", "morning-check.generated.json", "oncall.generated.json", "spike-approval.json", "spike-crash-step.json", "spike-timed-wait.json"])
         readme = (ROOT / "engines" / "n8n" / "README.md").read_text(encoding="utf-8")
         self.assertEqual(webhook_key_problems(EXPORTS, unpublished_in(readme)), [])
 
@@ -133,7 +124,7 @@ def lite_check_problems(wf):
     hook = hooks[0]
     if hook["parameters"].get("authentication") != "headerAuth":
         problems.append("the webhook has no Header Auth")
-    if hook.get("credentials") != NODES["Run by webhook"]["credentials"]:
+    if hook.get("credentials") != HOOK_CREDENTIAL:
         problems.append("the webhook does not take the key of the morning-check webhook")
     if hook["parameters"].get("responseMode") != "lastNode":
         problems.append("the webhook does not answer with the last node")
