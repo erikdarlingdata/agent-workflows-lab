@@ -279,7 +279,7 @@ def case_of(name, node, flow=FLOW, direct=False, scripts=None):
 
     P.normalize = normalize
     try:
-        out = P.run_case(name, plant, resume, interpreted=True)
+        out = P.run_case(name, plant, resume)
         walks = list(case.flows.values())
         out["_ran"] = [f for w in walks for f in w.ran]
         out["_runner_calls"] = sum(w.runner_calls for w in walks)

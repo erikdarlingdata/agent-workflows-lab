@@ -5,10 +5,10 @@ The Windmill flow ports the text handling for list_servers (one_line, cut_whole_
 Windmill's CI does not install LangGraph, so its cases cannot import morning_check.py. Both engines read
 engines/windmill/tests/list_servers_parity.json instead: a committed file of inputs, each with the bytes that the functions
 write for it. This file checks the function rows of the fixture against the engine's one_line and token_walked and against
-mc_common's cut_whole_escapes, and the Windmill case (ListServersStatus.test_the_text_of_each_row_of_the_shared_fixture_is_the_text_of_langgraph
-in engines/windmill/tests/test_morning_check_flow_list_servers.py) checks the same rows against lite_call.py and the flow's
-"List servers failed" expression. A change to one side that the other does not follow fails the check of the side that did
-not change. The hand graph that generated the "list_servers" rows is gone (#148), so nothing here writes the file again. It
+mc_common's cut_whole_escapes, and the Windmill case (ListServers.test_each_row_of_the_shared_fixture_is_read_by_the_step_as_the_fixture_says
+in engines/windmill/tests/test_morning_check_flow_list_servers.py) reads the "list_servers" rows through lite_call.py and the
+step list_servers.py, against "step_want" where a row has one, else against "want". A change to one side that the other does
+not follow fails the check of the side that did not change. The hand graph that generated the "list_servers" rows is gone (#148), so nothing here writes the file again. It
 prints one FLAG line for each point and exits 1 if one fails:
 - parity-fixture-token: the token of the fixture is the one that the rows were written with.
 - parity-one_line, parity-cut_whole_escapes, parity-token_walked: each function of the fixture on its rows. The token is in

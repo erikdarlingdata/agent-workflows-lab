@@ -129,6 +129,11 @@ def loop_problems(flow):
     return problems
 
 
+WAIT_CHECK_BODY = "({ authorization: null, body: results.answer?.body, requests: results.wait_for_approval?.requests })"
+WAIT_END_INPUTS = {"answer_body": "results.answer?.body", "check_resume": "results.check_resume",
+                   "requests": "results.wait_for_approval?.requests", "resume_url": "results.wait_for_approval?.resume_url"}
+
+
 def wait_problems(flow):
     """The suspend loop of the README: wait_for_approval (suspended, retried only when the runner gave no answer), answer,
     check_resume, wait_end (ends the loop on resumed or deadline_passed)."""
@@ -150,6 +155,16 @@ def wait_problems(flow):
         problems.append("wait_end does not end the loop on resumed or deadline_passed")
     if loops[0]["value"].get("skip_failures") is not False:
         problems.append("the wait loop skips failures")
+    # PR 279 review M1 and M2: the checks of the hand flow that the built flow had no rule for. A wait that goes on after its
+    # last try would not fail the run on a refused rebuild, and the loop must read the requests and the link of the wait, not
+    # those of the first build: check_resume compares the `aud` of a token with the resume_url of the requests it is given.
+    if wait.get("continue_on_error") is True:
+        problems.append("wait_for_approval goes on after its last try (continue_on_error), and it must fail the run")
+    check_body = transforms(mods["check_resume"]).get("body", {}).get("expr")
+    if check_body != WAIT_CHECK_BODY:
+        problems.append(f"check_resume does not get the answer body and the requests of the wait: {str(check_body)[:80]!r}")
+    end_in = {k: transforms(end).get(k, {}).get("expr") for k in WAIT_END_INPUTS}
+    problems += [f"wait_end {k} is {end_in[k]!r} and not {want!r}" for k, want in WAIT_END_INPUTS.items() if end_in[k] != want]
     return problems
 
 
@@ -201,19 +216,30 @@ def continue_problems(flow):
             for b in m["value"]["branches"] if "continue" in b["expr"] and not b["expr"].endswith("?.output?.continue === true")]
 
 
-HAND = json.loads((FLOW_DIR / "flow.json").read_text(encoding="utf-8"))
 CALL_FILES = ("runner_step.py", "lite_call.py")
-# What the builder decides for a call by the step or the tool, as the hand flow does not: the body, and the raise of a step with tries.
-NOT_COMPARED = {"body", "arguments", "raise_when_unreachable", "max_body_bytes", "answer_only"}  # max_body_bytes: the size check of #212, which the hand flow does not make. answer_only: GW36, the parsed answer of a tool, which the hand flow's steps read in the MCP form
+# What the builder decides for a call by the step or the tool: the body, and the raise of a step with tries.
+NOT_COMPARED = {"body", "arguments", "raise_when_unreachable", "max_body_bytes", "answer_only"}  # max_body_bytes: the size check of #212. answer_only: GW36, the parsed answer of a tool
+# The settings of each call of a step or a tool, the values the retired hand flow carried (#148 part 9 step 2b).
+RUNNER_VARIABLES = {"runner_url": "$var:f/lab/step_runner_url", "runner_key": "$var:f/lab/step_runner_key"}
+LITE_VARIABLES = {"lite_url": "$var:f/lab/lite_mcp_url", "lite_token": "$var:f/lab/lite_mcp_token"}
+STEP_TIMEOUTS = {"morning-check-run-window": 60, "morning-check-run-ledger": 100, "morning-check-read-collection-log": 330,
+                 "morning-check-lite-to-gate": 60, "collection-health-gate": 60, "morning-check-build-findings": 60,
+                 "investigation-step": 420, "morning-check-check-input": 60, "number-check": 60, "morning-check-variants-input": 60,
+                 "query-variants": 270, "query-variants-check": 60, "morning-check-build-approvals": 60,
+                 "morning-check-finding-history": 60, "morning-check-write-report-with-ledger": 190, "approval-check-resume": 60,
+                 "morning-check-approval-decide": 60, "fix-test": 375, "morning-check-write-report": 60}
+LITE_TOOLS = ("list_servers", "get_collector_schedules", "get_blocked_process_reports", "get_deadlocks",
+              "get_query_store_regressions", "get_server_config", "get_query_store_health")
+IS_ERROR_FAILS = {"list_servers"}  # which also hides the token from its result, #696
 
 
-def hand_walk(ms):
-    for m in ms:
-        yield m
-        v = m["value"]
-        arms = [b["modules"] for b in v["branches"]] + [v.get("default", [])] if v["type"] == "branchone" else [v.get("modules", [])]
-        for arm in arms:
-            yield from hand_walk(arm)
+def expected_settings(name):
+    """The settings the call of this step or tool carries, or None for a name the table does not know."""
+    if name in STEP_TIMEOUTS:
+        return {"step": name, "timeout_seconds": STEP_TIMEOUTS[name], **RUNNER_VARIABLES}
+    if name in LITE_TOOLS:
+        return {"tool": name, "timeout_seconds": 60, **LITE_VARIABLES, **({"is_error_fails": True} if name in IS_ERROR_FAILS else {})}
+    return None
 
 
 def call_name(m):
@@ -226,16 +252,12 @@ def settings_of(m):
 
 
 def setting_problems(flow):
-    """Each call of a step or a tool carries what the hand flow's call of the same step or tool carries (is_error_fails of List
-    servers, which also hides the token from its result, #696)."""
-    hand = {}
-    for m in hand_walk(HAND["value"]["modules"]):
-        if script_of(m) in CALL_FILES:
-            hand.setdefault(call_name(m), []).append(settings_of(m))
+    """Each call of a step or a tool carries the settings the table above gives it (is_error_fails of List servers, which also hides
+    the token from its result, #696)."""
     problems = []
     for m in walk(flow["value"]["modules"]):
-        if script_of(m) in CALL_FILES and call_name(m) in hand and settings_of(m) not in hand[call_name(m)]:
-            problems.append(f"{m['id']}: the settings {settings_of(m)} are not those of the hand flow's call of {call_name(m)}")
+        if script_of(m) in CALL_FILES and expected_settings(call_name(m)) not in (None, settings_of(m)):
+            problems.append(f"{m['id']}: the settings {settings_of(m)} are not those of a call of {call_name(m)}")
     return problems
 
 
@@ -251,25 +273,23 @@ def whole_body_problems(flow, doc):
     return problems
 
 
-def hand_expressions():
-    return [t["expr"] for m in hand_walk(HAND["value"]["modules"]) for t in transforms(m).values() if t["type"] == "javascript"]
+RETRY_SPACING = 2  # seconds, the spacing the retired hand flow's retries had
 
 
 def spacing_problems(flow):
-    """A retry waits as long as the hand flow's retries do (GW9: 2 seconds)."""
-    hand = {m["retry"]["constant"]["seconds"] for m in hand_walk(HAND["value"]["modules"]) if "retry" in m}
-    return [f"{m['id']}: a retry {m['retry']['constant']['seconds']} seconds apart, the hand flow's is {sorted(hand)}"
-            for m in walk(flow["value"]["modules"]) if "retry" in m and {m["retry"]["constant"]["seconds"]} != hand]
+    """A retry waits RETRY_SPACING seconds (GW9: 2 seconds)."""
+    return [f"{m['id']}: a retry {m['retry']['constant']['seconds']} seconds apart, not {RETRY_SPACING}"
+            for m in walk(flow["value"]["modules"]) if "retry" in m and m["retry"]["constant"]["seconds"] != RETRY_SPACING]
 
 
-# The clock of the hand flow, which the step that has $now takes once per run of the step (GW7).
+# The clock of the module that gives a step its $now, which it takes once per run of the step (GW7).
 CLOCK = "new Date().toISOString().replace(/\\.\\d+Z$/, 'Z')"
 
 
 def now_problems(flow, doc):
-    """Each $now of the file is read from the clock module of its own step (`<id>_now`, the hand flow's clock), in the step and in the
+    """Each $now of the file is read from the clock module of its own step (`<id>_now`, in the form of CLOCK), in the step and in the
     wait that builds the step's input again, and never from the clock of the run (run_at)."""
-    problems = [] if any(CLOCK in expr for expr in hand_expressions()) else ["the hand flow has no clock of this form"]
+    problems = []
     everything = list(walk(flow["value"]["modules"]))
     for e in doc_entries(doc):
         if "step" not in e or not isinstance(e.get("in"), dict):
@@ -279,7 +299,7 @@ def now_problems(flow, doc):
                 continue
             clock = next((x for x in everything if x["id"] == e["id"] + "_now"), None)
             if clock is None or CLOCK not in transforms(clock)["value"]["expr"]:
-                problems.append(f"{e['id']}: no clock module of its own in the form of the hand flow's")
+                problems.append(f"{e['id']}: no clock module of its own in the form of CLOCK")
             read = re.compile(rf"\b{key}: results\.(?:[A-Za-z0-9_]+\?\.)*{e['id']}_now\?\.now\b")
             bodies = [transforms(x)["body"]["expr"] for x in everything if x["id"] in (e["id"], e["id"] + "_call")
                       and x["value"]["type"] == "rawscript"]
@@ -1107,8 +1127,6 @@ class RuleCases(unittest.TestCase):
         self.assertEqual(len(every), len(files))
         self.assertIn("f/lab/oncall", every)
         self.assertEqual(every["f/lab/morning_check"]["value"], PUSH.resolve_inline(self.FLOW, FLOW_DIR)["value"])
-        hand_file = json.loads((FLOW_DIR / "flow.json").read_text(encoding="utf-8"))
-        self.assertNotEqual(every["f/lab/morning_check"]["value"], PUSH.resolve_inline(hand_file, FLOW_DIR)["value"])
         self.assertEqual(list(dict(PUSH.flows(WORKFLOW_FILE))), ["f/lab/morning_check"])
         out = io.StringIO()
         self.assertEqual(PUSH.main(["push", "--workflow", str(WORKFLOW_FILE), "--dry-run"], out), 0)
@@ -1243,12 +1261,11 @@ class RuleCases(unittest.TestCase):
         self.assertIn("flow     f/lab/no_such_flow (", text)
         self.assertNotIn("schedule f/lab/no_such_flow", text)
 
-    def test_the_hand_flow_engine_run_gives_what_it_gave_and_only_the_built_flows_own_script_gives_the_run_key_and_time(self):
+    def test_the_built_engine_run_gives_the_execution_id_the_resume_url_the_run_key_and_the_time(self):
         keys = {"WM_ROOT_FLOW_JOB_ID": "ab12-cd34-ef56", "WM_BASE_URL": "base", "WM_WORKSPACE": "lab"}
         old = {k: os.environ.get(k) for k in keys}
         os.environ.update(keys)
         try:
-            hand = load(FLOW_DIR / "engine_run.py", "engine_run_hand").main()
             built = load(FLOW_DIR / "built_engine_run.py", "engine_run_built").main()
         finally:
             for k, v in old.items():
@@ -1256,10 +1273,11 @@ class RuleCases(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-        self.assertEqual(sorted(hand), ["execution_id", "resume_url"])
+        # the two values of the old hand flow's engine_run.py, which the built script keeps (#148 part 9 step 2b)
+        self.assertEqual(built["execution_id"], "ab12cd34ef56")
+        self.assertEqual(built["resume_url"], "base/api/w/lab/jobs_u/flow/resume_suspended/ab12-cd34-ef56")
         self.assertEqual(built["run_key"], "windmill:ab12cd34ef56")
         self.assertRegex(built["run_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        self.assertEqual({k: built[k] for k in hand}, hand)
 
     def test_the_path_rule_takes_a_whole_body_that_ends_in_an_empty_object(self):
         self.assertEqual(BUILDER.plain_problems("results.a?.output?.gate_input ?? {}"), [])
@@ -1307,6 +1325,38 @@ class RuleCases(unittest.TestCase):
     def test_plant_a_wait_that_never_ends_is_caught_by_the_wait_rule(self):
         self.assertTrue(self.planted(lambda f: find(f, "wait_end").pop("stop_after_if"), wait_problems))
 
+    def first_requests(self, flow):
+        """The requests of the first build, as the wait reads them: the `first` input of wait_for_approval holds the path."""
+        first = transforms(find(flow, "wait_for_approval"))["first"]["expr"]
+        return re.search(r"requests: ([^,]+\?\.output\?\.requests)", first).group(1)
+
+    def test_plant_a_wait_that_goes_on_after_its_last_try_is_caught_by_the_wait_rule(self):
+        self.assertTrue(self.planted(lambda f: find(f, "wait_for_approval").update(continue_on_error=True), wait_problems))
+
+    def test_a_wait_with_continue_on_error_false_has_no_problem(self):
+        self.assertEqual(self.planted(lambda f: find(f, "wait_for_approval").update(continue_on_error=False), wait_problems), [])
+
+    def test_plant_check_resume_given_the_requests_of_the_first_build_is_caught_by_the_wait_rule(self):
+        def first(flow):
+            body = transforms(find(flow, "check_resume"))["body"]
+            body["expr"] = body["expr"].replace("results.wait_for_approval?.requests", self.first_requests(flow))
+        self.assertTrue(self.planted(first, wait_problems))
+
+    def test_plant_wait_end_given_the_requests_of_the_first_build_is_caught_by_the_wait_rule(self):
+        def first(flow):
+            transforms(find(flow, "wait_end"))["requests"]["expr"] = self.first_requests(flow)
+        self.assertTrue(self.planted(first, wait_problems))
+
+    def test_plant_wait_end_reading_requests_old_is_caught_by_the_wait_rule(self):
+        def old(flow):
+            transforms(find(flow, "wait_end"))["requests"]["expr"] = "results.wait_for_approval?.requests_old"
+        self.assertTrue(self.planted(old, wait_problems))
+
+    def test_plant_wait_end_given_the_link_of_the_run_is_caught_by_the_wait_rule(self):
+        def run_link(flow):
+            transforms(find(flow, "wait_end"))["resume_url"]["expr"] = "results.engine_run?.output?.resume_url"
+        self.assertTrue(self.planted(run_link, wait_problems))
+
     def test_plant_a_stop_that_skips_the_report_is_caught_by_the_stop_rule(self):
         def skip(flow):
             arm = find(flow, "start_run_continues")["value"]["branches"][0]["modules"]
@@ -1339,6 +1389,16 @@ class RuleCases(unittest.TestCase):
         self.assertEqual(transforms(find(self.FLOW, "list"))["is_error_fails"], {"type": "static", "value": True})
         self.assertTrue(self.planted(lambda f: transforms(find(f, "list")).pop("is_error_fails"), setting_problems))
         self.assertTrue(self.planted(lambda f: transforms(find(f, "blocking")).update(is_error_fails={"type": "static", "value": True}),
+                                     setting_problems))
+
+    def test_plant_a_timeout_and_a_credential_that_differ_are_caught_by_the_setting_rule(self):
+        # the table of settings is the one the hand flow had: a call whose timeout or variable is another is a call to look at
+        self.assertEqual(transforms(find(self.FLOW, "window"))["timeout_seconds"], {"type": "static", "value": 60})
+        self.assertTrue(self.planted(lambda f: transforms(find(f, "list")).update(timeout_seconds={"type": "static", "value": 61}),
+                                     setting_problems))
+        self.assertTrue(self.planted(lambda f: transforms(find(f, "window")).update(timeout_seconds={"type": "static", "value": 330}),
+                                     setting_problems))
+        self.assertTrue(self.planted(lambda f: transforms(find(f, "window")).update(runner_key={"type": "static", "value": "$var:f/lab/lite_mcp_token"}),
                                      setting_problems))
 
     def test_plant_a_whole_body_with_no_default_is_caught_by_the_whole_body_rule(self):
