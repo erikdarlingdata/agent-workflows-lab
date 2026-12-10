@@ -61,7 +61,7 @@ HERE = Path(__file__).resolve().parent
 FOLDER = "lab"
 TREE = HERE / "f" / FOLDER
 # The workflow files that the push builds a flow from (#148 part 9). The scripts of a built flow are the files of SCRIPTS, in
-# the layout of the wmill CLI (a later step moves them out of the hand flow's folder).
+# the layout of the wmill CLI, in the folder morning_check.flow.
 WORKFLOWS = HERE.parents[1] / "workflows"
 SCRIPTS = TREE / "morning_check.flow"
 INLINE = "!inline "
