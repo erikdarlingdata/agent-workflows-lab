@@ -2,7 +2,8 @@
  "schema": 1,
  "workflow": "lab-flow",
  "trigger": {"poll_minutes": 5},
- "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "window.output.ledger_run_key"},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "window.output.ledger_run_key",
+  "scheduled_for": "window.output.scheduled_for", "started_by": "window.output.started_by"},
  "parts": [
   {"id": "window", "step": "morning-check-run-window"},
   {"id": "gate", "step": "collection-health-gate"}

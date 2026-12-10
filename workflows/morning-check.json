@@ -3,7 +3,7 @@
  "workflow": "morning-check",
  "trigger": {"schedule": "0 7 * * *", "manual": true},
  "input": ["window_end", "window_hours", "rerun", "trigger"],
- "ledger": {"step": "run-ledger", "start_after": "window", "run_key": "window.output.ledger_run_key"},
+ "ledger": {"step": "run-ledger", "start_after": "window", "run_key": "window.output.ledger_run_key", "scheduled_for": "window.output.scheduled_for", "started_by": "window.output.started_by", "report": "write"},
  "parts": [
   {"id": "window", "step": "morning-check-run-window", "in": {"window_end": "$run.window_end", "window_hours": "$run.window_hours", "rerun": "$run.rerun", "trigger": "$run.trigger", "execution_id": "$execution_id", "engine": "$engine"}},
   {"id": "list", "tool": "list_servers"},

@@ -1,0 +1,13 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key", "report": "write"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"}
+ ],
+ "report": [
+  {"id": "history", "step": "morning-check-finding-history"},
+  {"id": "write", "step": "morning-check-write-report-with-ledger", "in": "history.output"}
+ ]
+}

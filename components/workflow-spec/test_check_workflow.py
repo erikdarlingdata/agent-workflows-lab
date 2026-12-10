@@ -33,7 +33,7 @@ CHECKER = os.path.join(HERE, "check_workflow.py")
 RULES = (
     "file-shape", "trigger", "entry-kind", "unique-id", "step-name", "tool-name", "on-false-word", "tries-only-on-step",
     "for-each-shape", "nested-for-each", "path-in", "path-when", "path-for-each", "path-key", "path-collect",
-    "path-run-key", "path-effect", "dollar-values", "section-order", "ledger-start-after", "approval-after",
+    "path-run-key", "path-report", "path-effect", "dollar-values", "section-order", "ledger-start-after", "approval-after",
 )
 
 # A refused file: its rule, and one text for each reason it must give. Each text is found in exactly one reason,
@@ -76,6 +76,20 @@ FIXTURES = {
     "path-key": ("path-key", ["path-key: parts[1] (each) key: gate.output.name reads gate, which does not run earlier"]),
     "path-collect": ("path-collect", ["path-collect: parts[1] (each): collect 'window' is not an id in this loop's do list"]),
     "path-run-key": ("path-run-key", ["path-run-key: ledger.run_key: gate.output.ledger_run_key reads gate, which does not run earlier"]),
+    "path-run-key--schedule-fields": ("path-run-key", [
+        "path-run-key: ledger.scheduled_for: gate.output.scheduled_for reads gate, which does not run earlier",
+        "path-run-key: ledger.started_by: gate.output.started_by reads gate, which does not run earlier"]),
+    "path-report": ("path-report", ["path-report: ledger.report: inner is inside a loop of report, which leaves no answer to send"]),
+    "path-report--deeper": ("path-report", ["path-report: ledger.report: write.output is a path: finish_run sends the whole answer of write, so give write alone"]),
+    "path-report--parts": ("path-report", ["path-report: ledger.report: window is in parts, not in report"]),
+    "path-report--loop-item": ("path-report", ["path-report: ledger.report: item is an as name, not the id of a step in report"]),
+    "path-report--now": ("path-report", ["path-report: ledger.report: '$now' is not the id of a step in report: give the id alone"]),
+    "path-report--unknown": ("path-report", ["path-report: ledger.report: nothing is not an id of this file"]),
+    "path-report--loop": ("path-report", ["path-report: ledger.report: each is a for_each, and finish_run sends the answer of a step"]),
+    "section-order--ledger-keys": ("section-order", [
+        "section-order: ledger.scheduled_for: write.output.scheduled_for reads write, which does not run earlier in this list or an outer one, and write is in report",
+        "section-order: ledger.started_by: fixes.output.started_by reads fixes, which does not run earlier in this list or an outer one, and fixes is in then",
+        "section-order: ledger.report: fixes is in then, which runs after report"]),
     "path-effect": ("path-effect", [
         "path-effect: parts[4] (gap): effect.around ['a', 'c'] must be one run",
         "path-effect: parts[5] (late_key) effect.key: gap.output.key reads gap, which does not run earlier",
@@ -96,7 +110,10 @@ FIXTURES = {
     "file-shape--input-twice": ("file-shape", ["input: names a key twice"]),
     "file-shape--input-nested": ("file-shape", ["input: must be a list of key names, got [['a'], {'b': 1}]"]),
     "file-shape--input-newline": ("file-shape", ["input: must be a list of key names, got ['k\\n']"]),
-    "file-shape--ledger-text": ("file-shape", ["ledger.step: must be a non-empty string, got 5", "ledger.start_after: must be a non-empty string, got 5"]),
+    "file-shape--ledger-text": ("file-shape", [
+        "ledger.step: must be a non-empty string, got 5", "ledger.start_after: must be a non-empty string, got 5",
+        "ledger.scheduled_for: must be a non-empty string, got 5", "ledger.started_by: must be a non-empty string, got ''",
+        "ledger.report: must be a non-empty string, got None"]),
     "file-shape--approval-text": ("file-shape", ["approval.after: must be a non-empty string, got 5", "approval.check: must be a non-empty string, got 5", "approval.decide: must be a non-empty string, got 5"]),
     "file-shape--approval-then": ("file-shape", ["approval.then: must be a list of entries, got 'later'"]),
     "file-shape--deep": ("file-shape", ["file: lists and objects nest deeper than 32 levels"]),
@@ -263,6 +280,18 @@ def dropping(target, text):
     return planted
 
 
+def any_readable_path(doc, ctx):
+    """The check of the first round of #208: ledger.report was any path readable at the end of report, parts ids included."""
+    ledger = doc.get("ledger")
+    if not isinstance(ledger, dict) or not (isinstance(ledger.get("report"), str) and ledger["report"]):
+        return []
+    scope = cw.outer_scope(doc, "report")
+    entries = cw.list_of_section(doc, "report")
+    scope.update(cw.scope_at(entries, len(entries), {}))
+    ctx.current_section = "report"
+    return cw.resolve_path(ledger["report"], scope, ctx, "ledger.report", "path-report")
+
+
 def every_sibling_readable(entries, index):
     return {e["id"]: cw.kind_of(e) for e in entries if isinstance(e, dict) and isinstance(e.get("id"), str)}
 
@@ -307,8 +336,8 @@ def without_text_keys(label):
     """object_keys_problems that does not test the text keys of one object."""
     real = cw.object_keys_problems
 
-    def planted(rule, found_label, value, keys, text_keys):
-        return real(rule, found_label, value, keys, () if found_label == label else text_keys)
+    def planted(rule, found_label, value, keys, text_keys, optional=()):
+        return real(rule, found_label, value, keys, () if found_label == label else text_keys, optional)
 
     return planted
 
@@ -335,6 +364,11 @@ def old_dollar_value_problem(path, input_keys):
     if root in cw.DOLLAR_VALUES:
         return None if not rest else f"{root} has no fields"
     return REAL_DOLLAR_VALUE_PROBLEM(path, input_keys)
+
+
+def unreadable_by_role(name, ctx, where, role, text):
+    """unreadable that never tells section-order."""
+    return cw.reason(role, where, text)
 
 
 def old_cron_fields(value):
@@ -426,6 +460,27 @@ PLANTS = [
     ("dollar-values", "a built-in value with a dot and no field is accepted", "dollar_value_problem", old_dollar_value_problem, "refused/dollar-values--empty-field"),
     ("ledger-start-after", "an entry inside a loop is not told apart from an unknown id", "is_id_of_file", lambda doc, name: False, "refused/ledger-start-after--loop"),
     ("ledger-start-after", "an unknown id is told as one found elsewhere", "is_id_of_file", lambda doc, name: True, "refused/ledger-start-after--unknown"),
+    # GW21 and GW22 (#208): the optional ledger keys.
+    ("file-shape", "an optional key of the ledger is refused as unknown", "LEDGER_OPTIONAL_KEYS", (), "valid/path-run-key"),
+    ("file-shape", "report of the ledger is refused as unknown", "LEDGER_OPTIONAL_KEYS", ("scheduled_for", "started_by"), "valid/path-report"),
+    ("file-shape", "an optional key of the ledger is required", "LEDGER_KEYS", ("step", "start_after", "run_key", "report"), "valid/path-run-key"),
+    ("path-run-key", "scheduled_for is not checked", "LEDGER_START_PATHS", ("run_key", "started_by"), "refused/path-run-key--schedule-fields"),
+    ("path-run-key", "started_by is not checked", "LEDGER_START_PATHS", ("run_key", "scheduled_for"), "refused/path-run-key--schedule-fields"),
+    ("path-report", "report is not checked", "check_ledger_report", NO_PROBLEMS, "refused/path-report"),
+    ("path-report", "an id inside a loop of report is accepted", "check_ledger_report", dropping("check_ledger_report", "is inside a loop"), "refused/path-report"),
+    ("path-report", "a field of the answer is accepted", "check_ledger_report", dropping("check_ledger_report", "is a path"), "refused/path-report--deeper"),
+    ("path-report", "any path readable at the end of report is accepted (deeper)", "check_ledger_report", any_readable_path, "refused/path-report--deeper"),
+    ("path-report", "a step of parts is accepted", "check_ledger_report", dropping("check_ledger_report", "is in parts"), "refused/path-report--parts"),
+    ("path-report", "any path readable at the end of report is accepted (parts)", "check_ledger_report", any_readable_path, "refused/path-report--parts"),
+    ("path-report", "an as name is accepted", "check_ledger_report", dropping("check_ledger_report", "is an as name"), "refused/path-report--loop-item"),
+    ("path-report", "a $ value is accepted", "check_ledger_report", dropping("check_ledger_report", "is not the id of a step"), "refused/path-report--now"),
+    ("path-report", "any path readable at the end of report is accepted (now)", "check_ledger_report", any_readable_path, "refused/path-report--now"),
+    ("path-report", "a name that is not in the file is accepted", "check_ledger_report", dropping("check_ledger_report", "is not an id of this file"), "refused/path-report--unknown"),
+    ("path-report", "a loop is accepted", "check_ledger_report", dropping("check_ledger_report", "sends the answer of a step"), "refused/path-report--loop"),
+    ("path-report", "any path readable at the end of report is accepted (loop)", "check_ledger_report", any_readable_path, "refused/path-report--loop"),
+    ("section-order", "an id of approval.then as the report is not told as a later section", "check_ledger_report", dropping("check_ledger_report", "which runs after report"), "refused/section-order--ledger-keys"),
+    ("section-order", "a ledger path that reads a later section is told by its role", "unreadable", unreadable_by_role,
+     "refused/section-order--ledger-keys"),
     ("file-shape", "two arguments are read as one", "check_arguments", lambda argv: [], "cli/two-arguments"),
     ("file-shape", "a names file of the wrong shape is a crash of the checker", "NAMES_ERRORS", (OSError,), "cli/names-file-of-the-wrong-shape"),
 ]
