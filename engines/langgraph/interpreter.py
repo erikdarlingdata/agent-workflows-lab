@@ -51,6 +51,7 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import subprocess
@@ -67,6 +68,10 @@ from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Command  # noqa: E402
 
 CHECKER = mc.ROOT / "components" / "workflow-spec" / "check_workflow.py"
+# The reference of the trimmed form of a loop in `in` (#276), loaded from its file so that no folder joins sys.path.
+_spec = importlib.util.spec_from_file_location("project_records", CHECKER.parent / "project_records.py")
+project_records = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(project_records)
 ENGINE = "langgraph"
 EXECUTION_ID = re.compile(r"[A-Za-z0-9]{1,40}")  # run_window.py's rule for execution_id
 MAX_BODY_BYTES = 6_000_000  # the runner's default max_body_bytes (step_runner.DEFAULT_MAX_BODY_BYTES)
@@ -181,7 +186,13 @@ def build_from(doc, sha, max_body_bytes):
                 return {} if value is MISSING else value
             body = {}
             for key, value in given.items():
-                if isinstance(value, dict):
+                if isinstance(value, dict) and "path" in value:
+                    # The trimmed form of a loop (#276): the records the path gives, cut by keep and drop. project() copies,
+                    # so the state's records are never changed. An unresolved path leaves the key out, as a plain path does.
+                    records = resolve(value["path"], s, local, now)
+                    if records is not MISSING:
+                        body[key] = project_records.project(records, value.get("keep"), value.get("drop"))
+                elif isinstance(value, dict):
                     body[key] = value["value"]
                 else:
                     value = resolve(value, s, local, now)
