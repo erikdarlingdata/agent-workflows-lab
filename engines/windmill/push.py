@@ -967,8 +967,11 @@ def push(api, dry_run, out, workflow_file=None):
         for path, schedule in schedules():
             out.write(f"schedule {path} (new: enabled {bool(schedule.get('enabled'))})\n")
         return
+    # Every flow is built before the first call to Windmill (#223): a workflow file that the checker or the builder refuses must
+    # end the push with its message and no call, not after a folder was looked up or created.
+    built = list(flows(workflow_file))
     ensure_folder(api)
-    for path, flow in flows(workflow_file):
+    for path, flow in built:
         body = {"path": path, "summary": flow.get("summary", ""), "description": flow.get("description", ""),
                 "value": flow["value"], "schema": flow.get("schema")}
         if api.call("GET", api.w(f"/flows/exists/{path}")) is True:

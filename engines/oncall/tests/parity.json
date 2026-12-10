@@ -1437,8 +1437,8 @@
        "evidence": "[{\"tool\":\"collection-health-gate\",\"arguments\":{},\"key_numbers\":\"status=not_collected\",\"basis\":\"verified\"}]",
        "report_format": 1,
        "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-       "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.",
-       "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.",
+       "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
+       "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
        "verdict": "needs_person"
       }
      },
@@ -1638,8 +1638,8 @@
        "evidence": "[{\"tool\":\"collection-health-gate\",\"arguments\":{},\"key_numbers\":\"status=not_collected\",\"basis\":\"verified\"}]",
        "report_format": 1,
        "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-       "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.",
-       "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.",
+       "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
+       "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
        "verdict": "needs_person"
       },
       "request": {
@@ -1687,8 +1687,8 @@
        "evidence": "[{\"tool\":\"collection-health-gate\",\"arguments\":{},\"key_numbers\":\"status=not_collected\",\"basis\":\"verified\"}]",
        "report_format": 1,
        "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-       "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.",
-       "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.",
+       "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
+       "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
        "verdict": "needs_person"
       }
      },
@@ -1757,8 +1757,8 @@
      "evidence": "[{\"tool\":\"collection-health-gate\",\"arguments\":{},\"key_numbers\":\"status=not_collected\",\"basis\":\"verified\"}]",
      "report_format": 1,
      "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-     "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.",
-     "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.",
+     "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
+     "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
      "verdict": "needs_person"
     },
     "request": {
@@ -1768,7 +1768,7 @@
     },
     "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4"
    },
-   "report_md": "# On-call report 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\n\n- Verdict: needs_person\n- Server: lab-f\n- Family: blocking\n- First metric: Blocking Detected\n\n## Root cause\n\n> Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.\n\n## Summary\n\n> Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.\n\n## Evidence\n\n- collection-health-gate: status=not_collected (verified)\n",
+   "report_md": "# On-call report 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\n\n- Verdict: needs_person\n- Server: lab-f\n- Family: blocking\n- First metric: Blocking Detected\n\n## Root cause\n\n> Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.\n\n## Summary\n\n> Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.\n\n## Evidence\n\n- collection-health-gate: status=not_collected (verified)\n",
    "run_key": "step-runner:<execution_id>",
    "run_status": "succeeded",
    "submit_file": {
@@ -1776,8 +1776,8 @@
     "evidence": "[{\"tool\":\"collection-health-gate\",\"arguments\":{},\"key_numbers\":\"status=not_collected\",\"basis\":\"verified\"}]",
     "report_format": 1,
     "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-    "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.",
-    "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. None of the agent's text is sent. A person must look at this request.",
+    "root_cause": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
+    "summary": "Could not check. The collection health gate did not pass (status not_collected), so the data was not known to be whole. The investigation did not run. The summary that the agent wrote is not sent. A person must look at this request.",
     "verdict": "needs_person"
    }
   },
@@ -5328,8 +5328,8 @@
        "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
        "report_format": 1,
        "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.",
-       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.",
+       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
+       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
        "verdict": "needs_person"
       }
      },
@@ -5693,8 +5693,8 @@
        "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
        "report_format": 1,
        "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.",
-       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.",
+       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
+       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
        "verdict": "needs_person"
       },
       "request": {
@@ -5742,8 +5742,8 @@
        "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
        "report_format": 1,
        "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.",
-       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.",
+       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
+       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
        "verdict": "needs_person"
       }
      },
@@ -5812,8 +5812,8 @@
      "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
      "report_format": 1,
      "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-     "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.",
-     "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.",
+     "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
+     "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
      "verdict": "needs_person"
     },
     "request": {
@@ -5823,7 +5823,7 @@
     },
     "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4"
    },
-   "report_md": "# On-call report 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\n\n- Verdict: needs_person\n- Server: lab-f\n- Family: blocking\n- First metric: Blocking Detected\n\n## Root cause\n\n> Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.\n\n## Summary\n\n> Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.\n\n## Evidence\n\n- get_blocked_process_reports: not checked (inferred)\n- get_blocking_stats: not checked (inferred)\n- get_object_locking: not checked (inferred)\n",
+   "report_md": "# On-call report 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\n\n- Verdict: needs_person\n- Server: lab-f\n- Family: blocking\n- First metric: Blocking Detected\n\n## Root cause\n\n> Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.\n\n## Summary\n\n> Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.\n\n## Evidence\n\n- get_blocked_process_reports: not checked (inferred)\n- get_blocking_stats: not checked (inferred)\n- get_object_locking: not checked (inferred)\n",
    "run_key": "step-runner:<execution_id>",
    "run_status": "succeeded",
    "submit_file": {
@@ -5831,8 +5831,8 @@
     "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
     "report_format": 1,
     "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-    "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.",
-    "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. None of the agent's text is sent. A person must look at this request.",
+    "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
+    "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 88888, 88888. The summary that the agent wrote is not sent. A person must look at this request.",
     "verdict": "needs_person"
    }
   },
@@ -7899,8 +7899,8 @@
        "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
        "report_format": 1,
        "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.",
-       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.",
+       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
+       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
        "verdict": "needs_person"
       }
      },
@@ -8256,8 +8256,8 @@
        "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
        "report_format": 1,
        "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.",
-       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.",
+       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
+       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
        "verdict": "needs_person"
       },
       "request": {
@@ -8305,8 +8305,8 @@
        "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
        "report_format": 1,
        "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.",
-       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.",
+       "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
+       "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
        "verdict": "needs_person"
       }
      },
@@ -8375,8 +8375,8 @@
      "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
      "report_format": 1,
      "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-     "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.",
-     "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.",
+     "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
+     "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
      "verdict": "needs_person"
     },
     "request": {
@@ -8386,7 +8386,7 @@
     },
     "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4"
    },
-   "report_md": "# On-call report 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\n\n- Verdict: needs_person\n- Server: lab-f\n- Family: blocking\n- First metric: Blocking Detected\n\n## Root cause\n\n> Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.\n\n## Summary\n\n> Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.\n\n## Evidence\n\n- get_blocked_process_reports: not checked (inferred)\n- get_blocking_stats: not checked (inferred)\n- get_object_locking: not checked (inferred)\n",
+   "report_md": "# On-call report 5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4\n\n- Verdict: needs_person\n- Server: lab-f\n- Family: blocking\n- First metric: Blocking Detected\n\n## Root cause\n\n> Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.\n\n## Summary\n\n> Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.\n\n## Evidence\n\n- get_blocked_process_reports: not checked (inferred)\n- get_blocking_stats: not checked (inferred)\n- get_object_locking: not checked (inferred)\n",
    "run_key": "step-runner:<execution_id>",
    "run_status": "succeeded",
    "submit_file": {
@@ -8394,8 +8394,8 @@
     "evidence": "[{\"tool\":\"get_blocked_process_reports\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_blocking_stats\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"},{\"tool\":\"get_object_locking\",\"arguments\":{},\"key_numbers\":\"not checked\",\"basis\":\"inferred\"}]",
     "report_format": 1,
     "request_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
-    "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.",
-    "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. None of the agent's text is sent. A person must look at this request.",
+    "root_cause": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
+    "summary": "Could not check. The number check stopped the write-up. The numbers it could not find: 99999, 99999. The summary that the agent wrote is not sent. A person must look at this request.",
     "verdict": "needs_person"
    }
   },
