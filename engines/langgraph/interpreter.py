@@ -17,9 +17,10 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
   stop is its first failure, else its first clean stop (GW23): a failure replaces a clean stop, and nothing replaces a failure.
 - a stop of an entry with `on_false: end` (GW34, a `step` of `parts` only) goes straight to finish_run: the stop record is made as
   for any stop, the report is null and no entry of `report` runs. An `end` stop at an effect's around entry keeps GW31's finish_step.
-- ledger.report_before_start true (GW37): a stop with the default on_false at or before ledger.start_after goes to the `report`
-  entries with no start_run and no finish_run, and the run ends with the stop record: exit 0 when its status is clean, 1 and the
-  stopped line for a failure. `on_false: end` there still ends the run with no report. With the key false or left out, a stop
+- ledger.report_before_start true (GW37): a stop with status ok and the default on_false at or before ledger.start_after goes to
+  the `report` entries with no start_run and no finish_run, and the run ends with the stop record, exit 0 (a failure in the report
+  still exits 1). A stop whose status is not ok there (GW37a) ends the run as before: no report, no ledger call, exit 1.
+  `on_false: end` there still ends the run with no report. With the key false or left out, a stop
   there ends the run with no report, as before.
 - start_run's decision is read (GW35): already_succeeded (the run key already ended as succeeded) ends the run right there, with no
   later entry and no finish_run, exit 0, and the stop `{step: start_run, status: ok, outcome: already_succeeded}`. started,
@@ -433,8 +434,10 @@ def build_from(doc, sha, max_body_bytes):
                     clean = (s.get("stop") or {}).get("status") in CLEAN
                     if section[eid] == "parts":
                         if not s.get("_started"):
-                            if report_first and not ends_run(s):
-                                return after_stop_in_parts  # GW37: the report runs for a run that never started
+                            if report_first and not ends_run(s) and (s.get("stop") or {}).get("status") == "ok":
+                                # GW37: the report runs for a run that never started, after a stop that decided there is nothing
+                                # to do. GW37a: a stop that is not ok (a crash, an error) ends the run as it did, with no report
+                                return after_stop_in_parts
                             return END if clean else STOPPED  # a stop before start_run ends the run
                         if ends_run(s):
                             return FINISH_RUN  # GW34: an `end` stop skips the report part

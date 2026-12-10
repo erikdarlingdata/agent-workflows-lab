@@ -30,7 +30,8 @@ step saw. It prints one FLAG line for each point and exits 1 if one fails:
 - interp-start-run-decision: start_run's decision already_succeeded ends the run there (no later entry, no finish_run, exit 0,
   `STOPPED already_succeeded`), started, restarted and resumed go on, and an error answer is still a failure (GW35);
 - interp-report-before-start: ledger.report_before_start true runs `report` for a default stop at or before start_after with no
-  ledger call and ends with the stop record (exit 0 clean, 1 for an error); `end` there ends with no report; the key false or
+  ledger call and ends with the stop record (exit 0); a stop that is not ok there (GW37a) ends with no report and exit 1; `end` there
+  ends with no report; the key false or
   absent leaves a stop there ending with no report, and a run that does not stop is unchanged (GW37);
 - interp-effect-picked-up: a failure at an around entry is picked up from the claim (begin_step is sent again);
 - interp-first-failure-kept: of two stops in one run, finish_run gets the first failure, else the first clean stop (GW23), a
@@ -424,9 +425,9 @@ def end_skips_report(module):
 
 
 def report_before_start(module):
-    """GW37: with ledger.report_before_start true, a stop with the default on_false at or before start_after runs the `report`
-    entries with no start_run and no finish_run, and the run ends with the stop record (exit 0 for a clean one, 1 for an error).
-    `end` there still ends the run with no report. With the key false or left out a stop there ends the run with no report, and
+    """GW37: with ledger.report_before_start true, a stop with status ok and the default on_false at or before start_after runs the
+    `report` entries with no start_run and no finish_run, and the run ends with the stop record (exit 0). GW37a: a stop that is
+    not ok there ends the run with no report, no ledger call and exit 1. `end` there still ends the run with no report. With the key false or left out a stop there ends the run with no report, and
     a run that does not stop still goes through start_run and finish_run."""
     quiet = answer_of("ok", False, outcome="quiet_hour")
     start, finish = f"{LEDGER}:start_run", f"{LEDGER}:finish_run"
@@ -445,7 +446,7 @@ def report_before_start(module):
          "STOPPED quiet_hour", 0, True),
         ("flag on, default stop at start_after itself", doc(True), {"step-w": answer_of("ok", False, outcome="quiet_hour")},
          ["step-pre", "step-w", "step-r"], {"step": "w", "status": "ok", "outcome": "quiet_hour"}, "STOPPED quiet_hour", 0, True),
-        ("flag on, error before start_after", doc(True), {"step-pre": ERROR}, ["step-pre", "step-r"],
+        ("flag on, error before start_after (GW37a)", doc(True), {"step-pre": ERROR}, ["step-pre"],
          {"step": "pre", "status": "error", "outcome": None}, None, None, False),
         ("flag on, a stop and then an error in report", doc(True), {"step-pre": quiet, "step-r": ERROR}, ["step-pre", "step-r"],
          {"step": "r", "status": "error", "outcome": None}, None, None, False),
@@ -671,11 +672,16 @@ PLANTS = [
      '        report_first = ledger.get("report_before_start") is True and bool(report)\n', "        report_first = bool(report)\n"),
     # GW37: an `end` stop before start_run runs the report too
     ("interp-plant-end-runs-report-before-start", "interp-report-before-start",
-     "                            if report_first and not ends_run(s):\n", "                            if report_first:\n"),
+     '                            if report_first and not ends_run(s) and (s.get("stop") or {}).get("status") == "ok":\n',
+     '                            if report_first and (s.get("stop") or {}).get("status") == "ok":\n'),
+    # GW37a: a stop that is not ok before start_run runs the report too
+    ("interp-plant-failure-before-start-runs-report", "interp-report-before-start",
+     '                            if report_first and not ends_run(s) and (s.get("stop") or {}).get("status") == "ok":\n',
+     "                            if report_first and not ends_run(s):\n"),
     # GW37: a stop at start_after itself does not run the report
     ("interp-plant-report-before-start-not-at-start-after", "interp-report-before-start",
-     "                            if report_first and not ends_run(s):\n",
-     '                            if report_first and not ends_run(s) and eid != ledger["start_after"]:\n'),
+     '                            if report_first and not ends_run(s) and (s.get("stop") or {}).get("status") == "ok":\n',
+     '                            if report_first and not ends_run(s) and (s.get("stop") or {}).get("status") == "ok" and eid != ledger["start_after"]:\n'),
     # GW37: the last report entry of a run that never started goes on to finish_run
     ("interp-plant-unstarted-report-finishes", "interp-report-before-start",
      '                if nxt == FINISH_RUN and report_first and not s.get("_started"):\n', "                if False:\n"),
