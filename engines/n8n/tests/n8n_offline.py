@@ -9,7 +9,8 @@ The calls leave through two hooks, which the caller gives:
   `continue`) or None when the runner gave no usable answer.
 * `lite(tool, arguments)` for an MCP Client step: returns what Lite answered, as the object that the node holds in `content[0].text`.
 
-What it does not do: n8n's own item pairing (`$('X').item`, which the export does not use), a node that runs twice with different
+What it does not do: n8n's own item pairing (`$('X').item` reads the last item of the node, and the pass of a loop is the caller's: the
+generated export of #148 uses it, and test_generated_parity.py clears the nodes of a loop at each pass), a node that runs twice with different
 data in one branch except the loop, retries, timeouts and `onError` (a hook answers None and the node's item is `{"error": ...}`).
 """
 import json
@@ -29,7 +30,10 @@ rl.on('line', (line) => {
       const d = q.nodes[name];
       if (!d) throw new Error('no node ' + name);
       const items = (d.items || []).map((j) => ({ json: j }));
+      // `item` is the last item of the node, where n8n pairs it with the item of the node that reads: the item of the current
+      // pass for a node of a loop, when the caller clears the nodes of the loop at the start of each pass
       return { isExecuted: !!d.executed,
+               get item() { if (!d.executed) throw new Error('node ' + name + ' did not run'); return items[items.length - 1]; },
                first: () => { if (!d.executed) throw new Error('node ' + name + ' did not run'); return items[0]; },
                last: () => { if (!d.executed) throw new Error('node ' + name + ' did not run'); return items[items.length - 1]; },
                all: () => items };

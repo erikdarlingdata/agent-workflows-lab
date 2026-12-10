@@ -71,7 +71,23 @@ class PausableRun(n8n_offline.Run):
             return None
         if kind == "respondToWebhook":
             return [items]
-        return super().execute(node, items, prev)
+        outputs = super().execute(node, items, prev)
+        if kind == "splitInBatches" and outputs[1]:
+            # a new pass of the loop: n8n pairs `$('X').item` with this pass, so a node of the loop that does not run in it reads as
+            # not run, not as the answer of the pass before
+            for inner in self.loop_body(node["name"]):
+                self.seen[inner] = {"items": [], "executed": False}
+        return outputs
+
+    def loop_body(self, loop):
+        found, todo = set(), [t["node"] for t in self.wf["connections"].get(loop, {"main": [[], []]})["main"][1]]
+        while todo:
+            name = todo.pop()
+            if name == loop or name in found:
+                continue
+            found.add(name)
+            todo.extend(t["node"] for output in self.wf["connections"].get(name, {"main": []})["main"] for t in output)
+        return found
 
     def push(self, name, outputs):
         for index, found in enumerate(outputs):
