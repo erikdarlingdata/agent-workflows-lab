@@ -16,7 +16,10 @@ Input (JSON object):
                      (by controls.name_key) and keys them by row.collector, so the gate_input is the one that
                      collection_logs gives for the same logs. Two records for one server and collector, or a list that is
                      not records, are a precondition. A log answer with no collection_log reads as a failed read.
-                     `schedules` stays its own input. logs and collection_logs together are a precondition.
+                     `schedules`, when given, is used as it is. When it is absent the records' own `schedule` is read (GW18 of
+                     #148: `{row, schedule, log}`, the get_collector_schedules answer of that row), by the same server filter
+                     and key, and a kept record with no schedule is a precondition. logs and collection_logs together are a
+                     precondition.
 
 Output: status, continue, server, gate_input (the body for the gate), messages.
     ok            gate_input is ready and no read failed.
@@ -131,7 +134,11 @@ def run(doc, config, token_reader=None):
             return {"status": "precondition", "continue": False, "messages": ["give logs or collection_logs, not both"]}
         try:
             logs = step_records.collection_logs_of(doc["logs"], server)
-        except step_records.DuplicateRecord as e:
+            # GW18: with no `schedules` the records' own `schedule` is read (the file's log loop leaves it); a `schedules` that
+            # is given is used as it is, as before.
+            if "schedules" not in doc and logs is not None:
+                schedules = step_records.schedules_of(doc["logs"], server)
+        except (step_records.DuplicateRecord, step_records.MissingSchedule) as e:
             return {"status": "precondition", "continue": False, "messages": [str(e)]}
         if logs is None:
             return {"status": "precondition", "continue": False, "messages": ["logs must be a list of {row, log} records"]}
