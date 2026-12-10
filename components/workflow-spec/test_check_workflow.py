@@ -168,9 +168,14 @@ FIXTURES = {
     "path-effect--around-go-on": ("path-effect", [
         "parts[2] (gate_effect): effect.around entry gate has on_false go_on", "parts[5] (pair_effect): effect.around entry second has on_false go_on"]),
     # GW37b: with ledger.report_before_start true, an effect in report is refused (a run that never started has no run to record in)
+    # An effect in the do list of a loop of report is in report too: the loop's list is labelled by the loop, not by the section.
     "path-effect--report-before-start": ("path-effect", [
-        "path-effect: report[1] (write_effect): an effect in report is refused when ledger.report_before_start is true"]),
-    "file-shape--report-morning-check":("file-shape", ["file-shape: ledger.report: is required for workflow morning-check"]),
+        "path-effect: report[1] (write_effect): an effect in report is refused when ledger.report_before_start is true",
+        "path-effect: report[2] (each).do[1] (note_effect): an effect in report is refused when ledger.report_before_start is true"]),
+    # An effect in a loop of parts runs when the loop does, so a loop at or before start_after has begin_step before start_run.
+    "path-effect--loop-before-start": ("path-effect", [
+        "path-effect: parts[1] (each).do[1] (note_effect): effect.around is in a loop that runs at or before ledger.start_after (begin)"]),
+    "file-shape--report-morning-check": ("file-shape", ["file-shape: ledger.report: is required for workflow morning-check"]),
     "file-shape--report-oncall": ("file-shape", ["file-shape: ledger.report: is required for workflow oncall"]),
     "path-run-key--now": ("path-run-key", [
         "path-run-key: ledger.run_key: $now is a reading of the clock", "path-run-key: ledger.scheduled_for: $now is the clock, not a schedule time",
@@ -318,6 +323,18 @@ def dropping(target, text):
 
     def planted(*args, **kwargs):
         return [r for r in real(*args, **kwargs) if text not in r]
+
+    return planted
+
+
+def dropping_in_loops(target, text):
+    """The rule of the first round of GW31 and GW37b: it looked at the section's own list only, so an effect in a loop's do list
+    (where holds `.do[`) did not get the reason."""
+    real = getattr(cw, target)
+
+    def planted(*args, **kwargs):
+        where = args[4] if len(args) > 4 else kwargs["where"]
+        return [r for r in real(*args, **kwargs) if text not in r or ".do[" not in where]
 
     return planted
 
@@ -533,7 +550,11 @@ PLANTS = [
     ("path-effect", "an around entry with a when is accepted", "check_effect", dropping("check_effect", "has a when"), "refused/path-effect--around-when"),
     ("path-effect", "an effect in report is accepted with report_before_start true", "check_effect",
      dropping("check_effect", "an effect in report is refused"), "refused/path-effect--report-before-start"),
-    ("path-effect", "an around entry with on_false go_on is accepted","check_effect", dropping("check_effect", "has on_false go_on"), "refused/path-effect--around-go-on"),
+    ("path-effect", "an effect in a loop of report is accepted with report_before_start true", "check_effect",
+     dropping_in_loops("check_effect", "an effect in report is refused"), "refused/path-effect--report-before-start"),
+    ("path-effect", "an effect in a loop of parts at or before start_after is accepted", "check_effect",
+     dropping_in_loops("check_effect", "at or before ledger.start_after"), "refused/path-effect--loop-before-start"),
+    ("path-effect", "an around entry with on_false go_on is accepted", "check_effect", dropping("check_effect", "has on_false go_on"), "refused/path-effect--around-go-on"),
     ("dollar-values", "a built-in value with a dot and no field is accepted", "dollar_value_problem", old_dollar_value_problem, "refused/dollar-values--empty-field"),
     ("ledger-start-after", "an entry inside a loop is not told apart from an unknown id", "is_id_of_file", lambda doc, name: False, "refused/ledger-start-after--loop"),
     ("ledger-start-after", "an unknown id is told as one found elsewhere", "is_id_of_file", lambda doc, name: True, "refused/ledger-start-after--unknown"),

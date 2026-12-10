@@ -8,6 +8,10 @@
  ],
  "report": [
   {"id": "write", "step": "morning-check-write-report-with-ledger"},
-  {"id": "write_effect", "effect": {"key": "window.output.key", "around": ["write"], "stale_after_seconds": 900, "stops": {"already_done": "done", "in_progress": "busy"}}}
+  {"id": "write_effect", "effect": {"key": "window.output.key", "around": ["write"], "stale_after_seconds": 900, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "each", "for_each": "window.output.sets", "as": "s", "do": [
+   {"id": "claim", "step": "number-check", "in": "s"},
+   {"id": "note_effect", "effect": {"key": "s.change_key", "around": ["claim"], "stale_after_seconds": 600, "stops": {"already_done": "done", "in_progress": "busy"}}}
+  ]}
  ]
 }
