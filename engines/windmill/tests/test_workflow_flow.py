@@ -840,7 +840,7 @@ class SmokeCases(unittest.TestCase):
         walk, problem = self.oncall_run(doc, {"begin_step": done}, **{"oncall-submit": self.SUBMITTED})
         self.assertIsNone(problem)
         self.assertNotIn("morning-check-build-findings", self.steps(walk))
-        self.assertIsNone(self.oncall_ledger(walk)[-1]["report"])
+        self.assertEqual([b["call"] for b in self.oncall_ledger(walk)], ["start_run", "begin_step", "finish_run"])
 
     def test_start_run_that_answers_already_succeeded_ends_the_run_there_with_that_outcome_and_the_other_decisions_go_on(self):
         succeeded = {"status": "ok", "continue": False, "output": {"status": "ok", "continue": False, "decision": "already_succeeded"}}
