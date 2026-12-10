@@ -142,7 +142,11 @@ def row_problems(step=None):
     problems = []
     for bad in BAD_ROWS:
         for rows in ([bad], [GOOD_ROW, bad], [bad, GOOD_ROW]):
-            got = step.run({"list": {"servers": rows}}, CONFIG)
+            try:
+                got = step.run({"list": {"servers": rows}}, CONFIG)
+            except Exception as failed:  # a step that reads a row that is no object as a server raises on it
+                problems.append(f"{ascii(rows)[:100]}: the step raised {type(failed).__name__}")
+                continue
             if (got["status"], got["continue"], got["servers"], got["rows"], got["messages"]) != ("error", False, [], [], [step.BAD_ROW]):
                 problems.append(f"{ascii(rows)[:100]}: {ascii(got)[:200]}")
     collectors = CONFIG["expected_collectors"]
@@ -200,8 +204,11 @@ class ListServers(unittest.TestCase):
         self.assertEqual(row_problems(), [])
 
     def test_a_step_that_reads_a_bad_row_as_a_server_fails_the_rows_case(self):
-        step = planted_step(("if not isinstance(name, str) or not name.strip():", "if False:"))
-        self.assertTrue(row_problems(step))
+        test = "if not isinstance(name, str) or not name.strip():"
+        for name, change in (("a name of white space read as a server", (test, "if not isinstance(name, str):")),
+                             ("every row read as a server", (test, "if False:"))):
+            with self.subTest(plant=name):
+                self.assertTrue(row_problems(planted_step(change)))
 
 
 if __name__ == "__main__":
