@@ -912,10 +912,36 @@ def resolve_inline(node, folder):
     return node
 
 
-def flows():
+def built_flow(workflow_file):
+    """(the name of the flow folder, the flow built by workflow_flow.py) for a workflow file (#148 part 6a). The file must pass
+    components/workflow-spec/check_workflow.py first. The flow is in place of the hand flow of that name, and its scripts are
+    the ones of that flow's folder."""
+    import importlib.util
+    import io
+
+    def load_module(name, path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    checker = load_module("check_workflow", HERE.parents[1] / "components" / "workflow-spec" / "check_workflow.py")
+    out = io.StringIO()
+    checker.main(["check_workflow.py", str(workflow_file)], out)
+    verdict = json.loads(out.getvalue())
+    if verdict.get("continue") is not True:
+        raise ApiError("the workflow file is refused by check_workflow.py: " + "; ".join(verdict.get("reasons") or [verdict.get("status", "?")]))
+    doc = json.loads(Path(workflow_file).read_text(encoding="utf-8"))
+    return doc["workflow"].replace("-", "_"), load_module("workflow_flow", HERE / "workflow_flow.py").build(doc)
+
+
+def flows(workflow_file=None):
+    built = built_flow(workflow_file) if workflow_file else None
     for flow_file in sorted(TREE.glob("*.flow/flow.json")):
         name = flow_file.parent.name[: -len(".flow")]
-        yield f"f/{FOLDER}/{name}", resolve_inline(json.loads(flow_file.read_text(encoding="utf-8")), flow_file.parent)
+        if built and built[0] == name:
+            yield f"f/{FOLDER}/{name}", resolve_inline(built[1], flow_file.parent)
+        else:
+            yield f"f/{FOLDER}/{name}", resolve_inline(json.loads(flow_file.read_text(encoding="utf-8")), flow_file.parent)
 
 
 def schedules():
@@ -929,15 +955,15 @@ def ensure_folder(api):
         api.call("POST", api.w("/folders/create"), {"name": FOLDER})
 
 
-def push(api, dry_run, out):
+def push(api, dry_run, out, workflow_file=None):
     if dry_run:
-        for path, flow in flows():
+        for path, flow in flows(workflow_file):
             out.write(f"flow     {path} ({len(json.dumps(flow))} bytes with its scripts)\n")
         for path, schedule in schedules():
             out.write(f"schedule {path} (new: enabled {bool(schedule.get('enabled'))})\n")
         return
     ensure_folder(api)
-    for path, flow in flows():
+    for path, flow in flows(workflow_file):
         body = {"path": path, "summary": flow.get("summary", ""), "description": flow.get("description", ""),
                 "value": flow["value"], "schema": flow.get("schema")}
         if api.call("GET", api.w(f"/flows/exists/{path}")) is True:
@@ -1050,14 +1076,25 @@ def main(argv=None, out=sys.stdout):
     sub = p.add_subparsers(dest="command", required=True)
     pp = sub.add_parser("push")
     pp.add_argument("--dry-run", action="store_true")
+    pp.add_argument("--workflow", help="a workflow file: push the flow built from it in place of the hand flow of its name")
+    pp.add_argument("--print", action="store_true", dest="print_flow",
+                    help="with --workflow: print the built flow as JSON and push nothing")
     pv = sub.add_parser("variable")
     pv.add_argument("path")
     pv.add_argument("--value-file", required=True)
     pv.add_argument("--secret", action="store_true")
     a = p.parse_args(argv)
     try:
+        if a.command == "push" and a.print_flow:
+            if not a.workflow:
+                out.write("--print needs --workflow <file>
+")
+                return 2
+            out.write(json.dumps(built_flow(a.workflow)[1], indent=1) + "
+")
+            return 0
         if a.command == "push" and a.dry_run:
-            push(None, True, out)
+            push(None, True, out, a.workflow)
             return 0
         missing = [n for n in ("WINDMILL_URL", "WINDMILL_WORKSPACE", "WINDMILL_TOKEN") if not os.environ.get(n)]
         if missing:
@@ -1065,7 +1102,7 @@ def main(argv=None, out=sys.stdout):
             return 2
         api = Api(os.environ["WINDMILL_URL"], os.environ["WINDMILL_WORKSPACE"], os.environ["WINDMILL_TOKEN"])
         if a.command == "push":
-            push(api, False, out)
+            push(api, False, out, a.workflow)
         else:
             set_variable(api, a.path, a.value_file, a.secret, out)
     except ApiError as problem:

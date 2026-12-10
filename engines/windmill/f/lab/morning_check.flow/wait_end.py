@@ -1,0 +1,39 @@
+"""The end of one round of the approval wait (#148, GW16), as the "Answer counts or wait_until passed?" step of the hand flow
+writes it. `answer_body` is the body of the call that ended the wait, `check_resume` the answer of the check step. It gives
+resumed, answered, came_in, resume_check, jwt_payload, authorization, requests, resume_url, status, reasons and deadline_passed.
+The loop ends when resumed or deadline_passed is true. It decides nothing about the approvals."""
+import json
+import re
+from datetime import datetime, timezone
+
+TOKEN = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+
+
+def parsed(body):
+    if isinstance(body, str):
+        try:
+            return json.loads(body)
+        except ValueError:
+            return None
+    return body
+
+
+def main(answer_body, check_resume, requests, resume_url, wait_until):
+    body = parsed(answer_body)
+    check = check_resume if isinstance(check_resume, dict) else {}
+    output = check.get("output") if isinstance(check.get("output"), dict) else None
+    token = body.get("token") if isinstance(body, dict) else None
+    resumed = output is not None and output.get("resume") is True
+    try:
+        at = datetime.fromisoformat(str(wait_until).replace("Z", "+00:00"))
+        passed = datetime.now(timezone.utc) >= at
+    except ValueError:
+        passed = False
+    reasons = output.get("reasons") if output is not None and output.get("reasons") is not None else \
+        [check.get("error") or "approval-check-resume gave no answer"]
+    came_in = not (isinstance(answer_body, dict) and isinstance(answer_body.get("error"), dict))
+    return {"resumed": resumed, "answered": isinstance(token, str) and bool(TOKEN.match(token)), "came_in": came_in,
+            "resume_check": output, "jwt_payload": output.get("jwt_payload") if resumed else None,
+            "authorization": "Bearer " + str(token) if resumed else None, "requests": requests, "resume_url": resume_url,
+            "status": (output or {}).get("status") or check.get("status") or "error", "reasons": reasons,
+            "deadline_passed": passed}
