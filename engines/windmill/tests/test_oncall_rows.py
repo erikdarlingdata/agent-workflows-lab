@@ -70,12 +70,19 @@ def engine_neutral(value, engine):
     return json.loads(rule.sub("<engine>:", json.dumps(value)))
 
 
+FLOAT_TEXT = re.compile(r"(?<![\w.])(-?\d+)\.0(?![\d.\w])")
+
+
 def for_file(row):
     """A row as the file's run is compared: no `message` (the driver's text of a refused ledger call), and investigation-report's
     absent `investigation` or `number_check` as null (the step reads doc.get, and a file leaves the key out when the entry did not
     run, where the driver sends null)."""
     row = copy.deepcopy(row)
     row.pop("message", None)
+    # Windmill: the JavaScript of the flow has one number type, so a number of a zero fraction (3.0) is written 3 in the text of a body
+    # that a step made from it (the finding's detail text holds the JSON of the request). Both sides write such a number without the
+    # fraction before they are compared.
+    row = json.loads(FLOAT_TEXT.sub(r"\1", json.dumps(row)))
     for call in row["calls"]:
         if call["step"] == "investigation-report":
             for key in ("investigation", "number_check"):
