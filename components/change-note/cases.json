@@ -32,8 +32,11 @@
         "page": {"server": "lab-f", "as_of": "2026-03-10T16:00:00Z", "change_key": "1111111111111111111111111111111111111111111111111111111111111111",
                  "gates": {"baseline": {"status": "ok", "continue": true}, "current_confirm": {"status": "ok", "continue": true}}}
       },
-      "agent": {"summary": "CXPACKET waits rose from 100 to 400 ms per second after the change.", "proposed_fix": "Review the cost threshold.",
-                "number_check": {"status": "ok", "continue": true, "unsupported": []}}
+      "investigation": {"status": "ok", "continue": true, "tool_data_truncated": false,
+                        "result": {"status": "ok", "summary": "CXPACKET waits rose from 100 to 400 ms per second after the change.",
+                                   "proposed_fix": {"what": "Review the cost threshold.", "why": "The setting changed.", "how_to_test": "Set it back on a copy."}},
+                        "tool_data": [{"tool": "get_server_config_changes", "result": {"rows": []}}]},
+      "number_check": {"status": "ok", "continue": true, "unsupported": []}
     },
     "expect": {
       "status": "ok", "kept": true,
@@ -47,46 +50,46 @@
   },
   "the-verdict-line-ignores-the-agent-text": {
     "base": "regression-note-keeps-the-agent-text",
-    "edit": {"agent.summary": "Nothing moved here, so this is no effect."},
+    "edit": {"investigation.result.summary": "Nothing moved here, so this is no effect."},
     "expect": {"status": "ok", "kept": true, "line_starts": {"2": "Verdict: regression"}, "contains": ["Nothing moved here, so this is no effect."], "absent": ["Verdict: no effect"]}
   },
   "an-invented-number-gives-the-fixed-text": {
     "base": "regression-note-keeps-the-agent-text",
-    "edit": {"agent.number_check": {"status": "ok", "continue": false, "unsupported": [{"number": "37", "context": "up 37 percent"}]}},
+    "edit": {"number_check": {"status": "ok", "continue": false, "unsupported": [{"number": "37", "context": "up 37 percent"}]}},
     "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: regression"},
                "contains": ["The explanation was not kept: the number check failed, these numbers are not in the data: 37."],
                "absent": ["CXPACKET waits rose", "Proposed fix"]}
   },
   "a-number-check-that-did-not-run-gives-the-fixed-text": {
     "base": "regression-note-keeps-the-agent-text",
-    "edit": {"agent.number_check": null},
+    "edit": {"number_check": null},
     "expect": {"status": "ok", "kept": false, "contains": ["The explanation was not kept: the number check did not run."], "absent": ["CXPACKET waits rose", "Proposed fix"]}
   },
   "a-number-check-that-stopped-with-no-number-listed-is-not-kept": {
     "base": "regression-note-keeps-the-agent-text",
-    "edit": {"agent.number_check": {"status": "ok", "continue": false, "unsupported": []}},
+    "edit": {"number_check": {"status": "ok", "continue": false, "unsupported": []}},
     "expect": {"status": "ok", "kept": false, "contains": ["The explanation was not kept: the number check failed, it did not pass."], "absent": ["CXPACKET waits rose"]}
   },
   "a-number-check-that-continues-with-a-number-listed-is-not-kept": {
     "base": "regression-note-keeps-the-agent-text",
-    "edit": {"agent.number_check": {"status": "ok", "continue": true, "unsupported": [{"number": "9"}]}},
+    "edit": {"number_check": {"status": "ok", "continue": true, "unsupported": [{"number": "9"}]}},
     "expect": {"status": "ok", "kept": false, "contains": ["these numbers are not in the data: 9."], "absent": ["CXPACKET waits rose"]}
   },
   "a-number-check-that-says-empty-is-kept": {
     "base": "regression-note-keeps-the-agent-text",
-    "edit": {"agent.number_check": {"status": "empty", "continue": true, "unsupported": []}},
+    "edit": {"number_check": {"status": "empty", "continue": true, "unsupported": []}},
     "expect": {"status": "ok", "kept": true, "contains": ["CXPACKET waits rose from 100 to 400"]}
   },
   "an-agent-that-gave-no-answer-leaves-a-fixed-text": {
     "base": "regression-note-keeps-the-agent-text",
-    "edit": {"agent": null},
+    "edit": {"investigation": null, "number_check": null},
     "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: regression"}, "contains": ["No explanation was written: the agent step gave no answer."]}
   },
   "a-failed-gate-writes-a-could-not-check-note": {
     "base": "regression-note-keeps-the-agent-text",
     "edit": {
       "gates.baseline": {"status": "unavailable", "continue": false},
-      "agent": null,
+      "investigation": null, "number_check": null,
       "verdict": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "gate_failed",
                   "reasons": ["The baseline gate said unavailable, so the samples of that window are not read as data."],
                   "per_metric": [], "restart": {"flag": false, "flagged_settings": [], "start_in_window": false, "server_start": null},
@@ -102,7 +105,7 @@
   "a-restart-note-still-lists-the-medians": {
     "base": "regression-note-keeps-the-agent-text",
     "edit": {
-      "agent": null,
+      "investigation": null, "number_check": null,
       "verdict.continue": false, "verdict.verdict": "could not check", "verdict.rule": "restarted",
       "verdict.reasons": ["The server restarted in the window.", "A row of the change says the value takes effect at a restart."],
       "verdict.restart.flag": true
@@ -113,7 +116,7 @@
   "too-few-samples-name-the-count-as-the-check-said-it": {
     "base": "regression-note-keeps-the-agent-text",
     "edit": {
-      "agent": null,
+      "investigation": null, "number_check": null,
       "verdict.verdict": "could not check", "verdict.rule": "undecided",
       "verdict.reasons": ["query_store_elapsed_ms_per_second is undecided."],
       "verdict.per_metric": [{"name": "query_store_elapsed_ms_per_second", "unit": "ms", "judged": true, "status": "not_collected", "decision": "undecided",
@@ -144,7 +147,7 @@
   "an-improvement-is-listed-in-a-no-effect-note": {
     "base": "regression-note-keeps-the-agent-text",
     "edit": {"verdict.verdict": "no effect", "verdict.rule": "no_effect", "verdict.reasons": ["wait_time_ms_per_second:CXPACKET improved."],
-             "verdict.listed.improvement": ["wait_time_ms_per_second:CXPACKET"], "agent.proposed_fix": null},
+             "verdict.listed.improvement": ["wait_time_ms_per_second:CXPACKET"], "investigation.result.proposed_fix": null},
     "expect": {"status": "ok", "kept": true, "line_starts": {"2": "Verdict: no effect"}, "contains": ["Improved: wait_time_ms_per_second:CXPACKET."], "absent": ["Proposed fix"]}
   },
   "an-unread-start-time-is-said-in-the-note": {
@@ -155,7 +158,7 @@
   "a-set-not-placed-has-no-gates-and-no-start-time-line": {
     "base": "regression-note-keeps-the-agent-text",
     "edit": {
-      "agent": null, "gates": null, "set.state": "too_old", "set.reason": "The change is older than 24 hours before the run.",
+      "investigation": null, "number_check": null, "gates": null, "set.state": "too_old", "set.reason": "The change is older than 24 hours before the run.",
       "set.rows": [{"configuration_name": "backup compression default", "old_value_in_use": 0, "new_value_in_use": 1, "requires_restart": "No"}],
       "verdict": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "not_placed",
                   "reasons": ["The change was not checked: it is too_old. The change is older than 24 hours before the run."],
@@ -169,8 +172,71 @@
   },
   "an-agent-for-a-verdict-that-gave-none-is-refused": {
     "base": "a-failed-gate-writes-a-could-not-check-note",
-    "edit": {"agent": {"summary": "The gate failed but the setting looks bad.", "proposed_fix": null, "number_check": null}},
+    "edit": {"investigation": {"status": "ok", "continue": true, "result": {"summary": "The gate failed but the setting looks bad."}}, "number_check": null},
     "expect": {"status": "precondition", "reasons_mention": ["the verdict said no agent"]}
+  },
+  "an-investigation-that-could-not-read-a-part-is-not-kept-though-the-number-check-passed": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": "unavailable", "investigation.result.status": "unavailable",
+             "investigation.result.could_not_check": [{"part": "get_server_config_changes", "tool_status": "unavailable"}, {"part": "the deadlocks of the night", "tool_status": "not_collected"}]},
+    "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: regression"},
+               "contains": ["The explanation was not kept: the investigation did not finish (status unavailable).",
+                            "These parts were not read: get_server_config_changes (unavailable), a part the agent named (not_collected)."],
+               "absent": ["CXPACKET waits rose", "Proposed fix", "the deadlocks of the night", "the number check"]}
+  },
+  "an-investigation-with-the-status-not_collected-is-not-kept": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": "not_collected", "investigation.result.status": "not_collected",
+             "investigation.result.could_not_check": [{"part": "get_server_config_changes", "tool_status": "not_collected"}]},
+    "expect": {"status": "ok", "kept": false,
+               "contains": ["The explanation was not kept: the investigation did not finish (status not_collected).", "These parts were not read: get_server_config_changes (not_collected)."],
+               "absent": ["CXPACKET waits rose", "Proposed fix"]}
+  },
+  "an-investigation-that-stopped-with-an-error-and-a-summary-names-no-part": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": "error", "investigation.result.status": "error", "investigation.continue": false, "number_check": null},
+    "expect": {"status": "ok", "kept": false,
+               "contains": ["The explanation was not kept: the investigation did not finish (status error)."],
+               "absent": ["These parts were not read", "the number check did not run", "CXPACKET waits rose", "Proposed fix"]}
+  },
+  "twelve-unread-parts-name-ten-and-count-the-rest": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": "unavailable", "investigation.result.status": "unavailable",
+             "investigation.result.could_not_check": [{"part": "p1", "tool_status": "unavailable"}, {"part": "p2", "tool_status": "unavailable"}, {"part": "p3", "tool_status": "unavailable"},
+                                                      {"part": "p4", "tool_status": "unavailable"}, {"part": "p5", "tool_status": "unavailable"}, {"part": "p6", "tool_status": "unavailable"},
+                                                      {"part": "p7", "tool_status": "unavailable"}, {"part": "p8", "tool_status": "unavailable"}, {"part": "p9", "tool_status": "unavailable"},
+                                                      {"part": "p10", "tool_status": "unavailable"}, {"part": "p11", "tool_status": "unavailable"}, {"part": "p12", "tool_status": "unavailable"}]},
+    "expect": {"status": "ok", "kept": false, "contains": ["(unavailable) and 2 more."], "absent": ["p11", "p12"]}
+  },
+  "an-investigation-with-no-write-up-leaves-a-fixed-text": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation": {"status": "error", "continue": false, "result": null}, "number_check": null},
+    "expect": {"status": "ok", "kept": false, "contains": ["No explanation was written: the agent step gave no answer."], "absent": ["The explanation was not kept"]}
+  },
+  "a-write-up-with-no-fix-has-no-fix-line": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.result.proposed_fix": {"$delete": true}},
+    "expect": {"status": "ok", "kept": true, "contains": ["CXPACKET waits rose"], "absent": ["Proposed fix"]}
+  },
+  "an-investigation-that-is-not-an-object-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation": "done"},
+    "expect": {"status": "precondition", "reasons_mention": ["investigation is not an object"]}
+  },
+  "a-fix-that-is-not-an-object-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.result.proposed_fix": "Review the cost threshold."},
+    "expect": {"status": "precondition", "reasons_mention": ["proposed_fix is not an object or null"]}
+  },
+  "an-investigation-status-that-is-no-word-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": "fine"},
+    "expect": {"status": "precondition", "reasons_mention": ["investigation.status is not a status word"]}
+  },
+  "a-number-check-that-is-not-the-output-of-the-step-is-refused": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"number_check": {"status": "ok"}},
+    "expect": {"status": "precondition", "reasons_mention": ["number_check is not the output of number-check"]}
   },
   "a-verdict-that-does-not-match-its-rule-is-refused": {
     "base": "regression-note-keeps-the-agent-text",

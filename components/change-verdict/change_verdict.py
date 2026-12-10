@@ -4,7 +4,7 @@ usage: python change_verdict.py [input.json]
 
 Reads one JSON object from the named file, or from standard input: one change set (an entry of
 change-candidates `sets`), the two step 8 gates, the output of change-samples, the `results` of the change-significance
-runs, the run time and the instance start time. Prints one JSON object: `verdict`, `per_metric`, `finding` and `page`.
+runs, the run time and the instance start time. Prints one JSON object: `verdict`, `per_metric`, `finding`, `check_finding` and `page`.
 The verdict is `regression`, `watch`, `no effect` or `could not check`. It comes from fixed rules, first match, and
 no model gives or changes it (#147, section 3 "Verdict", with the restart rule of CR12 and the failed gate of CR5).
 The input may be UTF-8, or UTF-16 with a byte order mark. The output is ASCII on every host. The contract is in README.md.
@@ -435,9 +435,15 @@ def build_page(server, as_of, change, verdict, entries, restart, gates):
             "verdict": verdict, "restart": restart, "per_metric": entries}
 
 
+def check_finding_of(server, page, finding):
+    """The record that morning-check-check-input takes as its `finding` (#147 part 10c): the server, the page as the data and the
+    finding that the agent was asked about. A flow file passes this one path: it has no expressions, so it cannot build the nesting."""
+    return {"server": server, "data": page, "investigate": {"finding": finding}}
+
+
 def failure(status, reasons):
     return {"status": status, "continue": False, "verdict": None, "rule": None, "reasons": reasons, "per_metric": [],
-            "restart": None, "listed": None, "finding": None, "page": None}
+            "restart": None, "listed": None, "finding": None, "check_finding": None, "page": None}
 
 
 def evaluate(document):
@@ -480,16 +486,18 @@ def evaluate(document):
     verdict, rule, lines = decide(facts)
     goes = rule not in NO_AGENT
     finding = None
+    check_finding = None
+    page = build_page(server, as_of, change, verdict, entries, restart, gates)
     if goes:
         finding = {"id": f"change-{change['change_key'][:16]}", "kind": "change", "server": server,
                    "window_start": utc_text(as_of - timedelta(hours=FINDING_HOURS)), "window_end": utc_text(as_of),
                    "detail": finding_text(change, verdict, entries)}
+        check_finding = check_finding_of(server, page, finding)
     listed = {"watch": named(entries, "watch") + named(entries, "two_shapes") if verdict == "could not check" else [],
               "improvement": named(entries, "improvement") if verdict == "no effect" else [],
               "not_judged": [one["name"] for one in entries if not one["judged"]]}
     return {"status": "ok", "continue": goes, "verdict": verdict, "rule": rule, "reasons": lines, "per_metric": entries,
-            "restart": restart, "listed": listed, "finding": finding,
-            "page": build_page(server, as_of, change, verdict, entries, restart, gates)}
+            "restart": restart, "listed": listed, "finding": finding, "check_finding": check_finding, "page": page}
 
 
 def decode(data):

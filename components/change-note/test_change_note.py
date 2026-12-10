@@ -33,7 +33,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 29
+CASE_COUNT = 40
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -108,12 +108,15 @@ def rule_problems(name, got):
         found.append("the verdict line is not the verdict of change-verdict")
     if change_note.CPU_NOT_JUDGED not in lines:
         found.append("CPU is not named as not judged")
-    agent = document.get("agent")
-    passed = bool(agent) and change_note.number_check_passed(agent)
+    investigation = document.get("investigation")
+    result = (investigation or {}).get("result")
+    summary = result["summary"] if isinstance(result, dict) and isinstance(result.get("summary"), str) else None
+    # The text is kept only when the investigation's status is ok and the number check passed (#147 part 10c, CR8).
+    passed = summary is not None and investigation.get("status") == "ok" and change_note.number_check_passed({"number_check": document.get("number_check")})
     if note["explanation"]["kept"] is not passed:
-        found.append("the agent's text is kept, or dropped, against the number check")
-    if agent and not passed and agent["summary"] in got["markdown"]:
-        found.append("the text of an agent whose numbers failed is in the note")
+        found.append("the agent's text is kept, or dropped, against the investigation status and the number check")
+    if summary is not None and not passed and summary in got["markdown"]:
+        found.append("the text of an agent that was not kept is in the note")
     if note["proposed_fix"] and not passed:
         found.append("a proposed fix is in a note whose agent text was not kept")
     if any("Proposed fix" in line and not line.startswith("Proposed fix (for a person, not run): ") for line in lines):
@@ -252,6 +255,17 @@ DEFECTS = [
     ("only the previous capture of the first row is shown", "previous_captures", first_row_previous_capture, "previous-captures-of-two-rows-are-shown-in-the-form-of-t"),
     ("a median is shown to 6 digits", "number", number_to_six_digits, "a-median-with-decimals-is-shown-as-the-check-shows-it"),
     ("a median is rounded to a whole number", "number", number_rounded_to_whole, "a-median-with-decimals-is-shown-as-the-check-shows-it"),
+    ("the explanation is kept for an investigation that did not finish", "investigation_finished", lambda agent: True,
+     "an-investigation-that-could-not-read-a-part-is-not-kept-though-the-number-check-passed"),
+    ("the explanation is kept for an investigation that stopped with an error and a summary", "investigation_finished", lambda agent: agent.get("status") in ("ok", "error"),
+     "an-investigation-that-stopped-with-an-error-and-a-summary-names-no-part"),
+    ("the proposed fix of the write-up is dropped", "fix_of", lambda result, problems: None, "regression-note-keeps-the-agent-text"),
+    ("the parts the investigation could not read are not named", "unread_parts", lambda result, tool_data: [],
+     "an-investigation-that-could-not-read-a-part-is-not-kept-though-the-number-check-passed"),
+    ("a part is named as the model wrote it", "unread_parts",
+     lambda result, tool_data: [(item["part"], item["tool_status"]) for item in result.get("could_not_check", [])],
+     "an-investigation-that-could-not-read-a-part-is-not-kept-though-the-number-check-passed"),
+    ("every unread part is named", "MAX_NAMED", 100, "twelve-unread-parts-name-ten-and-count-the-rest"),
 ]
 
 
@@ -265,7 +279,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 35)
+        self.assertEqual(len(DEFECTS), 41)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
@@ -311,7 +325,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_a_utf16_file_from_powershell_is_read_and_the_output_is_ascii(self):
         document = copy.deepcopy(CASES["regression-note-keeps-the-agent-text"]["input"])
-        document["agent"]["summary"] = "Waits rose " + chr(0x3b1) + " after the change."
+        document["investigation"]["result"]["summary"] = "Waits rose " + chr(0x3b1) + " after the change."
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "note.json")
             with open(path, "w", encoding="utf-16", newline="\r\n") as handle:

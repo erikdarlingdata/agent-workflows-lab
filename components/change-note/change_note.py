@@ -3,10 +3,12 @@
 usage: python change_note.py [input.json]
 
 Reads one JSON object from the named file, or from standard input: the output of change-verdict, the change set, the
-two gates, and what the agent step and the number check returned (or null). Prints one JSON object: `note`, the
-note as data, and `markdown`, the same note as text. The verdict line is copied from change-verdict and from nowhere
-else: the agent's text can say anything and the verdict line does not change (#147, section 4). The agent's text is in
-the note only when the number check passed. The input may be UTF-8, or UTF-16 with a byte order mark. The output is
+two gates, and the outputs of investigation-step and number-check as they are (each null when the step did not run).
+Prints one JSON object: `note`, the note as data, and `markdown`, the same note as text. The verdict line is copied from
+change-verdict and from nowhere else: the agent's text can say anything and the verdict line does not change (#147,
+section 4). The agent's text is in the note only when the investigation's status is ok and the number check passed. For
+any other status the note says the explanation was not kept, and names the parts the investigation could not read (#147
+part 10c, CR8). The input may be UTF-8, or UTF-16 with a byte order mark. The output is
 ASCII on every host. The contract is in README.md. Standard library only.
 
 Exit codes: 0 when the note was written, 1 for bad input and for a crash.
@@ -17,14 +19,22 @@ import sys
 from datetime import datetime, timezone
 
 STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
-INPUT_FIELDS = {"server", "as_of", "set", "gates", "verdict", "agent"}
+INPUT_FIELDS = {"server", "as_of", "set", "gates", "verdict", "investigation", "number_check"}
 VERDICT_OF_RULE = {"not_placed": "could not check", "gate_failed": "could not check", "restarted": "could not check",
                    "undecided": "could not check", "regression": "regression", "watch": "watch", "no_effect": "no effect"}
 WINDOW_NAMES = ("baseline", "current", "confirm")
-MAX_DEPTH = 100
+# The investigation output holds the tool results, which the step runner keeps at 100 levels or fewer, and the input adds a few levels
+# around them: the limit of investigation-report (report.py), so an output the runner gave is never refused here for its depth.
+MAX_DEPTH = 120
 TOO_DEEP = f"the input is nested too deeply: at most {MAX_DEPTH} levels of arrays and objects are read"
 READ_FAILURES = (OSError, ValueError, RecursionError)
 MAX_UNSUPPORTED = 20
+# The naming of the parts an investigation could not read is the one of components/investigation-report (report.py): at most 10, and a
+# part is named only when it is a tool of the step's own calls.
+MAX_NAMED = 10
+TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+GENERIC_PART = "a part the agent named"
+TOOL_STATUS_WORDS = ("unavailable", "not_collected", "precondition", "error", "invalid", "refused", "not_called")
 
 SCOPE = ("Only server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds "
          "previous_capture_time to trace flag rows and captures database settings on a schedule.")
@@ -190,26 +200,68 @@ def tie_problems(server, as_of, change, gates, verdict):
     return found
 
 
-def read_agent(value, verdict, problems):
-    """What the agent step returned: `summary`, `proposed_fix` and the output of the number check. null when no agent ran."""
-    if value is None:
+def fix_of(result, problems):
+    """The text of the proposed fix: the `what` of the write-up's `fix`, or None when the write-up has none (#147 part 10c)."""
+    fix = result.get("proposed_fix")
+    if fix is None:
+        return None
+    if not isinstance(fix, dict):
+        problems.append("investigation.result.proposed_fix is not an object or null")
+        return None
+    what = fix.get("what")
+    if what is not None and not isinstance(what, str):
+        problems.append("investigation.result.proposed_fix.what is not text or null")
+    return what
+
+
+def unread_parts(result, tool_data):
+    """The parts the write-up says it could not read, as (name, tool status). A part is named only when it is a tool of the step's own
+    calls: the name is the model's text, and any other name is shown as a generic one, as investigation-report does."""
+    known = {one["tool"] for one in tool_data if isinstance(one, dict) and isinstance(one.get("tool"), str)} if isinstance(tool_data, list) else set()
+    parts = result.get("could_not_check")
+    found = []
+    for item in parts if isinstance(parts, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("part"), str) and isinstance(item.get("tool_status"), str):
+            name = item["part"] if item["part"] in known and TOOL_NAME.fullmatch(item["part"]) else GENERIC_PART
+            found.append((name, item["tool_status"] if item["tool_status"] in TOOL_STATUS_WORDS else "error"))
+    return found
+
+
+def read_agent(investigation, number_check, verdict, problems):
+    """The agent of the note, from the outputs of investigation-step and number-check as they are (null when a step did not run), as
+    {summary, proposed_fix, number_check, status, unread}. It is None when no investigation ran or its answer has no summary text. An
+    answer with status `error` and a summary keeps the summary (#147 part 10c, rules that the change review driver held before)."""
+    if investigation is None:
+        return None
+    if not isinstance(investigation, dict):
+        problems.append("investigation is not an object: the output of investigation-step")
+        return None
+    result = investigation.get("result")
+    if not (isinstance(result, dict) and isinstance(result.get("summary"), str)):
         return None
     if not agent_allowed(verdict):
-        problems.append("agent is given, and the verdict said no agent: a verdict that trusts no data is explained by nobody")
+        problems.append("investigation is given, and the verdict said no agent: a verdict that trusts no data is explained by nobody")
         return None
-    if not (isinstance(value, dict) and isinstance(value.get("summary"), str)):
-        problems.append("agent is not an object with a summary (text)")
-        return None
-    fix = value.get("proposed_fix")
-    if fix is not None and not isinstance(fix, str):
-        problems.append("agent.proposed_fix is not text or null")
-    check = value.get("number_check")
+    status = investigation.get("status")
+    if status not in STATUS_WORDS:
+        problems.append("investigation.status is not a status word")
+    check = number_check
     if check is not None:
         unsupported = check.get("unsupported", []) if isinstance(check, dict) else None
         if not (isinstance(check, dict) and check.get("status") in STATUS_WORDS and isinstance(check.get("continue"), bool)
                 and isinstance(unsupported, list) and all(isinstance(one, dict) and isinstance(one.get("number"), str) for one in unsupported)):
-            problems.append("agent.number_check is not the output of number-check (status, continue, unsupported)")
-    return value
+            problems.append("number_check is not the output of number-check (status, continue, unsupported)")
+    return {"summary": result["summary"], "proposed_fix": fix_of(result, problems), "number_check": check, "status": status,
+            "unread": unread_parts(result, investigation.get("tool_data"))}
+
+
+def investigation_finished(agent):
+    """The investigation read every part it needed: its status is ok. Only then is the explanation kept (#147 part 10c, CR8)."""
+    return agent.get("status") == "ok"
+
+
+def explanation_kept(agent):
+    return agent is not None and investigation_finished(agent) and number_check_passed(agent)
 
 
 def number_check_passed(agent):
@@ -295,12 +347,24 @@ def restart_lines(change, verdict):
     return []
 
 
+def unread_line(unread):
+    """The parts the investigation could not read, in the words of investigation-report's reason line."""
+    names = ", ".join(f"{name} ({word})" for name, word in unread[:MAX_NAMED])
+    if len(unread) > MAX_NAMED:
+        names += f" and {len(unread) - MAX_NAMED} more"
+    return f"These parts were not read: {names}."
+
+
 def explanation(agent, verdict):
-    """The agent's text when the number check passed. Otherwise a fixed text, and no proposed fix."""
+    """The agent's text when the investigation finished (status ok) and the number check passed. Otherwise a fixed text, and no
+    proposed fix. An investigation that did not finish names the parts it could not read (CR8 on #147)."""
     if agent is None:
         if not verdict["continue"]:
             return ["No explanation was asked for: the data of this change cannot be trusted."], None
         return ["No explanation was written: the agent step gave no answer."], None
+    if not investigation_finished(agent):
+        lines = [f"The explanation was not kept: the investigation did not finish (status {agent['status']})."]
+        return lines + ([unread_line(agent["unread"])] if agent["unread"] else []), None
     if number_check_passed(agent):
         return [agent["summary"]], agent.get("proposed_fix")
     if agent.get("number_check") is None:
@@ -326,7 +390,7 @@ def build(server, as_of, change, gates, verdict, agent):
             "previous_capture_times": captures, "windows": change["windows"], "rows": change["rows"], "verdict": verdict["verdict"], "rule": verdict["rule"],
             "reasons": verdict["reasons"], "per_metric": verdict["per_metric"], "restart": verdict["restart"], "gates": gates,
             "not_judged": [CPU_NOT_JUDGED] + verdict["listed"]["not_judged"],
-            "explanation": {"kept": agent is not None and number_check_passed(agent), "text": text[0]},
+            "explanation": {"kept": explanation_kept(agent), "text": text[0]},
             "proposed_fix": fix if fix else None}
     return note, "\n".join(lines) + "\n"
 
@@ -348,7 +412,7 @@ def evaluate(document):
     verdict = read_verdict(document.get("verdict"), problems)
     change = read_set(document.get("set"), problems)
     gates = read_gates(document.get("gates"), change["state"], problems) if change else None
-    agent = read_agent(document.get("agent"), verdict, problems) if verdict else None
+    agent = read_agent(document.get("investigation"), document.get("number_check"), verdict, problems) if verdict else None
     if verdict and change and not problems:
         problems.extend(tie_problems(server, as_of, change, gates, verdict))
     if problems:
