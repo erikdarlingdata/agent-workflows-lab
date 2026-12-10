@@ -58,6 +58,9 @@ RUNNER = {"runner_url": "$var:f/lab/step_runner_url", "runner_key": "$var:f/lab/
 # The runner's default max_body_bytes (step_runner.DEFAULT_MAX_BODY_BYTES, the interpreter's MAX_BODY_BYTES): runner_step.py and
 # wait_step.py do not send a body of more bytes, and the step stops with status error and outcome body_too_large (#212).
 MAX_BODY_BYTES = 6_000_000
+# #255: the key of an effect unit's answer that holds the answers of its `around` entries, by id (effect_end.py writes it, under
+# the same name). No key of the unit uses it (the answer's own keys, stop, stopped and go_on), so an around id cannot be shadowed.
+AROUND_KEY = "around"
 LITE = {"lite_url": "$var:f/lab/lite_mcp_url", "lite_token": "$var:f/lab/lite_mcp_token"}
 # Names the builder makes for itself. A file id may not use them: a module id is one name in the whole flow.
 RESERVED = {"engine_run", "start_run", "finish_run", "run_stop", "run_failed", "wait_loop", "wait_for_approval", "answer",
@@ -102,6 +105,10 @@ class Scope:
         self.parent, self.as_name = parent, as_name
         # (nest module id, ids it exports): a list may hold two, the nest of `parts` and the nest of `report`.
         self.defs, self.nests = [], []
+        # nest module id -> the key of its answer that holds the exported ids (#255): an effect's unit keeps its around answers
+        # under one key, so an around id never meets the unit's own keys (stop, stopped, go_on, and the answer's). Other nests
+        # export their ids at the top of their answer, as the export module makes it.
+        self.under = {}
 
     def chain(self):
         scope = self
@@ -160,13 +167,18 @@ class Builder:
         return f"{prefix}{self.counts[prefix]}"
 
     # ---- paths
+    @staticmethod
+    def nest_path(scope, nest_id):
+        """The path of the object that holds the ids a nest exports: its answer, or the key of it that holds them (Scope.under)."""
+        return f"results.{nest_id}" + (f"?.{scope.under[nest_id]}" if nest_id in scope.under else "")
+
     def locate(self, name, scope):
         for s in scope.chain():
             if name in s.defs:
                 return f"results.{name}"
             for nest_id, exported in s.nests:
                 if name in exported:
-                    return f"results.{nest_id}?.{name}"
+                    return f"{self.nest_path(s, nest_id)}?.{name}"
         raise ValueError(f"the path reads {name!r}, which is not an id that is readable here")
 
     def path(self, text, scope, now_id=None):
@@ -300,7 +312,7 @@ class Builder:
     def export(self, nest_id, scope):
         pairs = [f"{i}: results.{i}" for i in scope.defs]
         for nest, exported in scope.nests:
-            pairs += [f"{i}: results.{nest}?.{i}" for i in exported if i not in scope.defs]
+            pairs += [f"{i}: {self.nest_path(scope, nest)}?.{i}" for i in exported if i not in scope.defs]
             pairs.append(f"stop: results.{nest}?.stop")
         return self.script(f"{nest_id}_export", f"Ids of the arm after {nest_id}", "set_fields.py",
                            {"value": js("({ " + ", ".join(pairs) + " })" if pairs else "({})")})
@@ -392,7 +404,10 @@ class Builder:
         # M1 of PR 252: the unit answers the around entries that ran, so a path after the effect reads one as it reads a nest's ids
         # (the spec's effect row, and the interpreter's state). An effect that stopped at begin_step, or a `when` that skipped it,
         # leaves them out, and a read gives null.
+        # #255: they are read under the one key AROUND_KEY of the unit's answer. Next to stop, stopped and go_on an around entry
+        # named like one of them was shadowed, and ledger.report naming it sent finish_run a null report.
         scope.nests.append((eid, around_ids))
+        scope.under[eid] = AROUND_KEY
         return modules
 
     def build_list(self, entries, scope, kind, leaf=None, nest_arm=False, on_stop=None):

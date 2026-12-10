@@ -45,6 +45,7 @@ RESTART = "components/overnight-events-reader/test-restart.sql"
 SELECTOR = "tools/test_ci_select.py"
 DENY = "tools/test_deny_check.py"
 WIRING = "engines/langgraph/tests/test_wiring.py"
+IMPORTER = "engines/n8n/tests/test_generated_oncall_parity.py"
 REQUIREMENTS = "engines/langgraph/tests/test_requirements.py"
 LIVE = "engines/langgraph/tests/test_live.py"
 WINDMILL = "engines/windmill/tests/test_morning_check_flow.py"
@@ -551,10 +552,11 @@ def case_find_test_files_finds_every_test_file_of_the_tree(m):
 
 
 def case_every_file_the_sets_name_exists_and_is_a_test_file_of_the_tree(m):
-    """Each member of WINDOWS_SET, SQL_FILES and SKIPPED is a test file of the tree: a renamed file would drop out silently."""
+    """Each member of WINDOWS_SET, SQL_FILES, SKIPPED and LANGGRAPH_IMPORTER_TESTS is a test file of the tree: a renamed file would drop out silently."""
     tree = set(tree_test_files())
     problems = []
-    for name, members in (("WINDOWS_SET", m.WINDOWS_SET), ("SQL_FILES", m.SQL_FILES), ("SKIPPED", m.SKIPPED)):
+    for name, members in (("WINDOWS_SET", m.WINDOWS_SET), ("SQL_FILES", m.SQL_FILES), ("SKIPPED", m.SKIPPED),
+                          ("LANGGRAPH_IMPORTER_TESTS", m.LANGGRAPH_IMPORTER_TESTS)):
         for member in sorted(members):
             problems += [] if member in tree and (TREE / member).is_file() else [f"{name} names {member}, which is not a test file of the tree"]
     return problems
@@ -1518,6 +1520,102 @@ def case_a_shard_installs_langgraph_only_when_a_file_needs_it(m):
         got = m.matrix("linux", [files], DRAFT)["include"][0]["pip"]
         problems += is_exactly("pip of " + " ".join(files), got, want)
     problems += is_exactly("shard name and files", m.matrix("windows", [[SIGN, WIRING]], ["3.13"])["include"][0]["name"], "windows-1 py3.13")
+    return problems
+
+
+def case_a_plan_whose_only_file_is_a_test_outside_the_langgraph_tests_that_imports_langgraph_code_installs_the_packages(m):
+    """test_generated_oncall_parity.py imports the LangGraph on-call test and so morning_check: a shard that holds it installs the
+    packages, and so does the one-job run of a pull request that selects only it (#261)."""
+    problems = is_exactly("pip of the importer alone", m.matrix("linux", [[IMPORTER]], ["3.13"])["include"][0]["pip"], True)
+    problems += is_exactly("pip of the importer beside a file with no packages", m.matrix("linux", [[STEP_RUNNER, IMPORTER]], ["3.13"])["include"][0]["pip"], True)
+    problems += is_exactly("needs_langgraph of the importer", m.needs_langgraph(IMPORTER), True)
+    code, out = run_plan(m, "pull_request", "", "", [IMPORTER], draft="true", base_ref="main", tests=[IMPORTER])
+    return problems + is_exactly("exit code", code, 0) + is_exactly("inline run and its pip", (out["inline_run"], out["inline_files"], out["inline_pip"]),
+                                                                    ("true", as_json([IMPORTER]), "true"))
+
+
+def imported_modules(tree):
+    """The first name of every module that a parsed file imports, at any depth (a lazy import inside a function counts)."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module.split(".")[0])
+    return names
+
+
+def langgraph_package_modules(root):
+    """The modules in engines/langgraph and engines/langgraph/tests whose code imports the langgraph package, or imports one of
+    these modules (to a fixed point): the code a test reaches the pinned packages through."""
+    imports = {}
+    for folder in ("engines/langgraph", "engines/langgraph/tests"):
+        for path in sorted((root / folder).glob("*.py")):
+            imports[path.stem] = imported_modules(ast.parse(path.read_text(encoding="utf-8")))
+    reaching = {name for name, found in imports.items() if "langgraph" in found}
+    while True:
+        more = {name for name, found in imports.items() if name not in reaching and found & reaching}
+        if not more:
+            return reaching
+        reaching |= more
+
+
+def langgraph_importers(root):
+    """{test file: the modules it imports that reach the langgraph package} for each test_*.py outside engines/langgraph/tests that
+    puts an engines/langgraph folder on sys.path (a line with sys.path and langgraph) and imports one of those modules."""
+    reaching = langgraph_package_modules(root)
+    found = {}
+    for path in sorted(root.rglob("test_*.py")):
+        rel = path.relative_to(root).as_posix()
+        if ".git" in path.relative_to(root).parts or rel.startswith("engines/langgraph/tests/"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        if not any("sys.path" in line and "langgraph" in line for line in text.splitlines()):
+            continue
+        hits = sorted(imported_modules(ast.parse(text)) & reaching)
+        if hits:
+            found[rel] = hits
+    return found
+
+
+def unmarked_langgraph_importers(m, root):
+    """One problem for each file of langgraph_importers(root) that needs_langgraph does not mark."""
+    return [f"{rel} puts an engines/langgraph folder on sys.path and imports {', '.join(hits)}, which reach the langgraph package, but "
+            "needs_langgraph does not mark it: a shard that holds it and no marked file installs no packages (add it to LANGGRAPH_IMPORTER_TESTS)"
+            for rel, hits in langgraph_importers(root).items() if not m.needs_langgraph(rel)]
+
+
+def case_every_test_outside_the_langgraph_tests_that_imports_langgraph_code_is_marked_as_needing_the_packages(m):
+    """The tree's test files outside engines/langgraph/tests that put an engines/langgraph folder on sys.path and import code that
+    reaches the langgraph package are all marked by needs_langgraph, so the next one cannot land on a shard with no packages (#261).
+    The census finds test_generated_oncall_parity.py, and the modules it reads include morning_check."""
+    reaching = langgraph_package_modules(TREE)
+    found = langgraph_importers(TREE)
+    problems = [] if "morning_check" in reaching and "test_oncall_parity" in reaching else [f"the modules that reach the package are {sorted(reaching)}: no morning_check or no test_oncall_parity"]
+    problems += [] if IMPORTER in found else [f"the census finds {sorted(found)} and not {IMPORTER}, so it checks nothing"]
+    return problems + unmarked_langgraph_importers(m, TREE)
+
+
+def case_a_new_test_that_imports_langgraph_code_planted_in_a_copy_of_the_tree_is_named_by_the_census(m):
+    """A copy of the two langgraph folders holds no unmarked importer; the same copy with a new test file that inserts engines/langgraph
+    on sys.path and imports morning_check gets one problem that names the file; and a file that imports a module with no packages
+    (a plain helper) is left alone."""
+    planted = "engines/zzz/tests/test_planted_importer.py"
+    plain = "engines/zzz/tests/test_planted_plain.py"
+    head = "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parents[2] / \"engines\" / \"langgraph\"))\n"
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        for sub in ("engines/langgraph", "engines/langgraph/tests"):
+            (root / sub).mkdir(parents=True)
+            for source in (TREE / sub).glob("*.py"):
+                shutil.copy(source, root / sub / source.name)
+        (root / "engines/zzz/tests").mkdir(parents=True)
+        (root / plain).write_text(head + "import json\n", encoding="utf-8")
+        problems = [f"the copy with no planted importer: {p}" for p in unmarked_langgraph_importers(m, root)]
+        (root / planted).write_text(head + "import morning_check\n", encoding="utf-8")
+        got = unmarked_langgraph_importers(m, root)
+    if len(got) != 1 or not got[0].startswith(planted + " ") or "morning_check" not in got[0]:
+        problems += [f"the planted importer is not named alone: {got}"]
     return problems
 
 
@@ -3109,6 +3207,16 @@ PLANTS = [
      "case_a_shard_installs_langgraph_only_when_a_file_needs_it"),
     ("every shard installs", "any(needs_langgraph(f) for f in files)", "True",
      "case_a_shard_installs_langgraph_only_when_a_file_needs_it"),
+    ("the importer list loses test_generated_oncall_parity.py", 'LANGGRAPH_IMPORTER_TESTS = ("engines/n8n/tests/test_generated_oncall_parity.py",)',
+     "LANGGRAPH_IMPORTER_TESTS = ()", "case_a_plan_whose_only_file_is_a_test_outside_the_langgraph_tests_that_imports_langgraph_code_installs_the_packages"),
+    ("the importer list loses test_generated_oncall_parity.py (the census)", 'LANGGRAPH_IMPORTER_TESTS = ("engines/n8n/tests/test_generated_oncall_parity.py",)',
+     "LANGGRAPH_IMPORTER_TESTS = ()", "case_every_test_outside_the_langgraph_tests_that_imports_langgraph_code_is_marked_as_needing_the_packages"),
+    ("needs_langgraph marks only the files under engines/langgraph/tests",
+     'return path in LANGGRAPH_IMPORTER_TESTS or (path.startswith("engines/langgraph/tests/") and path not in NO_PACKAGE_LANGGRAPH_TESTS)',
+     'return path.startswith("engines/langgraph/tests/") and path not in NO_PACKAGE_LANGGRAPH_TESTS', "case_a_plan_whose_only_file_is_a_test_outside_the_langgraph_tests_that_imports_langgraph_code_installs_the_packages"),
+    ("needs_langgraph marks only the files under engines/langgraph/tests (the census)",
+     'return path in LANGGRAPH_IMPORTER_TESTS or (path.startswith("engines/langgraph/tests/") and path not in NO_PACKAGE_LANGGRAPH_TESTS)',
+     'return path.startswith("engines/langgraph/tests/") and path not in NO_PACKAGE_LANGGRAPH_TESTS', "case_every_test_outside_the_langgraph_tests_that_imports_langgraph_code_is_marked_as_needing_the_packages"),
     ("a git error reads as no change", "except (subprocess.SubprocessError, OSError):\n        return None",
      "except (subprocess.SubprocessError, OSError):\n        return []", "case_a_base_that_git_cannot_read_gives_no_paths"),
     ("a failed file does not fail the run", TOTAL_END, "return 0\n\n\ndef check_problems", RUN_CASE),

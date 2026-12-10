@@ -1414,6 +1414,24 @@ class LoopRecords(unittest.TestCase):
         doc["parts"][1]["key"] = "x.id"
         self.assertEqual(each_run([{"id": "p"}, {"id": "q"}], doc), {"p": echo({"id": "p"}), "q": echo({"id": "q"})})
 
+    def test_a_keyed_loop_with_no_collect_keys_whole_records_with_the_element_unwrapped(self):
+        # #257: with no collect the pairs are built from the whole record, which holds the element and not {value: element} under the as name
+        doc = copy.deepcopy(self.KEYED)
+        del doc["parts"][1]["collect"]
+        self.assertEqual(each_run(["p", "q"], doc), {"p": {"x": "p", "a": echo("p")}, "q": {"x": "q", "a": echo("q")}})
+        doc["parts"][1]["key"] = "x.id"
+        self.assertEqual(each_run([{"id": "p"}, {"id": "q"}], doc),
+                         {"p": {"x": {"id": "p"}, "a": echo({"id": "p"})}, "q": {"x": {"id": "q"}, "a": echo({"id": "q"})}})
+
+    def test_a_key_that_starts_at_another_name_than_the_as_name_is_read_where_that_name_is(self):
+        # #257: check_workflow.py accepts a key that starts at any name in scope (here an earlier step), and the interpreter reads it from
+        # the state of the run, so every record gets the one key. The record holds no `w`, so a read of `r.w` would key it "undefined".
+        doc = copy.deepcopy(self.KEYED)
+        doc["parts"][1]["key"] = "w.status"
+        self.assertEqual(each_run(["p", "q"], doc), {"ok": echo("q")})
+        del doc["parts"][1]["collect"]
+        self.assertEqual(each_run(["p"], doc), {"ok": {"x": "p", "a": echo("p")}})
+
     def test_a_loop_with_no_collect_gives_whole_records_with_the_element_under_the_as_name(self):
         for items in (["p", "q"], [{"items": "a"}]):
             with self.subTest(items=items):

@@ -27,7 +27,8 @@ How the file's parts become nodes (the names are the ids of the file, and every 
   run ends there (no later entry, no finish_run).
 - a `for_each` is a Set `<id>, list`, an If `<id>, any?` (the list has an item and `when` held), a Split Out `<id>, items`, a Loop
   Over Items `<id>, loop` with batch size 1 (the README: one item for each pass of the loop), the `do` list, and a Set `<id>,
-  record` that gives `{<as>: item, <each id of do>: its answer or null}` back to the loop. The done way of the loop goes to an
+  record` that gives `{<as>: {value: element}, <each id of do>: its answer or null}` back to the loop (the element is wrapped, so that
+  the Set field of type object takes a text too; collect, key and a whole record read it through `.value`). The done way of the loop goes to an
   Aggregate `<id>, collected` and a Set `<id>` that holds the records (or the keyed or collected form). An empty list or a `when`
   that did not hold goes to a Set `<id>, none` and then to the same Set `<id>`.
 - a stop before `start_run` ends the run (a Stop and Error, or a quiet end for a clean `ok` or `empty` stop). After `start_run`
@@ -543,8 +544,10 @@ class Builder:
             records = f"{records}.map({whole})"
         if keyed:
             key_head, *key_fields = entry["key"].split(".")
-            # a key that starts at the `as` name reads the element of the record, which is under `.value`
-            key = "r." + key_head + (f"?.{ITEM_FIELD}" if key_head == as_name else "") + "".join("?." + f for f in key_fields)
+            # a key that starts at the `as` name reads the element of the record, which is under `.value`. A key that starts at another name
+            # (an earlier step, a tool or a $ value, which check_workflow.py accepts) is no field of the record, which holds only the `as`
+            # name and the ids of `do`: it is read as any path is, from the node that holds it, as the interpreter reads it (#257)
+            key = ("r." + key_head + f"?.{ITEM_FIELD}" + "".join("?." + f for f in key_fields)) if key_head == as_name else self.path(entry["key"], scope)
             pairs = f"($json.records ?? []).map((r) => [{key}, r.{entry['collect']}])" if "collect" in entry else f"($json.records ?? []).map((r) => [{key}, ({whole})(r)])"
             value, kind = f"Object.fromEntries({pairs})", "object"
         else:

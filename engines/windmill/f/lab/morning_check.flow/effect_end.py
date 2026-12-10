@@ -8,8 +8,9 @@ outcome) and `go_on` (true when the run goes on past the effect) added. Four mod
           that was sent for it, or null when none was. A refused one replaces the stop with ledger_failed.
 With raise_when_failed (a list that ends the run at a stop, approval.then) a stop with any status but ok or empty fails the job.
 `ids` holds the answers of the `around` entries that ran, by id, and is added to the answer so that a path after the effect reads an
-around entry as it reads any earlier entry (an entry that did not run is not in it, and reads as null). The effect's own stop,
-stopped and go_on come last, so an around id never replaces them.
+around entry as it reads any earlier entry (an entry that did not run is not in it, and reads as null). It is kept under the one
+key `around` of the answer (#255, AROUND_KEY of workflow_flow.py), apart from the answer's own keys and from stop, stopped and
+go_on, so an around entry named like one of them is not shadowed. `around` comes last, so it replaces nothing of the answer.
 It decides nothing about the check itself."""
 
 CLEAN = ("ok", "empty")
@@ -40,5 +41,8 @@ def main(mode: str, effect: str, step: str, answer=None, finish=None, stops=None
     if record is not None and raise_when_failed and record["status"] not in CLEAN:
         raise RuntimeError(f"{record['step']} stopped the run with status {record['status']}"
                            + (f", outcome {record['outcome']}" if record["outcome"] else ""))
-    return {**(answer if isinstance(answer, dict) else {}), **(ids if isinstance(ids, dict) else {}), "stop": record, "stopped": record["outcome"] if record else None,
+    unit = {**(answer if isinstance(answer, dict) else {}), "stop": record, "stopped": record["outcome"] if record else None,
             "go_on": record is None}
+    if isinstance(ids, dict):
+        unit["around"] = ids
+    return unit
