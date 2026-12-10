@@ -1,0 +1,36 @@
+{
+ "schema": 1,
+ "workflow": "change-review",
+ "trigger": {"schedule": "0 * * * *", "manual": true},
+ "input": ["window_end", "trigger", "change_log_collectors"],
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "plan", "run_key": "window.output.ledger_run_key", "scheduled_for": "window.output.scheduled_for", "started_by": "window.output.started_by", "report": "run_report", "report_before_start": true},
+ "parts": [
+  {"id": "window", "step": "change-review-run-window", "on_false": "end", "in": {"window_end": "$run.window_end", "trigger": "$run.trigger", "execution_id": "$execution_id", "engine": "$engine"}},
+  {"id": "list", "tool": "list_servers"},
+  {"id": "listed", "step": "morning-check-list-servers", "on_false": "go_on", "in": {"list": "list"}},
+  {"id": "servers", "for_each": "listed.output.servers", "as": "srv", "do": [
+   {"id": "changes", "step": "change-review-read-changes", "in": {"server": "srv.server", "as_of": "window.output.as_of", "window_hours": "window.output.window_hours"}},
+   {"id": "to_gate", "step": "morning-check-lite-to-gate", "in": {"server": "srv.server", "window_end": "window.output.as_of", "window_hours": "window.output.window_hours", "collectors": "$run.change_log_collectors", "collection_logs": "changes.output.collection_logs", "schedules": "changes.output.schedules"}},
+   {"id": "gate", "step": "collection-health-gate", "on_false": "go_on", "in": "to_gate.output.gate_input"},
+   {"id": "candidates", "step": "change-candidates", "in": {"server": "srv.server", "as_of": "window.output.as_of", "window_hours": "window.output.window_hours", "gate": "gate.output", "answers": "changes.output.answers"}}
+  ]},
+  {"id": "plan", "step": "change-review-plan", "in": {"listed": "listed", "servers": "servers"}},
+  {"id": "sets", "for_each": "plan.output.sets", "as": "set", "do": [
+   {"id": "claim", "step": "change-review-claim", "in": {"server": "set.server", "change_key": "set.set.change_key", "ledger_run_key": "window.output.ledger_run_key"}},
+   {"id": "ready", "step": "change-review-ready", "on_false": "go_on", "in": {"set": "set.set"}},
+   {"id": "reads", "step": "change-review-read-samples", "when": "ready", "in": {"server": "set.server", "as_of": "window.output.as_of", "window_hours": "window.output.window_hours", "windows": "set.set.windows"}},
+   {"id": "gates", "step": "change-review-gates", "when": "reads", "on_false": "go_on", "in": {"gate_entries": "reads.output.gate_entries"}},
+   {"id": "samples", "step": "change-samples", "when": "gates", "in": {"windows": "set.set.windows", "answers": "reads.output.answers"}},
+   {"id": "significance", "step": "change-review-significance", "when": "samples", "in": {"metrics": "samples.output.metrics"}},
+   {"id": "verdict", "step": "change-verdict", "on_false": "go_on", "in": {"server": "set.server", "as_of": "window.output.as_of", "set": "set.set", "gates": "gates.output.gates", "server_start": "reads.output.server_start", "samples": "samples.output", "results": "significance.output.results"}},
+   {"id": "investigation", "step": "investigation-step", "when": "verdict", "on_false": "go_on", "in": {"finding": "verdict.output.finding"}},
+   {"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "go_on", "in": {"finding": "verdict.output.check_finding", "investigation": "investigation.output"}},
+   {"id": "number_check", "step": "number-check", "when": "check_input", "on_false": "go_on", "in": "check_input.output.number_check_input"},
+   {"id": "note", "step": "change-note", "in": {"server": "set.server", "as_of": "window.output.as_of", "set": "set.set", "gates": "gates.output.gates", "verdict": "verdict.output", "investigation": "investigation.output", "number_check": "number_check.output"}},
+   {"id": "write_note", "step": "change-review-write-note", "in": {"server": "set.server", "change_key": "set.set.change_key", "note": "note.output.note", "markdown": "note.output.markdown", "ledger_run_key": "window.output.ledger_run_key", "attempts": "claim.output.attempts"}}
+  ]}
+ ],
+ "report": [
+  {"id": "run_report", "step": "change-review-write-run-report", "in": {"run_key": "window.output.ledger_run_key", "as_of": "window.output.as_of", "plan": "plan", "sets": "sets"}}
+ ]
+}
