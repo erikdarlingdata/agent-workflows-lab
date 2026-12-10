@@ -1036,6 +1036,444 @@ class LedgerKeys(unittest.TestCase):
                 self.assertIsNone(oncall.INDEX_THEN_OPTIONAL.search(json.dumps(node["parameters"])), node["name"])
 
 
+EFFECT_FILE = ROOT / "engines" / "n8n" / "tests" / "effect-flow.json"
+EFFECT_DOC = json.loads(EFFECT_FILE.read_bytes().decode("utf-8"))
+
+
+def answer(status="ok", go=True, **output):
+    """What the runner answers: the status at the top level and in the output, and `continue` of the output."""
+    return {"status": status, "output": {"status": status, "continue": go, **output}, "continue": go}
+
+
+GO = answer()
+BEGAN_OK = answer(decision="go", attempts=3)
+WINDOW_OK = answer(request_id="r1")
+BEGIN_BODY = {"call": "begin_step", "step_name": "oncall-submit", "effect_key": "submit:r1", "stale_after_seconds": 900,
+              "take_over_stale": 1, "run_key": "n8n:42"}
+FINISH_BODY = {"call": "finish_step", "effect_key": "submit:r1", "attempt": 3, "step_status": "finished", "run_key": "n8n:42"}
+NOT_ANSWERED = object()
+
+
+def run_flow(doc, answers=None, ledger=None):
+    """The export of doc, run offline. `answers` is step name -> its answer, `ledger` is the call of run-ledger -> its answer (NOT_ANSWERED
+    for a call the runner gave no answer to). Returns the calls in order, as (step, body) with the ledger call as `run-ledger:<call>`,
+    and the run, whose `seen` holds each node that ran."""
+    answers = {"oncall-window": WINDOW_OK, **(answers or {})}
+    ledger = {"begin_step": BEGAN_OK, **(ledger or {})}
+    calls = []
+
+    def step(name, body):
+        if name == "run-ledger":
+            calls.append((f"run-ledger:{body['call']}", copy.deepcopy(body)))
+            if body["call"] == "finish_run":
+                ledger_step.pick_run_status(body, doc["workflow"])
+            found = ledger.get(body["call"], GO)
+            return None if found is NOT_ANSWERED else copy.deepcopy(found)
+        calls.append((name, copy.deepcopy(body)))
+        return copy.deepcopy(answers.get(name, GO))
+
+    run = n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42")
+    run.run(start="Schedule")
+    return calls, run
+
+
+def names_of(calls):
+    return [name for name, _ in calls]
+
+
+def body_of(calls, name):
+    return next(body for step, body in calls if step == name)
+
+
+def stop_of_run(calls):
+    return body_of(calls, "run-ledger:finish_run")["stop"]
+
+
+def refused(outcome=None, status="error"):
+    return answer(status, False, **({} if outcome is None else {"outcome": outcome}))
+
+
+def effect_doc(change=None):
+    doc = copy.deepcopy(EFFECT_DOC)
+    if change:
+        change(doc)
+    return doc
+
+
+class EffectEntry(unittest.TestCase):
+    """GW31: begin_step before the first around entry, finish_step after the last, with the bodies of interpreter.py (the bodies of the
+    on-call driver), and the four points of PR 250 on what the ledger answers."""
+
+    def test_a_run_that_goes_on_claims_before_the_around_entry_and_finishes_after_it(self):
+        calls, _ = run_flow(EFFECT_DOC)
+        self.assertEqual(names_of(calls), ["oncall-window", "run-ledger:start_run", "oncall-investigation-check", "investigation-request-pick",
+                                           "run-ledger:begin_step", "oncall-submit", "run-ledger:finish_step", "oncall-write-report",
+                                           "investigation-report", "run-ledger:finish_run"])
+        self.assertEqual(body_of(calls, "run-ledger:begin_step"), BEGIN_BODY)
+        self.assertEqual(body_of(calls, "run-ledger:finish_step"), FINISH_BODY)
+        self.assertIsNone(stop_of_run(calls))
+
+    def test_the_ledger_bodies_follow_the_file_and_send_null_for_a_value_that_has_none(self):
+        def change(doc):
+            effect = next(e for e in doc["parts"] if e["id"] == "sub_effect")["effect"]
+            effect.update(stale_after_seconds=60, take_over_stale=0, step_name="submit-step", prefix="p:")
+        calls, _ = run_flow(effect_doc(change))
+        self.assertEqual(body_of(calls, "run-ledger:begin_step"), {**BEGIN_BODY, "effect_key": "p:r1", "stale_after_seconds": 60,
+                                                                   "take_over_stale": 0, "step_name": "submit-step"})
+        # a key that is no text and an attempt that begin_step did not give are JSON null, not a missing key and not an empty text
+        calls, _ = run_flow(EFFECT_DOC, {"oncall-window": answer()}, {"begin_step": answer(decision="go")})
+        self.assertIn("effect_key", body_of(calls, "run-ledger:begin_step"))
+        self.assertIsNone(body_of(calls, "run-ledger:begin_step")["effect_key"])
+        calls, _ = run_flow(EFFECT_DOC, ledger={"begin_step": answer(decision="go")})
+        self.assertIn("attempt", body_of(calls, "run-ledger:finish_step"))
+        self.assertIsNone(body_of(calls, "run-ledger:finish_step")["attempt"])
+
+    def test_an_effect_with_no_step_name_claims_under_the_step_of_the_last_around_entry(self):
+        """GW31: the default of step_name is the step of the last entry of `around`, not the first (the entries are two steps here)."""
+        def change(doc):
+            index = next(i for i, e in enumerate(doc["parts"]) if e["id"] == "sub")
+            doc["parts"].insert(index + 1, {"id": "sub2", "step": "oncall-write-report"})
+            next(e for e in doc["parts"] if e["id"] == "sub_effect")["effect"]["around"] = ["sub", "sub2"]
+        calls, _ = run_flow(effect_doc(change))
+        self.assertEqual(names_of(calls)[4:8], ["run-ledger:begin_step", "oncall-submit", "oncall-write-report", "run-ledger:finish_step"])
+        self.assertEqual(body_of(calls, "run-ledger:begin_step")["step_name"], "oncall-write-report")
+        self.assertEqual(body_of(calls, "run-ledger:begin_step"), {**BEGIN_BODY, "step_name": "oncall-write-report"})
+
+    def test_already_done_and_in_progress_stop_with_status_ok_and_the_around_entry_does_not_run(self):
+        for decision, outcome in (("already_done", "already_submitted"), ("in_progress", "submit_in_progress"),
+                                  ("stale", "submit_in_progress")):
+            calls, _ = run_flow(EFFECT_DOC, ledger={"begin_step": answer(go=False, decision=decision)})
+            with self.subTest(decision=decision):
+                self.assertNotIn("oncall-submit", names_of(calls))
+                self.assertNotIn("run-ledger:finish_step", names_of(calls))
+                self.assertEqual(stop_of_run(calls), {"step": "sub_effect", "status": "ok", "outcome": outcome})
+                # a stop in parts goes on to the report part, as any stop does
+                self.assertIn("investigation-report", names_of(calls))
+
+    def test_a_refused_begin_step_and_an_unknown_decision_stop_with_ledger_failed(self):
+        for what, given in (("refused", refused("precondition", "precondition")), ("no answer", NOT_ANSWERED), ("unknown decision", answer(go=False, decision="weird"))):
+            calls, _ = run_flow(EFFECT_DOC, ledger={"begin_step": given})
+            with self.subTest(what=what):
+                self.assertNotIn("oncall-submit", names_of(calls))
+                self.assertEqual(stop_of_run(calls), {"step": "sub_effect", "status": "error", "outcome": "ledger_failed"})
+
+    def test_finish_step_is_failed_for_a_stop_in_release_on_and_is_not_sent_for_any_other_stop(self):
+        for outcome, sent in (("submit_refused", "failed"), ("bad_input", "failed"), ("submit_unknown", None), (None, None)):
+            calls, _ = run_flow(EFFECT_DOC, {"oncall-submit": refused(outcome)})
+            with self.subTest(outcome=outcome):
+                self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 0 if sent is None else 1)
+                if sent:
+                    self.assertEqual(body_of(calls, "run-ledger:finish_step"), {**FINISH_BODY, "step_status": "failed"})
+                self.assertEqual(stop_of_run(calls), {"step": "sub", "status": "error", "outcome": outcome})
+                self.assertIn("investigation-report", names_of(calls))
+
+    def test_a_refused_finish_step_ends_the_run_with_ledger_failed_after_a_finish_and_after_a_release(self):
+        for answers in ({}, {"oncall-submit": refused("submit_refused")}):
+            for given in (refused("precondition", "precondition"), NOT_ANSWERED):
+                calls, _ = run_flow(EFFECT_DOC, answers, {"finish_step": given})
+                with self.subTest(released=bool(answers), given=given is NOT_ANSWERED):
+                    self.assertEqual(stop_of_run(calls), {"step": "sub_effect", "status": "error", "outcome": "ledger_failed"})
+                    self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 1)
+
+    def test_when_on_an_effect_skips_the_whole_effect(self):
+        def change(doc):
+            next(e for e in doc["parts"] if e["id"] == "pick")["on_false"] = "go_on"
+            next(e for e in doc["parts"] if e["id"] == "sub_effect")["when"] = "pick"
+        doc = effect_doc(change)
+        calls, run = run_flow(doc, {"investigation-request-pick": refused("no_request", "empty")})
+        self.assertEqual(names_of(calls), ["oncall-window", "run-ledger:start_run", "oncall-investigation-check", "investigation-request-pick",
+                                           "oncall-write-report", "investigation-report", "run-ledger:finish_run"])
+        self.assertIsNone(stop_of_run(calls))
+        calls, _ = run_flow(doc)  # the same file with the `when` true: the effect runs
+        self.assertIn("run-ledger:begin_step", names_of(calls))
+
+    def test_a_refused_finish_step_in_report_replaces_the_failure_that_parts_ended_with(self):
+        """As interpreter.py does (step 2 of part 8c): in `report`, after a failed stop of parts, a refused finish_step (after a finish and
+        after a release) is the run's stop, ledger_failed. Any other stop of report keeps the first failure (GW23)."""
+        def change(doc):
+            next(e for e in doc["parts"] if e["id"] == "gate").pop("on_false")  # a failed gate stops and goes on to the report part
+            next(e for e in doc["parts"] if e["id"] == "sub")["in"] = "w.output"  # pick does not run after the failed gate, so it is not read
+            moved = [e for e in doc["parts"] if e["id"] in ("sub", "sub_effect")]
+            doc["parts"] = [e for e in doc["parts"] if e not in moved]
+            doc["report"] += moved
+        doc = effect_doc(change)
+        earlier = {"step": "gate", "status": "error", "outcome": "investigation_failed"}
+        failed_gate = {"oncall-investigation-check": refused("investigation_failed")}
+        calls, _ = run_flow(doc, failed_gate)
+        self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 1)
+        self.assertEqual(stop_of_run(calls), earlier)  # the finish went on: the stop of parts stays
+        for answers in (failed_gate, {**failed_gate, "oncall-submit": refused("submit_refused")}):
+            for given in (refused("precondition", "precondition"), NOT_ANSWERED):
+                calls, _ = run_flow(doc, answers, {"finish_step": given})
+                with self.subTest(released="oncall-submit" in answers, given=given is NOT_ANSWERED):
+                    self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 1)
+                    self.assertEqual(stop_of_run(calls), {"step": "sub_effect", "status": "error", "outcome": "ledger_failed"})
+        # another stop of report (a submit that stops outside release_on) is no refused finish_step: the first failure stays
+        calls, _ = run_flow(doc, {**failed_gate, "oncall-submit": refused("submit_unknown")})
+        self.assertEqual(stop_of_run(calls), earlier)
+
+    def test_an_effect_inside_a_loop_is_refused(self):
+        def change(doc):
+            doc["parts"].append({"id": "each", "for_each": "w.output.items", "as": "i", "do": [
+                {"id": "item_sub", "step": "oncall-submit"},
+                {"id": "item_effect", "effect": {"key": "i.id", "around": ["item_sub"], "stale_after_seconds": 60,
+                                                 "stops": {"already_done": "a", "in_progress": "b"}}}]})
+        with self.assertRaisesRegex(ValueError, "effect"):
+            generate.generate(effect_doc(change))
+
+
+class EndStop(unittest.TestCase):
+    """GW34: a stop of a step with on_false end goes straight to finish_run, with report null and no entry of report."""
+
+    def test_an_end_stop_ends_at_finish_run_without_the_report_part(self):
+        calls, run = run_flow(EFFECT_DOC, {"oncall-investigation-check": refused("investigation_failed")})
+        self.assertEqual(names_of(calls), ["oncall-window", "run-ledger:start_run", "oncall-investigation-check", "run-ledger:finish_run"])
+        finish = body_of(calls, "run-ledger:finish_run")
+        self.assertEqual(finish["stop"], {"step": "gate", "status": "error", "outcome": "investigation_failed"})
+        self.assertIn("report", finish)
+        self.assertIsNone(finish["report"])
+        self.assertFalse(run.seen["Report section"]["executed"])
+
+    def test_a_clean_end_stop_also_ends_at_finish_run_and_the_run_ends(self):
+        calls, run = run_flow(EFFECT_DOC, {"oncall-investigation-check": refused("no_request", "empty")})
+        self.assertEqual(stop_of_run(calls), {"step": "gate", "status": "empty", "outcome": "no_request"})
+        self.assertNotIn("investigation-report", names_of(calls))
+        self.assertTrue(run.seen["Run, stop"]["executed"])
+
+    def test_a_stop_without_end_still_goes_on_to_the_report_part(self):
+        calls, _ = run_flow(effect_doc(lambda doc: next(e for e in doc["parts"] if e["id"] == "gate").pop("on_false")),
+                            {"oncall-investigation-check": refused("investigation_failed")})
+        self.assertIn("investigation-report", names_of(calls))
+        self.assertEqual(stop_of_run(calls)["step"], "gate")
+
+    def test_an_end_stop_in_an_around_entry_keeps_the_finish_step_rule_and_then_ends_at_finish_run(self):
+        doc = effect_doc(lambda d: next(e for e in d["parts"] if e["id"] == "sub").update(on_false="end"))
+        for outcome, sent in (("submit_refused", True), ("submit_unknown", False)):
+            calls, _ = run_flow(doc, {"oncall-submit": refused(outcome)})
+            with self.subTest(outcome=outcome):
+                self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 1 if sent else 0)
+                if sent:
+                    self.assertEqual(body_of(calls, "run-ledger:finish_step")["step_status"], "failed")
+                self.assertEqual(names_of(calls)[-1], "run-ledger:finish_run")
+                self.assertNotIn("investigation-report", names_of(calls))
+                self.assertNotIn("oncall-write-report", names_of(calls))
+                self.assertEqual(stop_of_run(calls), {"step": "sub", "status": "error", "outcome": outcome})
+                self.assertIsNone(body_of(calls, "run-ledger:finish_run")["report"])
+
+
+class StartRunDecision(unittest.TestCase):
+    """GW35: start_run's decision already_succeeded ends the run there, for every file."""
+    DONE = answer(go=False, decision="already_succeeded")
+
+    def test_already_succeeded_ends_the_run_with_no_later_entry_and_no_finish_run(self):
+        for doc, answers in ((EFFECT_DOC, {}), (DOC, {step_of(DOC, "window"): LedgerKeys.WINDOW})):
+            calls, run = run_flow(doc, answers, {"start_run": self.DONE})
+            with self.subTest(workflow=doc["workflow"]):
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(names_of(calls)[1], "run-ledger:start_run")
+                self.assertNotIn("run-ledger:finish_run", names_of(calls))
+                stop = run.seen["Start run, ended"]["items"][0]["stop"]
+                self.assertEqual(stop, {"step": "Start run", "status": "ok", "outcome": "already_succeeded"})
+                self.assertFalse(run.seen["Start run, failed"]["executed"])
+
+    def test_started_restarted_and_resumed_go_on(self):
+        for decision in ("started", "restarted", "resumed"):
+            calls, _ = run_flow(EFFECT_DOC, ledger={"start_run": answer(decision=decision)})
+            with self.subTest(decision=decision):
+                self.assertEqual(names_of(calls)[-1], "run-ledger:finish_run")
+                self.assertIn("oncall-submit", names_of(calls))
+
+    def test_a_start_run_that_failed_is_still_a_failed_stop(self):
+        calls, run = run_flow(EFFECT_DOC, ledger={"start_run": refused("precondition", "precondition")})
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(run.seen["Start run, failed"]["executed"])
+
+
+LOOP_DOC = {"schema": 1, "workflow": "loop-items", "trigger": {"poll_minutes": 5, "manual": True}, "input": ["xs"],
+            "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key"},
+            "parts": [{"id": "w", "step": "oncall-window"},
+                      {"id": "each", "for_each": "$run.xs", "as": "x", "do": [
+                          {"id": "a", "step": "oncall-submit", "in": "x"},
+                          {"id": "b", "step": "oncall-write-report", "in": {"v": "x.items"}}]}],
+            "report": [{"id": "rep", "step": "investigation-report"}]}
+
+
+def loop_bodies(items, doc=LOOP_DOC):
+    """The bodies that the two steps of the loop got, for a list `items` in the input of the run."""
+    calls = []
+
+    def step(name, body):
+        calls.append((name, copy.deepcopy(body)))
+        return copy.deepcopy(GO)
+
+    n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42").run(start="Run by webhook", item={"body": {"xs": items}})
+    return [body for name, body in calls if name == "oncall-submit"], [body for name, body in calls if name == "oncall-write-report"]
+
+
+class LoopItems(unittest.TestCase):
+    """An element of a loop's list reaches the steps as it is, whether the list holds texts or objects (the wrap of generate.ITEM_FIELD)."""
+
+    def test_a_list_of_texts_gives_each_step_the_text(self):
+        whole, field = loop_bodies(["blocking", "jobs"])
+        self.assertEqual(whole, ["blocking", "jobs"])
+        self.assertEqual(field, [{}, {}])  # a text has no `items`: the key is left out
+
+    def test_a_list_of_objects_gives_each_step_the_object_even_when_its_only_key_is_items(self):
+        whole, field = loop_bodies([{"items": "x"}, {"items": "y", "more": 1}, {"id": 3}])
+        self.assertEqual(whole, [{"items": "x"}, {"items": "y", "more": 1}, {"id": 3}])
+        self.assertEqual(field, [{"v": "x"}, {"v": "y"}, {}])
+
+    def test_the_records_of_the_loop_hold_the_element_itself(self):
+        for items in (["a", "b"], [{"items": "a"}, {"items": "b"}]):
+            doc = copy.deepcopy(LOOP_DOC)
+            doc["report"][0]["in"] = "each"
+            calls = []
+
+            def step(name, body):
+                calls.append((name, copy.deepcopy(body)))
+                return copy.deepcopy(GO)
+
+            n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42").run(start="Run by webhook", item={"body": {"xs": items}})
+            with self.subTest(items=items):
+                self.assertEqual([r["x"] for r in body_of(calls, "investigation-report")], items)
+
+
+def each_run(items, doc):
+    """The loop file `doc` run with `items` in the input; each step answers with the body it got. Returns the answer of the report step's body."""
+    calls = []
+
+    def step(name, body):
+        calls.append((name, copy.deepcopy(body)))
+        return {"status": "ok", "output": {"continue": True, "echo": copy.deepcopy(body)}, "continue": True}
+
+    n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42").run(start="Run by webhook", item={"body": {"xs": items}})
+    return body_of(calls, "investigation-report")
+
+
+def echo(body):
+    return {"status": "ok", "output": {"continue": True, "echo": body}, "continue": True}
+
+
+class LoopRecords(unittest.TestCase):
+    """The record of a loop item holds {value: element}, an object for every element, which a Set field of type object takes (the on-call
+    run died at its first family on n8n 2.50.7: 'fam' expects a object but we got 'blocking'), and collect and key read it through `.value`."""
+    KEYED = {**LOOP_DOC, "parts": [LOOP_DOC["parts"][0], {"id": "each", "for_each": "$run.xs", "as": "x", "key": "x", "collect": "a", "do": [
+        {"id": "a", "step": "oncall-submit", "in": "x"}]}], "report": [{"id": "rep", "step": "investigation-report", "in": "each"}]}
+    WHOLE = {**LOOP_DOC, "report": [{"id": "rep", "step": "investigation-report", "in": "each"}]}
+
+    def test_every_type_of_element_passes_the_set_types_of_the_record(self):
+        for items in (["blocking", "deadlocks"], [1, 2.5], [True, False], [{"a": 1}, {"items": "x"}], [["a"], ["b"]], [None]):
+            with self.subTest(items=items):
+                loop_bodies(items)  # the offline run stops with SetTypeError when a Set row holds a value of another type than its field
+
+    def test_a_text_element_in_a_record_row_of_type_object_is_what_n8n_refuses(self):
+        # the record row of the loop is typed object: what it holds has to be an object for a text element too
+        export = generate.generate(LOOP_DOC)
+        record = next(n for n in export["nodes"] if n["name"] == "each, record")
+        row = next(r for r in record["parameters"]["assignments"]["assignments"] if r["name"] == "x")
+        self.assertEqual(row["type"], "object")
+        with self.assertRaisesRegex(n8n_offline.SetTypeError, "'x' expects a object but we got 'blocking'"):
+            n8n_offline.set_value("x", row["type"], "blocking", record["typeVersion"])
+
+    def test_collect_gives_the_answer_of_the_step_for_each_element_of_any_type(self):
+        doc = copy.deepcopy(self.KEYED)
+        del doc["parts"][1]["key"]
+        for items in (["p", "q"], [3, 4], [{"id": "p"}, {"id": "q"}]):
+            with self.subTest(items=items):
+                self.assertEqual(each_run(items, doc), [echo(item) for item in items])
+
+    def test_key_names_each_record_by_the_element_or_a_field_of_it(self):
+        self.assertEqual(each_run(["p", "q"], self.KEYED), {"p": echo("p"), "q": echo("q")})
+        doc = copy.deepcopy(self.KEYED)
+        doc["parts"][1]["key"] = "x.id"
+        self.assertEqual(each_run([{"id": "p"}, {"id": "q"}], doc), {"p": echo({"id": "p"}), "q": echo({"id": "q"})})
+
+    def test_a_loop_with_no_collect_gives_whole_records_with_the_element_under_the_as_name(self):
+        for items in (["p", "q"], [{"items": "a"}]):
+            with self.subTest(items=items):
+                got = each_run(items, self.WHOLE)
+                self.assertEqual([r["x"] for r in got], items)
+                self.assertEqual([r["a"] for r in got], [echo(item) for item in items])
+
+
+TOOL_DOC = {"schema": 1, "workflow": "tool-read", "trigger": {"poll_minutes": 5, "manual": True}, "input": ["xs"],
+            "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key"},
+            "parts": [{"id": "w", "step": "oncall-window", "on_false": "go_on"},
+                      {"id": "t", "tool": "list_investigation_requests", "when": "w", "in": {"state": {"value": "open"}}},
+                      {"id": "use", "step": "oncall-submit", "in": {"whole": "t", "one": "t.requests"}}],
+            "report": [{"id": "rep", "step": "investigation-report"}]}
+TOOL_NAME = "list_investigation_requests"
+
+
+def tool_read(result, window_goes_on=True):
+    """The body that the step after the tool got, when the MCP Client gave `result` (a text is content[0].text, a dict is the whole result)."""
+    calls = []
+
+    def step(name, body):
+        calls.append((name, copy.deepcopy(body)))
+        return copy.deepcopy(GO if window_goes_on or name != "oncall-window" else answer("empty", False))
+
+    n8n_offline.Run(generate.generate(TOOL_DOC), step, lambda tool, arguments: n8n_offline.McpResult(result) if isinstance(result, dict) else result, "42").run(start="Run by webhook", item={"body": {}})
+    return body_of(calls, "oncall-submit")
+
+
+class ToolReads(unittest.TestCase):
+    """GW36: a read of a tool's answer gives the parsed JSON of content[0].text, and the hook's refusals as {status: error, message}, and null
+    for a tool that did not run (the cases that no on-call row or morning-check row runs)."""
+    TEXT = '{"status": "ok", "requests": [{"id": "r1"}]}'
+
+    def test_a_read_of_the_tool_gives_the_parsed_answer_and_not_the_result_of_the_mcp_client(self):
+        self.assertEqual(tool_read(self.TEXT), {"whole": {"status": "ok", "requests": [{"id": "r1"}]}, "one": [{"id": "r1"}]})
+
+    def test_an_error_result_is_a_refusal_with_its_text_even_when_the_text_is_json(self):
+        got = tool_read({"isError": True, "content": [{"type": "text", "text": self.TEXT}]})
+        self.assertEqual(got, {"whole": {"status": "error", "message": self.TEXT}})
+
+    def test_content_that_is_no_list_is_a_refusal(self):
+        got = tool_read({"content": "nothing"})
+        self.assertEqual(got, {"whole": {"status": "error", "message": f"the content in the result of {TOOL_NAME} is not a list"}})
+
+    def test_a_result_with_no_text_and_a_text_that_is_not_json_are_refusals(self):
+        self.assertEqual(tool_read({"content": [{"type": "image"}]}), {"whole": {"status": "error", "message": f"{TOOL_NAME} gave no text"}})
+        self.assertEqual(tool_read("not json"), {"whole": {"status": "error", "message": f"the text of {TOOL_NAME} is not JSON"}})
+
+    def test_a_tool_that_did_not_run_reads_as_null_and_not_as_an_empty_object(self):
+        got = tool_read(self.TEXT, window_goes_on=False)
+        self.assertEqual(got, {"whole": None})
+
+
+class OfflineSetTypes(unittest.TestCase):
+    """The offline run checks the type of each Set field as n8n 2.50 does (n8n_offline.set_value), so a value of another type stops the run."""
+
+    def test_a_value_that_is_not_of_the_type_is_refused_and_one_that_n8n_converts_is_converted(self):
+        refused_rows = [("object", "blocking"), ("object", 5), ("object", [1]), ("object", True), ("array", {"a": 1}), ("array", "x"),
+                        ("number", "x"), ("number", {"a": 1}), ("boolean", 2), ("boolean", ""), ("boolean", "yes")]
+        for kind, value in refused_rows:
+            with self.subTest(kind=kind, value=value):
+                with self.assertRaisesRegex(n8n_offline.SetTypeError, f"'f' expects a {kind} but we got"):
+                    n8n_offline.set_value("f", kind, value, 3.4)
+        kept_rows = [("object", {"a": 1}, {"a": 1}), ("object", '{"a": 1}', {"a": 1}), ("array", [1], [1]), ("array", "[1, 2]", [1, 2]),
+                     ("number", 3, 3), ("number", "12", 12), ("number", True, 1), ("boolean", "TRUE", True), ("boolean", 0, False),
+                     ("string", "t", "t"), ("string", 5, "5"), ("string", {"a": 1}, '{"a":1}'), ("string", [1, 2], "[1,2]")]
+        for kind, value, want in kept_rows:
+            with self.subTest(kind=kind, value=value):
+                self.assertEqual(n8n_offline.set_value("f", kind, value, 3.4), want)
+        for kind in ("string", "number", "boolean", "array", "object"):
+            self.assertIsNone(n8n_offline.set_value("f", kind, None, 3.4), kind)
+
+    def test_a_set_node_that_holds_a_text_in_a_field_of_type_object_stops_the_run_unless_conversion_errors_are_ignored(self):
+        def workflow(options):
+            row = {"id": "1", "name": "fam", "value": "={{ 'blocking' }}", "type": "object"}
+            return {"nodes": [{"name": "S", "type": "n8n-nodes-base.set", "typeVersion": 3.4,
+                               "parameters": {"assignments": {"assignments": [row]}, "includeOtherFields": False, "options": options}}],
+                    "connections": {}}
+        with self.assertRaisesRegex(n8n_offline.SetTypeError, "'fam' expects a object but we got 'blocking'"):
+            n8n_offline.Run(workflow({}), None, None, "1").run(start="S")
+        run = n8n_offline.Run(workflow({"ignoreConversionErrors": True}), None, None, "1")
+        run.run(start="S")
+        self.assertEqual(run.seen["S"]["items"], [{"fam": "blocking"}])
+
+
 class OfflineEvaluator(unittest.TestCase):
     def test_last_reads_the_last_item_of_a_node_and_throws_for_a_node_that_did_not_run(self):
         # the generated export reads `$('Wait for approval').last()`, which the offline run never reaches (it ends before the Wait)

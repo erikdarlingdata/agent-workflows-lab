@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "workflow": "effect-flow",
+  "trigger": {"poll_minutes": 5, "manual": true},
+  "input": ["window_end"],
+  "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key"},
+  "parts": [
+    {"id": "w", "step": "oncall-window"},
+    {"id": "gate", "step": "oncall-investigation-check", "on_false": "end"},
+    {"id": "pick", "step": "investigation-request-pick"},
+    {"id": "sub", "step": "oncall-submit", "in": "pick.output"},
+    {"id": "sub_effect", "effect": {"key": "w.output.request_id", "prefix": "submit:", "around": ["sub"], "stale_after_seconds": 900,
+                                    "stops": {"already_done": "already_submitted", "in_progress": "submit_in_progress"},
+                                    "release_on": ["submit_refused", "bad_input"]}},
+    {"id": "after", "step": "oncall-write-report"}
+  ],
+  "report": [
+    {"id": "rep", "step": "investigation-report"}
+  ]
+}
