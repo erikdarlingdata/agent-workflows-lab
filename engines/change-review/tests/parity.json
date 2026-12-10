@@ -12416,1210 +12416,7 @@
    },
    "run_status": "succeeded"
   },
-  "too-old": {
-   "calls": [
-    {
-     "answer": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "continue": true,
-      "ledger_run_key": "n8n:<execution_id>",
-      "lite_status": null,
-      "outcome": null,
-      "reasons": [
-       "the window ends at 2026-03-10T12:00:00Z"
-      ],
-      "scheduled_for": null,
-      "started_by": "manual",
-      "status": "ok",
-      "window_hours": 48
-     },
-     "body": {
-      "execution_id": "<execution_id>",
-      "window_end": "2026-03-10T12:00:00Z"
-     },
-     "continue": true,
-     "step": "change-review-run-window"
-    },
-    {
-     "answer": {
-      "servers": [
-       {
-        "display_name": null,
-        "enabled": true,
-        "engine": "SQL Server",
-        "server_name": "lab-f"
-       }
-      ]
-     },
-     "body": {},
-     "continue": null,
-     "step": "lite:list_servers"
-    },
-    {
-     "answer": {
-      "continue": true,
-      "messages": [],
-      "rows": [
-       {
-        "collector": "blocked_process_report",
-        "display_name": null,
-        "server": "lab-f"
-       },
-       {
-        "collector": "dmv_blocking_snapshot",
-        "display_name": null,
-        "server": "lab-f"
-       },
-       {
-        "collector": "deadlocks",
-        "display_name": null,
-        "server": "lab-f"
-       },
-       {
-        "collector": "query_store",
-        "display_name": null,
-        "server": "lab-f"
-       }
-      ],
-      "servers": [
-       {
-        "display_name": null,
-        "server": "lab-f"
-       }
-      ],
-      "status": "ok"
-     },
-     "body": {
-      "list": {
-       "servers": [
-        {
-         "display_name": null,
-         "enabled": true,
-         "engine": "SQL Server",
-         "server_name": "lab-f"
-        }
-       ]
-      }
-     },
-     "continue": true,
-     "step": "morning-check-list-servers"
-    },
-    {
-     "answer": {
-      "answers": {
-       "database_config": {
-        "hints": {
-         "effective_start": "2026-03-08T12:00:00.0000000Z",
-         "truncation_note": null,
-         "window_truncated": false
-        },
-        "message": "No database configuration changes detected in the last 48 hours.",
-        "status": "empty"
-       },
-       "server_config": {
-        "change_count": 1,
-        "changes": [
-         {
-          "change_description": "cost threshold for parallelism changed from 50 to 5",
-          "change_time": "2026-03-09T08:00:00.0000000Z",
-          "configuration_name": "cost threshold for parallelism",
-          "is_advanced": "Yes",
-          "is_dynamic": "Yes",
-          "new_value_configured": 5,
-          "new_value_in_use": 5,
-          "old_value_configured": 50,
-          "old_value_in_use": 50,
-          "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
-          "requires_restart": "No"
-         }
-        ],
-        "effective_start": "2026-03-08T12:00:00.0000000Z",
-        "hours_back": 48,
-        "server": "lab-f",
-        "truncation_note": null,
-        "window_truncated": false
-       },
-       "trace_flags": {
-        "hints": {
-         "effective_start": "2026-03-08T12:00:00.0000000Z",
-         "truncation_note": null,
-         "window_truncated": false
-        },
-        "message": "No trace flag changes detected in the last 48 hours.",
-        "status": "empty"
-       }
-      },
-      "collection_logs": {
-       "server_config": {
-        "collector_name": "server_config",
-        "effective_start": "2026-03-08T12:00:00Z",
-        "hours_back": 48,
-        "newest_returned_collection_time": "2026-03-10T12:00:00.0000000",
-        "oldest_returned_collection_time": "2026-03-08T12:00:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 49,
-        "runs": {
-         "bytes": 5047,
-         "sha256": "ebb8f152d678e9339109c70cc830c7151ec8d7fe6ca17c601dcf8f8190767f62"
-        },
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       }
-      },
-      "continue": true,
-      "lite_status": null,
-      "outcome": null,
-      "reasons": [
-       "read the changes of lab-f and the logs of 1 collector(s)"
-      ],
-      "schedules": {
-       "server_config": {
-        "code_default": {
-         "enabled": true,
-         "frequency_minutes": 60
-        },
-        "collector_name": "server_config",
-        "overrides": [],
-        "server_name": "lab-f"
-       }
-      },
-      "server": "lab-f",
-      "status": "ok"
-     },
-     "body": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "server": "lab-f",
-      "window_hours": 48
-     },
-     "continue": true,
-     "step": "change-review-read-changes"
-    },
-    {
-     "answer": {
-      "continue": true,
-      "gate_input": {
-       "as_of": "2026-03-10T12:00:00Z",
-       "expected": [
-        {
-         "max_gap_seconds": 7500,
-         "source": "server_config"
-        }
-       ],
-       "read_errors": [],
-       "runs": {
-        "bytes": 4018,
-        "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
-       },
-       "window_end": "2026-03-10T12:00:00Z",
-       "window_start": "2026-03-08T12:00:00Z"
-      },
-      "messages": [],
-      "server": "lab-f",
-      "status": "ok"
-     },
-     "body": {
-      "collection_logs": {
-       "server_config": {
-        "collector_name": "server_config",
-        "effective_start": "2026-03-08T12:00:00Z",
-        "hours_back": 48,
-        "newest_returned_collection_time": "2026-03-10T12:00:00.0000000",
-        "oldest_returned_collection_time": "2026-03-08T12:00:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 49,
-        "runs": {
-         "bytes": 5047,
-         "sha256": "ebb8f152d678e9339109c70cc830c7151ec8d7fe6ca17c601dcf8f8190767f62"
-        },
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       }
-      },
-      "collectors": [
-       "server_config"
-      ],
-      "schedules": {
-       "server_config": {
-        "code_default": {
-         "enabled": true,
-         "frequency_minutes": 60
-        },
-        "collector_name": "server_config",
-        "overrides": [],
-        "server_name": "lab-f"
-       }
-      },
-      "server": "lab-f",
-      "window_end": "2026-03-10T12:00:00Z",
-      "window_hours": 48
-     },
-     "continue": true,
-     "step": "morning-check-lite-to-gate"
-    },
-    {
-     "answer": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "continue": true,
-      "messages": [],
-      "result": "collection healthy",
-      "sources": [
-       {
-        "backfilled_runs": 0,
-        "failed_runs": 0,
-        "gaps": [],
-        "longest_gap_seconds": 3600,
-        "max_gap_seconds": 7500,
-        "runs_in_window": 49,
-        "source": "server_config",
-        "status": "ok"
-       }
-      ],
-      "status": "ok",
-      "unexpected_sources": [],
-      "window_end": "2026-03-10T12:00:00Z",
-      "window_start": "2026-03-08T12:00:00Z"
-     },
-     "body": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "expected": [
-       {
-        "max_gap_seconds": 7500,
-        "source": "server_config"
-       }
-      ],
-      "read_errors": [],
-      "runs": {
-       "bytes": 4018,
-       "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
-      },
-      "window_end": "2026-03-10T12:00:00Z",
-      "window_start": "2026-03-08T12:00:00Z"
-     },
-     "continue": true,
-     "step": "collection-health-gate"
-    },
-    {
-     "answer": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "continue": true,
-      "counts": {
-       "cannot_place": 0,
-       "ready": 0,
-       "too_old": 1,
-       "too_recent": 0
-      },
-      "outcome": "candidates",
-      "reasons": [
-       "server_config set at 2026-03-09T08:00:00Z: too_old: the change is older than 24 hours before as_of, so its baseline is outside the window"
-      ],
-      "server": "lab-f",
-      "sets": [
-       {
-        "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-        "change_time": "2026-03-09T08:00:00Z",
-        "reason": "the change is older than 24 hours before as_of, so its baseline is outside the window",
-        "rows": [
-         {
-          "change_description": "cost threshold for parallelism changed from 50 to 5",
-          "change_time": "2026-03-09T08:00:00.0000000Z",
-          "configuration_name": "cost threshold for parallelism",
-          "is_advanced": "Yes",
-          "is_dynamic": "Yes",
-          "new_value_configured": 5,
-          "new_value_in_use": 5,
-          "old_value_configured": 50,
-          "old_value_in_use": 50,
-          "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
-          "requires_restart": "No"
-         }
-        ],
-        "source": "server_config",
-        "state": "too_old",
-        "windows": {
-         "baseline": {
-          "end": "2026-03-08T20:00:00Z",
-          "start": "2026-03-08T08:00:00Z"
-         },
-         "confirm": {
-          "end": "2026-03-09T20:00:00Z",
-          "start": "2026-03-09T14:00:00Z"
-         },
-         "current": {
-          "end": "2026-03-09T14:00:00Z",
-          "start": "2026-03-09T08:00:00Z"
-         }
-        }
-       }
-      ],
-      "skipped": [],
-      "status": "ok",
-      "window_end": "2026-03-10T12:00:00Z",
-      "window_start": "2026-03-08T12:00:00Z"
-     },
-     "body": {
-      "answers": {
-       "database_config": {
-        "hints": {
-         "effective_start": "2026-03-08T12:00:00.0000000Z",
-         "truncation_note": null,
-         "window_truncated": false
-        },
-        "message": "No database configuration changes detected in the last 48 hours.",
-        "status": "empty"
-       },
-       "server_config": {
-        "change_count": 1,
-        "changes": [
-         {
-          "change_description": "cost threshold for parallelism changed from 50 to 5",
-          "change_time": "2026-03-09T08:00:00.0000000Z",
-          "configuration_name": "cost threshold for parallelism",
-          "is_advanced": "Yes",
-          "is_dynamic": "Yes",
-          "new_value_configured": 5,
-          "new_value_in_use": 5,
-          "old_value_configured": 50,
-          "old_value_in_use": 50,
-          "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
-          "requires_restart": "No"
-         }
-        ],
-        "effective_start": "2026-03-08T12:00:00.0000000Z",
-        "hours_back": 48,
-        "server": "lab-f",
-        "truncation_note": null,
-        "window_truncated": false
-       },
-       "trace_flags": {
-        "hints": {
-         "effective_start": "2026-03-08T12:00:00.0000000Z",
-         "truncation_note": null,
-         "window_truncated": false
-        },
-        "message": "No trace flag changes detected in the last 48 hours.",
-        "status": "empty"
-       }
-      },
-      "as_of": "2026-03-10T12:00:00Z",
-      "gate": {
-       "continue": true,
-       "status": "ok"
-      },
-      "server": "lab-f",
-      "window_hours": 48
-     },
-     "continue": true,
-     "step": "change-candidates"
-    },
-    {
-     "answer": {
-      "attempts": 1,
-      "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-      "continue": true,
-      "decision": "go",
-      "effect_key": "change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-      "lite_status": null,
-      "outcome": null,
-      "reasons": [
-       "claimed change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be as attempt 1"
-      ],
-      "server": "lab-f",
-      "status": "ok"
-     },
-     "body": {
-      "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-      "ledger_run_key": "n8n:<execution_id>",
-      "server": "lab-f"
-     },
-     "continue": true,
-     "step": "change-review-claim"
-    },
-    {
-     "answer": {
-      "continue": false,
-      "finding": null,
-      "listed": {
-       "improvement": [],
-       "not_judged": [],
-       "watch": []
-      },
-      "page": {
-       "as_of": "2026-03-10T12:00:00Z",
-       "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-       "change_time": "2026-03-09T08:00:00Z",
-       "gates": null,
-       "per_metric": [],
-       "restart": {
-        "counted_from": null,
-        "flag": false,
-        "flagged_settings": [],
-        "server_start": null,
-        "start_in_window": false
-       },
-       "rows": [
-        {
-         "change_description": "cost threshold for parallelism changed from 50 to 5",
-         "change_time": "2026-03-09T08:00:00.0000000Z",
-         "configuration_name": "cost threshold for parallelism",
-         "is_advanced": "Yes",
-         "is_dynamic": "Yes",
-         "new_value_configured": 5,
-         "new_value_in_use": 5,
-         "old_value_configured": 50,
-         "old_value_in_use": 50,
-         "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
-         "requires_restart": "No"
-        }
-       ],
-       "server": "lab-f",
-       "source": "server_config",
-       "verdict": "could not check",
-       "windows": {
-        "baseline": {
-         "end": "2026-03-08T20:00:00Z",
-         "start": "2026-03-08T08:00:00Z"
-        },
-        "confirm": {
-         "end": "2026-03-09T20:00:00Z",
-         "start": "2026-03-09T14:00:00Z"
-        },
-        "current": {
-         "end": "2026-03-09T14:00:00Z",
-         "start": "2026-03-09T08:00:00Z"
-        }
-       }
-      },
-      "per_metric": [],
-      "reasons": [
-       "The change was not checked: it is too_old. the change is older than 24 hours before as_of, so its baseline is outside the window"
-      ],
-      "restart": {
-       "counted_from": null,
-       "flag": false,
-       "flagged_settings": [],
-       "server_start": null,
-       "start_in_window": false
-      },
-      "rule": "not_placed",
-      "status": "ok",
-      "verdict": "could not check"
-     },
-     "body": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "server": "lab-f",
-      "set": {
-       "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-       "change_time": "2026-03-09T08:00:00Z",
-       "reason": "the change is older than 24 hours before as_of, so its baseline is outside the window",
-       "rows": [
-        {
-         "change_description": "cost threshold for parallelism changed from 50 to 5",
-         "change_time": "2026-03-09T08:00:00.0000000Z",
-         "configuration_name": "cost threshold for parallelism",
-         "is_advanced": "Yes",
-         "is_dynamic": "Yes",
-         "new_value_configured": 5,
-         "new_value_in_use": 5,
-         "old_value_configured": 50,
-         "old_value_in_use": 50,
-         "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
-         "requires_restart": "No"
-        }
-       ],
-       "source": "server_config",
-       "state": "too_old",
-       "windows": {
-        "baseline": {
-         "end": "2026-03-08T20:00:00Z",
-         "start": "2026-03-08T08:00:00Z"
-        },
-        "confirm": {
-         "end": "2026-03-09T20:00:00Z",
-         "start": "2026-03-09T14:00:00Z"
-        },
-        "current": {
-         "end": "2026-03-09T14:00:00Z",
-         "start": "2026-03-09T08:00:00Z"
-        }
-       }
-      }
-     },
-     "continue": false,
-     "step": "change-verdict"
-    },
-    {
-     "answer": {
-      "continue": true,
-      "markdown": {
-       "bytes": 1552,
-       "sha256": "1f0e2c054198240b9b0da036176751530ad251c56383e0b5a425fd7324f893a2"
-      },
-      "note": {
-       "bytes": 1520,
-       "sha256": "209484befa46e762f0becde6ecf9203e86ba13bf7f23b15a3afd609c17580979"
-      },
-      "reasons": [
-       "The note says could not check, from rule not_placed of change-verdict."
-      ],
-      "status": "ok"
-     },
-     "body": {
-      "agent": null,
-      "as_of": "2026-03-10T12:00:00Z",
-      "gates": null,
-      "server": "lab-f",
-      "set": {
-       "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-       "change_time": "2026-03-09T08:00:00Z",
-       "reason": "the change is older than 24 hours before as_of, so its baseline is outside the window",
-       "rows": [
-        {
-         "change_description": "cost threshold for parallelism changed from 50 to 5",
-         "change_time": "2026-03-09T08:00:00.0000000Z",
-         "configuration_name": "cost threshold for parallelism",
-         "is_advanced": "Yes",
-         "is_dynamic": "Yes",
-         "new_value_configured": 5,
-         "new_value_in_use": 5,
-         "old_value_configured": 50,
-         "old_value_in_use": 50,
-         "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
-         "requires_restart": "No"
-        }
-       ],
-       "source": "server_config",
-       "state": "too_old",
-       "windows": {
-        "baseline": {
-         "end": "2026-03-08T20:00:00Z",
-         "start": "2026-03-08T08:00:00Z"
-        },
-        "confirm": {
-         "end": "2026-03-09T20:00:00Z",
-         "start": "2026-03-09T14:00:00Z"
-        },
-        "current": {
-         "end": "2026-03-09T14:00:00Z",
-         "start": "2026-03-09T08:00:00Z"
-        }
-       }
-      },
-      "verdict": {
-       "bytes": 1511,
-       "sha256": "fe018474f7db68deef956ffd849e8ebbf0d2e9a2df92dc826ec9584cdfb3ceda"
-      }
-     },
-     "continue": true,
-     "step": "change-note"
-    },
-    {
-     "answer": {
-      "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-      "continue": true,
-      "finish_step": "finished",
-      "lite_status": null,
-      "outcome": "noted",
-      "paths": {
-       "json": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.json",
-       "md": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.md"
-      },
-      "reasons": [
-       "wrote c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.md, c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.json"
-      ],
-      "server": "lab-f",
-      "status": "ok",
-      "written": [
-       "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.md",
-       "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.json"
-      ]
-     },
-     "body": {
-      "attempts": 1,
-      "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-      "ledger_run_key": "n8n:<execution_id>",
-      "markdown": {
-       "bytes": 1552,
-       "sha256": "1f0e2c054198240b9b0da036176751530ad251c56383e0b5a425fd7324f893a2"
-      },
-      "note": {
-       "bytes": 1520,
-       "sha256": "209484befa46e762f0becde6ecf9203e86ba13bf7f23b15a3afd609c17580979"
-      },
-      "server": "lab-f"
-     },
-     "continue": true,
-     "step": "change-review-write-note"
-    },
-    {
-     "answer": {
-      "continue": true,
-      "lite_status": null,
-      "outcome": null,
-      "reasons": [
-       "wrote n8n%3A<execution_id>.md, n8n%3A<execution_id>.json"
-      ],
-      "run_key": "n8n:<execution_id>",
-      "status": "ok",
-      "written": [
-       "n8n%3A<execution_id>.md",
-       "n8n%3A<execution_id>.json"
-      ]
-     },
-     "body": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "outcome": null,
-      "run_key": "n8n:<execution_id>",
-      "servers": [
-       {
-        "outcome": "reviewed",
-        "server": "lab-f"
-       }
-      ],
-      "sets": [
-       {
-        "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-        "outcome": "noted",
-        "server": "lab-f",
-        "state": "too_old"
-       }
-      ],
-      "skipped": []
-     },
-     "continue": true,
-     "step": "change-review-write-run-report"
-    }
-   ],
-   "ledger": [
-    {
-     "answer": {
-      "decision": "started",
-      "status": "ok"
-     },
-     "call": {
-      "call": "start_run",
-      "run_key": "n8n:<execution_id>",
-      "started_by": "manual",
-      "workflow_name": "change-review"
-     }
-    },
-    {
-     "answer": {
-      "attempts": 1,
-      "decision": "go",
-      "status": "ok"
-     },
-     "call": {
-      "call": "begin_step",
-      "effect_key": "change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-      "run_key": "n8n:<execution_id>",
-      "stale_after_seconds": 1800,
-      "step_name": "change-review-note",
-      "take_over_stale": 1
-     }
-    },
-    {
-     "answer": {
-      "changed": 1,
-      "status": "ok"
-     },
-     "call": {
-      "attempt": 1,
-      "call": "finish_step",
-      "effect_key": "change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
-      "run_key": "n8n:<execution_id>",
-      "step_status": "finished"
-     }
-    },
-    {
-     "answer": {
-      "changed": 1,
-      "status": "ok"
-     },
-     "call": {
-      "call": "finish_run",
-      "report": {
-       "exit_code": 0,
-       "output": {
-        "continue": true,
-        "lite_status": null,
-        "outcome": null,
-        "reasons": [
-         "wrote n8n%3A<execution_id>.md, n8n%3A<execution_id>.json"
-        ],
-        "run_key": "n8n:<execution_id>",
-        "status": "ok",
-        "written": [
-         "n8n%3A<execution_id>.md",
-         "n8n%3A<execution_id>.json"
-        ]
-       }
-      },
-      "run_key": "n8n:<execution_id>",
-      "run_status": "succeeded",
-      "workflow_name": "change-review"
-     }
-    }
-   ],
-   "notes": {
-    "lab-f/c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.json": {
-     "bytes": 1966,
-     "sha256": "4ecfe435ced2a96884396ba32d786a42d90fc7f6c00a92c32c229c9eeedea1ae"
-    },
-    "lab-f/c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.md": {
-     "bytes": 1552,
-     "sha256": "1f0e2c054198240b9b0da036176751530ad251c56383e0b5a425fd7324f893a2"
-    }
-   },
-   "outcome": "noted",
-   "run_key": "n8n:<execution_id>",
-   "run_report": {
-    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be\",\n      \"state\": \"too_old\",\n      \"outcome\": \"noted\"\n    }\n  ],\n  \"skipped\": []\n}\n",
-    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be (too_old): noted\n\n## Skipped (no note)\n\n- none\n"
-   },
-   "run_status": "succeeded"
-  },
-  "too-recent": {
-   "calls": [
-    {
-     "answer": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "continue": true,
-      "ledger_run_key": "n8n:<execution_id>",
-      "lite_status": null,
-      "outcome": null,
-      "reasons": [
-       "the window ends at 2026-03-10T12:00:00Z"
-      ],
-      "scheduled_for": null,
-      "started_by": "manual",
-      "status": "ok",
-      "window_hours": 48
-     },
-     "body": {
-      "execution_id": "<execution_id>",
-      "window_end": "2026-03-10T12:00:00Z"
-     },
-     "continue": true,
-     "step": "change-review-run-window"
-    },
-    {
-     "answer": {
-      "servers": [
-       {
-        "display_name": null,
-        "enabled": true,
-        "engine": "SQL Server",
-        "server_name": "lab-f"
-       }
-      ]
-     },
-     "body": {},
-     "continue": null,
-     "step": "lite:list_servers"
-    },
-    {
-     "answer": {
-      "continue": true,
-      "messages": [],
-      "rows": [
-       {
-        "collector": "blocked_process_report",
-        "display_name": null,
-        "server": "lab-f"
-       },
-       {
-        "collector": "dmv_blocking_snapshot",
-        "display_name": null,
-        "server": "lab-f"
-       },
-       {
-        "collector": "deadlocks",
-        "display_name": null,
-        "server": "lab-f"
-       },
-       {
-        "collector": "query_store",
-        "display_name": null,
-        "server": "lab-f"
-       }
-      ],
-      "servers": [
-       {
-        "display_name": null,
-        "server": "lab-f"
-       }
-      ],
-      "status": "ok"
-     },
-     "body": {
-      "list": {
-       "servers": [
-        {
-         "display_name": null,
-         "enabled": true,
-         "engine": "SQL Server",
-         "server_name": "lab-f"
-        }
-       ]
-      }
-     },
-     "continue": true,
-     "step": "morning-check-list-servers"
-    },
-    {
-     "answer": {
-      "answers": {
-       "database_config": {
-        "hints": {
-         "effective_start": "2026-03-08T12:00:00.0000000Z",
-         "truncation_note": null,
-         "window_truncated": false
-        },
-        "message": "No database configuration changes detected in the last 48 hours.",
-        "status": "empty"
-       },
-       "server_config": {
-        "change_count": 1,
-        "changes": [
-         {
-          "change_description": "cost threshold for parallelism changed from 50 to 5",
-          "change_time": "2026-03-10T02:00:00.0000000Z",
-          "configuration_name": "cost threshold for parallelism",
-          "is_advanced": "Yes",
-          "is_dynamic": "Yes",
-          "new_value_configured": 5,
-          "new_value_in_use": 5,
-          "old_value_configured": 50,
-          "old_value_in_use": 50,
-          "previous_capture_time": "2026-03-10T01:00:00.0000000Z",
-          "requires_restart": "No"
-         }
-        ],
-        "effective_start": "2026-03-08T12:00:00.0000000Z",
-        "hours_back": 48,
-        "server": "lab-f",
-        "truncation_note": null,
-        "window_truncated": false
-       },
-       "trace_flags": {
-        "hints": {
-         "effective_start": "2026-03-08T12:00:00.0000000Z",
-         "truncation_note": null,
-         "window_truncated": false
-        },
-        "message": "No trace flag changes detected in the last 48 hours.",
-        "status": "empty"
-       }
-      },
-      "collection_logs": {
-       "server_config": {
-        "collector_name": "server_config",
-        "effective_start": "2026-03-08T12:00:00Z",
-        "hours_back": 48,
-        "newest_returned_collection_time": "2026-03-10T12:00:00.0000000",
-        "oldest_returned_collection_time": "2026-03-08T12:00:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 49,
-        "runs": {
-         "bytes": 5047,
-         "sha256": "ebb8f152d678e9339109c70cc830c7151ec8d7fe6ca17c601dcf8f8190767f62"
-        },
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       }
-      },
-      "continue": true,
-      "lite_status": null,
-      "outcome": null,
-      "reasons": [
-       "read the changes of lab-f and the logs of 1 collector(s)"
-      ],
-      "schedules": {
-       "server_config": {
-        "code_default": {
-         "enabled": true,
-         "frequency_minutes": 60
-        },
-        "collector_name": "server_config",
-        "overrides": [],
-        "server_name": "lab-f"
-       }
-      },
-      "server": "lab-f",
-      "status": "ok"
-     },
-     "body": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "server": "lab-f",
-      "window_hours": 48
-     },
-     "continue": true,
-     "step": "change-review-read-changes"
-    },
-    {
-     "answer": {
-      "continue": true,
-      "gate_input": {
-       "as_of": "2026-03-10T12:00:00Z",
-       "expected": [
-        {
-         "max_gap_seconds": 7500,
-         "source": "server_config"
-        }
-       ],
-       "read_errors": [],
-       "runs": {
-        "bytes": 4018,
-        "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
-       },
-       "window_end": "2026-03-10T12:00:00Z",
-       "window_start": "2026-03-08T12:00:00Z"
-      },
-      "messages": [],
-      "server": "lab-f",
-      "status": "ok"
-     },
-     "body": {
-      "collection_logs": {
-       "server_config": {
-        "collector_name": "server_config",
-        "effective_start": "2026-03-08T12:00:00Z",
-        "hours_back": 48,
-        "newest_returned_collection_time": "2026-03-10T12:00:00.0000000",
-        "oldest_returned_collection_time": "2026-03-08T12:00:00.0000000",
-        "order": "collection_time_desc",
-        "run_count": 49,
-        "runs": {
-         "bytes": 5047,
-         "sha256": "ebb8f152d678e9339109c70cc830c7151ec8d7fe6ca17c601dcf8f8190767f62"
-        },
-        "server": "lab-f",
-        "truncated": false,
-        "window_truncated": false
-       }
-      },
-      "collectors": [
-       "server_config"
-      ],
-      "schedules": {
-       "server_config": {
-        "code_default": {
-         "enabled": true,
-         "frequency_minutes": 60
-        },
-        "collector_name": "server_config",
-        "overrides": [],
-        "server_name": "lab-f"
-       }
-      },
-      "server": "lab-f",
-      "window_end": "2026-03-10T12:00:00Z",
-      "window_hours": 48
-     },
-     "continue": true,
-     "step": "morning-check-lite-to-gate"
-    },
-    {
-     "answer": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "continue": true,
-      "messages": [],
-      "result": "collection healthy",
-      "sources": [
-       {
-        "backfilled_runs": 0,
-        "failed_runs": 0,
-        "gaps": [],
-        "longest_gap_seconds": 3600,
-        "max_gap_seconds": 7500,
-        "runs_in_window": 49,
-        "source": "server_config",
-        "status": "ok"
-       }
-      ],
-      "status": "ok",
-      "unexpected_sources": [],
-      "window_end": "2026-03-10T12:00:00Z",
-      "window_start": "2026-03-08T12:00:00Z"
-     },
-     "body": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "expected": [
-       {
-        "max_gap_seconds": 7500,
-        "source": "server_config"
-       }
-      ],
-      "read_errors": [],
-      "runs": {
-       "bytes": 4018,
-       "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
-      },
-      "window_end": "2026-03-10T12:00:00Z",
-      "window_start": "2026-03-08T12:00:00Z"
-     },
-     "continue": true,
-     "step": "collection-health-gate"
-    },
-    {
-     "answer": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "continue": false,
-      "counts": {
-       "cannot_place": 0,
-       "ready": 0,
-       "too_old": 0,
-       "too_recent": 1
-      },
-      "outcome": "too_recent",
-      "reasons": [
-       "server_config set at 2026-03-10T02:00:00Z: too_recent: the confirm window is not over: the change waits until 2026-03-10T14:15:00Z"
-      ],
-      "server": "lab-f",
-      "sets": [
-       {
-        "change_key": "f412d1262de13dcbdd1dc12eb921379af9117f76db292ab6e94a194cdd6e637c",
-        "change_time": "2026-03-10T02:00:00Z",
-        "reason": "the confirm window is not over: the change waits until 2026-03-10T14:15:00Z",
-        "rows": [
-         {
-          "change_description": "cost threshold for parallelism changed from 50 to 5",
-          "change_time": "2026-03-10T02:00:00.0000000Z",
-          "configuration_name": "cost threshold for parallelism",
-          "is_advanced": "Yes",
-          "is_dynamic": "Yes",
-          "new_value_configured": 5,
-          "new_value_in_use": 5,
-          "old_value_configured": 50,
-          "old_value_in_use": 50,
-          "previous_capture_time": "2026-03-10T01:00:00.0000000Z",
-          "requires_restart": "No"
-         }
-        ],
-        "source": "server_config",
-        "state": "too_recent",
-        "windows": {
-         "baseline": {
-          "end": "2026-03-09T14:00:00Z",
-          "start": "2026-03-09T02:00:00Z"
-         },
-         "confirm": {
-          "end": "2026-03-10T14:00:00Z",
-          "start": "2026-03-10T08:00:00Z"
-         },
-         "current": {
-          "end": "2026-03-10T08:00:00Z",
-          "start": "2026-03-10T02:00:00Z"
-         }
-        }
-       }
-      ],
-      "skipped": [],
-      "status": "ok",
-      "window_end": "2026-03-10T12:00:00Z",
-      "window_start": "2026-03-08T12:00:00Z"
-     },
-     "body": {
-      "answers": {
-       "database_config": {
-        "hints": {
-         "effective_start": "2026-03-08T12:00:00.0000000Z",
-         "truncation_note": null,
-         "window_truncated": false
-        },
-        "message": "No database configuration changes detected in the last 48 hours.",
-        "status": "empty"
-       },
-       "server_config": {
-        "change_count": 1,
-        "changes": [
-         {
-          "change_description": "cost threshold for parallelism changed from 50 to 5",
-          "change_time": "2026-03-10T02:00:00.0000000Z",
-          "configuration_name": "cost threshold for parallelism",
-          "is_advanced": "Yes",
-          "is_dynamic": "Yes",
-          "new_value_configured": 5,
-          "new_value_in_use": 5,
-          "old_value_configured": 50,
-          "old_value_in_use": 50,
-          "previous_capture_time": "2026-03-10T01:00:00.0000000Z",
-          "requires_restart": "No"
-         }
-        ],
-        "effective_start": "2026-03-08T12:00:00.0000000Z",
-        "hours_back": 48,
-        "server": "lab-f",
-        "truncation_note": null,
-        "window_truncated": false
-       },
-       "trace_flags": {
-        "hints": {
-         "effective_start": "2026-03-08T12:00:00.0000000Z",
-         "truncation_note": null,
-         "window_truncated": false
-        },
-        "message": "No trace flag changes detected in the last 48 hours.",
-        "status": "empty"
-       }
-      },
-      "as_of": "2026-03-10T12:00:00Z",
-      "gate": {
-       "continue": true,
-       "status": "ok"
-      },
-      "server": "lab-f",
-      "window_hours": 48
-     },
-     "continue": false,
-     "step": "change-candidates"
-    },
-    {
-     "answer": {
-      "continue": true,
-      "lite_status": null,
-      "outcome": null,
-      "reasons": [
-       "wrote n8n%3A<execution_id>.md, n8n%3A<execution_id>.json"
-      ],
-      "run_key": "n8n:<execution_id>",
-      "status": "ok",
-      "written": [
-       "n8n%3A<execution_id>.md",
-       "n8n%3A<execution_id>.json"
-      ]
-     },
-     "body": {
-      "as_of": "2026-03-10T12:00:00Z",
-      "outcome": null,
-      "run_key": "n8n:<execution_id>",
-      "servers": [
-       {
-        "outcome": "too_recent",
-        "server": "lab-f"
-       }
-      ],
-      "sets": [],
-      "skipped": []
-     },
-     "continue": true,
-     "step": "change-review-write-run-report"
-    }
-   ],
-   "ledger": [],
-   "notes": {},
-   "outcome": "too_recent",
-   "run_key": "n8n:<execution_id>",
-   "run_report": {
-    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"too_recent\"\n    }\n  ],\n  \"sets\": [],\n  \"skipped\": []\n}\n",
-    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: too_recent\n\n## Sets\n\n- none\n\n## Skipped (no note)\n\n- none\n"
-   },
-   "run_status": null
-  },
-  "two-servers-the-second-has-a-set": {
+  "three-servers-the-middle-has-a-set": {
    "calls": [
     {
      "answer": {
@@ -13657,6 +12454,12 @@
         "enabled": true,
         "engine": "SQL Server",
         "server_name": "lab-f"
+       },
+       {
+        "display_name": null,
+        "enabled": true,
+        "engine": "SQL Server",
+        "server_name": "lab-b"
        }
       ]
      },
@@ -13708,6 +12511,26 @@
         "collector": "query_store",
         "display_name": null,
         "server": "lab-f"
+       },
+       {
+        "collector": "blocked_process_report",
+        "display_name": null,
+        "server": "lab-b"
+       },
+       {
+        "collector": "dmv_blocking_snapshot",
+        "display_name": null,
+        "server": "lab-b"
+       },
+       {
+        "collector": "deadlocks",
+        "display_name": null,
+        "server": "lab-b"
+       },
+       {
+        "collector": "query_store",
+        "display_name": null,
+        "server": "lab-b"
        }
       ],
       "servers": [
@@ -13718,6 +12541,10 @@
        {
         "display_name": null,
         "server": "lab-f"
+       },
+       {
+        "display_name": null,
+        "server": "lab-b"
        }
       ],
       "status": "ok"
@@ -13736,6 +12563,12 @@
          "enabled": true,
          "engine": "SQL Server",
          "server_name": "lab-f"
+        },
+        {
+         "display_name": null,
+         "enabled": true,
+         "engine": "SQL Server",
+         "server_name": "lab-b"
         }
        ]
       }
@@ -15162,6 +13995,250 @@
     },
     {
      "answer": {
+      "answers": {
+       "database_config": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No database configuration changes detected in the last 48 hours.",
+        "status": "empty"
+       },
+       "server_config": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No changes detected in the last 48 hours (server_config).",
+        "status": "empty"
+       },
+       "trace_flags": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No trace flag changes detected in the last 48 hours.",
+        "status": "empty"
+       }
+      },
+      "collection_logs": {
+       "server_config": {
+        "collector_name": "server_config",
+        "effective_start": "2026-03-08T12:00:00Z",
+        "hours_back": 48,
+        "newest_returned_collection_time": "2026-03-10T12:00:00.0000000",
+        "oldest_returned_collection_time": "2026-03-08T12:00:00.0000000",
+        "order": "collection_time_desc",
+        "run_count": 49,
+        "runs": {
+         "bytes": 5047,
+         "sha256": "ebb8f152d678e9339109c70cc830c7151ec8d7fe6ca17c601dcf8f8190767f62"
+        },
+        "server": "lab-b",
+        "truncated": false,
+        "window_truncated": false
+       }
+      },
+      "continue": true,
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "read the changes of lab-b and the logs of 1 collector(s)"
+      ],
+      "schedules": {
+       "server_config": {
+        "code_default": {
+         "enabled": true,
+         "frequency_minutes": 60
+        },
+        "collector_name": "server_config",
+        "overrides": [],
+        "server_name": "lab-b"
+       }
+      },
+      "server": "lab-b",
+      "status": "ok"
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "server": "lab-b",
+      "window_hours": 48
+     },
+     "continue": true,
+     "step": "change-review-read-changes"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "gate_input": {
+       "as_of": "2026-03-10T12:00:00Z",
+       "expected": [
+        {
+         "max_gap_seconds": 7500,
+         "source": "server_config"
+        }
+       ],
+       "read_errors": [],
+       "runs": {
+        "bytes": 4018,
+        "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
+       },
+       "window_end": "2026-03-10T12:00:00Z",
+       "window_start": "2026-03-08T12:00:00Z"
+      },
+      "messages": [],
+      "server": "lab-b",
+      "status": "ok"
+     },
+     "body": {
+      "collection_logs": {
+       "server_config": {
+        "collector_name": "server_config",
+        "effective_start": "2026-03-08T12:00:00Z",
+        "hours_back": 48,
+        "newest_returned_collection_time": "2026-03-10T12:00:00.0000000",
+        "oldest_returned_collection_time": "2026-03-08T12:00:00.0000000",
+        "order": "collection_time_desc",
+        "run_count": 49,
+        "runs": {
+         "bytes": 5047,
+         "sha256": "ebb8f152d678e9339109c70cc830c7151ec8d7fe6ca17c601dcf8f8190767f62"
+        },
+        "server": "lab-b",
+        "truncated": false,
+        "window_truncated": false
+       }
+      },
+      "collectors": [
+       "server_config"
+      ],
+      "schedules": {
+       "server_config": {
+        "code_default": {
+         "enabled": true,
+         "frequency_minutes": 60
+        },
+        "collector_name": "server_config",
+        "overrides": [],
+        "server_name": "lab-b"
+       }
+      },
+      "server": "lab-b",
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_hours": 48
+     },
+     "continue": true,
+     "step": "morning-check-lite-to-gate"
+    },
+    {
+     "answer": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "continue": true,
+      "messages": [],
+      "result": "collection healthy",
+      "sources": [
+       {
+        "backfilled_runs": 0,
+        "failed_runs": 0,
+        "gaps": [],
+        "longest_gap_seconds": 3600,
+        "max_gap_seconds": 7500,
+        "runs_in_window": 49,
+        "source": "server_config",
+        "status": "ok"
+       }
+      ],
+      "status": "ok",
+      "unexpected_sources": [],
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_start": "2026-03-08T12:00:00Z"
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "expected": [
+       {
+        "max_gap_seconds": 7500,
+        "source": "server_config"
+       }
+      ],
+      "read_errors": [],
+      "runs": {
+       "bytes": 4018,
+       "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
+      },
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_start": "2026-03-08T12:00:00Z"
+     },
+     "continue": true,
+     "step": "collection-health-gate"
+    },
+    {
+     "answer": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "continue": false,
+      "counts": {
+       "cannot_place": 0,
+       "ready": 0,
+       "too_old": 0,
+       "too_recent": 0
+      },
+      "outcome": "no_change",
+      "reasons": [
+       "no change row in the reads that were read: get_server_config_changes, get_database_config_changes, get_trace_flag_changes"
+      ],
+      "server": "lab-b",
+      "sets": [],
+      "skipped": [],
+      "status": "empty",
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_start": "2026-03-08T12:00:00Z"
+     },
+     "body": {
+      "answers": {
+       "database_config": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No database configuration changes detected in the last 48 hours.",
+        "status": "empty"
+       },
+       "server_config": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No changes detected in the last 48 hours (server_config).",
+        "status": "empty"
+       },
+       "trace_flags": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No trace flag changes detected in the last 48 hours.",
+        "status": "empty"
+       }
+      },
+      "as_of": "2026-03-10T12:00:00Z",
+      "gate": {
+       "continue": true,
+       "status": "ok"
+      },
+      "server": "lab-b",
+      "window_hours": 48
+     },
+     "continue": false,
+     "step": "change-candidates"
+    },
+    {
+     "answer": {
       "continue": true,
       "lite_status": null,
       "outcome": null,
@@ -15187,6 +14264,10 @@
        {
         "outcome": "reviewed",
         "server": "lab-f"
+       },
+       {
+        "outcome": "no_change",
+        "server": "lab-b"
        }
       ],
       "sets": [
@@ -15284,13 +14365,1216 @@
      "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
     }
    },
+   "outcome": "no_change",
+   "run_key": "n8n:<execution_id>",
+   "run_report": {
+    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-a\",\n      \"outcome\": \"no_change\"\n    },\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    },\n    {\n      \"server\": \"lab-b\",\n      \"outcome\": \"no_change\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"noted\"\n    }\n  ],\n  \"skipped\": []\n}\n",
+    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-a: no_change\n- lab-f: reviewed\n- lab-b: no_change\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (ready): noted\n\n## Skipped (no note)\n\n- none\n"
+   },
+   "run_status": "succeeded"
+  },
+  "too-old": {
+   "calls": [
+    {
+     "answer": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "continue": true,
+      "ledger_run_key": "n8n:<execution_id>",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "the window ends at 2026-03-10T12:00:00Z"
+      ],
+      "scheduled_for": null,
+      "started_by": "manual",
+      "status": "ok",
+      "window_hours": 48
+     },
+     "body": {
+      "execution_id": "<execution_id>",
+      "window_end": "2026-03-10T12:00:00Z"
+     },
+     "continue": true,
+     "step": "change-review-run-window"
+    },
+    {
+     "answer": {
+      "servers": [
+       {
+        "display_name": null,
+        "enabled": true,
+        "engine": "SQL Server",
+        "server_name": "lab-f"
+       }
+      ]
+     },
+     "body": {},
+     "continue": null,
+     "step": "lite:list_servers"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "messages": [],
+      "rows": [
+       {
+        "collector": "blocked_process_report",
+        "display_name": null,
+        "server": "lab-f"
+       },
+       {
+        "collector": "dmv_blocking_snapshot",
+        "display_name": null,
+        "server": "lab-f"
+       },
+       {
+        "collector": "deadlocks",
+        "display_name": null,
+        "server": "lab-f"
+       },
+       {
+        "collector": "query_store",
+        "display_name": null,
+        "server": "lab-f"
+       }
+      ],
+      "servers": [
+       {
+        "display_name": null,
+        "server": "lab-f"
+       }
+      ],
+      "status": "ok"
+     },
+     "body": {
+      "list": {
+       "servers": [
+        {
+         "display_name": null,
+         "enabled": true,
+         "engine": "SQL Server",
+         "server_name": "lab-f"
+        }
+       ]
+      }
+     },
+     "continue": true,
+     "step": "morning-check-list-servers"
+    },
+    {
+     "answer": {
+      "answers": {
+       "database_config": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No database configuration changes detected in the last 48 hours.",
+        "status": "empty"
+       },
+       "server_config": {
+        "change_count": 1,
+        "changes": [
+         {
+          "change_description": "cost threshold for parallelism changed from 50 to 5",
+          "change_time": "2026-03-09T08:00:00.0000000Z",
+          "configuration_name": "cost threshold for parallelism",
+          "is_advanced": "Yes",
+          "is_dynamic": "Yes",
+          "new_value_configured": 5,
+          "new_value_in_use": 5,
+          "old_value_configured": 50,
+          "old_value_in_use": 50,
+          "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
+          "requires_restart": "No"
+         }
+        ],
+        "effective_start": "2026-03-08T12:00:00.0000000Z",
+        "hours_back": 48,
+        "server": "lab-f",
+        "truncation_note": null,
+        "window_truncated": false
+       },
+       "trace_flags": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No trace flag changes detected in the last 48 hours.",
+        "status": "empty"
+       }
+      },
+      "collection_logs": {
+       "server_config": {
+        "collector_name": "server_config",
+        "effective_start": "2026-03-08T12:00:00Z",
+        "hours_back": 48,
+        "newest_returned_collection_time": "2026-03-10T12:00:00.0000000",
+        "oldest_returned_collection_time": "2026-03-08T12:00:00.0000000",
+        "order": "collection_time_desc",
+        "run_count": 49,
+        "runs": {
+         "bytes": 5047,
+         "sha256": "ebb8f152d678e9339109c70cc830c7151ec8d7fe6ca17c601dcf8f8190767f62"
+        },
+        "server": "lab-f",
+        "truncated": false,
+        "window_truncated": false
+       }
+      },
+      "continue": true,
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "read the changes of lab-f and the logs of 1 collector(s)"
+      ],
+      "schedules": {
+       "server_config": {
+        "code_default": {
+         "enabled": true,
+         "frequency_minutes": 60
+        },
+        "collector_name": "server_config",
+        "overrides": [],
+        "server_name": "lab-f"
+       }
+      },
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "server": "lab-f",
+      "window_hours": 48
+     },
+     "continue": true,
+     "step": "change-review-read-changes"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "gate_input": {
+       "as_of": "2026-03-10T12:00:00Z",
+       "expected": [
+        {
+         "max_gap_seconds": 7500,
+         "source": "server_config"
+        }
+       ],
+       "read_errors": [],
+       "runs": {
+        "bytes": 4018,
+        "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
+       },
+       "window_end": "2026-03-10T12:00:00Z",
+       "window_start": "2026-03-08T12:00:00Z"
+      },
+      "messages": [],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "collection_logs": {
+       "server_config": {
+        "collector_name": "server_config",
+        "effective_start": "2026-03-08T12:00:00Z",
+        "hours_back": 48,
+        "newest_returned_collection_time": "2026-03-10T12:00:00.0000000",
+        "oldest_returned_collection_time": "2026-03-08T12:00:00.0000000",
+        "order": "collection_time_desc",
+        "run_count": 49,
+        "runs": {
+         "bytes": 5047,
+         "sha256": "ebb8f152d678e9339109c70cc830c7151ec8d7fe6ca17c601dcf8f8190767f62"
+        },
+        "server": "lab-f",
+        "truncated": false,
+        "window_truncated": false
+       }
+      },
+      "collectors": [
+       "server_config"
+      ],
+      "schedules": {
+       "server_config": {
+        "code_default": {
+         "enabled": true,
+         "frequency_minutes": 60
+        },
+        "collector_name": "server_config",
+        "overrides": [],
+        "server_name": "lab-f"
+       }
+      },
+      "server": "lab-f",
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_hours": 48
+     },
+     "continue": true,
+     "step": "morning-check-lite-to-gate"
+    },
+    {
+     "answer": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "continue": true,
+      "messages": [],
+      "result": "collection healthy",
+      "sources": [
+       {
+        "backfilled_runs": 0,
+        "failed_runs": 0,
+        "gaps": [],
+        "longest_gap_seconds": 3600,
+        "max_gap_seconds": 7500,
+        "runs_in_window": 49,
+        "source": "server_config",
+        "status": "ok"
+       }
+      ],
+      "status": "ok",
+      "unexpected_sources": [],
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_start": "2026-03-08T12:00:00Z"
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "expected": [
+       {
+        "max_gap_seconds": 7500,
+        "source": "server_config"
+       }
+      ],
+      "read_errors": [],
+      "runs": {
+       "bytes": 4018,
+       "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
+      },
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_start": "2026-03-08T12:00:00Z"
+     },
+     "continue": true,
+     "step": "collection-health-gate"
+    },
+    {
+     "answer": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "continue": true,
+      "counts": {
+       "cannot_place": 0,
+       "ready": 0,
+       "too_old": 1,
+       "too_recent": 0
+      },
+      "outcome": "candidates",
+      "reasons": [
+       "server_config set at 2026-03-09T08:00:00Z: too_old: the change is older than 24 hours before as_of, so its baseline is outside the window"
+      ],
+      "server": "lab-f",
+      "sets": [
+       {
+        "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+        "change_time": "2026-03-09T08:00:00Z",
+        "reason": "the change is older than 24 hours before as_of, so its baseline is outside the window",
+        "rows": [
+         {
+          "change_description": "cost threshold for parallelism changed from 50 to 5",
+          "change_time": "2026-03-09T08:00:00.0000000Z",
+          "configuration_name": "cost threshold for parallelism",
+          "is_advanced": "Yes",
+          "is_dynamic": "Yes",
+          "new_value_configured": 5,
+          "new_value_in_use": 5,
+          "old_value_configured": 50,
+          "old_value_in_use": 50,
+          "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
+          "requires_restart": "No"
+         }
+        ],
+        "source": "server_config",
+        "state": "too_old",
+        "windows": {
+         "baseline": {
+          "end": "2026-03-08T20:00:00Z",
+          "start": "2026-03-08T08:00:00Z"
+         },
+         "confirm": {
+          "end": "2026-03-09T20:00:00Z",
+          "start": "2026-03-09T14:00:00Z"
+         },
+         "current": {
+          "end": "2026-03-09T14:00:00Z",
+          "start": "2026-03-09T08:00:00Z"
+         }
+        }
+       }
+      ],
+      "skipped": [],
+      "status": "ok",
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_start": "2026-03-08T12:00:00Z"
+     },
+     "body": {
+      "answers": {
+       "database_config": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No database configuration changes detected in the last 48 hours.",
+        "status": "empty"
+       },
+       "server_config": {
+        "change_count": 1,
+        "changes": [
+         {
+          "change_description": "cost threshold for parallelism changed from 50 to 5",
+          "change_time": "2026-03-09T08:00:00.0000000Z",
+          "configuration_name": "cost threshold for parallelism",
+          "is_advanced": "Yes",
+          "is_dynamic": "Yes",
+          "new_value_configured": 5,
+          "new_value_in_use": 5,
+          "old_value_configured": 50,
+          "old_value_in_use": 50,
+          "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
+          "requires_restart": "No"
+         }
+        ],
+        "effective_start": "2026-03-08T12:00:00.0000000Z",
+        "hours_back": 48,
+        "server": "lab-f",
+        "truncation_note": null,
+        "window_truncated": false
+       },
+       "trace_flags": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No trace flag changes detected in the last 48 hours.",
+        "status": "empty"
+       }
+      },
+      "as_of": "2026-03-10T12:00:00Z",
+      "gate": {
+       "continue": true,
+       "status": "ok"
+      },
+      "server": "lab-f",
+      "window_hours": 48
+     },
+     "continue": true,
+     "step": "change-candidates"
+    },
+    {
+     "answer": {
+      "attempts": 1,
+      "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "continue": true,
+      "decision": "go",
+      "effect_key": "change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "claimed change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be as attempt 1"
+      ],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "ledger_run_key": "n8n:<execution_id>",
+      "server": "lab-f"
+     },
+     "continue": true,
+     "step": "change-review-claim"
+    },
+    {
+     "answer": {
+      "continue": false,
+      "finding": null,
+      "listed": {
+       "improvement": [],
+       "not_judged": [],
+       "watch": []
+      },
+      "page": {
+       "as_of": "2026-03-10T12:00:00Z",
+       "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+       "change_time": "2026-03-09T08:00:00Z",
+       "gates": null,
+       "per_metric": [],
+       "restart": {
+        "counted_from": null,
+        "flag": false,
+        "flagged_settings": [],
+        "server_start": null,
+        "start_in_window": false
+       },
+       "rows": [
+        {
+         "change_description": "cost threshold for parallelism changed from 50 to 5",
+         "change_time": "2026-03-09T08:00:00.0000000Z",
+         "configuration_name": "cost threshold for parallelism",
+         "is_advanced": "Yes",
+         "is_dynamic": "Yes",
+         "new_value_configured": 5,
+         "new_value_in_use": 5,
+         "old_value_configured": 50,
+         "old_value_in_use": 50,
+         "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
+         "requires_restart": "No"
+        }
+       ],
+       "server": "lab-f",
+       "source": "server_config",
+       "verdict": "could not check",
+       "windows": {
+        "baseline": {
+         "end": "2026-03-08T20:00:00Z",
+         "start": "2026-03-08T08:00:00Z"
+        },
+        "confirm": {
+         "end": "2026-03-09T20:00:00Z",
+         "start": "2026-03-09T14:00:00Z"
+        },
+        "current": {
+         "end": "2026-03-09T14:00:00Z",
+         "start": "2026-03-09T08:00:00Z"
+        }
+       }
+      },
+      "per_metric": [],
+      "reasons": [
+       "The change was not checked: it is too_old. the change is older than 24 hours before as_of, so its baseline is outside the window"
+      ],
+      "restart": {
+       "counted_from": null,
+       "flag": false,
+       "flagged_settings": [],
+       "server_start": null,
+       "start_in_window": false
+      },
+      "rule": "not_placed",
+      "status": "ok",
+      "verdict": "could not check"
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "server": "lab-f",
+      "set": {
+       "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+       "change_time": "2026-03-09T08:00:00Z",
+       "reason": "the change is older than 24 hours before as_of, so its baseline is outside the window",
+       "rows": [
+        {
+         "change_description": "cost threshold for parallelism changed from 50 to 5",
+         "change_time": "2026-03-09T08:00:00.0000000Z",
+         "configuration_name": "cost threshold for parallelism",
+         "is_advanced": "Yes",
+         "is_dynamic": "Yes",
+         "new_value_configured": 5,
+         "new_value_in_use": 5,
+         "old_value_configured": 50,
+         "old_value_in_use": 50,
+         "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
+         "requires_restart": "No"
+        }
+       ],
+       "source": "server_config",
+       "state": "too_old",
+       "windows": {
+        "baseline": {
+         "end": "2026-03-08T20:00:00Z",
+         "start": "2026-03-08T08:00:00Z"
+        },
+        "confirm": {
+         "end": "2026-03-09T20:00:00Z",
+         "start": "2026-03-09T14:00:00Z"
+        },
+        "current": {
+         "end": "2026-03-09T14:00:00Z",
+         "start": "2026-03-09T08:00:00Z"
+        }
+       }
+      }
+     },
+     "continue": false,
+     "step": "change-verdict"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "markdown": {
+       "bytes": 1552,
+       "sha256": "1f0e2c054198240b9b0da036176751530ad251c56383e0b5a425fd7324f893a2"
+      },
+      "note": {
+       "bytes": 1520,
+       "sha256": "209484befa46e762f0becde6ecf9203e86ba13bf7f23b15a3afd609c17580979"
+      },
+      "reasons": [
+       "The note says could not check, from rule not_placed of change-verdict."
+      ],
+      "status": "ok"
+     },
+     "body": {
+      "agent": null,
+      "as_of": "2026-03-10T12:00:00Z",
+      "gates": null,
+      "server": "lab-f",
+      "set": {
+       "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+       "change_time": "2026-03-09T08:00:00Z",
+       "reason": "the change is older than 24 hours before as_of, so its baseline is outside the window",
+       "rows": [
+        {
+         "change_description": "cost threshold for parallelism changed from 50 to 5",
+         "change_time": "2026-03-09T08:00:00.0000000Z",
+         "configuration_name": "cost threshold for parallelism",
+         "is_advanced": "Yes",
+         "is_dynamic": "Yes",
+         "new_value_configured": 5,
+         "new_value_in_use": 5,
+         "old_value_configured": 50,
+         "old_value_in_use": 50,
+         "previous_capture_time": "2026-03-09T07:00:00.0000000Z",
+         "requires_restart": "No"
+        }
+       ],
+       "source": "server_config",
+       "state": "too_old",
+       "windows": {
+        "baseline": {
+         "end": "2026-03-08T20:00:00Z",
+         "start": "2026-03-08T08:00:00Z"
+        },
+        "confirm": {
+         "end": "2026-03-09T20:00:00Z",
+         "start": "2026-03-09T14:00:00Z"
+        },
+        "current": {
+         "end": "2026-03-09T14:00:00Z",
+         "start": "2026-03-09T08:00:00Z"
+        }
+       }
+      },
+      "verdict": {
+       "bytes": 1511,
+       "sha256": "fe018474f7db68deef956ffd849e8ebbf0d2e9a2df92dc826ec9584cdfb3ceda"
+      }
+     },
+     "continue": true,
+     "step": "change-note"
+    },
+    {
+     "answer": {
+      "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "continue": true,
+      "finish_step": "finished",
+      "lite_status": null,
+      "outcome": "noted",
+      "paths": {
+       "json": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.json",
+       "md": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.md"
+      },
+      "reasons": [
+       "wrote c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.md, c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.json"
+      ],
+      "server": "lab-f",
+      "status": "ok",
+      "written": [
+       "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.md",
+       "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.json"
+      ]
+     },
+     "body": {
+      "attempts": 1,
+      "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "ledger_run_key": "n8n:<execution_id>",
+      "markdown": {
+       "bytes": 1552,
+       "sha256": "1f0e2c054198240b9b0da036176751530ad251c56383e0b5a425fd7324f893a2"
+      },
+      "note": {
+       "bytes": 1520,
+       "sha256": "209484befa46e762f0becde6ecf9203e86ba13bf7f23b15a3afd609c17580979"
+      },
+      "server": "lab-f"
+     },
+     "continue": true,
+     "step": "change-review-write-note"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "wrote n8n%3A<execution_id>.md, n8n%3A<execution_id>.json"
+      ],
+      "run_key": "n8n:<execution_id>",
+      "status": "ok",
+      "written": [
+       "n8n%3A<execution_id>.md",
+       "n8n%3A<execution_id>.json"
+      ]
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "outcome": null,
+      "run_key": "n8n:<execution_id>",
+      "servers": [
+       {
+        "outcome": "reviewed",
+        "server": "lab-f"
+       }
+      ],
+      "sets": [
+       {
+        "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+        "outcome": "noted",
+        "server": "lab-f",
+        "state": "too_old"
+       }
+      ],
+      "skipped": []
+     },
+     "continue": true,
+     "step": "change-review-write-run-report"
+    }
+   ],
+   "ledger": [
+    {
+     "answer": {
+      "decision": "started",
+      "status": "ok"
+     },
+     "call": {
+      "call": "start_run",
+      "run_key": "n8n:<execution_id>",
+      "started_by": "manual",
+      "workflow_name": "change-review"
+     }
+    },
+    {
+     "answer": {
+      "attempts": 1,
+      "decision": "go",
+      "status": "ok"
+     },
+     "call": {
+      "call": "begin_step",
+      "effect_key": "change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "run_key": "n8n:<execution_id>",
+      "stale_after_seconds": 1800,
+      "step_name": "change-review-note",
+      "take_over_stale": 1
+     }
+    },
+    {
+     "answer": {
+      "changed": 1,
+      "status": "ok"
+     },
+     "call": {
+      "attempt": 1,
+      "call": "finish_step",
+      "effect_key": "change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "run_key": "n8n:<execution_id>",
+      "step_status": "finished"
+     }
+    },
+    {
+     "answer": {
+      "changed": 1,
+      "status": "ok"
+     },
+     "call": {
+      "call": "finish_run",
+      "report": {
+       "exit_code": 0,
+       "output": {
+        "continue": true,
+        "lite_status": null,
+        "outcome": null,
+        "reasons": [
+         "wrote n8n%3A<execution_id>.md, n8n%3A<execution_id>.json"
+        ],
+        "run_key": "n8n:<execution_id>",
+        "status": "ok",
+        "written": [
+         "n8n%3A<execution_id>.md",
+         "n8n%3A<execution_id>.json"
+        ]
+       }
+      },
+      "run_key": "n8n:<execution_id>",
+      "run_status": "succeeded",
+      "workflow_name": "change-review"
+     }
+    }
+   ],
+   "notes": {
+    "lab-f/c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.json": {
+     "bytes": 1966,
+     "sha256": "4ecfe435ced2a96884396ba32d786a42d90fc7f6c00a92c32c229c9eeedea1ae"
+    },
+    "lab-f/c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.md": {
+     "bytes": 1552,
+     "sha256": "1f0e2c054198240b9b0da036176751530ad251c56383e0b5a425fd7324f893a2"
+    }
+   },
    "outcome": "noted",
    "run_key": "n8n:<execution_id>",
    "run_report": {
-    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-a\",\n      \"outcome\": \"no_change\"\n    },\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"noted\"\n    }\n  ],\n  \"skipped\": []\n}\n",
-    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-a: no_change\n- lab-f: reviewed\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (ready): noted\n\n## Skipped (no note)\n\n- none\n"
+    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be\",\n      \"state\": \"too_old\",\n      \"outcome\": \"noted\"\n    }\n  ],\n  \"skipped\": []\n}\n",
+    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be (too_old): noted\n\n## Skipped (no note)\n\n- none\n"
    },
    "run_status": "succeeded"
+  },
+  "too-recent": {
+   "calls": [
+    {
+     "answer": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "continue": true,
+      "ledger_run_key": "n8n:<execution_id>",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "the window ends at 2026-03-10T12:00:00Z"
+      ],
+      "scheduled_for": null,
+      "started_by": "manual",
+      "status": "ok",
+      "window_hours": 48
+     },
+     "body": {
+      "execution_id": "<execution_id>",
+      "window_end": "2026-03-10T12:00:00Z"
+     },
+     "continue": true,
+     "step": "change-review-run-window"
+    },
+    {
+     "answer": {
+      "servers": [
+       {
+        "display_name": null,
+        "enabled": true,
+        "engine": "SQL Server",
+        "server_name": "lab-f"
+       }
+      ]
+     },
+     "body": {},
+     "continue": null,
+     "step": "lite:list_servers"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "messages": [],
+      "rows": [
+       {
+        "collector": "blocked_process_report",
+        "display_name": null,
+        "server": "lab-f"
+       },
+       {
+        "collector": "dmv_blocking_snapshot",
+        "display_name": null,
+        "server": "lab-f"
+       },
+       {
+        "collector": "deadlocks",
+        "display_name": null,
+        "server": "lab-f"
+       },
+       {
+        "collector": "query_store",
+        "display_name": null,
+        "server": "lab-f"
+       }
+      ],
+      "servers": [
+       {
+        "display_name": null,
+        "server": "lab-f"
+       }
+      ],
+      "status": "ok"
+     },
+     "body": {
+      "list": {
+       "servers": [
+        {
+         "display_name": null,
+         "enabled": true,
+         "engine": "SQL Server",
+         "server_name": "lab-f"
+        }
+       ]
+      }
+     },
+     "continue": true,
+     "step": "morning-check-list-servers"
+    },
+    {
+     "answer": {
+      "answers": {
+       "database_config": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No database configuration changes detected in the last 48 hours.",
+        "status": "empty"
+       },
+       "server_config": {
+        "change_count": 1,
+        "changes": [
+         {
+          "change_description": "cost threshold for parallelism changed from 50 to 5",
+          "change_time": "2026-03-10T02:00:00.0000000Z",
+          "configuration_name": "cost threshold for parallelism",
+          "is_advanced": "Yes",
+          "is_dynamic": "Yes",
+          "new_value_configured": 5,
+          "new_value_in_use": 5,
+          "old_value_configured": 50,
+          "old_value_in_use": 50,
+          "previous_capture_time": "2026-03-10T01:00:00.0000000Z",
+          "requires_restart": "No"
+         }
+        ],
+        "effective_start": "2026-03-08T12:00:00.0000000Z",
+        "hours_back": 48,
+        "server": "lab-f",
+        "truncation_note": null,
+        "window_truncated": false
+       },
+       "trace_flags": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No trace flag changes detected in the last 48 hours.",
+        "status": "empty"
+       }
+      },
+      "collection_logs": {
+       "server_config": {
+        "collector_name": "server_config",
+        "effective_start": "2026-03-08T12:00:00Z",
+        "hours_back": 48,
+        "newest_returned_collection_time": "2026-03-10T12:00:00.0000000",
+        "oldest_returned_collection_time": "2026-03-08T12:00:00.0000000",
+        "order": "collection_time_desc",
+        "run_count": 49,
+        "runs": {
+         "bytes": 5047,
+         "sha256": "ebb8f152d678e9339109c70cc830c7151ec8d7fe6ca17c601dcf8f8190767f62"
+        },
+        "server": "lab-f",
+        "truncated": false,
+        "window_truncated": false
+       }
+      },
+      "continue": true,
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "read the changes of lab-f and the logs of 1 collector(s)"
+      ],
+      "schedules": {
+       "server_config": {
+        "code_default": {
+         "enabled": true,
+         "frequency_minutes": 60
+        },
+        "collector_name": "server_config",
+        "overrides": [],
+        "server_name": "lab-f"
+       }
+      },
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "server": "lab-f",
+      "window_hours": 48
+     },
+     "continue": true,
+     "step": "change-review-read-changes"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "gate_input": {
+       "as_of": "2026-03-10T12:00:00Z",
+       "expected": [
+        {
+         "max_gap_seconds": 7500,
+         "source": "server_config"
+        }
+       ],
+       "read_errors": [],
+       "runs": {
+        "bytes": 4018,
+        "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
+       },
+       "window_end": "2026-03-10T12:00:00Z",
+       "window_start": "2026-03-08T12:00:00Z"
+      },
+      "messages": [],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "collection_logs": {
+       "server_config": {
+        "collector_name": "server_config",
+        "effective_start": "2026-03-08T12:00:00Z",
+        "hours_back": 48,
+        "newest_returned_collection_time": "2026-03-10T12:00:00.0000000",
+        "oldest_returned_collection_time": "2026-03-08T12:00:00.0000000",
+        "order": "collection_time_desc",
+        "run_count": 49,
+        "runs": {
+         "bytes": 5047,
+         "sha256": "ebb8f152d678e9339109c70cc830c7151ec8d7fe6ca17c601dcf8f8190767f62"
+        },
+        "server": "lab-f",
+        "truncated": false,
+        "window_truncated": false
+       }
+      },
+      "collectors": [
+       "server_config"
+      ],
+      "schedules": {
+       "server_config": {
+        "code_default": {
+         "enabled": true,
+         "frequency_minutes": 60
+        },
+        "collector_name": "server_config",
+        "overrides": [],
+        "server_name": "lab-f"
+       }
+      },
+      "server": "lab-f",
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_hours": 48
+     },
+     "continue": true,
+     "step": "morning-check-lite-to-gate"
+    },
+    {
+     "answer": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "continue": true,
+      "messages": [],
+      "result": "collection healthy",
+      "sources": [
+       {
+        "backfilled_runs": 0,
+        "failed_runs": 0,
+        "gaps": [],
+        "longest_gap_seconds": 3600,
+        "max_gap_seconds": 7500,
+        "runs_in_window": 49,
+        "source": "server_config",
+        "status": "ok"
+       }
+      ],
+      "status": "ok",
+      "unexpected_sources": [],
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_start": "2026-03-08T12:00:00Z"
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "expected": [
+       {
+        "max_gap_seconds": 7500,
+        "source": "server_config"
+       }
+      ],
+      "read_errors": [],
+      "runs": {
+       "bytes": 4018,
+       "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
+      },
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_start": "2026-03-08T12:00:00Z"
+     },
+     "continue": true,
+     "step": "collection-health-gate"
+    },
+    {
+     "answer": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "continue": false,
+      "counts": {
+       "cannot_place": 0,
+       "ready": 0,
+       "too_old": 0,
+       "too_recent": 1
+      },
+      "outcome": "too_recent",
+      "reasons": [
+       "server_config set at 2026-03-10T02:00:00Z: too_recent: the confirm window is not over: the change waits until 2026-03-10T14:15:00Z"
+      ],
+      "server": "lab-f",
+      "sets": [
+       {
+        "change_key": "f412d1262de13dcbdd1dc12eb921379af9117f76db292ab6e94a194cdd6e637c",
+        "change_time": "2026-03-10T02:00:00Z",
+        "reason": "the confirm window is not over: the change waits until 2026-03-10T14:15:00Z",
+        "rows": [
+         {
+          "change_description": "cost threshold for parallelism changed from 50 to 5",
+          "change_time": "2026-03-10T02:00:00.0000000Z",
+          "configuration_name": "cost threshold for parallelism",
+          "is_advanced": "Yes",
+          "is_dynamic": "Yes",
+          "new_value_configured": 5,
+          "new_value_in_use": 5,
+          "old_value_configured": 50,
+          "old_value_in_use": 50,
+          "previous_capture_time": "2026-03-10T01:00:00.0000000Z",
+          "requires_restart": "No"
+         }
+        ],
+        "source": "server_config",
+        "state": "too_recent",
+        "windows": {
+         "baseline": {
+          "end": "2026-03-09T14:00:00Z",
+          "start": "2026-03-09T02:00:00Z"
+         },
+         "confirm": {
+          "end": "2026-03-10T14:00:00Z",
+          "start": "2026-03-10T08:00:00Z"
+         },
+         "current": {
+          "end": "2026-03-10T08:00:00Z",
+          "start": "2026-03-10T02:00:00Z"
+         }
+        }
+       }
+      ],
+      "skipped": [],
+      "status": "ok",
+      "window_end": "2026-03-10T12:00:00Z",
+      "window_start": "2026-03-08T12:00:00Z"
+     },
+     "body": {
+      "answers": {
+       "database_config": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No database configuration changes detected in the last 48 hours.",
+        "status": "empty"
+       },
+       "server_config": {
+        "change_count": 1,
+        "changes": [
+         {
+          "change_description": "cost threshold for parallelism changed from 50 to 5",
+          "change_time": "2026-03-10T02:00:00.0000000Z",
+          "configuration_name": "cost threshold for parallelism",
+          "is_advanced": "Yes",
+          "is_dynamic": "Yes",
+          "new_value_configured": 5,
+          "new_value_in_use": 5,
+          "old_value_configured": 50,
+          "old_value_in_use": 50,
+          "previous_capture_time": "2026-03-10T01:00:00.0000000Z",
+          "requires_restart": "No"
+         }
+        ],
+        "effective_start": "2026-03-08T12:00:00.0000000Z",
+        "hours_back": 48,
+        "server": "lab-f",
+        "truncation_note": null,
+        "window_truncated": false
+       },
+       "trace_flags": {
+        "hints": {
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "message": "No trace flag changes detected in the last 48 hours.",
+        "status": "empty"
+       }
+      },
+      "as_of": "2026-03-10T12:00:00Z",
+      "gate": {
+       "continue": true,
+       "status": "ok"
+      },
+      "server": "lab-f",
+      "window_hours": 48
+     },
+     "continue": false,
+     "step": "change-candidates"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "wrote n8n%3A<execution_id>.md, n8n%3A<execution_id>.json"
+      ],
+      "run_key": "n8n:<execution_id>",
+      "status": "ok",
+      "written": [
+       "n8n%3A<execution_id>.md",
+       "n8n%3A<execution_id>.json"
+      ]
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "outcome": null,
+      "run_key": "n8n:<execution_id>",
+      "servers": [
+       {
+        "outcome": "too_recent",
+        "server": "lab-f"
+       }
+      ],
+      "sets": [],
+      "skipped": []
+     },
+     "continue": true,
+     "step": "change-review-write-run-report"
+    }
+   ],
+   "ledger": [],
+   "notes": {},
+   "outcome": "too_recent",
+   "run_key": "n8n:<execution_id>",
+   "run_report": {
+    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"too_recent\"\n    }\n  ],\n  \"sets\": [],\n  \"skipped\": []\n}\n",
+    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: too_recent\n\n## Sets\n\n- none\n\n## Skipped (no note)\n\n- none\n"
+   },
+   "run_status": null
   }
  },
  "engine": "n8n",
