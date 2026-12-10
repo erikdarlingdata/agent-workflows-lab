@@ -28,6 +28,8 @@ THE PATH RULE, written once (field-2's rule, GW13). A value that a module takes 
   - a plain path: results.<id>, flow_input.<key>, flow_input.iter.value or resume, then ?.<field> for each field;
   - one object literal of such paths and JSON constants: ({ key: path, other: "text" });
   - a plain path and `?? {}`, for a whole body read from a step that goes on (GW20);
+  - as a value of that object literal, the trimmed form of a loop (#276): TRIM_HEAD called with a plain path, keep (null or a list of
+    names) and drop (a list of lists of names), which cuts the records as project_records.py does;
 and nothing else. plain_problems(expr) says what is wrong with an expression. The only other expressions are the fixed templates:
 a branch test (a plain path === true, branch_problems), a loop iterator (a plain path), the clock of $now (NOW), and the end of
 the wait (STOP_AFTER_IF) and its retry (RETRY_IF).
@@ -41,7 +43,30 @@ NAME =r"[A-Za-z_][A-Za-z0-9_]*"
 ROOTS = rf"(?:results\.{NAME}|flow_input\.iter\.value|flow_input\.(?!iter(?![A-Za-z0-9_])){NAME}|resume)"
 PATH = rf"{ROOTS}(?:\?\.{NAME})*"
 CONSTANT = r'(?:true|false|null|-?[0-9]+(?:\.[0-9]+)?|"(?:[^"\\]|\\.)*")'
-ENTRY = rf"{NAME}: (?:{PATH}|{CONSTANT})"
+# The trimmed form of a loop in `in` (#276): TRIM_HEAD called with the path of the loop's records, keep (null or the names) and drop
+# (the dotted paths, each split into its parts). TRIM_HEAD is the rules of components/workflow-spec/project_records.py in JavaScript,
+# one fixed text, so the entry is a plain path plus the constants of the file: no code of the file's reaches an expression.
+TRIM_HEAD = (
+    "((r, k, d) => { "
+    "const obj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v); "
+    "const cut = (v, p) => { "
+    "if (!obj(v) || !Object.prototype.hasOwnProperty.call(v, p[0])) return v; "
+    "if (p.length === 1) return Object.fromEntries(Object.entries(v).filter(([x]) => x !== p[0])); "
+    "const inner = cut(v[p[0]], p.slice(1)); "
+    "return inner === v[p[0]] ? v : Object.fromEntries(Object.entries(v).map(([x, y]) => [x, x === p[0] ? inner : y])); "
+    "}; "
+    "return Array.isArray(r) ? r.map((o) => { "
+    "if (!obj(o)) return o; "
+    "let c = k === null ? o : Object.fromEntries(Object.entries(o).filter(([x]) => k.includes(x))); "
+    "for (const p of d) c = cut(c, p); "
+    "return c; "
+    "}) : r; "
+    "})"
+)
+STRING = r'"(?:[^"\\]|\\.)*"'
+NAMES = rf"\[(?:{STRING}(?:, {STRING})*)?\]"
+TRIM_CALL = rf"{re.escape(TRIM_HEAD)}\({PATH}, (?:null|{NAMES}), \[(?:{NAMES}(?:, {NAMES})*)?\]\)"
+ENTRY = rf"{NAME}: (?:{PATH}|{CONSTANT}|{TRIM_CALL})"
 PATH_RE = re.compile(PATH)
 OBJECT_RE = re.compile(rf"\(\{{(?: {ENTRY}(?:, {ENTRY})* )?\}}\)")
 # A whole body read from a step that goes on: the path, then `?? {}` for a step that stopped and left no object (GW20).
@@ -216,7 +241,16 @@ class Builder:
             return "flow_input.iter.value" + suffix
         return self.locate(head, scope) + suffix
 
+    def trimmed(self, v, scope, now_id):
+        """The trimmed form of a loop (#276): the records the path gives, read as any path is, then cut by TRIM_HEAD (the rules of
+        project_records.py). keep and drop are the file's own constants, drop with each dotted path split into its parts."""
+        keep = "null" if v.get("keep") is None else json.dumps(v["keep"])
+        drop = json.dumps([path.split(".") for path in v.get("drop") or []])
+        return f"{TRIM_HEAD}({self.path(v['path'], scope, now_id)}, {keep}, {drop})"
+
     def value(self, v, scope, now_id):
+        if isinstance(v, dict) and "path" in v:
+            return self.trimmed(v, scope, now_id)
         if isinstance(v, dict):
             if set(v) != {"value"} or isinstance(v["value"], (dict, list)):
                 raise ValueError(f"a constant is {{\"value\": <text, number, true, false or null>}}, not {v!r}")
@@ -256,9 +290,11 @@ class Builder:
                 raise ValueError(f"the key {key!r} of an input map is not a plain name")
             if key in drop:
                 continue
-            if self.did_not_run(v, scope):
+            at = v["path"] if isinstance(v, dict) and "path" in v else v  # the loop of a trimmed form reads as any path
+            if self.did_not_run(at, scope):
                 # GW37: an entry that did not run reads null, and a path into it leaves its key out, as in the interpreter
-                if "." not in v:
+                # (the trimmed form of null is null)
+                if "." not in at:
                     pairs.append(f"{key}: null")
                 continue
             pairs.append(f"{key}: {self.value(v, scope, now_id)}")
