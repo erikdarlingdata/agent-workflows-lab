@@ -1,6 +1,6 @@
 """Parity of the LangGraph change review (engines/langgraph/change_review.py, #147 part 7) with the reference driver, case by case.
 
-For each of the 21 cases of engines/change-review/tests/parity.json (the 20 of flow_driver.CASES and the second run of the night after a
+For each of the 28 cases of engines/change-review/tests/parity.json (the 27 of flow_driver.CASES and the second run of the night after a
 first one, flow_driver.second_run_setup), flow_driver.play runs the case with flow_driver.run_flow replaced by one run of the graph:
 the case's environment of the driver (a fresh replay of the change night, the runner config, the steps), the driver's LedgerStub and
 its normalized row. The graph runs over a test runner that does what run_flow's `step` and `local_step` do: step_runner.run_step for
@@ -224,14 +224,19 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
             except d.LedgerError as e:
                 return {"output": {"status": "error", "continue": False, "messages": [str(e)]}, "continue": False, "exit_code": 1}
             return {"output": answer, "continue": True, "exit_code": 0}
+        if name == "investigation-step" and body.get("finding"):
+            # The recorded answer of the model for this finding (test data), written as agent_steps of the driver writes it.
+            env["models"].mkdir(parents=True, exist_ok=True)
+            model = env["case"].model or d.KEPT
+            (env["models"] / f"{body['finding']['id']}.json").write_text(json.dumps(model(body["finding"])), encoding="utf-8")
         if name in LOCAL_STEPS:
             doc = local_step(env, ledger, name, body)
         else:
-            http_status, doc = d.step_runner.run_step(env["steps"][name], name, json.dumps(body).encode("utf-8"), d.ROOT,
-                                                      config_path=env["runner_config"])
-            if http_status != 200:
-                raise RuntimeError(f"step {name} gave {http_status}: {doc.get('error')}")
-        calls.append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc["continue"]})
+            _, doc = d.step_runner.run_step(env["steps"][name], name, json.dumps(body).encode("utf-8"), d.ROOT,
+                                            config_path=env["runner_config"])
+            # A runner answer that is not 200 is not a stop: LangGraph's Runner hands the refusal body over, and the graph takes its
+            # `output` (null), as the driver's step does (round 1 of PR 247, field-1 M1).
+        calls.append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc.get("continue")})
         return doc
 
     def lite(tool, arguments):
@@ -339,7 +344,7 @@ def main():
     cases = [(c.name, c, {}) for c in d.CASES] + [(SECOND_RUN, d.CASES[0], {"after": d.second_run_setup})]
     failed = 0
     names = sorted(n for n, _, _ in cases)
-    good = names == sorted(want) and len(names) == 21
+    good = names == sorted(want) and len(names) == 28
     failed += not good
     print(f"FLAG cases {'PASS' if good else 'FAIL'}: {len(names)} cases, fixture {len(want)}")
     with mock.patch.object(d, "run_flow", run_graph):

@@ -10,8 +10,14 @@ process with ledger_step.sqlcmd_call over the stub, wrapped as the runner wraps 
 * Lite is a replay of lab-change-1 (engines/lite-replay), one fresh replay for each run, with the night folder changed by the case.
 * The ledger is a recording stub (LedgerStub), the one of the on-call driver. The driver sends it the calls of engines/change-review/
   cr_ledger.py (start_run, begin_step, finish_step) and the finish_run of ledger_step.pick_run_status, and records each answer.
-* The agent steps (12 and 13) are left out: `agent` of change-note is null, so a note says that no explanation was written. They have
-  their own tests (components/investigation-step, change-note).
+* The agent steps (12 and 13, #147 part 10b) run for a verdict whose `continue` is true, and only then (CR5: "After step 11, continue
+  false skips 12 and 13"): investigation-step with the verdict's `finding`, then morning-check-check-input with `page` as the data, then
+  number-check on what it builds. The model is the recorded Claude CLI of engines/lite-replay, as the on-call driver runs it
+  (engines/oncall/tests/model_wrapper.py as it is): the answer of each case is test data written into a folder of the case, and the
+  step runner's checks (schema, echo of the finding, tool data) and the number check run on it for real. `agent` of change-note is
+  {summary, proposed_fix, number_check}: `proposed_fix` is the `what` of the answer's fix, and `number_check` is null when the check
+  did not run. It is null when no agent ran or the agent step gave no write-up, and the note then says so (the investigation step and
+  the note have their own tests, components/investigation-step and change-note). A failed agent step never fails the set (CR6).
 * The components change-candidates, change-samples, change-verdict and change-note have entries in steps.json and steps-no-server.json
   (the driver reads the second). The driver runs the run report step through write_run_report_to.py, and the note step in this
   process, so that no file lands under reports/.
@@ -303,10 +309,74 @@ class Case:
     """One case of the fixture: its name and how the night folder is changed. `runner` changes the runner config that the steps read
     (the token command, for a client of Lite that cannot start). `body_edit` is (step name, function of the body): the body that the
     driver sends to that step is changed first, so the real step answers the input it was given. `step_edit` is (step name, function of
-    the step's entry in the step runner's list): a step whose process ends with no output."""
+    the step's entry in the step runner's list): a step whose process ends with no output. `model` is the recorded answer of the agent
+    step (a function of the finding, see agent_answer), the one that keeps its text when it is left out."""
 
-    def __init__(self, name, mutate=None, runner=None, body_edit=None, step_edit=None):
-        self.name, self.mutate, self.runner, self.body_edit, self.step_edit = name, mutate, runner, body_edit, step_edit
+    def __init__(self, name, mutate=None, runner=None, body_edit=None, step_edit=None, model=None):
+        self.name, self.mutate, self.runner, self.body_edit, self.step_edit, self.model = name, mutate, runner, body_edit, step_edit, model
+
+
+def agent_answer(summary):
+    """The recorded answer of the model for a change finding, from its summary (test data, made up). It reads the config reads of the
+    finding's server for the finding's window, as the agent of the flow would, and cites them. Every number of the summary that is
+    not 50 or 5 (the setting's values) is a number that no read holds."""
+    def answer(finding):
+        window = {"server_name": finding["server"], "hours_back": 48, "as_of": finding["window_end"]}
+        return {"tool_calls": [{"tool": "get_server_config_changes", "arguments": window}],
+                "answer": {"finding_id": finding["id"], "server": finding["server"], "window_start": finding["window_start"],
+                           "window_end": finding["window_end"], "status": "ok", "summary": summary.format(server=finding["server"]),
+                           "evidence": [{"tool": "get_server_config_changes", "field": "old_value_in_use", "value": 50},
+                                        {"tool": "get_server_config_changes", "field": "new_value_in_use", "value": 5}],
+                           "proposed_fix": {"what": "Set cost threshold for parallelism back to 50 and compare the CXPACKET waits.",
+                                            "why": "The setting went from 50 to 5, and more queries run in parallel at 5.",
+                                            "how_to_test": "On a copy, set it to 50 and replay the same load: if CXPACKET waits do not fall, "
+                                                           "the change did not cause them."}}}
+    return answer
+
+
+# The three recorded answers of #147 section 7's agent cases. The first holds only numbers that the reads hold, the second one that no
+# read holds (7777), and the third says that nothing moved while the check says regression.
+KEPT = agent_answer("Cost threshold for parallelism was changed from 50 to 5 on {server}. CXPACKET wait time per second rose after "
+                    "the change, and the other waits did not.")
+INVENTED = agent_answer("Cost threshold for parallelism was changed from 50 to 5 on {server}. CXPACKET wait time per second rose "
+                        "by 7777 ms after the change.")
+CONTRADICTS = agent_answer("Nothing moved after the change on {server}: every wait stayed where it was. The setting went from 50 to 5 "
+                           "and no wait time changed.")
+
+
+def without_a_summary(finding):
+    """The recorded answer of KEPT with no `summary`, which schema.json requires: the step runner gives status error, no write-up
+    (`result` null) and continue false."""
+    recorded = KEPT(finding)
+    del recorded["answer"]["summary"]
+    return recorded
+
+
+def stopped_with_a_summary(finding):
+    """The recorded answer of KEPT with status `error` and its summary: the schema allows it (it asks for a summary whatever the
+    status), so the step has a write-up and continue false."""
+    recorded = KEPT(finding)
+    recorded["answer"]["status"] = "error"
+    return recorded
+
+
+
+def with_a_timeout(entry):
+    """A step that does not end inside its time: the runner kills it after a second and answers 504 with no output."""
+    return {**entry, "command": ["python", "-c", "import time; time.sleep(60)"], "timeout_seconds": 1}
+
+
+def with_an_error_answer(entry):
+    """A step that answers status error with continue false and exits 1, as number-check does when the check itself fails."""
+    code = "import json, sys; print(json.dumps({'status': 'error', 'continue': False, 'unsupported': []})); sys.exit(1)"
+    return {**entry, "command": ["python", "-c", code]}
+
+
+def with_a_cut_investigation(body):
+    """The investigation that check-input is given says its tool data was cut: check-input answers unavailable with continue false,
+    so there is no input for the number check."""
+    body["investigation"]["tool_data_truncated"] = True
+    return body
 
 
 CASES = [
@@ -335,6 +405,20 @@ CASES = [
     Case("server-list-failed", body_edit=("morning-check-list-servers", with_a_failed_list)),
     # A night of three servers (#147 part 10a): the first and the last have no change, the one between has the set.
     Case("three-servers-the-middle-has-a-set", mutate=with_a_set_between_servers_without_a_change),
+    # The agent cases of #147 section 7 (part 10b). "noted" is the case of an agent text that the note keeps (the regression row, whose
+    # answer holds only numbers of the data), so these two are the cases that the first does not cover: an answer with a number that no
+    # read holds (the note says the number check failed), and a text that says nothing moved under a regression verdict.
+    Case("agent-invented-number", model=INVENTED),
+    Case("agent-contradicts-the-verdict", model=CONTRADICTS),
+    # The agent steps that fail or write nothing (CR8 on #147, round 1 of PR 247): a failed agent step never fails the set (CR6), so
+    # each of these still ends noted, and the note says why it has no explanation. Each differs from "noted" in the agent step alone.
+    Case("agent-no-write-up", model=without_a_summary),
+    Case("agent-stopped-with-a-summary", model=stopped_with_a_summary),
+    Case("agent-check-input-stops", body_edit=("morning-check-check-input", with_a_cut_investigation)),
+    # Round 1 of PR 247 (field-1): the runner answers 504 for the investigation step (not a 200, so the step gave no output: agent is
+    # null and the set is not failed), and number-check answers an error (the note says the number check failed).
+    Case("agent-step-times-out", step_edit=("investigation-step", with_a_timeout)),
+    Case("agent-number-check-errors", step_edit=("number-check", with_an_error_answer)),
 ]
 
 
@@ -352,7 +436,7 @@ def environment(case, tmp, kind="note", reports=None):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     runner_config = tmp / "runner.json"
     runner_doc = {"lite_mcp_url": url, "lite_token_command": [sys.executable, "-c", f"print('{TOKEN}')"],
-                  "claude_command": [sys.executable, "-c", "pass"], "model": "replay"}
+                  "claude_command": [sys.executable, str(ROOT / "engines" / "oncall" / "tests" / "model_wrapper.py")], "model": "replay"}
     if case.runner:
         case.runner(runner_doc)
     runner_config.write_text(json.dumps(runner_doc), encoding="utf-8")
@@ -362,11 +446,14 @@ def environment(case, tmp, kind="note", reports=None):
     if case.step_edit:
         steps[case.step_edit[0]] = case.step_edit[1](dict(steps[case.step_edit[0]]))
     reports = Path(reports) if reports else tmp / "reports"
-    env = {"CR_NOTE_DIR": str(reports / "notes"), "CR_RUN_REPORT_DIR": str(reports / "runs")}
+    # The answers of the model: replay_claude reads nights/<night>/model/<component>/<finding id>.json under ONCALL_MODEL_ROOT (the
+    # wrapper of the on-call driver), with the case's name as the night, so each case has its own folder.
+    env = {"CR_NOTE_DIR": str(reports / "notes"), "CR_RUN_REPORT_DIR": str(reports / "runs"), "ONCALL_MODEL_ROOT": str(tmp / "models"),
+           "LITE_REPLAY_NIGHT": case.name}
     try:
         with mock.patch.dict(os.environ, env):
             yield {"url": url, "steps": steps, "runner_config": runner_config, "reports": reports, "tmp": tmp, "case": case,
-                   "kind": kind}
+                   "kind": kind, "models": tmp / "models" / case.name / "model" / "investigation-step"}
     finally:
         server.shutdown()
         server.server_close()
@@ -416,11 +503,12 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         else:
             http_status, doc = step_runner.run_step(steps[name], name, json.dumps(body).encode("utf-8"), ROOT,
                                                     config_path=env["runner_config"])
-        if http_status != 200:
-            raise RuntimeError(f"step {name} gave {http_status}: {doc.get('error')}")
-        run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc["continue"]})
+        # A runner answer that is not 200 (503: the step cannot run, 504: it timed out) is a step that gave no output, as the engines read
+        # it: n8n's HTTP node has Never Error and LangGraph's Runner hands the refusal body over, and both take `output` (null) from it.
+        # So a failed agent step never fails the set (CR6, round 1 of PR 247, field-1 M1), and the row holds a null answer and no `continue`.
+        run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc.get("continue")})
         state["last"] = doc
-        return doc["output"]
+        return doc["output"] if http_status == 200 else None
 
     def ledger_call(body):
         """The answer of a ledger call that was answered, or None for an error. A call whose answer is not an object with status ok
@@ -547,6 +635,35 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
             return {"status": "error", "continue": False}
         return gate_of(step("collection-health-gate", mapped["gate_input"]))
 
+    def agent_steps(verdict):
+        """Steps 12 and 13 for one verdict, as the on-call driver runs them: investigation-step with the finding, then check-input with
+        the page of the verdict as the data, then number-check. Returns the `agent` of change-note: {summary, proposed_fix,
+        number_check}. `agent` is None when no agent ran or the answer has no summary (the note says so). An answer with status `error`
+        and a summary keeps the summary, with a null number_check (the investigation did not continue). number_check is None whenever
+        the check did not run: the investigation did not continue, or check-input gave no input for it."""
+        finding = verdict["finding"]
+        if finding:
+            env["models"].mkdir(parents=True, exist_ok=True)
+            model = env["case"].model or KEPT
+            (env["models"] / f"{finding['id']}.json").write_text(json.dumps(model(finding)), encoding="utf-8")
+        investigation = step("investigation-step", {"finding": finding})
+        result = (investigation or {}).get("result")  # the runner's output: the write-up is under `result`
+        summary = result.get("summary") if isinstance(result, dict) else None
+        if not isinstance(summary, str):
+            return None
+        fix = (result.get("proposed_fix") or {}).get("what")
+        number_check = None
+        if investigation.get("continue") is True:
+            if "number_check_skipped" in plants:
+                number_check = {"status": "ok", "continue": True, "unsupported": []}
+            else:
+                checked = step("morning-check-check-input", {"finding": {"server": finding["server"], "data": verdict["page"],
+                                                                         "investigate": {"finding": finding}},
+                                                             "investigation": investigation})
+                if (checked or {}).get("continue") is True:
+                    number_check = step("number-check", checked["number_check_input"])
+        return {"summary": summary, "proposed_fix": fix, "number_check": number_check}
+
     def review(server, item):
         """One set: begin_step, the reads and checks, the note, finish_step. Returns False when the run must end."""
         key = item["change_key"]
@@ -587,8 +704,16 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         verdict = step("change-verdict", analysis)
         if (verdict or {}).get("status") != "ok":
             return done("step_failed")
+        # Steps 12 and 13 run only for a verdict that continued (CR5). The plants: an agent for a verdict that did not continue (its
+        # finding is null, so the investigation step answers precondition), a note that gets no agent after a continuing verdict, and
+        # a number check that is skipped while the text is kept.
+        agent = None
+        if verdict.get("continue") is True or "agent_for_no_continue" in plants:
+            agent = agent_steps(verdict)
+        if "agent_dropped" in plants:
+            agent = None
         note = step("change-note", {"server": server, "as_of": state["as_of"], "set": item, "gates": gates, "verdict": verdict,
-                                    "agent": None})
+                                    "agent": agent})
         if (note or {}).get("status") != "ok":
             return done("step_failed")
         # The note step ends the claim itself (CR3): it gets the run key and the number of the claim, and no engine call is between.
