@@ -89,6 +89,24 @@ The rule (GW38): the checker refuses every id that any engine keeps for itself, 
 | windmill | `arm<N>_export` (`arm1_export`, `arm2_export` and so on) | the module that exports the ids of a numbered arm in `build()` |
 | n8n | `Schedule`, `Stopped` | the node names of `engines/n8n/generate.py` that are one word. Every other node name of the generator holds a space or a comma, which an id cannot |
 
+### An id that is another id plus a suffix of the Windmill builder (#277)
+
+`engines/windmill/workflow_flow.py` makes some module ids from the id of an entry and a suffix of its own, and a flow holds one module of each id. The checker refuses an id that equals another id of the same file plus a suffix that the builder gives that other entry (`a` with a `when` and `a_skipped`, in either order). The table is `WINDMILL_ID_SUFFIXES` in `check_workflow.py`, and a suffix is given only to the kind of entry in the second column, so `submit` and `submit_effect` still pass. `<N>` is any number.
+
+| Suffix | Kind of entry that gets it |
+|---|---|
+| `_now` | a step whose `in` holds `$now` |
+| `_call` | a step or tool with a `when` |
+| `_skipped` | any entry with a `when` |
+| `_loop` | a `for_each` with a `key`, a `collect` or a `when` |
+| `_keyed` | a `for_each` with a `when` and a `key` or a `collect` |
+| `_record<N>` | a `for_each` |
+| `_continues` | a step that stops its list (`on_false` stop or end, the default), and an `effect` |
+| `_stopped<N>` | a step that stops its list, and is not inside a `for_each` or an `effect.around` |
+| `_stopped`, `_key`, `_begin`, `_finish`, `_end<N>` | an `effect` |
+| `_began` | an `effect` with a `when` |
+| `_release<N>`, `_finish_failed<N>`, `_finish_failed<N>_skipped`, `_finish_failed<N>_if` | an `effect` with `release_on` and an `around` entry that stops its list |
+
 A name that an engine makes from an id of the file is not on the list. The n8n names hold a comma (`<id>, loop`), so no id can meet them. A Windmill module id such as `<id>_skipped` meets another id only when two ids of one file differ by that suffix, and the builder refuses that file as a second guard (`module()` in `workflow_flow.py`). The checker does not yet refuse it.
 
 ## Limits
