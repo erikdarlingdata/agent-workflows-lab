@@ -1342,6 +1342,16 @@ class RuleCases(unittest.TestCase):
         self.assertTrue(self.planted(lambda f: transforms(find(f, "blocking")).update(is_error_fails={"type": "static", "value": True}),
                                      setting_problems))
 
+    def test_plant_a_timeout_and_a_credential_that_differ_are_caught_by_the_setting_rule(self):
+        # the table of settings is the one the hand flow had: a call whose timeout or variable is another is a call to look at
+        self.assertEqual(transforms(find(self.FLOW, "window"))["timeout_seconds"], {"type": "static", "value": 60})
+        self.assertTrue(self.planted(lambda f: transforms(find(f, "list")).update(timeout_seconds={"type": "static", "value": 61}),
+                                     setting_problems))
+        self.assertTrue(self.planted(lambda f: transforms(find(f, "window")).update(timeout_seconds={"type": "static", "value": 330}),
+                                     setting_problems))
+        self.assertTrue(self.planted(lambda f: transforms(find(f, "window")).update(runner_key={"type": "static", "value": "$var:f/lab/lite_mcp_token"}),
+                                     setting_problems))
+
     def test_plant_a_whole_body_with_no_default_is_caught_by_the_whole_body_rule(self):
         def bare(flow):
             body = transforms(find(flow, "gate"))["body"]
