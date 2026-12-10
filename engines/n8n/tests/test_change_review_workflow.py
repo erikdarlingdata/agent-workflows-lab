@@ -144,11 +144,19 @@ def play(workflow, case, **options):
 
 def case_row(wf, name):
     """The row of the case, made by the export, against the row of the fixture."""
-    if name == "second-run-already-reviewed":
-        got = play(wf, d.CASES[0], after=d.second_run_setup)
-    else:
-        got = play(wf, next(c for c in d.CASES if c.name == name))
-    return [] if d.compact(got) == PARITY["cases"][name] else [oncall.where(d.compact(got), PARITY["cases"][name])]
+    options = {"after": d.second_run_setup} if name == "second-run-already-reviewed" else {}
+    case = d.CASES[0] if name == "second-run-already-reviewed" else next(c for c in d.CASES if c.name == name)
+    got = play(wf, case, **options)
+    if d.compact(got) == PARITY["cases"][name]:
+        return []
+    # JavaScript writes 3.0 as 3, so a number that went through the export and came back to a step is an int where the driver has a float,
+    # and the text of a long part (a digest in the fixture) differs by those characters. The row is then compared with the row of the
+    # reference driver, run live, with every JSON text read as the document it holds (oncall.canon) and 3 equal to 3.0. That row is the
+    # one the fixture holds, so the fixture is checked against the driver first.
+    want = d.play(case, **options)
+    if d.compact(want) != PARITY["cases"][name]:
+        return [f"the reference driver no longer makes the row of parity.json: {oncall.where(d.compact(want), PARITY['cases'][name])}"]
+    return oncall.differences(name, got, want)
 
 
 def case_static(wf):
