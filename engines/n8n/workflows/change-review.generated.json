@@ -4102,7 +4102,7 @@
         "url": "http://host.docker.internal:5199/steps/change-review-write-run-report",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": null?.sets }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": null }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -4142,7 +4142,7 @@
           "conditions": [
             {
               "id": "bc34f8f3-bde7-5268-90f5-1d978ca20ef7",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": null?.sets }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": null }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
