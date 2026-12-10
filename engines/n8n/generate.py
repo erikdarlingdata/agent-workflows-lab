@@ -723,6 +723,8 @@ def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES):
     reasons = check_workflow.evaluate(doc, steps, tools)
     if reasons:
         raise ValueError("the workflow file is refused: " + "; ".join(reasons))
+    if doc["ledger"].get("report_before_start") is True:
+        raise ValueError("ledger.report_before_start true is not generated yet: the n8n generator does not build it (#147 part 9 builds it)")
     if doc["workflow"].startswith("="):
         # the name is the webhook path, and n8n reads a parameter that starts with "=" as an expression
         raise ValueError(f"the workflow name {doc['workflow']!r} starts with '=', which n8n reads as an expression in the webhook path")

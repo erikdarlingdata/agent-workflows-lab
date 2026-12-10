@@ -49,7 +49,9 @@ TRIGGER_KEYS = ("schedule", "poll_minutes", "manual")
 LEDGER_KEYS = ("step", "start_after", "run_key")
 # GW21 and GW22a of #148 (#208): the paths of start_run's schedule fields (read at start_after, as run_key is), and the id of the step whose
 # whole answer finish_run sends as the run report (a step of report). A file may leave each out.
-LEDGER_OPTIONAL_KEYS = ("scheduled_for", "started_by", "report")
+LEDGER_OPTIONAL_KEYS = ("scheduled_for", "started_by", "report", "report_before_start")
+# GW37 of #148: report_before_start is true or false (default false), so it is not one of the keys that hold text.
+LEDGER_BOOL_KEYS = ("report_before_start",)
 LEDGER_START_PATHS = ("run_key", "scheduled_for", "started_by")
 # The workflows whose runs the ledger step ends failed when report is null: a copy of REPORT_WORKFLOWS in
 # engines/morning-check/ledger_step.py (that module is in a folder with a hyphen and imports the step runner's modules, so the
@@ -215,8 +217,13 @@ def check_file_shape(doc):
         elif len(set(keys)) != len(keys):
             problems.append(reason(rule, "input", "names a key twice"))
     if "ledger" in doc:
-        problems += object_keys_problems(rule, "ledger", doc["ledger"], LEDGER_KEYS, text_keys=LEDGER_KEYS + LEDGER_OPTIONAL_KEYS,
+        problems += object_keys_problems(rule, "ledger", doc["ledger"], LEDGER_KEYS,
+                                         text_keys=LEDGER_KEYS + tuple(k for k in LEDGER_OPTIONAL_KEYS if k not in LEDGER_BOOL_KEYS),
                                          optional=LEDGER_OPTIONAL_KEYS)
+        if isinstance(doc["ledger"], dict):
+            for key in LEDGER_BOOL_KEYS:
+                if key in doc["ledger"] and not isinstance(doc["ledger"][key], bool):
+                    problems.append(reason(rule, f"ledger.{key}", f"must be true or false, got {shown(doc['ledger'][key])}"))
         # GW25 (#227): the ledger step ends a run of these workflows failed when report is null, so a file without one fails every night.
         if isinstance(doc["ledger"], dict) and "report" not in doc["ledger"] and doc.get("workflow") in REPORT_WORKFLOWS:
             problems.append(reason(rule, "ledger.report", f"is required for workflow {doc['workflow']}: the ledger step ends a run with no report as failed"))
@@ -503,6 +510,11 @@ class Context:
             self.section_of[DECIDE_ID] = "then"
         ledger = doc.get("ledger")
         self.start_after = ledger.get("start_after") if isinstance(ledger, dict) else None
+        self.report_before_start = isinstance(ledger, dict) and ledger.get("report_before_start") is True  # GW37b
+        # Where start_after sits in parts (the number in `parts[2]`), for an effect inside a loop: that loop is a top-level entry of parts.
+        parts = doc.get("parts") if isinstance(doc.get("parts"), list) else []
+        part_ids = [e.get("id") if isinstance(e, dict) else None for e in parts]
+        self.start_after_index = part_ids.index(self.start_after) if self.start_after in part_ids else None
         keys = doc.get("input")
         # Only the text keys: file-shape refuses a list that holds a list or an object, and set() of one would crash first (#164).
         self.input_keys = set(k for k in keys if isinstance(k, str)) if isinstance(keys, list) else set()
@@ -646,8 +658,19 @@ def check_effect(entry, index, entries, outer, where, ctx, label="parts"):
             problems.append(reason(role, where, f"effect.around entry {name} has a when: the effect's own when skips its around entries"))
         if inner.get("on_false") == "go_on":
             problems.append(reason(role, where, f"effect.around entry {name} has on_false go_on: a stop there must reach finish_step"))
-    if label == "parts" and ctx.start_after in ids and ids.index(ctx.start_after) >= positions[0]:
-        problems.append(reason(role, where, f"effect.around starts at or before ledger.start_after ({ctx.start_after}): begin_step needs a started run"))
+    # `label` is the section name only for the section's own list: in a loop it is "<where of the loop>.do", so the section and the
+    # top-level entry of parts are read from `where`, which starts with them in both places.
+    top = re.match(r"parts\[(\d+)\]", where)
+    if top and ctx.start_after_index is not None:
+        # In a loop the effect runs when the loop does, so the loop's own place in parts is the one that must come after start_after.
+        at = positions[0] if label == "parts" else int(top.group(1))
+        if ctx.start_after_index >= at:
+            where_text = "effect.around starts" if label == "parts" else "effect.around is in a loop that runs"
+            problems.append(reason(role, where, f"{where_text} at or before ledger.start_after ({ctx.start_after}): begin_step needs a started run"))
+    # GW37b: an effect records its own step in a started run, and a run that stops before start_after never starts one.
+    if where.startswith("report") and ctx.report_before_start:
+        problems.append(reason(role, where, "an effect in report is refused when ledger.report_before_start is true: "
+                                            "a run that stops before start_after never starts, and an effect needs a started run"))
     scope = scope_at(entries, positions[0], outer)
     return problems + (resolve_path(effect["key"], scope, ctx, f"{where} effect.key", role) if "key" in effect else [])
 

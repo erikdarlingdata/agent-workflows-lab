@@ -17,6 +17,7 @@ import copy
 import json
 import re
 import sys
+import types
 import unittest
 from collections import deque
 from pathlib import Path
@@ -736,6 +737,31 @@ class Generated(unittest.TestCase):
         doc["parts"][1:3] = [dict(doc["parts"][1]), dict(doc["parts"][2], effect={"key": "list.x", "around": ["list"]})]
         with self.assertRaises(ValueError):
             generate.generate(doc)
+
+    def test_ledger_report_before_start_true_is_refused_until_part_9_generates_it(self):
+        # GW37 (#148): only the LangGraph interpreter reads the key. A file with it true must not generate a flow that runs as if it were false.
+        def refuses(module):
+            doc = copy.deepcopy(DOC)
+            doc["ledger"]["report_before_start"] = True
+            try:
+                module.generate(doc)
+            except ValueError as e:
+                return "report_before_start true is not generated yet" in str(e)
+            return False
+
+        self.assertTrue(refuses(generate))
+        doc = copy.deepcopy(DOC)
+        doc["ledger"]["report_before_start"] = False
+        self.assertEqual(generate.render(generate.generate(doc)), generate.render(EXPORT))  # false is the default: the same export
+        # the plant: the refusal taken out (the copy keeps its real path, which the checker's path is found from)
+        path = ROOT / "engines" / "n8n" / "generate.py"
+        text = path.read_text(encoding="utf-8")
+        old = 'if doc["ledger"].get("report_before_start") is True:'
+        self.assertEqual(text.count(old), 1)
+        module = types.ModuleType("generate_planted")
+        module.__file__ = str(path)
+        exec(compile(text.replace(old, "if False:"), str(path), "exec"), module.__dict__)
+        self.assertFalse(refuses(module))
 
     def test_a_workflow_name_that_starts_with_an_equals_sign_is_refused(self):
         doc = copy.deepcopy(DOC)

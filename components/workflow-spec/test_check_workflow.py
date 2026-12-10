@@ -118,6 +118,7 @@ FIXTURES = {
         "ledger.step: must be a non-empty string, got 5", "ledger.start_after: must be a non-empty string, got 5",
         "ledger.scheduled_for: must be a non-empty string, got 5", "ledger.started_by: must be a non-empty string, got ''",
         "ledger.report: must be a non-empty string, got None"]),
+    "file-shape--ledger-report-before-start": ("file-shape", ["ledger.report_before_start: must be true or false, got 1"]),
     "file-shape--approval-text": ("file-shape", ["approval.after: must be a non-empty string, got 5", "approval.check: must be a non-empty string, got 5", "approval.decide: must be a non-empty string, got 5"]),
     "file-shape--approval-then": ("file-shape", ["approval.then: must be a list of entries, got 'later'"]),
     "file-shape--deep": ("file-shape", ["file: lists and objects nest deeper than 32 levels"]),
@@ -166,6 +167,14 @@ FIXTURES = {
         "parts[3] (sub_effect): effect.around entry sub has a when", "parts[5] (alone_effect): effect.around entry alone has a when"]),
     "path-effect--around-go-on": ("path-effect", [
         "parts[2] (gate_effect): effect.around entry gate has on_false go_on", "parts[5] (pair_effect): effect.around entry second has on_false go_on"]),
+    # GW37b: with ledger.report_before_start true, an effect in report is refused (a run that never started has no run to record in)
+    # An effect in the do list of a loop of report is in report too: the loop's list is labelled by the loop, not by the section.
+    "path-effect--report-before-start": ("path-effect", [
+        "path-effect: report[1] (write_effect): an effect in report is refused when ledger.report_before_start is true",
+        "path-effect: report[2] (each).do[1] (note_effect): an effect in report is refused when ledger.report_before_start is true"]),
+    # An effect in a loop of parts runs when the loop does, so a loop at or before start_after has begin_step before start_run.
+    "path-effect--loop-before-start": ("path-effect", [
+        "path-effect: parts[1] (each).do[1] (note_effect): effect.around is in a loop that runs at or before ledger.start_after (begin)"]),
     "file-shape--report-morning-check": ("file-shape", ["file-shape: ledger.report: is required for workflow morning-check"]),
     "file-shape--report-oncall": ("file-shape", ["file-shape: ledger.report: is required for workflow oncall"]),
     "path-run-key--now": ("path-run-key", [
@@ -314,6 +323,18 @@ def dropping(target, text):
 
     def planted(*args, **kwargs):
         return [r for r in real(*args, **kwargs) if text not in r]
+
+    return planted
+
+
+def dropping_in_loops(target, text):
+    """The rule of the first round of GW31 and GW37b: it looked at the section's own list only, so an effect in a loop's do list
+    (where holds `.do[`) did not get the reason."""
+    real = getattr(cw, target)
+
+    def planted(*args, **kwargs):
+        where = args[4] if len(args) > 4 else kwargs["where"]
+        return [r for r in real(*args, **kwargs) if text not in r or ".do[" not in where]
 
     return planted
 
@@ -476,6 +497,13 @@ PLANTS = [
     ("file-shape", "an input list holding a list or an object crashes the Context", "Context", UnfilteredContext, "refused/file-shape--input-nested"),
     ("file-shape", "an input key with a trailing newline is accepted", "IDENT", OLD_IDENT, "refused/file-shape--input-newline"),
     ("file-shape", "ledger text keys are not tested", "object_keys_problems", without_text_keys("ledger"), "refused/file-shape--ledger-text"),
+    # GW37 of #148: ledger.report_before_start is true or false
+    ("file-shape", "a report_before_start that is not true or false is accepted", "check_file_shape",
+     dropping("check_file_shape", "ledger.report_before_start"), "refused/file-shape--ledger-report-before-start"),
+    ("file-shape", "report_before_start is refused as unknown", "LEDGER_OPTIONAL_KEYS", ("scheduled_for", "started_by", "report"),
+     "valid/file-shape--report-before-start"),
+    ("file-shape", "report_before_start false is refused as unknown", "LEDGER_OPTIONAL_KEYS", ("scheduled_for", "started_by", "report"),
+     "valid/file-shape--report-before-start-false"),
     ("file-shape", "approval text keys are not tested", "object_keys_problems", without_text_keys("approval"), "refused/file-shape--approval-text"),
     ("file-shape", "approval.then that is not a list is accepted", "check_file_shape", dropping("check_file_shape", "approval.then"), "refused/file-shape--approval-then"),
     ("file-shape", "a file nested too deep is read", "check_depth", NO_PROBLEMS, "refused/file-shape--deep"),
@@ -520,6 +548,12 @@ PLANTS = [
     ("path-effect", "an effect that is not an object is accepted", "check_effect", dropping("check_effect", "effect is an object"), "refused/path-effect--shape"),
     ("path-effect", "an around that names no entry is accepted", "check_effect", dropping("check_effect", "must name entries of this list"), "refused/path-effect--placement"),
     ("path-effect", "an around entry with a when is accepted", "check_effect", dropping("check_effect", "has a when"), "refused/path-effect--around-when"),
+    ("path-effect", "an effect in report is accepted with report_before_start true", "check_effect",
+     dropping("check_effect", "an effect in report is refused"), "refused/path-effect--report-before-start"),
+    ("path-effect", "an effect in a loop of report is accepted with report_before_start true", "check_effect",
+     dropping_in_loops("check_effect", "an effect in report is refused"), "refused/path-effect--report-before-start"),
+    ("path-effect", "an effect in a loop of parts at or before start_after is accepted", "check_effect",
+     dropping_in_loops("check_effect", "at or before ledger.start_after"), "refused/path-effect--loop-before-start"),
     ("path-effect", "an around entry with on_false go_on is accepted", "check_effect", dropping("check_effect", "has on_false go_on"), "refused/path-effect--around-go-on"),
     ("dollar-values", "a built-in value with a dot and no field is accepted", "dollar_value_problem", old_dollar_value_problem, "refused/dollar-values--empty-field"),
     ("ledger-start-after", "an entry inside a loop is not told apart from an unknown id", "is_id_of_file", lambda doc, name: False, "refused/ledger-start-after--loop"),
