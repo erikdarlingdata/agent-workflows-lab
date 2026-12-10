@@ -410,6 +410,15 @@ ANSWERS = {
 }
 
 
+# Part 8b of #148: the small file of the effect, on_false end and start_run's decision cases (not workflows/oncall.json)
+EFFECT_FILE = WINDMILL / "tests" / "effect_flow.json"
+LEDGER = "morning-check-run-ledger"
+
+
+def effect_doc():
+    return json.loads(EFFECT_FILE.read_text(encoding="utf-8"))
+
+
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
 class SmokeCases(unittest.TestCase):
     @classmethod
@@ -589,6 +598,186 @@ class SmokeCases(unittest.TestCase):
         self.assertRegex(rebuild["now"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertNotIn("resume_url", rebuild)
         self.assertEqual(set(rebuild), set(next(e for e in DOC["parts"] if e["id"] == "approvals")["in"]) - {"resume_url"})
+
+    # ---- part 8b of #148: the effect (GW31), on_false end (GW34) and start_run's decision (GW35), on a small file of the test's own
+    def effect_run(self, doc, ledger=None, **answers):
+        """The built flow of `doc` run with a fake runner. A runner call that has no answer here is answered ok. The ledger
+        answers every call from `ledger` (a dict of call name to answer) and else with ok: decision started, go, finished."""
+        said = {"start_run": ok(decision="started"), "begin_step": ok(decision="go", attempts=2), "finish_step": ok(),
+                "finish_run": ok(), **(ledger or {})}
+        base = {"morning-check-run-window": ok(key="k1"), LEDGER: lambda body: said[body["call"]]}
+        walk = Smoke(self.node, {**base, **answers})
+        try:
+            result = walk.modules(BUILDER.build(doc)["value"]["modules"], {}, {})
+            return walk, result, None
+        except Stopped as problem:
+            return walk, None, str(problem)
+
+    @staticmethod
+    def ledger_calls(walk):
+        return [b for s, b in walk.calls if s == LEDGER]
+
+    @staticmethod
+    def steps(walk):
+        return [s for s, _ in walk.calls if s != LEDGER]
+
+    def test_an_effect_sends_begin_step_before_its_entries_and_finish_step_finished_after_them_with_the_bodies_of_langgraph(self):
+        walk, _, failure = self.effect_run(effect_doc())
+        self.assertIsNone(failure)
+        calls = self.ledger_calls(walk)
+        self.assertEqual([c["call"] for c in calls], ["start_run", "begin_step", "finish_step", "finish_run"])
+        self.assertEqual(calls[1], {"call": "begin_step", "step_name": "oncall-submit", "effect_key": "submit:k1",
+                                    "stale_after_seconds": 900, "take_over_stale": 1, "run_key": "windmill:abc"})
+        self.assertEqual(calls[2], {"call": "finish_step", "effect_key": "submit:k1", "attempt": 2, "step_status": "finished",
+                                    "run_key": "windmill:abc"})
+        # begin_step comes before the entry and finish_step after it, and the entries after the effect run
+        order = [s if s != LEDGER else b["call"] for s, b in walk.calls]
+        self.assertEqual(order[order.index("begin_step"):order.index("finish_step") + 1], ["begin_step", "oncall-submit", "finish_step"])
+        self.assertEqual(self.steps(walk).count("number-check"), 2)
+        self.assertIsNone(calls[3]["stop"])
+        self.assertEqual(calls[3]["report"]["status"], "ok")
+        # take_over_stale and step_name come from the file when it sets them
+        doc = effect_doc()
+        doc["report"][1]["effect"].update(take_over_stale=0, step_name="lab-submit")
+        body = self.ledger_calls(self.effect_run(doc)[0])[1]
+        self.assertEqual((body["take_over_stale"], body["step_name"]), (0, "lab-submit"))
+
+    def test_a_begin_step_that_does_not_say_go_stops_the_run_and_the_entries_of_the_effect_do_not_run(self):
+        stopped = {"step": "submit_effect", "status": "ok"}
+        for decision, outcome in (("already_done", "already_submitted"), ("in_progress", "submit_in_progress"),
+                                  ("stale", "submit_in_progress")):
+            with self.subTest(decision=decision):
+                begin = {"status": "ok", "continue": False, "output": {"status": "ok", "continue": False, "decision": decision}}
+                walk, _, failure = self.effect_run(effect_doc(), {"begin_step": begin})
+                self.assertIsNone(failure)
+                self.assertEqual([c["call"] for c in self.ledger_calls(walk)], ["start_run", "begin_step", "finish_run"])
+                self.assertNotIn("oncall-submit", self.steps(walk))
+                finish = self.ledger_calls(walk)[-1]
+                self.assertEqual(finish["stop"], {**stopped, "outcome": outcome})
+                self.assertIsNone(finish["report"])  # the stop ends the report list, so `after` did not run
+                self.assertEqual(self.steps(walk).count("number-check"), 1)
+        # a refused begin_step, no answer, and a decision that is not known stop with ledger_failed, which fails the run
+        unknown = {"status": "ok", "continue": False, "output": {"status": "ok", "continue": False, "decision": "later"}}
+        refused = {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "outcome": "unavailable"}}
+        for name, begin in (("unknown", unknown), ("refused", refused), ("no answer", {"error": {"message": "x"}})):
+            with self.subTest(begin=name):
+                walk, _, failure = self.effect_run(effect_doc(), {"begin_step": begin})
+                self.assertEqual(self.ledger_calls(walk)[-1]["stop"], {"step": "submit_effect", "status": "error", "outcome": "ledger_failed"})
+                self.assertRegex(failure, "submit_effect stopped the run with status error")
+                self.assertNotIn("oncall-submit", self.steps(walk))
+
+    def test_a_stop_in_release_on_sends_finish_step_failed_and_any_other_stop_sends_none(self):
+        def submit(outcome):
+            return {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "outcome": outcome}}
+        for outcome in ("submit_refused", "bad_input"):
+            with self.subTest(outcome=outcome):
+                walk, _, failure = self.effect_run(effect_doc(), **{"oncall-submit": submit(outcome)})
+                calls = self.ledger_calls(walk)
+                self.assertEqual([c["call"] for c in calls], ["start_run", "begin_step", "finish_step", "finish_run"])
+                self.assertEqual(calls[2], {"call": "finish_step", "effect_key": "submit:k1", "attempt": 2, "step_status": "failed",
+                                            "run_key": "windmill:abc"})
+                self.assertEqual(calls[3]["stop"], {"step": "submit", "status": "error", "outcome": outcome})
+                self.assertRegex(failure, "submit stopped the run with status error")
+        # the effect may have happened: the key stays begun, whatever the stop is
+        for name, answer in (("another outcome", submit("submit_unknown")), ("no outcome", submit(None)),
+                             ("no output", {"status": "error", "continue": False}), ("no answer", {"error": {"message": "x"}})):
+            with self.subTest(stop=name):
+                walk, _, _ = self.effect_run(effect_doc(), **{"oncall-submit": answer})
+                self.assertEqual([c["call"] for c in self.ledger_calls(walk)], ["start_run", "begin_step", "finish_run"])
+                self.assertEqual(self.ledger_calls(walk)[-1]["stop"]["step"], "submit")
+
+    def test_a_finish_step_the_ledger_refuses_ends_the_run_with_ledger_failed_after_a_finish_and_after_a_release(self):
+        refused = {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "outcome": "unavailable"}}
+        ledger_failed = {"step": "submit_effect", "status": "error", "outcome": "ledger_failed"}
+        walk, _, failure = self.effect_run(effect_doc(), {"finish_step": refused})
+        self.assertEqual(self.ledger_calls(walk)[-1]["stop"], ledger_failed)
+        self.assertRegex(failure, "submit_effect stopped the run with status error")
+        self.assertEqual(self.steps(walk).count("number-check"), 1)  # `after` did not run
+        released = {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "outcome": "submit_refused"}}
+        walk, _, failure = self.effect_run(effect_doc(), {"finish_step": refused}, **{"oncall-submit": released})
+        self.assertEqual(self.ledger_calls(walk)[-1]["stop"], ledger_failed)
+        self.assertIsNotNone(failure)
+
+    def test_a_when_on_an_effect_skips_the_whole_effect_and_the_entries_after_it_still_run(self):
+        doc = effect_doc()
+        doc["report"][1]["when"] = "prepare"
+        for goes_on, calls in ((False, ["start_run", "finish_run"]), (True, ["start_run", "begin_step", "finish_step", "finish_run"])):
+            with self.subTest(prepare_goes_on=goes_on):
+                prepare = ok() if goes_on else {"status": "empty", "continue": False, "output": {"continue": False, "outcome": "no_request"}}
+                walk, _, failure = self.effect_run(doc, **{"number-check": prepare})
+                self.assertIsNone(failure)
+                self.assertEqual([c["call"] for c in self.ledger_calls(walk)], calls)
+                self.assertEqual("oncall-submit" in self.steps(walk), goes_on)
+                self.assertEqual(self.steps(walk).count("number-check"), 2)  # `after` runs either way
+        # the stop of `prepare` is a stop of parts, and report runs: `after` ran after the skipped effect
+        walk, _, _ = self.effect_run(doc, **{"number-check": {"status": "empty", "continue": False, "output": {"continue": False}}})
+        self.assertEqual(self.ledger_calls(walk)[-1]["stop"]["step"], "prepare")
+        self.assertIn("number-check", self.steps(walk)[self.steps(walk).index("number-check") + 1:])
+
+    def test_a_stop_of_an_entry_with_on_false_end_goes_to_finish_run_with_no_report_and_runs_no_entry_of_report(self):
+        clean = {"status": "empty", "continue": False, "output": {"continue": False, "outcome": "no_gate"}}
+        walk, _, failure = self.effect_run(effect_doc(), **{"collection-health-gate": clean})
+        self.assertIsNone(failure)
+        self.assertEqual(self.steps(walk), ["morning-check-run-window", "collection-health-gate"])
+        calls = self.ledger_calls(walk)
+        self.assertEqual([c["call"] for c in calls], ["start_run", "finish_run"])
+        self.assertEqual(calls[1]["stop"], {"step": "gate", "status": "empty", "outcome": "no_gate"})
+        self.assertIsNone(calls[1]["report"])
+        # an end stop that is a failure still ends the run failed, after finish_run
+        failed = {"status": "error", "continue": False}
+        walk, _, failure = self.effect_run(effect_doc(), **{"collection-health-gate": failed})
+        self.assertRegex(failure, "gate stopped the run with status error")
+        self.assertEqual(self.steps(walk), ["morning-check-run-window", "collection-health-gate"])
+        # the same stop with the default on_false goes on to report, as before
+        doc = effect_doc()
+        del doc["parts"][1]["on_false"]
+        walk, _, _ = self.effect_run(doc, **{"collection-health-gate": clean})
+        self.assertIn("oncall-submit", self.steps(walk))
+        self.assertIsNotNone(self.ledger_calls(walk)[-1]["report"])
+        # a stop of another entry (`prepare`, no end) goes on to report in the file that has an end entry
+        walk, _, _ = self.effect_run(effect_doc(), **{"number-check": {"status": "empty", "continue": False, "output": {"continue": False}}})
+        self.assertIn("oncall-submit", self.steps(walk))
+        self.assertEqual(self.ledger_calls(walk)[-1]["stop"]["step"], "prepare")
+
+    def test_an_end_stop_at_an_around_entry_keeps_the_finish_step_rule_of_the_effect_and_then_ends_the_run(self):
+        def claim(outcome):
+            return {"status": "ok", "continue": False, "output": {"status": "ok", "continue": False, "outcome": outcome}}
+        doc = effect_doc()
+        doc["parts"] = [doc["parts"][0], {"id": "claim", "step": "oncall-claim", "in": "window.output", "on_false": "end"},
+                        {"id": "claim_effect", "effect": {"key": "window.output.key", "around": ["claim"], "stale_after_seconds": 900,
+                                                          "stops": {"already_done": "done", "in_progress": "busy"},
+                                                          "release_on": ["claim_refused"]}}]
+        doc["report"] = [{"id": "after", "step": "number-check"}]
+        walk, _, failure = self.effect_run(doc, **{"oncall-claim": claim("claim_refused")})
+        self.assertIsNone(failure)
+        calls = self.ledger_calls(walk)
+        self.assertEqual([c["call"] for c in calls], ["start_run", "begin_step", "finish_step", "finish_run"])
+        self.assertEqual(calls[1]["effect_key"], "k1")
+        self.assertEqual((calls[2]["step_status"], calls[2]["attempt"]), ("failed", 2))
+        self.assertEqual(calls[3]["stop"], {"step": "claim", "status": "ok", "outcome": "claim_refused"})
+        self.assertIsNone(calls[3]["report"])
+        self.assertNotIn("number-check", self.steps(walk))
+        walk, _, _ = self.effect_run(doc, **{"oncall-claim": claim("something_else")})
+        self.assertEqual([c["call"] for c in self.ledger_calls(walk)], ["start_run", "begin_step", "finish_run"])
+        self.assertNotIn("number-check", self.steps(walk))
+
+    def test_start_run_that_answers_already_succeeded_ends_the_run_there_with_that_outcome_and_the_other_decisions_go_on(self):
+        succeeded = {"status": "ok", "continue": False, "output": {"status": "ok", "continue": False, "decision": "already_succeeded"}}
+        walk, result, failure = self.effect_run(effect_doc(), {"start_run": succeeded})
+        self.assertIsNone(failure)
+        self.assertEqual(self.steps(walk), ["morning-check-run-window"])
+        self.assertEqual([c["call"] for c in self.ledger_calls(walk)], ["start_run"])
+        self.assertEqual(result["stopped"], "already_succeeded")
+        self.assertEqual(result["stop"], {"step": "start_run", "status": "ok", "outcome": "already_succeeded"})
+        for decision in ("started", "restarted", "resumed"):
+            with self.subTest(decision=decision):
+                walk, result, failure = self.effect_run(effect_doc(), {"start_run": ok(decision=decision)})
+                self.assertIsNone(failure)
+                self.assertEqual([c["call"] for c in self.ledger_calls(walk)][-1], "finish_run")
+        # the morning check ends the same way
+        said = {"start_run": succeeded}
+        walk = self.run_flow(BUILDER.build(DOC), {"run-ledger": lambda body: said.get(body["call"], ok())})
+        self.assertEqual([s for s, _ in walk.calls], ["morning-check-run-window", "run-ledger"])
 
 
 # GW28 and GW29 of #243: a check that refused an answer, then an answer whose check did not run for its size or got no answer,
