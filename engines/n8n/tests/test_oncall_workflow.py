@@ -691,6 +691,9 @@ def reroute(src, out, dst):
 
 
 # (what the plant changes, the change, the case that must fail)
+# The `!object(answer) ? none :` check of the failed-log expression (#218) has no plant: for an answer that JSON can give (null, a list, text,
+# a number, true) every read after it (`output`, `stderr_tail`, `error` of a non-object) gives undefined, so the expression gives the no-line
+# text with the check removed too, and no answer can tell the two apart.
 PLANTS = [
     ("the lease is 300 seconds", body_replace("Begin submit", "stale_after_seconds: 900", "stale_after_seconds: 300"), ("row", "submitted-report")),
     ("a stale claim is not taken over", body_replace("Begin submit", "take_over_stale: 1", "take_over_stale: 0"), ("row", "submitted-report")),
@@ -702,7 +705,7 @@ PLANTS = [
     ("the gate is ignored", condition_replace("Gate passed?", "$('Gate').first().json.output?.continue === true", "true"), ("row", "collector-gap")),
     ("the gate is not given to the report", body_replace("Report", "gate: $('Gate').first().json.output ?? null", "gate: null"), ("row", "collector-gap")),
     ("the number check is skipped", reroute("Check passed?", 0, "Report"), ("row", "invented-number")),
-    ("the collection logs are not merged into the entry", body_replace("Lite to gate input", "r.collector, ($json.logs[i] ?? {}).output?.collection_log ??", "r.collector, null ??"), ("row", "submitted-report")),
+    ("the collection logs are not merged into the entry", body_replace("Lite to gate input", "r.collector, ((g) => g && (typeof g !== 'object' || Object.keys(g).length) ? g : null)(($json.logs[i] ?? {}).output?.collection_log) ??", "r.collector, null ??"), ("row", "submitted-report")),
     ("a log is read by an index and ?. as n8n 2.50.7 read as undefined", body_replace("Lite to gate input", "($json.logs[i] ?? {}).output?.collection_log", "$json.logs[i]?.output?.collection_log"), ("static", None)),
     ("a refused claim goes on", condition_replace("Claimed?", "$json.output?.continue === true", "true"), ("row", "already-claimed")),
     ("an empty poll goes on", condition_replace("Request picked?", "$json.output?.continue === true", "true"), ("row", "second-run-no-open-request")),
@@ -741,7 +744,6 @@ PLANTS = [
     ("the line is cut at 1225", log_replace(".slice(0, 1224)", ".slice(0, 1225)"), ("failedlogs", None)),
     ("blank messages are not filtered", log_replace("typeof m === 'string' && !blank(m)", "typeof m === 'string'"), ("failedlogs", None)),
     ("blank lines of stderr_tail are not filtered", log_replace(".filter((l) => !blank(l))", ""), ("failedlogs", None)),
-    ("the non-object check is removed", log_replace("!object(answer) ? none : ", ""), ("failedlogs", None)),
     ("error.message is read as the error", log_replace("error = answer?.error)", "error = answer?.error?.message ?? answer?.error)"),
      ("failedlogs", None)),
     ("an empty collection_log is kept", log_replace("((g) => g && (typeof g !== 'object' || Object.keys(g).length) ? g : null)(($json.logs[i] ?? {}).output?.collection_log)",
