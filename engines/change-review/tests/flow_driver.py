@@ -262,6 +262,31 @@ def with_log_gap(collector, first, last):
     return mutate
 
 
+def with_a_set_between_servers_without_a_change(night_dir):
+    """A night of three servers (#147 part 10a): lab-a first, whose recordings are lab-f's but whose server_config read has no change,
+    then lab-f with its set, then lab-b made as lab-a is. A loop over the servers that ends after the first server writes no note, and
+    one that ends after the last set of a server never reads lab-b. The night has no change.json (its agreement checks allow one server),
+    and lab-a and lab-b are the recordings of lab-f under another name, as no night holds a second server."""
+    without_marker(night_dir)
+    copies = ("lab-a", "lab-b")
+    for path in sorted(night_dir.glob("*.json")):
+        if path.name in ("night.json", "list_servers.json"):
+            continue
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        for copy in copies:
+            for key in [k for k in doc if k == "lab-f" or k.startswith("lab-f/")]:
+                doc[copy + key[len("lab-f"):]] = json.loads(json.dumps(doc[key]).replace("lab-f", copy))
+            if path.name == "get_server_config_changes.json":
+                doc[copy] = empty_answer("server_config")["lab-f"]
+        path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+
+    def listed(doc):
+        servers = doc["_"]["servers"]
+        doc["_"]["servers"] = ([{**servers[0], "server_name": copies[0]}] + servers
+                               + [{**servers[0], "server_name": copies[1]}])
+    edit_json(night_dir / "list_servers.json", listed)
+
+
 def with_trace_flag(change_time):
     """A trace flag set at `change_time`, beside the set of the change. At the time of the change it cannot be placed, because a trace
     flag row has no earlier capture. Later than 12 hours 15 minutes before the end of the window it is too recent."""
@@ -308,6 +333,8 @@ CASES = [
     Case("read-changes-no-output", step_edit=("change-review-read-changes", with_no_output)),
     Case("candidates-no-output", step_edit=("change-candidates", with_no_output)),
     Case("server-list-failed", body_edit=("morning-check-list-servers", with_a_failed_list)),
+    # A night of three servers (#147 part 10a): the first and the last have no change, the one between has the set.
+    Case("three-servers-the-middle-has-a-set", mutate=with_a_set_between_servers_without_a_change),
 ]
 
 
@@ -420,7 +447,10 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
             word = "succeeded"
         if "held_ends_incomplete" in plants and "held" in (outcomes or []):
             word = "incomplete"  # the end that the table gave before CR6a: a ledger that holds this run's own claim refuses it
-        finished = ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": word})
+        # The ledger part of the row holds the report as the driver sends it (#147 part 10a): on a stop the table gives failed whatever
+        # the report holds, so the word alone cannot show an engine that sends a wrong or empty report. None is the report of a clean
+        # stop that went on, left out (R1).
+        finished = ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": word, "report": report})
         refused = None if "finish_run_refusal_ignored" in plants and finished is not None else cr_ledger.after_finish_run(finished)
         if refused:
             run["outcome"] = refused[2]  # the run row is not known to have ended: no run status is recorded
