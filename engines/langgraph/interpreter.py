@@ -437,7 +437,7 @@ def build_from(doc, sha, max_body_bytes):
                             if report_first and not ends_run(s) and (s.get("stop") or {}).get("status") == "ok":
                                 # GW37: the report runs for a run that never started, after a stop that decided there is nothing
                                 # to do. GW37a: a stop that is not ok (a crash, an error) ends the run as it did, with no report
-                                return after_stop_in_parts
+                                return after_stop_in_parts  # no start_run and no finish_run
                             return END if clean else STOPPED  # a stop before start_run ends the run
                         if ends_run(s):
                             return FINISH_RUN  # GW34: an `end` stop skips the report part
