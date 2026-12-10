@@ -2462,12 +2462,126 @@
       }
     },
     {
+      "id": "c22255b9-fb36-5c01-aaea-c1d5f41bf5df",
+      "name": "Run stopped?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "89d122e1-362d-571a-b4cb-71665b5a8e3d",
+              "leftValue": "={{ ((() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null) != null }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fd680faa-d838-59b7-aa18-05098f1936ab",
+      "name": "Run, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2880,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "834b36b1-ad77-531b-b99b-ec650fb0c187",
+              "name": "stop",
+              "value": "={{ (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "a9b2ed6f-f76c-5082-a76f-b9f559dbdb55",
+      "name": "Run, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3120,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "fd7d266b-91be-5854-9d57-5d0fd9b3472d",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f612ccd6-5607-5a2a-8822-2bb481ac7dd0",
+      "name": "Run, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3360,
+        480
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "8da43b3c-6c67-51ff-b7fc-5c30e4162b54",
+      "name": "Run, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3600,
+        480
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
+      }
+    },
+    {
       "id": "9d634395-c6ac-5ff6-a538-124f5e549505",
       "name": "Approval wanted?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2640,
+        3840,
         480
       ],
       "parameters": {
@@ -2500,7 +2614,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2880,
+        4080,
         480
       ],
       "parameters": {
@@ -2524,7 +2638,7 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        3120,
+        4320,
         480
       ],
       "parameters": {
@@ -2551,7 +2665,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3360,
+        4560,
         480
       ],
       "parameters": {
@@ -2584,7 +2698,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3600,
+        4800,
         480
       ],
       "parameters": {
@@ -2619,7 +2733,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3840,
+        5040,
         480
       ],
       "parameters": {
@@ -2652,7 +2766,7 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        4080,
+        5280,
         480
       ],
       "parameters": {
@@ -2669,7 +2783,7 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        4320,
+        5520,
         480
       ],
       "parameters": {
@@ -2686,7 +2800,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4560,
+        5760,
         480
       ],
       "parameters": {
@@ -2722,7 +2836,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4800,
+        6000,
         480
       ],
       "parameters": {
@@ -2770,7 +2884,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        5040,
+        6240,
         480
       ],
       "parameters": {
@@ -2805,7 +2919,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5280,
+        6480,
         480
       ],
       "parameters": {
@@ -2829,7 +2943,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        5520,
+        6720,
         480
       ],
       "parameters": {
@@ -2862,7 +2976,7 @@
       "type": "n8n-nodes-base.splitOut",
       "typeVersion": 1,
       "position": [
-        5760,
+        6960,
         480
       ],
       "parameters": {
@@ -2877,7 +2991,7 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        6000,
+        7200,
         480
       ],
       "parameters": {
@@ -2891,7 +3005,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        6240,
+        7440,
         480
       ],
       "parameters": {
@@ -2926,7 +3040,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6480,
+        7680,
         480
       ],
       "parameters": {
@@ -2959,7 +3073,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6720,
+        7920,
         480
       ],
       "parameters": {
@@ -2983,7 +3097,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6960,
+        8160,
         480
       ],
       "parameters": {
@@ -3013,7 +3127,7 @@
       "type": "n8n-nodes-base.aggregate",
       "typeVersion": 1,
       "position": [
-        7200,
+        8400,
         480
       ],
       "parameters": {
@@ -3028,7 +3142,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7440,
+        8640,
         480
       ],
       "parameters": {
@@ -3052,7 +3166,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7680,
+        8880,
         480
       ],
       "parameters": {
@@ -3076,7 +3190,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        7920,
+        9120,
         480
       ],
       "parameters": {
@@ -3114,7 +3228,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        8160,
+        9360,
         480
       ],
       "parameters": {
@@ -3147,8 +3261,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8400,
-        480
+        0,
+        720
       ],
       "parameters": {
         "assignments": {
@@ -3171,8 +3285,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        8640,
-        480
+        240,
+        720
       ],
       "parameters": {
         "conditions": {
@@ -3204,8 +3318,8 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        8880,
-        480
+        480,
+        720
       ],
       "parameters": {}
     },
@@ -3215,8 +3329,8 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        9120,
-        480
+        720,
+        720
       ],
       "parameters": {
         "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
@@ -3228,8 +3342,8 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        9360,
-        480
+        960,
+        720
       ],
       "parameters": {}
     },
@@ -3239,7 +3353,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        0,
+        1200,
         720
       ],
       "parameters": {}
@@ -4278,7 +4392,7 @@
       "main": [
         [
           {
-            "node": "Approval wanted?",
+            "node": "Run stopped?",
             "type": "main",
             "index": 0
           }
@@ -4315,6 +4429,53 @@
         [
           {
             "node": "Finish run, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run stopped?": {
+      "main": [
+        [
+          {
+            "node": "Run, stop",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Approval wanted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run, stop": {
+      "main": [
+        [
+          {
+            "node": "Run, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "Run, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run, failed",
             "type": "main",
             "index": 0
           }
