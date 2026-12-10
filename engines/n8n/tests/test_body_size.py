@@ -81,7 +81,7 @@ def parity_problems(module):
 
 
 def boundary_problems(module):
-    text = "aé€\U0001F600" * 5 + "x"
+    text = "aé€\U0001F600" * 100 + "x"  # about 1000 bytes: more than any ledger call sends, so the limit of the case is the limit of this step
     doc = doc_with_text(text)
     calls, _ = run(module, doc, 10**9)
     size = sent_bytes(next(body for name, body in calls if name == BIG_STEP))
