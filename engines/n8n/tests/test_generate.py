@@ -291,10 +291,14 @@ def line_problems(data):
 # the bytes case (the export equals generate()) says only that the two agree, these say what the export must be. Each expectation
 # is written here from the file and from the hand export, never read back from generate.py.
 def ways_of(export, name):
-    return [[t["node"] for t in way] for way in export["connections"].get(name, {}).get("main", [])]
+    # a runner call sits behind its `body fits?` If (#212): a wire to the check is read as a wire to the call
+    return [[t["node"].removesuffix(", body fits?") for t in way] for way in export["connections"].get(name, {}).get("main", [])]
 
 
 def fed_by(export, name):
+    # the feeders of a runner call are those of its `body fits?` If (#212), whose own wire to the call is not a feeder
+    check = name + ", body fits?"
+    name = check if any(n["name"] == check for n in export["nodes"]) else name
     return sorted(source for source, outputs in export["connections"].items() for way in outputs["main"] for t in way if t["node"] == name)
 
 
@@ -520,7 +524,7 @@ def edited(change):
 def cut(source, target):
     def change(names, export):
         for way in export["connections"][source]["main"]:
-            way[:] = [t for t in way if t["node"] != target]
+            way[:] = [t for t in way if t["node"] not in (target, target + ", body fits?")]  # a call is wired through its check (#212)
     return change
 
 
@@ -560,7 +564,7 @@ PLANTS = [
     ("an If with the combinator or", if_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"].update(combinator="or"))),
     ("an If with loose types", if_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["options"].update(typeValidation="loose"))),
     ("a wire to a node that is not there", wired_problems, edited(lambda n, e: e["connections"]["Start run"]["main"][0].append({"node": "Nowhere", "type": "main", "index": 0}))),
-    ("a node that nothing feeds", wired_problems, edited(cut("Start run", "Start run, continued?"))),
+    ("a node that nothing feeds", wired_problems, edited(lambda n, e: [cut("Start run", "Start run, continued?")(n, e), cut("Start run, body too large", "Start run, continued?")(n, e)])),
     ("Resume? with its ways swapped", gate_problems, edited(lambda n, e: e["connections"]["Resume?"]["main"].reverse())),
     ("Resume? that is always true", gate_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ true }}"))),
     ("Resume? that reads another answer", gate_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ $json.headers != null }}"))),
