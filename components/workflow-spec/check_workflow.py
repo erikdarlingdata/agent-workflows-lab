@@ -51,6 +51,10 @@ LEDGER_KEYS = ("step", "start_after", "run_key")
 # whole answer finish_run sends as the run report (a step of report). A file may leave each out.
 LEDGER_OPTIONAL_KEYS = ("scheduled_for", "started_by", "report")
 LEDGER_START_PATHS = ("run_key", "scheduled_for", "started_by")
+# The workflows whose runs the ledger step ends failed when report is null: a copy of REPORT_WORKFLOWS in
+# engines/morning-check/ledger_step.py (that module is in a folder with a hyphen and imports the step runner's modules, so the
+# checker does not import it). A test imports both and asserts they are equal (GW25, #227).
+REPORT_WORKFLOWS = ("morning-check", "oncall")
 # Why $now is refused in each of them (GW24, #227).
 NOW_IN_LEDGER = {
     "run_key": "$now is a reading of the clock, and finish_run must send the key that start_run sent: give a $ value such as $run_at "
@@ -200,6 +204,9 @@ def check_file_shape(doc):
     if "ledger" in doc:
         problems += object_keys_problems(rule, "ledger", doc["ledger"], LEDGER_KEYS, text_keys=LEDGER_KEYS + LEDGER_OPTIONAL_KEYS,
                                          optional=LEDGER_OPTIONAL_KEYS)
+        # GW25 (#227): the ledger step ends a run of these workflows failed when report is null, so a file without one fails every night.
+        if isinstance(doc["ledger"], dict) and "report" not in doc["ledger"] and doc.get("workflow") in REPORT_WORKFLOWS:
+            problems.append(reason(rule, "ledger.report", f"is required for workflow {doc['workflow']}: the ledger step ends a run with no report as failed"))
     if "approval" in doc:
         problems += object_keys_problems(rule, "approval", doc["approval"], APPROVAL_KEYS, text_keys=("after", "check", "decide"))
         approval = doc["approval"]

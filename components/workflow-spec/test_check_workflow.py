@@ -13,6 +13,7 @@ Three kinds of test:
    case that passes a broken rule proves nothing.
 3. The command line: the exit code, the status word and a file that cannot be read.
 """
+import importlib.util
 import io
 import json
 import os
@@ -137,6 +138,8 @@ FIXTURES = {
     "path-effect--gap-before-carrier": ("path-effect", [
         "parts[4] (note): effect.around ['claim', 'read'] must end at the entry just before this one",
         "parts[5] (short): effect.around ['claim'] must end at the entry just before this one"]),
+    "file-shape--report-morning-check": ("file-shape", ["file-shape: ledger.report: is required for workflow morning-check"]),
+    "file-shape--report-oncall": ("file-shape", ["file-shape: ledger.report: is required for workflow oncall"]),
     "path-run-key--now": ("path-run-key", [
         "path-run-key: ledger.run_key: $now is a reading of the clock", "path-run-key: ledger.scheduled_for: $now is the clock, not a schedule time",
         "path-run-key: ledger.started_by: $now is the clock, not a starter"]),
@@ -419,6 +422,9 @@ PLANTS = [
     ("path-collect", "collect may name an id outside the loop", "check_collect", NO_PROBLEMS, "refused/path-collect"),
     ("path-run-key", "run_key is not checked", "check_run_key", NO_PROBLEMS, "refused/path-run-key"),
     ("path-run-key", "$now is accepted in the ledger start keys", "check_run_key", dropping("check_run_key", "clock"), "refused/path-run-key--now"),
+    ("file-shape", "morning-check needs no ledger report", "REPORT_WORKFLOWS", ("oncall",), "refused/file-shape--report-morning-check"),
+    ("file-shape", "oncall needs no ledger report", "REPORT_WORKFLOWS", ("morning-check",), "refused/file-shape--report-oncall"),
+    ("file-shape", "every workflow needs a ledger report", "REPORT_WORKFLOWS", ("morning-check", "oncall", "lab-flow"), "valid/path-run-key"),
     ("path-effect", "effect is not checked", "check_effect", NO_PROBLEMS, "refused/path-effect"),
     ("path-effect", "around may skip an entry between", "check_effect", dropping("check_effect", "one run of entries"), "refused/path-effect"),
     ("dollar-values", "any $ value is accepted", "dollar_value_problem", lambda path, keys: None, "refused/dollar-values"),
@@ -515,6 +521,16 @@ class FixtureTests(unittest.TestCase):
                 self.assertIn(rule, valid)
                 self.assertIn(rule, refused)
         self.assertEqual(refused, set(RULES))
+
+class ReportWorkflowsTests(unittest.TestCase):
+    def test_the_checker_names_the_workflows_the_ledger_step_names(self):
+        # The checker keeps a copy: ledger_step.py sits in a folder with a hyphen and imports the step runner's modules (GW25, #227).
+        path = os.path.join(HERE, "..", "..", "engines", "morning-check", "ledger_step.py")
+        spec = importlib.util.spec_from_file_location("ledger_step_for_the_checker_test", path)
+        ledger_step = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger_step)
+        self.assertEqual(cw.REPORT_WORKFLOWS, ledger_step.REPORT_WORKFLOWS)
+
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_cases_find_nothing_without_a_defect(self):
