@@ -2138,6 +2138,15 @@ def hand_ended(graph, config):
     return 0
 
 
+def inside_repo(path):
+    """Whether `path` resolves, after symlinks and `..`, to a place inside the repository (#267)."""
+    try:
+        Path(path).expanduser().resolve().relative_to(ROOT)
+        return True
+    except ValueError:
+        return False
+
+
 def main(argv=None, build=None, pick_up=None, ended=None):
     """The command line. `build`, `pick_up` and `ended` are the hand graph's build_graph, hand_pick_up and hand_ended when
     not given (interpreter.py gives its own)."""
@@ -2177,6 +2186,13 @@ def main(argv=None, build=None, pick_up=None, ended=None):
     # which leaves a started ledger run. `state` runs no node, so it needs no Lite.
     if a.command != "state" and not (a.lite_url or a.lite_replay):
         p.error("give --lite-url or --lite-replay")
+    # #267 (R10 of #126): the file holds the claim answer of an on-call night and the approver's raw token of a morning-check
+    # night, so a path inside the repository, where a commit could pick it up, is refused before anything is made. This is
+    # the one check for morning_check.py and for interpreter.py (its main hands the command line to this main).
+    if inside_repo(a.checkpoints):
+        print(json.dumps({"stopped": "Not run: the checkpoint file holds the claim answer of an on-call night and the "
+                                     "approver's token of a morning-check night, so it lives outside the repository"}))
+        return 1
     # Every command (run, resume, resume --listen, state) checks the token here, before any request and before the
     # checkpoint file is opened.
     refused = lite_token_refused(os.environ.get("LITE_MCP_TOKEN", "")) if a.lite_url else None
