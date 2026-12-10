@@ -1,9 +1,9 @@
 """When the listener of `resume --listen` answers the approver, and who may send it an answer:
 `python engines/langgraph/tests/test_listen_answer.py`.
 
-Each case runs `listen` on a free port of 127.0.0.1 over the real graph of morning_check.py, with its checkpoints in a
-SQLite file, and a stand-in runner: approval-check-resume verifies only a body that holds this run's random value, and
-fix-test takes FIX_SECONDS. The night is put at its wait as `finish_run` leaves it, with one request.
+Each case runs `listen` on a free port of 127.0.0.1 over the graph that interpreter.py builds from workflows/morning-check.json, with its
+checkpoints in a SQLite file, and a stand-in runner: approval-check-resume verifies only a body that holds this run's
+random value, and fix-test takes FIX_SECONDS. The night is put at its wait as `finish_run` leaves it, with one request.
 - listen-answer-first: the signer's POST (the token in the header and in a JSON body) gets 200 within a 3 second client
   timeout, before the fix test ends; then decide, the fix test and the fixes write still run, and the listener ends 0.
 - listen-closed-at-once: a POST whose sender closes its socket as soon as it is sent: the night still runs to its end.
@@ -32,6 +32,7 @@ It prints one FLAG line for each point and exits 1 if one fails.
 
 import contextlib
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -47,9 +48,23 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+import interpreter  # noqa: E402
 import morning_check as mc  # noqa: E402
 
 FIX_SECONDS = 5.0
+# #148 part 9 step 6: the night is the graph of the workflow file, as interpreter.py builds it for main_or_stopped.
+WORKFLOW = HERE.parents[2] / "workflows" / "morning-check.json"
+BUILT = []
+
+
+def workflow_build():
+    """The builder of the workflow file (checked once: the checker runs as a process)."""
+    if not BUILT:
+        data, doc, refused = interpreter.checked(str(WORKFLOW))
+        if refused:
+            raise RuntimeError(refused)
+        BUILT.append(interpreter.build_from(doc, hashlib.sha256(data).hexdigest(), interpreter.MAX_BODY_BYTES))
+    return BUILT[0]
 GOOD = os.urandom(8).hex()  # the value a verified answer carries; made at run time
 
 
@@ -98,16 +113,19 @@ class Night:
         self.steps, self.port, self.cp = steps, free_port(), str(Path(d) / f"cp-{name}.sqlite")
         self.base = f"http://{host}:{self.port}/w"
         conn = sqlite3.connect(self.cp, check_same_thread=False)
-        self.graph = mc.build_graph(steps, lambda tool, args: {}, "t", self.base).compile(
+        self.graph = workflow_build()(steps, lambda tool, args: {}, "t", self.base).compile(
             checkpointer=mc.WrittenLastSaver(conn))
         self.config = {"configurable": {"thread_id": "t"}}
         end = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=wait_seconds)
         approvals = {"exit_code": 0, "continue": True,
                      "output": {"status": "ok", "continue": True, "requests": [{"request_id": "r1"}],
                                 "wait_until": end.strftime("%Y-%m-%dT%H:%M:%SZ")}}
-        settings = {"window_end": "2026-12-05T06:00:00Z", "window_hours": 24, "run_key": "morning-check:lab",
-                    "run_at": "2026-12-05T06:00:00Z"}
-        self.graph.update_state(self.config, {"approvals": approvals, "settings": settings}, as_node="finish_run")
+        # The interpreter keeps the run window as the answer of its `window` entry, and the run's $run_at as _run_at.
+        window = {"exit_code": 0, "continue": True,
+                  "output": {"status": "ok", "continue": True, "window_end": "2026-12-05T06:00:00Z", "window_hours": 24,
+                             "run_key": "morning-check:lab"}}
+        self.graph.update_state(self.config, {"window": window, "approvals": approvals, "_run_at": "2026-12-05T06:00:00Z"},
+                                as_node="finish_run")
         self.graph.invoke(None, self.config, durability="sync")
         self.result, self.ended = None, threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
@@ -247,7 +265,7 @@ def main():
     status, _ = post(n.port, signer_headers(n.port, GOOD), signer_body(GOOD), timeout=40.0)
     n.ended.wait(60)
     result, code = n.result if n.result else ({}, None)
-    flag("listen-stop-after-answer", code == 1 and str(result.get("stopped", "")).startswith("Fixes not written"),
+    flag("listen-stop-after-answer", code == 1 and str(result.get("stopped", "")).startswith("Stopped at fixes"),
          f"status={status} exit={code} stopped={str(result.get('stopped'))[:40]!r}")
 
     # The approver resets its socket while approval-check-resume runs, so the write of the status fails.

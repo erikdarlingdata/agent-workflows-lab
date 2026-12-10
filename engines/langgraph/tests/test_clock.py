@@ -49,8 +49,18 @@ CASES = 7
 SEC = 10 ** 9
 CHECK, DECIDE, WRITE = "approval-check-resume", "morning-check-approval-decide", "morning-check-write-report"
 TAKEN = [CHECK, DECIDE, "fix-test", WRITE]
-LEDGER, LEDGER_WRITE = "morning-check-run-ledger", "morning-check-write-report-with-ledger"
+LEDGER, LEDGER_WRITE = "run-ledger", "morning-check-write-report-with-ledger"
 PICKED = [LEDGER, LEDGER_WRITE, LEDGER]
+# #148 part 9 step 6: the engine process runs the workflow file through interpreter.py, as the CLI does.
+WORKFLOW = t.ROOT / "workflows" / "morning-check.json"
+
+
+def ledger_status(body):
+    """The run_status the real ledger step picks for a finish_run body: the interpreter sends the stop and the report and
+    leaves the word to ledger_step.pick_run_status (the hand graph sent the word itself)."""
+    sys.path.insert(0, str(t.ROOT / "engines" / "morning-check"))
+    import ledger_step
+    return ledger_step.pick_run_status({"stop": body.get("stop"), "report": body.get("report")}, "morning-check")[0]
 
 
 def engine(argv):
@@ -69,7 +79,8 @@ def engine(argv):
     import morning_check as m
     if kind == "plain" and hasattr(m, "WrittenLastSaver"):
         m.WrittenLastSaver = m.SqliteSaver
-    rc = m.main_or_stopped(rest)
+    import interpreter
+    rc = interpreter.main(["--workflow", str(WORKFLOW), *rest])
     # `state` only reads the file. Every other process that ends with 0 ran the graph, which writes checkpoints whose
     # ids read this clock. Exit 3 is no exit of the engine's, so a case that wants 1 cannot take it.
     if rc == 0 and rest[0] != "state" and calls[0] == 0:
@@ -315,14 +326,15 @@ def main():
         rc2, st2, err2 = graph(d, port, "pickback", a - SEC, "run")
         # Every call of the pick-up, not only the night's: the run ledger's calls do not carry the night's key.
         picked = t.calls(d)[n:]
-        ledger = [((x.get("body") or {}).get("call"), (x.get("body") or {}).get("run_status")) for x in picked
-                  if x["step"] == LEDGER]
+        ledger = [((x.get("body") or {}).get("call"),
+                   ledger_status(x["body"]) if (x.get("body") or {}).get("call") == "finish_run" else None)
+                  for x in picked if x["step"] == LEDGER]
         rc3, st3, err3 = graph(d, port, "pickback", a - 2 * SEC, "state")
         n = len(t.calls(d))
         rc4, st4, err4 = graph(d, port, "pickback", a - 2 * SEC, "resume", "--approval", str(t.approve(d, "pickback")))
         signed = stepped(d, n, "pickback")
         down = went_down(d, "pickback")
-        ok = (rc1 == 1 and "Report not written" in st1.get("stopped", "") and rc2 == 0 and t.steps_of(picked) == PICKED
+        ok = (rc1 == 1 and "Stopped at write" in st1.get("stopped", "") and rc2 == 0 and t.steps_of(picked) == PICKED
               and ledger == [("start_run", None), ("finish_run", "succeeded")]
               and st2.get("next") == ["wait_for_approval"] and st3.get("next") == ["wait_for_approval"] and rc4 == 0
               and signed == TAKEN and st4.get("next") == [] and down)
