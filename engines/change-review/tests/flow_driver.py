@@ -368,7 +368,7 @@ def with_a_timeout(entry):
 
 def with_an_error_answer(entry):
     """A step that answers status error with continue false and exits 1, as number-check does when the check itself fails."""
-    code = "import json, sys; print(json.dumps({'status': 'error', 'continue': False, 'unsupported': [], 'messages': ['the check failed']})); sys.exit(1)"
+    code = "import json, sys; print(json.dumps({'status': 'error', 'continue': False, 'unsupported': []})); sys.exit(1)"
     return {**entry, "command": ["python", "-c", code]}
 
 
