@@ -262,25 +262,28 @@ def with_log_gap(collector, first, last):
     return mutate
 
 
-def with_a_server_without_a_change_first(night_dir):
-    """A night of two servers (#147 part 10a): lab-a first, whose recordings are lab-f's but whose server_config read has no change, then
-    lab-f with its set. A loop over the servers that ends after the first server writes no note. The night has no change.json (its
-    agreement checks allow one server), and lab-a is the recordings of lab-f under another name, as no night holds a second server."""
+def with_a_set_between_servers_without_a_change(night_dir):
+    """A night of three servers (#147 part 10a): lab-a first, whose recordings are lab-f's but whose server_config read has no change,
+    then lab-f with its set, then lab-b made as lab-a is. A loop over the servers that ends after the first server writes no note, and
+    one that ends after the last set of a server never reads lab-b. The night has no change.json (its agreement checks allow one server),
+    and lab-a and lab-b are the recordings of lab-f under another name, as no night holds a second server."""
     without_marker(night_dir)
-    first = "lab-a"
+    copies = ("lab-a", "lab-b")
     for path in sorted(night_dir.glob("*.json")):
         if path.name in ("night.json", "list_servers.json"):
             continue
         doc = json.loads(path.read_text(encoding="utf-8"))
-        for key in [k for k in doc if k == "lab-f" or k.startswith("lab-f/")]:
-            doc[first + key[len("lab-f"):]] = json.loads(json.dumps(doc[key]).replace("lab-f", first))
-        if path.name == "get_server_config_changes.json":
-            doc[first] = empty_answer("server_config")["lab-f"]
+        for copy in copies:
+            for key in [k for k in doc if k == "lab-f" or k.startswith("lab-f/")]:
+                doc[copy + key[len("lab-f"):]] = json.loads(json.dumps(doc[key]).replace("lab-f", copy))
+            if path.name == "get_server_config_changes.json":
+                doc[copy] = empty_answer("server_config")["lab-f"]
         path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
 
     def listed(doc):
         servers = doc["_"]["servers"]
-        doc["_"]["servers"] = [{**servers[0], "server_name": first}] + servers
+        doc["_"]["servers"] = ([{**servers[0], "server_name": copies[0]}] + servers
+                               + [{**servers[0], "server_name": copies[1]}])
     edit_json(night_dir / "list_servers.json", listed)
 
 
@@ -330,8 +333,8 @@ CASES = [
     Case("read-changes-no-output", step_edit=("change-review-read-changes", with_no_output)),
     Case("candidates-no-output", step_edit=("change-candidates", with_no_output)),
     Case("server-list-failed", body_edit=("morning-check-list-servers", with_a_failed_list)),
-    # A night of two servers (#147 part 10a): the first has no change, the second has the set.
-    Case("two-servers-the-second-has-a-set", mutate=with_a_server_without_a_change_first),
+    # A night of three servers (#147 part 10a): the first and the last have no change, the one between has the set.
+    Case("three-servers-the-middle-has-a-set", mutate=with_a_set_between_servers_without_a_change),
 ]
 
 

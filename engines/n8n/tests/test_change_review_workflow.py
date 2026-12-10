@@ -407,9 +407,11 @@ PLANTS = [
      ("row", "noted")),
     # the loops
     ("the loop over the sets stops after the first set", condition_replace("Sets go on?", "$json.st.ended !== true", "false"), ("row", "cannot-place")),
-    # #147 part 10a: a night of two servers, the first with no set, and the report that finish_run gets on a stop
+    # #147 part 10a: a night of three servers (the set on the middle one), and the report that finish_run gets on a stop
     ("the loop over the servers stops after the first server", condition_replace("Servers go on?", "$json.st.ended !== true", "false"),
-     ("row", "two-servers-the-second-has-a-set")),
+     ("row", "three-servers-the-middle-has-a-set")),
+    ("the loop over the servers stops after the last set of a server", row_replace("After sets", "st", "$('Set done').first().json.st", "{ ...$('Set done').first().json.st, ended: true }"),
+     ("row", "three-servers-the-middle-has-a-set")),
     ("finish_run on a stop gets an empty report", row_replace("Report answer", "finish", "? null : { exit_code: $json.exit_code, output: $json.output }",
                                                             "? {} : { exit_code: $json.exit_code, output: $json.output }"), ("row", "server-list-failed")),
     ("the word of a set is always noted", row_replace("Set done", "st", "outcome: $json.word", "outcome: 'noted'"), ("row", "ready-beside-too-recent")),

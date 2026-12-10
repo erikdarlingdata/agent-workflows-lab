@@ -24,7 +24,7 @@ import flow_driver as d  # noqa: E402
 
 (NOTED, RESTART, BEFORE, NO_SERVER, READ_FAILS, GATE_FAILS, NO_CHANGE, TOO_RECENT, TOO_OLD, CANNOT_PLACE, BESIDE_RECENT,
  CURRENT_GATE, WINDOW_CUT, NO_CLIENT, NO_GATE_INPUT, READ_BAD_INPUT, READ_NO_OUTPUT, CANDIDATES_NO_OUTPUT,
- LIST_FAILED, TWO_SERVERS) = d.CASES
+ LIST_FAILED, THREE_SERVERS) = d.CASES
 STALE = 1801  # seconds: past the 1800 of config.json effect_stale_after_seconds
 
 
@@ -589,12 +589,13 @@ class TheFixture(unittest.TestCase):
         self.assertEqual((row["outcome"], row["run_status"]), ("already_noted", "succeeded"))
         self.assertEqual([c["step"] for c in row["calls"]].count("change-note"), 0)
 
-    def test_a_night_of_two_servers_with_no_set_on_the_first_notes_the_second(self):
-        # #147 part 10a: a loop over the servers that ends after the first server writes no note, so the row shows both servers.
-        row = self.doc["cases"]["two-servers-the-second-has-a-set"]
+    def test_a_night_of_three_servers_with_the_set_on_the_middle_one_reads_all_three_and_notes_the_middle(self):
+        # #147 part 10a: a loop over the servers that ends after the first server writes no note. One that ends after the last set of a
+        # server never reads the third. The last server ends no_change, and that is the word of the run, as the driver gives it.
+        row = self.doc["cases"]["three-servers-the-middle-has-a-set"]
         reads = [c["body"]["server"] for c in row["calls"] if c["step"] == "change-review-read-changes"]
-        self.assertEqual(reads, ["lab-a", "lab-f"])
-        self.assertEqual((row["outcome"], row["run_status"]), ("noted", "succeeded"))
+        self.assertEqual(reads, ["lab-a", "lab-f", "lab-b"])
+        self.assertEqual((row["outcome"], row["run_status"]), ("no_change", "succeeded"))
         self.assertEqual(len([c for c in row["calls"] if c["step"] == "change-review-claim"]), 1)
         self.assertEqual(len([p for p in row["notes"] if p.endswith(".json")]), 1)
         self.assertEqual([c["call"]["call"] for c in row["ledger"]], ["start_run", "begin_step", "finish_step", "finish_run"])
@@ -617,7 +618,7 @@ class TheFixture(unittest.TestCase):
     def test_every_run_status_in_the_fixture_is_the_one_that_the_ledger_step_gives_for_its_outcome(self):
         # A run that sent no start_run (CR2: no change, only too recent sets, no server) has no run status. A server that is not
         # watched sends one (CR2b), and the run ends failed.
-        words = {"noted": "succeeded", "already_reviewed": "succeeded", "already_noted": "succeeded", "too_recent": "succeeded",
+        words = {"noted": "succeeded", "no_change": "succeeded", "already_reviewed": "succeeded", "already_noted": "succeeded", "too_recent": "succeeded",
                  "changes_not_watched": "failed", "bad_input": "failed", "step_failed": "failed"}
         for name, row in self.doc["cases"].items():
             with self.subTest(case=name):
