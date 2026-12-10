@@ -395,6 +395,12 @@ def main(argv=None, build=None):
         p.error("give --lite-url or --lite-replay, not both")
     if not (a.lite_url or a.lite_replay):
         p.error("give --lite-url or --lite-replay")
+    # #271: the same refusal as morning_check.main (one rule, mc.inside_repo): the checkpoint file of a change review night
+    # can hold an answer that must stay out of a commit, so a path inside the repository is refused before the checkpoint
+    # file is opened and before any file is made.
+    if mc.inside_repo(a.checkpoints):
+        print(json.dumps({"stopped": mc.IN_REPO_STOP}))
+        return 1
     refused = mc.lite_token_refused(os.environ.get("LITE_MCP_TOKEN", "")) if a.lite_url else None
     if refused:
         print(json.dumps({"stopped": refused}))
