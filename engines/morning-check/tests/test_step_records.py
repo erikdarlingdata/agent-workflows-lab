@@ -335,13 +335,24 @@ def case_logs_runner_refusal_says_why():
         {"exit_code": 1, "status": "error", "continue": False, "output": {"messages": ["from the step"]},
          "stderr_tail": "from stderr", "error": "from the runner"},
         {"status": "error", "continue": False, "error": "the runner timed out"},
+        # #218: the item n8n leaves when its own call to the runner threw has an error object, and its message is the reason.
+        {"error": {"message": "connect ECONNREFUSED"}},
+        {"error": {"message": "  "}},
+        {"error": {"code": 5}},
+        {"error": {"message": 5}},
+        {"error": "  ", "stderr_tail": " ", "output": {"messages": []}},
     ])
     lead = step_records.NO_LOG + ": "
     want = {"x0": {"status": "error", "message": lead + said}, "x1": {"status": "error", "message": lead + "no server; again"},
             "x2": {"status": "error", "message": lead + "none"}, "x3": {"status": "error", "message": lead + "a\\u202eb"},
             "x4": {"status": "error", "message": lead + "ValueError: bad"},
             "x5": {"status": "error", "message": lead + "from the step"},
-            "x6": {"status": "error", "message": lead + "the runner timed out"}}
+            "x6": {"status": "error", "message": lead + "the runner timed out"},
+            "x7": {"status": "error", "message": lead + "connect ECONNREFUSED"},
+            "x8": {"status": "error", "message": lead + step_records.NO_STOP_LINE},
+            "x9": {"status": "error", "message": lead + step_records.NO_STOP_LINE},
+            "x10": {"status": "error", "message": lead + step_records.NO_STOP_LINE},
+            "x11": {"status": "error", "message": lead + step_records.NO_STOP_LINE}}
     return differences("the reasons of the failed log reads", want, got)
 
 
