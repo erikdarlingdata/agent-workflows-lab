@@ -452,12 +452,17 @@ NO_ANSWER_ROWS = {
     "requests": SIGNED_ROWS["requests"],
     "jwt_payload": ("={{ null }}", "object"),
     "authorization": ("={{ null }}", "string"),
-    "resume_check": ("={{ $('Check resume').isExecuted ? ($('Check resume').last().json.output ?? null) : null }}", "object"),
+    # GW28 (#243): the last check that ran, which an answer refused for its size never replaces
+    "resume_check": ("={{ $('Check resume, checked').isExecuted ? ($('Check resume, checked').last().json.output ?? null) : null }}", "object"),
     "wait_ran_out": ("={{ $('Wait for approval').isExecuted }}", "boolean"),
 }
 SIGNED, NO_ANSWER, CHECK = "Decide input, signed", "Decide input, no answer", "Check resume"
+CHECKED_IF, CHECKED, TOO_LARGE = "Check resume, checked?", "Check resume, checked", "Check resume, body too large"
+# GW29 (#243): the runner's 413 has `refused` body_too_large, and the `body too large` Set of the call has the outcome in its output
+CHECKED_CONDITION = "={{ $json.refused !== \"body_too_large\" && $json.output?.outcome !== \"body_too_large\" }}"
 APPROVAL_WIRES = {"Approval wanted?": [["Wait state"], ["No approval to wait for"]], "Wait state": [["Wait for approval"]],
-                  "Wait for approval": [["Answer came?"]], "Answer came?": [[CHECK], [NO_ANSWER]], CHECK: [[RESUME]],
+                  "Wait for approval": [["Answer came?"]], "Answer came?": [[CHECK], [NO_ANSWER]], CHECK: [[CHECKED_IF]],
+                  TOO_LARGE: [[CHECKED_IF]], CHECKED_IF: [[CHECKED], [RESUME]], CHECKED: [[RESUME]],
                   ACCEPTED: [[SIGNED]], SIGNED: [["decide"]], NO_ANSWER: [["decide"]]}
 
 
@@ -469,11 +474,16 @@ def approval_problems(export):
     for name, ways in APPROVAL_WIRES.items():
         if ways_of(export, name) != ways:
             problems.append(f"{name} does not lead to {ways}")
-    for name, feeders in ((CHECK, ["Answer came?"]), (SIGNED, [ACCEPTED]), (NO_ANSWER, ["Answer came?"]), ("decide", sorted([SIGNED, NO_ANSWER]))):
+    for name, feeders in ((CHECK, ["Answer came?"]), (SIGNED, [ACCEPTED]), (NO_ANSWER, ["Answer came?"]), ("decide", sorted([SIGNED, NO_ANSWER])),
+                          (CHECKED_IF, sorted([CHECK, TOO_LARGE])), (CHECKED, [CHECKED_IF]), (RESUME, sorted([CHECKED, CHECKED_IF]))):
         if fed_by(export, name) != feeders:
             problems.append(f"{name} is fed by {fed_by(export, name)}, not by {feeders}")
     if names["Answer came?"]["parameters"]["conditions"]["conditions"][0]["leftValue"] != "={{ $json.headers != null }}":
         problems.append("Answer came? does not read the headers of the call that resumed the wait")
+    if CHECKED_IF not in names or names[CHECKED_IF]["parameters"]["conditions"]["conditions"][0]["leftValue"] != CHECKED_CONDITION:
+        problems.append(f"{CHECKED_IF} does not read the size refusal of the runner and of the body too large Set (GW29)")
+    if CHECKED not in names or names[CHECKED]["type"] != "n8n-nodes-base.noOp":
+        problems.append(f"{CHECKED} is not a NoOp, which passes the answer on as it is")
     check = names[CHECK]
     if (check["parameters"]["url"], check["parameters"]["method"], check["parameters"]["jsonBody"]) != (hand.RUNNER_URL + "approval-check-resume", "POST", CHECK_BODY):
         problems.append("Check resume is not a POST of the header, the body and the requests to approval-check-resume")
@@ -486,6 +496,28 @@ def approval_problems(export):
     if names["decide"]["parameters"]["jsonBody"] != "={{ JSON.stringify($json) }}":
         problems.append("decide does not send the item of its input as it is")
     return problems
+
+
+# GW28 and GW29 (#243) on the wait of the export, run offline from "Wait state" by the hand test's approval_rounds: a first answer
+# whose check refuses it, a second answer, the end of the wait, and the resume_check that decide gets. The export is made with a
+# small limit, so a second answer of twice that size is refused by its `body too large` Set and no check call is made.
+SMALL_LIMIT = 10000
+SMALL_EXPORT = generate.generate(DOC, max_body_bytes=SMALL_LIMIT)
+SIZE_ROUNDS = [("the second answer is over the limit of the export, so its body too large Set answers in place of the check",
+                None, "x" * (2 * SMALL_LIMIT), hand.FIRST_CHECK["output"])] + hand.SIZE_ROUNDS
+
+
+def size_refusal_problems(export):
+    """An answer refused for its size (the Set of the export, or the runner's 413 with its marker) never replaces the check before
+    it, and any other answer of the check does: decide gets the first check, the second check, or null after a 429 or a 504."""
+    fits = nodes_of(export).get(CHECK + ", body fits?")
+    if fits is None or f"<= {SMALL_LIMIT}" not in fits["parameters"]["conditions"]["conditions"][0]["leftValue"]:
+        return [f"the export does not refuse a check body over {SMALL_LIMIT} bytes, which the rounds need"]
+    return hand.size_refusal_problems(export, "approvals", SIZE_ROUNDS)
+
+
+def set_checked(condition):
+    return edited(lambda n, e: n[CHECKED_IF]["parameters"]["conditions"]["conditions"][0].update(leftValue=condition))
 
 
 def tries_problems(export, doc=DOC):
@@ -656,6 +688,20 @@ PLANTS = [
     ("a retry that was dropped", tries_problems, edited(lambda n, e: [n["write"].pop("retryOnFail"), n["write"].pop("maxTries")])),
     ("a tries of 6 written as it stands", tries_problems, edited(lambda n, e: n["write"].update(maxTries=6))),
     ("a tries of 1 written as a retry", tries_of_one_problems, edited(lambda n, e: n["write"].update(retryOnFail=True, maxTries=1, waitBetweenTries=2000)), ONE_EXPORT),
+    # GW28 and GW29 (#243): the old reading back, and each half of the size refusal dropped or widened
+    ("Decide input, no answer that reads the last run of Check resume, which the runner's 413 replaces (GW28)", size_refusal_problems,
+     edited(lambda n, e: [row.update(value=hand.OLD_RESUME_CHECK) for row in n[NO_ANSWER]["parameters"]["assignments"]["assignments"] if row["name"] == "resume_check"]),
+     SMALL_EXPORT),
+    ("Check resume, checked? that is always true, so a size refusal counts as a check", size_refusal_problems, set_checked("={{ true }}"), SMALL_EXPORT),
+    ("Check resume, checked? that reads the runner's marker alone, so the body too large Set counts as a check", size_refusal_problems,
+     set_checked("={{ $json.refused !== \"body_too_large\" }}"), SMALL_EXPORT),
+    ("Check resume, checked? that reads the body too large Set alone, so the runner's 413 counts as a check", size_refusal_problems,
+     set_checked("={{ $json.output?.outcome !== \"body_too_large\" }}"), SMALL_EXPORT),
+    ("Check resume, checked? that passes only an answer with an output, so a 429 or a 504 keeps the check before it (GW29)", size_refusal_problems,
+     set_checked("={{ $json.output != null }}"), SMALL_EXPORT),
+    ("Check resume that goes to Resume? past Check resume, checked?", approval_problems,
+     edited(lambda n, e: e["connections"][CHECK]["main"].__setitem__(0, [{"node": RESUME, "type": "main", "index": 0}]))),
+    ("Check resume, checked? with its two ways swapped", approval_problems, edited(lambda n, e: e["connections"][CHECKED_IF]["main"].reverse())),
 ]
 
 
@@ -815,6 +861,13 @@ class Rules(unittest.TestCase):
     def test_the_check_of_an_answer_and_the_two_inputs_of_decide_are_wired_and_filled_as_the_hand_export_has_them(self):
         self.assertEqual(approval_problems(EXPORT), [])
         self.assertEqual(fed_by(EXPORT, "decide"), [NO_ANSWER, SIGNED])
+
+    def test_an_answer_refused_for_its_size_never_replaces_the_check_before_it(self):
+        # GW28 and GW29 (#243): the export with the small limit runs every round, and the export of the runner's limit has the same wait
+        self.assertEqual(size_refusal_problems(SMALL_EXPORT), [])
+        self.assertEqual(approval_problems(SMALL_EXPORT), [])
+        self.assertEqual(size_refusal_problems(EXPORT), [f"the export does not refuse a check body over {SMALL_LIMIT} bytes, which the rounds need"])
+        self.assertEqual(hand.size_refusal_problems(EXPORT, "approvals", hand.SIZE_ROUNDS), [])
 
     def test_a_tries_of_1_sets_no_retry_and_a_tries_of_2_to_5_is_kept(self):
         self.assertEqual(tries_problems(EXPORT), [])
@@ -1010,7 +1063,8 @@ class Plants(unittest.TestCase):
         for rule in (step_id_problems, never_error_problems, call_problems, wait_limit_problems, webhook_problems, loop_problems,
                      wait_problems, stop_problems_of_parts, if_problems, wired_problems, gate_problems, refused_loop_problems,
                      header_problems, webhook_path_problems, go_on_body_problems, continued_problems, for_each_problems, item_read_problems,
-                     happy_problems, report_stop_problems, parts_stop_problems, approval_problems, tries_problems, tries_of_one_problems, resume_link_problems):
+                     happy_problems, report_stop_problems, parts_stop_problems, approval_problems, tries_problems, tries_of_one_problems, resume_link_problems,
+                     size_refusal_problems):
             self.assertIn(rule, rules, rule.__name__)
 
     def test_the_webhook_list_of_the_hand_test_names_the_generated_export(self):

@@ -10,8 +10,12 @@ The calls leave through two hooks, which the caller gives:
 * `lite(tool, arguments)` for an MCP Client step: returns what Lite answered, as the object that the node holds in `content[0].text`.
 
 What it does not do: n8n's own item pairing (`$('X').item` reads the last item of the node, and the pass of a loop is the caller's: the
-generated export of #148 uses it, and test_generated_parity.py clears the nodes of a loop at each pass), a node that runs twice with different
+generated export of #148 uses it, and PausableRun clears the nodes of a loop at each pass), a node that runs twice with different
 data in one branch except the loop, retries, timeouts and `onError` (a hook answers None and the node's item is `{"error": ...}`).
+`$('X').first()`, `.last()` and `.all()` take no branch or run index: they read the last run of the node.
+
+PausableRun holds a run at a Wait node and resumes it, so the approval wait of the morning check runs one answer at a time. An If
+reads its first condition only, as "boolean is true", or as "exists" (a value that is not null) when its operator says so.
 """
 import json
 import shutil
@@ -126,9 +130,13 @@ class Run:
             return [made]
         if kind == "if":
             test = p["conditions"]["conditions"][0]
+            # "is true" is the condition of every If but "Answer came?" of the hand export, which tests that `headers` exists: n8n's
+            # exists is a value that is not undefined or null, and the offline run gives null for undefined
+            operation = test.get("operator", {}).get("operation")
+            passes = (lambda v: v is not None) if operation == "exists" else (lambda v: v is True)
             true, false = [], []
             for item in items:
-                (true if self.expr(test["leftValue"], item, prev) is True else false).append(item)
+                (true if passes(self.expr(test["leftValue"], item, prev)) else false).append(item)
             return [true, false]
         if kind == "splitOut":
             found = []
@@ -169,3 +177,79 @@ class Run:
             return [[], [state["waiting"].pop(0)]]
         del self.loops[name]
         return [state["done"], []]
+
+
+class PausableRun(Run):
+    """Run that stops at a Wait node and goes on from it with the item that resumed it, one process of a run at a time. A Respond
+    to Webhook node passes its items on. A node that runs again replaces what it held, as `$('X').last()` of n8n reads the last run."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.queue, self.waiting, self.closed = [], None, False
+
+    def execute(self, node, items, prev):
+        kind = node["type"].rsplit(".", 1)[-1]
+        if kind == "wait":
+            self.waiting = (node["name"], items, prev)
+            return None
+        if kind == "respondToWebhook":
+            return [items]
+        outputs = super().execute(node, items, prev)
+        if kind == "splitInBatches" and outputs[1]:
+            # a new pass of the loop: n8n pairs `$('X').item` with this pass, so a node of the loop that does not run in it reads as
+            # not run, not as the answer of the pass before
+            for inner in self.loop_body(node["name"]):
+                self.seen[inner] = {"items": [], "executed": False}
+        return outputs
+
+    def loop_body(self, loop):
+        found, todo = set(), [t["node"] for t in self.wf["connections"].get(loop, {"main": [[], []]})["main"][1]]
+        while todo:
+            name = todo.pop()
+            if name == loop or name in found:
+                continue
+            found.add(name)
+            todo.extend(t["node"] for output in self.wf["connections"].get(name, {"main": []})["main"] for t in output)
+        return found
+
+    def push(self, name, outputs):
+        for index, found in enumerate(outputs):
+            for target in (self.wf["connections"].get(name, {"main": []})["main"] + [[]] * 3)[index]:
+                if found:
+                    self.queue.append((target["node"], found, name))
+
+    def pump(self):
+        while self.queue and self.waiting is None:
+            name, items, prev = self.queue.pop(0)
+            if len(self.order) > self.max_nodes:
+                raise RuntimeError("the run does not end")
+            outputs = self.execute(self.nodes[name], items, prev)
+            if outputs is None:
+                return
+            self.order.append(name)
+            self.seen[name] = {"items": [i for o in outputs for i in o], "executed": True}
+            self.push(name, outputs)
+        if self.waiting is None:
+            self.close()
+
+    def start(self, name, items):
+        self.queue.append((name, items, "trigger"))
+        self.pump()
+
+    def resume(self, ran_out, item):
+        """The Wait node goes on: with its own items when the wait ran out, else with the webhook item `item`."""
+        if self.waiting is None:
+            return False
+        name, items, _prev = self.waiting
+        self.waiting = None
+        out = items if ran_out else [item]
+        self.order.append(name)
+        self.seen[name] = {"items": out, "executed": True}
+        self.push(name, [out])
+        self.pump()
+        return True
+
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            self.ev.close()
