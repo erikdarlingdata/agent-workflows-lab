@@ -7,7 +7,9 @@ left as it is, and a value that holds a record of another shape reaches the step
 
     servers         records `{srv: {server, display_name}, logs, gate, blocking, deadlocks, query_store, server_config,
                     query_store_health}` become the entries `{server, display_name, gate, <the five reads>, collection_logs}`.
-                    `logs` is the list that the loop over the flat rows of list-servers leaves, as it leaves it (GW17 on #148):
+                    `logs` is on each record, or is the `logs` input of the step when a record has no `logs` key (the
+                    workflow file runs the log loop once at run level, B1 of PR 201). It is the list that the loop over the
+                    flat rows of list-servers leaves, as it leaves it (GW17 on #148):
                     `[{"row": {server, display_name, collector}, "log": the answer of read-collection-log}]`, for every
                     server. `collection_logs_of` keeps the records whose row.server is the server of the record (by
                     controls.name_key) and keys them by row.collector. lite-to-gate reads its `logs` input through the same
@@ -97,8 +99,10 @@ def schedules_of(logs, server):
     return found
 
 
-def entry_of(record):
-    """The entry of today's shape for one record of the server loop."""
+def entry_of(record, run_logs=None):
+    """The entry of today's shape for one record of the server loop. A record with no `logs` key of its own reads the run-level
+    `run_logs` (the `logs` input of the step: the workflow file runs the log loop once, before the server loop, so its records
+    are not nested in the server records, B1 of PR 201 on #148), filtered to the server of the record."""
     item = record["srv"]
     entry = {"server": item.get("server")}
     if "display_name" in item:
@@ -108,7 +112,7 @@ def entry_of(record):
     for key in READS:
         if record.get(key) is not None:
             entry[key] = record[key]
-    logs = collection_logs_of(record.get("logs"), item.get("server"))
+    logs = collection_logs_of(record["logs"] if "logs" in record else run_logs, item.get("server"))
     if logs is not None:
         entry["collection_logs"] = logs
     return entry
@@ -133,7 +137,8 @@ def servers_of(doc):
     if not isinstance(servers, list):
         return servers
     try:
-        return [entry_of(r) if is_record(r, "srv") and "server" not in r else r for r in servers]
+        run_logs = doc.get("logs")
+        return [entry_of(r, run_logs) if is_record(r, "srv") and "server" not in r else r for r in servers]
     except DuplicateRecord:
         # The records stay as they are, so the step refuses them as a precondition, as it refuses a record of another shape.
         return servers
