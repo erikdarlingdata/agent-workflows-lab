@@ -14,7 +14,8 @@ Input (JSON object):
 
 Never touches the final files. It writes this run's report under temporary names next to them, reports/oncall/<request_id>.<claim_id>.md.tmp
 and .json.tmp (the claim_id is the one of the report), and replaces those when the same claim writes again. oncall_submit
-moves them to <request_id>.md and .json only when Lite answers `reported`, and removes them when Lite answers `already_reported`.
+moves them to <request_id>.md and .json only when Lite answers `reported`. When Lite answers `already_reported` it makes no final file,
+and removes a temporary file only when its final file is there (the others stay, with a reason line).
 So when a run ends, the final files hold the report that Lite holds for the request, never one that Lite did not get: a run that
 takes over from another one writes a different report, and keeping the first run's files would show a person a report that
 Lite never had (#131).

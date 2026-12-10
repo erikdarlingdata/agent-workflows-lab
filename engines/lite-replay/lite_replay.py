@@ -38,8 +38,14 @@ so a test chooses whether two runs share it: one replay at a time, a second repl
 first has stopped. A night with no `investigation.json` has none of this: its tools/list and its
 answers are what they were before.
 
+The arguments of a call are read as Lite reads them (#197). A tool lists `server_name` as optional where Lite's is optional: a call
+with no name takes the one enabled server of the night, and a night with several or none answers Lite's `invalid` (a tool that only
+filters by the name, get_collector_schedules, takes no default). A call that leaves out a required argument gets the answer of
+Lite's argument filter with `isError` true, and get_query_store_duration_trend refuses a key that it does not list, as that filter
+does. get_wait_trend checks `hours_back` against Lite's 1 to 168 before the width, and reads a `bucket_minutes` of digits in text.
+
 get_wait_trend is Lite's on every night (#185): `wait_type` is required and `bucket_minutes` is optional, the recordings are keyed
-`<server>/<wait type>`, a call with no `wait_type`, or with a `bucket_minutes` that Lite refuses, answers `invalid`, and a wait
+`<server>/<wait type>`, a call with a `bucket_minutes` that Lite refuses answers `invalid`, and a wait
 type that the night does not hold, on a server that it does, answers `empty`. A night holds one width of bucket, the one Lite
 chooses for its window (WAIT_TREND_AUTO_POINTS), so a call that names another width is told which one the night holds.
 
@@ -78,8 +84,16 @@ LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL = "list_investigation_requests", "claim_inves
 INVESTIGATION_TOOLS = (LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL)
 CHANGE_FILE = "change.json"
 WAIT_TREND_TOOL = "get_wait_trend"
-# The tools whose server_name Lite takes as optional, with the one monitored server as the default (#188).
-SERVER_OPTIONAL_TOOLS = ("get_wait_stats", WAIT_TREND_TOOL)
+# A tool whose tools.json lists a server_name that is not required takes no name as Lite does (#188, #197): the one enabled
+# server of the night is the default. These tools take a server_name that only narrows the answer (Lite's
+# McpCollectorScheduleTools.GetCollectorSchedules reads no name as every scope), so a call with no name is not resolved here.
+SERVER_FILTER_TOOLS = ("get_collector_schedules",)
+# The tools whose tools.json lists every parameter Lite's tool takes, so that Lite's McpUnknownArgumentGuard.Refuse can be
+# mirrored for them: a key that is not one of the listed parameters is refused (#197). The other tools list fewer
+# parameters than Lite's (limit, database_name and others), so a refusal there would turn away an argument Lite accepts.
+UNKNOWN_ARGUMENT_TOOLS = ("get_query_store_duration_trend",)
+MAX_HOURS_BACK = 168  # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
+INT_TEXT = re.compile(r"[+-]?[0-9]+", re.ASCII)
 # Lite's TrendBuckets (PerformanceMonitor.Common/Mcp) for get_wait_trend: a width of 1 to 1440 minutes, at most 1500 points
 # when the caller names it, and when the caller leaves it out the narrowest width of the ladder that gives 200 points or fewer.
 BUCKET_LADDER = (1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440)
@@ -120,6 +134,29 @@ def bucket_refusal(hours_back, width):
     return refusal("bucket_minutes", f"bucket_minutes {width} over {hours} is up to {points} points, over this read's "
                                      f"{WAIT_TREND_MAX_POINTS}-point cap. Use bucket_minutes {fits} or wider, or narrow hours_back "
                                      "(as_of moves the window) for finer points.")
+
+
+def hours_back_refusal(hours):
+    """The `invalid` answer of Lite's McpHelpers.ValidateHoursBack for an hours_back outside 1 to 168, else None. get_wait_trend
+    asks it before the bucket width (McpWaitTools.GetWaitTrend, ValidateWindow with the 168-hour ceiling), so a window that no
+    width can fit is refused as a window (#197). Only a whole number is judged here: another value is not this check's."""
+    if isinstance(hours, bool) or not isinstance(hours, int):
+        return None
+    if hours <= 0:
+        return refusal("hours_back", f"Invalid hours_back value '{hours}'. Must be a positive integer (1-{MAX_HOURS_BACK}).")
+    if hours > MAX_HOURS_BACK:
+        return refusal("hours_back", f"hours_back value '{hours}' exceeds maximum of {MAX_HOURS_BACK} hours (7 days). "
+                                     "Use a smaller value.")
+    return None
+
+
+def int_from_text(value):
+    """A whole number given as digits in text, as the binder of Lite's MCP server reads it: `"5"` is 5, with an optional sign
+    and leading zeros, no blanks, and within an int. Any other value comes back as it was (#197)."""
+    # The length bound keeps int() off a text of thousands of digits, which Python refuses with a ValueError.
+    if isinstance(value, str) and len(value) <= 20 and INT_TEXT.fullmatch(value) and -2**31 <= int(value) < 2**31:
+        return int(value)
+    return value
 
 
 def load_investigation_tools():
@@ -800,12 +837,57 @@ class Replay:
         return [s["server_name"] for s in rows if isinstance(s, dict) and isinstance(s.get("server_name"), str)
                 and s.get("enabled", True)] if isinstance(rows, list) else []
 
+    def tool(self, name):
+        return next(t for t in self.tools if t["name"] == name)
+
+    def pick_server(self, name, arguments):
+        """(server, refusal text) for a call, the one place that reads server_name (#188, #197). A tool that takes a server_name
+        which is not required answers a call with no name as Lite's ServerResolver.ResolveIn does: the night's one enabled
+        server when it holds one, else Lite's `invalid` refusal, which says that a name is needed when the night holds several
+        servers and that none is configured when it holds none. A named server, and a tool that has no server_name or only
+        filters by it, is returned as it was sent, a text or None."""
+        schema = self.tool(name).get("inputSchema", {})
+        value = arguments.get("server_name")
+        takes_name = "server_name" in schema.get("properties", {}) and "server_name" not in schema.get("required", [])
+        if not (takes_name and name not in SERVER_FILTER_TOOLS and self.no_server_named(arguments)):
+            return (value if isinstance(value, str) else None), None
+        servers = self.enabled_servers()
+        if len(servers) == 1:
+            return servers[0], None  # Lite's one-server default
+        # Lite's McpHelpers.ServerMissOpening, then ServerResolver.ListAvailableServers.
+        opening = "Could not resolve server."
+        if len(servers) > 1:
+            opening += f" server_name is required because {len(servers)} servers are monitored."
+        listing = "\n".join(servers) if servers else "No servers are configured."
+        return None, refusal("server_name", f"{opening} Available servers:\n{listing}")
+
+    def bucket_width(self, arguments):
+        """bucket_minutes as Lite reads it: a whole number given as digits in text is that number (#197)."""
+        return int_from_text(arguments.get("bucket_minutes"))
+
+    def guard_refusal(self, name, arguments):
+        """The text of Lite's argument guard (McpUnknownArgumentGuard), or None: it answers with isError true before the tool
+        runs. A key that the tool does not list is refused for the tools in UNKNOWN_ARGUMENT_TOOLS (Refuse), then a required
+        argument that the call leaves out (RefuseMissingRequired, which counts a key sent as null as present) (#197)."""
+        schema = self.tool(name).get("inputSchema", {})
+        accepted = ", ".join(sorted(schema.get("properties", {})))  # ordinal order, as Lite lists them
+        if name in UNKNOWN_ARGUMENT_TOOLS and (unknown := sorted(k for k in arguments if k not in schema.get("properties", {}))):
+            named = ", ".join(f"'{k}'" for k in unknown)
+            sentence = (f"Unknown argument{'' if len(unknown) == 1 else 's'} {named} for tool '{name}'. Accepted parameters: "
+                        f"{accepted}. The call was refused rather than run without it, because an argument this tool does not "
+                        "declare would have been dropped and the answer would have been to a different question.")
+            return refusal(unknown[0], sentence)
+        if missing := sorted(k for k in schema.get("required", []) if k not in arguments):
+            named = ", ".join(f"'{k}'" for k in missing)
+            sentence = (f"Missing required argument{'' if len(missing) == 1 else 's'} {named} for tool '{name}'. "
+                        f"Accepted parameters: {accepted}. The call was refused before it ran, because the tool cannot run without "
+                        f"{'it' if len(missing) == 1 else 'them'}.")
+            return refusal(missing[0], sentence)
+        return None
+
     def lookup(self, name, arguments):
         """(text, server) of the recording for this call, or (None, server) when there is none."""
-        server = arguments.get("server_name")
-        if name in SERVER_OPTIONAL_TOOLS and self.no_server_named(arguments) and len(self.enabled_servers()) == 1:
-            server = self.enabled_servers()[0]  # Lite's one-server default (#188)
-        server = server if isinstance(server, str) else None
+        server, _ = self.pick_server(name, arguments)
         if name == WAIT_TREND_TOOL:
             return self.wait_trend(server, arguments.get("wait_type"))
         collector = arguments.get("collector_name")
@@ -839,7 +921,11 @@ class Replay:
         query_id = arguments.get("query_id")
         if "query_id" in properties and (isinstance(query_id, bool) or query_id != window["query_id"]):
             parts.append(f"the night holds the trend of query_id {window['query_id']} only, so ask again with that query_id")
-        width = arguments.get("bucket_minutes")
+        database = arguments.get("database_name")
+        if name == "get_query_store_duration_trend" and database is not None and str(database).strip():
+            # Lite limits the series to one database, and the night holds the series over every database only (#197).
+            parts.append("the night holds the trend over every database, so ask again with no database_name")
+        width = self.bucket_width(arguments)
         held = auto_bucket_minutes(window["hours_back"])
         if name == WAIT_TREND_TOOL and width is not None and width != held:
             parts.append(f"the night holds {name} at bucket_minutes {held} only, so ask again with that width or with none")
@@ -854,15 +940,17 @@ class Replay:
                 return refusal("wait_type", "wait_type is required: the exact wait type name, e.g. CXPACKET, PAGEIOLATCH_SH.")
             if not isinstance(wait_type, str):
                 return refusal("wait_type", "wait_type must be text.")
-        if name in SERVER_OPTIONAL_TOOLS and self.no_server_named(arguments) and len(servers := self.enabled_servers()) > 1:
-            # Lite's McpHelpers.ServerMissOpening for no name and several servers, then ServerResolver.ListAvailableServers.
-            return refusal("server_name", f"Could not resolve server. server_name is required because {len(servers)} servers are "
-                                          "monitored. Available servers:\n" + "\n".join(servers))
-        if name != WAIT_TREND_TOOL or arguments.get("bucket_minutes") is None:
+        if (text := self.pick_server(name, arguments)[1]) is not None:
+            return text
+        if name != WAIT_TREND_TOOL:
             return None
         hours = arguments.get("hours_back")
-        return bucket_refusal(self.window["hours_back"] if isinstance(hours, bool) or not isinstance(hours, int) else hours,
-                              arguments["bucket_minutes"])
+        if (text := hours_back_refusal(hours)) is not None:
+            return text  # before the width, as Lite asks ValidateWindow first (#197)
+        width = self.bucket_width(arguments)
+        if width is None:
+            return None
+        return bucket_refusal(self.window["hours_back"] if isinstance(hours, bool) or not isinstance(hours, int) else hours, width)
 
     def call(self, request_id, params):
         name = params.get("name")
@@ -873,6 +961,8 @@ class Replay:
             return rpc_error(request_id, -32602, f"the arguments of {name} must be an object")
         if self.investigation is not None and name in INVESTIGATION_TOOLS:
             return {"jsonrpc": "2.0", "id": request_id, "result": self.investigate(name, arguments)}
+        if (text := self.guard_refusal(name, arguments)) is not None:
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
         if (text := self.refused(name, arguments)) is not None:
             return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": False}}
         text, server = self.lookup(name, arguments)
