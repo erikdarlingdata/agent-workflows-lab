@@ -11,6 +11,7 @@ the JavaScript of the trim break one rule, and the same cases must then fail. Th
 
 import copy
 import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -53,6 +54,7 @@ INVESTIGATIONS = [
 ]
 # What the loop answers when it did not run, or something that is not a list of records: as it is.
 NOT_LISTS = [None, "text", 5, {"a": {"b": 1}}, True]
+LEAVE_OUT = object()
 LOOPS = {"servers": SERVERS, "investigations": INVESTIGATIONS}
 
 
@@ -109,6 +111,25 @@ class TrimmedLoopCases(unittest.TestCase):
             raise RuntimeError(answer["threw"])
         return answer["value"]
 
+    def where(self, mid, key):
+        """The path the built body of the step reads the records of `key` from (a loop that a stop leaves in a nest is read there)."""
+        found = re.search(rf"\b{key}: {re.escape(BUILDER.TRIM_HEAD)}\(([^,]+),", body_of(self.flow, mid))
+        return found.group(1).replace("?.", ".").split(".")[1:]
+
+    def state(self, mid, given):
+        """The results that the body of the step reads: each trimmed key of it read from its own place, with the records of `given`
+        (key -> records) or else the records of its loop. A key that `given` maps to LEAVE_OUT is not in the state."""
+        results = {"build": {}, "window": {"output": {"run_key": "k"}}, "history": {}}
+        for step, key, form in trimmed_entries(DOC):
+            if step != mid or given.get(key) is LEAVE_OUT:
+                continue
+            parts = self.where(mid, key)
+            at = results
+            for part in parts[:-1]:
+                at = at.setdefault(part, {})
+            at[parts[-1]] = copy.deepcopy(given.get(key, LOOPS[form["path"]]))
+        return results
+
     def problems(self, head=None):
         """The cases that the trim of the built bodies fails, as texts. `head` is the JavaScript of the trim in its place (a plant)."""
         problems = []
@@ -118,18 +139,19 @@ class TrimmedLoopCases(unittest.TestCase):
             if head is not None:
                 expr = expr.replace(BUILDER.TRIM_HEAD, head)
             for name, records in sets[form["path"]]:
-                results = {form["path"]: copy.deepcopy(records), "build": {"output": {}}, "window": {"output": {"run_key": "k"}},
-                           "history": {}}
                 label = f"{mid}.{key}: {name}"
                 try:
-                    answer = self.evaluate(expr, results)
+                    answer = self.evaluate(expr, self.state(mid, {key: records}))
                 except RuntimeError as threw:
                     problems.append(f"{label}: threw {str(threw)[:80]}")
                     continue
                 want = PROJECT(copy.deepcopy(records), form.get("keep"), form.get("drop"))
                 if json.dumps(answer["out"].get(key)) != json.dumps(want):
                     problems.append(f"{label}: gave {json.dumps(answer['out'].get(key))[:120]}, project gives {json.dumps(want)[:120]}")
-                if json.dumps(answer["state"][form["path"]]) != json.dumps(records):
+                kept = answer["state"]
+                for part in self.where(mid, key):
+                    kept = kept[part]
+                if json.dumps(kept) != json.dumps(records):
                     problems.append(f"{label}: the state's records were changed")
         return problems
 
@@ -141,7 +163,7 @@ class TrimmedLoopCases(unittest.TestCase):
         want = {"answer": "x", "more": {"tool_data": 1}}
         entry = INVESTIGATIONS[0]
         expr = body_of(self.flow, "approvals")
-        answer = self.evaluate(expr, {"investigations": [entry], "build": {}, "window": {"output": {"run_key": "k"}}})
+        answer = self.evaluate(expr, self.state("approvals", {"investigations": [entry]}))
         record = answer["out"]["investigations"][0]
         self.assertEqual(record["investigation"]["output"], want)
         self.assertEqual(record["investigation"]["status"], "ok")
@@ -172,10 +194,10 @@ class TrimmedLoopCases(unittest.TestCase):
 
     def test_the_trim_reads_a_loop_that_did_not_run_as_null(self):
         expr = body_of(self.flow, "history")
-        answer = self.evaluate(expr, {"investigations": None, "servers": None, "build": {}, "window": {}})
+        answer = self.evaluate(expr, self.state("history", {"investigations": None, "servers": None}))
         self.assertIsNone(answer["out"]["servers"])
         self.assertIsNone(answer["out"]["investigations"])
-        answer = self.evaluate(expr, {"build": {}, "window": {}})
+        answer = self.evaluate(expr, self.state("history", {"servers": LEAVE_OUT}))
         self.assertNotIn("servers", answer["out"])
 
     # Each plant breaks one rule in the JavaScript of the trim (old text, new text, the rule). Every plant must fail a case.
