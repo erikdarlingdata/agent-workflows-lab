@@ -224,6 +224,11 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
             except d.LedgerError as e:
                 return {"output": {"status": "error", "continue": False, "messages": [str(e)]}, "continue": False, "exit_code": 1}
             return {"output": answer, "continue": True, "exit_code": 0}
+        if name == "investigation-step" and body.get("finding"):
+            # The recorded answer of the model for this finding (test data), written as agent_steps of the driver writes it.
+            env["models"].mkdir(parents=True, exist_ok=True)
+            model = env["case"].model or d.KEPT
+            (env["models"] / f"{body['finding']['id']}.json").write_text(json.dumps(model(body["finding"])), encoding="utf-8")
         if name in LOCAL_STEPS:
             doc = local_step(env, ledger, name, body)
         else:

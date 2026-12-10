@@ -12,7 +12,9 @@ first set (CR2c: a status that is not ok or empty on the server list, read-chang
 empty server list, no_change, only too_recent sets and a run window that failed send no ledger call. Each set that is not too_recent gets
 change-review-claim (begin_step), and a ready set the sample reads, the two gates of step 8 (baseline and current_confirm, each a
 read of its logs, morning-check-lite-to-gate and collection-health-gate), change-samples and change-review-significance; then
-change-verdict, change-note and change-review-write-note, which ends the claim itself (finish_step). Then
+change-verdict, then only when its `continue` is true the agent steps (#147 part 10b: investigation-step with the verdict's finding,
+morning-check-check-input with its page as the data, number-check), then change-note and change-review-write-note, which ends the claim
+itself (finish_step). Then
 change-review-write-run-report and, only when start_run was sent, finish_run with the word of ledger_step.pick_run_status
 (cr_ledger.run_end). start_run and finish_run go through the ledger step morning-check-run-ledger with workflow_name change-review;
 an answer that is not ok ends the run as cr_ledger.start_decision and cr_ledger.after_finish_run say.
@@ -27,8 +29,8 @@ made (the `review` node and its self edge), the effect key around the chain clai
 attempts carried to the note step), the gates whose windows change-review-read-samples computes (its gate_entries), and the check of
 each metric (change-review-significance) whose `continue` never branches the set off the verdict and the note.
 
-Left out, as the driver leaves them: the agent steps 12 and 13 (`agent` of change-note is null, so a note says that no explanation was
-written). `resume` is not built: a thread that has a checkpoint already is refused (a new run needs a new --thread). The state that a
+The agent steps 12 and 13 are plain code in the `review` node as the driver has them: `agent` of change-note is {summary, proposed_fix,
+number_check}, and null when no agent ran or the investigation gave no write-up. `resume` is not built: a thread that has a checkpoint already is refused (a new run needs a new --thread). The state that a
 resume needs is in the checkpoint (CR7): the sets of the server being worked (`pending`), the index of the next one (`at`), each set's
 change_key, the attempts of its claim and its outcome (`sets`, the attempts null for a set that had no claim), and the run's outcome
 list (`outcomes`). The run report gets each set without its attempts, as the driver sends it.
@@ -189,6 +191,28 @@ def build_graph(step, lite, thread_id):
             return {"status": "error", "continue": False}
         return gate_of(call("collection-health-gate", mapped["gate_input"]))
 
+    def agent_steps(verdict):
+        """Steps 12 and 13 (#147 part 10b, CR6) for one verdict that continued, as agent_steps of the driver: investigation-step with
+        the verdict's finding, then morning-check-check-input with the verdict's page as the data, then number-check. Returns the
+        `agent` of change-note, {summary, proposed_fix, number_check}, or None when the investigation gave no write-up (the note then
+        says so). number_check is None when it did not run: the investigation did not continue, or check-input gave no input for it.
+        A failed agent step never fails the set."""
+        finding = verdict["finding"]
+        investigation = call("investigation-step", {"finding": finding})
+        result = (investigation or {}).get("result")  # the runner's output: the write-up is under `result`
+        summary = result.get("summary") if isinstance(result, dict) else None
+        if not isinstance(summary, str):
+            return None
+        fix = (result.get("proposed_fix") or {}).get("what")
+        number_check = None
+        if investigation.get("continue") is True:
+            checked = call("morning-check-check-input", {"finding": {"server": finding["server"], "data": verdict["page"],
+                                                                     "investigate": {"finding": finding}},
+                                                         "investigation": investigation})
+            if (checked or {}).get("continue") is True:
+                number_check = call("number-check", checked["number_check_input"])
+        return {"summary": summary, "proposed_fix": fix, "number_check": number_check}
+
     def review_one(t, server, item):
         """One set: the claim, the reads and checks, the note, the note step that ends the claim. False when the run must end."""
         run = t["run"]
@@ -229,8 +253,10 @@ def build_graph(step, lite, thread_id):
         verdict = call("change-verdict", analysis)
         if (verdict or {}).get("status") != "ok":
             return done("step_failed")
+        # Steps 12 and 13 run only for a verdict whose own `continue` is true (CR5 on #147: after step 11, continue false skips them).
+        agent = agent_steps(verdict) if verdict.get("continue") is True else None
         note = call("change-note", {"server": server, "as_of": run["as_of"], "set": item, "gates": gates, "verdict": verdict,
-                                    "agent": None})
+                                    "agent": agent})
         if (note or {}).get("status") != "ok":
             return done("step_failed")
         # The note step ends the claim itself (CR3): the run key and the number of the claim, and no engine call between.
