@@ -254,6 +254,88 @@ def copy_night(tmp):
     return folder
 
 
+def log_call(as_of, hours, collector="wait_stats", **more):
+    return {"server_name": SERVER, "collector_name": collector, "limit": 1000, "hours_back": hours, "as_of": as_of, **more}
+
+
+class TheLogWindows(unittest.TestCase):
+    """log_windows (#147 part 9a): a get_collection_log call for a window inside the night gets the recorded runs of that window, both
+    edges in, newest first and cut at limit. A window outside the night, and every other tool, keep the window error, and the option
+    is off unless it is asked for."""
+    replay_class = lite_replay.Replay
+
+    def lite(self, *args, **kwargs):
+        lite = Running(self.replay_class(*args, **kwargs))
+        self.addCleanup(lite.close)
+        return lite
+
+    def test_a_window_inside_the_night_gets_its_runs_with_both_edges(self):
+        lite = self.lite(NIGHT, log_windows=True)
+        got, is_error = lite.call("get_collection_log", log_call("2026-03-09T12:00:00Z", 6))
+        self.assertFalse(is_error, got)
+        times = [r["collection_time"] for r in got["runs"]]
+        self.assertEqual(len(times), 25)  # wait_stats runs every 15 minutes: 06:00 to 12:00 with both edges
+        self.assertEqual((times[0], times[-1]), ("2026-03-09T12:00:00.0000000", "2026-03-09T06:00:00.0000000"))
+        self.assertEqual(times, sorted(times, reverse=True))
+        recorded = recording("get_collection_log")[f"{SERVER}/wait_stats"]
+        self.assertEqual(got["runs"], [r for r in recorded["runs"] if r["collection_time"] in times])
+        self.assertEqual({k: got[k] for k in ("run_count", "truncated", "window_truncated", "effective_start", "newest_returned_collection_time",
+                                              "oldest_returned_collection_time", "server", "collector_name", "order")},
+                         {"run_count": 25, "truncated": False, "window_truncated": False, "effective_start": "2026-03-09T06:00:00.0000000Z",
+                          "newest_returned_collection_time": times[0], "oldest_returned_collection_time": times[-1], "server": SERVER,
+                          "collector_name": "wait_stats", "order": "collection_time_desc"})
+        # A window that starts at the start of the night, and one that ends at its end, are inside it too.
+        self.assertEqual(len(lite.call("get_collection_log", log_call("2026-03-09T12:00:00Z", 24, "server_config"))[0]["runs"]), 25)
+        self.assertEqual(len(lite.call("get_collection_log", log_call("2026-03-10T12:00:00Z", 3, "query_store"))[0]["runs"]), 4)
+
+    def test_the_runs_are_cut_at_limit_and_marked_truncated(self):
+        lite = self.lite(NIGHT, log_windows=True)
+        got, _ = lite.call("get_collection_log", log_call("2026-03-09T12:00:00Z", 6, limit=10))
+        self.assertEqual((got["run_count"], got["truncated"], len(got["runs"])), (10, True, 10))
+        self.assertEqual(got["oldest_returned_collection_time"], "2026-03-09T09:45:00.0000000")
+        got, _ = lite.call("get_collection_log", log_call("2026-03-09T12:00:00Z", 6, limit=25))
+        self.assertEqual((got["run_count"], got["truncated"]), (25, False))
+
+    def test_a_window_with_no_run_gets_the_empty_envelope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = copy_night(tmp)
+            gap = ("2026-03-09T00:00:00", "2026-03-09T06:00:00.0000000")
+
+            def without_the_gap(doc):
+                log = json.loads(doc[f"{SERVER}/wait_stats"]) if isinstance(doc[f"{SERVER}/wait_stats"], str) else doc[f"{SERVER}/wait_stats"]
+                log["runs"] = [r for r in log["runs"] if not gap[0] <= r["collection_time"] <= gap[1]]
+                log["run_count"] = len(log["runs"])
+                doc[f"{SERVER}/wait_stats"] = log
+            edit(folder, "get_collection_log", without_the_gap)
+            lite = self.lite("n", tmp, log_windows=True)
+            got, is_error = lite.call("get_collection_log", log_call("2026-03-09T05:00:00Z", 2))
+            self.assertFalse(is_error, got)
+            self.assertEqual(sorted(got), ["message", "status"])
+            self.assertEqual(got["status"], "empty")
+            self.assertTrue(lite.call("get_collection_log", log_call("2026-03-09T07:00:00Z", 2))[0]["runs"])
+
+    def test_a_window_outside_the_night_and_another_tool_keep_the_window_error(self):
+        lite = self.lite(NIGHT, log_windows=True)
+        for label, arguments in (("after the end", log_call("2026-03-10T13:00:00Z", 2)), ("before the start", log_call("2026-03-09T12:00:00Z", 25)),
+                                 ("no as_of", {k: v for k, v in log_call("2026-03-09T12:00:00Z", 6).items() if k != "as_of"}),
+                                 ("hours_back true", log_call("2026-03-09T12:00:00Z", True)), ("hours_back 0", log_call("2026-03-09T12:00:00Z", 0))):
+            with self.subTest(window=label):
+                got, is_error = lite.call("get_collection_log", arguments)
+                self.assertTrue(is_error)
+                self.assertIn("the night holds one window", got)
+        got, is_error = lite.call("get_wait_stats", {**WINDOW, "hours_back": 6, "as_of": "2026-03-09T12:00:00Z"})
+        self.assertTrue(is_error)
+        self.assertIn("the night holds one window", got)
+        recorded = recording("get_collection_log")[f"{SERVER}/wait_stats"]
+        self.assertEqual(lite.call("get_collection_log", log_call(WINDOW["as_of"], 48)), (recorded, False))
+
+    def test_the_option_is_off_by_default(self):
+        lite = self.lite(NIGHT)
+        got, is_error = lite.call("get_collection_log", log_call("2026-03-09T12:00:00Z", 6))
+        self.assertTrue(is_error)
+        self.assertIn("the night holds one window", got)
+
+
 def edit(folder, name, change):
     path = folder / (name + ".json")
     doc = json.loads(path.read_text(encoding="utf-8"))
@@ -519,6 +601,40 @@ class Plants(unittest.TestCase):
             doc = json.loads(text)
             return json.dumps({"server_name": server, "properties": {"sqlserver_start_time": doc.pop("sqlserver_start_time")}, **doc}), found
 
+    class LogWindowNotCut(lite_replay.Replay):
+        def log_in_window(self, name, text, arguments):
+            return text if super().log_in_window(name, text, arguments) is not None else None
+
+    class LogWindowWithoutTheStartEdge(lite_replay.Replay):
+        def log_in_window(self, name, text, arguments):
+            out = super().log_in_window(name, text, arguments)
+            doc = json.loads(out) if out is not None else {}
+            if "runs" not in doc:
+                return out
+            start = lite_replay.parse_instant(arguments["as_of"]) - timedelta(hours=arguments["hours_back"])
+            doc["runs"] = [r for r in doc["runs"] if lite_replay.parse_read_time(r["collection_time"] + "Z") != start]
+            return json.dumps(doc)
+
+    class LogWindowWithNoLimit(lite_replay.Replay):
+        def log_in_window(self, name, text, arguments):
+            return super().log_in_window(name, text, {k: v for k, v in arguments.items() if k != "limit"})
+
+    class LogWindowForAnyWindow(lite_replay.Replay):
+        def log_in_window(self, name, text, arguments):
+            out = super().log_in_window(name, text, arguments)
+            return text if out is None and name == "get_collection_log" else out
+
+    class LogWindowEmptyAsAPage(lite_replay.Replay):
+        def log_in_window(self, name, text, arguments):
+            out = super().log_in_window(name, text, arguments)
+            if out is not None and json.loads(out).get("status") == "empty":
+                return json.dumps({"server": SERVER, "run_count": 0, "truncated": False, "window_truncated": False, "runs": []})
+            return out
+
+    class LogWindowsOnByDefault(lite_replay.Replay):
+        def __init__(self, *args, log_windows=True, **kwargs):
+            super().__init__(*args, log_windows=log_windows, **kwargs)
+
     @staticmethod
     def caught(case_class, method, replay_class):
         case = type("Plant", (case_class,), {"replay_class": replay_class})(method)
@@ -540,6 +656,15 @@ class Plants(unittest.TestCase):
              "test_a_start_before_the_window_is_given_as_recorded_and_an_offset_is_written_as_utc"),
             ("the start time is nested and not at the top level", self.StartNested, TheStartTime,
              "test_a_start_inside_the_window_is_given_as_a_utc_time_with_z_next_to_captured_at"),
+            ("a log window gets the whole night", self.LogWindowNotCut, TheLogWindows,
+             "test_a_window_inside_the_night_gets_its_runs_with_both_edges"),
+            ("a log window leaves out its start edge", self.LogWindowWithoutTheStartEdge, TheLogWindows,
+             "test_a_window_inside_the_night_gets_its_runs_with_both_edges"),
+            ("a log window is not cut at limit", self.LogWindowWithNoLimit, TheLogWindows, "test_the_runs_are_cut_at_limit_and_marked_truncated"),
+            ("a log window outside the night is served", self.LogWindowForAnyWindow, TheLogWindows,
+             "test_a_window_outside_the_night_and_another_tool_keep_the_window_error"),
+            ("a log window with no run is a page", self.LogWindowEmptyAsAPage, TheLogWindows, "test_a_window_with_no_run_gets_the_empty_envelope"),
+            ("log windows are on by default", self.LogWindowsOnByDefault, TheLogWindows, "test_the_option_is_off_by_default"),
         ]
         for what, replay_class, case_class, method in plants:
             with self.subTest(plant=what):

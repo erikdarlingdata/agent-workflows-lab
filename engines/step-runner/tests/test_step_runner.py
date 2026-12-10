@@ -1592,8 +1592,8 @@ class StepsFile(unittest.TestCase):
     def test_the_real_steps_file_loads(self):
         steps = step_runner.load_steps(HERE.parent / "steps.json")
         self.assertEqual(sorted(steps), [
-            "approval-check-resume", "change-candidates", "change-note", "change-review-claim", "change-review-read-changes", "change-review-read-samples", "change-review-run-window",
-            "change-review-significance", "change-review-write-note", "change-review-write-run-report",
+            "approval-check-resume", "change-candidates", "change-note", "change-review-claim", "change-review-gates", "change-review-plan", "change-review-read-changes",
+            "change-review-read-samples", "change-review-ready", "change-review-run-window", "change-review-significance", "change-review-write-note", "change-review-write-run-report",
             "change-samples", "change-verdict", "collection-health-gate", "fix-test", "investigation-report", "investigation-request-pick",
             "investigation-request-to-finding", "investigation-step", "morning-check-approval-decide",
             "morning-check-build-approvals", "morning-check-build-findings",
