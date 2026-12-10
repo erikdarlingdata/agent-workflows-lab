@@ -199,6 +199,8 @@ class GeneratedFile(unittest.TestCase):
 
 
 class Rows(Folder):
+    maxDiff = None
+
     def test_every_row_of_the_fixture_runs_through_the_export(self):
         for name in list(lg.FIXTURE["cases"]):
             with self.subTest(case=name):
