@@ -135,6 +135,12 @@ def make_run_flow(workflow, start="Run by webhook"):
                 out = with_stub(ledger, None, lambda: d.ledger_step.run_ledger(json.loads(json.dumps(body)), {}, settings={}),
                                 report=json.loads(json.dumps(body)).get("report"))
                 return {"output": out, "continue": out["continue"], "exit_code": 0}
+            if name == "investigation-step" and body.get("finding"):
+                # The recorded answer of the model for this finding, written as the driver's agent_steps writes it (the model is test data
+                # of the case: the one of the case, or the driver's KEPT), so the recorded Claude CLI finds it under ONCALL_MODEL_ROOT.
+                finding = body["finding"]
+                env["models"].mkdir(parents=True, exist_ok=True)
+                (env["models"] / f"{finding['id']}.json").write_text(json.dumps((env["case"].model or d.KEPT)(finding)), encoding="utf-8")
             edit = env["case"].body_edit
             if edit and edit[0] == name:
                 body = edit[1](copy.deepcopy(body))
