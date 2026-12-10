@@ -20,7 +20,8 @@ How the file's parts become nodes (the names are the ids of the file, and every 
   it goes through the NoOp `Stopped` to the NoOp `Report section`, so that `report` always runs. A stop in `report` goes
   through `Report stopped` to `Finish run`. A stop in an item ends the item. A stop in `approval.then` ends the n8n run.
 - `Finish run` sends `{call, run_key, workflow_name, stop, report}` (rule 7), where `report` is the answer of the last entry of
-  `report`. `approval` follows it: the JWT Wait of the README, with the check of an answer before the decide step.
+  `report`, taken only when that entry is the report writer of the morning check (the file does not name its report step yet, GW22,
+  so any other file is refused). A whole body read from a `go_on` step ends in `?? {}`. `approval` follows it: the JWT Wait of the README, with the check of an answer before the decide step.
 """
 import argparse
 import json
@@ -44,6 +45,8 @@ NOW = "$now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\")"
 # the runner waits for a step as long as its limit, so n8n waits longer (the wiring test of the hand export checks the same rule)
 WAIT_MARGIN_SECONDS = 30
 STOP_STATUS = "$json.output?.status ?? $json.status ?? 'error'"
+# the step of workflows/morning-check.json that writes the report (its last `report` entry): finish_run takes its answer as the report
+REPORT_WRITER = "morning-check-write-report-with-ledger"
 ENTRY_KEYS = ("id", "step", "tool", "for_each", "in", "when", "on_false", "tries", "as", "do", "key", "collect")
 
 
@@ -77,12 +80,15 @@ class Builder:
         self.name = doc["workflow"]
         self.nodes, self.connections, self.names = [], {}, set()
         self.kinds = {}  # id -> "step", "tool" or "for_each"
+        self.go_on = set()  # ids of the steps with on_false go_on
         self.stopped = self.report_stopped = None
         self.started = False
 
     # ---------------------------------------------------------------- nodes and wires
     def add(self, name, type_, version, parameters, **extra):
-        assert name not in self.names, name
+        if name in self.names:
+            # a file id that is also the name of a node of the generator (`Schedule`, `Stopped`): two nodes of one name would ship
+            raise ValueError(f"the node name {name!r} is used twice: an id of the file is also the name of a node the generator makes")
         self.names.add(name)
         index = len(self.nodes)
         node = {"id": str(uuid.uuid5(NAMESPACE, self.name + "/" + name)), "name": name, "type": type_, "typeVersion": version,
@@ -160,6 +166,10 @@ class Builder:
         if given is None:
             return "{}"
         if isinstance(given, str):
+            # a whole body read from a go_on step is `{}` when that step stopped and left no object (ruling GW20 on #148: the gate
+            # gets {} after a to_gate stop, as the hand export sends), since JSON.stringify(undefined) is no body at all
+            if given.split(".")[0] in self.go_on:
+                return self.path(given, scope) + " ?? {}"
             return self.path(given, scope)
         rows = [f"{js(key)}: " + (js(value["value"]) if isinstance(value, dict) else self.path(value, scope)) for key, value in given.items()]
         return "{ " + ", ".join(rows) + " }"
@@ -238,6 +248,8 @@ class Builder:
             out.append((skipped, 0))
             frontier = [(gate, 0)]
         if "step" in entry:
+            if entry.get("on_false") == "go_on":
+                self.go_on.add(name)
             call = self.step_call(name, entry["step"], self.body(entry, scope), entry.get("tries"))
             self.kinds[name] = "step"
         else:
@@ -327,8 +339,11 @@ class Builder:
         ledger = self.doc["ledger"]
         stops = [name for name in (self.stopped, self.report_stopped) if name]
         stop = " ?? ".join(f"{self.answer_of(name, False)}?.stop" for name in stops) + " ?? null" if stops else "null"
-        last = self.doc["report"][-1]["id"] if self.doc["report"] else None
-        report = self.answer_of(last, False) if last else "null"
+        last = self.doc["report"][-1] if self.doc["report"] else None
+        if last is not None and last.get("step") != REPORT_WRITER:
+            # the file does not name the report step yet (ruling GW22 on #148), so only the report writer of the morning check is read
+            raise ValueError(f"{last['id']}: the last entry of report is not {REPORT_WRITER}, and the report step must be named in the file (GW22)")
+        report = self.answer_of(last["id"], False) if last else "null"
         body = ("{ call: 'finish_run', run_key: " + self.path(ledger["run_key"], scope) + ", workflow_name: " + js(self.name)
                 + ", stop: " + stop + ", report: " + report + " }")
         return self.step_call("Finish run", ledger["step"], body)
@@ -418,6 +433,9 @@ def generate(doc, limits=None):
     reasons = check_workflow.evaluate(doc, steps, tools)
     if reasons:
         raise ValueError("the workflow file is refused: " + "; ".join(reasons))
+    if doc["workflow"].startswith("="):
+        # the name is the webhook path, and n8n reads a parameter that starts with "=" as an expression
+        raise ValueError(f"the workflow name {doc['workflow']!r} starts with '=', which n8n reads as an expression in the webhook path")
     return Builder(doc, limits or load_limits()).build()
 
 

@@ -15,6 +15,7 @@ the limit of the runner, Never Error, the Lite credential, the Wait and the unix
 """
 import copy
 import json
+import re
 import sys
 import unittest
 from collections import deque
@@ -215,6 +216,70 @@ def wired_problems(export):
     return problems
 
 
+RESUME_CONDITION = hand.NODES["Resume?"]["parameters"]["conditions"]["conditions"][0]
+ACCEPTED, REFUSED, RESUME, WAIT_STATE = ("Answer the approver, accepted", "Answer the approver, refused", "Resume?", "Wait state")
+
+
+def gate_problems(export):
+    """The approval gate: Resume? holds one condition that reads what the hand export's Resume? reads (the check of the answer
+    said continue true), its true way is the accepted answer and its false way is the refused one. Nothing else decides."""
+    names = nodes_of(export)
+    if RESUME not in names:
+        return [f"no {RESUME} node"]
+    problems, c = [], names[RESUME]["parameters"]["conditions"]
+    rows = c["conditions"]
+    if len(rows) != 1 or c["combinator"] != "and":
+        problems.append(f"{RESUME} is not one condition")
+    elif rows[0]["leftValue"] != RESUME_CONDITION["leftValue"] or rows[0]["operator"] != RESUME_CONDITION["operator"]:
+        problems.append(f"{RESUME} does not read what the Resume? of the hand export reads")
+    ways = [[t["node"] for t in way] for way in export["connections"].get(RESUME, {}).get("main", [])]
+    if ways != [[ACCEPTED], [REFUSED]]:
+        problems.append(f"{RESUME} does not lead true to the accepted answer and false to the refused answer, and nowhere else")
+    return problems
+
+
+def refused_loop_problems(export):
+    """The 403 answer goes back to the wait and nowhere else, so a refused claim leaves the run waiting (as the hand export does)."""
+    names = nodes_of(export)
+    problems = []
+    if names[REFUSED]["type"] != "n8n-nodes-base.respondToWebhook" or names[REFUSED]["parameters"].get("options") != {"responseCode": 403}:
+        problems.append(f"{REFUSED} is not a Respond to Webhook step with the code 403")
+    if [[t["node"] for t in way] for way in export["connections"].get(REFUSED, {}).get("main", [])] != [[WAIT_STATE]]:
+        problems.append(f"{REFUSED} does not lead back to {WAIT_STATE} alone")
+    return problems
+
+
+def header_problems(export):
+    """A header value is an expression (it starts with "=", so a credential or a path of the run), never a literal key."""
+    problems = []
+    for node in export["nodes"]:
+        p = node["parameters"]
+        for row in p.get("headerParameters", {}).get("parameters", []):
+            if not str(row.get("value", "")).startswith("="):
+                problems.append(f"{node['name']} sends the header {row.get('name')} with a literal value")
+        if "jsonHeaders" in p and not str(p["jsonHeaders"]).startswith("="):
+            problems.append(f"{node['name']} sends its headers as a literal")
+    return problems
+
+
+def webhook_path_problems(export):
+    """Every webhook path is a plain path: n8n reads a parameter that starts with "=" as an expression."""
+    return [f"{n['name']} has the path {n['parameters'].get('path')!r}, which is not a plain path" for n in export["nodes"]
+            if n["type"] == "n8n-nodes-base.webhook" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_/-]*", str(n["parameters"].get("path")))]
+
+
+def go_on_body_problems(export, doc=DOC):
+    """A step whose whole body is the answer of a go_on step sends `{}` when that step left no object (ruling GW20 on #148)."""
+    go_on = {entry["id"] for entry, _, _ in entries_of(doc) if entry.get("on_false") == "go_on"}
+    names, found = nodes_of(export), []
+    for entry, _, _ in entries_of(doc):
+        if "step" in entry and isinstance(entry.get("in"), str) and entry["in"].split(".")[0] in go_on:
+            found.append(entry["id"])
+            if not names[entry["id"]]["parameters"]["jsonBody"].endswith(" ?? {}) }}"):
+                return [f"{entry['id']} sends no body after a stop of {entry['in'].split('.')[0]}"]
+    return [] if found else ["no step reads a whole body from a go_on step"]
+
+
 def line_problems(data):
     return ["the export has a carriage return"] if b"\r" in data else []
 
@@ -272,6 +337,17 @@ PLANTS = [
     ("an If with loose types", if_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["options"].update(typeValidation="loose"))),
     ("a wire to a node that is not there", wired_problems, edited(lambda n, e: e["connections"]["Start run"]["main"][0].append({"node": "Nowhere", "type": "main", "index": 0}))),
     ("a node that nothing feeds", wired_problems, edited(cut("Start run", "Start run, continued?"))),
+    ("Resume? with its ways swapped", gate_problems, edited(lambda n, e: e["connections"]["Resume?"]["main"].reverse())),
+    ("Resume? that is always true", gate_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ true }}"))),
+    ("Resume? that reads another answer", gate_problems, edited(lambda n, e: n["Resume?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ $json.headers != null }}"))),
+    ("a refused answer that does not loop back to the wait", refused_loop_problems, edited(cut("Answer the approver, refused", "Wait state"))),
+    ("a refused answer with the code 200", refused_loop_problems, edited(lambda n, e: n["Answer the approver, refused"]["parameters"]["options"].update(responseCode=200))),
+    ("a literal key in a header", header_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(sendHeaders=True, headerParameters={"parameters": [{"name": "x-api-key", "value": "sk-live-0123456789"}]}))),
+    ("a webhook path that starts with =", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].update(path="={{ $json.name }}"))),
+    ("a webhook path with a space", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].update(path="morning check"))),
+    ("a gate body that is no object after a stop of to_gate", go_on_body_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(jsonBody=n["gate"]["parameters"]["jsonBody"].replace(" ?? {}", "")))),
 ]
 
 
@@ -306,6 +382,28 @@ class Generated(unittest.TestCase):
         doc["parts"][1:3] = [dict(doc["parts"][1]), dict(doc["parts"][2], effect={"key": "list.x", "around": ["list"]})]
         with self.assertRaises(ValueError):
             generate.generate(doc)
+
+    def test_the_report_of_finish_run_is_the_answer_of_the_report_writer_and_another_last_report_step_is_refused(self):
+        self.assertEqual(DOC["report"][-1]["step"], generate.REPORT_WRITER)
+        self.assertIn("$('write').first().json", nodes_of(EXPORT)["Finish run"]["parameters"]["jsonBody"])
+        doc = copy.deepcopy(DOC)
+        doc["report"].reverse()  # `history` is now the last entry of report, and it is not the report writer
+        with self.assertRaisesRegex(ValueError, r"GW22"):
+            generate.generate(doc)
+
+    def test_a_workflow_name_that_starts_with_an_equals_sign_is_refused(self):
+        doc = copy.deepcopy(DOC)
+        doc["workflow"] = "=" + doc["workflow"]
+        with self.assertRaisesRegex(ValueError, "starts with '='"):
+            generate.generate(doc)
+
+    def test_a_file_id_that_is_the_name_of_a_generated_node_is_refused(self):
+        # `Schedule` is made with the triggers, and `Stopped` when a stop of parts after start_run is wired
+        for name, base in (("Schedule", DOC), ("Stopped", STOP_DOC)):
+            doc = copy.deepcopy(base)
+            doc["parts"].insert(2, {"id": name, "tool": "list_servers"})
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "used twice"):
+                generate.generate(doc)
 
     def test_the_generated_export_does_not_share_a_webhook_path_or_id_with_the_hand_export(self):
         hook = nodes_of(EXPORT)["Run by webhook"]["parameters"]["path"]
@@ -352,6 +450,22 @@ class Rules(unittest.TestCase):
     def test_every_connection_names_a_node_and_every_node_is_fed(self):
         self.assertEqual(wired_problems(EXPORT), [])
 
+    def test_the_approval_gate_reads_what_the_hand_export_reads_and_a_refusal_loops_back_to_the_wait(self):
+        self.assertEqual(gate_problems(EXPORT), [])
+        self.assertEqual(refused_loop_problems(EXPORT), [])
+        self.assertEqual(RESUME_CONDITION["leftValue"], "={{ $json.output?.continue === true }}")
+
+    def test_no_header_is_a_literal_and_every_webhook_path_is_plain(self):
+        self.assertEqual(header_problems(EXPORT), [])
+        self.assertEqual(webhook_path_problems(EXPORT), [])
+        self.assertEqual(sum(n["type"] == "n8n-nodes-base.webhook" for n in EXPORT["nodes"]), 1)
+
+    def test_the_gate_gets_an_empty_object_after_a_stop_of_to_gate(self):
+        self.assertEqual(go_on_body_problems(EXPORT), [])
+        self.assertTrue(nodes_of(EXPORT)["gate"]["parameters"]["jsonBody"].endswith("?.output?.gate_input ?? {}) }}"))
+        # the entry that is not read from a go_on step keeps its body as it was
+        self.assertNotIn("?? {}", nodes_of(EXPORT)["fixes"]["parameters"]["jsonBody"])
+
     def test_the_ledger_calls_go_as_the_file_states_them(self):
         names = nodes_of(EXPORT)
         start, finish = names["Start run"]["parameters"]["jsonBody"], names["Finish run"]["parameters"]["jsonBody"]
@@ -384,7 +498,8 @@ class Plants(unittest.TestCase):
     def test_each_rule_has_a_plant(self):
         rules = {row[1] for row in PLANTS}
         for rule in (step_id_problems, never_error_problems, call_problems, wait_limit_problems, webhook_problems, loop_problems,
-                     wait_problems, stop_problems_of_parts, if_problems, wired_problems):
+                     wait_problems, stop_problems_of_parts, if_problems, wired_problems, gate_problems, refused_loop_problems,
+                     header_problems, webhook_path_problems, go_on_body_problems):
             self.assertIn(rule, rules, rule.__name__)
 
     def test_the_webhook_list_of_the_hand_test_names_the_generated_export(self):
