@@ -11,7 +11,7 @@
   "engines": {
     "n8n": "engines/n8n/tests/test_body_size.py",
     "windmill": "engines/windmill/tests/test_body_size.py",
-    "langgraph": "the row of the LangGraph interpreter is not here yet: its own PR reads this file, runs engines/langgraph/interpreter.py on `workflow` with --max-body-bytes set to `limit`, and expects the same `expect`"
+    "langgraph": "engines/langgraph/tests/test_body_size.py"
   },
   "known_difference": "The hand-built flows (the hand LangGraph graph, the hand n8n exports, flow.json of the Windmill morning check and the on-call flows) send an oversized body to the runner, which answers 413. Only the engines that read a workflow file check the size before the call.",
   "workflow": {

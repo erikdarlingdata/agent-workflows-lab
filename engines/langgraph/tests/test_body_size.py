@@ -1,0 +1,270 @@
+"""The size check before each runner call of the LangGraph interpreter (#212, ruling GW2 of #148).
+
+    python engines/langgraph/tests/test_body_size.py
+
+interpreter.py measures the body of a step as the UTF-8 bytes of json.dumps(body), which are the bytes that Runner
+(morning_check.py) posts, and a body over --max-body-bytes is not posted: the step stops with status error and outcome
+body_too_large. It prints one FLAG line for each case and plant and exits 1 if one fails:
+- body-parity-point: the shared parity point of workflows/tests/body-too-large.parity.json. interpreter.py runs the fixture's
+  workflow as a process, with --max-body-bytes set to the fixture's limit, against a local stand-in of the runner that records
+  every call and answers ok: the step of `big` gets no call, and the stop that finish_run gets is the fixture's (the other
+  engines read the same file);
+- body-boundary-ascii and body-boundary-multibyte: through the real Runner against the same local server, which counts the bytes
+  of each request, a body whose posted bytes are exactly the limit is sent (and the server read that many), and one whose posted
+  bytes are the limit plus one is not, and stops with error and body_too_large (the runner refuses only `length > max_body_bytes`):
+  once with ASCII only and once with a text of 1, 2, 3 and 4 byte characters. json.dumps writes each character that is not ASCII
+  as an escape (6 bytes, 12 for a 4 byte one), so each limit is taken from the bytes the server read, not from the text;
+- body-go-on: a go_on step over the limit is not stopped, and the step after it runs.
+- body-plant-*: a copy of interpreter.py with one change, which the named case must catch: no check, `>=` for `>`, `<` for `>`,
+  the measure of other bytes than the posted ones (ensure_ascii=False), and the flag not reaching the check. The parity point
+  runs its plants as a process too. A plant whose text is not in interpreter.py exactly once fails.
+"""
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ENGINE = HERE.parent
+ROOT = ENGINE.parent.parent
+sys.path.insert(0, str(ENGINE))
+
+import interpreter  # noqa: E402
+import morning_check as mc  # noqa: E402
+from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: E402
+
+FIXTURE = json.loads((ROOT / "workflows" / "tests" / "body-too-large.parity.json").read_text(encoding="utf-8"))
+BIG = FIXTURE["step"]
+BIG_STEP = next(e["step"] for e in FIXTURE["workflow"]["parts"] if e["id"] == BIG)  # the runner step of the entry `big`
+LEDGER_STEP = FIXTURE["workflow"]["ledger"]["step"]
+REPORT_STEP = FIXTURE["workflow"]["report"][0]["step"]
+STEPS_FILE = ROOT / "engines" / "step-runner" / "steps.json"
+LOOPBACK = ".".join(("127", "0", "0", "1"))
+OK = {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
+TOO_LARGE = {"step": BIG, "status": "error", "outcome": "body_too_large"}
+# A text of 1, 2, 3 and 4 byte characters (a, e acute, the euro sign, a face), made here so the file stays ASCII.
+MIXED = "a" + chr(0xE9) + chr(0x20AC) + chr(0x1F600)
+# Runs a copy of interpreter.py as the process `python engines/langgraph/interpreter.py ...`: the copy's text is compiled under
+# the path of interpreter.py, so it imports morning_check.py from engines/langgraph as the file itself does.
+LAUNCH = ("import sys\npath, copy = sys.argv[1], sys.argv[2]\nsys.argv = [path] + sys.argv[3:]\n"
+          "code = compile(open(copy, encoding='utf-8').read(), path, 'exec')\n"
+          "exec(code, {'__name__': '__main__', '__file__': path})\n")
+
+
+class Recorder:
+    """The local stand-in of the step runner: it keeps the step, the Content-Length, the bytes read and the body of every POST,
+    and answers each one ok."""
+
+    def __init__(self):
+        calls = self.calls = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                data = self.rfile.read(length)
+                try:
+                    body = json.loads(data.decode("utf-8"))
+                except ValueError:
+                    body = None
+                calls.append({"step": self.path.rsplit("/", 1)[-1], "length": length, "read": len(data), "body": body})
+                answer = json.dumps(OK).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def log_message(self, fmt, *args):
+                pass
+
+        self.server = ThreadingHTTPServer((LOOPBACK, 0), Handler)
+        self.url = f"http://{LOOPBACK}:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def since(self, mark):
+        return self.calls[mark:]
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def stop_of_run(calls):
+    """The stop that finish_run sent, or the text `no finish_run`."""
+    finish = [c["body"] for c in calls if c["step"] == LEDGER_STEP and isinstance(c["body"], dict)
+              and c["body"].get("call") == "finish_run"]
+    return finish[0].get("stop") if finish else "no finish_run"
+
+
+def doc_with(text=None, on_false=None):
+    doc = json.loads(json.dumps(FIXTURE["workflow"]))
+    big = next(e for e in doc["parts"] if e["id"] == BIG)
+    if text is not None:
+        big["in"] = {"text": {"value": text}}
+    if on_false:
+        big["on_false"] = on_false
+    return doc
+
+
+def run_in_process(module, doc, limit, server, folder, thread):
+    """One run of `doc` by module.build_from with the real Runner against the recorder: (the calls it made, the stop line or None)."""
+    mark = len(server.calls)
+    runner = mc.Runner(server.url, str(folder / "key"), str(STEPS_FILE))
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    try:
+        graph = module.build_from(doc, "sha-1", limit)(runner, lambda tool, args: {}, thread).compile(checkpointer=SqliteSaver(conn))
+        try:
+            graph.invoke({"request": {}}, {"configurable": {"thread_id": thread}})
+            stopped = None
+        except mc.StepStopped as e:
+            stopped = str(e)
+    finally:
+        conn.close()
+    return server.since(mark), stopped
+
+
+def parity_point(context, source=None):
+    """The fixture's workflow through interpreter.py as a process (or a planted copy of it run the same way)."""
+    server, folder = context["server"], context["folder"]
+    context["runs"] += 1
+    n = context["runs"]
+    args = ["--workflow", str(folder / "workflow.json"), "--max-body-bytes", str(FIXTURE["limit"]), "run",
+            "--thread", f"parity{n}", "--checkpoints", str(folder / f"checkpoints-{n}.sqlite"), "--runner", server.url,
+            "--key-file", str(folder / "key"), "--steps", str(STEPS_FILE), "--lite-replay", str(folder / "lite.json")]
+    if source is None:
+        argv = [sys.executable, str(ENGINE / "interpreter.py"), *args]
+    else:
+        copy = folder / f"interpreter-planted-{n}.py"
+        copy.write_text(source, encoding="utf-8")
+        argv = [sys.executable, "-c", LAUNCH, str(ENGINE / "interpreter.py"), str(copy), *args]
+    mark = len(server.calls)
+    p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=600, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    calls = server.since(mark)
+    big_calls = [c["step"] for c in calls].count(BIG_STEP)
+    stop = stop_of_run(calls)
+    last = (p.stdout.strip().splitlines() or [""])[-1][:300]
+    ok = big_calls == FIXTURE["expect"]["runner_calls_of_step"] and stop == FIXTURE["expect"]["stop"]
+    return ok, (f"calls of {BIG_STEP}: {big_calls}, stop of the run {stop}, exit {p.returncode}, last line {last}"
+                + ("" if ok or calls else f", stderr {p.stderr.strip()[-300:]}"))
+
+
+def boundary(module, context, text, label):
+    server, folder = context["server"], context["folder"]
+    doc = doc_with(text)
+    calls, stopped = run_in_process(module, doc, 10 ** 9, server, folder, f"{label}0")
+    posted = [c for c in calls if c["step"] == BIG_STEP]
+    if len(posted) != 1:
+        return False, f"with no limit to speak of the step was posted {len(posted)} times, stopped {stopped}"
+    size = posted[0]["read"]  # the posted bytes, as the server read them
+    if posted[0]["length"] != size:
+        return False, f"Content-Length {posted[0]['length']} and {size} bytes read"
+    measure = len(json.dumps(posted[0]["body"]).encode("utf-8"))
+    problems = []
+    calls, stopped = run_in_process(module, doc, size, server, folder, f"{label}1")
+    sent = [c for c in calls if c["step"] == BIG_STEP]
+    if [(c["length"], c["read"]) for c in sent] != [(size, size)]:
+        problems.append(f"a body of exactly the limit ({size} bytes) was sent as {[(c['length'], c['read']) for c in sent]}, "
+                        f"stopped {stopped}")
+    calls, stopped = run_in_process(module, doc, size - 1, server, folder, f"{label}2")
+    if BIG_STEP in [c["step"] for c in calls]:
+        problems.append(f"a body of the limit plus one ({size} bytes, limit {size - 1}) was sent")
+    elif stop_of_run(calls) != TOO_LARGE:
+        problems.append(f"the limit plus one stopped as {stop_of_run(calls)}")
+    return not problems, f"posted {size} bytes (json.dumps measure {measure}, text {len(text.encode('utf-8'))} UTF-8 bytes): " + (
+        "; ".join(problems) or f"limit {size} sent, limit {size - 1} not sent and stopped {TOO_LARGE}")
+
+
+def boundary_ascii(module, context):
+    return boundary(module, context, "x" * 1000, "ascii")
+
+
+def boundary_multibyte(module, context):
+    return boundary(module, context, MIXED * 100 + "x", "mixed")
+
+
+def go_on(module, context):
+    calls, stopped = run_in_process(module, doc_with(on_false="go_on"), FIXTURE["limit"], context["server"], context["folder"], "goon")
+    names = [c["step"] for c in calls]
+    ok = BIG_STEP not in names and stop_of_run(calls) is None and REPORT_STEP in names
+    return ok, f"calls {names}, stop of the run {stop_of_run(calls)}, stopped {stopped}"
+
+
+POINTS = [("body-parity-point", lambda module, context: parity_point(context)),
+          ("body-boundary-ascii", boundary_ascii), ("body-boundary-multibyte", boundary_multibyte), ("body-go-on", go_on)]
+
+CHECK = "if size > max_body_bytes:"
+MEASURE = 'size = len(json.dumps(body).encode("utf-8"))'
+FLAG_PASSED = "build=build_from(doc, sha, a.max_body_bytes)"
+# One plant for each rule: the text of interpreter.py that the plant replaces (once), what it puts there, and the case that
+# must catch it.
+PLANTS = [
+    ("body-plant-no-check", "body-parity-point", CHECK, "if False:"),
+    ("body-plant-limit-refused", "body-boundary-ascii", CHECK, "if size >= max_body_bytes:"),
+    ("body-plant-small-refused", "body-go-on", CHECK, "if size < max_body_bytes:"),
+    ("body-plant-other-bytes", "body-boundary-multibyte", MEASURE, 'size = len(json.dumps(body, ensure_ascii=False).encode("utf-8"))'),
+    ("body-plant-flag-not-passed", "body-parity-point", FLAG_PASSED, "build=build_from(doc, sha, MAX_BODY_BYTES)"),
+]
+
+
+def planted_source(old, new):
+    """The text of interpreter.py with `old` replaced by `new`; None when `old` is not there exactly once."""
+    text = (ENGINE / "interpreter.py").read_text(encoding="utf-8")
+    return text.replace(old, new) if text.count(old) == 1 else None
+
+
+def module_of(source):
+    path = ENGINE / "interpreter.py"
+    module = types.ModuleType("interpreter_planted")
+    module.__file__ = str(path)
+    exec(compile(source, str(path), "exec"), module.__dict__)
+    return module
+
+
+def flag(name, ok, detail):
+    print(f"FLAG {name} {'PASS' if ok else 'FAIL'}: {detail}"[:1500], flush=True)
+    return ok
+
+
+def check(point, module, context):
+    try:
+        return point(module, context)
+    except Exception as e:  # noqa: BLE001 - a case that raises fails, with the error's name
+        return False, f"raised {type(e).__name__}: {e}"
+
+
+def main():
+    ok = True
+    points = dict(POINTS)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "key").write_text("lab-key-212", encoding="utf-8")
+        (folder / "lite.json").write_text("{}", encoding="utf-8")
+        (folder / "workflow.json").write_text(json.dumps(FIXTURE["workflow"], indent=2), encoding="utf-8")
+        context = {"server": Recorder(), "folder": folder, "runs": 0}
+        try:
+            for name, point in POINTS:
+                ok &= flag(name, *check(point, interpreter, context))
+            for name, point_name, old, new in PLANTS:
+                source = planted_source(old, new)
+                if source is None:
+                    ok &= flag(name, False, "the plant's text is not in interpreter.py exactly once")
+                    continue
+                if point_name == "body-parity-point":
+                    good, detail = check(lambda module, c: parity_point(c, source), None, context)
+                else:
+                    good, detail = check(points[point_name], module_of(source), context)
+                ok &= flag(name, not good, f"{point_name} under the plant: {'passed' if good else 'failed'} ({detail})")
+        finally:
+            context["server"].close()
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
