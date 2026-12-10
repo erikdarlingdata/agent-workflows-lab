@@ -14,9 +14,21 @@ How the file's parts become nodes (the names are the ids of the file, and every 
 - a `step` or a `tool` is one call node named by its id. `on_false` stop (the default) puts an If `<id>, continued?` after a
   step, and its false way goes to a Set `<id>, stop` holding `{step, status, outcome}`. `when` puts an If `<id>, when` before it
   and a Set `<id>, skipped` on the false way, which leaves the call node unrun, so a path to it reads null.
+- an `effect` entry (GW31) is its own call node, named by its id, that sends finish_step `finished` after the last `around` entry.
+  Before the first around entry a call `<id>, begin` sends begin_step (the bodies are interpreter.py's), an If `<id>, begun?` reads
+  it, and a Set `<id>, began` keeps the key and the attempt for finish_step. Its false way is a Set `<id>, begin, stop`: already_done
+  and in_progress (stale too) stop with status ok and the outcome of `stops`, anything else with status error and outcome
+  ledger_failed. A stop of an around entry goes through an If `<id>, around stop, released?`: an outcome in `release_on` sends finish_step
+  `failed` first, and any other stop sends none. A refused finish_step is a stop `{<id>, error, ledger_failed}`. `when` on the effect
+  is an If `<id>, when` before the claim whose false way skips the whole effect. An effect inside a loop is refused.
+- `on_false: end` (GW34) puts the stop record on the NoOp `Run ended`, which goes straight to `Finish run` with report null: no entry
+  of `report` runs. Before start_run it is a stop like any other.
+- `Start run, stop` reads start_run's decision (GW35): already_succeeded is a clean stop with the outcome already_succeeded, so the
+  run ends there (no later entry, no finish_run).
 - a `for_each` is a Set `<id>, list`, an If `<id>, any?` (the list has an item and `when` held), a Split Out `<id>, items`, a Loop
   Over Items `<id>, loop` with batch size 1 (the README: one item for each pass of the loop), the `do` list, and a Set `<id>,
-  record` that gives `{<as>: item, <each id of do>: its answer or null}` back to the loop. The done way of the loop goes to an
+  record` that gives `{<as>: {value: element}, <each id of do>: its answer or null}` back to the loop (the element is wrapped, so that
+  the Set field of type object takes a text too; collect, key and a whole record read it through `.value`). The done way of the loop goes to an
   Aggregate `<id>, collected` and a Set `<id>` that holds the records (or the keyed or collected form). An empty list or a `when`
   that did not hold goes to a Set `<id>, none` and then to the same Set `<id>`.
 - a stop before `start_run` ends the run (a Stop and Error, or a quiet end for a clean `ok` or `empty` stop). After `start_run`
@@ -71,7 +83,10 @@ REFUSED_STATUS = "$json.output?.status ?? $json.status ?? 'error'"
 # GW29 (#243): a check answer refused for its size before the check ran. The runner's 413 has `refused` body_too_large, and the
 # `body too large` Set of a call has the outcome body_too_large in its output. Any other answer, with or without an output, is a check.
 CHECKED = f"$json.refused !== {json.dumps(BODY_TOO_LARGE)} && $json.output?.outcome !== {json.dumps(BODY_TOO_LARGE)}"
-ENTRY_KEYS = ("id", "step", "tool", "for_each", "in", "when", "on_false", "tries", "as", "do", "key", "collect")
+ENTRY_KEYS = ("id", "step", "tool", "for_each", "in", "when", "on_false", "tries", "as", "do", "key", "collect", "effect")
+LEDGER_FAILED = "ledger_failed"  # the stop outcome of a ledger call of an effect that was refused (GW31), as interpreter.py and the on-call driver word it
+ITEM_FIELD = "value"  # the field that holds a loop's element in the items that Split Out and Loop Over Items pass (see `loop`)
+ALREADY_SUCCEEDED = "already_succeeded"  # start_run's decision for a run key that already ended as succeeded (GW35)
 
 
 def js(value):
@@ -104,9 +119,10 @@ class Builder:
         self.guards = {}  # call node -> (its `body fits?` If, its `body too large` Set)
         self.name = doc["workflow"]
         self.nodes, self.connections, self.names = [], {}, set()
+        self.tool_names = {}  # id of a tool entry -> the tool
         self.kinds = {}  # id -> "step", "tool" or "for_each"
         self.go_on = set()  # ids of the steps with on_false go_on
-        self.stopped = self.report_stopped = None
+        self.stopped = self.report_stopped = self.ended = None
         self.started = False
 
     # ---------------------------------------------------------------- nodes and wires
@@ -199,6 +215,17 @@ class Builder:
         read = f"$('{node}').item.json" if item else f"$('{node}').first().json"
         return f"(() => {{ try {{ return {read}; }} catch (e) {{ return null; }} }})()"
 
+    def parsed(self, read, tool):
+        """What a read of a tool's answer gives: the parsed JSON of the text of the MCP result (`content[0].text`), as the interpreter's lite
+        hook gives it to a step (#148 8c, step 2: the pick step wants a parsed answer for each family, and the MCP Client node's result
+        is the envelope). The refusals are the hook's: a result whose content is no list, an isError result or one with no text, and a
+        text that is not JSON, are {status: error, message} and never an exception; a node that did not run (null) stays null."""
+        name = js(tool)
+        return ("((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the "
+                f"result of ' + {name} + ' is not a list' }}; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') "
+                f"return {{ status: 'error', message: (typeof t === 'string' ? t : {name} + ' gave no text').slice(0, 300) }}; try {{ return JSON.parse(t); }} "
+                f"catch (e) {{ return {{ status: 'error', message: 'the text of ' + {name} + ' is not JSON' }}; }} }})({read})")
+
     def path(self, text, scope):
         if text.startswith("$"):
             name, _, field = text[1:].partition(".")
@@ -209,8 +236,10 @@ class Builder:
         head, *fields = text.split(".")
         tail = "".join("?." + field for field in fields)
         if head == scope.as_name:
-            return f"$('{scope.loop}, loop').item.json{tail}"
+            return f"$('{scope.loop}, loop').item.json.{ITEM_FIELD}{tail}"
         base = self.answer_of(head, scope.reads_item(head))
+        if self.kinds.get(head) == "tool":
+            base = self.parsed(base, self.tool_names[head])
         if self.kinds.get(head) == "for_each":
             base = f"{base}?.{head}"
         return base + tail
@@ -240,41 +269,184 @@ class Builder:
     def end_run(self, record, sources):
         """A stop before start_run, or in approval.then: the run ends. A clean stop (ok or empty, rule 6) ends it quietly."""
         self.wire(sources, record)
-        clean = self.if_node(f"{record[:-len(', stop')]}, clean stop?", "['ok', 'empty'].includes($json.stop.status)")
-        self.wire([(record, 0)], clean)
-        self.wire([(clean, 0)], self.noop(f"{record[:-len(', stop')]}, ended"))
-        message = "'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')"
-        self.wire([(clean, 1)], self.stop_error(f"{record[:-len(', stop')]}, failed", message))
+        self.end_after(record[:-len(", stop")], [(record, 0)])
 
-    def route_stop(self, record, sources, context):
-        """Where a stop goes: `context` is parts, report, then, or a loop's record node."""
+    def end_after(self, base, sources):
+        """The end of a run from items that hold the stop record in `stop`: a clean stop ends it quietly, any other stop on a Stop and Error."""
+        clean = self.if_node(f"{base}, clean stop?", "['ok', 'empty'].includes($json.stop.status)")
+        self.wire(sources, clean)
+        self.wire([(clean, 0)], self.noop(f"{base}, ended"))
+        message = "'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')"
+        self.wire([(clean, 1)], self.stop_error(f"{base}, failed", message))
+
+    def landing(self, context, ended=False):
+        """The node that takes the items of a stop of this context, or None when the stop ends the run. `ended` is a stop of an entry
+        with on_false end (GW34): after start_run it goes to the NoOp `Run ended` and on to Finish run, with no report entry."""
+        kind = context[0]
+        if kind == "parts" and self.started:
+            if ended:
+                if self.ended is None:
+                    self.ended = self.noop("Run ended")
+                    self.wire([(self.ended, 0)], "Finish run")
+                return self.ended
+            if self.stopped is None:
+                self.stopped = self.noop("Stopped")
+                self.wire([(self.stopped, 0)], "Report section")
+            return self.stopped
+        if kind == "report":
+            if self.report_stopped is None:
+                self.report_stopped = self.noop("Report stopped")
+                self.wire([(self.report_stopped, 0)], "Finish run")
+            return self.report_stopped
+        return None
+
+    def route_stop(self, record, sources, context, ended=False):
+        """Where a stop goes: `context` is parts, report, then, a loop's record node, or the around run of an effect (GW31)."""
         kind, target = context
         if kind == "loop":
             self.wire(sources, record)
             self.wire([(record, 0)], target)
-        elif kind == "parts" and self.started:
-            if self.stopped is None:
-                self.stopped = self.noop("Stopped")
-                self.wire([(self.stopped, 0)], "Report section")
+        elif kind == "around":
+            # a stop inside an effect's around run goes through its finish_step rule first, and then on where the context of the effect sends it
             self.wire(sources, record)
-            self.wire([(record, 0)], self.stopped)
-        elif kind == "report":
-            if self.report_stopped is None:
-                self.report_stopped = self.noop("Report stopped")
-                self.wire([(self.report_stopped, 0)], "Finish run")
-            self.wire(sources, record)
-            self.wire([(record, 0)], self.report_stopped)
+            self.wire([(record, 0)], self.around_gate(target, ended))
         else:
-            self.end_run(record, sources)
+            land = self.landing(context, ended)
+            if land is None:
+                self.end_run(record, sources)
+            else:
+                self.wire(sources, record)
+                self.wire([(record, 0)], land)
 
     # ---------------------------------------------------------------- entries
     def entries(self, entries, frontier, scope, context):
         """Emit a list. frontier is the (node, output) pairs that feed its first node. Returns the pairs that leave it."""
+        by_id = {e["id"]: e for e in entries}
+        first_of = {e["effect"]["around"][0]: e for e in entries if "effect" in e}
+        real, states = context, {}
         for entry in entries:
+            if "effect" in entry:
+                if scope.loop is not None:
+                    raise ValueError(f"{entry['id']}: an effect inside a loop is not generated (a retried item would claim its key again)")
+                frontier = self.effect_finish(entry, frontier, scope, states[entry["id"]], real)
+                context = real
+                continue
+            if entry["id"] in first_of:
+                effect = first_of[entry["id"]]
+                states[effect["id"]] = self.effect_begin(effect, by_id, frontier, scope, real)
+                frontier, context = states[effect["id"]]["frontier"], ("around", states[effect["id"]])
             frontier = self.entry(entry, frontier, scope, context)
             if context[0] == "parts" and not self.started and entry["id"] == self.doc["ledger"]["start_after"] and scope.loop is None:
                 frontier = self.start_run(frontier, scope, context)
         return frontier
+
+    # ---------------------------------------------------------------- effects (GW31)
+    def ledger_call(self, name, scope, **fields):
+        """A ledger call of an effect: the keys of the body are the ones of the on-call driver and of interpreter.py (call, the call's own
+        keys, run_key), and a value that has no answer is JSON null, not a missing key."""
+        run_key = self.path(self.doc["ledger"]["run_key"], scope) + " ?? null"
+        rows = ", ".join(f"{key}: {value}" for key, value in fields.items())
+        return self.step_call(name, self.doc["ledger"]["step"], "{ " + rows + ", run_key: " + run_key + " }")
+
+    def effect_key(self, spec, scope):
+        """prefix + the value of key when that is text, else null (the ledger refuses a null key)."""
+        return f"((value) => typeof value === 'string' ? {js(spec.get('prefix', ''))} + value : null)({self.path(spec['key'], scope)})"
+
+    def effect_begin(self, entry, by_id, frontier, scope, real):
+        """begin_step before the first around entry. `when` of the effect skips the whole effect (no claim, no around entry, no
+        finish_step). already_done and in_progress (and stale, as in_progress) stop with status ok and the outcome of `stops`, and any
+        other answer (a refusal, no answer, an unknown decision) with status error and outcome ledger_failed."""
+        name, spec = entry["id"], entry["effect"]
+        skipped = []
+        if "when" in entry:
+            gate = self.if_node(f"{name}, when", self.continued(entry["when"], scope))
+            self.wire(frontier, gate)
+            skip = self.set_node(f"{name}, skipped", [])
+            self.wire([(gate, 1)], skip)
+            skipped, frontier = [(skip, 0)], [(gate, 0)]
+        step_name = spec.get("step_name") or by_id[spec["around"][-1]]["step"]
+        call = self.ledger_call(f"{name}, begin", scope, call="'begin_step'", step_name=js(step_name), effect_key=self.effect_key(spec, scope),
+                                stale_after_seconds=js(spec["stale_after_seconds"]), take_over_stale=js(spec.get("take_over_stale", 1)))
+        self.wire(frontier, call)
+        ok = self.if_node(f"{name}, begun?", "$json.output?.continue === true")
+        self.wire([(call, 0)], ok)
+        stops = spec["stops"]
+        output = "(typeof $json.output === 'object' && $json.output !== null ? $json.output : {})"
+        decision = f"({output}.status === 'ok' ? {output}.decision : null)"
+        outcome = (f"{decision} === 'already_done' ? {js(stops['already_done'])} : "
+                   f"({decision} === 'in_progress' || {decision} === 'stale') ? {js(stops['in_progress'])} : null")
+        record = self.set_node(f"{name}, begin, stop", [("stop", expression(
+            f"(() => {{ const outcome = {outcome}; return outcome !== null ? {{ step: {js(name)}, status: 'ok', outcome }} "
+            f": {{ step: {js(name)}, status: 'error', outcome: {js(LEDGER_FAILED)} }}; }})()"), "object")])
+        self.route_stop(record, [(ok, 1)], real)
+        # the key and the attempt that begin_step answered, kept for finish_step
+        began = self.set_node(f"{name}, began", [("began", expression("{ effect_key: " + self.effect_key(spec, scope)
+                                                                     + ", attempt: $json.output?.attempts ?? null }"), "object")])
+        self.wire([(ok, 0)], began)
+        return {"name": name, "spec": spec, "real": real, "scope": scope, "frontier": [(began, 0)], "skipped": skipped, "gates": {}, "joins": {}}
+
+    def effect_finish(self, entry, frontier, scope, state, real):
+        """finish_step `finished` after the last around entry, when the run went on. A refused one ends the run with ledger_failed."""
+        name = entry["id"]
+        read = f"$('{name}, began').first().json.began"
+        call = self.ledger_call(name, scope, call="'finish_step'", effect_key=f"{read}.effect_key", attempt=f"{read}.attempt", step_status="'finished'")
+        self.kinds[name] = "step"
+        self.wire(frontier, call)
+        scope.local.add(name)
+        ok = self.if_node(f"{name}, continued?", "$json.output?.continue === true")
+        self.wire([(call, 0)], ok)
+        self.route_stop(self.refused_record(f"{name}, stop", name, real), [(ok, 1)], real)
+        return [(ok, 0)] + state["skipped"]
+
+    def ledger_failed(self, name):
+        return "{ step: " + js(name) + ", status: 'error', outcome: " + js(LEDGER_FAILED) + " }"
+
+    def refused_record(self, label, name, real):
+        """The stop record of a refused finish_step. In `report` it also says `replaces`: as interpreter.py's effect node does, the refused
+        finish_step replaces the run's stop (ledger_failed) even after an earlier failure of parts, where any other stop keeps the first
+        failure (GW23)."""
+        rows = [("stop", expression(self.ledger_failed(name)), "object")]
+        if real[0] == "report":
+            rows.append(("replaces", expression("true"), "boolean"))
+        return self.set_node(label, rows)
+
+    def around_join(self, state, ended):
+        """Where the stop of an around entry lands after finish_step: the landing of the effect's own context (or the `end` landing)."""
+        ended = ended and state["real"][0] == "parts" and self.started
+        if ended not in state["joins"]:
+            label = state["name"] + (", end stopped" if ended else ", stopped")
+            join = self.noop(label)
+            land = self.landing(state["real"], ended)
+            if land is None:
+                self.end_after(label, [(join, 0)])
+            else:
+                self.wire([(join, 0)], land)
+            state["joins"][ended] = join
+        return state["joins"][ended]
+
+    def around_gate(self, state, ended):
+        """The stop of an around entry (its record is the item): an outcome in release_on sends finish_step `failed` (the effect did not
+        happen) and then goes on as the stop it was. Any other stop sends no finish_step, so the key stays begun. A finish_step the ledger
+        refuses makes the stop {effect id, error, ledger_failed}."""
+        ended = ended and state["real"][0] == "parts" and self.started
+        if ended not in state["gates"]:
+            name, spec = state["name"], state["spec"]
+            label = f"{name}, around end" if ended else f"{name}, around stop"
+            gate = self.if_node(f"{label}, released?", f"{js(spec.get('release_on', []))}.includes($json.stop.outcome)")
+            read = f"$('{name}, began').first().json.began"
+            release = self.ledger_call(f"{label}, release", state["scope"], call="'finish_step'", effect_key=f"{read}.effect_key",
+                                       attempt=f"{read}.attempt", step_status="'failed'")
+            self.wire([(gate, 0)], release)
+            ok = self.if_node(f"{label}, release, continued?", "$json.output?.continue === true")
+            self.wire([(release, 0)], ok)
+            kept = self.set_node(f"{label}, released", [("stop", expression(f"$('{gate}').first().json.stop"), "object")])
+            self.wire([(ok, 0)], kept)
+            refused = self.refused_record(f"{label}, release stop", name, state["real"])
+            self.wire([(ok, 1)], refused)
+            self.wire([(gate, 1), (kept, 0)], self.around_join(state, ended))
+            self.wire([(refused, 0)], self.around_join(state, False))
+            state["gates"][ended] = gate
+        return state["gates"][ended]
 
     def start_run(self, frontier, scope, context):
         ledger = self.doc["ledger"]
@@ -287,7 +459,12 @@ class Builder:
         self.wire(frontier, call)
         ok = self.if_node("Start run, continued?", "$json.output?.continue === true")
         self.wire([(call, 0)], ok)
-        self.route_stop(self.stop_record("Start run"), [(ok, 1)], ("parts", None))
+        # GW35: the decision already_succeeded ends the run here (a clean stop: no later entry and no finish_run), with that word as its
+        # outcome. Any other answer that does not continue is a stop of start_run, as before.
+        done = "$json.output?.decision === " + js(ALREADY_SUCCEEDED)
+        record = self.set_node("Start run, stop", [("stop", expression(
+            f"{{ step: \"Start run\", status: {done} ? 'ok' : {STOP_STATUS}, outcome: {done} ? {js(ALREADY_SUCCEEDED)} : $json.output?.outcome ?? null }}"), "object")])
+        self.route_stop(record, [(ok, 1)], ("parts", None))
         self.started = True
         return [(ok, 0)]
 
@@ -314,18 +491,23 @@ class Builder:
         else:
             call = self.tool_call(name, entry["tool"], None if "in" not in entry else self.body(entry, scope))
             self.kinds[name] = "tool"
+            self.tool_names[name] = entry["tool"]
         self.wire(frontier, call)
         scope.local.add(name)
-        if "step" in entry and entry.get("on_false", "stop") == "stop":
+        if "step" in entry and entry.get("on_false", "stop") in ("stop", "end"):
             ok = self.if_node(f"{name}, continued?", "$json.output?.continue === true")
             self.wire([(call, 0)], ok)
-            self.route_stop(self.stop_record(name), [(ok, 1)], context)
+            # GW34: an `end` stop goes straight to finish_run, so that no entry of report runs
+            self.route_stop(self.stop_record(name), [(ok, 1)], context, ended=entry.get("on_false") == "end")
             return [(ok, 0)] + out
         return [(call, 0)] + out
 
     def loop(self, entry, frontier, scope, context):
         name, as_name = entry["id"], entry["as"]
-        listing = self.set_node(f"{name}, list", [("items", expression(self.path(entry["for_each"], scope) + " ?? []"), "array")])
+        # Every element is wrapped as {value: element} before the Split Out, and every read of the `as` name goes through `.value`.
+        # Without the wrap, Split Out gives an element that is a bare value (a text of a list of texts) as {items: <the text>}, which
+        # a read of the item cannot tell from an object element whose only key is `items`. The wrap is exact for every list (#148 8c).
+        listing = self.set_node(f"{name}, list", [("items", expression("(" + self.path(entry["for_each"], scope) + f" ?? []).map((element) => ({{ {ITEM_FIELD}: element }}))"), "array")])
         usable = "Array.isArray($json.items) && $json.items.length > 0"
         if "when" in entry:
             usable = self.continued(entry["when"], scope) + " && " + usable
@@ -338,24 +520,35 @@ class Builder:
         loop = self.add(f"{name}, loop", "n8n-nodes-base.splitInBatches", 3, {"batchSize": 1, "options": {}})
         self.wire([(split, 0)], loop)
         inner = Scope(name, as_name)
+        # The record keeps the item of the loop as it is, {value: element}, which is an object for every element. A row of type object
+        # that held the bare element failed on a real n8n for a text element ("'fam' expects a object but we got 'blocking'"), and a
+        # row of type string would fail an object element. The reads of a record go through `.value` (collect and key below).
         rows = [(as_name, expression(f"$('{name}, loop').item.json"), "object")]
         record = f"{name}, record"
         self.kinds[name] = "for_each"
         end = self.entries(entry["do"], [(loop, 1)], inner, ("loop", record))
-        rows += [(item["id"], expression(self.answer_of(item["id"], True)), "object") for item in entry["do"]]
+        rows += [(item["id"], expression(self.parsed(self.answer_of(item["id"], True), item["tool"]) if "tool" in item else self.answer_of(item["id"], True)), "object")
+                 for item in entry["do"]]
         self.set_node(record, rows)
         self.wire(end, record)
         self.wire([(record, 0)], loop)
         collected = self.add(f"{name}, collected", "n8n-nodes-base.aggregate", 1, {"aggregate": "aggregateAllItemData", "destinationFieldName": "records", "options": {}})
         self.wire([(loop, 0)], collected)
+        # a whole record (no collect) gives the element under the `as` name again, as the interpreter's record does
+        whole = f"(r) => ({{ ...r, {js(as_name)}: r.{as_name}.{ITEM_FIELD} }})"
         records = "($json.records ?? [])"
         keyed = "key" in entry
         if "collect" in entry:
             records = f"{records}.map((r) => r.{entry['collect']})"
+        else:
+            records = f"{records}.map({whole})"
         if keyed:
             key_head, *key_fields = entry["key"].split(".")
-            key = "r." + key_head + "".join("?." + f for f in key_fields)
-            pairs = f"($json.records ?? []).map((r) => [{key}, r.{entry['collect']}])" if "collect" in entry else f"($json.records ?? []).map((r) => [{key}, r])"
+            # a key that starts at the `as` name reads the element of the record, which is under `.value`. A key that starts at another name
+            # (an earlier step, a tool or a $ value, which check_workflow.py accepts) is no field of the record, which holds only the `as`
+            # name and the ids of `do`: it is read as any path is, from the node that holds it, as the interpreter reads it (#257)
+            key = ("r." + key_head + f"?.{ITEM_FIELD}" + "".join("?." + f for f in key_fields)) if key_head == as_name else self.path(entry["key"], scope)
+            pairs = f"($json.records ?? []).map((r) => [{key}, r.{entry['collect']}])" if "collect" in entry else f"($json.records ?? []).map((r) => [{key}, ({whole})(r)])"
             value, kind = f"Object.fromEntries({pairs})", "object"
         else:
             value, kind = records, "array"
@@ -399,13 +592,21 @@ class Builder:
         in report, so there are two records at most. The first failure is the record, else the first clean stop (ok or empty): a failure
         in report replaces the clean stop of parts, and nothing replaces a failure."""
         stops = [name for name in (self.stopped, self.report_stopped) if name]
+        if self.ended:
+            # an `end` stop (GW34) skips report, and nothing stopped before it in parts (a stop ends the list), so it is the run's stop alone
+            return f"({self.answer_of(self.ended, False)}?.stop ?? null) ?? ({self.stops_of(stops)})"
+        return self.stops_of(stops)
+
+    def stops_of(self, stops):
         if not stops:
             return "null"
         reads = [f"{self.answer_of(name, False)}?.stop ?? null" for name in stops]
         if len(reads) == 1:
             return reads[0]
+        # a stop of report that `replaces` (a refused finish_step, as interpreter.py's effect node) is the run's stop after any earlier one
+        replaces = f"{self.answer_of(stops[1], False)}?.replaces === true"
         return ("(() => { const first = " + reads[0] + "; const second = " + reads[1] + "; const failed = (stop) => stop != null && !['ok', 'empty'].includes(stop.status); "
-                "return failed(first) ? first : failed(second) ? second : first ?? second; })()")
+                "return " + replaces + " && second != null ? second : failed(first) ? first : failed(second) ? second : first ?? second; })()")
 
     def finish(self, scope):
         ledger = self.doc["ledger"]

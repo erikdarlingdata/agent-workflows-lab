@@ -277,6 +277,8 @@ A second import of a changed file leaves the old version running. Run `docker ex
 
 Publishing does not start daily runs: the schedule step is saved switched off.
 
+The committed exports start at their webhook, so `n8n execute` does not run them as they are. On n8n 2.50.7, `n8n execute --file=<export>` runs nothing (it answers that `--id` has to be set). After the import under "Load it", `n8n execute --id=<id>` exits 1, because the export has no Manual Trigger node to start at. To run the export as it is, send the webhook request, as the first run does. To run it once without the webhook, import a copy with a Manual Trigger node joined to the first step, and run `n8n execute --id=<id>`, where `<id>` is the `id` at the top of that copy. The command runs the workflow in a second n8n process. Started beside a running n8n (for example with `docker exec n8n-lab n8n execute ...`), it clashes with the running n8n on the port of the task broker (5679). Set `N8N_RUNNERS_BROKER_PORT` to a free port for that command (`docker exec -e N8N_RUNNERS_BROKER_PORT=5680 n8n-lab n8n execute ...`) and the clash is gone.
+
 ### Start the runner
 
 From the root of the repository, with the Python of the host (`python3` on Linux and macOS, `py -3.12` on Windows). Start it once before you make the credentials, because it makes the key file `~/.step-runner/key` on its first start, and the credential `Step runner key` holds that value. The runner stays running, so use a terminal of its own:
