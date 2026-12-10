@@ -355,6 +355,41 @@ class TheLedger(unittest.TestCase):
         self.assertEqual(row["ledger"][-1]["call"]["run_status"], "failed")
 
 
+LOG_TEXT = {
+    "line": "the log read gave no answer: the log tool refused the read (test)",
+    "none": "the log read gave no answer: the step stopped and gave no line that says why",
+}
+
+
+def failed_read_texts(mode, plants=()):
+    """The collection_logs of the entry that goes to the gate when every log read of the window stops with no collection_log, and
+    the collectors that were read."""
+    row = d.play(d.CASES[0], plants=plants, read_gives=mode)
+    reads = [c["body"]["collector"] for c in row["calls"] if c["step"] == "morning-check-read-collection-log"]
+    logs = body_of(row, "morning-check-lite-to-gate")["collection_logs"]
+    return reads, {collector: logs.get(collector) for collector in reads}
+
+
+class TheFailedLogRead(unittest.TestCase):
+    """#210: one text for one answer (#192), the same as the morning check writes it."""
+
+    def test_a_failed_read_with_a_stop_line_writes_the_stop_line(self):
+        reads, texts = failed_read_texts("line")
+        self.assertTrue(reads)
+        self.assertEqual(texts, {c: {"status": "error", "message": LOG_TEXT["line"]} for c in reads})
+
+    def test_a_failed_read_with_no_stop_line_writes_the_no_line_text(self):
+        reads, texts = failed_read_texts("none")
+        self.assertTrue(reads)
+        self.assertEqual(texts, {c: {"status": "error", "message": LOG_TEXT["none"]} for c in reads})
+
+    def test_a_driver_that_writes_the_bare_sentence_is_caught_for_both_answers(self):
+        for mode in LOG_TEXT:
+            with self.subTest(mode):
+                reads, texts = failed_read_texts(mode, {"bare_log_text"})
+                self.assertNotEqual(texts, {c: {"status": "error", "message": LOG_TEXT[mode]} for c in reads})
+
+
 PLANTS = [("submit_before_write", "submitted-report"), ("no_effect_key", "submitted-report"), ("stale_300", "submitted-report"),
           ("bare_run_key", "submitted-report"), ("success_end_always", "correct-tool-allowed"), ("gate_ignored", "collector-gap")]
 
