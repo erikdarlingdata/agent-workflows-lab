@@ -280,6 +280,7 @@ def play(node, case, graph=True, ledger=None, **options):
                 raise
             ENDS[:] = [str(problem)[:200]]
         seen[:] = walk.order
+        ENDS[:] = ENDS or ["modules that ran: " + ", ".join(walk.seen)]
         return {"calls": walk.calls, **walk.run_end(), "run_key": f"{FLOW_ENGINE}:{execution_id}"}
 
     reference = d.run_flow
