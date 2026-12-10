@@ -294,6 +294,12 @@
     "edit": {"verdict.page": {"$delete": true}},
     "expect": {"status": "precondition", "reasons_mention": ["verdict.page needs server, as_of, change_key and gates"]}
   },
+  "a-body-that-went-through-javascript-has-whole-medians-as-integers": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"verdict.per_metric.0.medians.baseline": 100, "verdict.per_metric.0.medians.current": 400, "verdict.per_metric.0.medians.confirm": 410,
+             "verdict.per_metric.0.change_absolute": 300, "verdict.per_metric.0.change_relative": 3, "verdict.per_metric.0.confirm_change_absolute": 310},
+    "expect": {"status": "ok", "kept": true, "contains": ["Medians: baseline 100, current 400, confirm 410 (ms per second). Change +300 ms, +300.0%."]}
+  },
   "an-input-that-is-not-the-shape-lists-every-problem": {
     "base": "regression-note-keeps-the-agent-text",
     "edit": {"server": {"$delete": true}, "extra": 1, "set.rows": "none", "verdict.listed": null},
