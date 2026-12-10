@@ -5,11 +5,12 @@ The fixture is workflows/tests/morning-check.parity.json. It is printed from tod
 tests/test_offline.py's runner copy with tests/record_step.py in front of each real step, on the recorded night `lab-night-1` of
 engines/lite-replay, and every engine that reads it must give the same rows (GW10 of #148). A case is one run of the graph: the
 night itself (an approval that ends the wait), a wait of two rounds (a refused answer, then a signed one), a wait that ran
-out, and one planted stop for each id of the workflow (a step that answers `continue` false, so the run takes the way of a stop).
-A fixed seed (SEED) picks the status word of each stop and the item that stops. A case holds:
+out, two waits where a signed answer is refused for its size between a refused answer and the wait's end (GW28 of #212, GW29 of
+#243), and one planted stop for each id of the workflow (a step that answers `continue` false, so the run takes the way of a
+stop). A fixed seed (SEED) picks the status word of each stop and the item that stops. A case holds:
 - rows: one for each call, in the order the calls ended: `(case, n, kind, step, body, status, continue, answer)`. A `step` row is
-  the runner's envelope of the call (`status` and `continue` of its top level, `answer` its output, and `error` when it has one),
-  as the test's recording proxy in front of the runner sees it. A `tool` row is a Lite tool call (`step` is the tool, `body` its
+  the runner's envelope of the call (`status` and `continue` of its top level, `answer` its output, and `error` and `refused`
+  when it has them), as the test's recording proxy in front of the runner sees it. A `tool` row is a Lite tool call (`step` is the tool, `body` its
   arguments, `answer` Lite's answer, `continue` null: a tool never branches), as the replay server of the night sees it;
 - files: what the real steps wrote (the reports folder), and ledger: the calls of the run ledger.
 Ids, times, ports and folders are normalized (normalize), so the file is the same on every box.
@@ -127,6 +128,17 @@ IDS = [
     ("fixes", "morning-check-write-report", None, "resume"),
 ]
 STEP_OF = {i: s for i, s, _, _ in IDS}
+# The two waits of GW28 (#212) and GW29 (#243), by `resume` of run_case: the process that sends the night's signed answer with a
+# body that is refused for its size, and the size of that body. 65536 is LISTEN_BODY_MAX of morning_check.py, so the approval file
+# that holds the body and the token is over it and `resume --approval` refuses it before any check. 30000 is under that cap and
+# over SMALL_MAX_BODY_BYTES, the max_body_bytes of the runner of resume-runner-413 alone, which answers the check with its 413.
+SIZE_REFUSED = {"refused-too-large": ("resume-too-large", 65536), "refused-runner-413": ("resume-runner-413", 30000)}
+SMALL_MAX_BODY_BYTES = 20000
+# The process of resume-wake: the graph (or interpreter.py, after --workflow) with LISTENER_WAKE set, as `listen` sets it for its
+# call at wait_until.
+WAKE_SCRIPT = ("import sys\nsys.path.insert(0, sys.argv[1])\nimport morning_check as mc\nmc.LISTENER_WAKE.set(True)\n"
+               "if sys.argv[2] == '--workflow':\n    import interpreter\n    sys.exit(interpreter.main(sys.argv[2:]))\n"
+               "sys.exit(mc.main_or_stopped(sys.argv[2:]))\n")
 ITEM_IDS = {"log", "to_gate", "gate", "investigation", "check_input", "number_check"}  # more than one item in the night
 # `when` ids: a stop here skips every step of the list that reads it.
 SKIPPED_AFTER = {"build": "investigation-step", "variants_input": "query-variants"}
@@ -267,8 +279,9 @@ def make_proxy(runner_port, key, events):
             envelope = envelope if isinstance(envelope, dict) else {}
             row = {"kind": "step", "step": self.path.rsplit("/", 1)[-1], "body": body, "status": envelope.get("status"),
                    "continue": envelope.get("continue"), "answer": envelope.get("output")}
-            if "error" in envelope:
-                row["error"] = envelope["error"]
+            for said in ("error", "refused"):  # refused: the runner's 413 says the body was refused for its size (GW29 of #243)
+                if said in envelope:
+                    row[said] = envelope[said]
             events.add(row)
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
@@ -314,9 +327,11 @@ def graph_args(d, proxy_port, lite_url, command, thread, *extra, interpreted=Fal
 
 def run_case(name, plant, resume, interpreted=False):
     """One case: the night on its own runner and replay server, with `plant` = (step, word, contains) or None, and `resume` one
-    of None, "signed" (the wait ends with the signed answer), "two-rounds" (a refused answer, then the signed one) and "ran-out"
-    (the wait's end has passed, so the process that resumes it reads the wait as run out). `interpreted` runs interpreter.py on
-    workflows/morning-check.json in place of the hand graph (run and the signed resume). Returns the case's dict."""
+    of None, "signed" (the wait ends with the signed answer), "two-rounds" (a refused answer, then the signed one), "ran-out"
+    (the wait's end has passed, so the process that resumes it reads the wait as run out), "refused-too-large" and
+    "refused-runner-413" (a refused answer, then a signed one refused for its size, then the wake: SIZE_REFUSED).
+    `interpreted` runs interpreter.py on workflows/morning-check.json in place of the hand graph (every process but
+    resume-ran-out). Returns the case's dict."""
     sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
     import lite_replay  # noqa: E402
     events = Events()
@@ -356,12 +371,26 @@ def run_case(name, plant, resume, interpreted=False):
                                    str(d / "steps.json"), "--key-file", str(d / "key"), "--config", str(d / "config.json")],
                                   cwd=repo, env=t.home_env(d / "home", STUB_DIR=str(d), LITE_REPLAY_NIGHT=NIGHT),
                                   stdout=subprocess.DEVNULL, stderr=log)
-    proxy = None
+    proxy, small, small_proxy = None, None, None
     try:
         if not t.wait_health(port, d):
             raise RuntimeError(f"{name}: the runner did not answer /health")
         proxy = make_proxy(port, (d / "key").read_text().strip(), events)
         pport = proxy.server_address[1]
+        if resume == "refused-runner-413":
+            # A second runner on the same copy, whose max_body_bytes is under the check body of resume-runner-413 and is its
+            # runner alone: the night's other bodies are larger (GW29 of #243).
+            (d / "config-small.json").write_text(json.dumps({**config, "max_body_bytes": SMALL_MAX_BODY_BYTES}), encoding="utf-8")
+            small_port = t.free_port()
+            with open(d / "runner-small.log", "w") as log:
+                small = subprocess.Popen([sys.executable, "engines/step-runner/step_runner.py", "--port", str(small_port),
+                                          "--steps", str(d / "steps.json"), "--key-file", str(d / "key"), "--config",
+                                          str(d / "config-small.json")],
+                                         cwd=repo, env=t.home_env(d / "home", STUB_DIR=str(d), LITE_REPLAY_NIGHT=NIGHT),
+                                         stdout=subprocess.DEVNULL, stderr=log)
+            if not t.wait_health(small_port, d):
+                raise RuntimeError(f"{name}: the runner with the small max_body_bytes did not answer /health")
+            small_proxy = make_proxy(small_port, (d / "key").read_text().strip(), events)
         env = {**os.environ, "LITE_MCP_TOKEN": t.NIGHT_TOKEN}
 
         def process(label, argv):
@@ -376,9 +405,26 @@ def run_case(name, plant, resume, interpreted=False):
 
         process("run", graph_args(d, pport, lite_url, "run", thread, "--request", str(d / "request.json"), interpreted=interpreted))
         window = t.NIGHT_END
-        if resume == "two-rounds":
+        if resume in ("two-rounds", *SIZE_REFUSED):
             process("resume-refused", graph_args(d, pport, lite_url, "resume", thread, "--approval",
-                                                 str(t.approve(d, thread, name="refused", signed=False, window_end=window))))
+                                                 str(t.approve(d, thread, name="refused", signed=False, window_end=window)),
+                                                 interpreted=interpreted))
+        if resume in SIZE_REFUSED:
+            # The night's signed answer, with a body that only its size keeps from ending the wait. Over LISTEN_BODY_MAX,
+            # `resume --approval` refuses the file before any check; under it, the small runner answers the check with its 413.
+            signed = json.loads(t.approve(d, thread, name="sized", window_end=window).read_text(encoding="utf-8"))
+            label, size = SIZE_REFUSED[resume]
+            (d / "approval-sized.json").write_text(json.dumps({**signed, "body": "x" * size}), encoding="utf-8")
+            sized_port = small_proxy.server_address[1] if small_proxy is not None else pport
+            process(label, graph_args(d, sized_port, lite_url, "resume", thread, "--approval", str(d / "approval-sized.json"),
+                                      interpreted=interpreted))
+            # The end of the wait with no call that came in, as the listener makes it at wait_until: the answer with neither a
+            # header nor a body, with LISTENER_WAKE set for the process (WAKE_SCRIPT).
+            (d / "wake.py").write_text(WAKE_SCRIPT, encoding="utf-8")
+            (d / "approval-wake.json").write_text(json.dumps({"authorization": None, "body": None}), encoding="utf-8")
+            argv = graph_args(d, pport, lite_url, "resume", thread, "--approval", str(d / "approval-wake.json"),
+                              interpreted=interpreted)
+            process("resume-wake", [sys.executable, str(d / "wake.py"), str(t.ENGINE), *argv[2:]])
         if resume in ("signed", "two-rounds"):
             process("resume-signed", graph_args(d, pport, lite_url, "resume", thread, "--approval",
                                                 str(t.approve(d, thread, window_end=window)), interpreted=interpreted))
@@ -392,11 +438,14 @@ def run_case(name, plant, resume, interpreted=False):
                               str(t.approve(d, thread, name="late", signed=False, window_end=window)))
             process("resume-ran-out", [sys.executable, str(d / "ran_out.py"), str(t.ENGINE), *argv[2:]])
     finally:
-        if proxy:
-            proxy.shutdown()
-            proxy.server_close()
-        runner.terminate()
-        runner.wait(timeout=15)
+        for server in (proxy, small_proxy):
+            if server:
+                server.shutdown()
+                server.server_close()
+        for one in (runner, small):
+            if one:
+                one.terminate()
+                one.wait(timeout=15)
         lite.shutdown()
         lite.server_close()
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -421,14 +470,16 @@ def run_case(name, plant, resume, interpreted=False):
 # ---------------------------------------------------------------- the fixture
 
 def plan():
-    """The cases, in order: the three that end the wait, then one stop for each id. The seed picks each stop's status word (a
-    failure or a clean end) and the item of a stop in a for_each."""
+    """The cases, in order: the three that end the wait, then one stop for each id, then the two waits with an answer refused for
+    its size (GW28 of #212, GW29 of #243). The seed picks each stop's status word (a failure or a clean end) and the item of a
+    stop in a for_each."""
     rng = random.Random(SEED)
     cases = [("lab-night-1", None, "signed"), ("wait-two-rounds", None, "two-rounds"), ("wait-ran-out", None, "ran-out")]
     for id_, step, items, phase in IDS:
         word = rng.choice(FAILING + CLEAN)
         contains = f'"server": "{rng.choice(items)}"' if items is SERVERS else rng.choice(items) if items else "-"
         cases.append((f"stop-{id_}", (step, word, contains), "signed" if phase == "resume" else None))
+    cases += [("wait-refused-too-large", None, "refused-too-large"), ("wait-refused-runner-413", None, "refused-runner-413")]
     return cases
 
 

@@ -71,6 +71,17 @@ LISTEN_DRAIN_SECONDS = 2.0
 # the call's config, so no checkpoint holds it. Nothing an answer holds sets it, so no POST and no approval file can
 # end a wait early.
 LISTENER_WAKE = contextvars.ContextVar("listener_wake", default=False)
+# The word of a body refused for its size: the `refused` of the step runner's 413 (GW29 of #243), and the `outcome` of the
+# answer that interpreter.py's measured gives for a body it does not send (GW2 of #212).
+TOO_LARGE = "body_too_large"
+
+
+def no_check(answer):
+    """True for an answer of approval-check-resume that is no check that ran (GW28 of #212, GW29 of #243): the runner's 413,
+    which carries `refused`, and measured's answer, which has the outcome and no output. Any other answer with no output (a
+    401, a 429, a 504, a dropped call) is a check of its call, and decide gets null for it."""
+    return isinstance(answer, dict) and (answer.get("refused") == TOO_LARGE
+                                         or (answer.get("outcome") == TOO_LARGE and not isinstance(answer.get("output"), dict)))
 
 
 class StepStopped(Exception):
@@ -468,9 +479,10 @@ class Runner:
                     return {"status": "error", "continue": False, "error": f"runner answered {e.code}"}
                 except (OSError, http.client.HTTPException) as cut:
                     # The runner's 413 refuses a body over its max_body_bytes before reading it, and on Windows the
-                    # reset of the unread body can cut the answer's own body: the status alone then names the cause.
+                    # reset of the unread body can cut the answer's own body: the status alone then names the cause, and
+                    # the answer carries the 413's `refused` (GW29 of #243), which the cut body did not bring.
                     why = f" (a body of {len(data)} bytes is over its max_body_bytes)" if e.code == 413 else ""
-                    return {"status": "error", "continue": False,
+                    return {"status": "error", "continue": False, **({"refused": TOO_LARGE} if e.code == 413 else {}),
                             "error": f"runner answered {e.code}{why}, its body could not be read: {type(cut).__name__}"}
             except (OSError, http.client.HTTPException) as e:
                 dropped = f"{name}: no answer from the runner after {attempt} tries: {type(e).__name__}"
@@ -1551,8 +1563,9 @@ def approval_nodes(step, resume_url, after="approvals", check="approval-check-re
                "ran_out": not verified(c) and (LISTENER_WAKE.get() or wait_ran_out(wait_until))}
         # An answer with neither a header nor a body is no call that came in: the listener sends it at wait_until. Only
         # the check of a call that came in is kept for decide, so the wake's own check never reads as a refused answer.
-        # A flow built by interpreter.py also keeps no check that its runner did not send for --max-body-bytes (wait_sent).
-        if answer.get("authorization") is not None or answer.get("body") is not None:
+        # A check refused for its size is no check that ran (no_check: the runner's 413, or interpreter.py's measured for
+        # --max-body-bytes), so it is not kept either, and decide gets the check before it (GW28 of #212, GW29 of #243).
+        if (answer.get("authorization") is not None or answer.get("body") is not None) and not no_check(c):
             new["call_check"] = c
         return new
 
@@ -1565,10 +1578,10 @@ def approval_nodes(step, resume_url, after="approvals", check="approval-check-re
         # the last check that ran for a call that came in, or null when no call came in or that check has no output (a
         # dropped call), as n8n's `$('Check resume').last().json.output ?? null`. A call refused for its size is no check
         # that ran and leaves the one before it (GW28 of #212): the listener answers 413 and `resume --approval` refuses
-        # a body over LISTEN_BODY_MAX before the check, and interpreter.py's wait_sent drops a check not sent for
-        # --max-body-bytes. The same check, not the same calls: every POST the listener takes, and every approval file
-        # with a header or a body, is a call that came in, where n8n's Wait refuses a call with no valid token before
-        # "Check resume" runs.
+        # a body over LISTEN_BODY_MAX before the check, and wait_for_approval keeps no check that the runner refused with
+        # its 413 or that interpreter.py's measured did not send (no_check). The same check, not the same calls: every
+        # POST the listener takes, and every approval file with a header or a body, is a call that came in, where n8n's
+        # Wait refuses a call with no valid token before "Check resume" runs.
         ok = verified(s["resume_check"])
         d = step(decide_step, {"requests": s[after]["output"].get("requests"),
                                                    "jwt_payload": out(s["resume_check"]).get("jwt_payload") if ok else None,

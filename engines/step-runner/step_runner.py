@@ -86,6 +86,9 @@ DISCARD_SECONDS = 5
 DRAIN_MAX_BYTES = MAX_BODY_BYTES_BOUND
 DRAIN_SECONDS = 10
 STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
+# The `refused` value of the 413 answer (GW29 of #243). It tells the caller that the step did not run for the size of the body, and
+# no other answer has the key. It is not an `outcome`, so the stop record of a workflow keeps outcome null for it (GW9).
+REFUSED_TOO_LARGE = "body_too_large"
 
 
 PATH_HINT = " A ~ or a % may reach the runner as text on Windows, so give the whole path."
@@ -574,8 +577,10 @@ def make_server(steps, root, key, port=DEFAULT_PORT, host=HOST, max_concurrent=D
                 return
             if length > max_body_bytes:
                 # The answer goes before the body is read, the body is then read and dropped, and the connection is not reused.
+                # It is a stop that also says why the step did not run (REFUSED_TOO_LARGE).
                 self.close_connection = True
-                self._stop(413, f"the body is over {max_body_bytes} bytes (max_body_bytes of the runner config)", body_read=True)
+                self._send(413, {"status": "error", "continue": False, "refused": REFUSED_TOO_LARGE,
+                                 "error": f"the body is over {max_body_bytes} bytes (max_body_bytes of the runner config)"})
                 self._drain()
                 return
             body = self.rfile.read(length) if length else b""
