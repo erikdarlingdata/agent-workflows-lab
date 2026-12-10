@@ -19,7 +19,7 @@ An agent that reads data that someone else wrote can be told what to do by that 
 
 An agent that is asked "was there blocking last night" and gets no answer from a tool tends to say there was none. The collector can be down, the feature can be off, and the read can fail, and each of those looks like an empty night. So the prompt makes the agent say "could not check" for any part where a tool did not answer, and the status of the output says so, in the word of that part.
 
-An agent also writes numbers that look right and are not in the data. So every number in the write-up comes from a tool result, the evidence list gives the tool and the field for each one, and a check runs next that finds any number that no tool result holds.
+An agent also writes numbers that look right and are not in the data. So every number in the write-up comes from a tool result, the evidence list gives the tool and the field for each one, and a check runs next that finds any number that no tool result holds. An evidence value is a number, a text or true/false, copied exactly from under its field, so an empty list or an empty object is never cited as evidence (the check would not find a word such as `empty` in it). For a fact of absence the summary says that nothing was found and names the tool and the window, with no evidence item for that field.
 
 ## Files
 
@@ -85,7 +85,7 @@ An output when the blocking tools answered and the deadlock tool had nothing col
 }
 ```
 
-The numbers above are test values.
+The numbers above are test values. The evidence list holds only numbers, texts and true/false copied from under a field. A field that holds an empty list or an empty object is never cited there: if a read had given data for blocking and a field `deadlock_severity` that holds an empty list, the summary would say that no deadlocks were found and name the tool and the window, and the evidence would have no item for `deadlock_severity`.
 
 ## For a runner
 
