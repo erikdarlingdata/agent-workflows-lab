@@ -27,7 +27,7 @@ out first, so an instance that echoes the request does not put them on the scree
 
 Each flow is built from a workflow file by workflow_flow.py, after check_workflow.py passes the file. A file that the
 checker or the builder refuses stops the push with its reason, before any call. The flow takes its name from the `workflow`
-key of the file. Each step's script is a file in f/lab/morning_check.flow, named as "!inline <file>" in the built flow. This
+key of the file. Each step's script is a file in engines/windmill/scripts, named as "!inline <file>" in the built flow. This
 script puts the text of each file in its place before the push. The schedules are the files f/lab/*.schedule.json, and the
 push makes none for a flow that has no such file. A push sends only the schedules whose script_path is a flow of that push,
 so `push --workflow <file>` leaves the schedules of the other flows as they are, and prints one line for each.
@@ -61,14 +61,15 @@ HERE = Path(__file__).resolve().parent
 FOLDER = "lab"
 TREE = HERE / "f" / FOLDER
 # The workflow files that the push builds a flow from (#148 part 9). The scripts of a built flow are the files of SCRIPTS, in
-# the layout of the wmill CLI, in the folder morning_check.flow.
+# the folder engines/windmill/scripts (#148 part 9). It holds only those scripts, so it is not under f/lab, whose files
+# (the schedules) are the ones the push sends as they are.
 WORKFLOWS = HERE.parents[1] / "workflows"
-SCRIPTS = TREE / "morning_check.flow"
+SCRIPTS = HERE / "scripts"
 INLINE = "!inline "
 # The variables that hold a key. A push of one of them without --secret is refused, so a key is never stored plain.
 KEY_VARIABLES = ("f/lab/step_runner_key", "f/lab/lite_mcp_token")
 # What the value of a key or a token may be: printable ASCII with no space, on one line, of 1 to 1,024 characters. It
-# is TOKEN_SHAPE of f/lab/morning_check.flow/lite_call.py, which refuses any other Lite token before a request (#525,
+# is TOKEN_SHAPE of scripts/lite_call.py, which refuses any other Lite token before a request (#525,
 # #547).
 KEY_SHAPE = re.compile(r"[\x21-\x7e]{1,1024}")
 # The ASCII characters that a typo puts in place of a letter of a key name: 1, i and l are read as one letter, 0 as o and
@@ -660,7 +661,7 @@ def split_fits(secret):
     %E2%80%8B, in any letter case. In a text that holds such a form, a run of the finder between two characters and the
     characters of the text can read the same text, so a match that fails takes time that grows about 15 times with each
     2 more such forms. The check reads the u of \\u and \\U in either letter case, as the finder reads the text, so the
-    text \\U200B counts too. The same rule is split_fits of f/lab/morning_check.flow/lite_call.py. Here the text also has
+    text \\U200B counts too. The same rule is split_fits of scripts/lite_call.py. Here the text also has
     at most SPLIT_MAX characters, because hide() compiles the pattern for each answer."""
     if len(secret) > SPLIT_MAX:
         return False
@@ -909,7 +910,7 @@ class Api:
 
 
 def resolve_inline(node, folder):
-    """The flow with the text of each "!inline <file>" in its place. The file must be in the flow's own folder."""
+    """The flow with the text of each "!inline <file>" in its place. The file must be in the folder, with no path (SCRIPTS for a push)."""
     if isinstance(node, dict):
         return {k: resolve_inline(v, folder) for k, v in node.items()}
     if isinstance(node, list):

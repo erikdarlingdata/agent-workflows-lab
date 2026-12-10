@@ -52,7 +52,7 @@ ROOT = HERE.parents[2]
 WINDMILL = ROOT / "engines" / "windmill"
 
 
-FLOW_DIR = WINDMILL / "f" / "lab" / "morning_check.flow"
+FLOW_DIR = WINDMILL / "scripts"
 
 
 STEPS = {s["name"]: s for s in json.loads((ROOT / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]}

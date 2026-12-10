@@ -1128,7 +1128,7 @@ class Scripts(unittest.TestCase):
                 self.assertTrue(any(problem.startswith(case + ":") for problem in problems), problems)
 
     def test_engine_run_gives_the_run_id_in_the_form_the_run_ledger_takes_and_the_resume_link_of_the_run(self):
-        run = load(FLOW_DIR / "built_engine_run.py", "built_engine_run")
+        run = load(FLOW_DIR / "engine_run.py", "engine_run_script")
         parts = ["01a2b3c4", "0000", "1111", "2222", "333344445555"]
         env = {"WM_ROOT_FLOW_JOB_ID": "-".join(parts), "WM_BASE_URL": "<windmill-url>/", "WM_WORKSPACE": "lab"}
         with mock.patch.dict(os.environ, env):

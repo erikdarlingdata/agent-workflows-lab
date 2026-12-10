@@ -3,7 +3,7 @@
     cd engines/windmill/tests && python test_workflow_rows.py
 
 engines/windmill/workflow_flow.py builds the flow, and this file runs it here: the expressions and the branches in Node.js and the
-scripts of f/lab/morning_check.flow in Python (flow_support.Walk), with the REAL steps: each runner step goes through runner_step.py
+scripts of engines/windmill/scripts in Python (flow_support.Walk), with the REAL steps: each runner step goes through runner_step.py
 to the step runner of the case, and each Lite read through lite_call.py to the replay server of the recorded night lab-night-1
 (engines/lite-replay). The case setup is the LangGraph point's own (engines/langgraph/tests/test_workflow_parity.py: SEED, the
 planted stop of each id, the wait that ends with a signed answer, with two rounds, the one that runs out, and the two waits with an
@@ -66,7 +66,7 @@ RESUME_LINK = re.compile(re.escape("http://127.0.0.1") + r":<port>/(?:api/w/[\w-
 FIXTURE_LINK = "http://127.0.0.1:<port>/langgraph/morning-check/resume/"  # and the thread of the case
 WINDMILL_DIFFERENCES = {
     "window-engine": ("morning-check-run-window", None, ("engine", "execution_id"),
-                      "Windmill: engine is windmill and execution_id the id of the flow job (built_engine_run.py), where the hand "
+                      "Windmill: engine is windmill and execution_id the id of the flow job (engine_run.py), where the hand "
                       "graph sends langgraph and the id of its thread"),
     "check-input-number-form": ("morning-check-check-input", None, (),
                                 "Windmill: the body is over the limit and kept as its digest, and the JavaScript of the flow has one "
@@ -157,7 +157,7 @@ class FlowRun(Walk):
                                   **{k: given[k] for k in ("is_error_fails", "answer_only") if k in given})
         if file == "stop_run.py":
             raise Stopped(given["message"])
-        if file == "built_engine_run.py":
+        if file == "engine_run.py":
             os.environ.update({"WM_ROOT_FLOW_JOB_ID": FLOW_JOB, "WM_BASE_URL": "http://127.0.0.1:1", "WM_WORKSPACE": "lab"})
         if file == "wait_step.py":
             # The stand-in: the requests and wait_until of the first build, and the link of this run's wait, then the suspend.
@@ -444,7 +444,7 @@ def ran_problems(case):
     ran, calls = case.get("_ran", []), case.get("_runner_calls", 0)
     steps = sum(1 for r in case["rows"] if r["kind"] == "step")
     found = []
-    if "built_engine_run.py" not in ran:
+    if "engine_run.py" not in ran:
         found.append(f"flow did not run: its scripts were {sorted(set(ran))}")
     if calls != steps:
         found.append(f"flow did not run every step: {calls} runner calls for {steps} rows of steps")
