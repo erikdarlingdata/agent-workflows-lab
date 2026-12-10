@@ -154,9 +154,12 @@ class Case:
         if command == "run":
             flow = self.flows[d] = FlowRun(self.node, port, lite_url, False)
             flow_input = {"window_end": P.t.NIGHT_END}
-            threading.Thread(target=self.walk, args=(flow, flow_input), daemon=True).start()
+            flow.thread = threading.Thread(target=self.walk, args=(flow, flow_input), daemon=True)
+            flow.thread.start()
         else:
             flow = self.flows[d]
+            if not flow.thread.is_alive():  # the run ended before the wait: there is nothing to resume
+                return types.SimpleNamespace(returncode=1, stdout="{}", stderr="")
             flow.ran_out = ran_out
             approval = json.loads(Path(extra[extra.index("--approval") + 1]).read_text(encoding="utf-8"))
             flow.answers.put({"token": approval["authorization"].split(" ", 1)[1]})
