@@ -15,6 +15,8 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
 - a stop (`continue` false and `on_false` stop) ends its list. In `parts` before the ledger's start_run it ends the run; after
   it, the run goes to `report`, and a stop in `report` goes to finish_run. A stop in an item ends only that item. The run's
   stop is its first failure, else its first clean stop (GW23): a failure replaces a clean stop, and nothing replaces a failure.
+- a stop of an entry with `on_false: end` (GW34, a `step` of `parts` only) goes straight to finish_run: the stop record is made as
+  for any stop, the report is null and no entry of `report` runs. An `end` stop at an effect's around entry keeps GW31's finish_step.
 - a clean stop (`ok` or `empty`) exits 0 and prints `STOPPED <outcome>`; any other stop exits 1 and leaves the thread where a
   `run` with the same --thread picks it up: the stopped step runs again, after start_run (decision restarted) when the ledger
   run was finished as failed.
@@ -204,7 +206,12 @@ def build_from(doc, sha, max_body_bytes):
             return not (isinstance(value, dict) and mc.goes_on(value))  # a step that was skipped answers null
 
         def stops(entry, answer):
-            return "step" in entry and entry.get("on_false", "stop") == "stop" and not mc.goes_on(answer)
+            return "step" in entry and entry.get("on_false", "stop") in ("stop", "end") and not mc.goes_on(answer)
+
+        def ends_run(s):
+            """GW34: the run's stop was made by an entry with on_false end, so the run goes straight to finish_run."""
+            at = (s.get("stop") or {}).get("step")
+            return at in entries and entries[at].get("on_false") == "end"
 
         def at_start(s, key):
             """ledger.run_key, ledger.scheduled_for or ledger.started_by, read at start_after (GW21): null when the file
@@ -406,6 +413,8 @@ def build_from(doc, sha, max_body_bytes):
                     if section[eid] == "parts":
                         if not s.get("_started"):
                             return END if clean else STOPPED  # a stop before start_run ends the run
+                        if ends_run(s):
+                            return FINISH_RUN  # GW34: an `end` stop skips the report part
                         return after_stop_in_parts
                     if section[eid] == "report":
                         return FINISH_RUN

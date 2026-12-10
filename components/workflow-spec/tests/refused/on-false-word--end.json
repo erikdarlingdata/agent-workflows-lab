@@ -1,0 +1,16 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window", "on_false": "end"},
+  {"id": "loop", "for_each": "window.output.items", "as": "item", "do": [
+   {"id": "inner", "step": "collection-health-gate", "on_false": "end", "in": "item"}
+  ]},
+  {"id": "probe", "tool": "list_servers", "on_false": "end"}
+ ],
+ "report": [
+  {"id": "write", "step": "morning-check-write-report", "on_false": "end"}
+ ]
+}

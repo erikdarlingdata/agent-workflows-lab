@@ -52,7 +52,10 @@ FIXTURES = {
         "step-name: parts[0] (window): step 'no-such-step'", "step-name: ledger.step: step 'no-such-ledger'",
         "step-name: approval.decide: step 'no-such-decide'"]),
     "tool-name": ("tool-name", ["tool-name: parts[1] (list): tool 'get_nothing_at_all'"]),
-    "on-false-word": ("on-false-word", ["on-false-word: parts[0] (window): on_false must be stop or go_on, got 'maybe'"]),
+    "on-false-word": ("on-false-word", ["on-false-word: parts[0] (window): on_false must be stop, go_on or end, got 'maybe'"]),
+    "on-false-word--end": ("on-false-word", [
+        "on-false-word: parts[1] (loop).do[0] (inner): on_false end is for a step entry", "on-false-word: parts[2] (probe): on_false end is for a step entry",
+        "on-false-word: report[0] (write): on_false end is for a step entry"]),
     "tries-only-on-step": ("tries-only-on-step", [
         "tries-only-on-step: parts[1] (list): tries is only for a step entry",
         "tries-only-on-step: report[0] (write): tries must be a whole number of 1 or more, got 0"]),
@@ -427,6 +430,9 @@ PLANTS = [
     ("tool-name", "tools-investigation.json is not read", "TOOLS_FILES", cw.TOOLS_FILES[:1], "valid/tool-name"),
     ("on-false-word", "any word is accepted for on_false", "check_on_false", NO_PROBLEMS, "refused/on-false-word"),
     ("on-false-word", "go_on is refused", "ON_FALSE_WORDS", ("stop",), "valid/on-false-word"),
+    ("on-false-word", "end is refused", "ON_FALSE_WORDS", ("stop", "go_on"), "valid/on-false-word"),
+    ("on-false-word", "end inside a loop, on a tool or in report is accepted", "check_on_false", dropping("check_on_false", "on_false end is for"),
+     "refused/on-false-word--end"),
     ("tries-only-on-step", "tries on a tool is accepted", "check_tries", dropping("check_tries", "only for a step"), "refused/tries-only-on-step"),
     ("tries-only-on-step", "tries of 0 is accepted", "check_tries", dropping("check_tries", "whole number"), "refused/tries-only-on-step"),
     ("for-each-shape", "a loop with no `as` is accepted", "check_for_each_shape", dropping("check_for_each_shape", "must name the item"), "refused/for-each-shape"),

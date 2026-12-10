@@ -79,7 +79,7 @@ STOP_DECISIONS = ("already_done", "in_progress")  # the begin_step answers that 
 WORD = re.compile(r"[a-z][a-z0-9_]{0,63}")  # an outcome word
 LEDGER_VALUE = re.compile(r"[A-Za-z0-9:._+-]{1,200}")  # VALUE_RULE of engines/morning-check/ledger_step.py: a step name, an effect key
 STALE_RANGE = (1, 86400)  # the ledger step's range for stale_after_seconds
-ON_FALSE_WORDS = ("stop", "go_on")
+ON_FALSE_WORDS = ("stop", "go_on", "end")  # `end` is GW34 of #148
 
 # The order of rule 1 of #148: parts, report, finish_run, approval. A section reads the ids of the sections before it.
 SECTIONS = ("parts", "report", "then")
@@ -333,9 +333,13 @@ def check_tool_name(name, tools, where):
 
 
 def check_on_false(entry, where):
-    """on_false is stop (the default) or go_on."""
+    """on_false is stop (the default), go_on, or end (GW34 of #148: a stop that ends the run at finish_run with no report). `end`
+    is for a `step` entry of `parts`, never inside a loop's do list, in `report` or in approval.then."""
     if "on_false" in entry and entry["on_false"] not in ON_FALSE_WORDS:
-        return [reason("on-false-word", where, f"on_false must be stop or go_on, got {shown(entry['on_false'])}")]
+        return [reason("on-false-word", where, f"on_false must be stop, go_on or end, got {shown(entry['on_false'])}")]
+    if entry.get("on_false") == "end" and (not where.startswith("parts[") or ".do[" in where or "step" not in entry):
+        return [reason("on-false-word", where, "on_false end is for a step entry of parts, not inside a for_each, in report or in "
+                       "approval.then")]
     return []
 
 

@@ -404,6 +404,19 @@ def effect_runs(module):
     return not bad, f"wrong: {bad[:3]}"
 
 
+def end_skips_report(module):
+    """GW34: a stop of an entry with on_false end goes straight to finish_run with the stop record and report null, and no entry
+    of `report` runs. The same stop of an entry with the default word goes on to the report."""
+    ended = doc_of([step_entry("w"), step_entry("s", on_false="end"), step_entry("x")], [step_entry("r")])
+    steps = Steps({"step-s": ERROR})
+    _, _, stopped = run(module, ended, steps)
+    finish = [c[1] for c in steps.calls if c[0] == LEDGER and c[1].get("call") == "finish_run"]
+    want = ["step-w", f"{LEDGER}:start_run", "step-s", f"{LEDGER}:finish_run"]
+    ok = (steps.names() == want and finish and finish[0]["stop"] == {"step": "s", "status": "error", "outcome": None}
+          and finish[0]["report"] is None and stopped is not None)
+    return ok, f"calls {steps.names()}, finish {finish[:1]}, stopped {stopped}"
+
+
 def effect_when_skips(module):
     """An effect whose `when` is skipped makes no claim, runs no around entry and finishes nothing."""
     spec = effect_doc()["report"][2]["effect"]
@@ -489,7 +502,7 @@ POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-trie
           ("interp-start-after-continues", start_after_continues), ("interp-effect-in-loop-refused", effect_in_loop_refused),
           ("interp-first-failure-kept", first_failure_kept), ("interp-stopped-line-says-why", stopped_line_says_why),
           ("interp-effect-runs", effect_runs), ("interp-effect-when-skips", effect_when_skips),
-          ("interp-effect-picked-up", effect_picked_up)]
+          ("interp-effect-picked-up", effect_picked_up), ("interp-end-skips-report", end_skips_report)]
 
 # One plant for each point: the text of interpreter.py that the plant replaces (once), and what it puts there.
 PLANTS = [
@@ -539,6 +552,9 @@ PLANTS = [
     ("interp-plant-pickup-skips-claim", "interp-effect-picked-up",
      'resume_at = {**{a: BEGIN + eid for a, eid in around_of.items()}, **{eid: BEGIN + eid for eid in effects}}',
      "resume_at = {}"),
+    ("interp-plant-end-goes-to-report", "interp-end-skips-report",
+     "                            return FINISH_RUN  # GW34: an `end` stop skips the report part\n",
+     "                            return after_stop_in_parts\n"),
     ("interp-plant-later-stop-replaces", "interp-first-failure-kept",
      '            return this if kept is None or (kept.get("status") in CLEAN and this["status"] not in CLEAN) else kept\n',
      "            return this\n"),

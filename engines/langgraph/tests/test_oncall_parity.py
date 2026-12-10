@@ -96,6 +96,7 @@ def run_graph(env, ledger, execution_id, module, seen, timed_out=()):
             return doc
         if name == module.LEDGER_STEP:
             order.append("ledger:" + str(body.get("call")))
+            body = module.runner_names(body) if hasattr(module, "runner_names") else body
             return ledger_answer(ledger, copy.deepcopy(body))
         if name == "investigation-step":
             finding = body["finding"]
@@ -123,7 +124,11 @@ def run_graph(env, ledger, execution_id, module, seen, timed_out=()):
     with closing(conn):
         graph = module.build_graph(step, lite, execution_id).compile(checkpointer=mc.WrittenLastSaver(conn))
         config = module.run_config(execution_id)
-        graph.invoke({"started": False}, config, durability="sync")
+        try:
+            graph.invoke(getattr(module, "INITIAL", {"started": False}), config, durability="sync")
+        except mc.StepStopped:
+            if not getattr(module, "STOPS_RAISE", False):  # the interpreter ends a failure stop with a stopped line (exit 1)
+                raise
         end = module.run_end(graph.get_state(config).values)
     seen[:] = order
     return {"calls": calls, **end}
@@ -164,6 +169,80 @@ EXTRA_CASES = [d.Case("window-stop", mutate=without_composed_at)]
 
 def case_named(name):
     return next(c for c in d.CASES + EXTRA_CASES if c.name == name)
+
+
+WORKFLOW_FILE = ROOT / "workflows" / "oncall.json"
+# Each entry id of workflows/oncall.json -> the runner step name that the rows hold (the stop record names the entry, the rows the
+# step), as STEP_OF does in engines/windmill/tests/test_workflow_rows.py. The effect's id stands for the ledger step.
+STEP_OF = {"pick": "investigation-request-pick", "claim": "oncall-claim", "window": "oncall-window",
+           "to_gate": "morning-check-lite-to-gate", "gate": "collection-health-gate", "finding": "investigation-request-to-finding",
+           "investigation": "investigation-step", "investigation_check": "oncall-investigation-check",
+           "check_input": "morning-check-check-input", "number_check": "number-check", "report": "investigation-report",
+           "local": "oncall-write-report", "submit": "oncall-submit", "submit_effect": "run-ledger"}
+# Driver cases that the file's run does not take: the interpreter does not read start_run's decision (already_succeeded is the
+# driver's end with no work), which is beyond GW31 and GW34, so the file's run would do the whole night again.
+NOT_FOR_FILE = {"driver-already-succeeded": "the interpreter does not read the decision of start_run"}
+
+
+class FileFlow:
+    """oncall.py's place for one run of workflows/oncall.json through engines/langgraph/interpreter.py (#148 part 8a): the same
+    build_graph, run_config and run_end that run_graph calls on the hand graph. The `$run` input is the config's settings."""
+    LEDGER_STEP = "run-ledger"
+    STOPS_RAISE = True
+
+    def __init__(self, path=WORKFLOW_FILE):
+        import interpreter
+        self.interpreter = interpreter
+        data, self.doc, refused = interpreter.checked(path)
+        if refused:
+            raise AssertionError(refused)
+        import hashlib
+        self.sha = hashlib.sha256(data).hexdigest()
+        config = d.oc.load_config()
+        self.INITIAL = {"request": {"families": config["families"], "max_brief_bytes": config["max_brief_bytes"]}}
+        self.thread = None
+
+    def build_graph(self, step, lite, thread_id):
+        self.thread = thread_id
+        return self.interpreter.build_from(self.doc, self.sha, self.interpreter.MAX_BODY_BYTES)(step, lite, thread_id)
+
+    @staticmethod
+    def run_config(thread_id):
+        return {"configurable": {"thread_id": thread_id}}
+
+    @staticmethod
+    def runner_names(body):
+        """The ledger body with the stop's step as the runner step name that the rows hold."""
+        stop = body.get("stop")
+        if isinstance(stop, dict) and stop.get("step") in STEP_OF:
+            return {**body, "stop": {**stop, "step": STEP_OF[stop["step"]]}}
+        return body
+
+    def run_end(self, values):
+        stop, finished = values.get("stop"), values.get("_finish")
+        if not values.get("_started"):
+            outcome = stop.get("outcome") if stop else "ledger_failed"  # no stop and no start: start_run was refused
+        elif finished is None:
+            outcome = "ledger_failed"  # finish_run was refused
+        elif stop is not None:
+            outcome = stop.get("outcome")
+        else:
+            outcome = (((values.get("submit") or {}).get("output")) or {}).get("outcome")  # a run that went through: the submit's word
+        return {"outcome": outcome, "run_status": ((finished or {}).get("output") or {}).get("run_status"),
+                "run_key": f"langgraph:{self.thread}"}
+
+
+def for_file(row):
+    """A row as the file's run is compared: no `message` (the driver's text of a refused ledger call), and investigation-report's
+    absent `investigation` or `number_check` as null (the step reads doc.get, and a file leaves the key out when the entry did
+    not run, where the driver sends null)."""
+    row = copy.deepcopy(row)
+    row.pop("message", None)
+    for call in row["calls"]:
+        if call["step"] == "investigation-report":
+            for key in ("investigation", "number_check"):
+                call["body"].setdefault(key, None)
+    return row
 
 
 def fixture_run(name, module=None):
@@ -348,6 +427,30 @@ def check(name, module=None):
             or order_problem(seen))
 
 
+def file_cases():
+    return [n for n in list(FIXTURE["cases"]) + list(DRIVER_CASES) + [SUBMIT_504] if n not in NOT_FOR_FILE]
+
+
+def check_file(name, flow=None):
+    """One case through the interpreter with workflows/oncall.json, compared as `check` does (the reference's row, or the fixture's)
+    after for_file. Returns a problem or None."""
+    flow = flow or FileFlow()
+    if name == SUBMIT_504:
+        return submit_504_problem(flow)
+    try:
+        if name in DRIVER_CASES:
+            case, ledger, options = DRIVER_CASES[name]
+            want, _ = play(case_named(case), graph=False, ledger=ledger(), **options)
+            got, seen = play(case_named(case), flow, ledger=ledger(), **options)
+        else:
+            want = FIXTURE["cases"][name]
+            got, seen = fixture_run(name, flow)
+    except Exception as e:
+        return f"the run raised {type(e).__name__}: {str(e)[:200]} at {traceback.format_exc().splitlines()[-3].strip()[:120]}"
+    return (first_difference(for_file(engine_neutral(want, REFERENCE_ENGINE)), for_file(engine_neutral(got, GRAPH_ENGINE)))
+            or order_problem(seen))
+
+
 # name -> ([(text of oncall.py, its planted text), ...], the case that must fail)
 PLANTS = {
     "start_run before the claim": ([('ORDER = ["pick", "claim", "start_run",', 'ORDER = ["pick", "start_run", "claim",')],
@@ -483,6 +586,11 @@ def run_checks(argv):
         for name in names:
             problem = check(name)
             flags.append((f"case {name}", problem is None, problem or ""))
+        if "--case" not in argv or argv[argv.index("--case") + 1] in file_cases():
+            flow = FileFlow()  # the file passes the checker, or this raises
+            for name in (file_cases() if "--case" not in argv else names):
+                problem = check_file(name, flow)
+                flags.append((f"file case {name}", problem is None, problem or ""))
     for name, ok, detail in flags:
         print(f"FLAG {name} {'PASS' if ok else 'FAIL'}" + (f" ({detail[:400]})" if detail else ""))
     failed = sum(1 for _, ok, _ in flags if not ok)
