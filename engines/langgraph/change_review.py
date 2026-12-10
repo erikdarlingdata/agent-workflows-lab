@@ -17,6 +17,11 @@ change-review-write-run-report and, only when start_run was sent, finish_run wit
 (cr_ledger.run_end). start_run and finish_run go through the ledger step morning-check-run-ledger with workflow_name change-review;
 an answer that is not ok ends the run as cr_ledger.start_decision and cr_ledger.after_finish_run say.
 
+The run window gets `trigger` from what started the run (CR5 on #147, `trigger_of`): the `trigger` of the --request file when it
+holds one, else webhook, a manual start. LangGraph has no scheduler of its own: the outside scheduler that starts each run writes
+trigger schedule in the request, and the run window then answers started_by schedule and scheduled_for the start of the hour. start_run
+sends started_by, and scheduled_for when the run window gives one (the ledger step's start_run takes both).
+
 What is plain code here and has no shape in the generic workflow file (#147 section 8): the loop over the sets that change-candidates
 made (the `review` node and its self edge), the effect key around the chain claim to write-note (one node per set, with the claim's
 attempts carried to the note step), the gates whose windows change-review-read-samples computes (its gate_entries), and the check of
@@ -83,6 +88,13 @@ def output_of(answer):
     return o if isinstance(o, dict) else None
 
 
+def trigger_of(request):
+    """The trigger of the run window (CR5 on #147): the request's `trigger` when it holds one (schedule from the outside scheduler,
+    webhook), else webhook, a manual start. A word that is neither goes to the run window as it is, which answers bad_input."""
+    trigger = request.get("trigger")
+    return "webhook" if trigger is None else trigger
+
+
 def failed_status(out):
     """A failure stop before the first set (CR2c on #147): an answer whose status is not ok or empty, a step that gave no answer and a
     word that no step says included. The rule of failed_status in run_flow of engines/change-review/tests/flow_driver.py, whose clean
@@ -116,7 +128,9 @@ def build_graph(step, lite, thread_id):
         (no run row), or a run that already ended succeeded."""
         if t["started"]:
             return True
-        decision = cr_ledger.start_decision(ledger(t, "start_run", started_by=t["run"]["started_by"]))
+        # The driver, which has no schedule path, sends started_by only; scheduled_for goes with it on a schedule run (CR5).
+        schedule = {"scheduled_for": t["run"]["scheduled_for"]} if t["run"].get("scheduled_for") is not None else {}
+        decision = cr_ledger.start_decision(ledger(t, "start_run", started_by=t["run"]["started_by"], **schedule))
         if decision[0] != "ok" or decision[2] == "already_succeeded":
             t["run"]["outcome"] = decision[2]
             t["abort"] = True
@@ -230,14 +244,14 @@ def build_graph(step, lite, thread_id):
 
     def run_window(s):
         r = s.get("request") or {}
-        body = {**{k: r[k] for k in ("window_end", "trigger") if k in r}, "execution_id": thread_id, "engine": ENGINE}
+        body = {**{k: r[k] for k in ("window_end",) if k in r}, "trigger": trigger_of(r), "execution_id": thread_id, "engine": ENGINE}
         window = call("change-review-run-window", body)
         run = {"run_key": None, "outcome": None, "run_status": None}
         if not (window or {}).get("continue"):
             run["outcome"] = (window or {}).get("outcome") or "step_failed"
             return {"run": run, "window_failed": True}
         run.update(run_key=window["ledger_run_key"], as_of=window["as_of"], hours=window["window_hours"],
-                   started_by=window["started_by"])
+                   started_by=window["started_by"], scheduled_for=window.get("scheduled_for"))
         return {"run": run, "window_failed": False, "listed": [], "index": 0, "pending": [], "at": 0, "servers": [], "sets": [],
                 "skipped": [], "outcomes": [], "stop": None, "started": False, "abort": False, "ended": False}
 
@@ -350,7 +364,7 @@ def main(argv=None, build=None):
     p.add_argument("--steps", default=str(ROOT / "engines" / "step-runner" / "steps.json"))
     p.add_argument("--lite-replay", help="Lite's answers from a file, in place of --lite-url")
     p.add_argument("--lite-url", help="Lite's MCP address (Streamable HTTP); the token is LITE_MCP_TOKEN")
-    p.add_argument("--request", help="a JSON file with window_end and trigger")
+    p.add_argument("--request", help="a JSON file with window_end and trigger (schedule or webhook; webhook when it has none)")
     a = p.parse_args(argv)
     if a.lite_url and a.lite_replay:
         p.error("give --lite-url or --lite-replay, not both")
