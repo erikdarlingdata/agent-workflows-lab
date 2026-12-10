@@ -46,10 +46,7 @@ ORIGINAL_WITH_READ_TIME = lite_replay.Replay.with_read_time
 SERVERS = ["lab-a", "lab-b", "lab-c", "lab-d", "lab-e"]
 NO_RECORDING = "no recording of {tool} for server {server} in night lab-night-1"
 WINDOW_SAYS = "the night holds one window, as_of 2026-01-15T06:00:00Z with hours_back 12, so ask again with that window"
-QUERY_SAYS = "the night holds the trend of query_id 4021 only, so ask again with that query_id"
 WRONG_WINDOW = NO_RECORDING + ": " + WINDOW_SAYS
-WRONG_QUERY = NO_RECORDING + ": " + QUERY_SAYS
-WRONG_BOTH = NO_RECORDING + ": " + WINDOW_SAYS + ". " + QUERY_SAYS
 
 
 class Running:
@@ -400,11 +397,11 @@ class Protocol(unittest.TestCase):
         self.assertTrue(windowed)
         for name in windowed:
             with self.subTest(tool=name):
-                # Everything else is right: the server has a recording, and the query is the recorded one.
-                arguments = {"server_name": "lab-a", "collector_name": "deadlocks", "query_id": 4021}
+                # Everything else is right: the server has a recording.
+                arguments = {"server_name": "lab-a", "collector_name": "deadlocks"}
                 if name == "get_wait_trend":
                     arguments["wait_type"] = "SOS_SCHEDULER_YIELD"  # required, and lab-a holds it (#185)
-                # a tool is sent what it lists: get_query_store_duration_trend has no query_id or collector_name in Lite (#197)
+                # a tool is sent what it lists: the two duration trends have no collector_name in Lite (#197, #204)
                 listed = next(t for t in lite_replay.load_tools() if t["name"] == name)["inputSchema"]["properties"]
                 arguments = {k: v for k, v in arguments.items() if k in listed}
                 doc = self.lite.call(name, {**arguments, "as_of": "2026-01-15T06:00:00Z", "hours_back": 1})
@@ -416,26 +413,24 @@ class Protocol(unittest.TestCase):
             with self.subTest(tool=name):
                 self.assertFalse(self.lite.call(name, {"server_name": "lab-a"})["result"]["isError"])
 
-    def test_a_trend_for_a_query_that_is_not_recorded_is_an_error_result(self):
+    def test_the_duration_trends_answer_a_call_that_has_no_query_id_with_the_sum_of_the_server(self):
+        # Lite's two duration trends sum across every query, so a call for one has no query_id and the answer holds none (#197, #204).
         window = {"as_of": "2026-01-15T06:00:00Z", "hours_back": 12}
-        # get_query_store_duration_trend has no query_id in Lite (#197), so it is not asked for one here.
-        for name in ("get_query_duration_trend",):
-            for what, query in (("another id", {"query_id": 9999}), ("the id as text", {"query_id": "4021"}),
-                                ("a flag", {"query_id": True}), ("no id", {})):
-                with self.subTest(tool=name, query=what):
-                    doc = self.lite.call(name, {"server_name": "lab-a", **window, **query})
-                    self.assertEqual(doc["result"], {"content": [{"type": "text", "text": WRONG_QUERY.format(
-                        tool=name, server="lab-a")}], "isError": True})
-            doc = self.lite.call(name, {"server_name": "lab-a", **window, "query_id": 4021})
-            self.assertEqual(json.loads(doc["result"]["content"][0]["text"])["query_id"], 4021)
-        doc = self.lite.call("get_query_store_duration_trend", {"server_name": "lab-a", **window})
-        self.assertFalse(doc["result"]["isError"])
-        self.assertEqual(json.loads(doc["result"]["content"][0]["text"])["query_id"], 4021)
+        for name in ("get_query_store_duration_trend", "get_query_duration_trend"):
+            with self.subTest(tool=name):
+                doc = self.lite.call(name, {"server_name": "lab-a", **window})
+                self.assertFalse(doc["result"]["isError"])
+                got = json.loads(doc["result"]["content"][0]["text"])
+                self.assertNotIn("query_id", got)
+                self.assertIsNone(got["database_name"])
+                self.assertEqual(len(got["buckets"]), 13)
 
-    def test_a_trend_for_another_window_and_another_query_names_both(self):
+    def test_a_trend_for_another_window_and_a_database_names_both(self):
         doc = self.lite.call("get_query_duration_trend", {"server_name": "lab-a", "as_of": "2026-01-15T06:00:00Z",
-                                                          "hours_back": 1, "query_id": 9999})
-        self.assertEqual(doc["result"]["content"][0]["text"], WRONG_BOTH.format(tool="get_query_duration_trend", server="lab-a"))
+                                                          "hours_back": 1, "database_name": "StackOverflow2013"})
+        self.assertEqual(doc["result"]["content"][0]["text"], WRONG_WINDOW.format(tool="get_query_duration_trend", server="lab-a")
+                         + ". the night holds the trend over every database, so ask again with no database_name")
+        self.assertTrue(doc["result"]["isError"])
 
     def test_a_collector_that_is_not_recorded_is_an_error_result_for_each_tool_that_takes_one(self):
         # The two tools that take a collector have no key for a server alone, so a collector they do not hold is no recording.
@@ -877,8 +872,8 @@ class ReadsOfTheMorningCheck(unittest.TestCase):
         runs_by_hour = {}
         for tool in ("get_query_store_duration_trend", "get_query_duration_trend"):
             with self.subTest(tool=tool):
-                # Lite's Query Store trend sums across every query, so it takes no query_id (#197)
-                buckets = get(tool, "lab-a", **({} if tool == "get_query_store_duration_trend" else {"query_id": row["query_id"]}))["buckets"]
+                # Lite's two trends sum across every query, so they take no query_id (#197, #204)
+                buckets = get(tool, "lab-a")["buckets"]
                 runs_by_hour[tool] = {(b["hour"], b["plan_id"]): b["executions"] for b in buckets}
                 self.assertEqual(len(runs_by_hour[tool]), len(buckets))
                 for plan, (avg, executions) in parts.items():
@@ -1113,12 +1108,12 @@ class Plants(unittest.TestCase):
     @staticmethod
     def defective_window_check(**off):
         """A copy of Replay.wrong_window with the rule that `off` names left out: window_not_read (as_of and hours_back are
-        not compared), as_of_as_text (as_of is compared as text), hours_not_read, missing_as_of_passes, query_id_not_read.
+        not compared), as_of_as_text (as_of is compared as text), hours_not_read, missing_as_of_passes.
         The text it gives is the real one, so only what it lets through differs."""
         def wrong_window(self, name, arguments):
             properties = next(t for t in self.tools if t["name"] == name)["inputSchema"]["properties"]
             window, parts = self.window, []
-            as_of, hours, query_id = arguments.get("as_of"), arguments.get("hours_back"), arguments.get("query_id")
+            as_of, hours = arguments.get("as_of"), arguments.get("hours_back")
             if "as_of" not in properties or off.get("window_not_read"):
                 as_of_wrong = False
             elif off.get("as_of_as_text"):
@@ -1131,8 +1126,6 @@ class Plants(unittest.TestCase):
                            and (isinstance(hours, bool) or hours != window["hours_back"]))
             if as_of_wrong or hours_wrong:
                 parts.append(WINDOW_SAYS)
-            if "query_id" in properties and not off.get("query_id_not_read") and (isinstance(query_id, bool) or query_id != window["query_id"]):
-                parts.append(QUERY_SAYS)
             return ". ".join(parts) or None
         return wrong_window
 
@@ -1140,12 +1133,10 @@ class Plants(unittest.TestCase):
         other_window = "test_a_read_for_another_window_is_an_error_result"
         every_tool = "test_the_window_is_checked_for_every_tool_whose_schema_has_it"
         other_form = "test_the_same_instant_in_another_form_is_the_window_of_the_night"
-        other_query = "test_a_trend_for_a_query_that_is_not_recorded_is_an_error_result"
         plants = [("the window is not read", {"window_not_read": True}, [other_window, every_tool]),
                   ("as_of is compared as text", {"as_of_as_text": True}, [other_form]),
                   ("hours_back is not read", {"hours_not_read": True}, [other_window, every_tool]),
-                  ("a missing as_of passes", {"missing_as_of_passes": True}, [other_window]),
-                  ("query_id is not read", {"query_id_not_read": True}, [other_query])]
+                  ("a missing as_of passes", {"missing_as_of_passes": True}, [other_window])]
         # The copy with nothing left out is the real rule, so the cases pass on it.
         for what, off, methods in [("no rule left out", {}, [])] + plants:
             replay = lite_replay.Replay("lab-night-1")
@@ -1153,7 +1144,7 @@ class Plants(unittest.TestCase):
             lite_plant = Running(replay)
             try:
                 if not off:
-                    for method in (other_window, every_tool, other_form, other_query):
+                    for method in (other_window, every_tool, other_form):
                         self.assertFalse(self.caught(Protocol, method, lite=lite_plant), f"{method} failed on the real rule")
                 for method in methods:
                     with self.subTest(plant=what, case=method):

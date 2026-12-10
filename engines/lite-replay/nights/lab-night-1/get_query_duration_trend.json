@@ -2,7 +2,7 @@
  "lab-a": {
   "server": "lab-a",
   "hours_back": 12,
-  "query_id": 4021,
+  "database_name": null,
   "buckets": [
    {"hour": "2026-01-14T18:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},
    {"hour": "2026-01-14T19:00:00Z", "avg_cpu_ms": 42.5, "plan_id": 311, "executions": 200},

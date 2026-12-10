@@ -14,8 +14,9 @@ for a tool with no server argument. A value that is text is the result as it is,
 A call with no recording answers a tool result with `isError` true that names the tool and the server, never an empty
 result. A tool that tools/list does not hold answers JSON-RPC error -32602.
 
-The night holds one window, in nights/<night>/night.json: `as_of`, `hours_back` and the `query_id` that the two duration
-trends answer for. A call to a tool whose input schema has one of those arguments must send the recorded value, or it gets
+The night holds one window, in nights/<night>/night.json: `as_of`, `hours_back` and the `query_id` that the night is about (no
+tool takes it: Lite's duration trends sum across every query, #204). A call to a tool whose input schema has as_of or hours_back
+must send the recorded value, or it gets
 the same kind of error result, whose text names the window of the night (#227). `as_of` is compared as an instant, so
 `2026-01-15T06:00:00Z`, `2026-01-15T06:00:00+00:00` and `2026-01-15T01:00:00-05:00` are one value. Without this a read for
 another window would get the answer of this night, and a wiring that reads the wrong window would report "nothing found"
@@ -41,8 +42,8 @@ answers are what they were before.
 The arguments of a call are read as Lite reads them (#197). A tool lists `server_name` as optional where Lite's is optional: a call
 with no name takes the one enabled server of the night, and a night with several or none answers Lite's `invalid` (a tool that only
 filters by the name, get_collector_schedules, takes no default). A call that leaves out a required argument gets the answer of
-Lite's argument filter with `isError` true, and get_query_store_duration_trend refuses a key that it does not list, as that filter
-does. get_wait_trend checks `hours_back` against Lite's 1 to 168 before the width, and reads a `bucket_minutes` of digits in text.
+Lite's argument filter with `isError` true, and get_query_store_duration_trend and get_query_duration_trend refuse a key that
+they do not list, as that filter does, in Lite's words (a near miss, the letter-case note, #204). get_wait_trend checks `hours_back` against Lite's 1 to 168 before the width, and reads a `bucket_minutes` of digits in text.
 
 get_wait_trend is Lite's on every night (#185): `wait_type` is required and `bucket_minutes` is optional, the recordings are keyed
 `<server>/<wait type>`, a call with a `bucket_minutes` that Lite refuses answers `invalid`, and a wait
@@ -91,7 +92,11 @@ SERVER_FILTER_TOOLS = ("get_collector_schedules",)
 # The tools whose tools.json lists every parameter Lite's tool takes, so that Lite's McpUnknownArgumentGuard.Refuse can be
 # mirrored for them: a key that is not one of the listed parameters is refused (#197). The other tools list fewer
 # parameters than Lite's (limit, database_name and others), so a refusal there would turn away an argument Lite accepts.
-UNKNOWN_ARGUMENT_TOOLS = ("get_query_store_duration_trend",)
+UNKNOWN_ARGUMENT_TOOLS = ("get_query_store_duration_trend", "get_query_duration_trend")
+# The two trends of every query on a server (#197, #204): Lite sums across every query, so they take no query_id, and the night
+# holds each one over every database and at one width, the hour (the points of the recording are one for each hour).
+ALL_QUERY_TREND_TOOLS = UNKNOWN_ARGUMENT_TOOLS
+ALL_QUERY_TREND_BUCKET = 60
 MAX_HOURS_BACK = 168  # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
 INT_TEXT = re.compile(r"[+-]?[0-9]+", re.ASCII)
 # Lite's TrendBuckets (PerformanceMonitor.Common/Mcp) for get_wait_trend: a width of 1 to 1440 minutes, at most 1500 points
@@ -157,6 +162,50 @@ def int_from_text(value):
     if isinstance(value, str) and len(value) <= 20 and INT_TEXT.fullmatch(value) and -2**31 <= int(value) < 2**31:
         return int(value)
     return value
+
+
+def within_one_edit(left, right):
+    """Lite's McpUnknownArgumentGuard.WithinOneEdit: two names that differ by at most one insertion, deletion, substitution or
+    adjacent transposition, with letter case ignored (#204)."""
+    low = str.lower
+    if abs(len(left) - len(right)) > 1:
+        return False
+    if len(left) == len(right):
+        differing = [i for i in range(len(left)) if low(left[i]) != low(right[i])]
+        if len(differing) <= 1:
+            return True
+        first = differing[0]
+        # Two differences are within one edit only as an adjacent transposition (hours_bcak); more are not.
+        return (len(differing) == 2 and first + 1 < len(left) and low(left[first]) == low(right[first + 1])
+                and low(left[first + 1]) == low(right[first]))
+    shorter, longer = (left, right) if len(left) < len(right) else (right, left)
+    short_at = long_at = 0
+    skipped = False
+    while short_at < len(shorter) and long_at < len(longer):
+        if low(shorter[short_at]) == low(longer[long_at]):
+            short_at += 1
+            long_at += 1
+            continue
+        if skipped:
+            return False
+        skipped = True
+        long_at += 1
+    return True
+
+
+def nearest_parameter(key, accepted):
+    """Lite's McpUnknownArgumentGuard.NearestMatch: the accepted parameter that a rejected key most likely meant, or None. A
+    key that differs from a parameter by letter case only names it outright. Else, in ordinal order, the first parameter that
+    starts with the key (a key of 3 or more letters: hours for hours_back) or is within one edit of it (#204)."""
+    same_letters = next((name for name in accepted if name.lower() == key.lower()), None)
+    if same_letters is not None:
+        return same_letters
+    for candidate in sorted(accepted):
+        if len(key) >= 3 and candidate.lower().startswith(key.lower()):
+            return candidate
+        if within_one_edit(key, candidate):
+            return candidate
+    return None
 
 
 def load_investigation_tools():
@@ -870,12 +919,21 @@ class Replay:
         runs. A key that the tool does not list is refused for the tools in UNKNOWN_ARGUMENT_TOOLS (Refuse), then a required
         argument that the call leaves out (RefuseMissingRequired, which counts a key sent as null as present) (#197)."""
         schema = self.tool(name).get("inputSchema", {})
-        accepted = ", ".join(sorted(schema.get("properties", {})))  # ordinal order, as Lite lists them
-        if name in UNKNOWN_ARGUMENT_TOOLS and (unknown := sorted(k for k in arguments if k not in schema.get("properties", {}))):
+        listed = schema.get("properties", {})
+        accepted = ", ".join(sorted(listed))  # ordinal order, as Lite lists them
+        if name in UNKNOWN_ARGUMENT_TOOLS and (unknown := sorted(k for k in arguments if k not in listed)):
+            # The words of McpUnknownArgumentGuard.Envelope (#204): the near miss of each key, a note when a key differs from a
+            # parameter by letter case only, then the accepted parameters (or that there are none) and why the call was refused.
             named = ", ".join(f"'{k}'" for k in unknown)
-            sentence = (f"Unknown argument{'' if len(unknown) == 1 else 's'} {named} for tool '{name}'. Accepted parameters: "
-                        f"{accepted}. The call was refused rather than run without it, because an argument this tool does not "
-                        "declare would have been dropped and the answer would have been to a different question.")
+            sentence = f"Unknown argument{'' if len(unknown) == 1 else 's'} {named} for tool '{name}'."
+            near = [f"'{k}' -> '{match}'" for k in unknown if (match := nearest_parameter(k, listed)) is not None]
+            if near:
+                sentence += f" Did you mean {', '.join(near)}?"
+            if any(p.lower() == k.lower() for k in unknown for p in listed):
+                sentence += " Argument names must match exactly, including letter case."
+            sentence += f" Accepted parameters: {accepted}." if listed else " This tool accepts no parameters."
+            sentence += (" The call was refused rather than run without it, because an argument this tool does not "
+                         "declare would have been dropped and the answer would have been to a different question.")
             return refusal(unknown[0], sentence)
         if missing := sorted(k for k in schema.get("required", []) if k not in arguments):
             named = ", ".join(f"'{k}'" for k in missing)
@@ -907,9 +965,10 @@ class Replay:
         return None, server
 
     def wrong_window(self, name, arguments):
-        """The text that says what the night holds, for a call that sends another window or another query_id than the one
+        """The text that says what the night holds, for a call that sends another window, a database or a width than the ones
         recorded, else None. Only a tool whose input schema has the argument is checked, and an argument that is missing
-        is another window: Lite reads a missing as_of as now, which is not this night (#227)."""
+        is another window: Lite reads a missing as_of as now, which is not this night (#227). No tool takes a query_id any more:
+        Lite's trends sum across every query, so the night's query_id is a fact of the recordings and no argument (#204)."""
         properties = next(t for t in self.tools if t["name"] == name).get("inputSchema", {}).get("properties", {})
         window, parts = self.window, []
         hours = arguments.get("hours_back")
@@ -918,16 +977,13 @@ class Replay:
         if as_of_wrong or hours_wrong:
             parts.append(f"the night holds one window, as_of {window['as_of_text']} with hours_back {window['hours_back']}, "
                          "so ask again with that window")
-        query_id = arguments.get("query_id")
-        if "query_id" in properties and (isinstance(query_id, bool) or query_id != window["query_id"]):
-            parts.append(f"the night holds the trend of query_id {window['query_id']} only, so ask again with that query_id")
         database = arguments.get("database_name")
-        if name == "get_query_store_duration_trend" and database is not None and str(database).strip():
-            # Lite limits the series to one database, and the night holds the series over every database only (#197).
+        if name in ALL_QUERY_TREND_TOOLS and database is not None and str(database).strip():
+            # Lite limits the series to one database, and the night holds the series over every database only (#197, #204).
             parts.append("the night holds the trend over every database, so ask again with no database_name")
         width = self.bucket_width(arguments)
-        held = auto_bucket_minutes(window["hours_back"])
-        if name == WAIT_TREND_TOOL and width is not None and width != held:
+        held = auto_bucket_minutes(window["hours_back"]) if name == WAIT_TREND_TOOL else ALL_QUERY_TREND_BUCKET
+        if name in (WAIT_TREND_TOOL, "get_query_duration_trend") and width is not None and width != held:
             parts.append(f"the night holds {name} at bucket_minutes {held} only, so ask again with that width or with none")
         return ". ".join(parts) or None
 

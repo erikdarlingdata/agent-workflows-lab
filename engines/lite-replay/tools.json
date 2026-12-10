@@ -461,25 +461,29 @@
   },
   {
    "name": "get_query_duration_trend",
-   "description": "The duration of one query by hour.",
+   "description": "Gets elapsed_ms_per_second and executions_per_second across ALL queries, points ending at as_of. Not CPU. One query_hash: get_query_trend.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "server_name": {
       "type": "string",
-      "description": "The server name, as list_servers gives it."
+      "description": "Server name or display name."
      },
      "hours_back": {
       "type": "integer",
-      "description": "How many hours back from as_of."
+      "description": "Hours of history. Default 24."
      },
      "as_of": {
       "type": "string",
-      "description": "The end of the window, an ISO 8601 time."
+      "description": "Optional ISO-8601 UTC END of the window (2026-08-18T14:30:00Z; 2026-08-18 = 00:00 UTC); default now. For a past incident set as_of to its end; do not widen hours_back."
      },
-     "query_id": {
+     "bucket_minutes": {
       "type": "integer",
-      "description": "The Query Store query id."
+      "description": "Minutes per point (1-1440). Omit to size to the window."
+     },
+     "database_name": {
+      "type": "string",
+      "description": "Limit to one database. Omit for all databases."
      }
     },
     "required": []

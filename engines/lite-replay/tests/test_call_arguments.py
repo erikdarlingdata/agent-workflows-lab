@@ -10,6 +10,7 @@ folder. No test calls a model, a SQL Server, Lite or any port of the lab's other
 that the case of that rule must reject (see Plants).
 """
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -26,6 +27,7 @@ from test_change_night import Running  # noqa: E402
 
 TREND = "get_wait_trend"
 STORE = "get_query_store_duration_trend"
+DURATION = "get_query_duration_trend"
 ONE, MANY = "lab-change-1", "lab-night-1"
 PAIRS = {ONE: ("lab-f", "CXPACKET"), MANY: ("lab-a", "SOS_SCHEDULER_YIELD")}  # a server and a wait type that each night records
 # The tool that Lite lets filter by server_name: no name is every scope there, not the one server (McpCollectorScheduleTools).
@@ -33,6 +35,9 @@ FILTER_TOOL = "get_collector_schedules"
 STORE_SAYS = ("Unknown argument 'query_id' for tool 'get_query_store_duration_trend'. Accepted parameters: as_of, database_name, "
               "hours_back, server_name. The call was refused rather than run without it, because an argument this tool does not "
               "declare would have been dropped and the answer would have been to a different question.")
+DURATION_SAYS = ("Unknown argument 'query_id' for tool 'get_query_duration_trend'. Accepted parameters: as_of, bucket_minutes, "
+                 "database_name, hours_back, server_name. The call was refused rather than run without it, because an argument "
+                 "this tool does not declare would have been dropped and the answer would have been to a different question.")
 
 
 def hours_says(hours):
@@ -232,10 +237,84 @@ class CallArguments(unittest.TestCase):
                     self.assertEqual((got["status"], got["hints"], got["message"]), ("invalid", {"parameter": "query_id"}, STORE_SAYS))
 
     def test_a_database_the_night_does_not_hold_is_not_answered_with_the_series_of_every_database(self):
-        lite, window = self.lite(ONE), self.window(ONE)
-        text, is_error = lite.call(STORE, {**window, "server_name": "lab-f", "database_name": "StackOverflow2013"})
+        for night, server, tool in ((ONE, "lab-f", STORE), (MANY, "lab-a", STORE), (MANY, "lab-a", DURATION)):
+            lite, window = self.lite(night), self.window(night)
+            with self.subTest(tool=tool, night=night):
+                text, is_error = lite.call(tool, {**window, "server_name": server, "database_name": "StackOverflow2013"})
+                self.assertTrue(is_error)
+                self.assertIn("the night holds the trend over every database, so ask again with no database_name", text)
+
+    def test_the_query_duration_trend_takes_the_parameters_of_lites_tool_and_the_night_answers_it(self):
+        lite, window = self.lite(MANY), self.window(MANY)
+        listed = {t["name"]: t["inputSchema"] for t in lite.tools()}[DURATION]
+        self.assertEqual((sorted(listed["properties"]), listed["required"]),
+                         (["as_of", "bucket_minutes", "database_name", "hours_back", "server_name"], []))
+        recorded = json.loads((Path(self.nights_dir or lite_replay.NIGHTS) / MANY / (DURATION + ".json")).read_text(encoding="utf-8"))
+        # lab-night-1 has several servers, so each call names one. The recording is the sum of the server over every query.
+        for what, extra in (("named", {}), ("a blank database", {"database_name": " "}), ("a null database", {"database_name": None}),
+                            ("the width of the hour", {"bucket_minutes": 60}), ("the width in text", {"bucket_minutes": "60"})):
+            with self.subTest(call=what):
+                got, is_error = lite.call(DURATION, {**window, "server_name": "lab-a", **extra})
+                self.assertFalse(is_error)
+                self.assertEqual(got, recorded["lab-a"])
+                self.assertNotIn("query_id", got)
+                self.assertEqual(len(got["buckets"]), 13)
+        text, is_error = lite.call(DURATION, {**window, "server_name": "lab-a", "bucket_minutes": 5})
         self.assertTrue(is_error)
-        self.assertIn("the night holds the trend over every database, so ask again with no database_name", text)
+        self.assertIn("the night holds get_query_duration_trend at bucket_minutes 60 only, so ask again with that width or with none", text)
+
+    def test_a_query_id_sent_to_the_query_duration_trend_is_refused_as_an_unknown_argument(self):
+        lite, window = self.lite(MANY), self.window(MANY)
+        for what, extra in (("the recorded id", {"query_id": 4021}), ("another id", {"query_id": 1}), ("an id in text", {"query_id": "4021"})):
+            with self.subTest(call=what):
+                text, is_error = lite.call(DURATION, {**window, "server_name": "lab-a", **extra})
+                self.assertTrue(is_error)
+                got = json.loads(text)
+                self.assertEqual((got["status"], got["hints"], got["message"]), ("invalid", {"parameter": "query_id"}, DURATION_SAYS))
+
+    def test_a_key_one_letter_off_is_refused_with_the_near_miss_of_lites_text(self):
+        lite, window = self.lite(MANY), self.window(MANY)
+        accepted = "as_of, bucket_minutes, database_name, hours_back, server_name"
+        tail = ("The call was refused rather than run without it, because an argument this tool does not declare would have been "
+                "dropped and the answer would have been to a different question.")
+        for tool in (STORE, DURATION):
+            listed = accepted if tool == DURATION else "as_of, database_name, hours_back, server_name"
+            for key, near in (("hours_bck", "hours_back"), ("hours_bcak", "hours_back"), ("hour_back", "hours_back"),
+                              ("hours", "hours_back"), ("server_nme", "server_name")):
+                with self.subTest(tool=tool, key=key):
+                    text, is_error = lite.call(tool, {**window, "server_name": "lab-a", key: 5} if key != "server_nme" else
+                                               {**window, key: "lab-a"})
+                    self.assertTrue(is_error)
+                    got = json.loads(text)
+                    self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": key}))
+                    self.assertEqual(got["message"], f"Unknown argument '{key}' for tool '{tool}'. Did you mean '{key}' -> '{near}'? "
+                                                     f"Accepted parameters: {listed}. {tail}")
+
+    def test_a_key_that_differs_by_letter_case_is_refused_with_the_case_note_of_lites_text(self):
+        lite, window = self.lite(MANY), self.window(MANY)
+        tail = ("The call was refused rather than run without it, because an argument this tool does not declare would have been "
+                "dropped and the answer would have been to a different question.")
+        for tool, listed in ((STORE, "as_of, database_name, hours_back, server_name"),
+                             (DURATION, "as_of, bucket_minutes, database_name, hours_back, server_name")):
+            for key, near in (("Hours_Back", "hours_back"), ("SERVER_NAME", "server_name")):
+                with self.subTest(tool=tool, key=key):
+                    arguments = {**window, "server_name": "lab-a"}
+                    arguments.pop(near, None)
+                    text, is_error = lite.call(tool, {**arguments, key: "lab-a" if near == "server_name" else 12})
+                    self.assertTrue(is_error)
+                    self.assertEqual(json.loads(text)["message"], f"Unknown argument '{key}' for tool '{tool}'. Did you mean "
+                                                                  f"'{key}' -> '{near}'? Argument names must match exactly, "
+                                                                  f"including letter case. Accepted parameters: {listed}. {tail}")
+
+    def test_two_unknown_keys_are_refused_in_one_text_and_the_first_is_the_parameter(self):
+        lite, window = self.lite(MANY), self.window(MANY)
+        text, is_error = lite.call(DURATION, {**window, "server_name": "lab-a", "query_id": 1, "Hours_Back": 3, "limit": 5})
+        self.assertTrue(is_error)
+        got = json.loads(text)
+        self.assertEqual(got["hints"], {"parameter": "Hours_Back"})
+        self.assertTrue(got["message"].startswith("Unknown arguments 'Hours_Back', 'limit', 'query_id' for tool "
+                                                  "'get_query_duration_trend'. Did you mean 'Hours_Back' -> 'hours_back'? "
+                                                  "Argument names must match exactly, including letter case. Accepted "))
 
 
 class Plants(unittest.TestCase):
@@ -302,6 +381,32 @@ class Plants(unittest.TestCase):
         def wrong_window(self, name, arguments):
             return super().wrong_window(name, {k: v for k, v in arguments.items() if k != "database_name"})
 
+    class DurationQueryIdRequired(lite_replay.Replay):
+        def wrong_window(self, name, arguments):
+            if name == DURATION and "query_id" not in arguments:
+                return "the night holds the trend of query_id 4021 only, so ask again with that query_id"
+            return super().wrong_window(name, arguments)
+
+    class DurationWidthIgnored(lite_replay.Replay):
+        def wrong_window(self, name, arguments):
+            return super().wrong_window(name, {k: v for k, v in arguments.items() if k != "bucket_minutes"})
+
+    class NoNearMiss(lite_replay.Replay):
+        def guard_refusal(self, name, arguments):
+            text = super().guard_refusal(name, arguments)
+            return text if text is None else re.sub(r" Did you mean [^?]*\?", "", text)
+
+    class NoCaseNote(lite_replay.Replay):
+        def guard_refusal(self, name, arguments):
+            text = super().guard_refusal(name, arguments)
+            return text if text is None else text.replace(" Argument names must match exactly, including letter case.", "")
+
+    class NearMissOfAnyKey(lite_replay.Replay):
+        # a near miss that is named for a key with nothing near it (query_id), the first parameter that is listed
+        def guard_refusal(self, name, arguments):
+            text = super().guard_refusal(name, arguments)
+            return text if text is None else text.replace(" Accepted parameters:", " Did you mean 'query_id' -> 'as_of'? Accepted parameters:")
+
     @staticmethod
     def caught(method, **attrs):
         case = type("Plant", (CallArguments,), attrs)(method)
@@ -321,6 +426,10 @@ class Plants(unittest.TestCase):
         store = "test_the_query_store_trend_takes_the_parameters_of_lites_tool_and_the_change_night_answers_it"
         unknown = "test_a_query_id_sent_to_the_query_store_trend_is_refused_as_an_unknown_argument"
         database = "test_a_database_the_night_does_not_hold_is_not_answered_with_the_series_of_every_database"
+        duration = "test_the_query_duration_trend_takes_the_parameters_of_lites_tool_and_the_night_answers_it"
+        duration_unknown = "test_a_query_id_sent_to_the_query_duration_trend_is_refused_as_an_unknown_argument"
+        near_miss = "test_a_key_one_letter_off_is_refused_with_the_near_miss_of_lites_text"
+        letter_case = "test_a_key_that_differs_by_letter_case_is_refused_with_the_case_note_of_lites_text"
         plants = [
             ("no name is never the one server", one_server, self.NoDefaultServer),
             ("no name is never the one server, so no recording is read", recordings, self.NoDefaultServer),
@@ -335,6 +444,13 @@ class Plants(unittest.TestCase):
             ("a query_id is accepted by the query store trend", unknown, self.QueryIdAccepted),
             ("the query store trend needs a query_id", store, self.QueryIdRequired),
             ("a database_name is ignored by the query store trend", database, self.DatabaseIgnored),
+            ("a query_id is accepted by the query duration trend", duration_unknown, self.QueryIdAccepted),
+            ("the query duration trend needs a query_id", duration, self.DurationQueryIdRequired),
+            ("a database_name is ignored by the query duration trend", database, self.DatabaseIgnored),
+            ("a bucket_minutes is ignored by the query duration trend", duration, self.DurationWidthIgnored),
+            ("a near miss is not named", near_miss, self.NoNearMiss),
+            ("a near miss is named for a key with nothing near it", unknown, self.NearMissOfAnyKey),
+            ("a letter-case miss has no note", letter_case, self.NoCaseNote),
         ]
         for what, method, replay_class in plants:
             with self.subTest(plant=what):
