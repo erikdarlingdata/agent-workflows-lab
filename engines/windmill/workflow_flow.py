@@ -40,7 +40,7 @@ PATH_RE = re.compile(PATH)
 OBJECT_RE = re.compile(rf"\(\{{(?: {ENTRY}(?:, {ENTRY})* )?\}}\)")
 # A whole body read from a step that goes on: the path, then `?? {}` for a step that stopped and left no object (GW20).
 WHOLE_RE = re.compile(rf"{PATH} \?\? \{{\}}")
-BRANCH_RE = re.compile(rf"{PATH} === true")
+BRANCH_RE = re.compile(rf"(?:{PATH} === null \|\| )?{PATH} === true")
 
 NOW = r"({ now: new Date().toISOString().replace(/\.\d+Z$/, 'Z') })"
 STOP_AFTER_IF = "result.resumed === true || result.deadline_passed === true"
@@ -124,8 +124,21 @@ class Builder:
             for e in entries:
                 if "step" in e and e.get("on_false") == "go_on":
                     self.go_on.add(e["id"])
+                if "effect" in e:
+                    # M1 of PR 252: the around entries of an effect that `when` skipped did not run, and a later path through one
+                    # reads nothing, as it does through a step that stopped.
+                    self.go_on.update(e["effect"]["around"])
                 collect(e.get("do", []))
         collect(doc["parts"] + doc["report"] + doc.get("approval", {}).get("then", []))
+        # GW31: the effect entry that starts at each first `around` entry, where begin_step runs. An effect inside a loop is refused
+        # (the interpreters refuse it too: a retried item would claim its key again).
+        self.starts = {}
+        for e in doc["parts"] + doc["report"] + doc.get("approval", {}).get("then", []):
+            if "effect" in e:
+                self.starts[e["effect"]["around"][0]] = e
+            for item in e.get("do", []):
+                if "effect" in item:
+                    raise ValueError(f"{item['id']}: an effect inside a loop is not built (a retried item would claim its key again)")
 
     # ---- modules
     def module(self, mid, summary, value, **extra):
@@ -217,13 +230,16 @@ class Builder:
         if "step" in e:
             return self.runner(mid, e["step"], self.body(e.get("in"), scope, now_id), e.get("tries", 1))
         transforms = {"tool": static(e["tool"]), "arguments": js(self.body(e.get("in"), scope, now_id)),
-                      "timeout_seconds": static(TOOL_SECONDS), **{k: static(v) for k, v in LITE.items()}}
+                      "timeout_seconds": static(TOOL_SECONDS), **{k: static(v) for k, v in LITE.items()},
+                      # GW36 (#148): a tool answers its parsed answer, as LangGraph's lite() does, and not the MCP result
+                      "answer_only": static(True)}
         if e["tool"] in ERROR_FAILS:
             transforms["is_error_fails"] = static(True)
         return self.script(mid, f"Lite {e['tool']}", "lite_call.py", transforms, continue_on_error=True)
 
     def stops(self, e):
-        return "step" in e and e.get("on_false", "stop") == "stop"
+        # `end` (GW34) stops the list like the default does: the difference is where the run goes next (end_check.py)
+        return "step" in e and e.get("on_false", "stop") in ("stop", "end")
 
     def entry(self, e, scope):
         """The modules of one entry, without the nest that its stop makes."""
@@ -233,8 +249,8 @@ class Builder:
         if "for_each" in e:
             out = self.loop(e, scope)
         else:
-            if e.get("when") and self.stops(e):
-                raise ValueError(f"{eid}: a step with when must say on_false go_on: a skip is not a stop")
+            # A step with `when` and a stop (the default or end) stops only when it ran and did not continue: a skip answers null and
+            # goes on (workflows/oncall.json, oncall-investigation-check, GW33 and GW34). build_list reads that in its test.
             now_id = None
             if self.uses_now(e.get("in")):
                 now_id = f"{eid}_now"
@@ -294,29 +310,133 @@ class Builder:
                       "raise_when_failed": static(raise_when_failed)}
         return self.script(self.numbered(f"{step_id}_stopped"), f"{step_id} stopped the list", "stop_record.py", transforms)
 
-    def build_list(self, entries, scope, kind, leaf=None, nest_arm=False):
+    def effect_unit(self, effect, around, scope, kind):
+        """The modules of an effect (GW31) and the entries it runs around, as one unit that answers {..., stop, stopped, go_on}
+        (effect_end.py) under the id of the effect entry. begin_step runs before the first around entry, with the key made by
+        effect_key.py (a path rule value has no concatenation). A begin_step that does not say go ends the unit with its stop.
+        After the last around entry finish_step is sent `finished`. A stop at an around entry sends `failed` when its outcome is in
+        release_on (effect_release.py) and nothing for any other stop. A `when` skips the whole unit: no call and no entry of it."""
+        eid, spec, ledger = effect["id"], effect["effect"], self.doc["ledger"]
+        raising = kind == "raise"
+        run_key = self.path(ledger["run_key"], scope)
+        key = f"{eid}_key"
+        key_module = self.script(key, f"Key of {eid}", "effect_key.py",
+                                 {"prefix": static(spec.get("prefix", "")), "value": js(self.path(spec["key"], scope))})
+        step_name = spec.get("step_name") or around[-1]["step"]
+
+        def ledger_call(mid, call, paths, **constants):
+            """The body of the on-call driver's ledger_call: the call, its own keys, then run_key (LangGraph's ledger_body)."""
+            pairs = [("call", json.dumps(call))] + [(k, json.dumps(v)) for k, v in constants.items()] + list(paths.items())
+            body = "({ " + ", ".join(f"{k}: {v}" for k, v in pairs + [("run_key", run_key)]) + " })"
+            return self.runner(mid, ledger["step"], body, 1)
+
+        def finish(mid, status):
+            return ledger_call(mid, "finish_step", {"effect_key": f"results.{key}?.key", "attempt": f"results.{eid}_begin?.output?.attempts"},
+                               step_status=status)
+
+        around_ids = [a["id"] for a in around]
+
+        def read(sc):
+            """The around entries that a path can read from the arm `sc` (the ones that ran, and those the arm holds), as an object
+            literal of paths. An entry that did not run (a stop before it, begin_step's stop, a `when` skip) is not in the answer, and a
+            later path reads it as null, as the interpreter reads an entry that did not run (M1 of PR 252)."""
+            pairs = []
+            for aid in around_ids:
+                try:
+                    pairs.append(f"{aid}: {self.locate(aid, sc)}")
+                except ValueError:
+                    pass
+            return "({ " + ", ".join(pairs) + " })" if pairs else None
+
+        def end(mode, answer, step=None, finish_answer=None, stops=None, sc=None):
+            transforms = {"mode": static(mode), "effect": static(eid), "step": static(step or eid), "answer": js(answer),
+                          "raise_when_failed": static(raising)}
+            ids = read(sc) if sc is not None else None
+            if ids:
+                transforms["ids"] = js(ids)
+            if finish_answer:
+                transforms["finish"] = js(finish_answer)
+            if stops:
+                transforms["stops"] = static(stops)
+            return self.script(self.numbered(f"{eid}_end"), f"End of {eid}", "effect_end.py", transforms)
+
+        def after_last(sc):
+            return [finish(f"{eid}_finish", "finished"), end("finish", f"results.{eid}_finish", sc=sc)]
+
+        def at_stop(aid, sc):
+            answer = self.locate(aid, sc)
+            if not spec.get("release_on"):
+                return [end("around", answer, aid, sc=sc)]
+            check = self.script(self.numbered(f"{eid}_release"), f"Does the stop of {aid} free the key of {eid}?", "effect_release.py",
+                                {"answer": js(answer), "release_on": static(spec["release_on"])})
+            sent = self.numbered(f"{eid}_finish_failed")
+            skipped = self.script(f"{sent}_skipped", f"No finish_step for the stop of {aid}", "set_fields.py", {"value": static(None)})
+            branch = self.branch(f"{sent}_if", f"Send finish_step failed for the stop of {aid}?", f"results.{check['id']}?.release === true",
+                                 [finish(sent, "failed")], [skipped])
+            return [check, branch, end("around", answer, aid, f"results.{branch['id']}", sc=sc)]
+
+        inner = Scope(scope)
+        arm, _ = self.build_list(around, inner, "group", after_last, on_stop=at_stop)
+        begin = ledger_call(f"{eid}_begin", "begin_step", {"effect_key": f"results.{key}?.key"}, step_name=step_name,
+                            stale_after_seconds=spec["stale_after_seconds"], take_over_stale=spec.get("take_over_stale", 1))
+        began_id = f"{eid}_began" if "when" in effect else eid
+        began = self.branch(began_id, f"{eid}: did begin_step say go?", f"results.{eid}_begin?.output?.continue === true", arm,
+                            [end("begin", f"results.{eid}_begin", stops=spec["stops"])])
+        modules = [key_module, begin, began]
+        if "when" in effect:
+            test = f"{self.locate(effect['when'], scope)}?.output?.continue === true"
+            skipped = self.script(f"{eid}_skipped", f"{eid} skipped", "set_fields.py",
+                                  {"value": static({"go_on": True, "stop": None, "stopped": None})})
+            modules = [self.branch(eid, f"{eid}, when {effect['when']} continues", test, modules, [skipped])]
+        scope.defs.append(eid)
+        # M1 of PR 252: the unit answers the around entries that ran, so a path after the effect reads one as it reads a nest's ids
+        # (the spec's effect row, and the interpreter's state). An effect that stopped at begin_step, or a `when` that skipped it,
+        # leaves them out, and a read gives null.
+        scope.nests.append((eid, around_ids))
+        return modules
+
+    def build_list(self, entries, scope, kind, leaf=None, nest_arm=False, on_stop=None):
         """The modules of a list of entries, and the path of its stop (kind export only, else None). kind is `raise` (a stop ends
-        the run: before start_run, and in approval.then), `export` (a stop is carried to the report) or `record` (a stop ends
-        one item: a record is made at the end of each arm). leaf(scope) gives the modules at the end of an arm that went on."""
+        the run: before start_run, and in approval.then), `export` (a stop is carried to the report), `record` (a stop ends
+        one item: a record is made at the end of each arm) or `group` (the around entries of an effect: on_stop(id, scope) gives the
+        modules of a stop). leaf(scope) gives the modules at the end of an arm that went on."""
         modules = []
         for n, e in enumerate(entries):
+            if kind != "group" and e["id"] in self.starts:
+                # GW31: the effect is one unit from its first around entry to its own entry, and the rest of the list follows it
+                effect = self.starts[e["id"]]
+                count = len(effect["effect"]["around"])
+                modules += self.effect_unit(effect, entries[n:n + count], scope, kind)
+                eid, nest_id = effect["id"], f"{effect['id']}_continues"
+                arm = Scope(scope)
+                arm_modules, _ = self.build_list(entries[n + count + 1:], arm, kind, leaf, nest_arm=kind == "export")
+                stop = js(f"({{ stop: results.{eid}?.stop, stopped: results.{eid}?.stopped }})")
+                default = [self.script(f"{eid}_stopped", f"{eid} stopped the list", "set_fields.py", {"value": stop})]
+                modules.append(self.branch(nest_id, f"{eid} continues?", f"results.{eid}?.go_on === true", arm_modules, default))
+                scope.nests.append((nest_id, arm.exports()))
+                if kind == "export" and nest_arm:
+                    modules.append(self.export(self.numbered("arm"), scope))
+                return modules, (f"results.{nest_id}?.stop" if kind == "export" else None)
             modules += self.entry(e, scope)
             if not self.stops(e):
                 continue
             eid, nest_id = e["id"], f"{e['id']}_continues"
             arm = Scope(scope)
-            arm_modules, _ = self.build_list(entries[n + 1:], arm, kind, leaf, nest_arm=kind == "export")
+            arm_modules, _ = self.build_list(entries[n + 1:], arm, kind, leaf, nest_arm=kind == "export", on_stop=on_stop)
             default_scope = Scope(scope)
             default = {"raise": lambda: [self.stop_record(eid, scope, True)],
                        "export": lambda: [self.stop_record(eid, scope, False)],
-                       "record": lambda: leaf(default_scope)}[kind]()
-            modules.append(self.branch(nest_id, f"{eid} continues?", f"{self.locate(eid, scope)}?.output?.continue === true", arm_modules,
-                                       default))
+                       "record": lambda: leaf(default_scope),
+                       "group": lambda: on_stop(eid, scope)}[kind]()
+            where = self.locate(eid, scope)
+            # A skipped step (its `when` did not continue) answers null and is no stop; one that ran must continue.
+            test = f"{where} === null || {where}?.output?.continue === true" if e.get("when") else f"{where}?.output?.continue === true"
+            modules.append(self.branch(nest_id, f"{eid} continues?", test, arm_modules, default))
             scope.nests.append((nest_id, arm.exports()))
             if kind == "export" and nest_arm:
                 modules.append(self.export(self.numbered("arm"), scope))
             return modules, (f"results.{nest_id}?.stop" if kind == "export" else None)
-        if kind in ("raise", "record") and leaf:
+        if kind in ("raise", "record", "group") and leaf:
             modules += leaf(scope)
         if kind == "export" and nest_arm:
             modules.append(self.export(self.numbered("arm"), scope))
@@ -359,8 +479,21 @@ def build(doc):
     def after_start(scope):
         out, (more, parts_stop) = [], b.build_list(post, scope, "export")
         out += more
-        more, report_stop = b.build_list(doc["report"], scope, "export")
-        out += more
+        ends = [e["id"] for e in post if e.get("on_false") == "end"]
+        if ends and doc["report"]:
+            # GW34: the stop of an entry with on_false end goes straight to finish_run, so `report` is built as one arm that a run
+            # with such a stop skips. The arm exports its ids and its stop as a nest does, so report_stop and ledger.report read them.
+            check = b.script("parts_end", "Did an end entry stop the list?", "end_check.py",
+                             {"stop": js(parts_stop), "ends": static(ends)})
+            inner = Scope(scope)
+            report_modules, _ = b.build_list(doc["report"], inner, "export", nest_arm=True)
+            out.append(check)
+            out.append(b.branch("report_runs", "Does the report part run?", "results.parts_end?.ends === true", [], report_modules))
+            scope.nests.append(("report_runs", inner.exports()))
+            report_stop = "results.report_runs?.stop"
+        else:
+            more, report_stop = b.build_list(doc["report"], scope, "export")
+            out += more
         transforms = {}
         if parts_stop:
             transforms["parts_stop"] = js(parts_stop)
@@ -420,7 +553,7 @@ def build(doc):
         return [start, b.branch("start_run_continues", "Run started?", "results.start_run?.output?.continue === true", after_start(arm),
                                 [b.script("start_run_stopped", "The ledger did not start the run", "stop_record.py",
                                           {"step": static("start_run"), "answer": js("results.start_run"),
-                                           "raise_when_failed": static(True)})])]
+                                           "raise_when_failed": static(True), "decision_outcome": static(True)})])]
 
     more, _ = b.build_list(pre, top, "raise", tail)
     modules += more

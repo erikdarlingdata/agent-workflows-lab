@@ -1,0 +1,19 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key", "report": "after"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "gate", "step": "collection-health-gate", "in": "window.output", "on_false": "end"},
+  {"id": "prepare", "step": "number-check", "in": "gate.output"}
+ ],
+ "report": [
+  {"id": "submit", "step": "oncall-submit", "in": "prepare.output"},
+  {"id": "submit_effect", "effect": {
+   "key": "window.output.key", "prefix": "submit:", "around": ["submit"], "stale_after_seconds": 900,
+   "stops": {"already_done": "already_submitted", "in_progress": "submit_in_progress"},
+   "release_on": ["submit_refused", "bad_input"]}},
+  {"id": "after", "step": "number-check"}
+ ]
+}

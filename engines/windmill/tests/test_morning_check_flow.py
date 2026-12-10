@@ -107,7 +107,7 @@ ALLOWED_HASHES = {"7cdc719b3a03836fcb9034fd2e39003ad9b7e63ec1800599d9cc75d8d218f
 
 # The fakes of these tests listen on this machine only, so their files may name the loopback address. The README names it
 # as the address of the server of a lab instance (#495). test_workflow_rows.py compares the resume links of those fakes.
-LOOPBACK_FILES = {"fake_lite.py", "flow_support.py", "README.md", "test_workflow_rows.py"}
+LOOPBACK_FILES = {"fake_lite.py", "flow_support.py", "README.md", "test_workflow_rows.py", "test_oncall_rows.py"}
 
 
 def is_flow_test_file(path):
@@ -240,8 +240,11 @@ class TheFlow(unittest.TestCase):
         used = {inline_file(p[0]["module"]) for p in modules_of(FLOW).values()} - {None}
         # The scripts that only the flow built from the workflow file runs (workflow_flow.py, part 6a of #148) sit beside the
         # hand flow's: each one must be run by the built flow, so a script that nothing runs is still found.
-        built = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_scripts").build(
-            json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
+        builder = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_scripts")
+        built = builder.build(json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
+        used |= {inline_file(m) for m in built_modules(built["value"]["modules"])} - {None}
+        # part 8b of #148: the effect, on_false end and the effect's scripts are run by the flow of a file that has them
+        built = builder.build(json.loads((WINDMILL / "tests" / "effect_flow.json").read_text(encoding="utf-8")))
         used |= {inline_file(m) for m in built_modules(built["value"]["modules"])} - {None}
         beside = {p.name for p in FLOW_DIR.glob("*.py")}
         self.assertEqual(used, beside)

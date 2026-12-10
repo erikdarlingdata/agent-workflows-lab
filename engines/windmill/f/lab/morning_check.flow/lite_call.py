@@ -487,6 +487,23 @@ def failed_text(result, tool, token):
 
 
 def main(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_seconds: int = 60,
+         is_error_fails: bool = False, answer_only: bool = False):
+    """With answer_only true (every tool entry of a flow built from a workflow file, GW36 of #148) the call gives what LangGraph's
+    LiteMCP gives: the first text block of the result, parsed (any JSON value), and for a failed call {"status": "error", "message":
+    ...}. A call fails there as is_error_fails reads it (isError true, content that is not a list, no text block, a first text that is
+    not a string or not JSON), and a failed call of any other kind (no answer, a refusal, a redirect, an answer over the limit) fails
+    the same way, with the message that the call gave."""
+    result = call(tool, arguments, lite_url, lite_token, timeout_seconds, True if answer_only is True else is_error_fails)
+    if answer_only is not True:
+        return result
+    if isinstance(result, dict) and isinstance(result.get("error"), dict) and set(result) <= {"error", "result_failed"}:
+        return {"status": "error", "message": result["error"].get("message")}
+    content = result.get("content") if isinstance(result, dict) else None
+    texts = [b.get("text") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
+    return texts[0]
+
+
+def call(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_seconds: int = 60,
          is_error_fails: bool = False):
     # Before the request, so that no header with such a token goes out. A subclass of str is refused too, because its own
     # methods could give the token step another text than the one in the header.

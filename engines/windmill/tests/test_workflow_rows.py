@@ -154,7 +154,7 @@ class FlowRun(Walk):
             return load(FLOW_DIR / file, "runner_step_rows").main(**given)
         if file == "lite_call.py":
             return self.lite.main(given["tool"], given["arguments"], self.lite_url, "test-lite-token", 60,
-                                  **{k: given[k] for k in ("is_error_fails",) if k in given})
+                                  **{k: given[k] for k in ("is_error_fails", "answer_only") if k in given})
         if file == "stop_run.py":
             raise Stopped(given["message"])
         if file == "built_engine_run.py":
