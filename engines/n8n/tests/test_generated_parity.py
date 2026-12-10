@@ -187,7 +187,8 @@ def play(args, ran_out):
     key = (Path(folder) / "key").read_text().strip()
     if command == "run":
         request = json.loads(Path(extra[extra.index("--request") + 1]).read_text(encoding="utf-8"))
-        run = RUNS[thread] = PausableRun(EXPORT, runner_step(port, key), lite_tool(lite_url), thread, clock=wall_clock)
+        run = RUNS[thread] = PausableRun(EXPORT, runner_step(port, key), lite_tool(lite_url), thread, clock=wall_clock,
+                                       resume_url=f"http://127.0.0.1:5678/langgraph/morning-check/resume/{thread}")
         run.start(START, [{"body": request}])
         return Done()
     run = RUNS.get(thread)
@@ -244,10 +245,26 @@ def fixture_case(name):
     return next(c for c in FIXTURE["cases"] if c["case"] == name)
 
 
+def whole_numbers(value):
+    """JS writes 3.0 as 3 (JSON.stringify has one form for a number): a float with a whole value as the int, in a body or an answer."""
+    if isinstance(value, dict):
+        return {k: whole_numbers(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [whole_numbers(v) for v in value]
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+def number_form(rows):
+    """The rows with the numbers of every body and answer that is not a digest in the form of JS (a digest's own sha cannot be read)."""
+    def plain(value):
+        return value if isinstance(value, dict) and "sha256" in value else whole_numbers(value)
+    return [{**r, "body": plain(r.get("body")), "answer": plain(r.get("answer"))} for r in rows]
+
+
 def case_problems(want, got, differences=None):
     """What differs between a fixture case and a run of the export (GW19 for the rows, the night's own compare for files and ledger)."""
     differences = N8N_DIFFERENCES if differences is None else differences
-    problems = twp.order_problems(want["rows"], got["rows"], differences)
+    problems = twp.order_problems(number_form(want["rows"]), number_form(got["rows"]), differences)
     problems += twp.run_status_problems(want["rows"], twp.with_whole(got["rows"], got))
     problems += twp.report_problems(got["_whole"])
     # the ledger calls and their answers; the run_status of a finish_run is compared above, by what the ledger step picks from the body
