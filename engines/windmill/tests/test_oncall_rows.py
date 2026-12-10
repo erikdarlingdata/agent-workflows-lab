@@ -217,7 +217,7 @@ class OnCallWalk(Walk):
         answer = texts[0] if len(texts) == 1 and isinstance(texts[0], dict) else result
         self.calls.append({"step": "lite:" + given["tool"], "body": copy.deepcopy(given["arguments"]), "answer": answer, "continue": None})
         self.order.append("lite:" + given["tool"])
-        return result
+        return answer
 
     def step(self, name, body):
         env = self.env
