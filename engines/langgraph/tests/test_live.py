@@ -2,8 +2,8 @@
 instance: `python engines/langgraph/tests/test_live.py`.
 
 It runs the night of test_offline.py's night case (the recorded Lite, the recorded model answers) with
-morning-check-run-ledger, morning-check-write-report-with-ledger and fix-test real as well, so all 19 steps of the
-graph run their component. Then it signs an approval with the test approver's key, resumes the wait through
+run-ledger, morning-check-write-report-with-ledger and fix-test real as well, so all 19 steps of the
+graph run their component. The graph is interpreter.py on workflows/morning-check.json (t.CLI). Then it signs an approval with the test approver's key, resumes the wait through
 approval-check-resume, and the graph runs decide, the fix test of the approved finding and the report in fixes mode. A
 second run of the same night (rerun) stops at a report write that fails (the report's claim file is there, as when
 another write holds it), the ledger finishes that run as failed, and a rerun of the thread picks up at the checkpoint:
@@ -37,7 +37,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import test_offline as t  # noqa: E402
 
-SQL_STEPS = ["morning-check-run-ledger", "morning-check-write-report-with-ledger", "fix-test"]
+SQL_STEPS = [t.LEDGER, "morning-check-write-report-with-ledger", "fix-test"]
 LEDGER_KEYS = ("ledger_server", "ledger_database", "ledger_login", "ledger_password_command", "ledger_sqlcmd")
 CASES = ["live-night", "live-resume", "live-report-modes", "live-failed-finish", "live-pickup"] + [f"live-real {s}" for s in SQL_STEPS]
 
@@ -107,7 +107,7 @@ class Night:
         self.up = t.wait_health(self.port, self.d)
 
     def graph(self, *args):
-        cmd = [sys.executable, str(t.ENGINE / "morning_check.py"), *args, "--thread", self.thread,
+        cmd = [*t.CLI, *args, "--thread", self.thread,
                "--checkpoints", str(self.d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{self.port}",
                "--key-file", str(self.d / "key"), "--steps", str(self.d / "steps.json")]
         if args[0] != "state":
@@ -155,7 +155,7 @@ def main():
         # 1. The full night: window to the wait, then a signed approval through check-resume, decide, the fix test, fixes.
         rc, st, err = one.graph("run")
         cs = t.calls(one.d)
-        ledger = [c for c in cs if c["step"] == "morning-check-run-ledger"]
+        ledger = [c for c in cs if c["step"] == t.LEDGER]
         start = next((ans(c) for c in ledger if (c["body"] or {}).get("call") == "start_run"), {})
         keys.append((next((c["body"] for c in ledger), None) or {}).get("run_key"))
         writes = [ans(c) for c in cs if c["step"] == "morning-check-write-report-with-ledger"]
@@ -208,15 +208,19 @@ def main():
         held.write_text("")
         rc3, st3, _ = two.graph("run")
         failed_run = t.calls(two.d)
-        keys.append((next((c["body"] for c in failed_run if c["step"] == "morning-check-run-ledger"), None) or {}).get("run_key"))
+        keys.append((next((c["body"] for c in failed_run if c["step"] == t.LEDGER), None) or {}).get("run_key"))
         _, snap, _ = two.graph("state")
         last = failed_run[-1] if failed_run else {"body": {}}
-        failed_ok = (rc3 == 1 and "Report not written" in st3.get("stopped", "") and snap.get("next") == ["write_report"]
-                     and t.steps_of(failed_run)[-2:] == ["morning-check-write-report-with-ledger", "morning-check-run-ledger"]
-                     and (last["body"] or {}).get("run_status") == "failed" and ans(last).get("status") == "ok"
+        # The interpreter stops at its `stopped` node ("Stopped at write: ...") where the hand graph stayed at write_report. Its
+        # finish_run body has no run_status: it sends the write's stop, and the real ledger step (pick_run_status, through
+        # t.ledger_calls, and the answer of the live step) gives `failed`.
+        sent_stop = ((last["body"] or {}).get("stop") or {}).get("step")
+        failed_ok = (rc3 == 1 and "Stopped at write:" in st3.get("stopped", "") and snap.get("next") == ["stopped"]
+                     and t.steps_of(failed_run)[-2:] == ["morning-check-write-report-with-ledger", t.LEDGER]
+                     and sent_stop == "write" and t.ledger_calls([last])[0][2] == "failed" and ans(last).get("status") == "ok"
                      and ans(last).get("run_status") == "failed")
         flag(results, "live-failed-finish", failed_ok, f"rc={rc3} next={snap.get('next')} last={t.steps_of(failed_run)[-2:]} "
-             f"finish_asked={(last['body'] or {}).get('run_status')} ledger_answer={ans(last).get('status')}/{ans(last).get('run_status')} "
+             f"finish_stop={sent_stop} ledger_answer={ans(last).get('status')}/{ans(last).get('run_status')} "
              f"stopped={st3.get('stopped', '')[:160]!r}")
         held.unlink()
         n = len(failed_run)
@@ -226,7 +230,7 @@ def main():
         got = [ans(c) for c in rerun_calls]
         # The same recorded night: its list of findings is incomplete (lab-d is not collected), so the run ends incomplete.
         pickup_ok = (rc4 == 0 and st4.get("next") == ["wait_for_approval"]
-                     and names == ["morning-check-run-ledger", "morning-check-write-report-with-ledger", "morning-check-run-ledger"]
+                     and names == [t.LEDGER, "morning-check-write-report-with-ledger", t.LEDGER]
                      and got[0].get("decision") == "restarted" and got[1].get("status") == "ok"
                      and (got[1].get("ledger") or {}).get("decision") == "go" and got[2].get("run_status") == "incomplete")
         flag(results, "live-pickup", pickup_ok, f"rc={rc4} next={st4.get('next')} rerun_steps={names} "
