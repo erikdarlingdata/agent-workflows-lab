@@ -7454,9 +7454,6 @@
     {
      "answer": {
       "continue": false,
-      "messages": [
-       "the check failed"
-      ],
       "status": "error",
       "unsupported": []
      },
@@ -7526,9 +7523,6 @@
       "agent": {
        "number_check": {
         "continue": false,
-        "messages": [
-         "the check failed"
-        ],
         "status": "error",
         "unsupported": []
        },
