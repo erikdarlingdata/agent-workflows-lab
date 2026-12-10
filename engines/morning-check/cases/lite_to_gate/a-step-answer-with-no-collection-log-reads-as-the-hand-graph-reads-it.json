@@ -1,0 +1,29 @@
+{
+ "description": "A step that stopped before it read the log answers with a status and messages and no collection_log. The failed read is written as the hand graph writes it (engines/langgraph/morning_check.py, the ruling on #192): the word error, whatever word the step answered with, and \"the log read gave no answer: \" with the messages of the step joined (#192).",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": ["deadlocks"],
+  "schedules": {
+   "deadlocks": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}}
+  },
+  "logs": [
+   {
+    "row": {"server": "test-server-1", "display_name": null, "collector": "deadlocks"},
+    "log": {"exit_code": 1, "status": "precondition", "continue": false, "output": {"status": "precondition", "continue": false, "messages": ["server and collector are required", "second line"]}}
+   }
+  ]
+ },
+ "expect": {
+  "status": "error",
+  "continue": true,
+  "gate_input": {
+   "runs": [],
+   "read_errors": [
+    {"source": "deadlocks", "message": "get_collection_log answered error: the log read gave no answer: server and collector are required; second line"}
+   ]
+  }
+ }
+}
