@@ -7,7 +7,7 @@ has one node per entry of the file, named by the entry's id, so the checkpoint k
 node with a self edge and one item per superstep; a retried item runs its whole `do` list again. The command line, the
 runner and Lite calls, the checkpoint file checks, the approval wait and the listener are morning_check.py's, imported.
 
-Run it from the root of the repository, with the arguments of morning_check.py after --workflow:
+Run it from the root of the repository, with the command line of morning_check.py's main (run, resume, state) after --workflow:
 
     python engines/langgraph/interpreter.py --workflow workflows/morning-check.json run --checkpoints <file> --thread <id> ...
 
@@ -36,7 +36,7 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
   (a step stops; start_run, the restart and finish_run end the run; a check is not verified; decide answers error). A check
   that is not sent is no check that ran (GW28), and nor is a check that the runner refused with its 413 (GW29 of #243):
   decide gets the output of the last check that ran, as after the listener's 413 for a body over its cap. The rule is
-  morning_check.py's (no_check in wait_for_approval), so the hand graph keeps it too.
+  morning_check.py's (no_check in wait_for_approval).
 - an `effect` entry (GW31) claims a key in the ledger around the entries named in its `around`: begin_step runs before the first,
   with the key (`prefix` and the value of `key`), the step name (`step_name`, else the step of the last), `stale_after_seconds`
   and `take_over_stale` (default 1). The decisions already_done and in_progress (and stale, as in_progress) stop the run with
@@ -501,7 +501,7 @@ def build_from(doc, sha, max_body_bytes):
 
 def pick_up_of(doc):
     """interpreter.py's pick-up: a run that stopped with a failure waits at `stopped`, which runs its stopped step again. A
-    stopped step of `then` comes after the wait, so the link is checked first, as the hand graph does."""
+    stopped step of `then` comes after the wait, so the link is checked first."""
     then_ids = {e["id"] for e in ((doc.get("approval") or {}).get("then") or [])} | {DECIDE}
 
     def pick_up(graph, config, a):
@@ -520,13 +520,20 @@ def pick_up_of(doc):
     return pick_up
 
 
+def hand_ended(graph, config):
+    """The last line after a run that raised no stop: the next nodes and the interrupts. Returns the exit code."""
+    snap = graph.get_state(config)
+    print(json.dumps({"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}))
+    return 0
+
+
 def ended(graph, config):
-    """A clean stop exits 0 with the line `STOPPED <outcome>`; a run with no stop gives the hand graph's line."""
+    """A clean stop exits 0 with the line `STOPPED <outcome>`; a run with no stop prints the next nodes and the interrupts."""
     stop = (graph.get_state(config).values or {}).get("stop")
     if stop is not None and stop.get("status") in CLEAN:
         print(f"STOPPED {stop.get('outcome') if isinstance(stop.get('outcome'), str) else json.dumps(stop.get('outcome'))}")
         return 0
-    return mc.hand_ended(graph, config)
+    return hand_ended(graph, config)
 
 
 def main(argv=None):

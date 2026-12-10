@@ -196,7 +196,7 @@ class Case:
     def __init__(self, node, flow, scripts=None):
         self.node, self.flow, self.flows, self.scripts = node, flow, {}, scripts
 
-    def graph_args(self, d, proxy_port, lite_url, command, thread, *extra, interpreted=False):
+    def graph_args(self, d, proxy_port, lite_url, command, thread, *extra):
         return [sys.executable, MARK, command, str(d), str(proxy_port), lite_url, thread, *extra]
 
     def walk_args(self, argv):
