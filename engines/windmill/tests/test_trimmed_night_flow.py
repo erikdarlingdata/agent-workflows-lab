@@ -1,0 +1,87 @@
+"""The trimmed loops of workflows/morning-check.json on a recorded night, through the Windmill flow (#276):
+
+    cd engines/windmill/tests && python test_trimmed_night_flow.py
+
+A copy of the workflow file in which history and write get `servers` as {"path": "servers", "keep": ["srv", "gate"]} and variants_input,
+approvals, history and write get `investigations` as {"path": "investigations", "drop": [...]} (engines/langgraph/tests/
+test_trimmed_night.py makes the copy) runs lab-night-1 twice on the harness of test_workflow_rows.py (the real steps, the step
+runner, the replay server of the night): once through interpreter.py, and once through the flow that engines/windmill/workflow_flow.py
+builds from the copy, its expressions in Node.js. The body of each of the four steps that the Windmill run sent to the step runner
+must equal the body that the interpreter sent for the same step, in the JSON text of the whole body (the rows are the harness's own,
+with its volatile values written as one word on both sides). The bodies must also hold the trim (no tool_data in any record, only
+srv and gate in the records of `servers` in history and write), so that two untrimmed runs would not pass. The cases are skipped
+without node.
+"""
+
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from flow_support import JS_EVAL
+import test_workflow_rows as R  # noqa: E402  (puts engines/langgraph/tests on sys.path)
+import test_trimmed_night as T  # noqa: E402  (the one in engines/langgraph/tests)
+
+P = R.P
+NIGHT = "lab-night-1"
+
+
+def four_bodies(case):
+    """step name -> the whole bodies of its calls, in call order, from the rows before they are shrunk."""
+    return {name: [r["body"] for r in case["_whole"] if r["kind"] == "step" and r["step"] == name] for name in T.FOUR}
+
+
+def size(body):
+    return len(json.dumps(body).encode("utf-8"))
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
+class TrimmedNightCases(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.node = subprocess.Popen(["node", "-e", JS_EVAL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        cls.scratch = tempfile.TemporaryDirectory(prefix="wm-trim-night-")
+        copy = T.trimmed_copy(Path(cls.scratch.name) / "morning-check-trimmed.json")
+        doc = json.loads(copy.read_text(encoding="utf-8"))
+        saved = P.WORKFLOW_FILE
+        P.WORKFLOW_FILE = copy  # graph_args runs interpreter.py on this file
+        try:
+            cls.interpreter = P.run_case(NIGHT, None, "signed", interpreted=True)
+        finally:
+            P.WORKFLOW_FILE = saved
+        cls.windmill = R.case_of(NIGHT, cls.node, flow=R.BUILDER.build(doc))
+        cls.wm_bodies, cls.int_bodies = four_bodies(cls.windmill), four_bodies(cls.interpreter)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.node.stdin.close()
+        cls.node.wait(timeout=10)
+        cls.node.stdout.close()
+        cls.scratch.cleanup()
+
+    def test_the_night_ran_through_the_flow_and_each_of_the_four_steps_ran_once(self):
+        self.assertEqual(R.ran_problems(self.windmill), [])
+        for name in T.FOUR:
+            self.assertEqual((len(self.wm_bodies[name]), len(self.int_bodies[name])), (1, 1), name)
+
+    def test_each_of_the_four_bodies_of_the_flow_is_the_body_of_the_interpreter(self):
+        for name in T.FOUR:
+            wm, interp = json.dumps(self.wm_bodies[name][0]), json.dumps(self.int_bodies[name][0])
+            at = next((i for i, (a, b) in enumerate(zip(wm, interp)) if a != b), min(len(wm), len(interp)))
+            self.assertEqual(wm, interp, f"{name}: bodies of {size(self.wm_bodies[name][0])} and {size(self.int_bodies[name][0])} bytes "
+                                         f"differ at {at}: {wm[max(0, at - 60):at + 60]!r} and {interp[max(0, at - 60):at + 60]!r}")
+
+    def test_the_bodies_are_trimmed(self):
+        body = {name: self.wm_bodies[name][0] for name in T.FOUR}
+        for name in T.FOUR:
+            records = body[name].get("investigations")
+            self.assertTrue(isinstance(records, list) and records, name)
+            self.assertEqual(T.paths_with(records, T.DROPPED), [], name)
+        for name in (T.HISTORY, T.WRITE):
+            self.assertTrue(T.records_ok(body[name], "servers", {"srv", "gate"}), name)
+
+
+if __name__ == "__main__":
+    unittest.main()
