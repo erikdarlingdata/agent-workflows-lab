@@ -23,16 +23,24 @@ because the notes and the run report hold the run key inside their digests.
 Beside the parity, one rule that the row cannot show, because `calls` and `ledger` are two lists: the order of the ledger calls
 among the steps. start_run comes before the first claim and finish_run comes after the run report, the last step of the run.
 
-Three shapes that no case of the fixture has run through the driver itself: one night through flow_driver.play with the driver's own
+Nine shapes that no case of the fixture has run through the driver itself: one night through flow_driver.play with the driver's own
 run_flow and once through the graph, each on a fresh ledger, and the two whole rows compared as above, the driver's row in the place of
 the fixture's (CROSS): a set whose claim answers held (a ledger stub in which another run holds the set's effect key, so begin_step
 answers in_progress), and a run report that lists a skipped row (beside the change, a server_config row whose value in use did not
-change), and beside them a server list that failed whose start_run the ledger refuses (no run report and no finish_run, CR2c). Each
-checks first that the driver's row has its shape, so a set-up that misses the shape fails.
+change), and beside them a server list that failed whose start_run the ledger refuses (no run report and no finish_run, CR2c). The
+ledger paths of the noted night, each on the ledger stub of its scenario in engines/change-review/tests/test_change_review_flow.py: a
+run window whose body is edited to bad_input (the run ends with no ledger call), a run that already succeeded (`runs` seeded under
+both engine prefixes, so start_run answers already_succeeded for either run key), start_run refused at the server (`failing`),
+begin_step refused, finish_step refused, and finish_run answered with an error (`answering`). Each checks first that the driver's row
+has its shape, so a set-up that misses the shape fails.
 
 The schedule path (CR5), which the driver has not: the noted night through the graph with trigger schedule in the request, as the
 outside scheduler writes it. The run window answers started_by schedule and scheduled_for the start of the hour of the run's clock,
-and start_run sends started_by schedule and that scheduled_for.
+and start_run sends started_by schedule and that scheduled_for. It also checks the engine word that with_engine normalizes away: the
+graph's run key starts `langgraph:`.
+
+The attempts of each set in the checkpoint (CR7): the noted night through the graph, and the `sets` of the graph's final state hold
+the attempts that the claim answered, which the note step got.
 
 It prints one FLAG line for each case and each order check and exits 1 if one fails.
 """
@@ -104,6 +112,46 @@ def refusing_start_run():
     return ledger
 
 
+def refusing(call):
+    """A ledger stub that is down for one call: the call raises."""
+    def ledger_of():
+        ledger = d.LedgerStub()
+        ledger.failing = {call}
+        return ledger
+    return ledger_of
+
+
+ALREADY_SUCCEEDED_RUN = "alreadysucceeded1"
+
+
+def already_succeeded_ledger():
+    """A ledger stub that holds the run as succeeded under both engine prefixes, so start_run answers already_succeeded."""
+    ledger = d.LedgerStub()
+    for engine in ("n8n", "langgraph"):
+        ledger.runs[f"{engine}:{ALREADY_SUCCEEDED_RUN}"] = "succeeded"
+    return ledger
+
+
+def finish_run_answering_error():
+    """A ledger stub that answers {status: error} for finish_run, an answer and not a raised error."""
+    ledger = d.LedgerStub()
+    ledger.answering = {"finish_run": {"status": "error", "message": "50022 the run has a started step"}}
+    return ledger
+
+
+def with_a_bad_window_end(body):
+    """The run window body with a window_end that is not a time: the step answers bad_input with the same message on both sides."""
+    return {**body, "window_end": "not a time"}
+
+
+def ledger_calls(row):
+    return [c["call"]["call"] for c in row["ledger"]]
+
+
+def steps_of(row):
+    return [c["step"] for c in row["calls"]]
+
+
 def with_a_skipped_row(night_dir):
     """Beside the change, at its time, a server_config row whose value in use did not change: change-candidates skips it, so the run
     report lists it under `skipped`. The night has no change.json, whose agreement checks allow one change only."""
@@ -118,13 +166,30 @@ def with_a_skipped_row(night_dir):
     d.edit_json(night_dir / "get_server_config_changes.json", change)
 
 
-# (name, case, a fresh ledger, the shape that the driver's row must have)
+# (name, case, a fresh ledger, the shape that the driver's row must have, the options of flow_driver.play)
 CROSS = [
-    ("held-claim", d.CASES[0], held_ledger, lambda row: row["outcome"] == "held"),
+    ("held-claim", d.CASES[0], held_ledger, lambda row: row["outcome"] == "held", {}),
     ("skipped-row", d.Case("skipped-row", mutate=with_a_skipped_row), d.LedgerStub,
-     lambda row: "value_in_use did not change" in json.dumps(row["run_report"])),
+     lambda row: "value_in_use did not change" in json.dumps(row["run_report"]), {}),
     ("list-failed-start-refused", next(c for c in d.CASES if c.name == "server-list-failed"), refusing_start_run,
-     lambda row: [c["call"]["call"] for c in row["ledger"]] == ["start_run"] and not row["run_report"]),
+     lambda row: [c["call"]["call"] for c in row["ledger"]] == ["start_run"] and not row["run_report"], {}),
+    ("run-window-bad-input", d.Case("run-window-bad-input", body_edit=("change-review-run-window", with_a_bad_window_end)), d.LedgerStub,
+     lambda row: row["outcome"] == "bad_input" and not row["ledger"] and steps_of(row) == ["change-review-run-window"], {}),
+    ("already-succeeded", d.CASES[0], already_succeeded_ledger,
+     lambda row: (row["outcome"], row["run_status"]) == ("already_succeeded", None) and ledger_calls(row) == ["start_run"]
+     and "change-review-claim" not in steps_of(row) and not row["run_report"], {"execution_id": ALREADY_SUCCEEDED_RUN}),
+    ("start-run-refused-at-server", d.CASES[0], refusing("start_run"),
+     lambda row: (row["outcome"], row["run_status"]) == ("ledger_failed", None) and ledger_calls(row) == ["start_run"]
+     and "change-candidates" in steps_of(row) and "change-review-claim" not in steps_of(row) and not row["run_report"], {}),
+    ("begin-step-refused", d.CASES[0], refusing("begin_step"),
+     lambda row: (row["outcome"], row["run_status"]) == ("ledger_failed", "failed")
+     and ledger_calls(row) == ["start_run", "begin_step", "finish_run"] and "change-review-write-note" not in steps_of(row), {}),
+    ("finish-step-refused", d.CASES[0], refusing("finish_step"),
+     lambda row: (row["outcome"], row["run_status"]) == ("ledger_failed", "failed")
+     and ledger_calls(row) == ["start_run", "begin_step", "finish_step", "finish_run"], {}),
+    ("finish-run-refused", d.CASES[0], finish_run_answering_error,
+     lambda row: (row["outcome"], row["run_status"]) == ("ledger_failed", None) and ledger_calls(row)[-1:] == ["finish_run"]
+     and "finish_run" in row.get("message", ""), {}),
 ]
 
 
@@ -178,8 +243,9 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
         graph = graph_flow.build_graph(step, lite, execution_id).compile(checkpointer=mc.WrittenLastSaver(conn))
         config = graph_flow.run_config(execution_id)
         graph.invoke({"request": {"window_end": d.lite_replay_as_of(), **(request or {})}}, config, durability="sync")
-        end = graph_flow.run_end(graph.get_state(config).values)
-    ORDERS.append({"order": order, "calls": [c["step"] for c in calls]})
+        values = graph.get_state(config).values
+        end = graph_flow.run_end(values)
+    ORDERS.append({"order": order, "calls": [c["step"] for c in calls], "sets": copy.deepcopy(values.get("sets"))})
     return {"calls": calls, **end}
 
 
@@ -201,6 +267,25 @@ def schedule_problem():
         return f"start_run sent (started_by, scheduled_for) {started}"
     if (row["outcome"], row["run_status"]) != ("noted", "succeeded"):
         return f"the run ended {row['outcome']} {row['run_status']}"
+    # with_engine makes every prefix the fixture's, so the engine word is checked here, before any normalizing.
+    if not str(row["run_key"]).startswith("langgraph:"):
+        return f"the run key is {row['run_key']}, not langgraph:<execution_id>"
+    return None
+
+
+def attempts_problem():
+    """CR7: the noted night through the graph; the sets of the graph's final state hold the attempts of each claim. The problem, or
+    None."""
+    with mock.patch.object(d, "run_flow", run_graph):
+        row = d.play(d.CASES[0])
+    sets = ORDERS[-1]["sets"] if ORDERS else None
+    claimed = [(c["body"]["change_key"], (c["answer"] or {}).get("attempts")) for c in row["calls"] if c["step"] == "change-review-claim"]
+    noted = [(c["body"]["change_key"], c["body"].get("attempts")) for c in row["calls"] if c["step"] == "change-review-write-note"]
+    if not sets or any("attempts" not in x for x in sets):
+        return f"the final state's sets have no attempts: {json.dumps(sets)[:200]}"
+    kept = [(x["change_key"], x["attempts"]) for x in sets if x["state"] != "too_recent"]
+    if claimed != [(noted_change_key(), 1)] or kept != claimed or noted != claimed:
+        return f"attempts: claim {claimed}, note step {noted}, final state {kept}"
     return None
 
 
@@ -263,15 +348,15 @@ def main():
             problem = order_problem(ORDERS[-1]) if ORDERS else "the graph did not run"
             failed += bool(problem)
             print(f"FLAG order {name} {'PASS' if not problem else 'FAIL'}: {problem or 'start_run before the first claim, finish_run last'}")
-    for name, case, ledger_of, shape in CROSS:
+    for name, case, ledger_of, shape, options in CROSS:
         del ORDERS[:]
         try:
-            want_row = d.play(case, ledger=ledger_of())
+            want_row = d.play(case, ledger=ledger_of(), **options)
             if not shape(want_row):
                 problem = f"the driver's row has not the shape of the case: outcome {want_row['outcome']}"
             else:
                 with mock.patch.object(d, "run_flow", run_graph):
-                    row = d.play(case, ledger=ledger_of())
+                    row = d.play(case, ledger=ledger_of(), **options)
                 problem = first_difference(d.compact(with_engine(want_row, engine)), d.compact(with_engine(row, engine)))
         except Exception as e:
             problem = f"raised {type(e).__name__}: {str(e)[:300]}"
@@ -290,6 +375,13 @@ def main():
     problem = order_problem(ORDERS[-1]) if ORDERS else "the graph did not run"
     failed += bool(problem)
     print(f"FLAG order schedule {'PASS' if not problem else 'FAIL'}: {problem or 'start_run before the first claim, finish_run last'}")
+    del ORDERS[:]
+    try:
+        problem = attempts_problem()
+    except Exception as e:
+        problem = f"raised {type(e).__name__}: {str(e)[:300]}"
+    failed += bool(problem)
+    print(f"FLAG state attempts {'PASS' if not problem else 'FAIL'}: {problem or 'each set of the final state holds the attempts of its claim'}")
     print(f"FLAG summary {'PASS' if not failed else 'FAIL'}: {failed} failed")
     return 1 if failed else 0
 

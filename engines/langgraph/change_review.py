@@ -29,8 +29,9 @@ each metric (change-review-significance) whose `continue` never branches the set
 
 Left out, as the driver leaves them: the agent steps 12 and 13 (`agent` of change-note is null, so a note says that no explanation was
 written). `resume` is not built: a thread that has a checkpoint already is refused (a new run needs a new --thread). The state that a
-resume needs is in the checkpoint: the sets of the server being worked (`pending`), the index of the next one (`at`), each set's
-change_key and outcome (`sets`), the claim's attempts inside its node, and the run's outcome list (`outcomes`).
+resume needs is in the checkpoint (CR7): the sets of the server being worked (`pending`), the index of the next one (`at`), each set's
+change_key, the attempts of its claim and its outcome (`sets`, the attempts null for a set that had no claim), and the run's outcome
+list (`outcomes`). The run report gets each set without its attempts, as the driver sends it.
 """
 import argparse
 import copy
@@ -192,9 +193,11 @@ def build_graph(step, lite, thread_id):
         """One set: the claim, the reads and checks, the note, the note step that ends the claim. False when the run must end."""
         run = t["run"]
         key = item["change_key"]
+        claim = None
 
         def done(outcome):
-            t["sets"].append({"server": server, "change_key": key, "state": item["state"], "outcome": outcome})
+            attempts = claim.get("attempts") if isinstance(claim, dict) else None
+            t["sets"].append({"server": server, "change_key": key, "state": item["state"], "outcome": outcome, "attempts": attempts})
             t["outcomes"].append(outcome)
             return outcome not in RUN_ENDS
 
@@ -294,7 +297,8 @@ def build_graph(step, lite, thread_id):
             run["outcome"] = t["outcomes"][-1] if t["outcomes"] else None
         answer = step("change-review-write-run-report", {
             "run_key": run["run_key"], "as_of": run["as_of"], "outcome": stop["outcome"] if stop else None,
-            "servers": t["servers"], "sets": t["sets"], "skipped": t["skipped"]})
+            "servers": t["servers"], "sets": [{k: v for k, v in x.items() if k != "attempts"} for x in t["sets"]],
+            "skipped": t["skipped"]})
         report = {"exit_code": answer.get("exit_code") if isinstance(answer, dict) else None, "output": output_of(answer)}
         if stop and ledger_step.report_went_on(report):
             report = None
