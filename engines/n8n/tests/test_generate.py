@@ -808,7 +808,8 @@ def step_of(doc, entry_id):
 def run_offline(doc, answers=None):
     """The export of doc, run offline with the runner answering `answers` (step name -> its whole answer, default: continue true).
     Returns the body of each run-ledger call by call name."""
-    answers = answers or {}
+    # the approval step builds no request, so the run ends at "No approval to wait for" (the offline run has no Wait node)
+    answers = {step_of(doc, "approvals"): {"output": {"continue": False}, "continue": False}, **(answers or {})}
     bodies = {}
 
     def step(name, body):
