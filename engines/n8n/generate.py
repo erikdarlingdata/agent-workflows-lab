@@ -30,6 +30,9 @@ How the file's parts become nodes (the names are the ids of the file, and every 
   `ledger.report` (the ledger step refuses a body with no `report` key). A stop record's status is the top-level status of the
   runner's answer when it is one of the six words, else `error`. `stop` is the first failure of the run, else the first clean stop (GW23). A whole body read from a `go_on` step
   ends in `?? {}`. `approval` follows it: the JWT Wait of the README, with the check of an answer before the decide step.
+- the answer of `Check resume` goes through the If `Check resume, checked?` to `Resume?`. An answer refused for its size before the
+  check ran (GW28, GW29) takes the false way. Any other answer takes the true way through the NoOp `Check resume, checked`, so its
+  last run is the last check that ran, and `Decide input, no answer` reads `resume_check` there.
 """
 import argparse
 import json
@@ -65,6 +68,9 @@ STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "
 STOP_STATUS = "(" + json.dumps(list(STATUS_WORDS)).replace('"', "'") + ".includes($json.status) ? $json.status : 'error')"
 # the refusal answered to the approver keeps the read of the hand export (REFUSED_FIELDS of test_morning_check_workflow)
 REFUSED_STATUS = "$json.output?.status ?? $json.status ?? 'error'"
+# GW29 (#243): a check answer refused for its size before the check ran. The runner's 413 has `refused` body_too_large, and the
+# `body too large` Set of a call has the outcome body_too_large in its output. Any other answer, with or without an output, is a check.
+CHECKED = f"$json.refused !== {json.dumps(BODY_TOO_LARGE)} && $json.output?.outcome !== {json.dumps(BODY_TOO_LARGE)}"
 ENTRY_KEYS = ("id", "step", "tool", "for_each", "in", "when", "on_false", "tries", "as", "do", "key", "collect")
 
 
@@ -428,8 +434,14 @@ class Builder:
         check = self.step_call("Check resume", approval["check"],
                                "{ authorization: $json.headers.authorization ?? null, body: $json.body ?? null, requests: " + after + "?.output?.requests }")
         self.wire([(came, 0)], check)
+        # GW28 and GW29 (#243): an answer refused for its size before the check ran is no check, so it never replaces the check
+        # before it. Every other answer passes the NoOp `Check resume, checked`, whose last run is the last check that ran.
+        checked = self.if_node("Check resume, checked?", CHECKED)
+        self.wire([(check, 0)], checked)  # the `body too large` Set of the call is wired here too (wire, #212)
+        counted = self.noop("Check resume, checked")
+        self.wire([(checked, 0)], counted)
         resume = self.if_node("Resume?", "$json.output?.continue === true")
-        self.wire([(check, 0)], resume)
+        self.wire([(counted, 0), (checked, 1)], resume)
         accepted = self.add("Answer the approver, accepted", "n8n-nodes-base.respondToWebhook", 1.1,
                             {"respondWith": "json", "responseBody": expression("JSON.stringify({ status: 'ok', accepted: true })"), "options": {"responseCode": 200}})
         refused = self.add("Answer the approver, refused", "n8n-nodes-base.respondToWebhook", 1.1,
@@ -452,7 +464,7 @@ class Builder:
             ("requests", expression(f"{after}?.output?.requests"), "array"),
             ("jwt_payload", expression("null"), "object"),
             ("authorization", expression("null"), "string"),
-            ("resume_check", expression("$('Check resume').isExecuted ? ($('Check resume').last().json.output ?? null) : null"), "object"),
+            ("resume_check", expression("$('Check resume, checked').isExecuted ? ($('Check resume, checked').last().json.output ?? null) : null"), "object"),
             ("wait_ran_out", expression("$('Wait for approval').isExecuted"), "boolean")])
         self.wire([(came, 1)], silent)
         decide = self.step_call("decide", approval["decide"], "$json")

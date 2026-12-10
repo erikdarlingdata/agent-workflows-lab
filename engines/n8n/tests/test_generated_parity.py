@@ -4,19 +4,23 @@
 
 engines/n8n/workflows/morning-check.generated.json (generate.py on workflows/morning-check.json) is run offline by n8n_offline.py,
 with the real steps behind the recording proxy and the recorded night `lab-night-1` of engines/lite-replay, for every case of
-workflows/tests/morning-check.parity.json: the night, a wait of two rounds, a wait that ran out, and one planted stop for each id.
+workflows/tests/morning-check.parity.json: the night, a wait of two rounds, a wait that ran out, one planted stop for each id, and
+the two waits of #243 where a signed answer is refused for its size between a refused answer and the end of the wait.
 The cases, the setup of a case (the runner, the proxy, the replay of Lite, the planted stop, the signed and the refused answer, the
 wait that runs out), normalize and the comparison are those of engines/langgraph/tests/test_workflow_parity.py, imported, not
-copied. The run of one case is that file's run_case with its two processes (the run and the resume) played by this export in place of
-the hand graph: the shim below answers each one. n8n_offline has no Wait node, so PausableRun holds the run at "Wait for approval"
-and resumes it with the item that n8n would give (the signed answer of the approver, or the items that went in when the wait ran out).
+copied. The run of one case is that file's run_case with its processes (the run and each resume) played by this export in place of
+the hand graph: the shim below answers each one. PausableRun of n8n_offline holds the run at "Wait for approval" and resumes it with
+the item that n8n would give: the header and the body of the approver's answer, or the items that went in when the wait ran out or
+the wake came. Each resume calls the runner that its process names, so the check of resume-runner-413 meets the small
+max_body_bytes. GW28: decide gets the check of resume-refused in both waits of #243 (resume_check_problems).
 
 The comparison is GW19: the rows of each server in call order, the run-level calls (ledger calls, server list, findings build, report) in
 the fixture's order, the order across servers free; the files that the real steps wrote and the ledger calls as the LangGraph point
 compares them. A row that differs by one of the differences of N8N_DIFFERENCES is compared without the listed keys, and each listed
-difference must be used by a row of some case. Two more are named in the code: GW27 (a wait that refuses a late call: in the case
-of a wait that ran out, the check row of the late answer and decide's resume_check, nothing else) and the whole-valued float of
-fixes.md (JS writes 1.0 as 1). A row that is whole in the fixture and a digest in the export (its body is bigger in the file's form)
+difference must be used by a row of some case. Three more are named in the code: GW27 (a wait that refuses a late call: in the case
+of a wait that ran out, the check row of the late answer and decide's resume_check, nothing else), the wake of the two waits of
+#243 (WAKE_UNCHECKED: LangGraph checks the wake call and n8n's Wait ends with no call, so the fixture's check row of the wake alone
+is set aside) and the whole-valued float of fixes.md (JS writes 1.0 as 1). A row that is whole in the fixture and a digest in the export (its body is bigger in the file's form)
 is read on the whole body of both.
 """
 import concurrent.futures
@@ -70,79 +74,9 @@ OPEN = {}
 
 # ---------------------------------------------------------------- the export, run one process at a time
 
-class PausableRun(n8n_offline.Run):
-    """n8n_offline.Run that stops at a Wait node and goes on from it with the item that resumed it."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.queue, self.waiting, self.closed = [], None, False
-
-    def execute(self, node, items, prev):
-        kind = node["type"].rsplit(".", 1)[-1]
-        if kind == "wait":
-            self.waiting = (node["name"], items, prev)
-            return None
-        if kind == "respondToWebhook":
-            return [items]
-        outputs = super().execute(node, items, prev)
-        if kind == "splitInBatches" and outputs[1]:
-            # a new pass of the loop: n8n pairs `$('X').item` with this pass, so a node of the loop that does not run in it reads as
-            # not run, not as the answer of the pass before
-            for inner in self.loop_body(node["name"]):
-                self.seen[inner] = {"items": [], "executed": False}
-        return outputs
-
-    def loop_body(self, loop):
-        found, todo = set(), [t["node"] for t in self.wf["connections"].get(loop, {"main": [[], []]})["main"][1]]
-        while todo:
-            name = todo.pop()
-            if name == loop or name in found:
-                continue
-            found.add(name)
-            todo.extend(t["node"] for output in self.wf["connections"].get(name, {"main": []})["main"] for t in output)
-        return found
-
-    def push(self, name, outputs):
-        for index, found in enumerate(outputs):
-            for target in (self.wf["connections"].get(name, {"main": []})["main"] + [[]] * 3)[index]:
-                if found:
-                    self.queue.append((target["node"], found, name))
-
-    def pump(self):
-        while self.queue and self.waiting is None:
-            name, items, prev = self.queue.pop(0)
-            if len(self.order) > self.max_nodes:
-                raise RuntimeError("the run does not end")
-            outputs = self.execute(self.nodes[name], items, prev)
-            if outputs is None:
-                return
-            self.order.append(name)
-            self.seen[name] = {"items": [i for o in outputs for i in o], "executed": True}
-            self.push(name, outputs)
-        if self.waiting is None:
-            self.close()
-
-    def start(self, name, items):
-        self.queue.append((name, items, "trigger"))
-        self.pump()
-
-    def resume(self, ran_out, item):
-        """The Wait node goes on: with its own items when the wait ran out, else with the webhook item `item`."""
-        if self.waiting is None:
-            return False
-        name, items, _prev = self.waiting
-        self.waiting = None
-        out = items if ran_out else [item]
-        self.order.append(name)
-        self.seen[name] = {"items": out, "executed": True}
-        self.push(name, [out])
-        self.pump()
-        return True
-
-    def close(self):
-        if not self.closed:
-            self.closed = True
-            self.ev.close()
+# n8n_offline.PausableRun (moved there for #243, so that test_generate.py and the hand test run the wait too): it stops at
+# "Wait for approval" and resumes the run with the item that n8n would give.
+PausableRun = n8n_offline.PausableRun
 
 
 def runner_step(port, key):
@@ -190,8 +124,20 @@ class Done:
         self.returncode, self.stdout, self.stderr = code, "{}", ""
 
 
+# resume-too-large (#243): the night's signed answer with a body over the engine's own limit, so that no check call is made. The body
+# of the approval file is over the limit of the LangGraph listener, and the export's limit is the runner's default, so the export is
+# given a body of one byte more than that limit in this case (the bytes of the whole check body are over it then).
+TOO_LARGE_CASE = "wait-refused-too-large"
+
+
+def thread_of(case):
+    """The thread of a case, as run_case names it."""
+    return re.sub("[^a-z0-9]", "", case.lower())[:40]
+
+
 def play(args, ran_out):
-    """One process of run_case, played by the export: args are (command, thread, folder, runner port, lite url, *extra)."""
+    """One process of run_case, played by the export: args are (command, thread, folder, runner port, lite url, *extra). The
+    answer of a resume is the approval file's `authorization` header and its `body` (null when the file has none)."""
     command, thread, folder, port, lite_url, *extra = args
     key = (Path(folder) / "key").read_text().strip()
     if command == "run":
@@ -201,13 +147,21 @@ def play(args, ran_out):
         run.start(START, [{"body": request}])
         return Done()
     run = RUNS.get(thread)
+    if run is None:
+        return Done(1)
+    # each process names its runner: resume-runner-413 calls the runner whose max_body_bytes is under its check body
+    run.step = runner_step(port, key)
     approval = json.loads(Path(extra[extra.index("--approval") + 1]).read_text(encoding="utf-8"))
-    item = {"headers": {"authorization": approval["authorization"]}, "body": None}
-    return Done(0 if run is not None and run.resume(ran_out, item) else 1)
+    body = approval.get("body")
+    if thread == thread_of(TOO_LARGE_CASE) and body is not None:
+        body = "x" * (generate.MAX_BODY_BYTES + 1)
+    item = {"headers": {"authorization": approval["authorization"]}, "body": body}
+    return Done(0 if run.resume(ran_out, item) else 1)
 
 
 class Shim:
-    """The `subprocess` that run_case sees: the two processes of the graph go to play(), everything else to the real module."""
+    """The `subprocess` that run_case sees: the processes of the graph go to play(), everything else to the real module. The wait
+    that ran out and the wake at the end of a wait (resume-wake) are the end of n8n's Wait with no call."""
 
     def __getattr__(self, name):
         return getattr(subprocess, name)
@@ -216,7 +170,7 @@ class Shim:
     def run(argv, *args, **kwargs):
         if len(argv) > 1 and argv[1] == MARKER:
             return play(argv[2:], False)
-        if len(argv) > 1 and argv[1].endswith("ran_out.py"):
+        if len(argv) > 1 and (argv[1].endswith("ran_out.py") or argv[1].endswith("wake.py")):
             return play(argv[3:], True)
         return subprocess.run(argv, *args, **kwargs)
 
@@ -335,6 +289,29 @@ def canon_shrunk(body):
     return twp.canon(twp.shrink(body))
 
 
+# The two waits of #243, where a signed answer is refused for its size between a refused answer and the end of the wait. Their end is
+# resume-wake: the LangGraph listener wakes the graph at wait_until with an answer that has neither a header nor a body, and the graph
+# runs the check on it, which refuses it. n8n's Wait ends at wait_until with no call, so the export makes no check of the wake. In these
+# cases the fixture's check row of the wake is set aside, and nothing else: decide's body is compared as it is.
+SIZE_REFUSED_CASES = ("wait-refused-too-large", "wait-refused-runner-413")
+WAKE_UNCHECKED = SIZE_REFUSED_CASES
+
+
+def is_wake_check(row):
+    body = row.get("body")
+    return row["step"] == CHECK_STEP and isinstance(body, dict) and body.get("authorization", "absent") is None and body.get("body", "absent") is None
+
+
+def without_wake_check(want_rows, got_rows):
+    """The fixture's rows of a case of WAKE_UNCHECKED without the check row of the wake: one check row with no header and no body,
+    right before decide, when the export has no such row. Anything else is left as it is, so that it shows as a difference."""
+    wakes = [n for n, r in enumerate(want_rows) if is_wake_check(r)]
+    if (len(wakes) != 1 or wakes[0] + 1 >= len(want_rows) or want_rows[wakes[0] + 1]["step"] != DECIDE_STEP
+            or any(is_wake_check(r) for r in got_rows)):
+        return want_rows
+    return [r for n, r in enumerate(want_rows) if n != wakes[0]]
+
+
 # fixes.md: JS writes a whole-valued float as an int (the body that the real write step gets from the export has 1 where the hand
 # graph's has 1.0), so the text of the step differs by that number alone. A token that is digits, ".0", not preceded by a digit or a dot and not
 # followed by a digit or by a dot and a digit (a version such as 3.0.1) is read as the int, on both sides, and a dot that ends a sentence may
@@ -388,14 +365,18 @@ def check_input_problems(want_rows, got):
     return problems
 
 
-def case_problems(want, got, differences=None, wait_refuses=None):
+def case_problems(want, got, differences=None, wait_refuses=None, wake_unchecked=None):
     """What differs between a fixture case and a run of the export (GW19 for the rows, the night's own compare for files and ledger).
-    `wait_refuses` is the tuple of case names that GW27's difference applies to (WAIT_REFUSES_LATE_CALL by default)."""
+    `wait_refuses` is the tuple of case names that GW27's difference applies to (WAIT_REFUSES_LATE_CALL by default), and
+    `wake_unchecked` the tuple of those whose wake has no check in the export (WAKE_UNCHECKED by default)."""
     differences = N8N_DIFFERENCES if differences is None else differences
     wait_refuses = WAIT_REFUSES_LATE_CALL if wait_refuses is None else wait_refuses
+    wake_unchecked = WAKE_UNCHECKED if wake_unchecked is None else wake_unchecked
     want_rows, got_rows = want["rows"], aligned(want["rows"], got)
     if want["case"] in wait_refuses:
         want_rows, got_rows = without_late_check(want_rows, got, got_rows)
+    if want["case"] in wake_unchecked:
+        want_rows = without_wake_check(want_rows, got_rows)
     problems = twp.order_problems(number_form(want_rows), number_form(got_rows), differences)
     problems += check_input_problems(want["rows"], got)
     problems += twp.run_status_problems(want["rows"], twp.with_whole(got["rows"], got))
@@ -410,7 +391,33 @@ def case_problems(want, got, differences=None, wait_refuses=None):
     return problems
 
 
+def resume_check_problems(want, got):
+    """GW28 and GW29 (#243): in a wait of SIZE_REFUSED_CASES, decide's resume_check is the answer of the check of resume-refused, the
+    first check of the case. The decide body is a digest in the fixture, so it is rebuilt from the export's whole body with the
+    fixture's first check put in resume_check."""
+    name = want["case"]
+    checks = [r for r in got["_whole"] if r["step"] == CHECK_STEP]
+    decides = [r for r in got["_whole"] if r["step"] == DECIDE_STEP]
+    fixture_checks = [r for r in want["rows"] if r["step"] == CHECK_STEP]
+    fixture_decides = [r for r in want["rows"] if r["step"] == DECIDE_STEP]
+    if not checks or not fixture_checks or len(decides) != 1 or len(fixture_decides) != 1 or not isinstance(decides[0]["body"], dict):
+        return [f"{name}: {len(checks)} check rows and {len(decides)} decide rows in the export"]
+    problems = []
+    if decides[0]["body"].get("resume_check", "absent") != checks[0]["answer"]:
+        problems.append(f"{name}: decide's resume_check in the export is not the answer of the check of resume-refused")
+    rebuilt = {**decides[0]["body"], "resume_check": fixture_checks[0]["answer"]}
+    if twp.canon(twp.shrink(rebuilt)) != twp.canon(fixture_decides[0]["body"]):
+        problems.append(f"{name}: the fixture's decide body is not the export's with the fixture's check of resume-refused in resume_check")
+    return problems
+
+
 class GeneratedParity(unittest.TestCase):
+    def test_decide_gets_the_check_of_resume_refused_after_an_answer_refused_for_its_size(self):
+        cases = run_cases()
+        for name in SIZE_REFUSED_CASES:
+            with self.subTest(case=name):
+                self.assertEqual(resume_check_problems(fixture_case(name), cases[name]), [])
+
     def test_every_case_of_the_rows_runs_through_the_export_and_matches(self):
         cases = run_cases()
         self.assertEqual(sorted(cases), sorted(c["case"] for c in FIXTURE["cases"]))
@@ -538,6 +545,42 @@ class Plants(unittest.TestCase):
         got["rows"].insert(0, copy.deepcopy(check))
         got["_whole"].insert(0, copy.deepcopy(check))
         self.assertTrue(case_problems(want, got))
+
+    # -- GW28 and GW29 (#243): decide gets the check of resume-refused after an answer refused for its size, and the wake has no check
+
+    def test_the_size_refused_cases_match_only_with_the_check_of_the_wake_set_aside(self):
+        for name in SIZE_REFUSED_CASES:
+            want, got = fixture_case(name), copy.deepcopy(run_cases()[name])
+            with self.subTest(case=name):
+                self.assertEqual(case_problems(want, got), [])
+                self.assertTrue(case_problems(want, got, wake_unchecked=()), "the check row of the wake differs without the named difference")
+
+    def test_a_check_of_the_wake_that_the_export_ran_out_of_place_is_not_excused(self):
+        for name in SIZE_REFUSED_CASES:
+            want, got = fixture_case(name), copy.deepcopy(run_cases()[name])
+            wake = next(r for r in want["rows"] if is_wake_check(r))
+            got["rows"].insert(0, copy.deepcopy(wake))
+            got["_whole"].insert(0, copy.deepcopy(wake))
+            with self.subTest(case=name):
+                self.assertTrue(case_problems(want, got))
+
+    def test_a_dropped_check_that_is_not_the_wake_fails_in_the_size_refused_cases(self):
+        for name in SIZE_REFUSED_CASES:
+            want, got = fixture_case(name), copy.deepcopy(run_cases()[name])
+            i = next(n for n, r in enumerate(got["rows"]) if r["step"] == CHECK_STEP)
+            del got["rows"][i], got["_whole"][i]
+            with self.subTest(case=name):
+                self.assertTrue(case_problems(want, got))
+
+    def test_a_resume_check_that_is_not_the_check_of_resume_refused_fails_in_the_size_refused_cases(self):
+        # null is what main's export gave after the runner's 413 (the last run of Check resume had no output)
+        for name in SIZE_REFUSED_CASES:
+            for value in (None, {"continue": True}):
+                want, got = fixture_case(name), copy.deepcopy(run_cases()[name])
+                self.replant(got, DECIDE_STEP, lambda body: {**body, "resume_check": value})
+                with self.subTest(case=name, value=value):
+                    self.assertTrue(resume_check_problems(want, got))
+                    self.assertTrue(case_problems(want, got))
 
     def test_the_late_check_may_be_missing_in_the_ran_out_case_alone(self):
         want, got = self.night()

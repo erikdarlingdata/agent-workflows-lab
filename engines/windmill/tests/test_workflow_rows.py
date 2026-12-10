@@ -6,14 +6,16 @@ engines/windmill/workflow_flow.py builds the flow, and this file runs it here: t
 scripts of f/lab/morning_check.flow in Python (flow_support.Walk), with the REAL steps: each runner step goes through runner_step.py
 to the step runner of the case, and each Lite read through lite_call.py to the replay server of the recorded night lab-night-1
 (engines/lite-replay). The case setup is the LangGraph point's own (engines/langgraph/tests/test_workflow_parity.py: SEED, the
-planted stop of each id, the wait that ends with a signed answer, with two rounds, and the one that runs out): this file imports
+planted stop of each id, the wait that ends with a signed answer, with two rounds, the one that runs out, and the two waits with an
+answer refused for its size between a refused answer and the wake, GW28 and GW29 of #243): this file imports
 that module and runs its run_case with the Windmill flow in the place of the graph, so no setup is copied. Windmill is not started.
 Each case is compared with the same case of workflows/tests/morning-check.parity.json by GW19 (#148): the rows of each server in call
 order, the run-level calls (the ledger calls, the server list, the findings build, the report) in the fixture's order, the order across
 servers free; the ledger calls as {call, status}, and run_status by ledger_step.pick_run_status from the stop and the report, as the
 interpreter point compares them; and the files the real steps wrote. A row body that differs by a detail that the interpreter has too
 (PR 201's differences) is in INTERPRETER_DIFFERENCES of that module, and one that differs by a detail of Windmill is in
-WINDMILL_DIFFERENCES here, each with its reason. A plant for each rule of the comparison must fail it. Also compared: the walk of
+WINDMILL_DIFFERENCES here, each with its reason, and so is an exit code of a process in EXIT_DIFFERENCES. A plant for each rule of
+the comparison must fail it. In the two size cases decide must get the check of the refused answer. Also compared: the walk of
 each case ran the flow's own scripts (a case that run_case started another way fails), every ledger call carries the flow job's run
 key, and the stop of finish_run is the stop of the fixture's rows. Numbers are read by value (1 is 1.0), and text as written.
 Not run here: wait_step.py (it needs Windmill's own API; test_morning_check_flow_wait_step.py runs it against a fake of it), so the
@@ -34,7 +36,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, inline_file, load, module, transforms
+from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, inline_file, load, module, planted, transforms
 
 sys.path.insert(0, str(ROOT / "engines" / "langgraph" / "tests"))
 import test_workflow_parity as P  # noqa: E402
@@ -43,6 +45,16 @@ BUILDER = load(ROOT / "engines" / "windmill" / "workflow_flow.py", "workflow_flo
 DOC = json.loads(P.WORKFLOW_FILE.read_text(encoding="utf-8"))
 FIXTURE = json.loads(P.FIXTURE.read_text(encoding="utf-8"))
 FLOW = BUILDER.build(DOC)
+# GW29 of #243: in the walk the check of the wait carries a small limit in place of the 6 MB of the built flow, as a test may build
+# the flow. The answer of resume-too-large is over it, so that check is not sent. The 30000 characters of resume-runner-413 are under
+# it, so that check reaches the runner, whose config refuses it with a 413. Each other body of the wait is a few kilobytes.
+CHECK_LIMIT = 50_000
+transforms(module(FLOW, "check_resume"))["max_body_bytes"] = {"type": "static", "value": CHECK_LIMIT}
+# The body that CE 1.899.0 gives the step after the wait when the deadline job cancelled it: the end of the wait with no call.
+CANCEL = {"error": {"name": "SuspendedDisapproved", "message": "test: the deadline job of the wait cancelled it"}}
+# The shared cases of #243 (GW28, GW29): a refused answer, then one refused for its size (by the flow's own limit, or by a 413 of the
+# runner), then the wake. Their rows run as every case of the plan does, and their own tests check what decide gets.
+SIZE_CASES = ("wait-refused-too-large", "wait-refused-runner-413")
 MARK = "WINDMILL-WALK"
 FLOW_JOB = "wmtestflow"
 # The three kinds of text that the engines' own ids and links change: the ledger key of a run (windmill:<id> here, langgraph-<thread>
@@ -64,8 +76,19 @@ WINDMILL_DIFFERENCES = {
     "check-resume-token": ("approval-check-resume", None, (),
                            "Windmill: the answer of the wait arrives as the resume body {token}, and the check gets it as body with "
                            "authorization null (wait_end.py, #148 GW16), where the hand graph sends 'Bearer <token>' as the "
-                           "Authorization header and a null body. Only those two forms are the same word (SHAPES): the flow's row must "
-                           "be exactly authorization null with body {token}, and any other authorization or body key is a difference"),
+                           "Authorization header and a null body. An answer with a body beside its token (GW29 of #243) arrives as "
+                           "{token, body}, where the hand graph sends that body. At the end of the wait with no call, CE gives the check "
+                           "the cancel object of the deadline job as body (CANCEL), where the wake of the hand graph sends a null body. "
+                           "Only those forms are the same (SHAPES): the flow's row must be exactly authorization null with body {token}, "
+                           "{token, body} or the cancel object, and any other authorization or body key is a difference. A body kept as "
+                           "its digest is compared as the flow's whole body in the hand graph's form, made a digest again"),
+}
+# The exit codes of a process that differ from the fixture's because of what Windmill is, by the process of run_case: (the fixture's
+# exit, the walk's exit, the reason). Every other process must exit as the fixture's does.
+EXIT_DIFFERENCES = {
+    "resume-too-large": (1, 0, "Windmill: CE answers 201 to every call of the resume link and the flow goes on. The check of an answer "
+                               "over the limit of the check is not sent, and the loop starts a new wait (GW28 of #212), so the process "
+                               "ends with the wait suspended. The hand graph refuses an approval file over LISTEN_BODY_MAX and exits 1"),
 }
 # For the digest rule of the table: the keys whose whole numbers the fixture's body holds as floats (the name of a table entry to the keys).
 FLOAT_KEYS = {"check-input-number-form": ("cost_usd",)}
@@ -83,13 +106,14 @@ class FlowRun(Walk):
     """The built flow, walked with the real scripts. A runner step goes to the proxy of the case, a Lite read to its replay server,
     and the wait suspends the walk (it runs in its own thread) until the case gives it the body of the answer."""
 
-    def __init__(self, node, proxy_port, lite_url, ran_out):
+    def __init__(self, node, proxy_port, lite_url, ran_out, scripts=None):
         super().__init__(node, lite_url)
         self.proxy = f"http://127.0.0.1:{proxy_port}"
         self.ran_out = ran_out
         self.answers, self.state = queue.Queue(), queue.Queue()
         self.resume = None
-        self.ran, self.runner_calls = [], 0  # the script files that this walk ran, and how many of them were runner steps
+        self.ran, self.runner_calls = [], 0  # the script files that this walk ran, and how many of them called the runner
+        self.scripts = scripts or {}  # a planted module in the place of the script of that name
 
     def module(self, m, results, flow_input):
         v = m["value"]
@@ -122,7 +146,10 @@ class FlowRun(Walk):
     def script(self, m, file, given):
         self.ran.append(file)
         if file == "runner_step.py":
-            self.runner_calls += 1
+            # runner_step.py sends no body over the limit of its module, so that step makes no call of the runner and no row.
+            limit = given.get("max_body_bytes")
+            if limit is None or len(json.dumps(given["body"]).encode("utf-8")) <= limit:
+                self.runner_calls += 1
             given = dict(given, runner_url=self.proxy, runner_key="walk-key")
             return load(FLOW_DIR / file, "runner_step_rows").main(**given)
         if file == "lite_call.py":
@@ -139,7 +166,7 @@ class FlowRun(Walk):
             self.state.put("suspended")
             self.resume = self.answers.get()
             return {"requests": first["requests"], "resume_url": link, "wait_until": first["wait_until"]}
-        module = load(FLOW_DIR / file, file[:-3] + "_rows")
+        module = self.scripts.get(file) or load(FLOW_DIR / file, file[:-3] + "_rows")
         if file == "wait_end.py" and self.ran_out:
             class Late(datetime):
                 @classmethod
@@ -149,23 +176,46 @@ class FlowRun(Walk):
         return module.main(**given)
 
 
+def answer_of(approval):
+    """The resume body of the walk for an approval file of run_case ({authorization, body} of the hand graph's answer), and whether a
+    call came in. The token of 'Bearer <token>' arrives as {token}, as sign_approval.py sends it in the body, and the answer's body
+    beside it when there is one (GW29 of #243: an answer padded for its size). An answer with neither, or no approval file, is the
+    wake at the end of the wait with no call, as LangGraph reads it: CE then gives the step after the wait CANCEL."""
+    auth, body = approval.get("authorization"), approval.get("body")
+    if auth is None and body is None:
+        return CANCEL, False
+    answer = {"token": auth[len("Bearer "):]} if isinstance(auth, str) and auth.startswith("Bearer ") else {}
+    if body is not None:
+        answer["body"] = body
+    return answer, True
+
+
 class Case:
     """One run_case: the walks of its processes, kept by the folder of the case."""
 
-    def __init__(self, node, flow):
-        self.node, self.flow, self.flows = node, flow, {}
+    def __init__(self, node, flow, scripts=None):
+        self.node, self.flow, self.flows, self.scripts = node, flow, {}, scripts
 
     def graph_args(self, d, proxy_port, lite_url, command, thread, *extra, interpreted=False):
         return [sys.executable, MARK, command, str(d), str(proxy_port), lite_url, thread, *extra]
 
+    def walk_args(self, argv):
+        """The arguments after the graph's own (command, folder, port, Lite, thread and the rest) of a process that is a walk of the
+        flow: the argv of graph_args, or a script of the case that runs the graph's argv after its own path and the engine's folder,
+        as ran_out.py does. None for any other process."""
+        if len(argv) > 1 and argv[1] == MARK:
+            return argv[2:]
+        if len(argv) > 4 and argv[3] == "resume" and argv[4] in self.flows:
+            return argv[3:]
+        return None
+
     def run(self, argv, **kwargs):
-        ran_out = len(argv) > 1 and argv[1].endswith("ran_out.py")
-        if not ran_out and (len(argv) < 2 or argv[1] != MARK):
+        rest = self.walk_args(argv)
+        if rest is None:
             return subprocess.run(argv, **kwargs)
-        rest = argv[3:] if ran_out else argv[2:]
         command, d, port, lite_url, thread, *extra = rest
         if command == "run":
-            flow = self.flows[d] = FlowRun(self.node, port, lite_url, False)
+            flow = self.flows[d] = FlowRun(self.node, port, lite_url, False, self.scripts)
             flow_input = {"window_end": P.t.NIGHT_END}
             flow.thread = threading.Thread(target=self.walk, args=(flow, flow_input), daemon=True)
             flow.thread.start()
@@ -173,9 +223,15 @@ class Case:
             flow = self.flows[d]
             if not flow.thread.is_alive():  # the run ended before the wait: there is nothing to resume
                 return types.SimpleNamespace(returncode=1, stdout="{}", stderr="")
-            flow.ran_out = ran_out
-            approval = json.loads(Path(extra[extra.index("--approval") + 1]).read_text(encoding="utf-8"))
-            flow.answers.put({"token": approval["authorization"].split(" ", 1)[1]})
+            # Each process names the runner that it calls, so a process may have a runner of its own config (GW29 of #243).
+            flow.proxy = f"http://127.0.0.1:{port}"
+            approval = {}
+            if "--approval" in extra:
+                approval = json.loads(Path(extra[extra.index("--approval") + 1]).read_text(encoding="utf-8"))
+            answer, came_in = answer_of(approval)
+            # A script of the case around the graph (ran_out.py) reads the end of the wait as passed, and so does the wake.
+            flow.ran_out = argv[1] != MARK or not came_in
+            flow.answers.put(answer)
         outcome = flow.state.get(timeout=900)
         return types.SimpleNamespace(returncode=0 if outcome in ("suspended", "done") else 1, stdout="{}", stderr="")
 
@@ -202,11 +258,12 @@ class Shim:
         return self.case.run(argv, **kwargs)
 
 
-def case_of(name, node, flow=FLOW, direct=False):
+def case_of(name, node, flow=FLOW, direct=False, scripts=None):
     """The rows, files and ledger of the case `name` run through the Windmill flow. `direct` leaves the graph's own argv in place, so
-    that run_case starts the graph (or the interpreter) as it does for the fixture: a plant of a run that did not go through the flow."""
+    that run_case starts the graph (or the interpreter) as it does for the fixture: a plant of a run that did not go through the flow.
+    `scripts` maps the name of a script of the flow to a planted module that the walk runs in its place."""
     _, plant, resume = next(c for c in P.plan() if c[0] == name)
-    case = Case(node, flow)
+    case = Case(node, flow, scripts)
     saved = (P.subprocess, P.graph_args, P.LEDGER_KEY, P.normalize)
     P.subprocess, P.graph_args = Shim(case), saved[1] if direct else case.graph_args
     # Only the key that this flow's job gives its ledger calls is one word: windmill-<job>-<UTC time> (the window step makes it from the
@@ -234,7 +291,13 @@ def case_of(name, node, flow=FLOW, direct=False):
 # ---- the comparison
 
 def unified(rows):
-    return [json.loads(RESUME_LINK.sub("<resume-link>", json.dumps(r))) for r in rows]
+    """The rows with each resume link as one word. The whole body of a row (with_whole) keeps its link as the run wrote it, because a
+    digest is made again from it, and the fixture's digests are of bodies that hold the link."""
+    out = []
+    for r in rows:
+        row = json.loads(RESUME_LINK.sub("<resume-link>", json.dumps({k: v for k, v in r.items() if k != "whole"})))
+        out.append({**row, "whole": r["whole"]} if "whole" in r else row)
+    return out
 
 
 def reduced(body, keys, digest):
@@ -274,19 +337,18 @@ def as_float(value, keys, key=None):
 
 
 def resume_token(body):
-    """The body of the check of the wait's answer with its token as the one word `resume_token`: from 'Bearer <token>' with a null
-    body (the hand graph) and from authorization null with the body {token} and no other key (Windmill). Any other pair of
-    authorization and body is left as it is, so it differs from both."""
-    if not isinstance(body, dict) or "sha256" in body:
+    """The body of the check of the wait's answer in the hand graph's form, 'Bearer <token>' as authorization and the answer's body
+    or null as body, from Windmill's: authorization null with the body {token} or {token, body} (GW29 of #243: an answer padded for
+    its size), and no other key. The cancel object of the deadline job (CANCEL) with authorization null is the wake's null body.
+    Any other pair of authorization and body is left as it is, so it differs from the hand graph's."""
+    if not isinstance(body, dict) or "sha256" in body or body.get("authorization") is not None:
         return body
-    auth, inner = body.get("authorization"), body.get("body")
-    if inner is None and isinstance(auth, str) and auth.startswith("Bearer "):
-        token = auth[len("Bearer "):]
-    elif auth is None and isinstance(inner, dict) and set(inner) == {"token"} and isinstance(inner["token"], str):
-        token = inner["token"]
-    else:
-        return body
-    return {**{k: v for k, v in body.items() if k not in ("authorization", "body")}, "resume_token": token}
+    inner = body.get("body")
+    if inner == CANCEL:
+        return {**body, "body": None}
+    if isinstance(inner, dict) and set(inner) in ({"token"}, {"token", "body"}) and isinstance(inner["token"], str):
+        return {**body, "authorization": "Bearer " + inner["token"], "body": inner.get("body")}
+    return body
 
 
 SHAPES = {"check-resume-token": resume_token}
@@ -311,7 +373,10 @@ def listed_pair(fixture_row, row, differences):
     for name in listed:
         if name in FLOAT_KEYS and "whole" in row:
             bodies[1] = P.shrink(as_float(row["whole"], FLOAT_KEYS[name]))
-        if name in SHAPES:
+        if name in SHAPES and is_digest(row) and "whole" in row:
+            # The flow's body was kept as its digest (an answer padded for its size): its whole body in the fixture's form, as a digest.
+            bodies[1] = P.shrink(SHAPES[name](row["whole"]))
+        elif name in SHAPES:
             bodies = [SHAPES[name](b) for b in bodies]
     out = []
     for r, body in zip((fixture_row, row), bodies):
@@ -340,6 +405,17 @@ def order_problems(fixture_rows, rows, differences):
 
 def want_of(name):
     return next(c for c in FIXTURE["cases"] if c["case"] == name)
+
+
+def exit_problems(runs, want_runs, differences=None):
+    """The processes of a case in the fixture's order, each with the fixture's exit code, or with the walk's own code for a process
+    of EXIT_DIFFERENCES."""
+    differences = EXIT_DIFFERENCES if differences is None else differences
+    got, want = [(r["process"], r["exit"]) for r in runs], [(r["process"], r["exit"]) for r in want_runs]
+    if [p for p, _ in got] != [p for p, _ in want]:
+        return [f"processes {[p for p, _ in got]}, the fixture's {[p for p, _ in want]}"]
+    return [f"{p} exits {e}, the fixture's {w}" for (p, e), (_, w) in zip(got, want)
+            if e != w and differences.get(p, (None, None))[:2] != (w, e)]
 
 
 def problems_of(case, want, differences=None):
@@ -457,7 +533,7 @@ class RowCases(unittest.TestCase):
     def test_the_night_gives_the_rows_of_the_fixture(self):
         case = self.ran(P.NIGHT)
         self.assertEqual(problems_of(case, want_of(P.NIGHT)), [])
-        self.assertEqual([r["exit"] for r in case["runs"]], [r["exit"] for r in want_of(P.NIGHT)["runs"]])
+        self.assertEqual(exit_problems(case["runs"], want_of(P.NIGHT)["runs"]), [])
 
     def test_every_difference_of_the_table_names_a_row_of_the_night(self):
         rows = self.ran(P.NIGHT)["rows"]
@@ -552,10 +628,73 @@ class RowCases(unittest.TestCase):
         self.assertEqual((row["body"]["authorization"], list(row["body"]["body"])), (None, ["token"]))
         for name, body in (("an authorization", {**row["body"], "authorization": "Bearer " + row["body"]["body"]["token"]}),
                            ("a body key", {**row["body"], "body": {**row["body"]["body"], "extra": 1}}),
+                           ("a body beside the token that the fixture's check has not", {**row["body"], "body": {
+                               **row["body"]["body"], "body": "planted"}}),
                            ("the token and its Bearer form", {**row["body"], "authorization": "Bearer <jwt>"})):
             planted = [{**r, "body": body} if r is row else r for r in rows]
             with self.subTest(plant=name):
                 self.assertTrue(order_problems(fixture, planted, DIFFERENCES), f"{name} compared equal")
+
+    def test_a_wake_and_a_padded_answer_are_the_hand_graph_forms_and_any_other_body_differs(self):
+        # GW29 of #243, on the night's check row: the wake's check (the cancel object here, a null body in the hand graph), and a check
+        # body over P.LIMIT that both sides keep as a digest (the token and a padded body here, the Bearer form there).
+        rows, fixture = self.night()
+        row = next(r for r in rows if r["step"] == "approval-check-resume")
+        want = next(r for r in fixture if r["step"] == "approval-check-resume")
+        woke = {**want, "body": {**want["body"], "authorization": None, "body": None}}
+
+        def pair(fixture_body, body, whole=None):
+            flow_row = {**row, "body": body, **({"whole": whole} if whole is not None else {})}
+            return len(set(listed_pair({**want, "body": fixture_body}, flow_row, DIFFERENCES))) == 1
+
+        self.assertTrue(pair(woke["body"], {**row["body"], "body": CANCEL}), "the cancel object is not the wake's null body")
+        for name, inner in (("another error object", {"error": {"name": "SuspendedTimedOut", "message": "test"}}),
+                            ("the cancel object and a token", {**CANCEL, "token": "<jwt>"}), ("an empty body", {})):
+            with self.subTest(plant=name):
+                self.assertFalse(pair(woke["body"], {**row["body"], "body": inner}), f"{name} compared equal to the wake")
+        padded = {**row["body"], "body": {**row["body"]["body"], "body": "x" * 30000}}
+        hand = P.shrink({**want["body"], "body": "x" * 30000})
+        self.assertIn("sha256", hand)
+        self.assertTrue(pair(hand, P.shrink(padded), padded), "the padded answer differs from the hand graph's form")
+        for name, whole in (("another padding", {**padded, "body": {**padded["body"], "body": "y" * 30000}}),
+                            ("an authorization beside the token", {**padded, "authorization": "Bearer <jwt>"})):
+            with self.subTest(plant=name):
+                self.assertFalse(pair(hand, P.shrink(whole), whole), f"{name} compared equal")
+
+    def refused_check_problems(self, case):
+        """GW28 of #243 in a size case: decide gets the output of the check of resume-refused, the first check of the wait."""
+        steps = [r for r in case["_whole"] if r["kind"] == "step"]
+        checks = [r["answer"] for r in steps if r["step"] == "approval-check-resume"]
+        decides = [r["body"] for r in steps if r["step"] == "morning-check-approval-decide"]
+        if not checks or len(decides) != 1:
+            return [f"{len(checks)} checks and {len(decides)} decide calls"]
+        got = decides[0].get("resume_check")
+        return [] if got == checks[0] else [f"decide gets {json.dumps(got)[:300]}, not the first check {json.dumps(checks[0])[:300]}"]
+
+    def test_plant_each_exit_difference_taken_out_and_any_other_exit_fails(self):
+        for label in EXIT_DIFFERENCES:
+            name = next(n for n, _p, _r in P.plan() if label in [r["process"] for r in want_of(n)["runs"]])
+            runs = self.ran(name)["runs"]
+            with self.subTest(process=label):
+                self.assertEqual(exit_problems(runs, want_of(name)["runs"]), [])
+                fewer = {k: v for k, v in EXIT_DIFFERENCES.items() if k != label}
+                self.assertTrue(exit_problems(runs, want_of(name)["runs"], fewer), f"{label} is listed and the case does not need it")
+        runs = self.ran(P.NIGHT)["runs"]
+        self.assertTrue(exit_problems([{**r, "exit": 1} if r["process"] == "run" else r for r in runs], want_of(P.NIGHT)["runs"]))
+        self.assertTrue(exit_problems(runs[:-1], want_of(P.NIGHT)["runs"]))
+
+    def test_the_size_cases_give_decide_the_check_of_the_refused_answer(self):
+        for name in SIZE_CASES:
+            with self.subTest(case=name):
+                self.assertEqual(self.refused_check_problems(self.ran(name)), [])
+
+    def test_plant_decide_that_takes_the_round_of_an_answer_refused_for_its_size_fails_the_size_cases(self):
+        old = planted(FLOW_DIR / "decide_input.py", (' and r.get("checked") is True', ""))
+        for name in SIZE_CASES:
+            with self.subTest(case=name):
+                case = case_of(name, self.node, scripts={"decide_input.py": old})
+                self.assertTrue(self.refused_check_problems(case), f"{name}: the old rule of decide gave the refused check")
+                self.assertTrue(problems_of(case, want_of(name)), f"{name}: the old rule of decide compared equal to the fixture")
 
     def test_plant_a_nested_key_in_a_body_kept_as_a_digest_fails(self):
         rows, fixture = self.night()
@@ -606,7 +745,7 @@ def add_case(name):
         case = self.ran(name)
         want = want_of(name)
         self.assertEqual(problems_of(case, want), [])
-        self.assertEqual([r["exit"] for r in case["runs"]], [r["exit"] for r in want["runs"]])
+        self.assertEqual(exit_problems(case["runs"], want["runs"]), [])
     setattr(RowCases, "test_case_" + re.sub("[^a-z0-9]", "_", name.lower()), test)
 
 

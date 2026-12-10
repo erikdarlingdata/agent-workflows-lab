@@ -32,9 +32,10 @@ body_too_large. It prints one FLAG line for each case and plant and exits 1 if o
   - body-call-decide: a verified check with a long jwt_payload; the check is sent, decide is not and answers body_too_large.
 - body-plant-*: a copy of interpreter.py with one change, which the named case must catch: no check, `>=` for `>`, `<` for `>`,
   the measure of other bytes than the posted ones (ensure_ascii=False), the flag not reaching the check, and one call of each
-  kind above sent past `measured` (start-run, finish-run, restart, wait: the check with no answer, check, decide), and the
-  check that was not sent kept as call_check (check-not-sent-kept). The parity point runs its plants as a process too. A
-  plant whose text is not in interpreter.py exactly once fails.
+  kind above sent past `measured` (start-run, finish-run, restart, wait: the check with no answer, check, decide). One plant
+  is of morning_check.py, whose wait_for_approval holds the rule for both graphs (#243): the check that was not sent kept as
+  call_check (check-not-sent-kept). The parity point runs its plants as a process too. A plant whose text is not in its file
+  exactly once fails.
 """
 
 import json
@@ -366,7 +367,6 @@ FLAG_PASSED = "build=build_from(doc, sha, a.max_body_bytes)"
 START_BODY = ('{"call": "start_run", "run_key": at_start(s, "run_key"), "workflow_name": workflow, '
               '"scheduled_for": at_start(s, "scheduled_for"), "started_by": at_start(s, "started_by")}')
 APPROVAL_STEP = "mc.approval_nodes(\n            measured, resume_url"
-WAIT_NODE = "g.add_node(WAIT, guarded(wait_sent))"
 
 
 def approval_plant(test):
@@ -389,22 +389,34 @@ PLANTS = [
     ("body-plant-wait-unmeasured", "body-call-wait", APPROVAL_STEP,
      approval_plant('name == approval["check"] and body.get("authorization") is None and body.get("body") is None')),
     ("body-plant-check-unmeasured", "body-call-check", APPROVAL_STEP, approval_plant('name == approval["check"]')),
-    ("body-plant-check-not-sent-kept", "body-call-check-last-ran", WAIT_NODE, "g.add_node(WAIT, guarded(wait_for_approval))"),
     ("body-plant-decide-unmeasured", "body-call-decide", APPROVAL_STEP, approval_plant('name == approval["decide"]')),
+]
+# The plants of morning_check.py, whose wait_for_approval holds the rule of GW28 for both graphs (#243): the same, on a copy of
+# that file that interpreter.py reads as its mc.
+MC_PLANTS = [
+    ("body-plant-check-not-sent-kept", "body-call-check-last-ran", " and not no_check(c):\n", ":\n"),
 ]
 
 
-def planted_source(old, new):
-    """The text of interpreter.py with `old` replaced by `new`; None when `old` is not there exactly once."""
-    text = (ENGINE / "interpreter.py").read_text(encoding="utf-8")
+def planted_source(old, new, name="interpreter.py"):
+    """The text of interpreter.py (or `name`) with `old` replaced by `new`; None when `old` is not there exactly once."""
+    text = (ENGINE / name).read_text(encoding="utf-8")
     return text.replace(old, new) if text.count(old) == 1 else None
 
 
-def module_of(source):
+def module_of(source, mc_source=None):
+    """interpreter.py of `source` as a module, which reads morning_check.py of `mc_source` when that is given. The planted
+    morning_check.py keeps the real one's LISTENER_WAKE, which kind_run sets for the wake."""
     path = ENGINE / "interpreter.py"
     module = types.ModuleType("interpreter_planted")
     module.__file__ = str(path)
     exec(compile(source, str(path), "exec"), module.__dict__)
+    if mc_source is not None:
+        planted = types.ModuleType("morning_check_planted")
+        planted.__file__ = str(ENGINE / "morning_check.py")
+        exec(compile(mc_source, planted.__file__, "exec"), planted.__dict__)
+        planted.LISTENER_WAKE = mc.LISTENER_WAKE
+        module.mc = planted
     return module
 
 
@@ -441,6 +453,14 @@ def main():
                     good, detail = check(lambda module, c: parity_point(c, source), None, context)
                 else:
                     good, detail = check(points[point_name], module_of(source), context)
+                ok &= flag(name, not good, f"{point_name} under the plant: {'passed' if good else 'failed'} ({detail})")
+            for name, point_name, old, new in MC_PLANTS:
+                source = planted_source(old, new, "morning_check.py")
+                if source is None:
+                    ok &= flag(name, False, "the plant's text is not in morning_check.py exactly once")
+                    continue
+                module = module_of((ENGINE / "interpreter.py").read_text(encoding="utf-8"), mc_source=source)
+                good, detail = check(points[point_name], module, context)
                 ok &= flag(name, not good, f"{point_name} under the plant: {'passed' if good else 'failed'} ({detail})")
         finally:
             context["server"].close()

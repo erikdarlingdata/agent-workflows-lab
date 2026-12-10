@@ -24,8 +24,9 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
   finish_run (which carries the report), and the approval check and decide. A body over --max-body-bytes is not sent: the
   answer in its place is `error` with outcome `body_too_large`, and what follows is what follows any error answer of that call
   (a step stops; start_run, the restart and finish_run end the run; a check is not verified; decide answers error). A check
-  that is not sent is no check that ran (GW28): decide gets the output of the last check that ran, as after the listener's
-  413 for a body over its cap.
+  that is not sent is no check that ran (GW28), and nor is a check that the runner refused with its 413 (GW29 of #243):
+  decide gets the output of the last check that ran, as after the listener's 413 for a body over its cap. The rule is
+  morning_check.py's (no_check in wait_for_approval), so the hand graph keeps it too.
 - `$now` is read once per step run, `$run_at` once per run and kept in the state with the SHA-256 of the file; a pick-up
   under another file is refused. `$run_key` is `<engine>:<execution_id>`, and --thread (the execution id) must be 1 to 40
   letters and digits (run_window.py) before any step.
@@ -53,7 +54,7 @@ ENGINE = "langgraph"
 EXECUTION_ID = re.compile(r"[A-Za-z0-9]{1,40}")  # run_window.py's rule for execution_id
 MAX_BODY_BYTES = 6_000_000  # the runner's default max_body_bytes (step_runner.DEFAULT_MAX_BODY_BYTES)
 CLEAN = ("ok", "empty")
-TOO_LARGE = "body_too_large"
+TOO_LARGE = mc.TOO_LARGE
 WAIT, DECIDE, START_RUN, FINISH_RUN, STOPPED = "wait_for_approval", "decide", "start_run", "finish_run", "stopped"
 ENGINE_NODES = (WAIT, START_RUN, FINISH_RUN, STOPPED)
 # The state keys of the graph that are not ids of the file: an id of the file may not be one, nor start with `_`.
@@ -302,15 +303,6 @@ def build_from(doc, sha, max_body_bytes):
             measured, resume_url, after=approval["after"], check=approval["check"],
             decide_step=approval["decide"]) if approval else (None, None, None)
 
-        def wait_sent(s):
-            """wait_for_approval, where a check that measured did not send for its size is no check that ran (GW28 of #212):
-            it does not become call_check, so decide gets the output of the last check that ran, as after the listener's 413."""
-            new = wait_for_approval(s)
-            c = new["resume_check"]
-            if c.get("outcome") == TOO_LARGE and not isinstance(c.get("output"), dict):  # the reading of stop_of
-                new.pop("call_check", None)
-            return new
-
         def any_approval(s):
             if s.get("stop") is not None:
                 return END if s["stop"].get("status") in CLEAN else STOPPED
@@ -366,7 +358,7 @@ def build_from(doc, sha, max_body_bytes):
                                                                         after_stop_in_parts}))
         g.add_conditional_edges(FINISH_RUN, any_approval, [WAIT, END, STOPPED] if approval else [END, STOPPED])
         if approval:
-            g.add_node(WAIT, guarded(wait_sent))
+            g.add_node(WAIT, guarded(wait_for_approval))
             g.add_node(DECIDE, guarded(decide))
             g.add_conditional_edges(WAIT, resume_checked, [DECIDE, WAIT])
             chain = [DECIDE] + [e["id"] for e in then] + [END]
