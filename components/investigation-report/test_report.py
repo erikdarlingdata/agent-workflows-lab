@@ -740,19 +740,23 @@ class CaseTests(unittest.TestCase):
                 self.assertEqual(kept, clean and output["submit"]["verdict"] != "needs_person")
 
     def test_no_fixed_text_the_step_sends_holds_an_apostrophe(self):
-        # The composed submit of every case, not a list of the sentences in report.py: a sentence that is built from a
-        # status word or a number is checked as it goes out, and a sentence that no case reaches is not in the folder.
+        # The composed submit of every case, not a list of the sentences in report.py: a sentence built from a status
+        # word or a number is checked as it goes out. A rule that fires beside a clean gate and number check (the agent
+        # gave no verdict, the write-up did not say every part was read) is composed but not sent, because the agent's
+        # text goes out instead, so each case is run twice: as it is, and with the agent's text refused, which sends every
+        # sentence that the case composes.
         fixed = 0
         for name, case in CASES:
-            output = report.evaluate(copy.deepcopy(case["input"]))
-            submit = output.get("submit")
-            if submit is None or summary_is_the_agents(submit, case["input"]):
-                continue
-            fixed += 1
-            with self.subTest(case=name):
-                self.assertEqual(apostrophe_problems(submit), [])
-        self.assertGreater(fixed, 50, "too few cases send the fixed text for this test to mean anything")
-        for text in (report.CLOSING, report.SHORT_FIXED_TEXT, report.GENERIC_PART, report.GENERIC_TOOL, report.GENERIC_FIELD):
+            for refused in (False, True):
+                with mock.patch.object(report, "agent_text_allowed", (lambda *args, **kwargs: False) if refused else REAL["agent_text_allowed"]):
+                    submit = report.evaluate(copy.deepcopy(case["input"])).get("submit")
+                if submit is None or (not refused and summary_is_the_agents(submit, case["input"])):
+                    continue
+                fixed += 1
+                with self.subTest(case=name, agent_text_refused=refused):
+                    self.assertEqual(apostrophe_problems(submit), [])
+        self.assertGreater(fixed, 100, "too few cases send the fixed text for this test to mean anything")
+        for text in (report.CLOSING, report.SHORT_FIXED_TEXT, report.NO_PARTS_TEXT, report.GENERIC_PART, report.GENERIC_TOOL, report.GENERIC_FIELD):
             self.assertFalse(any(mark in text for mark in APOSTROPHES), text)
 
     def test_a_crash_inside_the_step_makes_no_report(self):
