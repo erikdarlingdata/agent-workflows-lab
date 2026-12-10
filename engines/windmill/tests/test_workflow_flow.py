@@ -203,7 +203,7 @@ def continue_problems(flow):
 HAND = json.loads((FLOW_DIR / "flow.json").read_text(encoding="utf-8"))
 CALL_FILES = ("runner_step.py", "lite_call.py")
 # What the builder decides for a call by the step or the tool, as the hand flow does not: the body, and the raise of a step with tries.
-NOT_COMPARED = {"body", "arguments", "raise_when_unreachable", "max_body_bytes"}  # max_body_bytes: the size check of #212, which the hand flow does not make
+NOT_COMPARED = {"body", "arguments", "raise_when_unreachable", "max_body_bytes", "answer_only"}  # max_body_bytes: the size check of #212, which the hand flow does not make. answer_only: GW36, the parsed answer of a tool, which the hand flow's steps read in the MCP form
 
 
 def hand_walk(ms):

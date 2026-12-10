@@ -1555,7 +1555,7 @@ class Walk:
             return given["value"]
         if script == "lite_call.py":
             return self.lite.main(given["tool"], given["arguments"], self.lite_url, "test-lite-token", 5,
-                                  **{k: given[k] for k in ("is_error_fails",) if k in given})
+                                  **{k: given[k] for k in ("is_error_fails", "answer_only") if k in given})
         if script == "runner_step.py":
             return WALK_RUNNER[given["step"]]
         raise AssertionError(f"the walk cannot run {m['id']}, a step of {script}")

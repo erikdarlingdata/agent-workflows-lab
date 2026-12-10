@@ -210,11 +210,9 @@ class OnCallWalk(Walk):
 
     def lite_read(self, given):
         result = self.lite.main(given["tool"], given["arguments"], self.env["url"], d.TOKEN, 60,
-                                **{k: given[k] for k in ("is_error_fails",) if k in given})
-        # The flow gets the MCP result as lite_call.py gives it (the content list, its text parsed), and the row records the tool's own
-        # answer, the single parsed text block, which is what the driver's call of Lite records.
-        texts = [b.get("text") for b in result.get("content") or [] if isinstance(b, dict) and b.get("type") == "text"]
-        answer = texts[0] if len(texts) == 1 and isinstance(texts[0], dict) else result
+                                **{k: given[k] for k in ("is_error_fails", "answer_only") if k in given})
+        # GW36: the flow gets the tool's parsed answer, which is what the driver's call of Lite records.
+        answer = result
         self.calls.append({"step": "lite:" + given["tool"], "body": copy.deepcopy(given["arguments"]), "answer": answer, "continue": None})
         self.order.append("lite:" + given["tool"])
         return answer
@@ -266,6 +264,7 @@ def play(node, case, graph=True, ledger=None, **options):
     """One run of the case through the driver's play(): with the built flow in place of run_flow, or the driver's own run. Returns the
     row and the order of the run's steps and ledger calls."""
     seen = []
+    ENDS[:] = []
     if not graph:
         return d.play(case, ledger=ledger, **options), seen
     options.setdefault("execution_id", uuid.uuid4().hex)  # a Windmill job id: letters and digits only once the hyphens are out
@@ -279,6 +278,7 @@ def play(node, case, graph=True, ledger=None, **options):
         except (Stopped, RuntimeError) as problem:  # a stop that fails the run ends the job here, after finish_run when it started
             if not isinstance(problem, Stopped) and "stopped the run" not in str(problem):
                 raise
+            ENDS[:] = [str(problem)[:200]]
         seen[:] = walk.order
         return {"calls": walk.calls, **walk.run_end(), "run_key": f"{FLOW_ENGINE}:{execution_id}"}
 
@@ -337,6 +337,9 @@ def succeeded_before():
     return ledger
 
 
+# The message of the stop that ended the last run of the flow, for the text of a problem.
+ENDS = []
+
 # The report folder of driver-write-fails: setUpClass makes a file at that path, so oncall-write-report fails.
 WRITE_BLOCKED = {}
 
@@ -380,8 +383,8 @@ def check(node, name):
             got, seen = fixture_run(node, name)
     except Exception as e:
         return f"the run raised {type(e).__name__}: {str(e)[:200]} at {traceback.format_exc().splitlines()[-3].strip()[:120]}"
-    return (first_difference(for_file(engine_neutral(want, REFERENCE_ENGINE)), for_file(engine_neutral(got, FLOW_ENGINE)))
-            or order_problem(seen))
+    found = first_difference(for_file(engine_neutral(want, REFERENCE_ENGINE)), for_file(engine_neutral(got, FLOW_ENGINE)))
+    return (found + f" [the flow ended with: {ENDS[0]}]" if found and ENDS else found) or order_problem(seen)
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")

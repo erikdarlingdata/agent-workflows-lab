@@ -226,7 +226,9 @@ class Builder:
         if "step" in e:
             return self.runner(mid, e["step"], self.body(e.get("in"), scope, now_id), e.get("tries", 1))
         transforms = {"tool": static(e["tool"]), "arguments": js(self.body(e.get("in"), scope, now_id)),
-                      "timeout_seconds": static(TOOL_SECONDS), **{k: static(v) for k, v in LITE.items()}}
+                      "timeout_seconds": static(TOOL_SECONDS), **{k: static(v) for k, v in LITE.items()},
+                      # GW36 (#148): a tool answers its parsed answer, as LangGraph's lite() does, and not the MCP result
+                      "answer_only": static(True)}
         if e["tool"] in ERROR_FAILS:
             transforms["is_error_fails"] = static(True)
         return self.script(mid, f"Lite {e['tool']}", "lite_call.py", transforms, continue_on_error=True)
