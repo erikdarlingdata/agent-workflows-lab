@@ -52,9 +52,14 @@ from flow_support import (
 SCHEDULE = json.loads((WINDMILL / "f" / "lab" / "morning_check_daily.schedule.json").read_text(encoding="utf-8"))
 
 
-def schedule_problems(schedule=None):
+def schedule_problems(schedule=None, flow=None):
     schedule = SCHEDULE if schedule is None else schedule
+    flow = built_flow("morning-check") if flow is None else flow
     problems = []
+    # PR 279 review L1: every key of the args is an input of the built flow. A renamed run input would leave the schedule
+    # sending a key the flow does not read, and run_window.py reads a missing trigger as manual.
+    inputs = flow["schema"]["properties"]
+    problems += [f"the schedule sends {key!r}, which is not an input of the built flow" for key in schedule.get("args", {}) if key not in inputs]
     cron = N8N_NODES["Every day at 07:00 UTC"]["parameters"]["rule"]["interval"][0]["expression"]
     hour, minute = CONFIG["schedule_at_utc"].split(":")
     if cron != f"{int(minute)} {int(hour)} * * *":
@@ -328,6 +333,15 @@ class Plants(unittest.TestCase):
         self.assertEqual(schedule_problems(), [])
         self.assertNotEqual(schedule_problems(dict(SCHEDULE, enabled=True)), [])
         self.assertNotEqual(schedule_problems(dict(SCHEDULE, schedule="0 0 6 * * *")), [])
+
+    def test_a_run_input_renamed_in_the_workflow_file_fails_the_schedule_check(self):
+        text = BUILT_FILES["morning-check"].read_text(encoding="utf-8")
+        renamed = text.replace('"rerun", "trigger"]', '"rerun", "trigger_kind"]').replace('"$run.trigger"', '"$run.trigger_kind"')
+        self.assertEqual(text.count('"$run.trigger"'), 1)
+        self.assertNotEqual(renamed, text)
+        flow = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_the_schedule").build(json.loads(renamed))
+        self.assertNotEqual(schedule_problems(flow=flow), [])
+        self.assertEqual(schedule_problems(), [])
 
     def test_the_file_check_finds_an_address_and_a_key(self):
         with tempfile.TemporaryDirectory() as folder:

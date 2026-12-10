@@ -129,6 +129,11 @@ def loop_problems(flow):
     return problems
 
 
+WAIT_CHECK_BODY = "({ authorization: null, body: results.answer?.body, requests: results.wait_for_approval?.requests })"
+WAIT_END_INPUTS = {"answer_body": "results.answer?.body", "check_resume": "results.check_resume",
+                   "requests": "results.wait_for_approval?.requests", "resume_url": "results.wait_for_approval?.resume_url"}
+
+
 def wait_problems(flow):
     """The suspend loop of the README: wait_for_approval (suspended, retried only when the runner gave no answer), answer,
     check_resume, wait_end (ends the loop on resumed or deadline_passed)."""
@@ -150,6 +155,16 @@ def wait_problems(flow):
         problems.append("wait_end does not end the loop on resumed or deadline_passed")
     if loops[0]["value"].get("skip_failures") is not False:
         problems.append("the wait loop skips failures")
+    # PR 279 review M1 and M2: the checks of the hand flow that the built flow had no rule for. A wait that goes on after its
+    # last try would not fail the run on a refused rebuild, and the loop must read the requests and the link of the wait, not
+    # those of the first build: check_resume compares the `aud` of a token with the resume_url of the requests it is given.
+    if wait.get("continue_on_error") is True:
+        problems.append("wait_for_approval goes on after its last try (continue_on_error), and it must fail the run")
+    check_body = transforms(mods["check_resume"]).get("body", {}).get("expr")
+    if check_body != WAIT_CHECK_BODY:
+        problems.append(f"check_resume does not get the answer body and the requests of the wait: {str(check_body)[:80]!r}")
+    end_in = {k: transforms(end).get(k, {}).get("expr") for k in WAIT_END_INPUTS}
+    problems += [f"wait_end {k} is {end_in[k]!r} and not {want!r}" for k, want in WAIT_END_INPUTS.items() if end_in[k] != want]
     return problems
 
 
@@ -1307,6 +1322,38 @@ class RuleCases(unittest.TestCase):
 
     def test_plant_a_wait_that_never_ends_is_caught_by_the_wait_rule(self):
         self.assertTrue(self.planted(lambda f: find(f, "wait_end").pop("stop_after_if"), wait_problems))
+
+    def first_requests(self, flow):
+        """The requests of the first build, as the wait reads them: the `first` input of wait_for_approval holds the path."""
+        first = transforms(find(flow, "wait_for_approval"))["first"]["expr"]
+        return re.search(r"requests: ([^,]+\?\.output\?\.requests)", first).group(1)
+
+    def test_plant_a_wait_that_goes_on_after_its_last_try_is_caught_by_the_wait_rule(self):
+        self.assertTrue(self.planted(lambda f: find(f, "wait_for_approval").update(continue_on_error=True), wait_problems))
+
+    def test_a_wait_with_continue_on_error_false_has_no_problem(self):
+        self.assertEqual(self.planted(lambda f: find(f, "wait_for_approval").update(continue_on_error=False), wait_problems), [])
+
+    def test_plant_check_resume_given_the_requests_of_the_first_build_is_caught_by_the_wait_rule(self):
+        def first(flow):
+            body = transforms(find(flow, "check_resume"))["body"]
+            body["expr"] = body["expr"].replace("results.wait_for_approval?.requests", self.first_requests(flow))
+        self.assertTrue(self.planted(first, wait_problems))
+
+    def test_plant_wait_end_given_the_requests_of_the_first_build_is_caught_by_the_wait_rule(self):
+        def first(flow):
+            transforms(find(flow, "wait_end"))["requests"]["expr"] = self.first_requests(flow)
+        self.assertTrue(self.planted(first, wait_problems))
+
+    def test_plant_wait_end_reading_requests_old_is_caught_by_the_wait_rule(self):
+        def old(flow):
+            transforms(find(flow, "wait_end"))["requests"]["expr"] = "results.wait_for_approval?.requests_old"
+        self.assertTrue(self.planted(old, wait_problems))
+
+    def test_plant_wait_end_given_the_link_of_the_run_is_caught_by_the_wait_rule(self):
+        def run_link(flow):
+            transforms(find(flow, "wait_end"))["resume_url"]["expr"] = "results.engine_run?.output?.resume_url"
+        self.assertTrue(self.planted(run_link, wait_problems))
 
     def test_plant_a_stop_that_skips_the_report_is_caught_by_the_stop_rule(self):
         def skip(flow):
