@@ -212,8 +212,22 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
     has no plants and its engine is langgraph. `request` is added to the request of the run (the schedule case's trigger)."""
     calls, order = [], []
     before = len(ledger.calls)  # a ledger that outlives an earlier run holds its calls
+    paths, unbuilt = set(), []  # as run_flow of the driver keeps them: the objects in the answers of d.PATH_SOURCES, and the keys that are not one
+
+    def remember(output):
+        stack = [output]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, (dict, list)) and id(item) not in paths:
+                paths.add(id(item))
+                stack.extend(item.values() if isinstance(item, dict) else item)
 
     def step(name, body, tries=1):
+        # #147 part 10c: a body that a workflow file can build holds, under each key of d.FILE_PATHS, an object of an earlier answer or
+        # null. The same identity rule as the driver's, so a finding that the graph builds in code (equal as a value) is a difference of the row.
+        for key in d.FILE_PATHS.get(name, ()):
+            if body.get(key) is not None and id(body[key]) not in paths:
+                unbuilt.append(f"{name}.{key}")
         edit = env["case"].body_edit
         if edit and edit[0] == name:
             body = edit[1](copy.deepcopy(body))
@@ -237,6 +251,8 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
             # A runner answer that is not 200 is not a stop: LangGraph's Runner hands the refusal body over, and the graph takes its
             # `output` (null), as the driver's step does (round 1 of PR 247, field-1 M1).
         calls.append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc.get("continue")})
+        if name in d.PATH_SOURCES:
+            remember(doc["output"])
         return doc
 
     def lite(tool, arguments):
@@ -258,7 +274,7 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
         if entry["call"]["call"] == "finish_run":
             entry["call"]["report"] = copy.deepcopy((values.get("finish_input") or {}).get("report"))
     ORDERS.append({"order": order, "calls": [c["step"] for c in calls], "sets": copy.deepcopy(values.get("sets"))})
-    return {"calls": calls, **end}
+    return {"calls": calls, **end, **({"unbuilt": unbuilt} if unbuilt else {})}
 
 
 def schedule_problem():

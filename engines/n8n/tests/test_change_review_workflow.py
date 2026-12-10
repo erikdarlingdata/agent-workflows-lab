@@ -207,7 +207,11 @@ def compare_row(got, name, case, options):
     want = d.play(case, **options)
     if d.compact(want) != PARITY["cases"][name]:
         return [f"the reference driver no longer makes the row of parity.json: {oncall.where(d.compact(want), PARITY['cases'][name])}"]
-    return oncall.differences(name, got, want)
+    problems = oncall.differences(name, got, want)
+    # #249: the files of the notes are compared as the text they are, not as the documents they hold: a number that JavaScript wrote as 300
+    # where the driver wrote 300.0 is a note whose text differs by engine, and the compare above reads both as 300.
+    return problems or [f"notes {path}: the text of the file differs from the driver's (#249)" for path in sorted(want["notes"])
+                        if got["notes"].get(path) != want["notes"][path]]
 
 
 SCHEDULED = ["noted", "changes-not-watched-read", "server-list-failed"]  # a start_run at each of the three nodes that send one
