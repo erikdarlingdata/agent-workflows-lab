@@ -444,6 +444,9 @@ SIGNED_ROWS = {
     "requests": ("={{ " + AFTER + "?.output?.requests }}", "array"),
     "jwt_payload": ("={{ $('Check resume').last().json.output?.jwt_payload }}", "object"),
     "authorization": (f"={{{{ {LAST}.headers.authorization ?? ('Bearer ' + (typeof {LAST}.body === 'string' ? JSON.parse({LAST}.body) : {LAST}.body).token) }}}}", "string"),
+    # GW26: all five keys of decide on every path (the hand graph and the Windmill decide input send them)
+    "resume_check": ("={{ $('Check resume').last().json.output ?? null }}", "object"),
+    "wait_ran_out": ("={{ false }}", "boolean"),
 }
 NO_ANSWER_ROWS = {
     "requests": SIGNED_ROWS["requests"],
@@ -501,6 +504,29 @@ def tries_problems(export, doc=DOC):
     problems += [f"{n['name']} has maxTries {n.get('maxTries')}, and n8n makes 2 to 5" for n in export["nodes"]
                  if n.get("retryOnFail") and not 2 <= n.get("maxTries", 0) <= 5]
     return problems
+
+
+def resume_link_problems(export, doc=DOC):
+    """The resume link of the file is the one that n8n gives the run: each `$resume_url` of the file is read from
+    `$execution.resumeUrl` in the export, and the export holds no link of its own (a path with /resume/ in it is the LangGraph form,
+    which does not resume a Wait of n8n). The offline run hands the export the fixture's link, so a link built by hand from the
+    execution id gives the same row there: this rule is what tells them apart."""
+    wanted = json.dumps(doc).count("$resume_url")
+    text = json.dumps([n["parameters"] for n in export["nodes"]])
+    problems = []
+    if wanted == 0:
+        problems.append("the file reads no $resume_url, so there is no link to check")
+    if text.count("$execution.resumeUrl") < wanted:
+        problems.append(f"the export reads $execution.resumeUrl {text.count('$execution.resumeUrl')} times for {wanted} $resume_url of the file")
+    if "/resume/" in text:
+        problems.append("the export holds a /resume/ link of its own")
+    return problems
+
+
+def hand_built_link(names, export):
+    """P5 of the review: `$resume_url` as the LangGraph form built from the execution id, in place of `$execution.resumeUrl`."""
+    text = json.dumps(export["nodes"]).replace("$execution.resumeUrl", "'http://127.0.0.1:5678/langgraph/morning-check/resume/' + String($execution.id)")
+    export["nodes"][:] = json.loads(text)
 
 
 ONE_DOC = copy.deepcopy(DOC)
@@ -619,7 +645,14 @@ PLANTS = [
                           e["connections"]["Wait for approval"]["main"][0].append({"node": NO_ANSWER, "type": "main", "index": 0})))),
     ("Decide input, no answer without wait_ran_out (#576)", approval_problems,
      edited(lambda n, e: n[NO_ANSWER]["parameters"]["assignments"]["assignments"].__delitem__(-1))),
+    ("Decide input, signed without resume_check (GW26)", approval_problems,
+     edited(lambda n, e: n[SIGNED]["parameters"]["assignments"]["assignments"].__delitem__(-2))),
+    ("Decide input, signed without wait_ran_out (GW26)", approval_problems,
+     edited(lambda n, e: n[SIGNED]["parameters"]["assignments"]["assignments"].__delitem__(-1))),
+    ("Decide input, signed that reads wait_ran_out from the Wait (GW26)", approval_problems,
+     edited(lambda n, e: [row.update(value="={{ $('Wait for approval').isExecuted }}") for row in n[SIGNED]["parameters"]["assignments"]["assignments"] if row["name"] == "wait_ran_out"])),
     ("Decide fed by the signed input alone", approval_problems, edited(cut(NO_ANSWER, "decide"))),
+    ("a resume link built by hand, not $execution.resumeUrl", resume_link_problems, edited(hand_built_link)),
     ("a retry that was dropped", tries_problems, edited(lambda n, e: [n["write"].pop("retryOnFail"), n["write"].pop("maxTries")])),
     ("a tries of 6 written as it stands", tries_problems, edited(lambda n, e: n["write"].update(maxTries=6))),
     ("a tries of 1 written as a retry", tries_of_one_problems, edited(lambda n, e: n["write"].update(retryOnFail=True, maxTries=1, waitBetweenTries=2000)), ONE_EXPORT),
@@ -977,7 +1010,7 @@ class Plants(unittest.TestCase):
         for rule in (step_id_problems, never_error_problems, call_problems, wait_limit_problems, webhook_problems, loop_problems,
                      wait_problems, stop_problems_of_parts, if_problems, wired_problems, gate_problems, refused_loop_problems,
                      header_problems, webhook_path_problems, go_on_body_problems, continued_problems, for_each_problems, item_read_problems,
-                     happy_problems, report_stop_problems, parts_stop_problems, approval_problems, tries_problems, tries_of_one_problems):
+                     happy_problems, report_stop_problems, parts_stop_problems, approval_problems, tries_problems, tries_of_one_problems, resume_link_problems):
             self.assertIn(rule, rules, rule.__name__)
 
     def test_the_webhook_list_of_the_hand_test_names_the_generated_export(self):
