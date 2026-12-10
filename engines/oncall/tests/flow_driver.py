@@ -12,8 +12,10 @@ finish_run. Every step is the real step. What the driver stands in for:
 
 The ledger run starts right after the claim answers claimed (Lite's claim is the lock, R2), so a poll with no open request and a
 refused claim, and any error before the claim, make no ledger call and end clean with no finish_run (R1). Where R1 and R5
-have no word, the driver names its own outcome: `investigation_failed` (the investigation step could not run), `ledger_failed`,
-`submit_in_progress` (begin_step answered in_progress or stale) and `step_failed` (a step gave no output). A step that the
+have no word, the driver names its own outcome: `ledger_failed` and `submit_in_progress` (begin_step answered in_progress or stale).
+`investigation_failed` is the own outcome of oncall-investigation-check, the step that stops the run after the investigation (GW33
+point 4 on #148). A step that gave no output is the runner-made stop {status error, outcome null} (GW33 point 3), as a file's
+stop record makes it. A run that goes through sends finish_run with `stop: null`, as a file's flow does (GW33 point 1). A step that the
 runner timed out or could not start makes run_step answer with a status other than 200, and the driver raises: no ledger call follows,
 so a begun key stays begun.
 
@@ -126,11 +128,19 @@ class LedgerStub:
         key = body["run_key"]
         if key not in self.runs:
             raise LedgerError("50021 no such run")
+        # The word is picked as the ledger step picks it: from `stop` and `report` (part 3), or the old form's run_status as given.
+        if any(k in body for k in ledger_step.NEW_FORM_FIELDS):
+            try:
+                run_status = ledger_step.pick_run_status(body, body.get("workflow_name", "morning-check"))[0]
+            except ValueError as e:
+                raise LedgerError("50000 " + str(e))
+        else:
+            run_status = body["run_status"]
         started = [k for k, s in self.steps.items() if s["run_key"] == key and s["status"] == "started"]
-        if body["run_status"] in ("succeeded", "incomplete") and started:
+        if run_status in ("succeeded", "incomplete") and started:
             raise LedgerError("50022 the run has a started step")
-        self.runs[key] = body["run_status"]
-        return {"status": "ok", "changed": 1}
+        self.runs[key] = run_status
+        return {"status": "ok", "changed": 1, "run_status": run_status}
 
 
 class Case:
@@ -257,10 +267,11 @@ def clean_stop(out):
 
 
 def log_entry(answer, bare=False):
-    """What the driver writes in `collection_logs` for one log read, from the whole answer of the runner: the collection_log of its
+    """What an entry of `collection_logs` holds for one log read, from the whole answer of the runner: the collection_log of its
     output when that is given (a non-empty one: an empty object, list or text is none, as step_records.collection_logs_of reads it),
-    else the text of #192, step_records.failed_log. The n8n export is compared with this over many answers (#218). `bare` is the
-    plant: the sentence with no stop line, as the flow wrote it before #210."""
+    else the text of #192, step_records.failed_log. The driver does not write it any more (it sends the keyed `logs`, GW32 on
+    #148). It stays for the morning check's n8n test, which compares the n8n export with it over many answers (#218). `bare` is
+    the plant: the sentence with no stop line, as the flow wrote it before #210."""
     log = answer.get("output") if isinstance(answer, dict) else None
     given = log.get("collection_log") if isinstance(log, dict) else None
     if bare:
@@ -274,7 +285,7 @@ def run_flow(env, ledger, execution_id, plants=()):
     run_key = execution_id if "bare_run_key" in plants else f"{ENGINE}:{execution_id}"
     config = oc.load_config()
     run = {"calls": [], "outcome": None, "run_status": None, "run_key": run_key}
-    state = {"started": False}
+    state = {"started": False, "report": None}
 
     def step_doc(name, body):
         http_status, doc = step_runner.run_step(env["steps"][name], name, json.dumps(body).encode("utf-8"), ROOT,
@@ -293,25 +304,36 @@ def run_flow(env, ledger, execution_id, plants=()):
         except LedgerError:
             return None
 
-    def finish(run_status, outcome):
+    def finish(step_name, status, outcome, went_on=False):
+        """Ends the run with finish_run in the form of part 3 (GW32 on #148): `stop` is {step, status, outcome} and `report` is the
+        whole answer of investigation-report, or null when the run stopped before it (GW22a), and the ledger step picks the word
+        (ledger_step.pick_run_status, which the stub calls). A run of this driver has one stop, so the stop that finish_run gets is
+        that one (GW23: with more than one, the first failure, else the first clean stop). `step_name` is the step that stopped.
+        `went_on` is the run that went through: every entry went on, so a file's flow sends `stop: null` (GW33 point 1), and the
+        run's own outcome stays the word of the last step (submitted)."""
         if "success_end_always" in plants:
-            run_status = "succeeded"
+            status, outcome = "ok", "submitted"
+        end_of(status, outcome)  # records the stop for the test that checks each end against the ledger step
         run["outcome"] = outcome
         if not state["started"]:
             return run  # a stop before the claim answered claimed: there is no run row to end
-        answer = ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": run_status})
+        body = {"call": "finish_run", "workflow_name": WORKFLOW,
+                "stop": None if went_on else {"step": step_name, "status": status, "outcome": outcome}, "report": state["report"]}
+        if "finish_run_run_status" in plants:  # the plant: the old form, the word chosen here instead of the stop and the report
+            body = {"call": "finish_run", "workflow_name": WORKFLOW, "run_status": oc.ledger_end(status, outcome)}
+        answer = ledger_call(body)
         # The answer is read, as the answer of change-review's cr_ledger.read_answer is: anything but {status: ok} is a refusal.
         ended = answer is not None if "finish_run_refusal_ignored" in plants else isinstance(answer, dict) and answer.get("status") == "ok"
         if ended:
-            run["run_status"] = run_status
+            run["run_status"] = answer.get("run_status")
         else:
             run["outcome"] = "ledger_failed"  # the run row is not known to have ended: no run status is recorded
-            run["message"] = f"finish_run {run_status} was not answered ok, so the run status is not recorded"
+            run["message"] = f"finish_run for the stop {outcome} was not answered ok, so the run status is not recorded"
         return run
 
-    def stop(out):
-        out = out or {"status": "error", "outcome": "step_failed"}
-        return finish(end_of(out["status"], out.get("outcome")), out.get("outcome"))
+    def stop(out, step_name):
+        out = out or {"status": "error", "outcome": None}  # a step with no output: the runner-made stop (GW33 point 3)
+        return finish(step_name, out["status"], out.get("outcome"))
 
     lists = []
     for family in config["families"]:
@@ -321,18 +343,20 @@ def run_flow(env, ledger, execution_id, plants=()):
         lists.append(answer)
     pick = step("investigation-request-pick", {"lists": lists, "families": config["families"]})
     if not (pick or {}).get("continue"):
-        return stop(pick)
+        return stop(pick, "investigation-request-pick")
     request_id = pick["request"]["request_id"]
     if env["case"].preclaim:
         lite_call(env, oc.CLAIM_TOOL, {"request_id": request_id, "agent_id": "another-agent"})
     claim_out = step("oncall-claim", {"request_id": request_id})
     if not (claim_out or {}).get("continue"):
-        return stop(claim_out)
+        return stop(claim_out, "oncall-claim")
     claim = claim_out["claim"]
 
     # Lite's claim is the lock (R2), so the run row starts only now: a poll with no open request and a refused claim make no ledger
     # call at all (#131).
-    started = ledger_call({"call": "start_run", "workflow_name": WORKFLOW})
+    # GW21: the keys of start_run. A poll has no scheduled time and no starter to name, and a file that leaves them out sends null for
+    # both, so the ledger step reads the run as manual.
+    started = ledger_call({"call": "start_run", "workflow_name": WORKFLOW, "scheduled_for": None, "started_by": None})
     if started is None and "failed_start_run_goes_on" not in plants:
         run["outcome"] = "ledger_failed"
         return run
@@ -340,25 +364,27 @@ def run_flow(env, ledger, execution_id, plants=()):
     if started is not None and started["decision"] == "already_succeeded":
         run["outcome"] = "already_succeeded"
         if "already_succeeded_fails" in plants:
-            return finish("failed", "already_succeeded")
+            return finish("run-ledger", "error", "already_succeeded")
         return run
 
     window = step("oncall-window", {"claim": claim})
     if not (window or {}).get("continue"):
-        return stop(window)
-    entry = window["entry"]
+        return stop(window, "oncall-window")
+    entry = {k: v for k, v in window["entry"].items() if k != "collection_logs"}
+    logs = []
     for read in window["log_reads"]:
-        # A read whose answer gives no collection_log writes the text of #192 (step_records.failed_log, the one rule of the morning
-        # check): the stop line is read from the whole answer of the runner, not from its output alone (#210).
+        # The keyed `logs` form of part 2a (GW32 on #148), as workflows/morning-check.json sends it: one record {row, log} for each
+        # read, the row being the read's own input and the log the whole answer of the runner. The step keeps the collection_log of
+        # an answer, or writes the text of #192 (step_records.failed_log) from the whole answer when it gives none (#210).
         answer = step_doc("morning-check-read-collection-log", read)
-        entry["collection_logs"][read["collector"]] = log_entry(answer, bare="bare_log_text" in plants)
-    mapped = step("morning-check-lite-to-gate", entry)
+        logs.append({"row": read, "log": answer["output"] if "bare_log_text" in plants else answer})
+    mapped = step("morning-check-lite-to-gate", {**entry, "logs": logs})
     if not (mapped or {}).get("gate_input"):
-        return stop(mapped)
+        return stop(mapped, "morning-check-lite-to-gate")
     gate = step("collection-health-gate", mapped["gate_input"])
     to_finding = step("investigation-request-to-finding", {"claim": claim, "max_brief_bytes": config["max_brief_bytes"]})
     if not (to_finding or {}).get("continue"):
-        return stop(to_finding)
+        return stop(to_finding, "investigation-request-to-finding")
 
     investigation = number_check = None
     if (gate or {}).get("continue") is True or "gate_ignored" in plants:
@@ -367,22 +393,34 @@ def run_flow(env, ledger, execution_id, plants=()):
         model = env["case"].model or model_text(67300)  # only a plant that skips the gate gets here with no answer written
         (env["models"] / f"{finding['id']}.json").write_text(json.dumps(model(finding)), encoding="utf-8")
         investigation = step("investigation-step", to_finding["finding"])
-        if (investigation or {}).get("continue") is not True and (investigation or {}).get("status") in ("error", "precondition", None):
-            return stop({"status": (investigation or {}).get("status") or "error", "outcome": "investigation_failed"})
+        # GW33 point 4: the stop at the investigation is a step of its own (the rule moved out of this driver), sent the body that a
+        # file sends for the path `investigation.output`: the output itself, or null when the step gave no output (the runner's
+        # answer has the key `output` with null then, so the path gives null and the key stays).
+        if "investigation_check_skipped" in plants:  # the plant: the driver stops at investigation-step itself, as before the step
+            if (investigation or {}).get("continue") is not True and (investigation or {}).get("status") in ("error", "precondition", None):
+                return stop({"status": (investigation or {}).get("status") or "error", "outcome": "investigation_failed"}, "investigation-step")
+        else:
+            check = step("oncall-investigation-check", {"investigation": investigation})
+            if (check or {}).get("continue") is not True:
+                return stop(check, "oncall-investigation-check")
         if "unavailable_skips_report" in plants and (investigation or {}).get("status") == "unavailable":
-            return finish("failed", "investigation_unavailable")  # the plant: an unavailable answer ends the run with no report
+            return finish("investigation-step", "unavailable", "investigation_unavailable")  # the plant: an unavailable answer ends the run with no report
         if "not_collected_skips_report" in plants and (investigation or {}).get("status") == "not_collected":
-            return finish("failed", "investigation_not_collected")  # the plant: a not_collected answer ends the run with no report
+            return finish("investigation-step", "not_collected", "investigation_not_collected")  # the plant: a not_collected answer ends the run with no report
         if investigation.get("continue") is True:
-            checked = step("morning-check-check-input", {"finding": {"server": finding["server"], "data": to_finding["page"],
-                                                                     "investigate": to_finding["finding"]},
-                                                         "investigation": investigation})
+            # GW32: the record of the finding is one answer of investigation-request-to-finding (check_finding), a path in a file.
+            record = to_finding["check_finding"]
+            if "check_finding_without_investigate" in plants:
+                record = {k: v for k, v in record.items() if k != "investigate"}
+            checked = step("morning-check-check-input", {"finding": record, "investigation": investigation})
             if (checked or {}).get("continue") is True:
                 number_check = step("number-check", checked["number_check_input"])
-    report = step("investigation-report", {"claim": claim, "gate": gate, "number_check": number_check,
-                                           "investigation": investigation})
+    report_answer = step_doc("investigation-report", {"claim": claim, "gate": gate, "number_check": number_check,
+                                                      "investigation": investigation})
+    state["report"] = report_answer  # GW22a: finish_run sends the report step's whole answer
+    report = report_answer["output"]
     if not (report or {}).get("continue"):
-        return stop(report)
+        return stop(report, "investigation-report")
     write_body = {"request_id": request_id, "report": report["submit"], "request": claim["brief"]["request"]}
     effect = {"call": "begin_step", "step_name": "oncall-submit", "effect_key": f"submit:{request_id}",
               "stale_after_seconds": 300 if "stale_300" in plants else STALE_AFTER_SECONDS,
@@ -392,23 +430,25 @@ def run_flow(env, ledger, execution_id, plants=()):
         submitted = step("oncall-submit", submitting)
         write = step("oncall-write-report", write_body)
         if not (write or {}).get("continue"):
-            return stop(write)
-        return finish(end_of(submitted["status"], submitted.get("outcome")), submitted.get("outcome"))
+            return stop(write, "oncall-write-report")
+        return finish("oncall-submit", submitted["status"], submitted.get("outcome"))
     write = step("oncall-write-report", write_body)
     if not (write or {}).get("continue"):
-        return stop(write)
+        return stop(write, "oncall-write-report")
 
     if "no_effect_key" in plants:
         submitted = step("oncall-submit", submitting)
-        return finish(end_of(submitted["status"], submitted.get("outcome")), submitted.get("outcome"))
+        return finish("oncall-submit", submitted["status"], submitted.get("outcome"))
     began = ledger_call(effect)
     if began is None:
         run["outcome"] = "ledger_failed"
-        return finish("incomplete" if "failed_begin_step_incomplete" in plants else end_of("error", "ledger_failed"), "ledger_failed")
+        if "failed_begin_step_incomplete" in plants:  # the plant: a clean stop with a word of the incomplete table (GW33 point 2)
+            return finish("run-ledger", "ok", "submit_in_progress")
+        return finish("run-ledger", "error", "ledger_failed")
     if began["decision"] == "already_done" and "already_done_submits" not in plants:
-        return finish(end_of("ok", "already_submitted"), "already_submitted")
+        return finish("run-ledger", "ok", "already_submitted")
     if began["decision"] not in ("go", "already_done"):
-        return finish(end_of("ok", "submit_in_progress"), "submit_in_progress")
+        return finish("run-ledger", "ok", "submit_in_progress")
     submitted = step("oncall-submit", submitting)
     key = {"effect_key": effect["effect_key"], "attempt": began["attempts"]}
 
@@ -426,12 +466,12 @@ def run_flow(env, ledger, execution_id, plants=()):
             if "finish_step_failure_sends_no_finish_run" in plants:  # the plant: the ruling of PR 161, no finish_run
                 run["outcome"] = "ledger_failed"
                 return run
-            return finish(end_of("error", "ledger_failed"), "ledger_failed")
+            return finish("run-ledger", "error", "ledger_failed")
         return None
 
     outcome = (submitted or {}).get("outcome")
     if (submitted or {}).get("continue") is True:
-        return finish_the_step("finished") or stop(submitted)
+        return finish_the_step("finished") or finish("oncall-submit", submitted["status"], outcome, went_on=True)
     # The effect key is freed (finish_step failed) only when the report surely did not go: Lite refused it, did not serve the tool, or
     # the input was bad, so no call was made. Any other end (a failed call, a step that gave no output, a step that died after Lite
     # answered) may have reached Lite, so the key stays begun (README of run-ledger: no finish_step after an outcome that is not
@@ -446,8 +486,8 @@ def run_flow(env, ledger, execution_id, plants=()):
     if "failed_submit_finishes_step" in plants and outcome == "submit_failed":
         freed = True
     if freed:
-        return finish_the_step("failed") or stop(submitted)
-    return stop(submitted)
+        return finish_the_step("failed") or stop(submitted, "oncall-submit")
+    return stop(submitted, "oncall-submit")
 
 
 def normalized(value, execution_id, tmp):
@@ -479,7 +519,7 @@ def read_text(path):
 
 
 def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submit=False, reports=None, refused_submit=False,
-         dying_submit=False, declined_submit=None, read_gives=None):
+         dying_submit=False, declined_submit=None, read_gives=None, silent_investigation=False):
     """Runs the case once from a fresh replay and returns its row of the fixture. `after` is a function of (env, ledger) that runs
     a flow first on the same replay (the second run of a night), and the row is the run that follows it. `dead_submit` points
     oncall-submit at a port that nothing listens on, so its call fails (outcome submit_failed). `refused_submit` points it at a
@@ -489,7 +529,8 @@ def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submi
     `declined_submit` ("not_served" or "bad_input") runs oncall-submit through submit_declines.py: it makes no call, and its answer
     is submit_not_served or bad_input (the two ends that free the effect key besides submit_refused). `read_gives` ("line" or "none")
     runs morning-check-read-collection-log through read_gives.py: the read stops with no collection_log, and the answer has a stop
-    line (a message) or none, so the text of a failed log read (#192, #210) shows in the entry that goes to the gate."""
+    line (a message) or none, so the text of a failed log read (#192, #210) shows in the entry that goes to the gate.
+    `silent_investigation` runs investigation-step through silent_step.py, a step that gives no output (GW33 points 3 and 4)."""
     import uuid
     execution_id = execution_id or str(uuid.uuid4())
     ledger = ledger or LedgerStub()
@@ -497,6 +538,8 @@ def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submi
         other = None
         if dying_submit:
             env["steps"]["oncall-submit"] = {**env["steps"]["oncall-submit"], "command": ["python", "engines/oncall/tests/submit_dies.py"]}
+        if silent_investigation:
+            env["steps"]["investigation-step"] = {**env["steps"]["investigation-step"], "command": ["python", "engines/oncall/tests/silent_step.py"]}
         if read_gives:
             env["steps"]["morning-check-read-collection-log"] = {
                 **env["steps"]["morning-check-read-collection-log"],

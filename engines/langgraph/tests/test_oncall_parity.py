@@ -125,10 +125,6 @@ def run_graph(env, ledger, execution_id, module, seen, timed_out=()):
         config = module.run_config(execution_id)
         graph.invoke({"started": False}, config, durability="sync")
         end = module.run_end(graph.get_state(config).values)
-    windows = [c for c in calls if c["step"] == "oncall-window"]
-    gates = [c for c in calls if c["step"] == "morning-check-lite-to-gate"]
-    if windows and gates and windows[0]["answer"]:
-        windows[0]["answer"]["entry"]["collection_logs"] = copy.deepcopy(gates[0]["body"]["collection_logs"])
     seen[:] = order
     return {"calls": calls, **end}
 
@@ -270,6 +266,9 @@ DRIVER_CASES = {
     "driver-log-read-none": ("submitted-report", d.LedgerStub, {"read_gives": "none"}),
     "driver-write-fails": ("submitted-report", d.LedgerStub, WRITE_BLOCKED),
     "driver-window-stop": ("window-stop", d.LedgerStub, {}),
+    # GW33 points 3 and 4: investigation-step gives no output, so oncall-investigation-check gets {"investigation": null} and stops
+    # the run with its own word, and the stop is the one of the step oncall-investigation-check.
+    "driver-silent-investigation": ("submitted-report", d.LedgerStub, {"silent_investigation": True}),
 }
 
 THREAD_CASE = "thread-check"
@@ -317,13 +316,14 @@ SUBMIT_504 = "graph-submit-504"
 
 def submit_504_problem(module):
     """The runner's 504 of oncall-submit. The reference driver raises on it, so the graph's row is checked against the end that
-    engines/langgraph/README.md names: step_failed, start_run and begin_step and then finish_run failed, no finish_step (the key
-    stays begun until its stale limit), nothing submitted, and the local report step and the submit the last two steps."""
+    engines/langgraph/README.md names: the runner-made stop (outcome null, GW33 point 3), start_run and begin_step and then
+    finish_run failed, no finish_step (the key stays begun until its stale limit), nothing submitted, and the local report step
+    and the submit the last two steps."""
     row, seen = play(case_named("submitted-report"), module, ledger=d.LedgerStub(), timed_out=("oncall-submit",))
-    want = {"outcome": "step_failed", "run_status": "failed", "ledger": ["start_run", "begin_step", "finish_run"],
+    want = {"outcome": None, "run_status": "failed", "ledger": ["start_run", "begin_step", "finish_run"],
             "finish_run": "failed", "submitted": None, "last steps": ["oncall-write-report", "oncall-submit"]}
     got = {"outcome": row["outcome"], "run_status": row["run_status"], "ledger": [c["call"]["call"] for c in row["ledger"]],
-           "finish_run": row["ledger"][-1]["call"].get("run_status") if row["ledger"] else None,
+           "finish_run": row["ledger"][-1]["answer"].get("run_status") if row["ledger"] else None,
            "submitted": row["submit_file"], "last steps": [c["step"] for c in row["calls"]][-2:]}
     return first_difference(want, got) or order_problem(seen)
 
@@ -366,15 +366,15 @@ PLANTS = {
     "finish_run before finish_step": ([('        finished = ledger(s, {"call": "finish_step",',
                                         '        ledger(s, {"call": "finish_run", "workflow_name": WORKFLOW, "run_status": "succeeded"})\n'
                                         '        finished = ledger(s, {"call": "finish_step",')], "submitted-report"),
-    "a clean stop ends failed": ([('    return {"run_status": oc.ledger_end(o.get("status"), o.get("outcome")),',
-                                   '    return {"run_status": "failed" if o.get("continue") is False and o.get("status") in ("ok", "empty")'
-                                   ' else oc.ledger_end(o.get("status"), o.get("outcome")),')], "driver-submit-in-progress"),
-    "already_submitted ends failed": ([('            return stopped({"status": "ok", "continue": False, "outcome": "already_submitted"})',
-                                        '            return {"end": {"run_status": "failed", "outcome": "already_submitted"}}')],
+    "a clean stop ends failed": ([('    return {"step": step_name, "status": o.get("status"), "outcome": o.get("outcome")}',
+                                   '    return {"step": step_name, "status": "error" if o.get("continue") is False and o.get("status") in'
+                                   ' ("ok", "empty") else o.get("status"), "outcome": o.get("outcome")}')], "driver-submit-in-progress"),
+    "already_submitted ends failed": ([('            return stopped({"status": "ok", "continue": False, "outcome": "already_submitted"}, "run-ledger")',
+                                        '            return {"end": {"step": "run-ledger", "status": "error", "outcome": "already_submitted"}}')],
                                       "driver-already-submitted"),
     "a node branches on verdict": ([('        r = s["report"]\n',
                                      '        r = s["report"]\n        if r["submit"].get("verdict") == "needs_person":\n'
-                                     '            return stopped({"status": "ok", "continue": False, "outcome": "no_request"})\n')],
+                                     '            return stopped({"status": "ok", "continue": False, "outcome": "no_request"}, "investigation-report")\n')],
                                    "collector-gap"),
     "investigation-report without tool_data": ([('        return {"investigation": inv, "number_check": number_check}',
                                                  '        return {"investigation": {k: v for k, v in inv.items() if k != "tool_data"}'
@@ -396,12 +396,26 @@ PLANTS = {
     "the reference's run key prefix": ([('ENGINE = "langgraph"\n', 'ENGINE = "step-runner"\n')], "submitted-report"),
     "take_over_stale as True": ([('"take_over_stale": 1}', '"take_over_stale": True}')], "submitted-report"),
     "the stale limit as 900.0": ([("STALE_AFTER_SECONDS = 900\n", "STALE_AFTER_SECONDS = 900.0\n")], "submitted-report"),
-    "a window stop ends with no finish_run": ([("            return stopped(output_of(answer))\n        w = output_of(answer)\n",
+    "a window stop ends with no finish_run": ([('            return stopped(output_of(answer), "oncall-window")\n        w = output_of(answer)\n',
                                                 '            return {"run": {**s["run"], "outcome": (output_of(answer) or {}).get("outcome")},'
                                                 ' "done": True}\n        w = output_of(answer)\n')], "driver-window-stop"),
-    "the text of a failed log read is dropped": ([("    return given or step_records.failed_log(answer)\n", "    return given\n")],
+    # The log of each record is the whole answer of the runner, so lite-to-gate reads the stop line (#210). The output alone has none.
+    "the text of a failed log read is dropped": ([('"log": step("morning-check-read-collection-log", read)}',
+                                                   '"log": (step("morning-check-read-collection-log", read) or {}).get("output")}')],
                                                  "driver-log-read-line"),
-    "a failed local write goes on to the submit": ([('            return stopped(output_of(answer))\n        return {"written": True}\n',
+    # GW32: lite-to-gate gets the keyed logs of part 2a. The plant sends the old entry (collection_logs by collector) and no logs.
+    "lite-to-gate gets the old entry form": ([('        mapped = output_of(step("morning-check-lite-to-gate", {**entry, "logs": logs}))',
+                                               '        old = {r["row"]["collector"]: ((r["log"] or {}).get("output") or {}).get("collection_log") for r in logs}\n'
+                                               '        mapped = output_of(step("morning-check-lite-to-gate", {**entry, "collection_logs": old}))')],
+                                             "submitted-report"),
+    # GW32: the record of check-input without `investigate`.
+    "the check-input record leaves out investigate": ([('{"finding": t["check_finding"], "investigation": inv}',
+                                                        '{"finding": {k: v for k, v in t["check_finding"].items() if k != "investigate"},'
+                                                        ' "investigation": inv}')], "submitted-report"),
+    # GW32: finish_run sends the old form, a word the graph chose, in place of {stop, report}.
+    "finish_run sends run_status": ([('"stop": None if s.get("went_on") else end,\n                           "report": s.get("report_answer")})',
+                                     '"run_status": oc.ledger_end(end["status"], end["outcome"])})')], "submitted-report"),
+    "a failed local write goes on to the submit": ([('            return stopped(output_of(answer), "oncall-write-report")\n        return {"written": True}\n',
                                                      '            pass\n        return {"written": True}\n')], "driver-write-fails"),
     "the attempt of finish_step is always 1": ([('"attempt": began.get("attempts"),', '"attempt": 1,')], "driver-stale-takeover"),
     "a refused finish_run is read as ok": ([("        if ended is not None:\n", "        if True:\n")], "driver-finish-run-fails"),
@@ -413,6 +427,18 @@ PLANTS = {
                                              '            return {"run": run, "started": True, "end": {"run_status": "succeeded",'
                                              ' "outcome": "already_succeeded"}}\n')], "driver-already-succeeded"),
     "the thread check removed": ([("    bad_thread = thread_refused(a.thread)\n", "    bad_thread = None\n")], THREAD_CASE),
+    # GW33 point 1: a run that goes through sends finish_run with stop null. The plant sends the stop of the submit, as before.
+    "the success end sends the submit's stop": ([('"stop": None if s.get("went_on") else end,', '"stop": end,')], "submitted-report"),
+    # GW33 point 4: the wiring keeps its own investigation check (status error, precondition or none) and skips the new step.
+    "the wiring keeps its own investigation check": ([('            check = step("oncall-investigation-check", {"investigation": inv})\n'
+                                                       '            if not mc.goes_on(check):\n'
+                                                       '                return stopped(output_of(check), "oncall-investigation-check")\n',
+                                                       '            if not mc.goes_on(answer) and (inv or {}).get("status") in ("error", "precondition", None):\n'
+                                                       '                return stopped({"status": (inv or {}).get("status") or "error", "outcome": "investigation_failed"},'
+                                                       ' "investigation-step")\n')], "driver-silent-investigation"),
+    # GW33 point 3: a step with no output stops with the word step_failed, in place of the runner-made stop (outcome null).
+    "a step with no output stops step_failed": ([('    o = o or {"status": "error", "outcome": None}\n',
+                                                  '    o = o or {"status": "error", "outcome": "step_failed"}\n')], SUBMIT_504),
     "a timed-out submit is read as sent": ([('        if mc.goes_on(answer):\n            step_status = "finished"\n',
                                              '        if mc.goes_on(answer) or answer.get("exit_code", 0) is None:\n'
                                              '            step_status = "finished"\n')], SUBMIT_504),

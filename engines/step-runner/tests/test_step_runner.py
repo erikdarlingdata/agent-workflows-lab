@@ -1601,7 +1601,7 @@ class StepsFile(unittest.TestCase):
             "morning-check-lite-to-gate", "morning-check-read-collection-log",
             "morning-check-run-ledger", "morning-check-run-window", "morning-check-variants-input",
             "morning-check-write-report", "morning-check-write-report-with-ledger", "number-check",
-            "oncall-claim", "oncall-submit", "oncall-window", "oncall-write-report", "query-variants",
+            "oncall-claim", "oncall-investigation-check", "oncall-submit", "oncall-window", "oncall-write-report", "query-variants",
             "query-variants-check", "run-ledger"])
 
     def test_bad_entries_are_refused(self):
