@@ -335,8 +335,11 @@ jobs:
       # job has one result for all its Pythons, so the names the plan asked for are looked up here. filter=all lists the jobs of every
       # attempt, so a rerun of the failed jobs alone (an attempt that holds ci-ok only) still lists the jobs that passed in the first
       # attempt, and ci_select.py takes each name's entry from its highest run_attempt (#667).
-      # It reads again, every 10 seconds and up to 6 reads in all, while a job other than ci-ok has no conclusion in its latest attempt:
-      # every other job is a need of ci-ok, so a missing conclusion there is the API lagging the results of the jobs ci-ok needs (#667).
+      # It reads again, every 10 seconds and up to 19 reads in all (18 waits, 3 minutes), while a job other than ci-ok has no conclusion
+      # in its latest attempt: every other job is a need of ci-ok, so a missing conclusion there is the API lagging the results of the
+      # jobs ci-ok needs (#667). 6 reads (50 seconds) was not enough: a run had every leg green and the API still gave one leg no
+      # conclusion after 50 seconds, so ci-ok failed a green run. ci-ok starts only after every leg has finished, so the longer
+      # wait costs nothing on a run that is done (#264).
       # The file keeps the format of one read, so ci_select.py stays strict: a job with no result after the last read still fails ci-ok.
       - name: List the jobs of the run
         shell: bash
@@ -374,7 +377,7 @@ jobs:
           reads=1
           gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100&filter=all" > "$jobs_file"
           pending=$(count_pending)
-          while [ "$pending" -gt 0 ] && [ "$reads" -lt 6 ]; do
+          while [ "$pending" -gt 0 ] && [ "$reads" -lt 19 ]; do
             sleep 10
             reads=$((reads + 1))
             gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100&filter=all" > "$jobs_file"

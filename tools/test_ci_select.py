@@ -1831,7 +1831,10 @@ def jobs_step_problems(text):
         ("lag then full", [lagging, full], 2, ["10"], ["jobs list read 2: 0 jobs with no result yet"], full),
         ("lag twice then full", [lagging, lagging, full], 3, ["10", "10"],
          ["jobs list read 2: 1 jobs with no result yet", "jobs list read 3: 0 jobs with no result yet"], full),
-        ("lag on every read", [lagging] * 6 + [full], 6, ["10"] * 5, [f"jobs list read {n}: 1 jobs with no result yet" for n in range(2, 7)], lagging),
+        # 7 lagging reads is more than the cap of 6 reads this step had before #264, and the full list on the 8th read is read.
+        ("lag on the first 7 reads then full", [lagging] * 7 + [full], 8, ["10"] * 7,
+         [f"jobs list read {n}: 1 jobs with no result yet" for n in range(2, 8)] + ["jobs list read 8: 0 jobs with no result yet"], full),
+        ("lag on every read", [lagging] * 19 + [full], 19, ["10"] * 18, [f"jobs list read {n}: 1 jobs with no result yet" for n in range(2, 20)], lagging),
     )
     problems = []
     for label, reads, want_reads, want_sleeps, want_out, want_file in scenarios:
@@ -1845,11 +1848,12 @@ def jobs_step_problems(text):
     return problems
 
 
-def case_the_step_that_lists_the_jobs_reads_again_while_a_job_has_no_result_and_stops_at_6_reads(m):
+def case_the_step_that_lists_the_jobs_reads_again_while_a_job_has_no_result_and_stops_at_19_reads(m):
     """The step of ci-ok that lists the jobs of the run, run under bash -e -o pipefail with a gh that serves prepared answers in
     turn and a sleep that does not wait: a first read with every job done is the only read, a job other than ci-ok with no result reads
-    again after a 10 second sleep until none is left, a list that lags on every read stops at 6 reads and 5 sleeps with exit 0 (ci_select.py
-    then fails the job with no result), the file is the last read, and every read pages the jobs of all attempts with filter=all (#667)."""
+    again after a 10 second sleep until none is left, a list that lags on every read stops at 19 reads and 18 sleeps with exit 0 (ci_select.py
+    then fails the job with no result), a list that lags on the first 7 reads is read to its full list on the 8th, the file is the
+    last read, and every read pages the jobs of all attempts with filter=all (#667, #264)."""
     return jobs_step_problems(workflow_text())
 
 
@@ -3212,9 +3216,9 @@ WORKFLOW_PLANTS = [
 # (name, the text of the workflow that it replaces, the text that goes in): a plant of the step that lists the jobs of the run is
 # caught by the case of that step, which names the scenario that goes wrong.
 JOBS_STEP_PLANTS = [
-    ("the read is not repeated", 'while [ "$pending" -gt 0 ] && [ "$reads" -lt 6 ]; do', "while false; do"),
-    ("the reads are not capped", '[ "$reads" -lt 6 ]', '[ "$reads" -lt 60 ]'),
-    ("the reads stop one early", '[ "$reads" -lt 6 ]', '[ "$reads" -lt 5 ]'),
+    ("the read is not repeated", 'while [ "$pending" -gt 0 ] && [ "$reads" -lt 19 ]; do', "while false; do"),
+    ("the reads are not capped", '[ "$reads" -lt 19 ]', '[ "$reads" -lt 60 ]'),
+    ("the reads stop one early", '[ "$reads" -lt 19 ]', '[ "$reads" -lt 18 ]'),
     ("the wait between reads is dropped", "            sleep 10\n", ""),
     ("the first read lists the latest attempt only",
      'reads=1\n          gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100&filter=all"',
@@ -3406,7 +3410,7 @@ class Cases(unittest.TestCase):
 
     def test_every_plant_of_the_jobs_step_is_caught_by_its_case(self):
         text = workflow_text()
-        case = CASES_BY_NAME["case_the_step_that_lists_the_jobs_reads_again_while_a_job_has_no_result_and_stops_at_6_reads"]
+        case = CASES_BY_NAME["case_the_step_that_lists_the_jobs_reads_again_while_a_job_has_no_result_and_stops_at_19_reads"]
         module = load(SOURCE.read_text(encoding="utf-8"))
         if os.name == "nt" and (shutil.which("bash") is None or "system32" in shutil.which("bash").lower()):
             self.skipTest("the step runs on ubuntu, and this Windows machine has no bash of its own on the PATH")
