@@ -11,26 +11,36 @@ under `ledger` and never under `calls`. The whole row is compared: the calls wit
 file the submit wrote, the local .md and .json, the ledger calls and answers, the outcome, the run status and the run key.
 
 The one allowed difference is the engine prefix of the run key: `langgraph:` here and `step-runner:` in the fixture (the amended R2
-on #126). engine_neutral() is the one place that normalizes it, on both sides, file names included. Like the n8n wiring test, the
+on #126). engine_neutral() is the one place that normalizes it, file names included: `step-runner:` on the reference side only and
+the literal `langgraph:` on the graph side only (never the module's ENGINE), so a graph that used the reference's prefix differs.
+Values are compared with their types, so True is not 1 and 900.0 is not 900 (the ledger step refuses both). Like the n8n wiring
+test, the
 window answer of a run is recorded with the collection logs that the graph sent to morning-check-lite-to-gate, because the driver
 fills them into the dict that it recorded as that answer.
 
-The shapes that no case of the fixture has (a begin_step that answers in_progress or already_done or fails, a submit that declines
-or dies) are cases that run the same night through the driver's own run and through the graph and compare the two whole rows: the
-driver is the reference there, and parity.json is not changed. Each run also gets an order check of the ledger calls against the
-steps: start_run after the claim, begin_step after the local report and before the submit, finish_step after it, finish_run last.
+The shapes that no case of the fixture has (a start_run that fails or answers already_succeeded, a begin_step that answers
+in_progress or already_done or fails, a stale submit key that is taken over, a finish_step or finish_run that fails, a log read that
+fails, a local report that cannot be written, a window that stops on the claim answer, a submit that declines or dies) are cases that
+run the same night through the driver's own run and through the graph and compare the two whole rows: the driver is the reference
+there, and parity.json is not changed. Each run also gets an order check of the ledger calls against the steps: start_run after the
+claim, begin_step after the local report and before the submit, finish_step after it, finish_run last. Two cases run no driver:
+thread-check (main refuses a --thread whose run key the ledger step refuses, before the checkpoint file and any call) and
+graph-submit-504 (the runner's 504 of oncall-submit, on which the driver raises).
 
 PLANTS are defects of the graph, each a text change of oncall.py that is run in place of the module; the named case must fail.
 Every check prints `FLAG <name> PASS|FAIL` (no colon in a name: tools/ci_select.py counts those lines), and the test exits 1
 on any FAIL.
 """
 import copy
+import io
 import json
+import os
 import re
 import sys
+import tempfile
 import traceback
 import types
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -45,13 +55,16 @@ import oncall as graph_flow  # noqa: E402
 FIXTURE = json.loads(d.PARITY.read_text(encoding="utf-8"))
 SECOND_RUN = "second-run-no-open-request"
 REQUEST_ID = json.loads((d.NIGHT_DIR / "investigation.json").read_text(encoding="utf-8"))["request_id"]
-RUN_KEY_ENGINE = re.compile(r"\b(?:langgraph|step-runner)(?::|%3A)(?=<execution_id>|setup-run\b)")
+# The engine prefixes of the run key, as literals: never the module's ENGINE, so a graph that uses the reference's prefix differs.
+REFERENCE_ENGINE, GRAPH_ENGINE = "step-runner", "langgraph"
 
 
-def engine_neutral(value):
-    """The one place that normalizes the engine prefix of the run key (langgraph: of the graph, step-runner: of the fixture and the
-    driver) to `<engine>:`, in every string of the row, file names included. A run key with no prefix keeps none, so it differs."""
-    return json.loads(RUN_KEY_ENGINE.sub("<engine>:", json.dumps(value)))
+def engine_neutral(value, engine):
+    """The one place that normalizes the engine prefix of the run key to `<engine>:`, in every string of the row, file names
+    included, for one side only: REFERENCE_ENGINE on the fixture's and the driver's row, GRAPH_ENGINE on the graph's. A run key
+    with no prefix, or with the other side's, keeps it, so it differs."""
+    rule = re.compile(r"\b" + re.escape(engine) + r"(?::|%3A)(?=<execution_id>|setup-run\b)")
+    return json.loads(rule.sub("<engine>:", json.dumps(value)))
 
 
 def ledger_answer(ledger, body):
@@ -64,12 +77,23 @@ def ledger_answer(ledger, body):
     return {"status": answer.get("status"), "continue": answer.get("status") == "ok", "output": answer, "exit_code": 0}
 
 
-def run_graph(env, ledger, execution_id, module, seen):
+def run_graph(env, ledger, execution_id, module, seen, timed_out=()):
     """flow_driver.run_flow's place: one run of the graph `module` (oncall, or a planted copy). `seen` gets the order of the run:
-    each step and each ledger call by name, in the order they were made."""
+    each step and each ledger call by name, in the order they were made. A step named in `timed_out` is held until the step
+    runner kills it at its limit, and the graph gets the runner's 504 answer, as morning_check.Runner hands it over."""
     calls, order = [], []
 
     def step(name, body, tries=1):
+        if name in timed_out:
+            held = {**env["steps"][name], "command": ["python", "-c", "import threading; threading.Event().wait()"],
+                    "timeout_seconds": 1}
+            http_status, doc = d.step_runner.run_step(held, name, json.dumps(body).encode("utf-8"), d.ROOT,
+                                                      config_path=env["step_configs"].get(name, env["runner_config"]))
+            if http_status != 504:
+                raise RuntimeError(f"step {name} gave {http_status}, not the runner's 504")
+            calls.append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc.get("continue")})
+            order.append(name)
+            return doc
         if name == module.LEDGER_STEP:
             order.append("ledger:" + str(body.get("call")))
             return ledger_answer(ledger, copy.deepcopy(body))
@@ -109,7 +133,7 @@ def run_graph(env, ledger, execution_id, module, seen):
     return {"calls": calls, **end}
 
 
-def play(case, module=None, graph=True, ledger=None, **options):
+def play(case, module=None, graph=True, ledger=None, timed_out=(), **options):
     """One run of the case through the driver's play(): with the graph in place of run_flow, or the driver's own run."""
     seen = []
     if not graph:
@@ -118,15 +142,32 @@ def play(case, module=None, graph=True, ledger=None, **options):
     reference = d.run_flow
     # play() and second_run_setup() call the module's run_flow, so the graph takes its place for this run only (no unittest.mock:
     # tools/ci_select.py reads an import of unittest as a unittest file).
-    d.run_flow = lambda env, led, execution_id, plants=(): run_graph(env, led, execution_id, module, seen)
+    d.run_flow = lambda env, led, execution_id, plants=(): run_graph(env, led, execution_id, module, seen, timed_out)
     try:
         return d.play(case, ledger=ledger, **options), seen
     finally:
         d.run_flow = reference
 
 
+def without_composed_at(night_dir):
+    """The claim answer with no brief.composed_at, so oncall-window answers bad_input: a stop at the window."""
+    def drop(item):
+        if isinstance(item, dict):
+            item.pop("composed_at", None)
+            for value in item.values():
+                drop(value)
+        elif isinstance(item, list):
+            for value in item:
+                drop(value)
+    d.edit_json(night_dir / "claim_investigation_request.json", drop)
+
+
+# The cases of the driver-against-graph runs that d.CASES does not hold (parity.json is not changed).
+EXTRA_CASES = [d.Case("window-stop", mutate=without_composed_at)]
+
+
 def case_named(name):
-    return next(c for c in d.CASES if c.name == name)
+    return next(c for c in d.CASES + EXTRA_CASES if c.name == name)
 
 
 def fixture_run(name, module=None):
@@ -153,7 +194,7 @@ def first_difference(want, got, path="row"):
         if len(want) != len(got):
             return f"{path}: {len(want)} items in the reference, {len(got)} from the graph"
         return None
-    if want != got:
+    if type(want) is not type(got) or want != got:
         return f"{path}: reference {json.dumps(want)[:160]} graph {json.dumps(got)[:160]}"
     return None
 
@@ -180,11 +221,12 @@ def order_problem(seen):
     return None
 
 
-def preloaded(status):
-    """A ledger whose effect key submit:<request_id> another run holds (started, not stale) or finished."""
+def preloaded(status, began=0.0):
+    """A ledger whose effect key submit:<request_id> another run holds (started; stale when it began more than the stale limit
+    ago) or finished."""
     def make():
         ledger = d.LedgerStub()
-        ledger.steps[f"submit:{REQUEST_ID}"] = {"status": status, "run_key": "step-runner:other-run", "attempts": 1, "began": 0.0,
+        ledger.steps[f"submit:{REQUEST_ID}"] = {"status": status, "run_key": "step-runner:other-run", "attempts": 1, "began": began,
                                                 "stale_after": d.STALE_AFTER_SECONDS}
         return ledger
     return make
@@ -198,6 +240,20 @@ def failing(call):
     return make
 
 
+ALREADY_RUN = "already-run-1"
+
+
+def succeeded_before():
+    """A ledger whose runs hold both run keys of the execution id ALREADY_RUN as succeeded, so start_run answers already_succeeded."""
+    ledger = d.LedgerStub()
+    for engine in (REFERENCE_ENGINE, GRAPH_ENGINE):
+        ledger.runs[f"{engine}:{ALREADY_RUN}"] = "succeeded"
+    return ledger
+
+
+# The report folder of driver-write-fails: main() makes a file at that path when the test starts, so oncall-write-report fails.
+WRITE_BLOCKED = {}
+
 # The driver-against-graph cases: name -> (case, the ledger it starts from, the options of flow_driver.play).
 DRIVER_CASES = {
     "driver-submit-in-progress": ("submitted-report", preloaded("started"), {}),
@@ -205,12 +261,81 @@ DRIVER_CASES = {
     "driver-begin-step-fails": ("submitted-report", failing("begin_step"), {}),
     "driver-submit-declines": ("submitted-report", d.LedgerStub, {"declined_submit": "not_served"}),
     "driver-submit-dies": ("submitted-report", d.LedgerStub, {"dying_submit": True}),
+    "driver-start-run-fails": ("submitted-report", failing("start_run"), {}),
+    "driver-already-succeeded": ("submitted-report", succeeded_before, {"execution_id": ALREADY_RUN}),
+    "driver-finish-step-fails": ("submitted-report", failing("finish_step"), {}),
+    "driver-finish-run-fails": ("submitted-report", failing("finish_run"), {}),
+    "driver-stale-takeover": ("submitted-report", preloaded("started", began=-1000.0), {}),
+    "driver-log-read-line": ("submitted-report", d.LedgerStub, {"read_gives": "line"}),
+    "driver-log-read-none": ("submitted-report", d.LedgerStub, {"read_gives": "none"}),
+    "driver-write-fails": ("submitted-report", d.LedgerStub, WRITE_BLOCKED),
+    "driver-window-stop": ("window-stop", d.LedgerStub, {}),
 }
+
+THREAD_CASE = "thread-check"
+# --thread values that main refuses (an empty one, and a run key langgraph:<thread> that VALUE_RULE refuses) and that it takes.
+THREADS_REFUSED = ["", "poll 1", "poll/1", "a" * 191, "caf\u00e9", "\u017f", "\u212a", "poll\n1"]
+THREADS_TAKEN = ["abc", "2026-12-10T06:00:00Z", "a" * 190]
+
+
+def thread_problem(module):
+    """main() refuses each thread of THREADS_REFUSED with one stopped line that names --thread and exit 1, before the checkpoint
+    file and before build (so no step is called, the claim included), and takes each of THREADS_TAKEN on to the checkpoint file
+    (it then stops at the key file, which is missing)."""
+    built = []
+
+    def build(*args):
+        built.append(args)
+        raise AssertionError("build was reached")
+
+    token = os.environ.pop("LITE_MCP_TOKEN", None)
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            for i, thread in enumerate(THREADS_REFUSED + THREADS_TAKEN):
+                checkpoints = Path(folder) / f"checkpoints-{i}.sqlite"
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = module.main(["run", "--checkpoints", str(checkpoints), "--thread", thread, "--lite-url",
+                                        "http://127.0.0.1:9/", "--key-file", str(Path(folder) / "no-key")], build=build)
+                lines = out.getvalue().splitlines()
+                stopped = json.loads(lines[0]).get("stopped") if len(lines) == 1 else None
+                refused, shown = thread in THREADS_REFUSED, json.dumps(thread)[:40]
+                if code != 1 or not isinstance(stopped, str):
+                    return f"thread {shown}: exit {code}, {len(lines)} lines"
+                if refused != ("--thread" in stopped):
+                    return f"thread {shown} {'taken' if refused else 'refused'}: {stopped[:160]}"
+                if refused == checkpoints.exists() or built:
+                    return f"thread {shown}: checkpoint file made {checkpoints.exists()}, build reached {bool(built)}"
+    finally:
+        if token is not None:
+            os.environ["LITE_MCP_TOKEN"] = token
+    return None
+
+
+SUBMIT_504 = "graph-submit-504"
+
+
+def submit_504_problem(module):
+    """The runner's 504 of oncall-submit. The reference driver raises on it, so the graph's row is checked against the end that
+    engines/langgraph/README.md names: step_failed, start_run and begin_step and then finish_run failed, no finish_step (the key
+    stays begun until its stale limit), nothing submitted, the local report written, the submit the last step."""
+    row, seen = play(case_named("submitted-report"), module, ledger=d.LedgerStub(), timed_out=("oncall-submit",))
+    want = {"outcome": "step_failed", "run_status": "failed", "ledger": ["start_run", "begin_step", "finish_run"],
+            "finish_run": "failed", "submitted": None, "report written": True, "last step": "oncall-submit"}
+    got = {"outcome": row["outcome"], "run_status": row["run_status"], "ledger": [c["call"]["call"] for c in row["ledger"]],
+           "finish_run": row["ledger"][-1]["call"].get("run_status") if row["ledger"] else None,
+           "submitted": row["submit_file"], "report written": row["report_md"] is not None,
+           "last step": row["calls"][-1]["step"] if row["calls"] else None}
+    return first_difference(want, got) or order_problem(seen)
 
 
 def check(name, module=None):
     """One case: the graph's row against the fixture's (or the driver's own run), and the order check. Returns a problem or None."""
     try:
+        if name == THREAD_CASE:
+            return thread_problem(module or graph_flow)
+        if name == SUBMIT_504:
+            return submit_504_problem(module)
         if name in DRIVER_CASES:
             case, ledger, options = DRIVER_CASES[name]
             want, _ = play(case_named(case), graph=False, ledger=ledger(), **options)
@@ -220,7 +345,8 @@ def check(name, module=None):
             got, seen = fixture_run(name, module)
     except Exception as e:  # a planted graph may raise; the case then fails with the error
         return f"the run raised {type(e).__name__}: {str(e)[:200]} at {traceback.format_exc().splitlines()[-3].strip()[:120]}"
-    return first_difference(engine_neutral(want), engine_neutral(got)) or order_problem(seen)
+    return (first_difference(engine_neutral(want, REFERENCE_ENGINE), engine_neutral(got, GRAPH_ENGINE))
+            or order_problem(seen))
 
 
 # name -> ([(text of oncall.py, its planted text), ...], the case that must fail)
@@ -268,6 +394,29 @@ PLANTS = {
                                         "driver-submit-declines"),
     "a dead submit frees the key": ([('        elif (submitted or {}).get("outcome") in FREED_AFTER:', "        elif True:")],
                                     "driver-submit-dies"),
+    "the reference's run key prefix": ([('ENGINE = "langgraph"\n', 'ENGINE = "step-runner"\n')], "submitted-report"),
+    "take_over_stale as True": ([('"take_over_stale": 1}', '"take_over_stale": True}')], "submitted-report"),
+    "the stale limit as 900.0": ([("STALE_AFTER_SECONDS = 900\n", "STALE_AFTER_SECONDS = 900.0\n")], "submitted-report"),
+    "a window stop ends with no finish_run": ([("            return stopped(output_of(answer))\n        w = output_of(answer)\n",
+                                                '            return {"run": {**s["run"], "outcome": (output_of(answer) or {}).get("outcome")},'
+                                                ' "done": True}\n        w = output_of(answer)\n')], "driver-window-stop"),
+    "the text of a failed log read is dropped": ([("    return given or step_records.failed_log(answer)\n", "    return given\n")],
+                                                 "driver-log-read-line"),
+    "a failed local write goes on to the submit": ([('            return stopped(output_of(answer))\n        return {"written": True}\n',
+                                                     '            pass\n        return {"written": True}\n')], "driver-write-fails"),
+    "the attempt of finish_step is always 1": ([('"attempt": began.get("attempts"),', '"attempt": 1,')], "driver-stale-takeover"),
+    "a refused finish_run is read as ok": ([("        if ended is not None:\n", "        if True:\n")], "driver-finish-run-fails"),
+    "a refused finish_step goes on": ([("        if finished is None:\n", "        if False:\n")], "driver-finish-step-fails"),
+    "a failed start_run goes on": ([('        if started is None:\n            run["outcome"] = "ledger_failed"\n'
+                                     '            return {"run": run, "done": True}\n', "        if started is None:\n            started = {}\n")],
+                                   "driver-start-run-fails"),
+    "already_succeeded sends finish_run": ([('            return {"run": run, "started": True, "done": True}\n',
+                                             '            return {"run": run, "started": True, "end": {"run_status": "succeeded",'
+                                             ' "outcome": "already_succeeded"}}\n')], "driver-already-succeeded"),
+    "the thread check removed": ([("    bad_thread = thread_refused(a.thread)\n", "    bad_thread = None\n")], THREAD_CASE),
+    "a timed-out submit is read as sent": ([('        if mc.goes_on(answer):\n            step_status = "finished"\n',
+                                             '        if mc.goes_on(answer) or answer.get("exit_code", 0) is None:\n'
+                                             '            step_status = "finished"\n')], SUBMIT_504),
 }
 
 
@@ -286,7 +435,15 @@ def planted(name):
 
 
 def main(argv):
-    names = list(FIXTURE["cases"]) + list(DRIVER_CASES)
+    with tempfile.TemporaryDirectory() as folder:
+        blocked = Path(folder) / "reports"
+        blocked.write_text("a file where the report folder goes\n", encoding="utf-8")
+        WRITE_BLOCKED["reports"] = str(blocked)
+        return run_checks(argv)
+
+
+def run_checks(argv):
+    names = list(FIXTURE["cases"]) + list(DRIVER_CASES) + [THREAD_CASE, SUBMIT_504]
     flags = []
     if "--case" in argv:
         names = [argv[argv.index("--case") + 1]]

@@ -39,6 +39,7 @@ sys.path.insert(0, str(ROOT / "engines" / "oncall"))
 import morning_check as mc  # noqa: E402
 import oc_common as oc  # noqa: E402  (it puts engines/morning-check on the path)
 import step_records  # noqa: E402  (engines/morning-check: the text of a failed log read, #192, #210)
+import ledger_step  # noqa: E402  (engines/morning-check: VALUE_RULE, the rule that every run key meets)
 
 ENGINE = "langgraph"
 WORKFLOW = "oncall"
@@ -267,6 +268,19 @@ def inside_repo(path):
         return False
 
 
+def thread_refused(thread):
+    """The text of the stopped line for a --thread that no poll may run under, else None. The run key langgraph:<thread> goes
+    into every ledger call, and the ledger step refuses a key that does not fullmatch its VALUE_RULE: such a poll would claim
+    the request first and then fail start_run, holding the request for the lease. An empty thread gives the key langgraph:,
+    which VALUE_RULE takes, so every such poll would share one run key."""
+    if not thread:
+        return f"Not run: --thread is empty, so every such poll would share the run key {ENGINE}:"
+    if not ledger_step.VALUE_RULE.fullmatch(f"{ENGINE}:{thread}"):
+        return (f"Not run: --thread gives a run key {ENGINE}:<thread> that the ledger step refuses (its VALUE_RULE: letters, "
+                "digits and : . _ + -, the whole key at most 200 characters)")
+    return None
+
+
 def main(argv=None, build=None):
     """The command line: `run`, one poll on a new thread."""
     build = build or build_graph
@@ -283,6 +297,10 @@ def main(argv=None, build=None):
     p.add_argument("--lite-url", required=True, help="Lite's MCP address (Streamable HTTP); the token is LITE_MCP_TOKEN")
     p.add_argument("--config", help="the on-call config (families, max_brief_bytes); engines/oncall/config.json by default")
     a = p.parse_args(argv)
+    bad_thread = thread_refused(a.thread)
+    if bad_thread:
+        print(json.dumps({"stopped": bad_thread}))
+        return 1
     if inside_repo(a.checkpoints):
         print(json.dumps({"stopped": "Not run: the checkpoint file holds the claim answer, so it lives outside the repo (R10)"}))
         return 1
