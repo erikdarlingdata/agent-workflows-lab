@@ -21,13 +21,14 @@ prints one FLAG line for each point and exits 1 if one fails:
   and stopped after the step morning-check-list-servers), and the real step list_servers.py reads what LiteMCP gave. The
   step's message must be the row's "step_want", else its "want". The step cuts at 200 and writes the escapes again, so it hides
   LiteMCP's own cut at 300 and its own escapes: each isError row is also read straight from LiteMCP, whose message must be what
-  mc_common.shown writes at 300. LiteMCP is the Lite client of every real run of
+  mc_common.shown cuts and escapes at 300 after the token is hidden. LiteMCP is the Lite client of every real run of
   interpreter.py, and this point is what runs it on the generated rows (the hand graph that did is gone, #148).
 """
 
 import hashlib
 import io
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -126,7 +127,9 @@ def error_message(result):
     if not texts:
         return None
     first = texts[0] if isinstance(texts[0], str) else mc.token_walked(texts[0], TOKEN)
-    return mc_common.shown(first, 300, TOKEN)
+    # The token is hidden by token_pattern (the "one_line" rows of the fixture check that), the cut and the escapes are shown's:
+    # mc_common.token_regex reads other forms than token_pattern does, so it is not used here.
+    return mc_common.shown(re.sub(mc.token_pattern(TOKEN), "[hidden]", first, flags=re.IGNORECASE), 300)
 
 
 def lite_message(row):
