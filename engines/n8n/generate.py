@@ -519,7 +519,10 @@ class Builder:
         loop = self.add(f"{name}, loop", "n8n-nodes-base.splitInBatches", 3, {"batchSize": 1, "options": {}})
         self.wire([(split, 0)], loop)
         inner = Scope(name, as_name)
-        rows = [(as_name, expression(f"$('{name}, loop').item.json.{ITEM_FIELD}"), "object")]
+        # The record keeps the item of the loop as it is, {value: element}, which is an object for every element. A row of type object
+        # that held the bare element failed on a real n8n for a text element ("'fam' expects a object but we got 'blocking'"), and a
+        # row of type string would fail an object element. The reads of a record go through `.value` (collect and key below).
+        rows = [(as_name, expression(f"$('{name}, loop').item.json"), "object")]
         record = f"{name}, record"
         self.kinds[name] = "for_each"
         end = self.entries(entry["do"], [(loop, 1)], inner, ("loop", record))
@@ -536,7 +539,8 @@ class Builder:
             records = f"{records}.map((r) => r.{entry['collect']})"
         if keyed:
             key_head, *key_fields = entry["key"].split(".")
-            key = "r." + key_head + "".join("?." + f for f in key_fields)
+            # a key that starts at the `as` name reads the element of the record, which is under `.value`
+            key = "r." + key_head + (f"?.{ITEM_FIELD}" if key_head == as_name else "") + "".join("?." + f for f in key_fields)
             pairs = f"($json.records ?? []).map((r) => [{key}, r.{entry['collect']}])" if "collect" in entry else f"($json.records ?? []).map((r) => [{key}, r])"
             value, kind = f"Object.fromEntries({pairs})", "object"
         else:

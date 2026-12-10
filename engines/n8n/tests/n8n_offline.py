@@ -53,6 +53,94 @@ rl.on('line', (line) => {
 """
 
 
+class SetTypeError(RuntimeError):
+    """The Set node refuses a value that is not of the type of its field: the run stops with this error, as n8n's does."""
+
+
+def _js_number(value):
+    """JavaScript's Number(value) for a value of JSON: a number, or None for NaN."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text == "":
+            return 0
+        try:
+            number = float(text)
+        except ValueError:
+            return None
+        if number in (float("inf"), float("-inf")) or number != number:
+            return None  # not a case of the exports (JavaScript reads "Infinity" as a number, and "inf" and "nan" are not)
+        return int(number) if number == int(number) else number
+    if isinstance(value, list):
+        return 0 if not value else _js_number(value[0]) if len(value) == 1 and not isinstance(value[0], (dict, list)) else None
+    return None
+
+
+def _js_text(value):
+    """JavaScript's String(value) for a value of JSON."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    if isinstance(value, dict):
+        return "[object Object]"
+    if isinstance(value, list):
+        return ",".join("" if v is None else _js_text(v) for v in value)
+    if isinstance(value, float) and value == int(value):
+        return str(int(value))
+    return str(value)
+
+
+def set_value(name, kind, value, version):
+    """What n8n 2.50's Set node (n8n-nodes-base 2.50.7, v2/helpers/utils.js validateEntry, and n8n-workflow 2.50.6, type-validation.js,
+    validateFieldType) makes of a value for a field of type `kind`, without strict mode: null stays null (version 3.2 and later), a
+    string field takes JSON.stringify of an object and String() of anything else, a number, a boolean, an array and an object are parsed
+    from the value when it is not of the type (a text of JSON for an array or an object), and a value that does not parse stops the
+    run: "'<name>' expects a <type> but we got <value>". Only the five types that the generator writes are checked."""
+    if version >= 3.2 and value is None:
+        return None
+    wrong = SetTypeError(f"'{name}' expects a {kind} but we got {json.dumps(value)[:60]}")
+    if kind == "string":
+        return json.dumps(value, separators=(",", ":")) if isinstance(value, (dict, list)) else _js_text(value)
+    if kind == "number":
+        number = _js_number(value)
+        if number is None:
+            raise wrong
+        return number
+    if kind == "boolean":
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.lower() in ("true", "false"):
+            return value.lower() == "true"
+        if not (isinstance(value, str) and value.strip() == "") and _js_number(value) in (0, 1):
+            return _js_number(value) == 1
+        raise wrong
+    if kind == "array":
+        if isinstance(value, list):
+            return value
+        try:
+            parsed = json.loads(_js_text(value))
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, list):
+            return parsed
+        raise wrong
+    if kind == "object":
+        if isinstance(value, dict):
+            return value
+        try:
+            parsed = json.loads(_js_text(value))
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return parsed
+        raise wrong
+    raise NotImplementedError(f"the offline Set check has no rule for the type {kind}")
+
+
 class Evaluator:
     """One long `node` process that evaluates expressions, one line in and one line out."""
 
@@ -126,7 +214,14 @@ class Run:
             for item in items:
                 new = dict(item) if p.get("includeOtherFields") else {}
                 for row in rows:
-                    new[row["name"]] = self.expr(row["value"], item, prev)
+                    value = self.expr(row["value"], item, prev)
+                    if row.get("type"):
+                        try:
+                            value = set_value(row["name"], row["type"], value, node.get("typeVersion", 3.4))
+                        except SetTypeError:
+                            if not p.get("options", {}).get("ignoreConversionErrors"):
+                                raise
+                    new[row["name"]] = value
                 made.append(new)
             return [made]
         if kind == "if":
