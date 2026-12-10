@@ -321,7 +321,7 @@ def failing(call):
     return make
 
 
-ALREADY_RUN = "already-run-1"
+ALREADY_RUN = "alreadyrun1"  # letters and digits: the interpreter takes no other execution id
 
 
 def succeeded_before():
