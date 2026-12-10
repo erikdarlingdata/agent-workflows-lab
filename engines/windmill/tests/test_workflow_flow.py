@@ -821,6 +821,41 @@ class SmokeCases(unittest.TestCase):
         self.assertNotIn("oncall-submit", self.steps(walk))
         self.assertIsNone(self.oncall_ledger(walk)[-1]["report"])
 
+    # ---- #255: an around entry named like a key of the effect's answer (stopped, go_on) is read from the around answers, not shadowed.
+    # The interpreter (engines/langgraph/interpreter.py) gives finish_run `report` = the answer of the entry ledger.report names
+    # (s.get(report_step)), stop null, and the run succeeds; for `go_on` that is what it does today. (It refuses an id `stopped`
+    # before it runs, as an engine node, so for that one the expected values are the ones the `go_on` case gives.)
+    def renamed_submit(self, name):
+        doc = self.oncall_doc(report=name)
+        entry = next(e for e in doc["report"] if e["id"] == "submit")
+        entry["id"] = name
+        effect = next(e for e in doc["report"] if "effect" in e)
+        effect["effect"]["around"] = [name]
+        doc["report"].append({**self.AFTER, "in": f"{name}.output"})
+        return doc
+
+    def check_renamed_submit(self, name):
+        doc = self.renamed_submit(name)
+        walk, problem = self.oncall_run(doc, **{"oncall-submit": self.SUBMITTED})
+        self.assertIsNone(problem)
+        finish = self.oncall_ledger(walk)[-1]
+        self.assertEqual(finish["call"], "finish_run")
+        self.assertEqual(finish["report"], self.SUBMITTED)
+        self.assertIsNone(finish["stop"])
+        self.assertEqual([b for s, b in walk.calls if s == "morning-check-build-findings"][-1], self.SUBMITTED["output"])
+        # begin_step stopped the effect: the entry did not run, and finish_run gets no report
+        done = {"status": "ok", "continue": False, "output": {"status": "ok", "continue": False, "decision": "already_done"}}
+        walk, problem = self.oncall_run(doc, {"begin_step": done}, **{"oncall-submit": self.SUBMITTED})
+        self.assertIsNone(problem)
+        self.assertNotIn("oncall-submit", self.steps(walk))
+        self.assertIsNone(self.oncall_ledger(walk)[-1]["report"])
+
+    def test_an_around_entry_named_stopped_gives_finish_run_its_answer_and_the_run_succeeds(self):
+        self.check_renamed_submit("stopped")
+
+    def test_an_around_entry_named_go_on_gives_finish_run_its_answer_and_the_run_succeeds(self):
+        self.check_renamed_submit("go_on")
+
     def test_a_step_after_the_effect_reads_the_output_of_an_around_entry_and_gets_an_empty_body_when_the_effect_did_not_run(self):
         doc = self.oncall_doc()
         doc["report"].append(self.AFTER)
