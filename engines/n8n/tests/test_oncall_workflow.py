@@ -391,6 +391,10 @@ KNOWN_TYPE_VERSIONS = {"@n8n/n8n-nodes-langchain.mcpClient": 1.1, "n8n-nodes-bas
 # The offline run evaluates each expression in `node`, where process and require exist. The expression of n8n runs in a sandbox
 # that has neither, so the offline run would pass a node that fails in n8n.
 SANDBOX_NAME = re.compile(r"\b(process|require)\b")
+# The live run on n8n 2.50.7 (#133): inside a callback, `$json.logs[i]?.output` read undefined for every i, so each log read
+# became the fixed "gave no answer" text and the gate answered could not check. The same read in node returns the element, so
+# no offline case sees it. The form `($json.logs[i] ?? {}).output` returned the element in n8n, so the export uses it.
+INDEX_THEN_OPTIONAL = re.compile(r"\[\s*[A-Za-z_$][\w$]*\s*\]\s*\?\.")
 
 
 def case_static(wf):
@@ -439,6 +443,8 @@ def case_static(wf):
             problems.append(f"{n['name']}: a step is called with a body")
         if SANDBOX_NAME.search(json.dumps(n["parameters"])):
             problems.append(f"{n['name']}: an expression names process or require, which the sandbox of n8n does not give")
+        if INDEX_THEN_OPTIONAL.search(json.dumps(n["parameters"])):
+            problems.append(f"{n['name']}: an expression reads an index by a name and then uses ?., which n8n 2.50.7 read as undefined")
     reached, todo = set(), ["Run by webhook", "Every minute"]
     while todo:
         name = todo.pop()
@@ -517,7 +523,8 @@ PLANTS = [
     ("the gate is ignored", condition_replace("Gate passed?", "$('Gate').first().json.output?.continue === true", "true"), ("row", "collector-gap")),
     ("the gate is not given to the report", body_replace("Report", "gate: $('Gate').first().json.output ?? null", "gate: null"), ("row", "collector-gap")),
     ("the number check is skipped", reroute("Check passed?", 0, "Report"), ("row", "invented-number")),
-    ("the collection logs are not merged into the entry", body_replace("Lite to gate input", "r.collector, $json.logs[i]?.output?.collection_log ??", "r.collector, null ??"), ("row", "submitted-report")),
+    ("the collection logs are not merged into the entry", body_replace("Lite to gate input", "r.collector, ($json.logs[i] ?? {}).output?.collection_log ??", "r.collector, null ??"), ("row", "submitted-report")),
+    ("a log is read by an index and ?. as n8n 2.50.7 read as undefined", body_replace("Lite to gate input", "($json.logs[i] ?? {}).output?.collection_log", "$json.logs[i]?.output?.collection_log"), ("static", None)),
     ("a refused claim goes on", condition_replace("Claimed?", "$json.output?.continue === true", "true"), ("row", "already-claimed")),
     ("an empty poll goes on", condition_replace("Request picked?", "$json.output?.continue === true", "true"), ("row", "second-run-no-open-request")),
     ("the submit has no effect key", reroute("Report written?", 0, "Submit"), ("row", "submitted-report")),
