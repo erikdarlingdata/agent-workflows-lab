@@ -76,6 +76,7 @@ EARLY = 3600.0
 NEVER = 10 ** 6
 CHECK, DECIDE, WRITE = "approval-check-resume", "morning-check-approval-decide", "morning-check-write-report"
 WAITS = ["wait_for_approval"]
+WORKFLOW = t.ROOT / "workflows" / "morning-check.json"
 
 
 def note(reads, record):
@@ -115,8 +116,9 @@ def engine(argv):
     sys.path.insert(0, str(t.ENGINE))
     import morning_check as m
     clocked(m, ahead, early, reads)
+    import interpreter  # #148 part 9 step 6: the workflow file runs through interpreter.py, over the same morning_check module
     try:
-        return m.main_or_stopped(rest)
+        return interpreter.main(["--workflow", str(WORKFLOW), *rest])
     finally:
         wake = getattr(m, "LISTENER_WAKE", None)
         after = wake.get() if isinstance(wake, contextvars.ContextVar) else (wake or {}).get("ran_out")
@@ -145,8 +147,10 @@ def two(argv):
         return plain(self, name, body, tries)
 
     m.Runner.__call__ = held
+    import interpreter
     done = {}
-    threads = {k: threading.Thread(target=lambda k=k: done.update({k: m.main_or_stopped(args[k])}), daemon=True)
+    threads = {k: threading.Thread(target=lambda k=k: done.update({k: interpreter.main(["--workflow", str(WORKFLOW), *args[k]])}),
+                                   daemon=True)
                for k in args}
     for th in threads.values():
         th.start()
