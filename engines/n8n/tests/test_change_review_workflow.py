@@ -12,8 +12,8 @@ already n8n's. A case that differs prints one FLAG line with the first path that
 What the export does that the driver does in code: the ledger calls go to the run-ledger step (the driver calls its stub), and
 finish_run is sent in its new form (stop, report, outcomes), so the ledger step picks the word by the one table. The test runs
 ledger_step.run_ledger itself over the stub, so the stub holds the calls of the fixture. The two steps that call the ledger themselves
-(change-review-claim and change-review-write-note) run in this process over the same stub, as the driver runs them. The agent steps are
-left out as the driver leaves them (`agent` of change-note is null).
+(change-review-claim and change-review-write-note) run in this process over the same stub, as the driver runs them. The agent steps (12 and 13, #147
+part 10b) run in the export for a verdict that continues, as in the driver, over the recorded model of the case.
 
 The general static rules are those of the on-call test (test_oncall_workflow.static_problems), run here on this export.
 
@@ -450,6 +450,13 @@ PLANTS = [
     # M3: the report that did not go on is dropped from the finish_run body
     ("the run report is always null", row_replace("Report answer", "finish", ": { exit_code: $json.exit_code, output: $json.output }", ": null"),
      ("live", "run report ends with no output")),
+] + [
+    # #147 part 10b, CR6: the agent steps. Each plant changes one rule of them.
+    ("the agent steps run for a verdict that does not continue", condition_replace("Agent runs?", "$json.output?.continue === true", "true"), ("row", "restart-inside-the-span")),
+    ("the note gets agent null after a continuing verdict", body_replace("Note", "agent: $json.agent_out.agent", "agent: null"), ("row", "noted")),
+    ("the number check is skipped and the text kept", both(reroute("Investigation went on?", 0, "Agent, checked"),
+                                                           row_replace("Agent, checked", "agent_out", "$('Number check').first().json.output ?? null",
+                                                                       "{ status: 'ok', continue: true, unsupported: [] }")), ("row", "agent-invented-number")),
 ] + [
     # the general rules
     ("the webhook has no key", lambda wf: node(wf, "Run by webhook")["parameters"].update(authentication="none"), ("static", None)),

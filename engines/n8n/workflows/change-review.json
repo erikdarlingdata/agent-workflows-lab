@@ -2863,6 +2863,315 @@
       ]
     },
     {
+      "name": "Agent runs?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "7e9e3f9b-0e35-5454-8cc1-69e7a37b1475",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5fb3de7f-ce48-5bde-a25d-ab90271c8eef",
+      "position": [
+        7680,
+        360
+      ]
+    },
+    {
+      "name": "Investigation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/investigation-step",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ finding: $('Verdict').first().json.output.finding }) }}",
+        "options": {
+          "timeout": 430000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "15c379c2-f740-54ed-a010-9177b592541e",
+      "position": [
+        7920,
+        360
+      ]
+    },
+    {
+      "name": "Investigation written?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "86eb4950-5bb7-5cbf-a39a-d4355cd1c7b1",
+              "leftValue": "={{ typeof $json.output?.result?.summary === 'string' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "31f51ebd-2ff8-58c2-8004-1cc61f839c02",
+      "position": [
+        8160,
+        360
+      ]
+    },
+    {
+      "name": "Investigation went on?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "aaeeb510-bbbb-5036-83a9-0cfab384c363",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c5ccc6b1-576e-5aa2-be79-7e9e505b1199",
+      "position": [
+        8400,
+        360
+      ]
+    },
+    {
+      "name": "Check input",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-check-input",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ finding: { server: $('Verdict').first().json.output.finding.server, data: $('Verdict').first().json.output.page, investigate: { finding: $('Verdict').first().json.output.finding } }, investigation: $json.output }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "4a4d7ea5-d1a4-51f7-8de0-920f4bddf251",
+      "position": [
+        8640,
+        360
+      ]
+    },
+    {
+      "name": "Check passed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "fe53a117-7569-5b67-987b-b1460509cf6a",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "151ac8dc-e8b7-5b73-9dc6-dae3fc08a9a2",
+      "position": [
+        8880,
+        360
+      ]
+    },
+    {
+      "name": "Number check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/number-check",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.output.number_check_input) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "518ab152-1929-589d-8284-aed694479033",
+      "position": [
+        9120,
+        360
+      ]
+    },
+    {
+      "name": "Agent, none",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c6cc2be9-4ca3-5fd8-b872-c49c7dcca00f",
+              "name": "agent_out",
+              "value": "={{ { agent: null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "0b6b3dd6-85fc-5fce-8430-668ed0f1b8c1",
+      "position": [
+        7920,
+        600
+      ]
+    },
+    {
+      "name": "Agent, no check",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "99330820-e0de-5f64-bed1-a6e6da263251",
+              "name": "agent_out",
+              "value": "={{ { agent: { summary: $('Investigation').first().json.output.result.summary, proposed_fix: $('Investigation').first().json.output.result.proposed_fix?.what ?? null, number_check: null } } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "1d35405d-f4b8-51fc-ad0b-0a428d2a9d67",
+      "position": [
+        8640,
+        600
+      ]
+    },
+    {
+      "name": "Agent, checked",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d36d9853-0d5b-50d2-8020-37e40a518cf4",
+              "name": "agent_out",
+              "value": "={{ { agent: { summary: $('Investigation').first().json.output.result.summary, proposed_fix: $('Investigation').first().json.output.result.proposed_fix?.what ?? null, number_check: $('Number check').first().json.output ?? null } } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "c7312dc0-ead6-5657-8ec3-1976483edefc",
+      "position": [
+        9360,
+        360
+      ]
+    },
+    {
       "name": "Note",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -2871,7 +3180,7 @@
         "url": "http://host.docker.internal:5199/steps/change-note",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ server: $('Server state').first().json.server, as_of: $('Window').first().json.output.as_of, set: $('Set state').first().json.set, gates: $('Analysis').first().json.gates, verdict: $('Verdict').first().json.output, agent: null }) }}",
+        "jsonBody": "={{ JSON.stringify({ server: $('Server state').first().json.server, as_of: $('Window').first().json.output.as_of, set: $('Set state').first().json.set, gates: $('Analysis').first().json.gates, verdict: $('Verdict').first().json.output, agent: $json.agent_out.agent }) }}",
         "options": {
           "timeout": 90000,
           "response": {
@@ -4632,7 +4941,7 @@
       "main": [
         [
           {
-            "node": "Note",
+            "node": "Agent runs?",
             "type": "main",
             "index": 0
           }
@@ -4873,6 +5182,144 @@
         [
           {
             "node": "Run end refused",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent runs?": {
+      "main": [
+        [
+          {
+            "node": "Investigation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Agent, none",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Investigation": {
+      "main": [
+        [
+          {
+            "node": "Investigation written?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Investigation written?": {
+      "main": [
+        [
+          {
+            "node": "Investigation went on?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Agent, none",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Investigation went on?": {
+      "main": [
+        [
+          {
+            "node": "Check input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Agent, no check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check input": {
+      "main": [
+        [
+          {
+            "node": "Check passed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check passed?": {
+      "main": [
+        [
+          {
+            "node": "Number check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Agent, no check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Number check": {
+      "main": [
+        [
+          {
+            "node": "Agent, checked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent, none": {
+      "main": [
+        [
+          {
+            "node": "Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent, no check": {
+      "main": [
+        [
+          {
+            "node": "Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent, checked": {
+      "main": [
+        [
+          {
+            "node": "Note",
             "type": "main",
             "index": 0
           }
