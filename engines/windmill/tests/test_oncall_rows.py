@@ -107,6 +107,9 @@ def first_difference(want, got, path="row"):
         return None
     if is_number(want) and is_number(got):
         return None if want == got else f"{path}: reference {want} flow {got}"
+    if isinstance(want, str) and isinstance(got, str) and want != got:
+        at = next((i for i, (a, b) in enumerate(zip(want, got)) if a != b), min(len(want), len(got)))
+        return f"{path}: first differs at {at}: reference {want[max(0, at - 50):at + 50]!r} flow {got[max(0, at - 50):at + 50]!r}"
     if type(want) is not type(got) or want != got:
         return f"{path}: reference {json.dumps(want)[:160]} flow {json.dumps(got)[:160]}"
     return None
