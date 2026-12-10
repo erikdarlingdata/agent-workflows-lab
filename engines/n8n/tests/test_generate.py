@@ -1181,6 +1181,7 @@ class EffectEntry(unittest.TestCase):
         after a release) is the run's stop, ledger_failed. Any other stop of report keeps the first failure (GW23)."""
         def change(doc):
             next(e for e in doc["parts"] if e["id"] == "gate").pop("on_false")  # a failed gate stops and goes on to the report part
+            next(e for e in doc["parts"] if e["id"] == "sub")["in"] = "w.output"  # pick does not run after the failed gate, so it is not read
             moved = [e for e in doc["parts"] if e["id"] in ("sub", "sub_effect")]
             doc["parts"] = [e for e in doc["parts"] if e not in moved]
             doc["report"] += moved
