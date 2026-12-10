@@ -425,9 +425,10 @@ class Push(unittest.TestCase):
     def test_no_two_functions_or_classes_of_this_file_share_a_name(self):
         source = "\n".join(path.read_text(encoding="utf-8") for path in flow_test_files())
         self.assertEqual(name_problems(source), [])
-        # The plant: the push check of the stop under the name of the check of the flow again, as at ce1d8eb.
-        planted = source.replace("def timed_stop_problems(push):", "def stop_problems(push):")
-        self.assertEqual(name_problems(planted), ["stop_problems is defined 2 times"])
+        # The plant: the timed check of the stop under the name of another check of the stop of push.py again (the flow rule
+        # stop_problems that this plant used to repeat went with the hand flow, #148 part 9).
+        planted = source.replace("def timed_stop_problems(push):", "def windows_stop_problems(push):")
+        self.assertEqual(name_problems(planted), ["windows_stop_problems is defined 2 times"])
 
     @unittest.skipUnless(hasattr(signal, "setitimer"), "the stop on CPU time needs signal.setitimer, which Windows does not have")
     def test_the_timed_checks_stop_a_hide_after_its_cpu_time_and_not_after_its_wall_time(self):
