@@ -332,6 +332,9 @@ def effect_call(doc, call, run_key, settings):
     with `attempts` for finish_step; any other decision is status ok, continue false, and the engine reads `decision`. finish_step:
     effect_key, attempt (from begin_step) and step_status (finished or failed)."""
     try:
+        # The run key goes into the T-SQL too, so it meets VALUE_RULE here and no caller can skip the check (#191, as run_ledger and
+        # cr_claim already check it).
+        run_key = check_value("run_key", run_key)
         effect_key = check_value("effect_key", doc.get("effect_key"))
         if call == "begin_step":
             step_name = check_value("step_name", doc.get("step_name"))

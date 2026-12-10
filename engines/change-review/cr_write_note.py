@@ -175,6 +175,10 @@ def run(doc, config, note_dir=None, settings=None):
         return write_note(doc, note_dir)
     if "ledger_run_key" not in doc or "attempts" not in doc:
         return cr.bad_input("ledger_run_key and attempts go together: the input has only one of them")
+    try:
+        ledger_step.check_value("ledger_run_key", doc["ledger_run_key"])  # before any file is written (#191)
+    except ValueError as e:
+        return cr.bad_input(str(e))
     own = {k: v for k, v in doc.items() if k not in ("ledger_run_key", "attempts")}
     out = write_note(own, note_dir)
     word = cr_ledger.finish_step_word(out)

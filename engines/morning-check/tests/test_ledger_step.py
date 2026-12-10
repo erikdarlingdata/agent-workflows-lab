@@ -208,6 +208,21 @@ def check_a_value_that_fails_the_character_rule_never_reaches_the_tsql():
     return problems
 
 
+def check_a_run_key_that_fails_the_character_rule_never_reaches_the_tsql_of_an_effect_call():
+    """effect_call checks the run key itself (#191), so a caller that does not check it (the note step of the change review) cannot
+    send a quote to the ledger."""
+    problems = []
+    begin = {"step_name": "write-report", "effect_key": "key-1", "stale_after_seconds": 900, "take_over_stale": 1}
+    finish = {"effect_key": "key-1", "attempt": 1, "step_status": "finished"}
+    for bad in BAD_VALUES:
+        for call, doc in (("begin_step", begin), ("finish_step", finish)):
+            with fake_ledger() as folder:
+                out = ledger_step.effect_call(doc, call, bad, SETTINGS)
+                problems += is_exactly(f"{call} with run key {bad[:12]!r}", (out["status"], out["continue"], procedures(folder)),
+                                       ("precondition", False, []))
+    return problems
+
+
 def check_a_bad_time_or_started_by_never_reaches_the_tsql():
     problems = []
     for doc in ({"call": "start_run", "run_key": RUN, "scheduled_for": "2026-12-05'; DROP TABLE x; --"},

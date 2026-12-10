@@ -319,6 +319,14 @@ class TheEndOfTheClaim(unittest.TestCase):
         self.assertEqual(self.sent, [])
         self.assertFalse((self.dir / cc.SERVER).exists())
 
+    def test_a_run_key_that_fails_the_character_rule_is_bad_input_with_no_file_and_no_ledger_call(self):
+        for bad in ("n8n:run-1', @step_status = 'failed' --", "x y", "", "a" * 201, None, 7):
+            self.sent.clear()
+            out = self.write(ledger_run_key=bad, attempts=1)
+            self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"), repr(bad))
+            self.assertEqual(self.sent, [], repr(bad))
+            self.assertFalse((self.dir / cc.SERVER).exists(), repr(bad))
+
     def test_with_neither_field_no_ledger_call_is_made_and_the_answer_has_no_finish_step(self):
         out = self.write()
         self.assertEqual((out["outcome"], "finish_step" in out, self.sent), ("noted", False, []))

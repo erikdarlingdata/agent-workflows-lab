@@ -1,7 +1,7 @@
 """A reference driver of the change review flow, as test code (#147 sections 2 and 6, #191, #193).
 
 It runs the steps through the step runner's run_step in the order of #147 section 2: run window, the server list, the change reads,
-the gate of the `server_config` log, change-candidates, then start_run once, and only when a set is not too_recent (CR2), then for
+the gate of the `server_config` log, change-candidates, then start_run once, and only when a set is not too_recent or a server stops changes_not_watched (CR2, CR2b), then for
 each set that is not too_recent the claim step (begin_step, CR3 and CR4), the sample reads, the two gates of step 8, change-samples,
 the significance checks, change-verdict, change-note and the note step (the note file and finish_step), then the run report and, when
 start_run was sent, finish_run. Every step is the real step. The claim step and the note step call the ledger, so they run in this
@@ -215,6 +215,23 @@ def with_no_change(night_dir):
     (night_dir / "get_server_config_changes.json").write_text(json.dumps(empty_answer("server_config")), encoding="utf-8")
 
 
+def with_a_cut_window(night_dir):
+    """The server_config read says its window was cut (window_truncated): the answer does not cover the run window."""
+    without_marker(night_dir)
+    edit_json(night_dir / "get_server_config_changes.json", lambda doc: doc["lab-f"].update(window_truncated=True, truncation_note="cut"))
+
+
+def without_a_token(doc):
+    """A runner config whose token command fails, so the client of Lite cannot start."""
+    doc["lite_token_command"] = [sys.executable, "-c", "import sys; sys.exit(1)"]
+
+
+def with_no_schedules(body):
+    """The body for the gate mapping step without its schedules: the step has no gate_input to give."""
+    body["schedules"] = None
+    return body
+
+
 def with_no_trace_flag_read(night_dir):
     """A change read that has no recording, so Lite answers an error for it: the changes could not be read."""
     without_marker(night_dir)
@@ -245,10 +262,12 @@ def with_trace_flag(change_time):
 
 
 class Case:
-    """One case of the fixture: its name and how the night folder is changed."""
+    """One case of the fixture: its name and how the night folder is changed. `runner` changes the runner config that the steps read
+    (the token command, for a client of Lite that cannot start). `body_edit` is (step name, function of the body): the body that the
+    driver sends to that step is changed first, so the real step answers the input it was given."""
 
-    def __init__(self, name, mutate=None):
-        self.name, self.mutate = name, mutate
+    def __init__(self, name, mutate=None, runner=None, body_edit=None):
+        self.name, self.mutate, self.runner, self.body_edit = name, mutate, runner, body_edit
 
 
 CASES = [
@@ -264,6 +283,11 @@ CASES = [
     Case("cannot-place", mutate=with_trace_flag("2026-03-09T20:00:00.0000000Z")),
     Case("ready-beside-too-recent", mutate=with_trace_flag("2026-03-10T02:00:00.0000000Z")),
     Case("current-gate-fails", mutate=with_log_gap("wait_stats", "2026-03-09T22:00:00", "2026-03-10T03:00:00")),
+    # The three paths to changes_not_watched that CR2b on #147 names, beside the two above (a failed read and a failed gate): a window
+    # that was cut (the candidates answer), a client of Lite that cannot start (the read-changes answer), a missing gate_input.
+    Case("changes-not-watched-window", mutate=with_a_cut_window),
+    Case("changes-not-watched-no-client", runner=without_a_token),
+    Case("changes-not-watched-no-gate-input", body_edit=("morning-check-lite-to-gate", with_no_schedules)),
 ]
 
 
@@ -280,9 +304,11 @@ def environment(case, tmp, kind="note", reports=None):
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     runner_config = tmp / "runner.json"
-    runner_config.write_text(json.dumps({
-        "lite_mcp_url": url, "lite_token_command": [sys.executable, "-c", f"print('{TOKEN}')"],
-        "claude_command": [sys.executable, "-c", "pass"], "model": "replay"}), encoding="utf-8")
+    runner_doc = {"lite_mcp_url": url, "lite_token_command": [sys.executable, "-c", f"print('{TOKEN}')"],
+                  "claude_command": [sys.executable, "-c", "pass"], "model": "replay"}
+    if case.runner:
+        case.runner(runner_doc)
+    runner_config.write_text(json.dumps(runner_doc), encoding="utf-8")
     steps = step_runner.load_steps(STEPS_FILE)
     for name, command in LOCAL_STEPS.items():
         steps[name] = {"name": name, "command": command, "timeout_seconds": 60}
@@ -335,6 +361,9 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         return {"output": out, "continue": out["continue"] is True, "exit_code": 0 if out["continue"] is True else 1}
 
     def step(name, body):
+        edit = env["case"].body_edit
+        if edit and edit[0] == name:
+            body = edit[1](copy.deepcopy(body))
         if name in ("change-review-claim", "change-review-write-note"):
             http_status, doc = 200, local_step(name, body)
         else:
@@ -403,7 +432,12 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         return True
 
     def server_end(server, word):
-        """A server that ends before any set is reviewed: its word is the outcome. The run goes on with the next server."""
+        """A server that ends before any set is reviewed: its word is the outcome. The run goes on with the next server. A server
+        that is not watched (changes_not_watched, on any of its three paths) starts the run first, so the ledger holds a run that
+        ends failed with that stop, never the nothing that an hour with no change leaves (CR2b on #147). Returns False when
+        start_run stopped the run."""
+        if word == "changes_not_watched" and "start_run_skipped_when_not_watched" not in plants and not start_run():
+            return False
         state["servers"].append({"server": server, "outcome": word})
         state["outcomes"].append(word)
         return True
@@ -618,7 +652,7 @@ def compact(value, limit=1500):
 
 
 def rows():
-    """The rows of the fixture, whole: the eleven cases, and a second run of the night after a first one."""
+    """The rows of the fixture, whole: every case, and a second run of the night after a first one."""
     out = {c.name: play(c) for c in CASES}
     out["second-run-already-reviewed"] = play(CASES[0], after=second_run_setup)
     return out
