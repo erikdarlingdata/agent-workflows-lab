@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import unittest
 
-from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, inline_file, load, transforms
+from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, inline_file, load, planted, transforms
 
 WINDMILL = ROOT / "engines" / "windmill"
 BUILDER = load(WINDMILL / "workflow_flow.py", "workflow_flow")
@@ -591,6 +591,25 @@ class SmokeCases(unittest.TestCase):
         self.assertEqual(set(rebuild), set(next(e for e in DOC["parts"] if e["id"] == "approvals")["in"]) - {"resume_url"})
 
 
+# GW28 and GW29 of #243: a check that refused an answer, then an answer whose check did not run for its size or got no answer,
+# then the cancel of the deadline job. The 413 of the runner is the answer that GW29 gives it, with its marker.
+CHECK_REFUSED = {"status": "ok", "continue": False,
+                 "output": {"status": "ok", "continue": False, "resume": False, "reasons": ["test: the signature does not verify"]}}
+RUNNER_413 = {"status": "error", "continue": False, "refused": "body_too_large",
+              "error": "the body is over 20000 bytes (max_body_bytes of the runner config)"}
+NO_ANSWER = {"status": "error", "continue": False, "error": "the runner did not answer: TimeoutError"}
+CANCEL = {"error": {"name": "SuspendedDisapproved", "message": "test: the deadline job"}}
+# The plants of the size rule, (name, script, old text, new text): each puts an old reading back and must fail a size case.
+SIZE_PLANTS = [
+    ("decide takes the round of an answer refused for its size", "decide_input.py", ' and r.get("checked") is True', ""),
+    ("the 413 of the runner read as a check", "wait_end.py", 'check.get("refused") != TOO_LARGE', "True"),
+    ("the refusal of runner_step.py read as a check", "wait_end.py", 'output.get("outcome") == TOO_LARGE', "False"),
+    ("every answer with no output read as no check", "wait_end.py",
+     'return check.get("refused") != TOO_LARGE and not (isinstance(output, dict) and output.get("outcome") == TOO_LARGE)',
+     'return isinstance(output, dict) and output.get("outcome") != TOO_LARGE'),
+]
+
+
 class ScriptCases(unittest.TestCase):
     """The small scripts that only the built flow runs, each one with the answers that its rules give (M3 of PR 207: a change to
     the status words, the stop that wins, the key of a record or the end of a wait round must fail one of these)."""
@@ -659,13 +678,15 @@ class ScriptCases(unittest.TestCase):
         main = self.decide_input.main
         with self.assertRaisesRegex(RuntimeError, "made no round"):
             main([])
-        called = {"came_in": True, "resume_check": {"resume": False}, "resume_url": "u1"}
+        called = {"came_in": True, "checked": True, "resume_check": {"resume": False}, "resume_url": "u1"}
         woke = {"came_in": False, "resumed": False, "deadline_passed": True, "requests": ["r"], "jwt_payload": {"a": 1},
                 "authorization": "Bearer x", "resume_check": {"resume": None}, "resume_url": "u2"}
         self.assertEqual(main([called, woke]), {"body": {"requests": ["r"], "jwt_payload": {"a": 1}, "authorization": "Bearer x",
                                                           "resume_check": {"resume": False}, "wait_ran_out": True}, "resume_url": "u2"})
         self.assertIsNone(main([woke])["body"]["resume_check"])
         self.assertIsNone(main([dict(called, came_in="yes")])["body"]["resume_check"])
+        self.assertIsNone(main([dict(called, checked=False)])["body"]["resume_check"])
+        self.assertIsNone(main([dict(called, checked="yes")])["body"]["resume_check"])
         self.assertFalse(main([dict(woke, resumed=True)])["body"]["wait_ran_out"])
         self.assertFalse(main([dict(woke, deadline_passed=False)])["body"]["wait_ran_out"])
         self.assertFalse(main([dict(woke, deadline_passed="yes")])["body"]["wait_ran_out"])
@@ -673,7 +694,7 @@ class ScriptCases(unittest.TestCase):
     def test_wait_end_resumes_on_a_check_that_says_resume_and_gives_the_authorization_of_the_token(self):
         main = self.wait_end.main
         end = main({"token": "aaa.bbb.ccc"}, self.GOOD, ["r"], "u", "2999-01-01T00:00:00Z")
-        self.assertEqual(end, {"resumed": True, "answered": True, "came_in": True, "resume_check": self.GOOD["output"],
+        self.assertEqual(end, {"resumed": True, "answered": True, "came_in": True, "checked": True, "resume_check": self.GOOD["output"],
                                "jwt_payload": {"sub": "x"}, "authorization": "Bearer aaa.bbb.ccc", "requests": ["r"],
                                "resume_url": "u", "status": "ok", "reasons": [], "deadline_passed": False})
         refused = {"output": {"resume": False, "jwt_payload": {"sub": "x"}, "status": "refused", "reasons": ["bad"]}}
@@ -711,6 +732,38 @@ class ScriptCases(unittest.TestCase):
         for until, passed in [("2000-01-01T00:00:00Z", True), ("2999-01-01T00:00:00Z", False), ("not a time", False), (None, False)]:
             with self.subTest(until=until):
                 self.assertIs(main({}, {}, [], None, until)["deadline_passed"], passed)
+
+    def size_problems(self, wait_end, decide_input):
+        """What decide gets after the rounds of GW28, through wait_end.py and decide_input.py: the refused check when the next
+        answer was refused for its size before its check ran, and null when the next check got no answer. The refusal of the
+        flow's own limit is the answer of runner_step.py itself."""
+        not_sent = load(FLOW_DIR / "runner_step.py", "runner_step_of_the_size_cases").main(
+            "approval-check-resume", {"authorization": None, "body": dict(SIGNED, pad="x" * 100), "requests": ["r"]}, "unused", "k",
+            max_body_bytes=50)
+        later, past = "2999-01-01T00:00:00Z", "2000-01-01T00:00:00Z"
+        problems = []
+        for name, second, want in (("not sent for the limit of the flow", not_sent, CHECK_REFUSED["output"]),
+                                   ("refused by the runner with a 413", RUNNER_413, CHECK_REFUSED["output"]),
+                                   ("a check with no answer", NO_ANSWER, None)):
+            rounds = [wait_end.main(SIGNED, CHECK_REFUSED, ["r"], "u1", later), wait_end.main(SIGNED, second, ["r"], "u2", later),
+                      wait_end.main(CANCEL, CHECK_REFUSED, ["r"], "u3", past)]
+            got = decide_input.main(rounds)["body"]
+            if (got["resume_check"], got["jwt_payload"], got["authorization"], got["wait_ran_out"]) != (want, None, None, True):
+                problems.append(f"{name}: decide gets {got}")
+        return problems
+
+    def test_decide_input_keeps_the_check_before_an_answer_refused_for_its_size_and_null_after_a_check_with_no_answer(self):
+        self.assertEqual(self.size_problems(self.wait_end, self.decide_input), [])
+        self.assertIs(self.wait_end.main(SIGNED, RUNNER_413, [], None, None)["checked"], False)
+        self.assertIs(self.wait_end.main(SIGNED, NO_ANSWER, [], None, None)["checked"], True)
+        self.assertIs(self.wait_end.main(SIGNED, "none", [], None, None)["checked"], True)
+
+    def test_plant_each_defect_of_the_size_rule_fails_a_size_case(self):
+        for name, file, old, new in SIZE_PLANTS:
+            with self.subTest(plant=name):
+                scripts = {"wait_end.py": self.wait_end, "decide_input.py": self.decide_input}
+                scripts[file] = planted(FLOW_DIR / file, (old, new))
+                self.assertTrue(self.size_problems(scripts["wait_end.py"], scripts["decide_input.py"]), f"no case fails on: {name}")
 
 
 class RuleCases(unittest.TestCase):

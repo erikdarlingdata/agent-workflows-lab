@@ -45,8 +45,15 @@ A raw socket server on 127.0.0.1 gives each answer, and a second listener on 127
 - plants-caught: each of PLANTS on its own copy of morning_check.py fails its cases: the runner's error only (as
   before #702), the stderr line skipped and None for no line each fail at least one of the three log-line cases, and a
   drain that reads past LISTEN_DRAIN_MAX and a LISTEN_DRAIN_MAX raised past 1 MiB each fail listen-drain-bound (on a
-  4 MiB body).
-- runner-413-cut: the runner's 413 with a body cut is an error answer that names max_body_bytes from the status.
+  4 MiB body). Each plant of a check refused for its size fails runner-413-cut or a wait-size case: the check kept for
+  decide (as before #243), the runner's `refused` or measured's outcome not read, every check with no output read as
+  no check, the 413 whose body was cut with no `refused`, and every cut answer with one.
+- runner-413-cut: the runner's 413 with a body cut is an error answer that names max_body_bytes from the status, and it
+  carries the 413's `refused` (GW29 of #243). The same cut on a 500 carries none.
+- wait-size-runner-413, wait-size-runner-413-cut, wait-size-measured, wait-size-other-error: approval_nodes in a graph of
+  the wait alone, on a refused answer, a signed one whose check gets the case's answer, and the listener's wake. The
+  runner's 413, the answer of runner-413-cut and measured's answer are no check, so decide gets the refused check's
+  output (GW28 of #212). A runner error with no output and no `refused` is a check that ran, so decide gets null.
 - listen-drain, listen-drain-bound, listen-drain-time: the listener of `resume --listen` refuses a body over
   LISTEN_BODY_MAX before reading it, and its 413 still reaches a sender of a body past the socket buffers; of a body
   past LISTEN_DRAIN_MAX (pinned at 1 MiB) the listener's reads come to at most the head and 1 MiB (with the time
@@ -428,6 +435,18 @@ PLANTS = [
     ("the drain reads past LISTEN_DRAIN_MAX", [("                left -= len(chunk)\n", "")], "listen-drain-bound"),
     ("LISTEN_DRAIN_MAX raised to 64 MiB", [("LISTEN_DRAIN_MAX = 1 << 20\n", "LISTEN_DRAIN_MAX = 1 << 26\n")],
      "listen-drain-bound"),
+    # A check refused for its size (GW28 of #212, GW29 of #243): each must fail runner-413-cut or a case of wait_size_cases.
+    ("a check refused for its size kept for decide, the reading before #243", [(" and not no_check(c):\n", ":\n")],
+     "wait-size"),
+    ("the runner's refused not read", [('(answer.get("refused") == TOO_LARGE\n', "(False\n")], "wait-size"),
+    ("the outcome of measured not read",
+     [('(answer.get("outcome") == TOO_LARGE and not isinstance(answer.get("output"), dict))', "False")], "wait-size"),
+    ("every check with no output read as no check",
+     [('(answer.get("refused") == TOO_LARGE\n', '(not isinstance(answer.get("output"), dict)\n')], "wait-size"),
+    ("the 413 whose body was cut carries no refused", [('**({"refused": TOO_LARGE} if e.code == 413 else {}),', "")],
+     "wait-size"),
+    ("every answer whose body was cut carries refused",
+     [('{"refused": TOO_LARGE} if e.code == 413 else {}', '{"refused": TOO_LARGE}')], "wait-size"),
 ]
 # The body of listen-drain-bound on a planted copy: past the pinned 1 MiB, and small, as a planted listener that reads
 # the whole body is slow on loopback.
@@ -546,9 +565,94 @@ def drain_bound_case(m, size):
             f"status={got} sent={sent} of {size} listener_read={read} bound={bound} connections={len(readers)} next={after}")
 
 
-def plants_caught(d):
+def runner_413_cut(m, raw, d):
+    """runner-413-cut on module `m`: m.Runner on the runner's 413 with its body cut, as the reset of an unread request body
+    cuts it on Windows. The answer is an error whose text names max_body_bytes from the status alone, and it carries the
+    413's `refused` (GW29 of #243). The same cut on a 500 carries no `refused`. Gives (ok, detail, the 413's answer)."""
+    runner = m.Runner(f"http://127.0.0.1:{raw.port}", d / "key", d / "steps.json")
+    raw.answer = http_answer("413 Payload Too Large", [JSON_TYPE, ("Content-Length", "100")], CUT)
+    sent = len(json.dumps({"execution_id": "t217"}).encode("utf-8"))
+    want = f"runner answered 413 (a body of {sent} bytes is over its max_body_bytes), its body could not be read: IncompleteRead"
+    a = runner(WINDOW, {"execution_id": "t217"})
+    raw.answer = ANSWERS["refusal-short-body"][0]
+    other = runner(WINDOW, {"execution_id": "t217"})
+    ok = (a.get("status") == "error" and a.get("continue") is False and a.get("error") == want
+          and a.get("refused") == "body_too_large" and other.get("status") == "error" and "refused" not in other)
+    return ok, f"text={str(a.get('error'))[:160]!r} refused={a.get('refused')!r} 500-cut refused={other.get('refused')!r}", a
+
+
+CHECK = "approval-check-resume"
+DECIDE = "morning-check-approval-decide"
+# The check's answers of wait_size_cases: the refused answer before the sized one, and the listener's wake after it.
+REFUSED_CHECK = {"status": "ok", "continue": False, "exit_code": 0,
+                 "output": {"status": "ok", "continue": False, "resume": False, "reasons": ["the token is not signed"]}}
+WAKE_CHECK = {"status": "ok", "continue": False, "exit_code": 0,
+              "output": {"status": "ok", "continue": False, "resume": False, "reasons": ["no token"]}}
+
+
+def wait_size_cases(m, cut):
+    """decide's resume_check on module `m`'s approval_nodes, in a graph of the wait alone, for a refused answer, then a
+    signed one whose check gets the answer of the case, then the listener's wake, as {case: (ok, detail)}:
+    - wait-size-runner-413: the step runner's 413, with its `refused`, is no check, so decide gets the refused check's output;
+    - wait-size-runner-413-cut: the same for `cut`, m.Runner's answer to a 413 whose body was cut;
+    - wait-size-measured: the same for the answer of interpreter.py's measured (outcome body_too_large, no output);
+    - wait-size-other-error: a runner error with no output and no `refused`, as a 429, is a check that ran, so decide gets null
+      (GW29 of #243: every other answer with no output keeps the reading it had)."""
+    from langgraph.checkpoint.memory import MemorySaver
+    from langgraph.graph import END, START, StateGraph
+    from langgraph.types import Command
+    first = REFUSED_CHECK["output"]
+    sized = {
+        "wait-size-runner-413": ({"status": "error", "continue": False, "refused": "body_too_large",
+                                  "error": "the body is over 20000 bytes (max_body_bytes of the runner config)"}, first),
+        "wait-size-runner-413-cut": (cut, first),
+        "wait-size-measured": ({"status": "error", "continue": False, "outcome": "body_too_large",
+                                "error": f"{CHECK}: a body of 30000 bytes is over max_body_bytes (20000): not sent"}, first),
+        "wait-size-other-error": ({"status": "error", "continue": False, "error": "runner answered 429"}, None),
+    }
+    results = {}
+    for name, (answer, want) in sized.items():
+        seen = []
+
+        def step(step_name, body, tries=1, seen=seen, answers=(REFUSED_CHECK, answer, WAKE_CHECK)):
+            seen.append((step_name, body))
+            if step_name == CHECK:
+                return answers[min(sum(1 for n, _ in seen if n == CHECK), 3) - 1]
+            return {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
+
+        try:
+            wait, checked, decide = m.approval_nodes(step, "http://127.0.0.1:9/approve/t243")
+            g = StateGraph(m.State)
+            g.add_node("wait_for_approval", wait)
+            g.add_node("decide", decide)
+            g.add_edge(START, "wait_for_approval")
+            g.add_conditional_edges("wait_for_approval", checked, ["decide", "wait_for_approval"])
+            g.add_edge("decide", END)
+            app = g.compile(checkpointer=MemorySaver())
+            config = {"configurable": {"thread_id": name}}
+            app.invoke({"approvals": {"output": {"requests": [{"request_id": "r1"}], "wait_until": "2999-01-01T00:00:00Z"}}},
+                       config)
+            app.invoke(Command(resume={"authorization": "Bearer a.b.c", "body": None}), config)
+            app.invoke(Command(resume={"authorization": "Bearer d.e.f", "body": "x" * 30000}), config)
+            woke = m.LISTENER_WAKE.set(True)
+            try:
+                app.invoke(Command(resume={"authorization": None, "body": None}), config)
+            finally:
+                m.LISTENER_WAKE.reset(woke)
+            checks = sum(1 for n, _ in seen if n == CHECK)
+            decides = [b for n, b in seen if n == DECIDE]
+            got = decides[0].get("resume_check") if decides else "no decide"
+            ok = checks == 3 and len(decides) == 1 and got == want and decides[0].get("wait_ran_out") is True
+            results[name] = (ok, f"checks={checks} decides={len(decides)} resume_check={json.dumps(got)[:160]}")
+        except Exception as e:  # noqa: BLE001 - an error that gets out of the graph is the failure shown
+            results[name] = (False, f"the graph raised {type(e).__name__}")
+    return results
+
+
+def plants_caught(d, raw):
     """Each of PLANTS on its own copy of morning_check.py fails its cases: a log-line plant at least one case of
-    log_line_cases (#702), the drain plant listen-drain-bound (#16)."""
+    log_line_cases (#702), the drain plant listen-drain-bound (#16), and a wait-size plant runner-413-cut or a case of
+    wait_size_cases (#243)."""
     source = (HERE.parent / "morning_check.py").read_text(encoding="utf-8")
     missed = []
     for i, (description, changes, case) in enumerate(PLANTS):
@@ -568,6 +672,9 @@ def plants_caught(d):
         spec.loader.exec_module(planted)
         if case == "listen-drain-bound":
             failed = [] if drain_bound_case(planted, PLANT_DRAIN_BODY)[0] else [case]
+        elif case == "wait-size":
+            cut_ok, _, cut = runner_413_cut(planted, raw, d)
+            failed = ([] if cut_ok else ["runner-413-cut"]) + [k for k, (ok, _) in wait_size_cases(planted, cut).items() if not ok]
         else:
             failed = [k for k, (ok, _) in log_line_cases(planted, d / f"plant-{i}").items() if not ok]
         print(f"  plant {description}: fails {', '.join(failed) or 'no case'}", flush=True)
@@ -1021,16 +1128,15 @@ def main():
         # there, a stop with its line on stderr only, and a stop with no line at all. Then each of PLANTS on its own copy.
         for name, (ok, detail) in log_line_cases(mc, d).items():
             flag(name, ok, detail)
-        flag(*plants_caught(d))
+        flag(*plants_caught(d, raw))
 
         # The runner's 413 with a body cut, as the reset of an unread request body cuts it on Windows: the status alone
-        # names max_body_bytes.
-        raw.answer = http_answer("413 Payload Too Large", [JSON_TYPE, ("Content-Length", "100")], CUT)
-        sent = len(json.dumps({"execution_id": "t217"}).encode("utf-8"))
-        want = f"runner answered 413 (a body of {sent} bytes is over its max_body_bytes), its body could not be read: IncompleteRead"
-        a = runner(WINDOW, {"execution_id": "t217"})
-        flag("runner-413-cut", a.get("status") == "error" and a.get("continue") is False and a.get("error") == want,
-             f"text={str(a.get('error'))[:160]!r}")
+        # names max_body_bytes, and the answer carries the 413's refused. Then the approval wait on each answer that is no
+        # check (GW28 of #212, GW29 of #243).
+        ok, detail, cut = runner_413_cut(mc, raw, d)
+        flag("runner-413-cut", ok, detail)
+        for name, (ok, detail) in wait_size_cases(mc, cut).items():
+            flag(name, ok, detail)
 
         # The listener of `resume --listen` refuses before the body: it still reads the body, within its bounds.
         listener = mc.AnswerServer(0, "/drain", lambda answer: (_ for _ in ()).throw(AssertionError("resumed")))

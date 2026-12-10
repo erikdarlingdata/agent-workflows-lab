@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import n8n_offline  # noqa: E402  (the approval wait run offline, SizeRefusedCheck)
 sys.path.insert(0, str(ROOT / "engines" / "morning-check"))
 import approval_decide  # noqa: E402  (the decide step: where it reads the settings file of the fix test)
 import fix_test  # noqa: E402  (approval_decide put components/fix-test on the path)
@@ -1045,6 +1047,10 @@ def strings_in(value):
 WAIT_STATE = "Wait state"
 ANSWER_CAME = "Answer came?"
 CHECK_RESUME = "Check resume"
+# GW28 and GW29 (#243): a check answer that the runner refused for its size (`refused` body_too_large) is no check, so it takes
+# the false way of CHECKED_IF and never runs CHECKED, whose last run is the last check that ran
+CHECKED_IF, CHECKED = "Check resume, checked?", "Check resume, checked"
+CHECKED_CONDITION = "={{ $json.refused !== 'body_too_large' }}"
 RESUME = "Resume?"
 ACCEPTED = "Answer the approver, accepted"
 REFUSED = "Answer the approver, refused"
@@ -1150,8 +1156,13 @@ def check_resume_problems(wf):
         problems.append("Check resume does not wait longer than the entry's limit")
     if "retryOnFail" in n or "maxTries" in n:
         problems.append("Check resume is retried")
-    if fed_by(wf, CHECK_RESUME) != [ANSWER_CAME] or out_of(wf, CHECK_RESUME) != [RESUME] or fed_by(wf, RESUME) != [CHECK_RESUME]:
-        problems.append("Check resume is not fed by Answer came? alone and does not feed Resume? alone")
+    if fed_by(wf, CHECK_RESUME) != [ANSWER_CAME] or out_of(wf, CHECK_RESUME) != [CHECKED_IF] or fed_by(wf, CHECKED_IF) != [CHECK_RESUME]:
+        problems.append("Check resume is not fed by Answer came? alone and does not feed Check resume, checked? alone")
+    if condition_of(wf, CHECKED_IF) != [(CHECKED_CONDITION, TRUE_OP)]:
+        problems.append("Check resume, checked? does not branch on the answer not being refused for its size (GW29)")
+    if (out_of(wf, CHECKED_IF, 0) != [CHECKED] or out_of(wf, CHECKED_IF, 1) != [RESUME] or fed_by(wf, CHECKED) != [CHECKED_IF]
+            or out_of(wf, CHECKED) != [RESUME] or fed_by(wf, RESUME) != sorted([CHECKED, CHECKED_IF])):
+        problems.append("Check resume, checked? does not lead true through Check resume, checked to Resume? and false to Resume? alone")
     if condition_of(wf, RESUME) != [(ANY_APPROVED, TRUE_OP)]:
         problems.append("Resume? does not branch on the continue of Check resume being true")
     if out_of(wf, RESUME, 0) != [ACCEPTED] or out_of(wf, RESUME, 1) != [REFUSED]:
@@ -1189,9 +1200,11 @@ NO_ANSWER_ROWS = {
     "requests": ("={{ $('Build approvals').first().json.output.requests }}", "array"),
     "jwt_payload": ("={{ null }}", "object"),
     "authorization": ("={{ null }}", "string"),
-    "resume_check": ("={{ $('Check resume').isExecuted ? ($('Check resume').last().json.output ?? null) : null }}", "object"),
+    "resume_check": ("={{ $('Check resume, checked').isExecuted ? ($('Check resume, checked').last().json.output ?? null) : null }}", "object"),
     "wait_ran_out": ("={{ $('Wait for approval').isExecuted }}", "boolean"),
 }
+# The resume_check before #243: the last run of "Check resume", which an answer refused for its size replaced (GW28).
+OLD_RESUME_CHECK = "={{ $('Check resume').isExecuted ? ($('Check resume').last().json.output ?? null) : null }}"
 
 
 def decide_input_problems(wf):
@@ -1335,6 +1348,7 @@ def retry_problems(wf):
 # The whole node, except `id` and `position`, of each of the 26 nodes that PR 139 added, as the export has them (issues 156 and 166), in the
 # JSON of the export. A change inside one of them, such as a loop option, an include flag, a method or a key beside `parameters` like
 # `executeOnce`, passes every rule above that reads only the field it names. A key added, removed or changed anywhere in a node fails.
+# The two nodes "Check resume, checked?" and "Check resume, checked" of #243 are pinned here too.
 NEW_NODES = json.loads(r'''
 {
   "Variants input": {
@@ -1704,6 +1718,40 @@ NEW_NODES = json.loads(r'''
     },
     "onError": "continueRegularOutput"
   },
+  "Check resume, checked?": {
+    "name": "Check resume, checked?",
+    "type": "n8n-nodes-base.if",
+    "typeVersion": 2.2,
+    "parameters": {
+      "conditions": {
+        "options": {
+          "caseSensitive": true,
+          "leftValue": "",
+          "typeValidation": "strict"
+        },
+        "conditions": [
+          {
+            "id": "e70ffea7-7fc2-5e93-b3ab-b0610b771961",
+            "leftValue": "={{ $json.refused !== 'body_too_large' }}",
+            "rightValue": "",
+            "operator": {
+              "type": "boolean",
+              "operation": "true",
+              "singleValue": true
+            }
+          }
+        ],
+        "combinator": "and"
+      },
+      "options": {}
+    }
+  },
+  "Check resume, checked": {
+    "name": "Check resume, checked",
+    "type": "n8n-nodes-base.noOp",
+    "typeVersion": 1,
+    "parameters": {}
+  },
   "Resume?": {
     "name": "Resume?",
     "type": "n8n-nodes-base.if",
@@ -1815,7 +1863,7 @@ NEW_NODES = json.loads(r'''
           {
             "id": "db248492-8caf-5ec2-b197-d7d6d56ec748",
             "name": "resume_check",
-            "value": "={{ $('Check resume').isExecuted ? ($('Check resume').last().json.output ?? null) : null }}",
+            "value": "={{ $('Check resume, checked').isExecuted ? ($('Check resume, checked').last().json.output ?? null) : null }}",
             "type": "object"
           },
           {
@@ -2246,6 +2294,12 @@ PLANTS_2 = {
         ("the branches of Resume? are swapped", relink(RESUME, [REFUSED], [ACCEPTED])),
         ("Resume? true goes to both answers", relink(RESUME, [ACCEPTED, REFUSED], [REFUSED])),
         ("Check resume is fed by the Wait as well", relink(WAIT, [ANSWER_CAME, CHECK_RESUME])),
+        ("Check resume goes to Resume? directly, so a size refusal reads as the last check (GW28)", relink(CHECK_RESUME, [RESUME])),
+        ("Check resume, checked? reads an output and not the size refusal (GW29)", cond(CHECKED_IF, "$json.refused !== 'body_too_large'", "$json.output != null")),
+        ("Check resume, checked? is always true", cond(CHECKED_IF, "$json.refused !== 'body_too_large'", "true")),
+        ("the branches of Check resume, checked? are swapped", relink(CHECKED_IF, [RESUME], [CHECKED])),
+        ("Check resume, checked leads nowhere, so a check that ran ends the wait", relink(CHECKED)),
+        ("Check resume, checked? goes to Resume? both ways and Check resume, checked is fed by nothing", relink(CHECKED_IF, [RESUME], [RESUME])),
     ],
     "respond": [
         ("the accepted answer is a 403", lambda wf: nodes_of(wf)[ACCEPTED]["parameters"]["options"].update(responseCode=403)),
@@ -2278,6 +2332,7 @@ PLANTS_2 = {
         ("the no answer input drops resume_check, so decide cannot say that an answer was refused (#285)", drop_row(NO_ANSWER, "resume_check")),
         ("resume_check is the first run of Check resume and not the last", set_row(NO_ANSWER, "resume_check", "={{ $('Check resume').isExecuted ? ($('Check resume').last(0, 0).json.output ?? null) : null }}")),  # #426: n8n reads the first run with last(0, 0), and .first() reads the latest one
         ("resume_check reads Check resume when it did not run", set_row(NO_ANSWER, "resume_check", "={{ $('Check resume').last().json.output ?? null }}")),
+        ("resume_check reads the last run of Check resume, which a size refusal replaces (GW28)", set_row(NO_ANSWER, "resume_check", OLD_RESUME_CHECK)),
         ("resume_check is the whole answer of the runner and not its output", set_row(NO_ANSWER, "resume_check", "={{ $('Check resume').isExecuted ? $('Check resume').last().json : null }}")),
         ("resume_check is the Wait item, which the caller writes", set_row(NO_ANSWER, "resume_check", "={{ $('Wait for approval').last().json.body ?? null }}")),
         ("the no answer input keeps the token of the Wait", set_row(NO_ANSWER, "authorization", "={{ $('Wait for approval').last().json.headers?.authorization ?? null }}")),
@@ -2576,7 +2631,7 @@ class ApprovalWait(unittest.TestCase):
 
     def test_no_node_but_the_schedule_trigger_has_disabled_every_runner_call_is_a_post_and_each_added_node_is_its_pinned_node_without_id_and_position(self):
         self.assertEqual(wiring_problems(WORKFLOW), [])
-        self.assertEqual(len(NEW_NODES), 33)
+        self.assertEqual(len(NEW_NODES), 35)
 
     def test_each_plant_of_the_wiring_case_gives_exactly_its_messages(self):
         self.assertEqual(sorted(WIRING_MESSAGES), sorted(what for what, _ in PLANTS_2["wiring"]))
@@ -2769,6 +2824,116 @@ class WaitRanOut(unittest.TestCase):
                 copy = json.loads(json.dumps(WORKFLOW))
                 plant(copy)
                 self.assertEqual(wait_ran_out_problems(copy), messages)
+
+
+# GW28 and GW29 (#243): an answer refused for its size before the check ran is no check, so decide gets the last check that ran.
+# The approval wait of an export is run offline from "Wait state" (n8n_offline.PausableRun, with the answer of the step that built
+# the requests in place): a first answer whose check refuses it, a second answer, then the end of the wait with no answer. The
+# runner's 413 carries `refused` body_too_large. A 429 or a 504 has no such marker, so it counts as a check and decide gets null.
+FIRST_CHECK = {"status": "ok", "continue": False,
+               "output": {"status": "ok", "continue": False, "resume": False, "reasons": ["the first answer is refused by its check"]}}
+SECOND_CHECK = {"status": "ok", "continue": False,
+                "output": {"status": "ok", "continue": False, "resume": False, "reasons": ["the second answer is refused by its check"]}}
+RUNNER_413 = {"status": "error", "continue": False, "error": "the body is over 20000 bytes (max_body_bytes of the runner config)",
+              "refused": "body_too_large"}
+RUNNER_429 = {"status": "unavailable", "continue": False,
+              "error": "step approval-check-resume is already running, the most at once is 1. Try again later"}
+RUNNER_504 = {"status": "error", "continue": False, "exit_code": None, "output": None, "stderr_tail": "",
+              "error": "step approval-check-resume timed out after 45 s and was killed"}
+# (the second round, what the runner answers to the check of the second answer or None when the export makes no call, the body of
+# the second answer, what decide gets as resume_check)
+SIZE_ROUNDS = [
+    ("the runner refuses the check of the second answer for its size", RUNNER_413, "x" * 2000, FIRST_CHECK["output"]),
+    ("the runner is busy for the check of the second answer", RUNNER_429, None, None),
+    ("the check of the second answer timed out", RUNNER_504, None, None),
+    ("the check of the second answer refuses it", SECOND_CHECK, None, SECOND_CHECK["output"]),
+]
+WAIT_REQUESTS = [{"request_id": "0123456789abcdef", "payload_hash": "aa"}]
+
+
+class Decided(Exception):
+    """The run is stopped at the call of decide, whose body is what the case reads (the fixes report after it is not run)."""
+
+
+def approval_rounds(wf, after, second, body):
+    """The wait of `wf` run offline: the first answer (its check answers FIRST_CHECK), the second answer with `body` (its check
+    answers `second`), then the end of the wait, up to the call of decide. `after` is the node whose answer holds the requests and
+    `wait_until`. Returns the bodies of the check calls and the bodies that decide got."""
+    calls, decided = [], []
+
+    def step(name, sent):
+        if name == "approval-check-resume":
+            calls.append(sent)
+            return json.loads(json.dumps(FIRST_CHECK if len(calls) == 1 else second))
+        if name == "morning-check-approval-decide":
+            decided.append(sent)
+            raise Decided()
+        raise RuntimeError(f"the wait called {name}")
+
+    run = n8n_offline.PausableRun(wf, step, lambda tool, arguments: "{}", "42")
+    run.seen[after] = {"items": [{"status": "ok", "continue": True,
+                                  "output": {"continue": True, "requests": WAIT_REQUESTS, "wait_until": "2026-01-01T01:00:00Z"}}], "executed": True}
+    try:
+        run.start(WAIT_STATE, [{}])
+        for item in ({"headers": {"authorization": "Bearer first.answer.token"}, "body": None},
+                     {"headers": {"authorization": "Bearer second.answer.token"}, "body": body}):
+            run.resume(False, item)
+        run.resume(True, None)
+    except Decided:
+        pass  # size_refusal_problems names a decide that came before the end of the wait
+    finally:
+        run.close()
+    return calls, decided
+
+
+def check_label(value):
+    for label, check in (("the first check", FIRST_CHECK), ("the second check", SECOND_CHECK)):
+        if value == check["output"]:
+            return label
+    return "null" if value is None else "another value"
+
+
+def size_refusal_problems(wf, after="Build approvals", rounds=SIZE_ROUNDS):
+    """For each second round, the number of check calls (one when the export refuses the body itself) and the resume_check that
+    decide gets after the wait ends."""
+    problems = []
+    for what, second, body, want in rounds:
+        calls, decided = approval_rounds(wf, after, second, body)
+        made = 1 if second is None else 2
+        if len(calls) != made:
+            problems.append(f"{what}: {len(calls)} check calls are made, not {made}")
+        if len(decided) != 1:
+            problems.append(f"{what}: decide is called {len(decided)} times")
+        elif decided[0].get("wait_ran_out") is not True:
+            problems.append(f"{what}: decide is called before the end of the wait")
+        elif check_label(decided[0].get("resume_check")) != check_label(want):
+            problems.append(f"{what}: decide gets {check_label(decided[0].get('resume_check'))} as resume_check, not {check_label(want)}")
+    return problems
+
+
+SIZE_413 =SIZE_ROUNDS[0][0] + ": decide gets null as resume_check, not the first check"
+SIZE_REFUSED_PLANTS = [
+    ("resume_check reads the last run of Check resume, which the 413 replaced (the defect of GW28)", set_row(NO_ANSWER, "resume_check", OLD_RESUME_CHECK), [SIZE_413]),
+    ("Check resume, checked? is always true, so the 413 counts as a check", cond(CHECKED_IF, "$json.refused !== 'body_too_large'", "true"), [SIZE_413]),
+    ("Check resume, checked? passes only an answer with an output, so a 429 or a 504 keeps the first check (GW29)",
+     cond(CHECKED_IF, "$json.refused !== 'body_too_large'", "$json.output != null"),
+     [SIZE_ROUNDS[1][0] + ": decide gets the first check as resume_check, not null", SIZE_ROUNDS[2][0] + ": decide gets the first check as resume_check, not null"]),
+    ("Check resume goes to Resume? directly, so Check resume, checked never runs", relink(CHECK_RESUME, [RESUME]),
+     [SIZE_413, SIZE_ROUNDS[3][0] + ": decide gets null as resume_check, not the second check"]),
+]
+
+
+@unittest.skipUnless(NODE, "node is not on PATH, so the expressions of the export are not run")
+class SizeRefusedCheck(unittest.TestCase):
+    def test_a_check_refused_for_its_size_never_replaces_the_check_before_it_and_any_other_answer_does(self):
+        self.assertEqual(size_refusal_problems(WORKFLOW), [])
+
+    def test_each_plant_of_the_size_refusal_gives_exactly_its_messages(self):
+        for what, plant, messages in SIZE_REFUSED_PLANTS:
+            with self.subTest(plant=what):
+                planted = json.loads(json.dumps(WORKFLOW))
+                plant(planted)
+                self.assertEqual(size_refusal_problems(planted), messages)
 
 
 HEADERLESS = "no header, the token in the body: Decide input, signed has {!r} and not " + repr(bearer(GOOD))
@@ -3281,15 +3446,16 @@ class Graph(unittest.TestCase):
                 with self.subTest(node=name):
                     self.assertTrue(targets(name, 0) and targets(name, 1))
 
-    def test_every_if_but_the_three_that_say_why_branches_only_on_continue_being_true(self):
+    def test_every_if_but_the_four_that_say_why_branches_only_on_continue_being_true(self):
         # A missing field, a refusal of the runner and a timeout give no continue, and they must go to the false branch.
         # `continue !== false` or `status === 'ok'` would let them through. "Any approval?" reads the continue of "Build approvals",
         # which is not the item that enters it (the item is the one of "Run finished"), and its own test pins that. "Answer came?" reads
         # `headers` being there, because n8n's Wait has one output for both ways it ends (#285), and its own test pins that too.
+        # "Check resume, checked?" reads the size refusal of the runner (GW29), and both its ways go on to "Resume?" (check_resume_problems).
         rule = re.compile(r"^=\{\{ \$json\.(output\?|gate)\.continue === true \}\}$")
         checked = 0
         for name, n in NODES.items():
-            if n["type"] == "n8n-nodes-base.if" and name not in ("Servers listed?", "Any approval?", "Answer came?"):
+            if n["type"] == "n8n-nodes-base.if" and name not in ("Servers listed?", "Any approval?", "Answer came?", CHECKED_IF):
                 with self.subTest(node=name):
                     conditions = n["parameters"]["conditions"]["conditions"]
                     self.assertEqual(len(conditions), 1)
@@ -3307,6 +3473,7 @@ class Graph(unittest.TestCase):
             "Any approval?": ("Wait state", "No approval to wait for"),
             "Answer came?": ("Check resume", "Decide input, no answer"),
             "Resume?": ("Answer the approver, accepted", "Answer the approver, refused"),
+            CHECKED_IF: (CHECKED, "Resume?"),
             "Any approved?": ("Each approved", "Fix tests"),
             "Fixes written?": ("Fixes written", "Fixes not written"),
             "Number check possible?": ("Number check", "Record, not checked"),

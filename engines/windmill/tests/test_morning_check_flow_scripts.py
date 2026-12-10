@@ -1147,8 +1147,8 @@ class Scripts(unittest.TestCase):
         # rounds come in with different checks, and the last round is a wake with no call.
         decide = load(FLOW_DIR / "decide_input.py", "decide_input")
         rounds = [
-            {"came_in": True, "resume_check": "first-check", "requests": ["r1"], "resume_url": "url-1"},
-            {"came_in": True, "resume_check": "second-check", "requests": ["r2"], "resume_url": "url-2"},
+            {"came_in": True, "checked": True, "resume_check": "first-check", "requests": ["r1"], "resume_url": "url-1"},
+            {"came_in": True, "checked": True, "resume_check": "second-check", "requests": ["r2"], "resume_url": "url-2"},
             {"came_in": False, "resume_check": "wake-check", "requests": ["r3"], "jwt_payload": {"sub": "p"},
              "authorization": "Bearer x", "resumed": True, "resume_url": "url-3"},
         ]

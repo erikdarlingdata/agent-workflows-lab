@@ -1,12 +1,22 @@
 """The end of one round of the approval wait (#148, GW16), as the "Answer counts or wait_until passed?" step of the hand flow
 writes it. `answer_body` is the body of the call that ended the wait, `check_resume` the answer of the check step. It gives
-resumed, answered, came_in, resume_check, jwt_payload, authorization, requests, resume_url, status, reasons and deadline_passed.
-The loop ends when resumed or deadline_passed is true. It decides nothing about the approvals."""
+resumed, answered, came_in, checked, resume_check, jwt_payload, authorization, requests, resume_url, status, reasons and
+deadline_passed. The loop ends when resumed or deadline_passed is true. It decides nothing about the approvals."""
 import json
 import re
 from datetime import datetime, timezone
 
 TOKEN = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+# GW28 and GW29 of #243: an answer refused for its size before the check ran is no check, so decide keeps the check before it.
+# The 413 of the runner says so with `refused` body_too_large. The refusal of runner_step.py says so with the outcome
+# body_too_large of its output. Any other answer with no output, such as a call that the runner did not answer, is a check
+# that gave no answer.
+TOO_LARGE = "body_too_large"
+
+
+def check_ran(check):
+    output = check.get("output")
+    return check.get("refused") != TOO_LARGE and not (isinstance(output, dict) and output.get("outcome") == TOO_LARGE)
 
 
 def parsed(body):
@@ -34,7 +44,7 @@ def main(answer_body, check_resume, requests, resume_url, wait_until):
         [check.get("error") or "approval-check-resume gave no answer"]
     came_in = not (isinstance(answer_body, dict) and isinstance(answer_body.get("error"), dict))
     return {"resumed": resumed, "answered": isinstance(token, str) and bool(TOKEN.match(token)), "came_in": came_in,
-            "resume_check": output, "jwt_payload": output.get("jwt_payload") if resumed else None,
+            "checked": check_ran(check), "resume_check": output, "jwt_payload": output.get("jwt_payload") if resumed else None,
             "authorization": "Bearer " + str(token) if resumed else None, "requests": requests, "resume_url": resume_url,
             "status": (output or {}).get("status") or check.get("status") or "error", "reasons": reasons,
             "deadline_passed": passed}

@@ -3970,12 +3970,56 @@
       }
     },
     {
+      "id": "4ef14a16-0fe1-5f5a-87ae-8b1bb432d736",
+      "name": "Check resume, checked?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4080,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "f0c7aa4f-6f4d-5c37-838b-530a305827df",
+              "leftValue": "={{ $json.refused !== \"body_too_large\" && $json.output?.outcome !== \"body_too_large\" }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3b6823df-37d6-5852-9d1c-e0257254827f",
+      "name": "Check resume, checked",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        4320,
+        720
+      ],
+      "parameters": {}
+    },
+    {
       "id": "34a5f3f9-1ffb-55cd-bbfa-754a89194549",
       "name": "Resume?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4080,
+        4560,
         720
       ],
       "parameters": {
@@ -4008,7 +4052,7 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        4320,
+        4800,
         720
       ],
       "parameters": {
@@ -4025,7 +4069,7 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        4560,
+        5040,
         720
       ],
       "parameters": {
@@ -4042,7 +4086,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4800,
+        5280,
         720
       ],
       "parameters": {
@@ -4090,7 +4134,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5040,
+        5520,
         720
       ],
       "parameters": {
@@ -4117,7 +4161,7 @@
             {
               "id": "9b15e0a0-5c8f-5925-ab9a-80c86a8505d4",
               "name": "resume_check",
-              "value": "={{ $('Check resume').isExecuted ? ($('Check resume').last().json.output ?? null) : null }}",
+              "value": "={{ $('Check resume, checked').isExecuted ? ($('Check resume, checked').last().json.output ?? null) : null }}",
               "type": "object"
             },
             {
@@ -4138,7 +4182,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        5280,
+        5760,
         720
       ],
       "parameters": {
@@ -4173,7 +4217,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        5520,
+        6000,
         720
       ],
       "parameters": {
@@ -4206,7 +4250,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5760,
+        6240,
         720
       ],
       "parameters": {
@@ -4242,7 +4286,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6000,
+        6480,
         720
       ],
       "parameters": {
@@ -4266,7 +4310,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6240,
+        6720,
         720
       ],
       "parameters": {
@@ -4299,7 +4343,7 @@
       "type": "n8n-nodes-base.splitOut",
       "typeVersion": 1,
       "position": [
-        6480,
+        6960,
         720
       ],
       "parameters": {
@@ -4314,7 +4358,7 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        6720,
+        7200,
         720
       ],
       "parameters": {
@@ -4328,7 +4372,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        6960,
+        7440,
         720
       ],
       "parameters": {
@@ -4363,7 +4407,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        7200,
+        7680,
         720
       ],
       "parameters": {
@@ -4396,7 +4440,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7440,
+        7920,
         720
       ],
       "parameters": {
@@ -4432,7 +4476,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        7680,
+        8160,
         720
       ],
       "parameters": {
@@ -4465,7 +4509,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7920,
+        8400,
         720
       ],
       "parameters": {
@@ -4489,7 +4533,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8160,
+        8640,
         720
       ],
       "parameters": {
@@ -4519,7 +4563,7 @@
       "type": "n8n-nodes-base.aggregate",
       "typeVersion": 1,
       "position": [
-        8400,
+        8880,
         720
       ],
       "parameters": {
@@ -4534,7 +4578,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8640,
+        9120,
         720
       ],
       "parameters": {
@@ -4558,7 +4602,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8880,
+        9360,
         720
       ],
       "parameters": {
@@ -4582,8 +4626,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        9120,
-        720
+        0,
+        960
       ],
       "parameters": {
         "method": "POST",
@@ -4620,8 +4664,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        9360,
-        720
+        240,
+        960
       ],
       "parameters": {
         "conditions": {
@@ -4653,7 +4697,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        0,
+        480,
         960
       ],
       "parameters": {
@@ -4689,7 +4733,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        240,
+        720,
         960
       ],
       "parameters": {
@@ -4722,7 +4766,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        480,
+        960,
         960
       ],
       "parameters": {
@@ -4746,7 +4790,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        720,
+        1200,
         960
       ],
       "parameters": {
@@ -4779,7 +4823,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        960,
+        1440,
         960
       ],
       "parameters": {}
@@ -4790,7 +4834,7 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        1200,
+        1680,
         960
       ],
       "parameters": {
@@ -4803,7 +4847,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        1440,
+        1920,
         960
       ],
       "parameters": {}
@@ -4814,7 +4858,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        1680,
+        2160,
         960
       ],
       "parameters": {}
@@ -6516,7 +6560,7 @@
       "main": [
         [
           {
-            "node": "Resume?",
+            "node": "Check resume, checked?",
             "type": "main",
             "index": 0
           }
@@ -6524,6 +6568,35 @@
       ]
     },
     "Check resume, body too large": {
+      "main": [
+        [
+          {
+            "node": "Check resume, checked?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check resume, checked?": {
+      "main": [
+        [
+          {
+            "node": "Check resume, checked",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resume?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check resume, checked": {
       "main": [
         [
           {

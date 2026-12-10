@@ -129,7 +129,7 @@ N8N_TO_WINDMILL = {
     "Run finished?": "run_finished_check", "Run finished": "run_finished", "Run not finished": "run_not_finished",
     "Finish run, failed": "finish_run_failed", "Any approval?": "any_approval", "No approval to wait for": "no_approval_to_wait_for",
     "Wait state": "wait_loop", "Wait for approval": "wait_for_approval", "Answer came?": None, "Check resume": "check_resume",
-    "Resume?": "wait_end", "Answer the approver, accepted": None, "Answer the approver, refused": None,
+    "Check resume, checked?": "check_resume", "Check resume, checked": "check_resume", "Resume?": "wait_end", "Answer the approver, accepted": None, "Answer the approver, refused": None,
     "Decide input, signed": "decide_input", "Decide input, no answer": "decide_input", "Decide": "decide", "Any approved?": "any_approved",
     "Each approved": "loop_approved", "Loop over approved": "loop_approved", "Fix test": "fix_test", "Fix test record": "fix_test_record",
     "All fix tests": "loop_approved:end", "Fix tests": "fix_tests", "Write fix results": "write_fix_results",
@@ -147,7 +147,7 @@ N8N_ONLY = {
     "Answer came?": "n8n's Wait has one output for a call and for its end, so this If tells them apart by headers. A CE wait that the "
                     "cancel or the timeout ended gives the step after it an error object with no token: check_resume refuses it, "
                     "wait_end gives answered and came_in false, and at wait_until the loop ends with no claims, as n8n's no-answer "
-                    "input gives none. Decide input takes resume_check only from a round with came_in true (ResumeCheck)",
+                    "input gives none. Decide input takes resume_check only from a round with came_in and checked true (ResumeCheck)",
     "Answer the approver, accepted": "n8n answers the approver 200 here. CE answers 201 to every call of the link before any step runs, "
                                      "so the flow cannot answer the approver",
     "Answer the approver, refused": "n8n answers the approver 403 here, with the status and reasons of check-resume. CE answers 201 to "
@@ -171,6 +171,9 @@ WINDMILL_ONLY = {
 OTHER_KIND = {
     "Wait state": "n8n goes back into the Wait through this Set step, which keeps one field so that a Wait that ran out has no "
                   "headers. Windmill goes back with the while loop wait_loop, and only answer reads what the wait got",
+    "Check resume, checked?": "n8n sends a check refused for its size around the NoOp Check resume, checked, so the last run of "
+                              "that NoOp is the last check that ran (GW28 and GW29 of #243). Windmill keeps every answer in "
+                              "check_resume, and wait_end gives its round checked false, so decide_input passes it by (ResumeCheck)",
     "Resume?": "a CE while loop ends on the stop_after_if of its last step, so wait_end ends the loop when check-resume says resume. "
                "The false way is the next round, or the end with no claims once wait_until has passed. n8n's false way goes back "
                "into the Wait, which ends at wait_until and then goes to the no-answer input",
@@ -200,18 +203,20 @@ SET_VALUE_EXCEPTIONS = {
     ("Decide input, no answer", "authorization"): "the authorization of the last round, null unless check_resume said resume",
     ("Decide input, no answer", "wait_ran_out"): "whether the loop ended at wait_until with no counted answer (deadline_passed of the last "
                                                  "round). n8n's value is whether its Wait ran, which Windmill has no step for (#576)",
-    ("Decide input, no answer", "resume_check"): "the check of the last round in which a call came in (ResumeCheck). n8n runs Check "
+    ("Decide input, no answer", "resume_check"): "the check of the last round in which a call came in and its check ran "
+                                                 "(ResumeCheck). n8n runs Check "
                                                  "resume only on a call, so its last run is that check. Windmill runs check_resume "
                                                  "in every round, also after the cancel of the deadline job or the timeout, and with "
                                                  "a setup problem that check says precondition before it reads a token (#426)",
 }
 
 
-# The resume_check of decide: the check of the last round in which a call came in (came_in of wait_end), or null. n8n's
-# "Decide input, no answer" reads the last run of Check resume, which runs only on a call. The check of the last round is
-# not that: the deadline job ends the last wait with its cancel, check_resume runs on that round too, and with a setup
-# problem it says precondition before it reads a token (#426, the trap of the wake at the end of the LangGraph wait).
-LAST_CALL_CHECK = "results.wait_loop.filter((r) => r.came_in === true).at(-1)?.resume_check ?? null"
+# The resume_check of decide: the check of the last round in which a call came in (came_in of wait_end) and its check ran
+# (checked of wait_end), or null. n8n's "Decide input, no answer" reads the last run of Check resume, which runs only on a
+# call. The check of the last round is not that: the deadline job ends the last wait with its cancel, check_resume runs on
+# that round too, and with a setup problem it says precondition before it reads a token (#426, the trap of the wake at the
+# end of the LangGraph wait). An answer refused for its size never got a check, so it leaves the check before it (GW28).
+LAST_CALL_CHECK = "results.wait_loop.filter((r) => r.came_in === true && r.checked === true).at(-1)?.resume_check ?? null"
 
 
 # The fields that a Windmill Set step gives and the n8n Set step does not, why, and the value that Windmill gives.
@@ -936,15 +941,25 @@ TOKEN_HELD = ("((b) => typeof b?.token === 'string' && /^[A-Za-z0-9_-]+\\.[A-Za-
 CAME_IN = "!(typeof results.answer.body?.error === 'object' && results.answer.body.error !== null)"
 
 
+# A round in which check-resume ran on the body (GW28 and GW29 of #243). An answer refused for its size before the check ran is
+# no check. The 413 of the runner says so with `refused` body_too_large. The refusal of runner_step.py for the limit of a built
+# flow says so with the outcome body_too_large of its output. The hand flow sets no limit, but it reads both, as wait_end.py
+# does. Any other answer with no output, such as a call that the runner did not answer, is a check that gave no answer.
+CHECK_RAN = "results.check_resume.refused !== 'body_too_large' && results.check_resume.output?.outcome !== 'body_too_large'"
+
+
 # answered: whether a token came, so that a count of refusals leaves out the rounds that nobody answered.
 # came_in and resume_check: whether a call came in, and the output of check_resume (null when the call gave none), so that
 # decide gets the check of the last round in which a call came in (LAST_CALL_CHECK).
+# checked: whether check-resume ran on the body (CHECK_RAN), so that an answer refused for its size never takes the place of
+# the check before it (LAST_CALL_CHECK).
 # authorization: the token of the body, also of a body given as JSON text. JSON.parse cannot throw there, because check-resume
 # parsed the same body when it said resume.
 # status and reasons: as n8n's "Answer the approver, refused", so a call that failed keeps its error text.
 WAIT_END = {"resumed": CHECKED,
             "answered": TOKEN_HELD,
             "came_in": CAME_IN,
+            "checked": CHECK_RAN,
             "resume_check": "results.check_resume.output ?? null",
             "jwt_payload": f"{CHECKED} ? results.check_resume.output.jwt_payload : null",
             "authorization": f"{CHECKED} ? 'Bearer ' + (typeof results.answer.body === 'string' ? JSON.parse(results.answer.body) : "
@@ -1193,6 +1208,10 @@ FIRST_CALL = "decide gets the check of the first round in which a call came in"
 CANCEL_COUNTED = "a round that the cancel link ended counted as a call"
 
 
+# GW28 of #243: an answer refused for its size before the check ran takes the place of the check before it.
+SIZE_COUNTED = "decide gets the round of an answer refused for its size as a check"
+
+
 # The plant of the claims of decide (#436): a round in which a call came in gives decide the claims and the token that its
 # body names, with no check of the signature. ResumeCheck runs it, and a call with no verified token must catch it.
 CLAIMS_OF_A_CALL = "a call that came in gives decide the claims and the token of its body, unchecked"
@@ -1342,6 +1361,8 @@ PLANTS = [
     (CANCEL_COUNTED, lambda f: set_expr(
         f, "wait_end", "value", transforms(module(f, "wait_end"))["value"]["expr"].replace(
             f"came_in: {CAME_IN}", "came_in: results.answer.body?.error?.name !== 'SuspendedTimedOut'")), resume_loop_problems),
+    (SIZE_COUNTED, lambda f: set_expr(f, "decide_input", "value", transforms(module(f, "decide_input"))["value"]["expr"].replace(
+        " && r.checked === true", "")), resume_loop_problems),
     (CLAIMS_OF_A_CALL, lambda f: set_expr(f, "wait_end", "value", transforms(module(f, "wait_end"))["value"]["expr"].replace(
         "jwt_payload: " + WAIT_END["jwt_payload"], f"jwt_payload: {BODY_TOKEN} ? {BODY_CLAIMS} : null").replace(
         "authorization: " + WAIT_END["authorization"], f"authorization: {BODY_TOKEN} ? 'Bearer ' + results.answer.body.token : null")),
