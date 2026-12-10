@@ -18,6 +18,7 @@ difference must be used by a row of some case.
 """
 import concurrent.futures
 import copy
+import datetime
 import json
 import os
 import re
@@ -163,6 +164,11 @@ def lite_tool(url):
     return lite
 
 
+def wall_clock():
+    """`$now` of the run, as the hand graph reads its own: the clock of the box (the night ends in the past of it)."""
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 RUNS = {}  # thread -> PausableRun
 EXPORT = generate.generate(DOC)
 
@@ -178,7 +184,7 @@ def play(args, ran_out):
     key = (Path(folder) / "key").read_text().strip()
     if command == "run":
         request = json.loads(Path(extra[extra.index("--request") + 1]).read_text(encoding="utf-8"))
-        run = RUNS[thread] = PausableRun(EXPORT, runner_step(port, key), lite_tool(lite_url), thread)
+        run = RUNS[thread] = PausableRun(EXPORT, runner_step(port, key), lite_tool(lite_url), thread, clock=wall_clock)
         run.start(START, [{"body": request}])
         return Done()
     run = RUNS.get(thread)

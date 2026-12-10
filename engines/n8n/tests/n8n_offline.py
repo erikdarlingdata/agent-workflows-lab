@@ -39,7 +39,7 @@ rl.on('line', (line) => {
                all: () => items };
     };
     // a fixed clock: the generated export reads $now for the run clock
-    const now = { toUTC: () => ({ toFormat: () => '2026-01-01T00:00:00Z' }) };
+    const now = { toUTC: () => ({ toFormat: () => q.now || '2026-01-01T00:00:00Z' }) };
     const f = new Function('$json', '$', '$execution', '$prevNode', '$now', 'return (' + q.expr + ');');
     const v = f(q.json, sheet, { id: q.execution_id }, { name: q.prev }, now);
     out = { value: v === undefined ? null : v };
@@ -57,9 +57,9 @@ class Evaluator:
             raise RuntimeError("node is not on the PATH")
         self.proc = subprocess.Popen([NODE, "-e", JS], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
 
-    def value(self, expression, json_item, nodes, prev, execution_id):
+    def value(self, expression, json_item, nodes, prev, execution_id, now=None):
         assert expression.startswith("={{ ") and expression.endswith(" }}"), expression
-        request = {"expr": expression[4:-3], "json": json_item, "nodes": nodes, "prev": prev, "execution_id": execution_id}
+        request = {"expr": expression[4:-3], "json": json_item, "nodes": nodes, "prev": prev, "execution_id": execution_id, "now": now}
         self.proc.stdin.write(json.dumps(request) + "\n")
         self.proc.stdin.flush()
         answer = json.loads(self.proc.stdout.readline())
@@ -74,8 +74,9 @@ class Evaluator:
 
 
 class Run:
-    def __init__(self, workflow, step, lite, execution_id, max_nodes=2000):
+    def __init__(self, workflow, step, lite, execution_id, max_nodes=2000, clock=None):
         self.wf, self.step, self.lite, self.execution_id = workflow, step, lite, execution_id
+        self.clock = clock  # a function that gives `$now` as text (the fixed 2026-01-01T00:00:00Z when none)
         self.nodes = {n["name"]: n for n in workflow["nodes"]}
         self.seen = {n["name"]: {"items": [], "executed": False} for n in workflow["nodes"]}
         self.loops = {}
@@ -85,7 +86,7 @@ class Run:
 
     def expr(self, text, item, prev):
         if isinstance(text, str) and text.startswith("="):
-            return self.ev.value(text, item, self.seen, prev, self.execution_id)
+            return self.ev.value(text, item, self.seen, prev, self.execution_id, self.clock() if self.clock else None)
         return text
 
     def run(self, start="Settings"):
