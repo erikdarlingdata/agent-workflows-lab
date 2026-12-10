@@ -209,11 +209,15 @@ class OnCallWalk(Walk):
             raise
 
     def lite_read(self, given):
-        answer = self.lite.main(given["tool"], given["arguments"], self.env["url"], d.TOKEN, 60,
+        result = self.lite.main(given["tool"], given["arguments"], self.env["url"], d.TOKEN, 60,
                                 **{k: given[k] for k in ("is_error_fails",) if k in given})
+        # The flow gets the MCP result as lite_call.py gives it (the content list, its text parsed), and the row records the tool's own
+        # answer, the single parsed text block, which is what the driver's call of Lite records.
+        texts = [b.get("text") for b in result.get("content") or [] if isinstance(b, dict) and b.get("type") == "text"]
+        answer = texts[0] if len(texts) == 1 and isinstance(texts[0], dict) else result
         self.calls.append({"step": "lite:" + given["tool"], "body": copy.deepcopy(given["arguments"]), "answer": answer, "continue": None})
         self.order.append("lite:" + given["tool"])
-        return answer
+        return result
 
     def step(self, name, body):
         env = self.env
