@@ -1,7 +1,7 @@
 """A reference driver of the change review flow, as test code (#147 sections 2 and 6, #191, #193).
 
 It runs the steps through the step runner's run_step in the order of #147 section 2: run window, the server list, the change reads,
-the gate of the `server_config` log, change-candidates, then start_run once, and only when a set is not too_recent or a server stops changes_not_watched (CR2, CR2b), then for
+the gate of the `server_config` log, change-candidates, then start_run once, and only when a set is not too_recent or a server stops changes_not_watched (CR2, CR2b) or with any other failure status before the first set (CR2c: a status that is not ok or empty), then for
 each set that is not too_recent the claim step (begin_step, CR3 and CR4), the sample reads, the two gates of step 8, change-samples,
 the significance checks, change-verdict, change-note and the note step (the note file and finish_step), then the run report and, when
 start_run was sent, finish_run. Every step is the real step. The claim step and the note step call the ledger, so they run in this
@@ -232,6 +232,24 @@ def with_no_schedules(body):
     return body
 
 
+def with_a_bad_window(body):
+    """The body for the read-changes step with a window of no hours: the step answers bad_input."""
+    body["window_hours"] = 0
+    return body
+
+
+def with_no_output(entry):
+    """A step whose process ends with exit code 3 and prints nothing: the runner has no output for it."""
+    entry["command"] = [sys.executable, "-c", "import sys; sys.exit(3)"]
+    return entry
+
+
+def with_a_failed_list(body):
+    """The body for the server list step with the answer of a failed list_servers call, the envelope that Lite gives for an error."""
+    body["list"] = {"status": "error", "message": "Error during list_servers: the call did not complete"}
+    return body
+
+
 def with_no_trace_flag_read(night_dir):
     """A change read that has no recording, so Lite answers an error for it: the changes could not be read."""
     without_marker(night_dir)
@@ -264,10 +282,11 @@ def with_trace_flag(change_time):
 class Case:
     """One case of the fixture: its name and how the night folder is changed. `runner` changes the runner config that the steps read
     (the token command, for a client of Lite that cannot start). `body_edit` is (step name, function of the body): the body that the
-    driver sends to that step is changed first, so the real step answers the input it was given."""
+    driver sends to that step is changed first, so the real step answers the input it was given. `step_edit` is (step name, function of
+    the step's entry in the step runner's list): a step whose process ends with no output."""
 
-    def __init__(self, name, mutate=None, runner=None, body_edit=None):
-        self.name, self.mutate, self.runner, self.body_edit = name, mutate, runner, body_edit
+    def __init__(self, name, mutate=None, runner=None, body_edit=None, step_edit=None):
+        self.name, self.mutate, self.runner, self.body_edit, self.step_edit = name, mutate, runner, body_edit, step_edit
 
 
 CASES = [
@@ -288,6 +307,12 @@ CASES = [
     Case("changes-not-watched-window", mutate=with_a_cut_window),
     Case("changes-not-watched-no-client", runner=without_a_token),
     Case("changes-not-watched-no-gate-input", body_edit=("morning-check-lite-to-gate", with_no_schedules)),
+    # The failure stops before the first set that are not changes_not_watched (CR2c on #147): a read-changes step that answers bad_input,
+    # a read-changes step and a change-candidates step that end with no output, and a server list that failed. Each leaves a failed row.
+    Case("read-changes-bad-input", body_edit=("change-review-read-changes", with_a_bad_window)),
+    Case("read-changes-no-output", step_edit=("change-review-read-changes", with_no_output)),
+    Case("candidates-no-output", step_edit=("change-candidates", with_no_output)),
+    Case("server-list-failed", body_edit=("morning-check-list-servers", with_a_failed_list)),
 ]
 
 
@@ -314,6 +339,8 @@ def environment(case, tmp, kind="note", reports=None):
         steps[name] = {"name": name, "command": command, "timeout_seconds": 60}
     steps["change-review-write-run-report"] = {**steps["change-review-write-run-report"],
                                                "command": ["python", "engines/change-review/tests/write_run_report_to.py"]}
+    if case.step_edit:
+        steps[case.step_edit[0]] = case.step_edit[1](dict(steps[case.step_edit[0]]))
     reports = Path(reports) if reports else tmp / "reports"
     env = {"CR_NOTE_DIR": str(reports / "notes"), "CR_RUN_REPORT_DIR": str(reports / "runs")}
     try:
@@ -431,12 +458,20 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         state["started"] = True
         return True
 
-    def server_end(server, word):
+    def failed_status(out):
+        """CR2c on #147: an answer whose status is any word but ok or empty is a failure (a step that gave no answer, and a word that
+        no step says, included): the same rule as ledger_step.CLEAN_STOP_STATUSES."""
+        return (out or {}).get("status") not in ("ok", "empty")
+
+    def server_end(server, word, failed=False):
         """A server that ends before any set is reviewed: its word is the outcome. The run goes on with the next server. A server
         that is not watched (changes_not_watched, on any of its three paths) starts the run first, so the ledger holds a run that
-        ends failed with that stop, never the nothing that an hour with no change leaves (CR2b on #147). Returns False when
-        start_run stopped the run."""
-        if word == "changes_not_watched" and "start_run_skipped_when_not_watched" not in plants and not start_run():
+        ends failed with that stop, never the nothing that an hour with no change leaves (CR2b on #147). So does a server that
+        stops with a failure status on any other path before the first set (`failed`, CR2c): the same start_run, the same end.
+        A clean stop (no_change, too_recent) leaves no row. Returns False when start_run stopped the run."""
+        if failed and ((word == "bad_input" and "bad_input_is_clean" in plants) or (word == "step_failed" and "step_failed_is_clean" in plants)):
+            failed = False  # the plants: a failure word that is read as a clean stop
+        if (word == "changes_not_watched" or failed) and "start_run_skipped_when_not_watched" not in plants and not start_run():
             return False
         state["servers"].append({"server": server, "outcome": word})
         state["outcomes"].append(word)
@@ -446,7 +481,7 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         """The steps of one server. Returns False when the whole run must end (a ledger failure, a note that was not written)."""
         changes = step("change-review-read-changes", {"server": server, "as_of": state["as_of"], "window_hours": hours})
         if not (changes or {}).get("continue"):
-            return server_end(server, (changes or {}).get("outcome") or "step_failed")
+            return server_end(server, (changes or {}).get("outcome") or "step_failed", failed_status(changes))
         mapped = step("morning-check-lite-to-gate", {
             "server": server, "window_end": state["as_of"], "window_hours": hours, "collectors": GATE_COLLECTORS,
             "collection_logs": changes["collection_logs"], "schedules": changes["schedules"]})
@@ -461,7 +496,7 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
             # A server with only too recent sets ends here, so it sends no start_run (CR2). The plant is the run that starts for it.
             if "start_run_for_too_recent" in plants and (found or {}).get("outcome") == "too_recent" and not start_run():
                 return False
-            return server_end(server, (found or {}).get("outcome") or "step_failed")
+            return server_end(server, (found or {}).get("outcome") or "step_failed", failed_status(found))
         state["servers"].append({"server": server, "outcome": "reviewed"})
         state["skipped"] += [{"server": server, "source": s["source"], "change_time": s["change_time"], "reason": s["reason"]}
                              for s in found["skipped"]]
@@ -569,6 +604,9 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         word = "no_server" if (listed or {}).get("status") == "empty" else "step_failed"
         run["outcome"] = word
         state["stop"] = {"step": "morning-check-list-servers", "status": (listed or {}).get("status") or "error", "outcome": word}
+        # CR2c on #147: a server list that failed starts the run, so the ledger holds a failed row. An empty list leaves no row (CR2).
+        if failed_status(listed) and "failed_server_list_is_clean" not in plants and not start_run():
+            return run
         return end_run()
 
     for entry in listed["servers"]:
