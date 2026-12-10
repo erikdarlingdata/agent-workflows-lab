@@ -15,10 +15,19 @@ prints one FLAG line for each point and exits 1 if one fails:
   the rows in each form of token_pattern, in two letter cases, split by a format character, and as a part that is not a token.
 - parity-fixture-reach: the fixture holds rows that hide the token, rows that write an escape, and rows that the cut at
   each limit shortens, so a fixture of plain words cannot pass.
+- parity-list_servers-lite: each row of mode "lite" is a result of list_servers as Lite gives it (a result with data, an isError
+  text that is a string or an object, and the answers LiteMCP reads as failed calls). morning_check.LiteMCP reads it through a
+  stand-in OPENER, as the interpreter's `lite` (interpreter.build_from on workflows/morning-check.json, run in this process
+  and stopped after the step morning-check-list-servers), and the real step list_servers.py reads what LiteMCP gave. The
+  step's message must be the row's "step_want", else its "want". LiteMCP is the Lite client of every real run of
+  interpreter.py, and this point is what runs it on the generated rows (the hand graph that did is gone, #148).
 """
 
+import hashlib
+import io
 import json
 import sys
+import types
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -26,7 +35,9 @@ sys.path.insert(0, str(HERE.parent))
 import morning_check as mc  # noqa: E402
 
 sys.path.insert(0, str(HERE.parents[1] / "morning-check"))
+import list_servers  # noqa: E402  the real step that reads Lite's answer
 import mc_common  # noqa: E402
+import interpreter  # noqa: E402
 
 FIXTURE = HERE.parents[1] / "windmill" / "tests" / "list_servers_parity.json"
 TOKEN = "test-lite-token-632"
@@ -42,6 +53,66 @@ def differing(rows, got):
     return [(i, ascii(r["want"])[:120], ascii(g)[:120]) for i, (r, g) in enumerate(zip(rows, map(got, rows))) if g != r["want"]]
 
 
+WINDOW = "morning-check-run-window"
+LEDGER = "run-ledger"
+LIST_STEP = "morning-check-list-servers"
+CONFIG = mc_common.load_config()
+
+
+class Stop(Exception):
+    """Raised by the test's step once the list step has answered."""
+
+
+def stopped_list_answer(lite):
+    """What the real step list_servers.py says of the answer that `lite` gives to the interpreter's list_servers call: the
+    interpreter builds workflows/morning-check.json with `lite`, the steps before the list step answer as a run that goes on,
+    and the run is stopped (Stop) at the list step, after the step answered."""
+    data, doc, refused = interpreter.checked(HERE.parents[1] / "workflows" / "morning-check.json")
+    if refused:
+        raise RuntimeError(refused)
+    seen = []
+
+    def step(name, body, tries=1):
+        if name == WINDOW:
+            return {"status": "ok", "continue": True, "exit_code": 0,
+                    "output": {"status": "ok", "continue": True, "window_hours": 24, "window_end": "2026-12-01T06:00:00Z",
+                               "run_key": "r1", "expected_collectors": ["c1"], "ledger_run_key": "r1"}}
+        if name == LEDGER:
+            return {"status": "ok", "continue": True, "exit_code": 0, "output": {"status": "ok", "continue": True}}
+        if name == LIST_STEP:
+            seen.append(list_servers.run(body, CONFIG, token_reader=lambda: TOKEN))
+        raise Stop(name)
+
+    build = interpreter.build_from(doc, hashlib.sha256(data).hexdigest(), interpreter.MAX_BODY_BYTES)
+    try:
+        build(step, lite, "t7").compile().invoke({"request": {}})
+    except Stop:
+        pass
+    return seen[0] if seen else None
+
+
+def answer_of_result(result):
+    """The list step's answer for a result of list_servers, read by LiteMCP through a stand-in OPENER."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode("utf-8")
+    saved = mc.OPENER
+    mc.OPENER = types.SimpleNamespace(open=lambda request, timeout=None: io.BytesIO(body))
+    try:
+        return stopped_list_answer(mc.LiteMCP("http://127.0.0.1:1/mcp", TOKEN))
+    finally:
+        mc.OPENER = saved
+
+
+def lite_message(row):
+    """The message of the list step's stop for a "lite" row, or what went wrong: a step that did not run, or an answer that is
+    not the stop of a list with no server."""
+    out = answer_of_result(row["result"])
+    if out is None:
+        return "the list step was not reached"
+    if out["continue"] is not False or out["servers"] or out["rows"] or len(out["messages"]) != 1:
+        return f"not a stop with one message: {ascii(out)[:120]}"
+    return out["messages"][0]
+
+
 def check(fixture):
     ok = flag("parity-fixture-token", fixture["token"] == TOKEN, f"token={fixture['token']!r}")
     functions = fixture["functions"]
@@ -51,7 +122,10 @@ def check(fixture):
         bad = differing(functions[name], got)
         ok &= flag(f"parity-{name}", not bad and len(functions[name]) >= 40, f"{len(functions[name])} rows, differ: {bad[:3]}")
     rows = fixture["list_servers"]
-    wants = [r["want"] for r in rows] + [r["want"] for r in functions["one_line"]]
+    lite = [r for r in rows if r["mode"] == "lite"]
+    bad = differing([{**r, "want": r.get("step_want", r["want"])} for r in lite], lite_message)
+    ok &= flag("parity-list_servers-lite", not bad and len(lite) >= 100, f"{len(lite)} rows, differ: {bad[:3]}")
+    wants =[r["want"] for r in rows] + [r["want"] for r in functions["one_line"]]
     hidden = sum("[hidden]" in w for w in wants)
     escapes = sum("\\u" in w or "\\U" in w for w in wants)
     cut = sum(len(r["want"]) < len(r["text"]) for r in functions["one_line"] if r["limit"] in (40, 200, 300))
