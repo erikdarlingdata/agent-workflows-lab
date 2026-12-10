@@ -418,7 +418,9 @@ class Protocol(unittest.TestCase):
         window = {"as_of": "2026-01-15T06:00:00Z", "hours_back": 12}
         for name in ("get_query_store_duration_trend", "get_query_duration_trend"):
             with self.subTest(tool=name):
-                doc = self.lite.call(name, {"server_name": "lab-a", **window})
+                # The night holds the query trend at the hour, which Lite's sizing picks for no window of this length: name it.
+                width = {"bucket_minutes": 60} if name == "get_query_duration_trend" else {}
+                doc = self.lite.call(name, {"server_name": "lab-a", **window, **width})
                 self.assertFalse(doc["result"]["isError"])
                 got = json.loads(doc["result"]["content"][0]["text"])
                 self.assertNotIn("query_id", got)
@@ -873,7 +875,7 @@ class ReadsOfTheMorningCheck(unittest.TestCase):
         for tool in ("get_query_store_duration_trend", "get_query_duration_trend"):
             with self.subTest(tool=tool):
                 # Lite's two trends sum across every query, so they take no query_id (#197, #204)
-                buckets = get(tool, "lab-a")["buckets"]
+                buckets = get(tool, "lab-a", **({"bucket_minutes": 60} if tool == "get_query_duration_trend" else {}))["buckets"]
                 runs_by_hour[tool] = {(b["hour"], b["plan_id"]): b["executions"] for b in buckets}
                 self.assertEqual(len(runs_by_hour[tool]), len(buckets))
                 for plan, (avg, executions) in parts.items():

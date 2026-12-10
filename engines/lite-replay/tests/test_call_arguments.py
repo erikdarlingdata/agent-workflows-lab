@@ -251,8 +251,10 @@ class CallArguments(unittest.TestCase):
                          (["as_of", "bucket_minutes", "database_name", "hours_back", "server_name"], []))
         recorded = json.loads((Path(self.nights_dir or lite_replay.NIGHTS) / MANY / (DURATION + ".json")).read_text(encoding="utf-8"))
         # lab-night-1 has several servers, so each call names one. The recording is the sum of the server over every query.
-        for what, extra in (("named", {}), ("a blank database", {"database_name": " "}), ("a null database", {"database_name": None}),
-                            ("the width of the hour", {"bucket_minutes": 60}), ("the width in text", {"bucket_minutes": "60"})):
+        # The night holds the hour, so each call names it: a call with no width is sized to the window by Lite (see the case below).
+        for what, extra in (("named", {"bucket_minutes": 60}), ("a blank database", {"bucket_minutes": 60, "database_name": " "}),
+                            ("a null database", {"bucket_minutes": 60, "database_name": None}),
+                            ("the width in text", {"bucket_minutes": "60"})):
             with self.subTest(call=what):
                 got, is_error = lite.call(DURATION, {**window, "server_name": "lab-a", **extra})
                 self.assertFalse(is_error)
@@ -261,7 +263,44 @@ class CallArguments(unittest.TestCase):
                 self.assertEqual(len(got["buckets"]), 13)
         text, is_error = lite.call(DURATION, {**window, "server_name": "lab-a", "bucket_minutes": 5})
         self.assertTrue(is_error)
-        self.assertIn("the night holds get_query_duration_trend at bucket_minutes 60 only, so ask again with that width or with none", text)
+        self.assertIn("the night holds get_query_duration_trend at bucket_minutes 60 only, so ask again with that width", text)
+        self.assertNotIn("or with none", text)  # with none, Lite sizes the 12 hours to 5 minutes, which the night does not hold
+
+    def test_a_query_duration_trend_with_no_width_is_sized_to_the_window_as_lite_sizes_it(self):
+        lite, window = self.lite(MANY), self.window(MANY)
+        says = ("the night holds get_query_duration_trend at bucket_minutes 60 only, and Lite sizes a call with none to 5 minutes "
+                "for this window, so ask again with bucket_minutes 60")
+        for what, extra in (("no width", {}), ("a null width", {"bucket_minutes": None})):
+            with self.subTest(call=what):
+                text, is_error = lite.call(DURATION, {**window, "server_name": "lab-a", **extra})
+                self.assertTrue(is_error)
+                self.assertIn(says, text)
+        # The wait trend is unchanged: its night is recorded at the width Lite picks, so a call with no width is answered.
+        got, is_error = lite.call(TREND, {**window, "server_name": "lab-a", "wait_type": "SOS_SCHEDULER_YIELD"})
+        self.assertFalse(is_error)
+        # For a window where Lite's pick is the hour (100 to 168 hours), no width is the recording, and the text says "or with none".
+        replay = lite_replay.Replay(MANY, self.nights_dir)
+        replay.window = {**replay.window, "hours_back": 120}
+        long_window = {**window, "hours_back": 120}
+        self.assertIsNone(replay.wrong_window(DURATION, {**long_window, "server_name": "lab-a"}))
+        self.assertIn("at bucket_minutes 60 only, so ask again with that width or with none",
+                      replay.wrong_window(DURATION, {**long_window, "server_name": "lab-a", "bucket_minutes": 5}))
+
+    def test_a_database_name_is_blank_as_dotnet_reads_blank_not_as_python_strips(self):
+        # .NET's IsNullOrWhiteSpace does not count U+001C to U+001F as white space, so Lite filters the trend to such a name (#204).
+        blank = ("", " ", "\t", "\n", chr(0x85), chr(0xA0), chr(0x3000), chr(0x2028))
+        control = tuple(chr(c) for c in range(0x1C, 0x20))
+        lite, window = self.lite(MANY), self.window(MANY)
+        for tool, extra in ((STORE, {}), (DURATION, {"bucket_minutes": 60})):
+            for name in blank:
+                with self.subTest(tool=tool, database=repr(name)):
+                    got, is_error = lite.call(tool, {**window, "server_name": "lab-a", "database_name": name, **extra})
+                    self.assertFalse(is_error)
+            for name in control:
+                with self.subTest(tool=tool, database=repr(name)):
+                    text, is_error = lite.call(tool, {**window, "server_name": "lab-a", "database_name": name, **extra})
+                    self.assertTrue(is_error)
+                    self.assertIn("the night holds the trend over every database, so ask again with no database_name", text)
 
     def test_a_query_id_sent_to_the_query_duration_trend_is_refused_as_an_unknown_argument(self):
         lite, window = self.lite(MANY), self.window(MANY)
@@ -391,6 +430,20 @@ class Plants(unittest.TestCase):
         def wrong_window(self, name, arguments):
             return super().wrong_window(name, {k: v for k, v in arguments.items() if k != "bucket_minutes"})
 
+    class DurationNoWidthIsTheHour(lite_replay.Replay):
+        def wrong_window(self, name, arguments):
+            if name == DURATION and arguments.get("bucket_minutes") is None:
+                arguments = {**arguments, "bucket_minutes": lite_replay.ALL_QUERY_TREND_BUCKET}
+            return super().wrong_window(name, arguments)
+
+    class DatabaseStripped(lite_replay.Replay):
+        # the blank test that was in wrong_window: Python's strip, which also strips U+001C to U+001F
+        def wrong_window(self, name, arguments):
+            database = arguments.get("database_name")
+            if database is not None and not str(database).strip():
+                arguments = {k: v for k, v in arguments.items() if k != "database_name"}
+            return super().wrong_window(name, arguments)
+
     class NoNearMiss(lite_replay.Replay):
         def guard_refusal(self, name, arguments):
             text = super().guard_refusal(name, arguments)
@@ -427,6 +480,8 @@ class Plants(unittest.TestCase):
         unknown = "test_a_query_id_sent_to_the_query_store_trend_is_refused_as_an_unknown_argument"
         database = "test_a_database_the_night_does_not_hold_is_not_answered_with_the_series_of_every_database"
         duration = "test_the_query_duration_trend_takes_the_parameters_of_lites_tool_and_the_night_answers_it"
+        sized = "test_a_query_duration_trend_with_no_width_is_sized_to_the_window_as_lite_sizes_it"
+        blank = "test_a_database_name_is_blank_as_dotnet_reads_blank_not_as_python_strips"
         duration_unknown = "test_a_query_id_sent_to_the_query_duration_trend_is_refused_as_an_unknown_argument"
         near_miss = "test_a_key_one_letter_off_is_refused_with_the_near_miss_of_lites_text"
         letter_case = "test_a_key_that_differs_by_letter_case_is_refused_with_the_case_note_of_lites_text"
@@ -448,6 +503,8 @@ class Plants(unittest.TestCase):
             ("the query duration trend needs a query_id", duration, self.DurationQueryIdRequired),
             ("a database_name is ignored by the query duration trend", database, self.DatabaseIgnored),
             ("a bucket_minutes is ignored by the query duration trend", duration, self.DurationWidthIgnored),
+            ("a call with no width is the hour", sized, self.DurationNoWidthIsTheHour),
+            ("U+001C to U+001F count as a blank database", blank, self.DatabaseStripped),
             ("a near miss is not named", near_miss, self.NoNearMiss),
             ("a near miss is named for a key with nothing near it", unknown, self.NearMissOfAnyKey),
             ("a letter-case miss has no note", letter_case, self.NoCaseNote),

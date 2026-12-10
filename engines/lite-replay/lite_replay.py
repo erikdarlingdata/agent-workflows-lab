@@ -164,6 +164,12 @@ def int_from_text(value):
     return value
 
 
+def dotnet_blank(text):
+    """True when a text is empty or only white space as .NET's string.IsNullOrWhiteSpace reads it: the Zs, Zl and Zp characters
+    and U+0009 to U+000D and U+0085. Python's str.strip also strips U+001C to U+001F, which .NET does not (#204)."""
+    return all(c in "\t\n\v\f\r\x85" or unicodedata.category(c) in ("Zs", "Zl", "Zp") for c in text)
+
+
 def within_one_edit(left, right):
     """Lite's McpUnknownArgumentGuard.WithinOneEdit: two names that differ by at most one insertion, deletion, substitution or
     adjacent transposition, with letter case ignored (#204)."""
@@ -978,13 +984,24 @@ class Replay:
             parts.append(f"the night holds one window, as_of {window['as_of_text']} with hours_back {window['hours_back']}, "
                          "so ask again with that window")
         database = arguments.get("database_name")
-        if name in ALL_QUERY_TREND_TOOLS and database is not None and str(database).strip():
+        if name in ALL_QUERY_TREND_TOOLS and database is not None and not dotnet_blank(str(database)):
             # Lite limits the series to one database, and the night holds the series over every database only (#197, #204).
             parts.append("the night holds the trend over every database, so ask again with no database_name")
         width = self.bucket_width(arguments)
-        held = auto_bucket_minutes(window["hours_back"]) if name == WAIT_TREND_TOOL else ALL_QUERY_TREND_BUCKET
-        if name in (WAIT_TREND_TOOL, "get_query_duration_trend") and width is not None and width != held:
-            parts.append(f"the night holds {name} at bucket_minutes {held} only, so ask again with that width or with none")
+        auto = auto_bucket_minutes(window["hours_back"])
+        if name == WAIT_TREND_TOOL and width is not None and width != auto:
+            parts.append(f"the night holds {name} at bucket_minutes {auto} only, so ask again with that width or with none")
+        elif name == "get_query_duration_trend" and (auto if width is None else width) != ALL_QUERY_TREND_BUCKET:
+            # The night holds the hour only. A call with no width gets the width that Lite sizes to the window (TrendBuckets.AutoMinutes,
+            # the same budget as get_wait_trend), so it is the hour only for a window where that is 60 (#204).
+            held = ALL_QUERY_TREND_BUCKET
+            if auto == held:
+                parts.append(f"the night holds {name} at bucket_minutes {held} only, so ask again with that width or with none")
+            elif width is None:
+                parts.append(f"the night holds {name} at bucket_minutes {held} only, and Lite sizes a call with none to {auto} "
+                             f"minutes for this window, so ask again with bucket_minutes {held}")
+            else:
+                parts.append(f"the night holds {name} at bucket_minutes {held} only, so ask again with that width")
         return ". ".join(parts) or None
 
     def refused(self, name, arguments):
