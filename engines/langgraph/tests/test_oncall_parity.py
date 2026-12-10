@@ -40,6 +40,7 @@ import sys
 import tempfile
 import traceback
 import types
+import uuid
 from contextlib import closing, redirect_stdout
 from pathlib import Path
 
@@ -140,6 +141,8 @@ def play(case, module=None, graph=True, ledger=None, timed_out=(), **options):
     if not graph:
         return d.play(case, ledger=ledger, **options), seen
     module = module or graph_flow
+    if getattr(module, "STOPS_RAISE", False):  # the interpreter takes an execution id of letters and digits only (run_window.py)
+        options.setdefault("execution_id", uuid.uuid4().hex)
     reference = d.run_flow
     # play() and second_run_setup() call the module's run_flow, so the graph takes its place for this run only (no unittest.mock:
     # tools/ci_select.py reads an import of unittest as a unittest file).
@@ -247,6 +250,8 @@ def for_file(row):
 
 def fixture_run(name, module=None):
     if name == SECOND_RUN:
+        if getattr(module, "STOPS_RAISE", False):
+            return play(d.CASES[0], module, after=lambda env, ledger: d.run_flow(env, ledger, "setuprun"))
         return play(d.CASES[0], module, after=d.second_run_setup)
     return play(case_named(name), module)
 
