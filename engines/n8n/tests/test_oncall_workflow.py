@@ -9,9 +9,10 @@ driver, and its scenarios against a run of the driver itself. Each rule of the w
 defect, a changed node that the named case must catch (PLANTS).
 
 The one difference from the fixture is the run key, `n8n:<execution_id>` here and `step-runner:<execution_id>` in the file (R2 on #126).
-The ledger step takes finish_run in its new form (stop, report, outcomes) and picks the word itself. The ledger hook below runs
-ledger_step.run_ledger itself on each body that the export sends (its argument checks, the choice of the word, the T-SQL), and only
-the sqlcmd call is replaced by a reader of the T-SQL that calls the recording stub, so the stub holds the calls of the fixture.
+The ledger step takes finish_run in part 3's form ({stop, report}, no outcomes) and picks the word itself, and the export sends
+start_run with scheduled_for and started_by null (GW32 on #148, part 8-0). The ledger hook below runs ledger_step.run_ledger itself
+on each body that the export sends (its argument checks, the choice of the word, the T-SQL), and only the sqlcmd call is replaced
+by a reader of the T-SQL that calls the recording stub with the body the export sent, so the stub holds the calls of the fixture.
 
 One end differs from the reference driver (M3 of the review of PR 200): when the runner times a step out (it answers 504), the export
 reads the body of the 504 as the answer of the step, as n8n does with "Never Error", so a timed out submit ends step_failed, sends
@@ -61,11 +62,12 @@ def read_tsql(tsql):
     return procedure, args
 
 
-def stub_in_place_of_sqlcmd(ledger, workflow_name):
-    """A sqlcmd_call for ledger_step that reads the T-SQL the step built and gives it to the recording stub as the procedure would
-    get it, and answers with the result row of the procedure (the number of columns of ledger_step.ROW_FIELDS). The stub keeps the
-    call as the fixture holds it: start_run without the scheduled_for and started_by that the step fills in, and finish_run with the
-    workflow name (the T-SQL does not carry it, the step reads it only to pick the word)."""
+def stub_in_place_of_sqlcmd(ledger, sent):
+    """A sqlcmd_call for ledger_step that reads the T-SQL the step built, checks it against the body the export sent (`sent`), and
+    answers with the result row of the procedure (the number of columns of ledger_step.ROW_FIELDS). The recording stub gets the
+    body as the export sent it for start_run (scheduled_for and started_by null: the step reads them as a manual run) and for
+    finish_run ({stop, report}: the stub picks the word with the ledger step's own rule, and the word must be the one in the T-SQL),
+    as the driver's ledger gets them, so the fixture holds the calls the file sends."""
     def sqlcmd_call(procedure, tsql, settings):
         read, args = read_tsql(tsql)
         assert read == procedure, (read, procedure)
@@ -73,8 +75,9 @@ def stub_in_place_of_sqlcmd(ledger, workflow_name):
         if procedure == "start_run":
             started_by = body.pop("started_by")
             assert body.pop("scheduled_for") is None and started_by == "manual", args
+            body = dict(sent)
         if procedure == "finish_run":
-            body["workflow_name"] = workflow_name
+            body = dict(sent)
         try:
             answer = ledger.call(body)
         except flow_driver.LedgerError as e:
@@ -84,6 +87,7 @@ def stub_in_place_of_sqlcmd(ledger, workflow_name):
         if procedure == "begin_step":
             return [answer["decision"], args["effect_key"], "NULL", args["step_name"], "t", "NULL", str(answer["attempts"])]
         if procedure == "finish_run":
+            assert answer["run_status"] == args["run_status"], (answer, args)
             return ["1", args["run_key"], args["run_status"], "t"]
         return ["1", args["effect_key"], args["step_status"], "t"]
     return sqlcmd_call
@@ -93,7 +97,7 @@ def ledger_answer(ledger, body):
     """What the ledger step answers to its calls: ledger_step.run_ledger itself, with the argument checks and the choice of the word
     for a finish_run of the new form, over the recording stub (M1 of the review of PR 200: a body of the wrong type, such as a bool
     where the step wants a whole number, is refused here as the step refuses it)."""
-    with mock.patch.object(ledger_step, "sqlcmd_call", stub_in_place_of_sqlcmd(ledger, body.get("workflow_name"))):
+    with mock.patch.object(ledger_step, "sqlcmd_call", stub_in_place_of_sqlcmd(ledger, body)):
         out = ledger_step.run_ledger(body, {}, settings={})
     return {"output": out, "continue": out["continue"]}
 
@@ -108,7 +112,7 @@ def make_run_flow(workflow, overrides=None):
             if name == "run-ledger":
                 answer = ledger_answer(ledger, body)
                 if body["call"] == "finish_run" and answer["output"]["status"] == "ok":
-                    run["run_status"] = ledger.calls[-1]["call"]["run_status"]
+                    run["run_status"] = ledger.calls[-1]["answer"]["run_status"]
                 return answer
             if overrides and name in overrides:
                 doc = overrides[name]
@@ -137,12 +141,6 @@ def make_run_flow(workflow, overrides=None):
         offline = n8n_offline.Run(workflow, step, lite, execution_id)
         order = offline.run()
         run["outcome"] = offline.seen[order[-1]]["items"][0].get("outcome")
-        # The reference driver fills collection_logs in the dict that it holds as the answer of oncall-window, so the fixture shows the
-        # answer of that step with its logs in. The same answer is recorded here (the entry that was sent on to the gate).
-        windows = [c for c in run["calls"] if c["step"] == "oncall-window"]
-        gates = [c for c in run["calls"] if c["step"] == "morning-check-lite-to-gate"]
-        if windows and gates and windows[0]["answer"]:
-            windows[0]["answer"]["entry"]["collection_logs"] = copy.deepcopy(gates[0]["body"]["collection_logs"])
         return run
     return run_flow
 
@@ -274,7 +272,7 @@ def case_finish_step_refused(wf):
                 differences("ledger calls", names, ["start_run", "begin_step", "finish_step", "finish_run"]))
     if problems:
         return problems
-    return (differences("the run row ends failed", got["ledger"][-1]["call"]["run_status"], "failed") +
+    return (differences("the run row ends failed", got["ledger"][-1]["answer"]["run_status"], "failed") +
             differences("finish_step answer", got["ledger"][2]["answer"]["status"], "error"))
 
 
@@ -285,24 +283,22 @@ LOG_TEXT = {
 
 
 def case_failed_log_read(wf, mode):
-    """#210: a log read that stops with no collection_log makes the text of #192 in the entry that goes to the gate, the stop line of
-    the answer (mode line) or the text for no line (mode none), the text of the driver and of the morning check, and each collector
-    of the window has it."""
+    """#210: a log read that stops with no collection_log makes the text of #192 (written by lite-to-gate from the whole answer that
+    the export sends, since part 8-0), the stop line of the answer (mode line) or the text for no line (mode none), the text of the
+    driver and of the morning check: the row of the driver is the check. The body of the gate mapping holds a record {row, log}
+    for each read, in the order of the reads."""
     want = flow_driver.play(CASES["submitted-report"], read_gives=mode)
     got = play(wf, "submitted-report", read_gives=mode)
     problems = differences("failed read " + mode, as_fixture(got), want)
     gate = [c for c in got["calls"] if c["step"] == "morning-check-lite-to-gate"]
     if len(gate) != 1:
         return problems + [f"failed read {mode}: {len(gate)} calls of the gate mapping, expected 1"]
-    reads = [c["body"]["collector"] for c in got["calls"] if c["step"] == "morning-check-read-collection-log"]
-    logs = gate[0]["body"]["collection_logs"]
-    texts = {collector: logs.get(collector) for collector in reads}
-    return problems + differences("failed read " + mode + " text", texts,
-                                  {collector: {"status": "error", "message": LOG_TEXT[mode]} for collector in reads})
+    reads = [c["body"] for c in got["calls"] if c["step"] == "morning-check-read-collection-log"]
+    logs = gate[0]["body"]["logs"]
+    return problems + differences("failed read " + mode + " rows", [r["row"] for r in logs], reads)
 
 
-LOG_PREFIX = flow_driver.step_records.NO_LOG + ": "
-LOG_CUT = 1224  # the cut of the node, in code points: lite_to_gate cuts at 200 after it hides the token (the morning-check export too)
+LOG_CUT = 1224  # the width of the longest line in the answers below
 BREAKS = ["\n", "\r\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", " ", " "]  # every break the node splits on
 BLANKS = ["", " ", "\t", " ", " ", " ", "　", "\x1f", "\x85", " ", "\n"]
 NOT_BLANK = ["﻿", "​"]  # str.strip of Python does not take these as blank, and the node's pattern does not either
@@ -425,52 +421,31 @@ def generated_answers(count, seed=218):
     return made
 
 
-def entry_problems(answer, got, want):
-    """How the entry of the export (got) differs from the one the driver writes (want), for one answer. The driver writes the text of
-    #192 with the escapes of mc.shown and no cut, and lite_to_gate hides the token and cuts at 200 after it reads the entry; the node
-    writes the raw line cut at 1224 code points. So the text of the node, escaped as the driver escapes, is the driver's text, up to
-    the cut."""
-    if want != flow_driver.step_records.failed_log(answer):  # a collection_log that the answer gave: kept as it is, by both
-        return [] if got == want else [f"the collection_log is {got!r}, the driver keeps {want!r}"]
-    if not (isinstance(got, dict) and set(got) == {"status", "message"} and isinstance(got["message"], str)
-            and got["message"].startswith(LOG_PREFIX)):
-        return [f"the entry is {got!r}, the driver writes {want!r}"]
-    body = got["message"][len(LOG_PREFIX):]
-    line = flow_driver.step_records.stop_line(answer) or flow_driver.step_records.NO_STOP_LINE
-    shown = LOG_PREFIX + flow_driver.step_records.mc.shown(body)
-    cut = len(line) > LOG_CUT
-    if got["status"] != want["status"]:
-        return [f"the status is {got['status']!r}, the driver writes {want['status']!r}"]
-    if cut and len(body) != LOG_CUT:
-        return [f"the line is cut at {len(body)} code points, not {LOG_CUT}"]
-    if (not cut and shown != want["message"]) or (cut and not want["message"].startswith(shown)):
-        return [f"the text is {got['message'][:120]!r}, the driver writes {want['message'][:120]!r}"]
-    return []
-
-
 def evaluate_logs(wf, answers):
-    """The entry of "Lite to gate input" for each answer: the node's jsonBody evaluated by `node` (one process for all of them), with a
+    """The body of "Lite to gate input" for each answer: the node's jsonBody evaluated by `node` (one process for all of them), with a
     Window answer of one log read and `$json.logs` holding the one answer."""
     body = node(wf, "Lite to gate input")["parameters"]["jsonBody"]
     window = {"Window": {"executed": True, "items": [
-        {"output": {"entry": {"collection_logs": {}}, "log_reads": [{"collector": "c1"}]}}]}}
+        {"output": {"entry": {"server": "s1", "collection_logs": {}}, "log_reads": [{"collector": "c1"}]}}]}}
     ev = n8n_offline.Evaluator()
     try:
-        return [json.loads(ev.value(body, {"logs": [a]}, window, "Aggregate", "e1"))["collection_logs"]["c1"] for a in answers]
+        return [json.loads(ev.value(body, {"logs": [a]}, window, "Aggregate", "e1")) for a in answers]
     finally:
         ev.close()
 
 
 def case_failed_log_answers(wf):
-    """#218: the entry that the export writes for one log read is the entry that the driver writes (flow_driver.log_entry: the
-    collection_log of the answer, else step_records.failed_log), for a fixed list of answers and a few hundred made with a fixed seed."""
+    """#218, as part 8-0 changes it: the text of a failed read is written by lite-to-gate, so the node sends the whole answer of the
+    runner for one log read, whatever it holds (a fixed list of answers and a few hundred made with a fixed seed), in the record
+    {row, log} with the read as the row, and the entry without collection_logs."""
     fixed = fixed_answers()
     answers = list(fixed.values()) + generated_answers(400)
     names = list(fixed) + [f"generated {i}" for i in range(400)]
     problems = []
     for name, answer, got in zip(names, answers, evaluate_logs(wf, answers)):
-        for p in entry_problems(answer, got, flow_driver.log_entry(copy.deepcopy(answer))):
-            problems.append(f"{name} {json.dumps(answer)[:100]}: {p}")
+        want = {"server": "s1", "logs": [{"row": {"collector": "c1"}, "log": answer}]}
+        if got != want:
+            problems.append(f"{name} {json.dumps(answer)[:100]}: the body is {json.dumps(got)[:160]}")
     return problems[:6] + ([f"... {len(problems)} answers differ"] if problems else [])
 
 
@@ -666,17 +641,9 @@ def body_replace(name, old, new):
 
 
 def bare_log_text(wf):
-    """The plant of #210: the node writes the sentence of a failed log read with no stop line, as it did before."""
-    p = node(wf, "Lite to gate input")["parameters"]
-    text, n = re.subn(r"message: 'the log read gave no answer: ' \+ Array\.from\(.*\)\.slice\(0, 1224\)\.join\(''\)",
-                      "message: 'the log read gave no answer'", p["jsonBody"], flags=re.S)
-    assert n == 1
-    p["jsonBody"] = text
-
-
-def log_replace(old, new):
-    """A change of the failed-log expression of "Lite to gate input" (#218): only that node's body changes."""
-    return body_replace("Lite to gate input", old, new)
+    """The plant of #210 as part 8-0 has it: the node sends each read's output where the whole answer belongs, so the stop line of a
+    failed read is lost."""
+    body_replace("Lite to gate input", "log: $json.logs[i] }", "log: ($json.logs[i] ?? {}).output }")(wf)
 
 
 def row_replace(name, row, old, new):
@@ -702,9 +669,6 @@ def reroute(src, out, dst):
 
 
 # (what the plant changes, the change, the case that must fail)
-# The `!object(answer) ? none :` check of the failed-log expression (#218) has no plant: for an answer that JSON can give (null, a list, text,
-# a number, true) every read after it (`output`, `stderr_tail`, `error` of a non-object) gives undefined, so the expression gives the no-line
-# text with the check removed too, and no answer can tell the two apart.
 PLANTS = [
     ("the lease is 300 seconds", body_replace("Begin submit", "stale_after_seconds: 900", "stale_after_seconds: 300"), ("row", "submitted-report")),
     ("a stale claim is not taken over", body_replace("Begin submit", "take_over_stale: 1", "take_over_stale: 0"), ("row", "submitted-report")),
@@ -712,12 +676,19 @@ PLANTS = [
     ("the run key has no engine", row_replace("Settings", "ledger_run_key", "'n8n:' + ", ""), ("static", None)),
     ("the workflow name is morning-check", body_replace("Start run", "workflow_name: 'oncall'", "workflow_name: 'morning-check'"), ("row", "submitted-report")),
     ("finish_step ends a good submit failed", body_replace("Finish step, finished", "step_status: 'finished'", "step_status: 'failed'"), ("row", "submitted-report")),
-    ("finish_run sends no outcome word", body_replace("End run", "outcomes: [$json.outcome]", "outcomes: []"), ("row", "submitted-report")),
+    ("finish_run sends an outcome word of its own", body_replace("End run", "report: $('Report')", "outcomes: [$json.outcome], report: $('Report')"), ("row", "submitted-report")),
+    ("finish_run sends no report", body_replace("End run", "$('Report').isExecuted ? $('Report').first().json : null", "null"), ("row", "submitted-report")),
+    ("finish_run sends the run word in place of the stop and the report", body_replace("End run", "stop: { step: $json.step, status: $json.status, outcome: $json.outcome }, report: $('Report').isExecuted ? $('Report').first().json : null", "run_status: 'succeeded'"), ("row", "submitted-report")),
+    ("the stop names a node and not the step", row_replace("Stopped, submit answer", "step", "'oncall-submit'", "'Submit'"), ("row", "submitted-report")),
+    ("start_run leaves out scheduled_for and started_by", body_replace("Start run", ", scheduled_for: null, started_by: null", ""), ("row", "submitted-report")),
+    ("lite-to-gate gets the entry with collection_logs beside logs", body_replace("Lite to gate input", "k !== 'collection_logs'", "k !== 'never'"), ("row", "submitted-report")),
+    ("lite-to-gate gets the output of each read, not the whole answer", bare_log_text, ("row", "submitted-report")),
+    ("the check-input record leaves out investigate", body_replace("Check input", "finding: $('To finding').first().json.output.check_finding,", "finding: Object.fromEntries(Object.entries($('To finding').first().json.output.check_finding).filter(([k]) => k !== 'investigate')),"), ("row", "submitted-report")),
     ("the gate is ignored", condition_replace("Gate passed?", "$('Gate').first().json.output?.continue === true", "true"), ("row", "collector-gap")),
     ("the gate is not given to the report", body_replace("Report", "gate: $('Gate').first().json.output ?? null", "gate: null"), ("row", "collector-gap")),
     ("the number check is skipped", reroute("Check passed?", 0, "Report"), ("row", "invented-number")),
-    ("the collection logs are not merged into the entry", body_replace("Lite to gate input", "r.collector, ((g) => g && (typeof g !== 'object' || Object.keys(g).length) ? g : null)(($json.logs[i] ?? {}).output?.collection_log) ??", "r.collector, null ??"), ("row", "submitted-report")),
-    ("a log is read by an index and ?. as n8n 2.50.7 read as undefined", body_replace("Lite to gate input", "($json.logs[i] ?? {}).output?.collection_log", "$json.logs[i]?.output?.collection_log"), ("static", None)),
+    ("a log is read by an index and ?. as n8n 2.50.7 read as undefined", body_replace("Lite to gate input", "log: $json.logs[i] }", "log: $json.logs[i]?.output }"), ("static", None)),
+    ("max_brief_bytes differs from config.json", row_replace("Settings", "max_brief_bytes", "8192", "4096"), ("static", None)),
     ("a refused claim goes on", condition_replace("Claimed?", "$json.output?.continue === true", "true"), ("row", "already-claimed")),
     ("an empty poll goes on", condition_replace("Request picked?", "$json.output?.continue === true", "true"), ("row", "second-run-no-open-request")),
     ("the submit has no effect key", reroute("Report written?", 0, "Submit"), ("row", "submitted-report")),
@@ -746,19 +717,9 @@ PLANTS = [
     ("finish_step finished sends attempt 1", body_replace("Finish step, finished", "attempt: $('Begin submit').first().json.output.attempts", "attempt: 1"), ("attempt", None)),
     ("finish_step failed sends attempt 1", body_replace("Finish step, failed", "attempt: $('Begin submit').first().json.output.attempts", "attempt: 1"), ("attempt", None)),
     ("an already succeeded run is read as a ledger failure", condition_replace("Already succeeded?", "=== 'already_succeeded'", "=== 'never'"), ("succeeded", None)),
-    ("a failed log read with a stop line writes the bare sentence", bare_log_text, ("failedlog", "line")),
-    ("a failed log read with no stop line writes the bare sentence", bare_log_text, ("failedlog", "none")),
-    ("the last line of stderr_tail is read as the first", log_replace("tail[tail.length - 1]", "tail[0]"), ("failedlogs", None)),
-    ("the error branch of the stop line is removed", log_replace(": typeof error === 'string' && !blank(error) ? error : none", ": none"),
-     ("failedlogs", None)),
-    ("the messages are joined with a comma", log_replace("lines.join('; ')", "lines.join(', ')"), ("failedlogs", None)),
-    ("the line is cut at 1225", log_replace(".slice(0, 1224)", ".slice(0, 1225)"), ("failedlogs", None)),
-    ("blank messages are not filtered", log_replace("typeof m === 'string' && !blank(m)", "typeof m === 'string'"), ("failedlogs", None)),
-    ("blank lines of stderr_tail are not filtered", log_replace(".filter((l) => !blank(l))", ""), ("failedlogs", None)),
-    ("error.message is not read", log_replace("error = answer?.error?.message ?? answer?.error)", "error = answer?.error)"),
-     ("failedlogs", None)),
-    ("an empty collection_log is kept", log_replace("((g) => g && (typeof g !== 'object' || Object.keys(g).length) ? g : null)(($json.logs[i] ?? {}).output?.collection_log)",
-                                                   "($json.logs[i] ?? {}).output?.collection_log"), ("failedlogs", None)),
+    ("a failed log read with a stop line loses the line", bare_log_text, ("failedlog", "line")),
+    ("a failed log read with no stop line loses the whole answer", bare_log_text, ("failedlog", "none")),
+    ("the node sends only the output of the answers it is given", bare_log_text, ("failedlogs", None)),
     ("a connection names a node that is not there", lambda wf: wf["connections"]["Submit"]["main"][0][0].update(node="Submit sent"), ("static", None)),
     ("a node has a version that the export was not made with", lambda wf: node(wf, "Settings").update(typeVersion=99), ("static", None)),
     ("an If has an operator that does not exist", lambda wf: node(wf, "Window ok?")["parameters"]["conditions"]["conditions"][0]["operator"].update(operation="bogus"), ("static", None)),
@@ -851,7 +812,7 @@ class Wiring(unittest.TestCase):
             with self.subTest(mode):
                 self.check("failedlog", mode)
 
-    def test_the_entry_of_a_failed_log_read_is_the_one_the_driver_writes_over_many_answers(self):
+    def test_the_node_sends_each_log_answer_whole_over_many_answers(self):
         self.check("failedlogs")
 
 

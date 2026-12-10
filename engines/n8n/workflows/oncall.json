@@ -334,7 +334,7 @@
         "url": "http://host.docker.internal:5199/steps/run-ledger",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ call: 'start_run', workflow_name: 'oncall', run_key: $('Settings').first().json.ledger_run_key }) }}",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', workflow_name: 'oncall', run_key: $('Settings').first().json.ledger_run_key, scheduled_for: null, started_by: null }) }}",
         "options": {
           "timeout": 100000,
           "response": {
@@ -576,7 +576,7 @@
             {
               "id": "b4b005b4-5208-5991-b1f4-1775495b8ab7",
               "name": "step",
-              "value": "={{ $prevNode.name }}",
+              "value": "={{ ({ 'Window ok?': 'oncall-window', 'Mapped?': 'morning-check-lite-to-gate', 'Finding made?': 'investigation-request-to-finding', 'Report made?': 'investigation-report', 'Report written?': 'oncall-write-report', 'Key freed?': 'oncall-submit' })[$prevNode.name] }}",
               "type": "string"
             },
             {
@@ -690,7 +690,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-lite-to-gate",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ ...$('Window').first().json.output.entry, collection_logs: { ...($('Window').first().json.output.entry.collection_logs ?? {}), ...Object.fromEntries($('Window').first().json.output.log_reads.map((r, i) => [r.collector, ((g) => g && (typeof g !== 'object' || Object.keys(g).length) ? g : null)(($json.logs[i] ?? {}).output?.collection_log) ?? { status: 'error', message: 'the log read gave no answer: ' + Array.from(((answer, none = 'the step stopped and gave no line that says why', object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v), blank = (s) => /^[\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$/.test(s), said = object(answer?.output) ? answer.output.messages : null, lines = Array.isArray(said) ? said.filter((m) => typeof m === 'string' && !blank(m)) : [], tail = typeof answer?.stderr_tail === 'string' ? answer.stderr_tail.split(/\\r\\n|[\\n\\r\\v\\f\\x1c-\\x1e\\x85\\u2028\\u2029]/).filter((l) => !blank(l)) : [], error = answer?.error?.message ?? answer?.error) => !object(answer) ? none : lines.length ? lines.join('; ') : tail.length ? tail[tail.length - 1] : typeof error === 'string' && !blank(error) ? error : none)($json.logs[i])).slice(0, 1224).join('') }])) } }) }}",
+        "jsonBody": "={{ JSON.stringify({ ...Object.fromEntries(Object.entries($('Window').first().json.output.entry).filter(([k]) => k !== 'collection_logs')), logs: $('Window').first().json.output.log_reads.map((r, i) => ({ row: r, log: $json.logs[i] })) }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -963,7 +963,7 @@
             {
               "id": "ba4ad6d0-9604-55cc-8d47-83ba397d9a4b",
               "name": "step",
-              "value": "={{ 'Investigation' }}",
+              "value": "={{ 'investigation-step' }}",
               "type": "string"
             },
             {
@@ -1031,7 +1031,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-check-input",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ finding: { server: $('To finding').first().json.output.finding.finding.server, data: $('To finding').first().json.output.page, investigate: $('To finding').first().json.output.finding }, investigation: $json.output }) }}",
+        "jsonBody": "={{ JSON.stringify({ finding: $('To finding').first().json.output.check_finding, investigation: $json.output }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -1372,7 +1372,7 @@
             {
               "id": "994b86f9-51f0-5629-b39f-1ff1353f5afa",
               "name": "step",
-              "value": "={{ 'Begin submit' }}",
+              "value": "={{ 'run-ledger' }}",
               "type": "string"
             },
             {
@@ -1408,7 +1408,7 @@
             {
               "id": "5fc4fe59-2bdc-544b-b8ea-c711693ce5ff",
               "name": "step",
-              "value": "={{ $prevNode.name }}",
+              "value": "={{ 'run-ledger' }}",
               "type": "string"
             },
             {
@@ -1580,7 +1580,7 @@
             {
               "id": "f6b95b3a-2a09-5514-94a3-3e3f6d64cc21",
               "name": "step",
-              "value": "={{ 'Submit' }}",
+              "value": "={{ 'oncall-submit' }}",
               "type": "string"
             },
             {
@@ -1717,7 +1717,7 @@
             {
               "id": "4ba541c6-d696-5a81-9a73-e581aa6c1456",
               "name": "step",
-              "value": "={{ $prevNode.name }}",
+              "value": "={{ 'run-ledger' }}",
               "type": "string"
             },
             {
@@ -1782,7 +1782,7 @@
         "url": "http://host.docker.internal:5199/steps/run-ledger",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ call: 'finish_run', run_key: $json.run_key, workflow_name: 'oncall', stop: { step: $json.step, status: $json.status, outcome: $json.outcome }, report: null, outcomes: [$json.outcome] }) }}",
+        "jsonBody": "={{ JSON.stringify({ call: 'finish_run', run_key: $json.run_key, workflow_name: 'oncall', stop: { step: $json.step, status: $json.status, outcome: $json.outcome }, report: $('Report').isExecuted ? $('Report').first().json : null }) }}",
         "options": {
           "timeout": 100000,
           "response": {
