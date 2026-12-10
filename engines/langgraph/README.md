@@ -328,6 +328,18 @@ It prints `LEDGER_KEYS` with the two ledger run keys, so the runs can be read ba
 
 `tests/test_live.py` ran on a Linux test box with Python 3.12, against SQL Server 2022 in a test container, with the copy made by `lab-copy.sql` and a small stand-in for the harness of course 1 module 06a.
 
+## On-call
+
+`oncall.py` is the on-call flow of `engines/oncall/README.md` (#126 part 7) as a hand graph of one poll, through the step runner. Its nodes call the steps in the order of `engines/oncall/tests/flow_driver.py` with the same bodies: the list call of Lite, the pick, the claim, `start_run` right after the claim answers claimed (Lite's claim is the lock), the window, the log reads, the gate, the investigation, the number check, the report, the local report, then `begin_step` on `submit:<request_id>`, the submit and `finish_step`, and last `finish_run`. The ledger calls go through the `run-ledger` step with the run key `langgraph:<thread>` and `workflow_name` oncall. It imports `Runner`, `LiteMCP`, `goes_on` and the checkpoint guards from `morning_check.py`.
+
+One poll:
+
+    LITE_MCP_TOKEN=... python engines/langgraph/oncall.py run --checkpoints ~/.langgraph/oncall.sqlite --thread <new id> --lite-url <Lite MCP address>
+
+One poll is one thread. The loop that polls (a scheduler, or a shell loop that makes a new id for each tick) is outside the graph, and each tick gives a new `--thread`: a thread that has a checkpoint already is refused, because `resume` is not built for this flow. The checkpoint file holds the claim answer, so a path inside the repo is refused. The line it prints is `{outcome, run_status, run_key}`; it exits 1 for a run that ended `failed` or `ledger_failed`.
+
+`python -B engines/langgraph/tests/test_oncall_parity.py` plays each of the 7 cases of `engines/oncall/tests/parity.json` through the driver's environment (the replay of Lite, the recorded model, the real steps and the recording ledger) with the graph in place of the driver's run, and compares the whole row: the calls with their bodies, answers and continue, the submitted file, the local report files, the ledger calls and answers, the outcome, the run status and the run key, with the engine prefix of the run key (`langgraph:` against `step-runner:`) the one difference it allows. Five more cases run one night through the driver's own run and through the graph and compare the two rows: a submit key that another run holds or finished, a `begin_step` that fails, a submit that declines, and a submit that dies. `--plants` runs 17 defects of the graph, each against the case that must catch it.
+
 ## Not wired yet, and not run
 
 - A model, or Lite itself. The MCP client is tested against the recorded Lite only, which needs no `initialize` call before `tools/call`.

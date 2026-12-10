@@ -21,7 +21,8 @@ driver is the reference there, and parity.json is not changed. Each run also get
 steps: start_run after the claim, begin_step after the local report and before the submit, finish_step after it, finish_run last.
 
 PLANTS are defects of the graph, each a text change of oncall.py that is run in place of the module; the named case must fail.
-Every check prints `FLAG <name> PASS|FAIL`, and the test exits 1 on any FAIL.
+Every check prints `FLAG <name> PASS|FAIL` (no colon in a name: tools/ci_select.py counts those lines), and the test exits 1
+on any FAIL.
 """
 import copy
 import json
@@ -31,7 +32,6 @@ import traceback
 import types
 from contextlib import closing
 from pathlib import Path
-from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 LANGGRAPH = HERE.parent
@@ -115,9 +115,14 @@ def play(case, module=None, graph=True, ledger=None, **options):
     if not graph:
         return d.play(case, ledger=ledger, **options), seen
     module = module or graph_flow
-    flow = lambda env, led, execution_id, plants=(): run_graph(env, led, execution_id, module, seen)  # noqa: E731
-    with mock.patch.object(d, "run_flow", flow):
+    reference = d.run_flow
+    # play() and second_run_setup() call the module's run_flow, so the graph takes its place for this run only (no unittest.mock:
+    # tools/ci_select.py reads an import of unittest as a unittest file).
+    d.run_flow = lambda env, led, execution_id, plants=(): run_graph(env, led, execution_id, module, seen)
+    try:
         return d.play(case, ledger=ledger, **options), seen
+    finally:
+        d.run_flow = reference
 
 
 def case_named(name):
@@ -195,11 +200,11 @@ def failing(call):
 
 # The driver-against-graph cases: name -> (case, the ledger it starts from, the options of flow_driver.play).
 DRIVER_CASES = {
-    "driver:submit-in-progress": ("submitted-report", preloaded("started"), {}),
-    "driver:already-submitted": ("submitted-report", preloaded("finished"), {}),
-    "driver:begin-step-fails": ("submitted-report", failing("begin_step"), {}),
-    "driver:submit-declines": ("submitted-report", d.LedgerStub, {"declined_submit": "not_served"}),
-    "driver:submit-dies": ("submitted-report", d.LedgerStub, {"dying_submit": True}),
+    "driver-submit-in-progress": ("submitted-report", preloaded("started"), {}),
+    "driver-already-submitted": ("submitted-report", preloaded("finished"), {}),
+    "driver-begin-step-fails": ("submitted-report", failing("begin_step"), {}),
+    "driver-submit-declines": ("submitted-report", d.LedgerStub, {"declined_submit": "not_served"}),
+    "driver-submit-dies": ("submitted-report", d.LedgerStub, {"dying_submit": True}),
 }
 
 
@@ -238,10 +243,10 @@ PLANTS = {
                                         '        finished = ledger(s, {"call": "finish_step",')], "submitted-report"),
     "a clean stop ends failed": ([('    return {"run_status": oc.ledger_end(o.get("status"), o.get("outcome")),',
                                    '    return {"run_status": "failed" if o.get("continue") is False and o.get("status") in ("ok", "empty")'
-                                   ' else oc.ledger_end(o.get("status"), o.get("outcome")),')], "driver:submit-in-progress"),
+                                   ' else oc.ledger_end(o.get("status"), o.get("outcome")),')], "driver-submit-in-progress"),
     "already_submitted ends failed": ([('            return stopped({"status": "ok", "continue": False, "outcome": "already_submitted"})',
                                         '            return {"end": {"run_status": "failed", "outcome": "already_submitted"}}')],
-                                      "driver:already-submitted"),
+                                      "driver-already-submitted"),
     "a node branches on verdict": ([('        r = s["report"]\n',
                                      '        r = s["report"]\n        if r["submit"].get("verdict") == "needs_person":\n'
                                      '            return stopped({"status": "ok", "continue": False, "outcome": "no_request"})\n')],
@@ -258,11 +263,11 @@ PLANTS = {
     "a stop before the claim sends finish_run": ([('        if not s.get("started"):', "        if False:")], SECOND_RUN),
     "a failed begin_step goes on": ([("        if began is None:\n", '        if began is None:\n'
                                       '            began = {"decision": "go", "attempts": 1}\n        if False:\n')],
-                                    "driver:begin-step-fails"),
+                                    "driver-begin-step-fails"),
     "a declined submit keeps the key": ([('        elif (submitted or {}).get("outcome") in FREED_AFTER:', "        elif False:")],
-                                        "driver:submit-declines"),
+                                        "driver-submit-declines"),
     "a dead submit frees the key": ([('        elif (submitted or {}).get("outcome") in FREED_AFTER:', "        elif True:")],
-                                    "driver:submit-dies"),
+                                    "driver-submit-dies"),
 }
 
 
@@ -289,13 +294,13 @@ def main(argv):
         plants = [argv[argv.index("--plant") + 1]] if "--plant" in argv else list(PLANTS)
         for name in plants:
             problem = check(PLANTS[name][1], planted(name))
-            flags.append((f"plant:{name}", problem is not None, f"{PLANTS[name][1]}: {problem}"))
+            flags.append((f"plant {name}", problem is not None, f"{PLANTS[name][1]}, {problem}"))
     else:
         if sorted(FIXTURE["cases"]) != sorted([c.name for c in d.CASES] + [SECOND_RUN]):
             flags.append(("fixture cases", False, f"the fixture has {sorted(FIXTURE['cases'])}"))
         for name in names:
             problem = check(name)
-            flags.append((f"case:{name}", problem is None, problem or ""))
+            flags.append((f"case {name}", problem is None, problem or ""))
     for name, ok, detail in flags:
         print(f"FLAG {name} {'PASS' if ok else 'FAIL'}" + (f" ({detail[:400]})" if detail else ""))
     failed = sum(1 for _, ok, _ in flags if not ok)
