@@ -8,8 +8,8 @@
   {"id": "claim", "step": "number-check"},
   {"id": "read", "step": "number-check"},
   {"id": "extra", "step": "number-check"},
-  {"id": "note", "step": "morning-check-write-report", "effect": {"key": "window.output.key", "around": ["claim", "read"]}},
-  {"id": "short", "step": "morning-check-write-report", "effect": {"key": "window.output.key", "around": ["claim"]}}
+  {"id": "note", "effect": {"key": "window.output.key", "around": ["claim", "read"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "short", "effect": {"key": "window.output.key", "around": ["claim"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
  ],
  "report": []
 }

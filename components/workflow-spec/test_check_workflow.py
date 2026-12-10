@@ -45,14 +45,17 @@ FIXTURES = {
     "trigger": ("trigger", [
         "trigger: trigger: needs exactly one of schedule and poll_minutes, has 2", "trigger: trigger.manual: must be true or false"]),
     "entry-kind": ("entry-kind", [
-        "entry-kind: parts[1] (1x): id must be letters", "entry-kind: parts[1] (1x): needs exactly one of step, tool and for_each, has 2",
+        "entry-kind: parts[1] (1x): id must be letters", "entry-kind: parts[1] (1x): needs exactly one of step, tool, for_each and effect, has 2",
         "entry-kind: parts[1] (1x): colour is not a key of an entry"]),
     "unique-id": ("unique-id", ["unique-id: report[0] (gate): id gate is already used by"]),
     "step-name": ("step-name", [
         "step-name: parts[0] (window): step 'no-such-step'", "step-name: ledger.step: step 'no-such-ledger'",
         "step-name: approval.decide: step 'no-such-decide'"]),
     "tool-name": ("tool-name", ["tool-name: parts[1] (list): tool 'get_nothing_at_all'"]),
-    "on-false-word": ("on-false-word", ["on-false-word: parts[0] (window): on_false must be stop or go_on, got 'maybe'"]),
+    "on-false-word": ("on-false-word", ["on-false-word: parts[0] (window): on_false must be stop, go_on or end, got 'maybe'"]),
+    "on-false-word--end": ("on-false-word", [
+        "on-false-word: parts[1] (loop).do[0] (inner): on_false end is for a step entry", "on-false-word: parts[2] (probe): on_false end is for a step entry",
+        "on-false-word: report[0] (write): on_false end is for a step entry"]),
     "tries-only-on-step": ("tries-only-on-step", [
         "tries-only-on-step: parts[1] (list): tries is only for a step entry",
         "tries-only-on-step: report[0] (write): tries must be a whole number of 1 or more, got 0"]),
@@ -132,12 +135,37 @@ FIXTURES = {
     "path-in--empty-key": ("path-in", ["path-in: parts[1] (a): in has an empty key"]),
     "path-in--newline": ("path-in", ["path-in: parts[1] (a) in: 'window.output\\n' is not a path"]),
     "path-when--not-id": ("path-when", ["path-when: parts[1] (a): when must be an id, got 5", "path-when: parts[2] (b): when must be an id, got 'window\\n'"]),
-    "path-effect--shape": ("path-effect", ["parts[2] (x): effect is {key, around}, got {'key': '$now', 'around': ['a'], 'colour': 1}", "parts[3] (y): effect is {key, around}, got {'key': '$now'}"]),
+    "path-effect--shape": ("path-effect", [
+        "parts[2] (x): effect has no key colour: its keys are", "parts[3] (y): effect.around is required",
+        "parts[4] (z): effect is an object, got 'claim'"]),
+    "path-effect--keys": ("path-effect", [
+        "parts[2] (e1): effect.stale_after_seconds is required",
+        "parts[4] (e2): effect.stale_after_seconds must be a whole number from 1 to 86400, got True",
+        "parts[6] (e3): effect.stale_after_seconds must be a whole number from 1 to 86400, got 0",
+        "parts[8] (e4): effect.take_over_stale must be 0 or 1, got 2",
+        "parts[10] (e5): effect.prefix must be text",
+        "parts[12] (e6): effect.step_name must be text",
+        "parts[14] (e7): effect.stops is required",
+        "parts[16] (e8): effect.stops.already_done must be an outcome word, got 'Not A Word'",
+        "parts[18] (e9): effect.stops is {already_done, in_progress}, got {'already_done': 'done'}",
+        "parts[20] (e10): effect.release_on must be a list of outcome words, got 'refused'",
+        "parts[22] (e11): effect.release_on must be a list of outcome words, got ['refused', 5]"]),
+    "path-effect--placement": ("path-effect", [
+        "parts[2] (early_effect): effect.around starts at or before ledger.start_after (start)",
+        "parts[5] (tool_effect): effect.step_name is required when the last of around (listing) is not a step",
+        "parts[7] (when_effect): effect when must name an entry before the first of around",
+        "parts[9] (in_effect): an effect entry has only id, effect and when, got in",
+        "parts[10] (nothing_effect): effect.around ['nothing'] must name entries of this list that run earlier"]),
     "path-effect--around-empty": ("path-effect", ["path-effect: parts[1] (a): effect.around must be a list of ids, got []"]),
     "path-effect--around-self": ("path-effect", ["path-effect: parts[1] (me): effect.around ['me'] must name entries of this list that run earlier"]),
     "path-effect--gap-before-carrier": ("path-effect", [
         "parts[4] (note): effect.around ['claim', 'read'] must end at the entry just before this one",
         "parts[5] (short): effect.around ['claim'] must end at the entry just before this one"]),
+    # An around entry that is skipped or goes on after a stop would send finish_step `finished` for an effect that did not run.
+    "path-effect--around-when": ("path-effect", [
+        "parts[3] (sub_effect): effect.around entry sub has a when", "parts[5] (alone_effect): effect.around entry alone has a when"]),
+    "path-effect--around-go-on": ("path-effect", [
+        "parts[2] (gate_effect): effect.around entry gate has on_false go_on", "parts[5] (pair_effect): effect.around entry second has on_false go_on"]),
     "file-shape--report-morning-check": ("file-shape", ["file-shape: ledger.report: is required for workflow morning-check"]),
     "file-shape--report-oncall": ("file-shape", ["file-shape: ledger.report: is required for workflow oncall"]),
     "path-run-key--now": ("path-run-key", [
@@ -407,6 +435,9 @@ PLANTS = [
     ("tool-name", "tools-investigation.json is not read", "TOOLS_FILES", cw.TOOLS_FILES[:1], "valid/tool-name"),
     ("on-false-word", "any word is accepted for on_false", "check_on_false", NO_PROBLEMS, "refused/on-false-word"),
     ("on-false-word", "go_on is refused", "ON_FALSE_WORDS", ("stop",), "valid/on-false-word"),
+    ("on-false-word", "end is refused", "ON_FALSE_WORDS", ("stop", "go_on"), "valid/on-false-word"),
+    ("on-false-word", "end inside a loop, on a tool or in report is accepted", "check_on_false", dropping("check_on_false", "on_false end is for"),
+     "refused/on-false-word--end"),
     ("tries-only-on-step", "tries on a tool is accepted", "check_tries", dropping("check_tries", "only for a step"), "refused/tries-only-on-step"),
     ("tries-only-on-step", "tries of 0 is accepted", "check_tries", dropping("check_tries", "whole number"), "refused/tries-only-on-step"),
     ("for-each-shape", "a loop with no `as` is accepted", "check_for_each_shape", dropping("check_for_each_shape", "must name the item"), "refused/for-each-shape"),
@@ -472,6 +503,24 @@ PLANTS = [
     ("path-effect", "an empty around is accepted", "check_effect", dropping("check_effect", "must be a list of ids"), "refused/path-effect--around-empty"),
     ("path-effect", "around may name the entry itself", "check_effect", effect_may_name_the_carrier, "refused/path-effect--around-self"),
     ("path-effect", "around may end before an entry that sits between it and the carrier", "check_effect", dropping("check_effect", "must end at the entry just before"), "refused/path-effect--gap-before-carrier"),
+    # GW31 (#148 part 8a): the keys of the effect entry, one plant for each refusal
+    ("path-effect", "a missing stale_after_seconds is accepted", "check_effect", dropping("check_effect", "stale_after_seconds is required"), "refused/path-effect--keys"),
+    ("path-effect", "a stale_after_seconds that is not a whole number in range is accepted", "check_effect", dropping("check_effect", "stale_after_seconds must be"), "refused/path-effect--keys"),
+    ("path-effect", "a take_over_stale that is not 0 or 1 is accepted", "check_effect", dropping("check_effect", "take_over_stale must be"), "refused/path-effect--keys"),
+    ("path-effect", "a prefix that is not text is accepted", "check_effect", dropping("check_effect", "effect.prefix must be"), "refused/path-effect--keys"),
+    ("path-effect", "a step_name that is not text is accepted", "check_effect", dropping("check_effect", "effect.step_name must be"), "refused/path-effect--keys"),
+    ("path-effect", "a missing stops is accepted", "check_effect", dropping("check_effect", "effect.stops is required"), "refused/path-effect--keys"),
+    ("path-effect", "a stops word that is not a word is accepted", "check_effect", dropping("check_effect", "must be an outcome word"), "refused/path-effect--keys"),
+    ("path-effect", "a stops that lacks a decision is accepted", "check_effect", dropping("check_effect", "effect.stops is {already_done"), "refused/path-effect--keys"),
+    ("path-effect", "a release_on that is not a list of words is accepted", "check_effect", dropping("check_effect", "release_on must be"), "refused/path-effect--keys"),
+    ("path-effect", "a missing step_name after a tool is accepted", "check_effect", dropping("check_effect", "effect.step_name is required"), "refused/path-effect--placement"),
+    ("path-effect", "a when that names an around entry is accepted", "check_effect", dropping("check_effect", "effect when must name"), "refused/path-effect--placement"),
+    ("path-effect", "an effect before start_run is accepted", "check_effect", dropping("check_effect", "ledger.start_after"), "refused/path-effect--placement"),
+    ("path-effect", "an effect entry with a key of its own is accepted", "check_effect", dropping("check_effect", "an effect entry has only"), "refused/path-effect--placement"),
+    ("path-effect", "an effect that is not an object is accepted", "check_effect", dropping("check_effect", "effect is an object"), "refused/path-effect--shape"),
+    ("path-effect", "an around that names no entry is accepted", "check_effect", dropping("check_effect", "must name entries of this list"), "refused/path-effect--placement"),
+    ("path-effect", "an around entry with a when is accepted", "check_effect", dropping("check_effect", "has a when"), "refused/path-effect--around-when"),
+    ("path-effect", "an around entry with on_false go_on is accepted", "check_effect", dropping("check_effect", "has on_false go_on"), "refused/path-effect--around-go-on"),
     ("dollar-values", "a built-in value with a dot and no field is accepted", "dollar_value_problem", old_dollar_value_problem, "refused/dollar-values--empty-field"),
     ("ledger-start-after", "an entry inside a loop is not told apart from an unknown id", "is_id_of_file", lambda doc, name: False, "refused/ledger-start-after--loop"),
     ("ledger-start-after", "an unknown id is told as one found elsewhere", "is_id_of_file", lambda doc, name: True, "refused/ledger-start-after--unknown"),

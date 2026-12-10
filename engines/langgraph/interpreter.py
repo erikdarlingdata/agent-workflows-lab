@@ -2,7 +2,7 @@
 
 The file is checked with components/workflow-spec/check_workflow.py first: a file the checker refuses is not run, and nor is
 one this interpreter would read wrongly: an id that is an engine node or a state key (or starts with `_`), a
-ledger.start_after step with on_false go_on or a `when`, or an `effect` (GW11 is not run here). The graph
+ledger.start_after step with on_false go_on or a `when`, or an `effect` inside a loop. The graph
 has one node per entry of the file, named by the entry's id, so the checkpoint keys are the file's ids. A `for_each` is one
 node with a self edge and one item per superstep; a retried item runs its whole `do` list again. The command line, the
 runner and Lite calls, the checkpoint file checks, the approval wait and the listener are morning_check.py's, imported.
@@ -15,6 +15,11 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
 - a stop (`continue` false and `on_false` stop) ends its list. In `parts` before the ledger's start_run it ends the run; after
   it, the run goes to `report`, and a stop in `report` goes to finish_run. A stop in an item ends only that item. The run's
   stop is its first failure, else its first clean stop (GW23): a failure replaces a clean stop, and nothing replaces a failure.
+- a stop of an entry with `on_false: end` (GW34, a `step` of `parts` only) goes straight to finish_run: the stop record is made as
+  for any stop, the report is null and no entry of `report` runs. An `end` stop at an effect's around entry keeps GW31's finish_step.
+- start_run's decision is read (GW35): already_succeeded (the run key already ended as succeeded) ends the run right there, with no
+  later entry and no finish_run, exit 0, and the stop `{step: start_run, status: ok, outcome: already_succeeded}`. started,
+  restarted and resumed go on.
 - a clean stop (`ok` or `empty`) exits 0 and prints `STOPPED <outcome>`; any other stop exits 1 and leaves the thread where a
   `run` with the same --thread picks it up: the stopped step runs again, after start_run (decision restarted) when the ledger
   run was finished as failed.
@@ -27,6 +32,13 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
   that is not sent is no check that ran (GW28), and nor is a check that the runner refused with its 413 (GW29 of #243):
   decide gets the output of the last check that ran, as after the listener's 413 for a body over its cap. The rule is
   morning_check.py's (no_check in wait_for_approval), so the hand graph keeps it too.
+- an `effect` entry (GW31) claims a key in the ledger around the entries named in its `around`: begin_step runs before the first,
+  with the key (`prefix` and the value of `key`), the step name (`step_name`, else the step of the last), `stale_after_seconds`
+  and `take_over_stale` (default 1). The decisions already_done and in_progress (and stale, as in_progress) stop the run with
+  status ok and the outcome word of `stops`, and the around entries do not run. After the last around entry finish_step is
+  sent `finished` when the run went on, `failed` when it stopped there with an outcome in `release_on`, and nothing for any
+  other stop (the effect may have happened). A begin_step that is not answered, or a finish_step the ledger refuses, stops the
+  run with status error and outcome ledger_failed, as the on-call driver does. A pick-up runs the claim again.
 - `$now` is read once per step run, `$run_at` once per run and kept in the state with the SHA-256 of the file; a pick-up
   under another file is refused. `$run_key` is `<engine>:<execution_id>`, and --thread (the execution id) must be 1 to 40
   letters and digits (run_window.py) before any step.
@@ -61,6 +73,10 @@ ENGINE_NODES = (WAIT, START_RUN, FINISH_RUN, STOPPED)
 STATE_KEYS = ("request", "stop", "answer", "resume_check", "call_check", "ran_out", "_run_at", "_workflow_sha256", "_start",
               "_started", "_finish", "_finished_failed", "_pickup", "_stopped_at")
 MISSING = object()
+# An effect (GW31) has two engine nodes beside its own: `_begin_<id>` runs before the first `around` entry, and the state key
+# `_began_<id>` keeps what begin_step answered. An id of the file may not start with `_`, so neither can collide.
+BEGIN, BEGAN = "_begin_", "_began_"
+LEDGER_FAILED = "ledger_failed"  # the word of a stop at a ledger call that was refused, as the driver's engines/oncall/tests/flow_driver.py
 
 
 def checked(path):
@@ -88,9 +104,9 @@ def checked(path):
     if start.get("on_false", "stop") != "stop" or "when" in start:
         return None, None, (f"Not run: ledger.start_after {start.get('id')} has on_false go_on or a when, and start_run runs "
                             "only after it continues")
-    taken = [e["id"] for e in walk_entries(doc) if "effect" in e]
+    taken = [i["id"] for e in walk_entries(doc) for i in (e.get("do") or []) if "effect" in i]
     if taken:
-        return None, None, f"Not run: {taken[0]} has an effect, and the interpreter does not run effects (GW11)"
+        return None, None, f"Not run: {taken[0]} is an effect inside a loop, and the interpreter runs effects in parts, report and approval.then only"
     return data, doc, None
 
 
@@ -122,6 +138,16 @@ def build_from(doc, sha, max_body_bytes):
     ledger = doc["ledger"]
     workflow = doc["workflow"]
     loops = {e["id"] for e in walk_entries(doc) if "for_each" in e}
+    # GW31: the effect entries (never inside a loop: `checked` refuses that), the effect that each around entry belongs to, the
+    # effect whose claim starts before each first around entry, and where a pick-up of a stop at one of them goes: the claim.
+    effects = {e["id"]: e for e in parts + report + then if "effect" in e}
+    around_of = {a: eid for eid, e in effects.items() for a in e["effect"]["around"]}
+    claim_before = {e["effect"]["around"][0]: eid for eid, e in effects.items()}
+    resume_at = {**{a: BEGIN + eid for a, eid in around_of.items()}, **{eid: BEGIN + eid for eid in effects}}
+
+    def with_claims(ids):
+        """The node ids of a list, with each effect's begin node before its first around entry."""
+        return [n for i in ids for n in ([BEGIN + claim_before[i], i] if i in claim_before else [i])]
 
     def build(step, lite, thread_id, resume_base=None):
         resume_url = mc.resume_link(resume_base or mc.RESUME_BASE, thread_id)
@@ -183,7 +209,12 @@ def build_from(doc, sha, max_body_bytes):
             return not (isinstance(value, dict) and mc.goes_on(value))  # a step that was skipped answers null
 
         def stops(entry, answer):
-            return "step" in entry and entry.get("on_false", "stop") == "stop" and not mc.goes_on(answer)
+            return "step" in entry and entry.get("on_false", "stop") in ("stop", "end") and not mc.goes_on(answer)
+
+        def ends_run(s):
+            """GW34: the run's stop was made by an entry with on_false end, so the run goes straight to finish_run."""
+            at = (s.get("stop") or {}).get("step")
+            return at in entries and entries[at].get("on_false") == "end"
 
         def at_start(s, key):
             """ledger.run_key, ledger.scheduled_for or ledger.started_by, read at start_after (GW21): null when the file
@@ -215,19 +246,74 @@ def build_from(doc, sha, max_body_bytes):
                 return {**keep, **(out or {})}
             return node
 
+        def first_stop(s, this):
+            """The run's stop is its first failure, else its first clean stop (GW23); the stop this one makes, or the one kept."""
+            kept = s.get("stop")
+            return this if kept is None or (kept.get("status") in CLEAN and this["status"] not in CLEAN) else kept
+
         def entry_node(entry):
             def run(s):
-                if skipped(entry, s, {}):
+                around = around_of.get(entry["id"])
+                # an entry of an effect that `when` skipped is skipped with it, and a stop here never reaches begin_step's claim
+                if skipped(entry, s, {}) or (around is not None and (s.get(BEGAN + around) or {}).get("skipped")):
                     return {entry["id"]: None, "_stopped_at": None}
                 answer = call(entry, s, {})
                 new = {entry["id"]: answer, "_stopped_at": None}
                 if stops(entry, answer):
-                    # the run's stop is its first failure, else its first clean stop (GW23); the router reads _stopped_at
-                    new["_stopped_at"] = entry["id"]
-                    this, kept = stop_of(entry["id"], answer), s.get("stop")
-                    if kept is None or (kept.get("status") in CLEAN and this["status"] not in CLEAN):
-                        new["stop"] = this
+                    new["_stopped_at"] = entry["id"]  # the router reads _stopped_at
+                    new["stop"] = first_stop(s, stop_of(entry["id"], answer))
                 return new
+            return run
+
+        def ledger_body(s, call_name, **more):
+            run_key = resolve(ledger["run_key"], s, {}, None)
+            return {"call": call_name, **more, "run_key": None if run_key is MISSING else run_key}
+
+        def begin_node(eid):
+            """begin_step before the first around entry (GW31). The bodies are the on-call driver's: step_name, effect_key,
+            stale_after_seconds and take_over_stale, then the run_key."""
+            entry = effects[eid]
+            spec = entry["effect"]
+
+            def run(s):
+                if skipped(entry, s, {}):
+                    return {BEGAN + eid: {"skipped": True}, eid: None, "_stopped_at": None}
+                value = resolve(spec["key"], s, {}, mc.now_utc())
+                key = spec.get("prefix", "") + value if isinstance(value, str) else None  # a value that is no text is refused by the ledger
+                answer = measured(ledger["step"], ledger_body(
+                    s, "begin_step", step_name=spec.get("step_name") or entries[spec["around"][-1]]["step"], effect_key=key,
+                    stale_after_seconds=spec["stale_after_seconds"], take_over_stale=spec.get("take_over_stale", 1)))
+                output = answer.get("output") if isinstance(answer.get("output"), dict) else {}
+                if mc.goes_on(answer):
+                    return {BEGAN + eid: {"key": key, "attempt": output.get("attempts")}, eid: answer, "_stopped_at": None}
+                # `stale` (a claim past its limit that is not taken over) is held by another run, as in_progress is
+                decision = {"already_done": "already_done", "in_progress": "in_progress", "stale": "in_progress"}.get(
+                    output.get("decision") if output.get("status") == "ok" else None)
+                this = ({"step": eid, "status": "ok", "outcome": spec["stops"][decision]} if decision is not None
+                        else {"step": eid, "status": "error", "outcome": LEDGER_FAILED})
+                return {BEGAN + eid: {"stopped": True}, eid: answer, "_stopped_at": BEGIN + eid, "stop": first_stop(s, this)}
+            return run
+
+        def effect_node(eid):
+            """finish_step after the last around entry (GW31): finished when the run went on, failed when it stopped at an around
+            entry with an outcome in release_on, and no call for any other stop (the effect may have happened)."""
+            spec = effects[eid]["effect"]
+
+            def run(s):
+                began = s.get(BEGAN + eid) or {}
+                if began.get("skipped"):
+                    return {eid: None, "_stopped_at": None}
+                at = next((a for a in spec["around"] if s.get(a) is not None and stops(entries[a], s[a])), None)
+                released = at is not None and stop_of(at, s[at])["outcome"] in spec.get("release_on", [])
+                if at is not None and not released:
+                    return {eid: s[at], "_stopped_at": eid}  # the stop of the around entry is in the state already
+                answer = measured(ledger["step"], ledger_body(
+                    s, "finish_step", effect_key=began["key"], attempt=began["attempt"],
+                    step_status="failed" if released else "finished"))
+                if not mc.goes_on(answer):
+                    # the driver's finish_the_step: the run ends failed with ledger_failed, and the key stays begun
+                    return {eid: answer, "_stopped_at": eid, "stop": {"step": eid, "status": "error", "outcome": LEDGER_FAILED}}
+                return {eid: answer, "_stopped_at": None if at is None else eid}
             return run
 
         def loop_node(entry):
@@ -268,6 +354,11 @@ def build_from(doc, sha, max_body_bytes):
         def start_run(s):
             a = ledger_start(s)
             if not mc.goes_on(a):
+                # GW35: a run key that already ended succeeded answers ok with continue false and the decision already_succeeded:
+                # the work is done, so the run ends here with that outcome, no later entry and no finish_run, and exit 0
+                o = a.get("output") if isinstance(a, dict) and isinstance(a.get("output"), dict) else {}
+                if a.get("status") == "ok" and o.get("decision") == "already_succeeded":
+                    return {"_start": a, "stop": {"step": START_RUN, "status": "ok", "outcome": "already_succeeded"}}
                 raise mc.StepStopped(f"Ledger start failed: {json.dumps(a)[:500]}")
             return {"_start": a, "_started": True}
 
@@ -297,7 +388,7 @@ def build_from(doc, sha, max_body_bytes):
                 if not mc.goes_on(a):
                     raise mc.StepStopped(f"Ledger restart failed: {json.dumps(a)[:500]}")
                 new.update({"_start": a, "_finished_failed": False})
-            return Command(goto=stop.get("step"), update=new)
+            return Command(goto=resume_at.get(stop.get("step"), stop.get("step")), update=new)  # an effect's claim is made again
 
         wait_for_approval, resume_checked, decide = mc.approval_nodes(
             measured, resume_url, after=approval["after"], check=approval["check"],
@@ -313,20 +404,25 @@ def build_from(doc, sha, max_body_bytes):
         # the entries of `then`.
         first = [e["id"] for e in parts]
         first.insert(first.index(ledger["start_after"]) + 1, START_RUN)
-        order = first + [e["id"] for e in report] + [FINISH_RUN]
+        order = with_claims(first + [e["id"] for e in report]) + [FINISH_RUN]
         section = {e["id"]: "parts" for e in parts}
         section.update({e["id"]: "report" for e in report})
         section.update({e["id"]: "then" for e in then})
+        section.update({BEGIN + eid: section[eid] for eid in effects})
         entries = {e["id"]: e for e in parts + report + then}
-        after_stop_in_parts = report[0]["id"] if report else FINISH_RUN
+        after_stop_in_parts = with_claims([report[0]["id"]])[0] if report else FINISH_RUN
 
         def router(eid, nxt):
             def route(s):
                 if s.get("_stopped_at") == eid:
+                    if eid in around_of:
+                        return around_of[eid]  # the effect's finish comes first (GW31), and its node routes the stop on
                     clean = (s.get("stop") or {}).get("status") in CLEAN
                     if section[eid] == "parts":
                         if not s.get("_started"):
                             return END if clean else STOPPED  # a stop before start_run ends the run
+                        if ends_run(s):
+                            return FINISH_RUN  # GW34: an `end` stop skips the report part
                         return after_stop_in_parts
                     if section[eid] == "report":
                         return FINISH_RUN
@@ -339,12 +435,16 @@ def build_from(doc, sha, max_body_bytes):
         keys = {k: Any for k in STATE_KEYS + (DECIDE,)}
         for e in walk_entries(doc):
             keys[e["id"]] = Any
+            if "effect" in e:
+                keys[BEGAN + e["id"]] = Any
             if "for_each" in e:
                 keys["_loop_" + e["id"]] = Any
                 keys["_items_" + e["id"]] = Any
         g = StateGraph(TypedDict("WorkflowState", keys, total=False))
         for eid, e in entries.items():
-            g.add_node(eid, guarded(loop_node(e) if "for_each" in e else entry_node(e)))
+            g.add_node(eid, guarded(loop_node(e) if "for_each" in e else effect_node(eid) if eid in effects else entry_node(e)))
+        for eid in effects:
+            g.add_node(BEGIN + eid, guarded(begin_node(eid)))
         g.add_node(START_RUN, guarded(start_run))
         g.add_node(FINISH_RUN, guarded(finish_run))
         g.add_node(STOPPED, guarded(stopped))
@@ -352,19 +452,22 @@ def build_from(doc, sha, max_body_bytes):
         for i, eid in enumerate(order[:-1]):
             nxt = order[i + 1]
             if eid == START_RUN:
-                g.add_edge(eid, nxt)
+                # GW35: an already_succeeded start_run set the run's stop, and the run ends there
+                g.add_conditional_edges(eid, lambda s, nxt=nxt: END if (s.get("stop") or {}).get("step") == START_RUN else nxt,
+                                        [nxt, END])
             else:
-                g.add_conditional_edges(eid, router(eid, nxt), sorted({nxt, eid, END, STOPPED, FINISH_RUN,
-                                                                        after_stop_in_parts}))
+                g.add_conditional_edges(eid, router(eid, nxt), sorted({nxt, eid, END, STOPPED, FINISH_RUN, after_stop_in_parts}
+                                                                       | ({around_of[eid]} if eid in around_of else set())))
         g.add_conditional_edges(FINISH_RUN, any_approval, [WAIT, END, STOPPED] if approval else [END, STOPPED])
         if approval:
             g.add_node(WAIT, guarded(wait_for_approval))
             g.add_node(DECIDE, guarded(decide))
             g.add_conditional_edges(WAIT, resume_checked, [DECIDE, WAIT])
-            chain = [DECIDE] + [e["id"] for e in then] + [END]
+            chain = [DECIDE] + with_claims([e["id"] for e in then]) + [END]
             g.add_edge(DECIDE, chain[1])
             for i, eid in enumerate(chain[1:-1], 1):
-                g.add_conditional_edges(eid, router(eid, chain[i + 1]), sorted({chain[i + 1], eid, END, STOPPED}, key=str))
+                g.add_conditional_edges(eid, router(eid, chain[i + 1]),
+                                        sorted({chain[i + 1], eid, END, STOPPED} | ({around_of[eid]} if eid in around_of else set()), key=str))
         return g
 
     return build

@@ -40,6 +40,7 @@ import sys
 import tempfile
 import traceback
 import types
+import uuid
 from contextlib import closing, redirect_stdout
 from pathlib import Path
 
@@ -67,13 +68,18 @@ def engine_neutral(value, engine):
     return json.loads(rule.sub("<engine>:", json.dumps(value)))
 
 
-def ledger_answer(ledger, body):
+def ledger_answer(ledger, body, with_continue=False):
     """The run-ledger step's answer over the driver's LedgerStub: its answer as the output, or an error output for a ledger error."""
     try:
         answer = ledger.call(body)
     except d.LedgerError as e:
         return {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "messages": [str(e)]},
                 "exit_code": 1}
+    if with_continue:  # the run-ledger step's output carries `continue`, which the interpreter reads (the stub's answer is the row)
+        # continue is false for the decisions that do no work (ledger_step.py: begin_step answers true only for go, start_run false
+        # for already_succeeded)
+        answer = {**answer, "continue": answer.get("status") == "ok" and answer.get("decision") not in (
+            "already_done", "in_progress", "stale", "already_succeeded")}
     return {"status": answer.get("status"), "continue": answer.get("status") == "ok", "output": answer, "exit_code": 0}
 
 
@@ -96,7 +102,8 @@ def run_graph(env, ledger, execution_id, module, seen, timed_out=()):
             return doc
         if name == module.LEDGER_STEP:
             order.append("ledger:" + str(body.get("call")))
-            return ledger_answer(ledger, copy.deepcopy(body))
+            body = module.runner_names(body) if hasattr(module, "runner_names") else body
+            return ledger_answer(ledger, copy.deepcopy(body), getattr(module, "STOPS_RAISE", False))
         if name == "investigation-step":
             finding = body["finding"]
             model = env["case"].model or d.model_text(67300)
@@ -123,7 +130,12 @@ def run_graph(env, ledger, execution_id, module, seen, timed_out=()):
     with closing(conn):
         graph = module.build_graph(step, lite, execution_id).compile(checkpointer=mc.WrittenLastSaver(conn))
         config = module.run_config(execution_id)
-        graph.invoke({"started": False}, config, durability="sync")
+        try:
+            graph.invoke(getattr(module, "INITIAL", {"started": False}), config, durability="sync")
+        except mc.StepStopped as e:
+            if not getattr(module, "STOPS_RAISE", False):  # the interpreter ends a failure stop with a stopped line (exit 1)
+                raise
+            module.stopped_line = str(e)
         end = module.run_end(graph.get_state(config).values)
     seen[:] = order
     return {"calls": calls, **end}
@@ -135,6 +147,8 @@ def play(case, module=None, graph=True, ledger=None, timed_out=(), **options):
     if not graph:
         return d.play(case, ledger=ledger, **options), seen
     module = module or graph_flow
+    if getattr(module, "STOPS_RAISE", False):  # the interpreter takes an execution id of letters and digits only (run_window.py)
+        options.setdefault("execution_id", uuid.uuid4().hex)
     reference = d.run_flow
     # play() and second_run_setup() call the module's run_flow, so the graph takes its place for this run only (no unittest.mock:
     # tools/ci_select.py reads an import of unittest as a unittest file).
@@ -166,8 +180,79 @@ def case_named(name):
     return next(c for c in d.CASES + EXTRA_CASES if c.name == name)
 
 
+WORKFLOW_FILE = ROOT / "workflows" / "oncall.json"
+# Each entry id of workflows/oncall.json -> the runner step name that the rows hold (the stop record names the entry, the rows the
+# step), as STEP_OF does in engines/windmill/tests/test_workflow_rows.py. The effect's id stands for the ledger step.
+STEP_OF = {"pick": "investigation-request-pick", "claim": "oncall-claim", "window": "oncall-window",
+           "to_gate": "morning-check-lite-to-gate", "gate": "collection-health-gate", "finding": "investigation-request-to-finding",
+           "investigation": "investigation-step", "investigation_check": "oncall-investigation-check",
+           "check_input": "morning-check-check-input", "number_check": "number-check", "report": "investigation-report",
+           "local": "oncall-write-report", "submit": "oncall-submit", "submit_effect": "run-ledger"}
+class FileFlow:
+    """oncall.py's place for one run of workflows/oncall.json through engines/langgraph/interpreter.py (#148 part 8a): the same
+    build_graph, run_config and run_end that run_graph calls on the hand graph. The `$run` input is the config's settings."""
+    LEDGER_STEP = "run-ledger"
+    STOPS_RAISE = True
+
+    def __init__(self, path=WORKFLOW_FILE):
+        import interpreter
+        self.interpreter = interpreter
+        data, self.doc, refused = interpreter.checked(path)
+        if refused:
+            raise AssertionError(refused)
+        import hashlib
+        self.sha = hashlib.sha256(data).hexdigest()
+        config = d.oc.load_config()
+        self.INITIAL = {"request": {"families": config["families"], "max_brief_bytes": config["max_brief_bytes"]}}
+        self.thread = self.stopped_line = None
+
+    def build_graph(self, step, lite, thread_id):
+        self.thread, self.stopped_line = thread_id, None
+        return self.interpreter.build_from(self.doc, self.sha, self.interpreter.MAX_BODY_BYTES)(step, lite, thread_id)
+
+    @staticmethod
+    def run_config(thread_id):
+        return {"configurable": {"thread_id": thread_id}}
+
+    @staticmethod
+    def runner_names(body):
+        """The ledger body with the stop's step as the runner step name that the rows hold."""
+        stop = body.get("stop")
+        if isinstance(stop, dict) and stop.get("step") in STEP_OF:
+            return {**body, "stop": {**stop, "step": STEP_OF[stop["step"]]}}
+        return body
+
+    def run_end(self, values):
+        stop, finished = values.get("stop"), values.get("_finish")
+        if not values.get("_started"):
+            outcome = stop.get("outcome") if stop else "ledger_failed"  # no stop and no start: start_run was refused
+        elif finished is None:
+            outcome = "ledger_failed"  # finish_run was refused
+        elif stop is not None:
+            outcome = stop.get("outcome")
+        else:
+            outcome = (((values.get("submit") or {}).get("output")) or {}).get("outcome")  # a run that went through: the submit's word
+        return {"outcome": outcome, "run_status": ((finished or {}).get("output") or {}).get("run_status"),
+                "run_key": f"langgraph:{self.thread}"}
+
+
+def for_file(row):
+    """A row as the file's run is compared: no `message` (the driver's text of a refused ledger call), and investigation-report's
+    absent `investigation` or `number_check` as null (the step reads doc.get, and a file leaves the key out when the entry did
+    not run, where the driver sends null)."""
+    row = copy.deepcopy(row)
+    row.pop("message", None)
+    for call in row["calls"]:
+        if call["step"] == "investigation-report":
+            for key in ("investigation", "number_check"):
+                call["body"].setdefault(key, None)
+    return row
+
+
 def fixture_run(name, module=None):
     if name == SECOND_RUN:
+        if getattr(module, "STOPS_RAISE", False):
+            return play(d.CASES[0], module, after=lambda env, ledger: d.run_flow(env, ledger, "setuprun"))
         return play(d.CASES[0], module, after=d.second_run_setup)
     return play(case_named(name), module)
 
@@ -236,7 +321,7 @@ def failing(call):
     return make
 
 
-ALREADY_RUN = "already-run-1"
+ALREADY_RUN = "alreadyrun1"  # letters and digits: the interpreter takes no other execution id
 
 
 def succeeded_before():
@@ -348,6 +433,30 @@ def check(name, module=None):
             or order_problem(seen))
 
 
+def file_cases():
+    return [n for n in list(FIXTURE["cases"]) + list(DRIVER_CASES) + [SUBMIT_504]]
+
+
+def check_file(name, flow=None):
+    """One case through the interpreter with workflows/oncall.json, compared as `check` does (the reference's row, or the fixture's)
+    after for_file. Returns a problem or None."""
+    flow = flow or FileFlow()
+    if name == SUBMIT_504:
+        return submit_504_problem(flow)
+    try:
+        if name in DRIVER_CASES:
+            case, ledger, options = DRIVER_CASES[name]
+            want, _ = play(case_named(case), graph=False, ledger=ledger(), **options)
+            got, seen = play(case_named(case), flow, ledger=ledger(), **options)
+        else:
+            want = FIXTURE["cases"][name]
+            got, seen = fixture_run(name, flow)
+    except Exception as e:
+        return f"the run raised {type(e).__name__}: {str(e)[:200]} at {traceback.format_exc().splitlines()[-3].strip()[:120]}"
+    found = first_difference(for_file(engine_neutral(want, REFERENCE_ENGINE)), for_file(engine_neutral(got, GRAPH_ENGINE)))
+    return (found + f" [stopped line: {flow.stopped_line[:200]}]" if found and flow.stopped_line else found) or order_problem(seen)
+
+
 # name -> ([(text of oncall.py, its planted text), ...], the case that must fail)
 PLANTS = {
     "start_run before the claim": ([('ORDER = ["pick", "claim", "start_run",', 'ORDER = ["pick", "start_run", "claim",')],
@@ -445,6 +554,34 @@ PLANTS = {
 }
 
 
+# name -> ([(text of workflows/oncall.json, its planted text), ...], the case that must fail through the file). The on_false words
+# that the file's stops rest on (GW34, #148 part 8a round 1): each pin is a case of the fixture that fails when the word changes.
+FILE_PLANTS = {
+    "file check_input with the default stop": ([('"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "go_on", ',
+                                                  '"id": "check_input", "step": "morning-check-check-input", "when": "investigation", ')],
+                                                "check-input-fails"),
+    "file check_input with end": ([('"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "go_on"',
+                                     '"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "end"')],
+                                   "check-input-fails"),
+    "file to_gate with go_on": ([('"id": "to_gate", "step": "morning-check-lite-to-gate", "on_false": "end"',
+                                   '"id": "to_gate", "step": "morning-check-lite-to-gate", "on_false": "go_on"')], "to-gate-stops"),
+    "file finding with go_on": ([('"id": "finding", "step": "investigation-request-to-finding", "on_false": "end"',
+                                   '"id": "finding", "step": "investigation-request-to-finding", "on_false": "go_on"')], "finding-stops"),
+}
+
+
+def planted_file(name, folder):
+    """A copy of workflows/oncall.json with the plant's text changes, each of which must match once; returns its path."""
+    text = WORKFLOW_FILE.read_text(encoding="utf-8")
+    for old, new in FILE_PLANTS[name][0]:
+        if text.count(old) != 1:
+            raise AssertionError(f"plant {name}: the text occurs {text.count(old)} times in workflows/oncall.json")
+        text = text.replace(old, new)
+    path = Path(folder) / "oncall.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def planted(name):
     """A copy of the oncall module with the plant's text changes, each of which must match once."""
     path = LANGGRAPH / "oncall.py"
@@ -473,8 +610,13 @@ def run_checks(argv):
     if "--case" in argv:
         names = [argv[argv.index("--case") + 1]]
     if "--plants" in argv or "--plant" in argv:
-        plants = [argv[argv.index("--plant") + 1]] if "--plant" in argv else list(PLANTS)
+        plants = [argv[argv.index("--plant") + 1]] if "--plant" in argv else list(PLANTS) + list(FILE_PLANTS)
         for name in plants:
+            if name in FILE_PLANTS:
+                with tempfile.TemporaryDirectory() as folder:
+                    problem = check_file(FILE_PLANTS[name][1], FileFlow(planted_file(name, folder)))
+                flags.append((f"plant {name}", problem is not None, f"{FILE_PLANTS[name][1]}, {problem}"))
+                continue
             problem = check(PLANTS[name][1], planted(name))
             flags.append((f"plant {name}", problem is not None, f"{PLANTS[name][1]}, {problem}"))
     else:
@@ -483,6 +625,11 @@ def run_checks(argv):
         for name in names:
             problem = check(name)
             flags.append((f"case {name}", problem is None, problem or ""))
+        if "--case" not in argv or argv[argv.index("--case") + 1] in file_cases():
+            flow = FileFlow()  # the file passes the checker, or this raises
+            for name in (file_cases() if "--case" not in argv else names):
+                problem = check_file(name, flow)
+                flags.append((f"file case {name}", problem is None, problem or ""))
     for name, ok, detail in flags:
         print(f"FLAG {name} {'PASS' if ok else 'FAIL'}" + (f" ({detail[:400]})" if detail else ""))
     failed = sum(1 for _, ok, _ in flags if not ok)

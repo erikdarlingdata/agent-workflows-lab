@@ -20,7 +20,16 @@ step saw. It prints one FLAG line for each point and exits 1 if one fails:
   skips its entry and the run finishes;
 - interp-start-after-continues: a ledger.start_after step with on_false go_on or a `when` is refused; the default and
   on_false stop run;
-- interp-effect-refused: a file with an `effect` (the checker's own path-effect.json) is refused (GW11 is not run here);
+- interp-effect-in-loop-refused: a file with an `effect` inside a loop is refused; one in `report` runs;
+- interp-effect-runs: the effect of GW31 (begin_step before the around entry, finish_step after it: finished, failed for a
+  stop in release_on, none for another stop; already_done, in_progress and stale stop with the words of `stops` and the around
+  entry does not run; a refused begin_step or finish_step ends ledger_failed), with the ledger bodies equal to the on-call
+  driver's in engines/oncall/tests/parity.json and the defaults of the file's keys (take_over_stale 1, the last step's name);
+- interp-effect-when-skips: an effect whose `when` is skipped makes no claim, runs no around entry (one with no `when` of its
+  own: the clause that skips the around entries with the effect) and finishes nothing;
+- interp-start-run-decision: start_run's decision already_succeeded ends the run there (no later entry, no finish_run, exit 0,
+  `STOPPED already_succeeded`), started, restarted and resumed go on, and an error answer is still a failure (GW35);
+- interp-effect-picked-up: a failure at an around entry is picked up from the claim (begin_step is sent again);
 - interp-first-failure-kept: of two stops in one run, finish_run gets the first failure, else the first clean stop (GW23), a
   stop in report goes to finish_run, and the pick-up runs the failed step again and then the rest of the run;
 - interp-stopped-line-says-why: the stopped line of a failure ends with mc.step_stop_line of the step's answer;
@@ -280,10 +289,210 @@ def start_after_continues(module):
     return verdicts(module, refuse, accept, lambda n: "ledger.start_after w")
 
 
-def effect_refused(module):
-    refuse = [("note", {"path": ROOT / "components" / "workflow-spec" / "tests" / "valid" / "path-effect.json"})]
-    accept = [("morning-check.json", {"path": ROOT / "workflows" / "morning-check.json"})]
-    return verdicts(module, refuse, accept, lambda n: f"{n} has an effect")
+REAL_EFFECT = {"key": "w.output.key", "around": ["r"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}
+
+
+def effect_in_loop_refused(module):
+    do = [{"id": "i", "step": "number-check"}, {"id": "e", "effect": {**REAL_EFFECT, "around": ["i"], "step_name": "n"}}]
+    refuse = [("loop", {"doc": file_of([W, loop_of("each", do)], [WRITE])}),
+              ("valid file's loop", {"path": ROOT / "components" / "workflow-spec" / "tests" / "valid" / "path-effect.json"})]
+    accept = [("report", {"doc": file_of([W], [WRITE, {"id": "e", "effect": REAL_EFFECT}])}),
+              ("morning-check.json", {"path": ROOT / "workflows" / "morning-check.json"})]
+    return verdicts(module, refuse, accept, lambda n: "is an effect inside a loop")
+
+
+# GW31, the effect: begin_step before the around entries, finish_step after them. A file of the interpreter's own: the run key and
+# the request id come from `w`'s answer, the ledger answers come from the test, and the bodies are the on-call driver's (read back from
+# the rows of engines/oncall/tests/parity.json, which the driver wrote).
+def ledger_rows():
+    """The driver's begin_step and finish_step bodies, and the begin_step's answer, from the rows of parity.json."""
+    cases = json.loads((ROOT / "engines" / "oncall" / "tests" / "parity.json").read_text(encoding="utf-8"))["cases"]
+    rows = [r for case in (cases.values() if isinstance(cases, dict) else cases) for r in case["ledger"]]
+    begin = next(r for r in rows if r["call"]["call"] == "begin_step")
+    finish = next(r for r in rows if r["call"]["call"] == "finish_step" and r["call"]["step_status"] == "finished")
+    return begin, finish
+
+
+def answer_of(status, continue_, **output):
+    return {"status": status, "continue": continue_, "exit_code": 0, "output": {"status": status, "continue": continue_, **output}}
+
+
+class EffectSteps(Steps):
+    """Steps whose ledger answers begin_step and finish_step as the test says."""
+
+    def __init__(self, begin, finish=None, answers=None):
+        super().__init__(answers)
+        self.begin, self.finish = begin, finish or answer_of("ok", True)
+
+    def __call__(self, name, body, tries=1):
+        if name == LEDGER and body.get("call") in ("begin_step", "finish_step"):
+            self.calls.append((name, body, tries))
+            return self.begin if body["call"] == "begin_step" else self.finish
+        return super().__call__(name, body, tries)
+
+
+def effect_doc(**effect):
+    """The report `pre`, `sub` inside the effect `eff`, then `after`. The file leaves out take_over_stale and the step name."""
+    spec = {"key": "w.output.request", "prefix": "submit:", "around": ["sub"], "stale_after_seconds": 900,
+            "stops": {"already_done": "done_word", "in_progress": "busy_word"}, "release_on": ["refused_word", "bad_word"], **effect}
+    return doc_of([step_entry("w")], [step_entry("pre"), step_entry("sub", "oncall-submit"), {"id": "eff", "effect": spec},
+                                      step_entry("after")])
+
+
+def effect_run(module, request, run_key, answers=None, begin=None, finish=None, doc=None):
+    w = answer_of("ok", True, key=run_key, request=request)
+    steps = EffectSteps(begin or answer_of("ok", True, decision="go", attempts=1), finish, {"step-w": w, **(answers or {})})
+    _, _, stopped = run(module, doc or effect_doc(), steps)
+    return steps, stopped
+
+
+SUB = "oncall-submit"  # the step of `sub`, and so the step_name the file leaves out
+
+
+def effect_runs(module):
+    begin_row, finish_row = ledger_rows()
+    request = begin_row["call"]["effect_key"].removeprefix("submit:")
+    run_key = begin_row["call"]["run_key"]
+    want_begin, want_finish = begin_row["call"], finish_row["call"]
+    attempt = begin_row["answer"]["attempts"]
+    GO = answer_of("ok", True, decision="go", attempts=attempt)
+    stop_ = lambda outcome, status="error": answer_of(status, False, outcome=outcome)  # noqa: E731
+    base = ["step-w", f"{LEDGER}:start_run", "step-pre", f"{LEDGER}:begin_step"]
+    end = f"{LEDGER}:finish_run"
+    # (name, begin answer, sub answer, finish answer, calls, finish_step status or None, the stop finish_run gets, stopped is a failure)
+    shapes = [
+        ("go, the last step continues", GO, None, None, base + [SUB, f"{LEDGER}:finish_step", "step-after", end], "finished",
+         None, False),
+        ("already_done", answer_of("ok", False, decision="already_done"), None, None, base + [end], None,
+         {"step": "eff", "status": "ok", "outcome": "done_word"}, False),
+        ("in_progress", answer_of("ok", False, decision="in_progress"), None, None, base + [end], None,
+         {"step": "eff", "status": "ok", "outcome": "busy_word"}, False),
+        ("stale, not taken over", answer_of("ok", False, decision="stale"), None, None, base + [end], None,
+         {"step": "eff", "status": "ok", "outcome": "busy_word"}, False),
+        ("a stop in release_on", GO, stop_("refused_word"), None, base + [SUB, f"{LEDGER}:finish_step", end], "failed",
+         {"step": "sub", "status": "error", "outcome": "refused_word"}, True),
+        ("another stop", GO, stop_("failed_word"), None, base + [SUB, end], None,
+         {"step": "sub", "status": "error", "outcome": "failed_word"}, True),
+        ("a stop with no output", GO, {"status": "error", "continue": False, "error": "died"}, None, base + [SUB, end], None,
+         {"step": "sub", "status": "error", "outcome": None}, True),
+        ("a refused finish_step", GO, None, stop_("x"), base + [SUB, f"{LEDGER}:finish_step", end], "finished",
+         {"step": "eff", "status": "error", "outcome": "ledger_failed"}, True),
+        ("a refused finish_step after a release", GO, stop_("bad_word"), stop_("x"), base + [SUB, f"{LEDGER}:finish_step", end],
+         "failed", {"step": "eff", "status": "error", "outcome": "ledger_failed"}, True),
+        ("a begin_step that is refused", {"status": "error", "continue": False, "error": "down"}, None, None, base + [end], None,
+         {"step": "eff", "status": "error", "outcome": "ledger_failed"}, True),
+    ]
+    bad = []
+    for name, begin, sub, finish, calls, status, stop, failure in shapes:
+        steps, stopped = effect_run(module, request, run_key, {SUB: sub} if sub else None, begin, finish)
+        sent = {c[1]["call"]: c[1] for c in steps.calls if c[0] == LEDGER}
+        problems = []
+        if steps.names() != calls:
+            problems.append(f"calls {steps.names()}")
+        if sent.get("begin_step") != want_begin:
+            problems.append(f"begin_step body {sent.get('begin_step')}")
+        if status and sent.get("finish_step") != {**want_finish, "step_status": status}:
+            problems.append(f"finish_step body {sent.get('finish_step')}")
+        if sent.get("finish_run", {}).get("stop") != stop:
+            problems.append(f"finish_run stop {sent.get('finish_run', {}).get('stop')}")
+        if (stopped is not None) != failure:
+            problems.append(f"stopped {stopped}")
+        if problems:
+            bad.append((name, problems))
+    # take_over_stale 0 in the file is sent as 0, and a step_name in the file is sent in place of the last step's
+    steps, _ = effect_run(module, request, run_key, doc=effect_doc(take_over_stale=0, step_name="lab-step"))
+    sent = next(c[1] for c in steps.calls if c[0] == LEDGER and c[1]["call"] == "begin_step")
+    if (sent["take_over_stale"], sent["step_name"]) != (0, "lab-step"):
+        bad.append(("file's take_over_stale and step_name", sent))
+    return not bad, f"wrong: {bad[:3]}"
+
+
+def end_skips_report(module):
+    """GW34: a stop of an entry with on_false end goes straight to finish_run with the stop record and report null, and no entry
+    of `report` runs. The same stop of an entry with the default word goes on to the report."""
+    ended = doc_of([step_entry("w"), step_entry("s", on_false="end"), step_entry("x")], [step_entry("r")])
+    steps = Steps({"step-s": ERROR})
+    _, _, stopped = run(module, ended, steps)
+    finish = [c[1] for c in steps.calls if c[0] == LEDGER and c[1].get("call") == "finish_run"]
+    want = ["step-w", f"{LEDGER}:start_run", "step-s", f"{LEDGER}:finish_run"]
+    ok = (steps.names() == want and finish and finish[0]["stop"] == {"step": "s", "status": "error", "outcome": None}
+          and finish[0]["report"] is None and stopped is not None)
+    return ok, f"calls {steps.names()}, finish {finish[:1]}, stopped {stopped}"
+
+
+def effect_when_skips(module):
+    """An effect whose `when` is skipped makes no claim, runs no around entry and finishes nothing."""
+    spec = effect_doc()["report"][2]["effect"]
+    # `sub` has no `when` of its own: only the effect's skip keeps it from running (the clause of entry_node that reads the marker)
+    doc = doc_of([step_entry("w")], [step_entry("z", on_false="go_on"), step_entry("sub", SUB),
+                                     {"id": "eff", "when": "z", "effect": spec}])
+    steps, stopped = effect_run(module, "req", "key1", {"step-z": NOT_ON}, doc=doc)
+    want = ["step-w", f"{LEDGER}:start_run", "step-z", f"{LEDGER}:finish_run"]
+    return steps.names() == want and stopped is None, f"calls {steps.names()}, stopped {stopped}"
+
+
+class StartSteps(Steps):
+    """Steps whose ledger answers start_run as the test says."""
+
+    def __init__(self, start):
+        super().__init__()
+        self.start = start
+
+    def __call__(self, name, body, tries=1):
+        if name == LEDGER and body.get("call") == "start_run":
+            self.calls.append((name, body, tries))
+            return self.start
+        return super().__call__(name, body, tries)
+
+
+def start_run_decision(module):
+    """GW35: start_run's decision is read. already_succeeded (status ok, continue false) ends the run there: no later entry, no
+    finish_run, exit 0 with the stop word already_succeeded. started, restarted and resumed go on to the end of the run, and a
+    start_run that errors still stops the run as a failure."""
+    doc = doc_of([step_entry("w"), step_entry("x")], [step_entry("r")])
+    start, finish = f"{LEDGER}:start_run", f"{LEDGER}:finish_run"
+    full = ["step-w", start, "step-x", "step-r", finish]
+    shapes = [  # (name, start_run's answer, the calls, stopped line is None, the stop of the state, the last line printed)
+        ("already_succeeded", answer_of("ok", False, decision="already_succeeded"), ["step-w", start], True,
+         {"step": "start_run", "status": "ok", "outcome": "already_succeeded"}, "STOPPED already_succeeded"),
+        ("started", answer_of("ok", True, decision="started"), full, True, None, None),
+        ("restarted", answer_of("ok", True, decision="restarted"), full, True, None, None),
+        ("resumed", answer_of("ok", True, decision="resumed"), full, True, None, None),
+        ("an error", {"status": "error", "continue": False, "error": "down"}, ["step-w", start], False, None, None),
+    ]
+    bad = []
+    for name, answer, calls, clean, stop, line in shapes:
+        steps = StartSteps(answer)
+        graph, config, stopped = run(module, doc, steps)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = module.ended(graph, config) if stopped is None else None
+        last = out.getvalue().strip().splitlines()[-1:] or [None]
+        values = graph.get_state(config).values or {}
+        if (steps.names() != calls or (stopped is None) != clean or values.get("stop") != stop
+                or (line is not None and (code != 0 or last != [line]))):
+            bad.append((name, steps.names(), stopped, values.get("stop"), code, last))
+    return not bad, f"wrong: {bad[:2]}"
+
+
+def effect_picked_up(module):
+    """A stop at an around entry or at the claim is picked up from the claim: begin_step is sent again."""
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    doc = effect_doc()
+    steps = EffectSteps(answer_of("ok", True, decision="go", attempts=1), None,
+                        {"step-w": answer_of("ok", True, key="k1", request="r1"), SUB: answer_of("error", False, outcome="x")})
+    run(module, doc, steps, conn=conn)
+    later = EffectSteps(answer_of("ok", True, decision="go", attempts=2), None, {})
+    graph = module.build_from(doc, "sha-1", 1000)(later, lambda tool, args: {}, "t1").compile(checkpointer=SqliteSaver(conn))
+    config = {"configurable": {"thread_id": "t1"}}
+    module.pick_up_of(doc)(graph, config, types.SimpleNamespace(resume_url=mc.RESUME_BASE, thread="t1"))
+    try:
+        graph.invoke(None, config)
+        line = None
+    except mc.StepStopped as e:
+        line = str(e)
+    want = [f"{LEDGER}:start_run", f"{LEDGER}:begin_step", SUB, f"{LEDGER}:finish_step", "step-after", f"{LEDGER}:finish_run"]
+    return later.names() == want and line is None, f"calls {later.names()}, stopped {line}"
 
 
 def pick_up(module, doc, conn):
@@ -338,8 +547,11 @@ POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-trie
           ("interp-body-too-large", body_too_large), ("interp-report-named-by-ledger", report_named_by_ledger),
           ("interp-schedule-from-ledger", schedule_from_ledger),
           ("interp-state-key-ids-refused", state_key_ids_refused), ("interp-when-null-skips", when_null_skips),
-          ("interp-start-after-continues", start_after_continues), ("interp-effect-refused", effect_refused),
-          ("interp-first-failure-kept", first_failure_kept), ("interp-stopped-line-says-why", stopped_line_says_why)]
+          ("interp-start-after-continues", start_after_continues), ("interp-effect-in-loop-refused", effect_in_loop_refused),
+          ("interp-first-failure-kept", first_failure_kept), ("interp-stopped-line-says-why", stopped_line_says_why),
+          ("interp-effect-runs", effect_runs), ("interp-effect-when-skips", effect_when_skips),
+          ("interp-effect-picked-up", effect_picked_up), ("interp-end-skips-report", end_skips_report),
+          ("interp-start-run-decision", start_run_decision)]
 
 # One plant for each point: the text of interpreter.py that the plant replaces (once), and what it puts there.
 PLANTS = [
@@ -371,11 +583,40 @@ PLANTS = [
      "            return WAIT if approval and mc.goes_on(after) else END\n"),
     ("interp-plant-start-after-go-on", "interp-start-after-continues",
      '    if start.get("on_false", "stop") != "stop" or "when" in start:\n', "    if False:\n"),
-    ("interp-plant-effect-run", "interp-effect-refused",
-     '    taken = [e["id"] for e in walk_entries(doc) if "effect" in e]\n', "    taken = []\n"),
+    ("interp-plant-effect-in-loop-run", "interp-effect-in-loop-refused",
+     '    taken = [i["id"] for e in walk_entries(doc) for i in (e.get("do") or []) if "effect" in i]\n', "    taken = []\n"),
+    # (a) finish_step finished after a stop whose outcome is not in release_on
+    ("interp-plant-finished-after-any-stop", "interp-effect-runs",
+     "                if at is not None and not released:\n", "                if False:\n"),
+    # (b) already_done runs the around entries
+    ("interp-plant-already-done-runs", "interp-effect-runs",
+     "                if mc.goes_on(answer):\n                    return {BEGAN + eid:",
+     '                if mc.goes_on(answer) or output.get("decision") == "already_done":\n                    return {BEGAN + eid:'),
+    # (c) begin_step sends take_over_stale 0 when the file leaves it out
+    ("interp-plant-take-over-default-0", "interp-effect-runs",
+     'take_over_stale=spec.get("take_over_stale", 1)', 'take_over_stale=spec.get("take_over_stale", 0)'),
+    ("interp-plant-effect-when-ignored", "interp-effect-when-skips",
+     '                if skipped(entry, s, {}):\n                    return {BEGAN + eid: {"skipped": True}',
+     '                if False:\n                    return {BEGAN + eid: {"skipped": True}'),
+    # The around entries of a skipped effect are skipped with it, though none has a `when` of its own.
+    ("interp-plant-effect-skip-clause-removed", "interp-effect-when-skips",
+     ' or (around is not None and (s.get(BEGAN + around) or {}).get("skipped")):\n', ":\n"),
+    # GW35: an already_succeeded start_run is read as a refused ledger start (the run stops as a failure)
+    ("interp-plant-already-succeeded-fails", "interp-start-run-decision",
+     '                if a.get("status") == "ok" and o.get("decision") == "already_succeeded":\n', "                if False:\n"),
+    # GW35: an already_succeeded start_run sets the stop but the run goes on to the next entry
+    ("interp-plant-already-succeeded-goes-on", "interp-start-run-decision",
+     '                g.add_conditional_edges(eid, lambda s, nxt=nxt: END if (s.get("stop") or {}).get("step") == START_RUN else nxt,\n',
+     "                g.add_conditional_edges(eid, lambda s, nxt=nxt: nxt,\n"),
+    ("interp-plant-pickup-skips-claim", "interp-effect-picked-up",
+     'resume_at = {**{a: BEGIN + eid for a, eid in around_of.items()}, **{eid: BEGIN + eid for eid in effects}}',
+     "resume_at = {}"),
+    ("interp-plant-end-goes-to-report", "interp-end-skips-report",
+     "                            return FINISH_RUN  # GW34: an `end` stop skips the report part\n",
+     "                            return after_stop_in_parts\n"),
     ("interp-plant-later-stop-replaces", "interp-first-failure-kept",
-     '                    if kept is None or (kept.get("status") in CLEAN and this["status"] not in CLEAN):\n',
-     "                    if True:\n"),
+     '            return this if kept is None or (kept.get("status") in CLEAN and this["status"] not in CLEAN) else kept\n',
+     "            return this\n"),
     ("interp-plant-router-reads-run-stop", "interp-first-failure-kept",
      '                if s.get("_stopped_at") == eid:\n', '                if (s.get("stop") or {}).get("step") == eid:\n'),
     ("interp-plant-stop-line-no-cause", "interp-stopped-line-says-why",

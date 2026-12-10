@@ -1,0 +1,32 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "a1", "step": "number-check"},
+  {"id": "e1", "effect": {"key": "window.output.key", "around": ["a1"], "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "a2", "step": "number-check"},
+  {"id": "e2", "effect": {"key": "window.output.key", "around": ["a2"], "stale_after_seconds": true, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "a3", "step": "number-check"},
+  {"id": "e3", "effect": {"key": "window.output.key", "around": ["a3"], "stale_after_seconds": 0, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "a4", "step": "number-check"},
+  {"id": "e4", "effect": {"key": "window.output.key", "around": ["a4"], "stale_after_seconds": 300, "take_over_stale": 2, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "a5", "step": "number-check"},
+  {"id": "e5", "effect": {"key": "window.output.key", "around": ["a5"], "prefix": "", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "a6", "step": "number-check"},
+  {"id": "e6", "effect": {"key": "window.output.key", "around": ["a6"], "step_name": 5, "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "a7", "step": "number-check"},
+  {"id": "e7", "effect": {"key": "window.output.key", "around": ["a7"], "stale_after_seconds": 300}},
+  {"id": "a8", "step": "number-check"},
+  {"id": "e8", "effect": {"key": "window.output.key", "around": ["a8"], "stale_after_seconds": 300, "stops": {"already_done": "Not A Word", "in_progress": "busy"}}},
+  {"id": "a9", "step": "number-check"},
+  {"id": "e9", "effect": {"key": "window.output.key", "around": ["a9"], "stale_after_seconds": 300, "stops": {"already_done": "done"}}},
+  {"id": "a10", "step": "number-check"},
+  {"id": "e10", "effect": {"key": "window.output.key", "around": ["a10"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}, "release_on": "refused"}},
+  {"id": "a11", "step": "number-check"},
+  {"id": "e11", "effect": {"key": "window.output.key", "around": ["a11"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}, "release_on": ["refused", 5]}}
+ ],
+ "report": []
+}

@@ -69,9 +69,17 @@ ENGINE_IN_STARTED_BY = ("$engine is the name of the engine, and the ledger step 
                         "to one of them, such as window.output.started_by")
 APPROVAL_KEYS = ("after", "check", "decide", "then")
 ENTRY_KEYS = ("id", "step", "tool", "for_each", "as", "do", "key", "collect", "in", "when", "on_false", "tries", "effect")
-KINDS = ("step", "tool", "for_each")
-EFFECT_KEYS = ("key", "around")
-ON_FALSE_WORDS = ("stop", "go_on")
+KINDS = ("step", "tool", "for_each", "effect")
+# GW31 (#148 part 8a): the effect of GW11 in full. An effect is its own entry (no step, tool or for_each), placed after its
+# `around` run: the ledger's begin_step runs before the first around entry, finish_step after the last.
+EFFECT_KEYS = ("key", "around", "prefix", "step_name", "stale_after_seconds", "take_over_stale", "stops", "release_on")
+EFFECT_REQUIRED = ("key", "around", "stale_after_seconds", "stops")
+EFFECT_ENTRY_KEYS = ("id", "effect", "when")
+STOP_DECISIONS = ("already_done", "in_progress")  # the begin_step answers that stop the run, each with an outcome word of `stops`
+WORD = re.compile(r"[a-z][a-z0-9_]{0,63}")  # an outcome word
+LEDGER_VALUE = re.compile(r"[A-Za-z0-9:._+-]{1,200}")  # VALUE_RULE of engines/morning-check/ledger_step.py: a step name, an effect key
+STALE_RANGE = (1, 86400)  # the ledger step's range for stale_after_seconds
+ON_FALSE_WORDS = ("stop", "go_on", "end")  # `end` is GW34 of #148
 
 # The order of rule 1 of #148: parts, report, finish_run, approval. A section reads the ids of the sections before it.
 SECTIONS = ("parts", "report", "then")
@@ -282,7 +290,7 @@ def check_entry_kind(entry, where):
         problems.append(reason(rule, where, f"id must be letters, digits and _ and not start with a digit, got {shown(name)}"))
     kinds = [kind for kind in KINDS if kind in entry]
     if len(kinds) != 1:
-        problems.append(reason(rule, where, f"needs exactly one of step, tool and for_each, has {len(kinds)}"))
+        problems.append(reason(rule, where, f"needs exactly one of step, tool, for_each and effect, has {len(kinds)}"))
     for key in entry:
         if key not in ENTRY_KEYS:
             problems.append(reason(rule, where, f"{key} is not a key of an entry"))
@@ -325,9 +333,13 @@ def check_tool_name(name, tools, where):
 
 
 def check_on_false(entry, where):
-    """on_false is stop (the default) or go_on."""
+    """on_false is stop (the default), go_on, or end (GW34 of #148: a stop that ends the run at finish_run with no report). `end`
+    is for a `step` entry of `parts`, never inside a loop's do list, in `report` or in approval.then."""
     if "on_false" in entry and entry["on_false"] not in ON_FALSE_WORDS:
-        return [reason("on-false-word", where, f"on_false must be stop or go_on, got {shown(entry['on_false'])}")]
+        return [reason("on-false-word", where, f"on_false must be stop, go_on or end, got {shown(entry['on_false'])}")]
+    if entry.get("on_false") == "end" and (not where.startswith("parts[") or ".do[" in where or "step" not in entry):
+        return [reason("on-false-word", where, "on_false end is for a step entry of parts, not inside a for_each, in report or in "
+                       "approval.then")]
     return []
 
 
@@ -489,6 +501,8 @@ class Context:
             self.ids.add(DECIDE_ID)
             self.everywhere[DECIDE_ID] = "decide"
             self.section_of[DECIDE_ID] = "then"
+        ledger = doc.get("ledger")
+        self.start_after = ledger.get("start_after") if isinstance(ledger, dict) else None
         keys = doc.get("input")
         # Only the text keys: file-shape refuses a list that holds a list or an object, and set() of one would crash first (#164).
         self.input_keys = set(k for k in keys if isinstance(k, str)) if isinstance(keys, list) else set()
@@ -529,7 +543,7 @@ def check_when(entry, where, scope, ctx):
         if target in ctx.everywhere:
             return [unreadable(target, ctx, where, role, f"when {target} does not run earlier in this list or an outer one")]
         return [reason(role, where, f"when {target} is not an id of this file")]
-    if scope[target] not in ("step", "decide"):
+    if scope[target] not in ("step", "effect", "decide"):
         return [reason(role, where, f"when {target} is a {scope[target]}, and only a step has a continue to branch on")]
     return []
 
@@ -559,29 +573,83 @@ def check_collect(entry, where):
     return []
 
 
-def check_effect(entry, index, entries, outer, where, ctx):
-    """effect: {key, around}. around names the entries just before this one, in order, in one list.
-    The key is claimed before the first of them, so it reads only what ran before that one."""
+def effect_shape_problems(entry, effect, where):
+    """The keys and values of the effect object (GW31), each a reason of path-effect."""
+    role = "path-effect"
+    problems = []
+    extra = [key for key in entry if key not in EFFECT_ENTRY_KEYS]
+    if extra:
+        problems.append(reason(role, where, f"an effect entry has only id, effect and when, got {', '.join(extra)}"))
+    unknown = [key for key in effect if key not in EFFECT_KEYS]
+    if unknown:
+        problems.append(reason(role, where, f"effect has no key {', '.join(map(str, unknown))}: its keys are {', '.join(EFFECT_KEYS)}"))
+    problems += [reason(role, where, f"effect.{key} is required") for key in EFFECT_REQUIRED if key not in effect]
+    low, high = STALE_RANGE
+    stale = effect.get("stale_after_seconds")
+    if "stale_after_seconds" in effect and not (is_int(stale) and low <= stale <= high):
+        problems.append(reason(role, where, f"effect.stale_after_seconds must be a whole number from {low} to {high}, got {shown(stale)}"))
+    if "take_over_stale" in effect and not (is_int(effect["take_over_stale"]) and effect["take_over_stale"] in (0, 1)):
+        problems.append(reason(role, where, f"effect.take_over_stale must be 0 or 1, got {shown(effect['take_over_stale'])}"))
+    for key in ("prefix", "step_name"):
+        value = effect.get(key)
+        if key in effect and not (isinstance(value, str) and LEDGER_VALUE.fullmatch(value)):
+            problems.append(reason(role, where, f"effect.{key} must be text of letters, digits and : . _ + - (1 to 200), got {shown(value)}"))
+    if "stops" in effect:
+        stops = effect["stops"]
+        if not isinstance(stops, dict) or set(stops) != set(STOP_DECISIONS):
+            problems.append(reason(role, where, f"effect.stops is {{already_done, in_progress}}, got {shown(stops)}"))
+        else:
+            for decision in STOP_DECISIONS:
+                if not (isinstance(stops[decision], str) and WORD.fullmatch(stops[decision])):
+                    problems.append(reason(role, where, f"effect.stops.{decision} must be an outcome word, got {shown(stops[decision])}"))
+    if "release_on" in effect:
+        words = effect["release_on"]
+        if not (isinstance(words, list) and all(isinstance(w, str) and WORD.fullmatch(w) for w in words)):
+            problems.append(reason(role, where, f"effect.release_on must be a list of outcome words, got {shown(words)}"))
+    return problems
+
+
+def check_effect(entry, index, entries, outer, where, ctx, label="parts"):
+    """effect (GW31): an entry of its own, after its `around` run. begin_step runs before the first around entry, finish_step after
+    the last, so the key and `when` read only what ran before that first one."""
     role = "path-effect"
     if "effect" not in entry:
         return []
     effect = entry["effect"]
-    if not isinstance(effect, dict) or set(effect) != set(EFFECT_KEYS):
-        return [reason(role, where, f"effect is {{key, around}}, got {shown(effect)}")]
-    around = effect["around"]
+    if not isinstance(effect, dict):
+        return [reason(role, where, f"effect is an object, got {shown(effect)}")]
+    problems = effect_shape_problems(entry, effect, where)
+    around = effect.get("around")
+    if "around" not in effect:
+        return problems
     if not (isinstance(around, list) and around and all(isinstance(name, str) for name in around)):
-        return [reason(role, where, f"effect.around must be a list of ids, got {shown(around)}")]
+        return problems + [reason(role, where, f"effect.around must be a list of ids, got {shown(around)}")]
     ids = [e.get("id") if isinstance(e, dict) else None for e in entries]
     positions = [ids.index(name) if name in ids else None for name in around]
     if any(position is None or position >= index for position in positions):
-        return [reason(role, where, f"effect.around {around} must name entries of this list that run earlier")]
+        return problems + [reason(role, where, f"effect.around {around} must name entries of this list that run earlier")]
     if positions != list(range(positions[0], positions[0] + len(positions))):
-        return [reason(role, where, f"effect.around {around} must be one run of entries, in list order, with none between")]
+        return problems + [reason(role, where, f"effect.around {around} must be one run of entries, in list order, with none between")]
     if positions[-1] != index - 1:
         # The finish of the key is at the carrier, so the run ends just before it and every interpreter has one place for it (#164).
-        return [reason(role, where, f"effect.around {around} must end at the entry just before this one")]
+        return problems + [reason(role, where, f"effect.around {around} must end at the entry just before this one")]
+    last = entries[positions[-1]]
+    if "step_name" not in effect and "step" not in last:
+        problems.append(reason(role, where, f"effect.step_name is required when the last of around ({around[-1]}) is not a step"))
+    if entry.get("when") in around:
+        problems.append(reason(role, where, "effect when must name an entry before the first of around: begin_step runs before it"))
+    # An around entry that is skipped or goes on after a stop would get finish_step `finished` for an effect that did not run, and the
+    # ledger would hold the key as done. The effect's own `when` skips the whole run of around entries. `end` stays allowed (GW34).
+    for name in around:
+        inner = entries[ids.index(name)]
+        if "when" in inner:
+            problems.append(reason(role, where, f"effect.around entry {name} has a when: the effect's own when skips its around entries"))
+        if inner.get("on_false") == "go_on":
+            problems.append(reason(role, where, f"effect.around entry {name} has on_false go_on: a stop there must reach finish_step"))
+    if label == "parts" and ctx.start_after in ids and ids.index(ctx.start_after) >= positions[0]:
+        problems.append(reason(role, where, f"effect.around starts at or before ledger.start_after ({ctx.start_after}): begin_step needs a started run"))
     scope = scope_at(entries, positions[0], outer)
-    return resolve_path(effect["key"], scope, ctx, f"{where} effect.key", role)
+    return problems + (resolve_path(effect["key"], scope, ctx, f"{where} effect.key", role) if "key" in effect else [])
 
 
 # ---------------------------------------------------------------- the whole file
@@ -635,7 +703,7 @@ def walk_list(entries, label, outer, ctx):
         scope = scope_at(entries, index, outer)
         problems += check_in(entry, where, scope, ctx)
         problems += check_when(entry, where, scope, ctx)
-        problems += check_effect(entry, index, entries, outer, where, ctx)
+        problems += check_effect(entry, index, entries, outer, where, ctx, label)
         if "for_each" in entry:
             problems += check_for_each_path(entry, where, scope, ctx)
             inner = dict(scope)

@@ -1,0 +1,31 @@
+{
+ "schema": 1,
+ "workflow": "oncall",
+ "trigger": {"poll_minutes": 1, "manual": true},
+ "input": ["families", "max_brief_bytes"],
+ "ledger": {"step": "run-ledger", "start_after": "claim", "run_key": "$run_key", "report": "report"},
+ "parts": [
+  {"id": "lists", "for_each": "$run.families", "as": "fam", "collect": "list", "do": [
+   {"id": "list", "tool": "list_investigation_requests", "in": {"state": {"value": "open"}, "family": "fam"}}
+  ]},
+  {"id": "pick", "step": "investigation-request-pick", "in": {"lists": "lists", "families": "$run.families"}},
+  {"id": "claim", "step": "oncall-claim", "in": {"request_id": "pick.output.request.request_id"}},
+  {"id": "window", "step": "oncall-window", "on_false": "end", "in": {"claim": "claim.output.claim"}},
+  {"id": "logs", "for_each": "window.output.log_reads", "as": "row", "do": [
+   {"id": "log", "step": "morning-check-read-collection-log", "in": "row"}
+  ]},
+  {"id": "to_gate", "step": "morning-check-lite-to-gate", "on_false": "end", "in": {"server": "window.output.entry.server", "window_end": "window.output.entry.window_end", "window_hours": "window.output.entry.window_hours", "as_of": "window.output.entry.as_of", "collectors": "window.output.entry.collectors", "schedules": "window.output.entry.schedules", "logs": "logs"}},
+  {"id": "gate", "step": "collection-health-gate", "on_false": "go_on", "in": "to_gate.output.gate_input"},
+  {"id": "finding", "step": "investigation-request-to-finding", "on_false": "end", "in": {"claim": "claim.output.claim", "max_brief_bytes": "$run.max_brief_bytes"}},
+  {"id": "investigation", "step": "investigation-step", "when": "gate", "on_false": "go_on", "in": "finding.output.finding"},
+  {"id": "investigation_check", "step": "oncall-investigation-check", "when": "gate", "on_false": "end", "in": {"investigation": "investigation.output"}},
+  {"id": "check_input", "step": "morning-check-check-input", "when": "investigation", "on_false": "go_on", "in": {"finding": "finding.output.check_finding", "investigation": "investigation.output"}},
+  {"id": "number_check", "step": "number-check", "when": "check_input", "on_false": "go_on", "in": "check_input.output.number_check_input"}
+ ],
+ "report": [
+  {"id": "report", "step": "investigation-report", "in": {"claim": "claim.output.claim", "gate": "gate.output", "investigation": "investigation.output", "number_check": "number_check.output"}},
+  {"id": "local", "step": "oncall-write-report", "in": {"request_id": "pick.output.request.request_id", "report": "report.output.submit", "request": "claim.output.claim.brief.request"}},
+  {"id": "submit", "step": "oncall-submit", "in": {"submit": "report.output.submit"}},
+  {"id": "submit_effect", "effect": {"key": "pick.output.request.request_id", "prefix": "submit:", "around": ["submit"], "stale_after_seconds": 900, "take_over_stale": 1, "stops": {"already_done": "already_submitted", "in_progress": "submit_in_progress"}, "release_on": ["submit_refused", "submit_not_served", "bad_input"]}}
+ ]
+}
