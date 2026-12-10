@@ -163,7 +163,7 @@ TSQL_ARGUMENT = re.compile(r"@(\w+) = (?:N?'([^']*)'|(\d+))")
 
 def stub_in_place_of_sqlcmd(ledger, dies_at_finish=False):
     """A sqlcmd_call for ledger_step that reads the T-SQL of begin_step and finish_step and gives it to the recording stub, and answers
-    with the result row of the procedure, as engines/n8n/tests/test_oncall_workflow.py does for its ledger step. The two steps that
+    with the result row of the procedure, as engines/n8n/tests/n8n_cases.py does for its ledger step. The two steps that
     call the ledger themselves (change-review-claim and change-review-write-note, CR3 on #147) run in this process over it, so
     the one stub sees every call of the run. `dies_at_finish` ends the note step before its finish_step, as a kill does after the
     files were placed."""

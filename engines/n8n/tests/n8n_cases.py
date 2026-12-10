@@ -1,5 +1,5 @@
 """Rules and helpers of the on-call and change review wiring tests that more than one test file reads (#148 part 9). A test file
-imports them from here, not from test_oncall_workflow.py, which the removal of the hand wiring deletes.
+imports them from here.
 
     the ledger hook over the recording stub: TSQL_ARGUMENT, read_tsql, stub_in_place_of_sqlcmd, ledger_answer
     the comparison of two runs: where, canon, differences
@@ -8,7 +8,7 @@ imports them from here, not from test_oncall_workflow.py, which the removal of t
     the 504 of a timed out submit: TIMED_OUT
 
 Importing this module puts engines/oncall/tests on the path and loads its flow_driver under the name flow_driver, as the on-call
-wiring test did. Nothing here imports LangGraph code. The code is moved from test_oncall_workflow.py as it was.
+wiring tests do. Nothing here imports LangGraph code.
 """
 import json
 import re
