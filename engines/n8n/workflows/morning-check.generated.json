@@ -1,0 +1,4829 @@
+{
+  "id": "morningCheckGen001",
+  "name": "lab: morning check (generated)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC"
+  },
+  "nodes": [
+    {
+      "id": "b842acf8-05df-591c-8ba9-5e7d92cb94fd",
+      "name": "Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * *"
+            }
+          ]
+        }
+      },
+      "disabled": true
+    },
+    {
+      "id": "4a60648c-438d-56c7-96ea-6e40c5cc87d4",
+      "name": "Trigger, schedule",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e71eec7b-2eb3-5554-8e19-1b651b1bf0fd",
+              "name": "trigger",
+              "value": "schedule",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "163b23f8-5249-5ace-a079-0cdebc3ed595",
+      "name": "Run by webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "morning-check-generated",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "morningCheckHook001",
+          "name": "Morning check webhook key"
+        }
+      },
+      "webhookId": "7a71395f-640b-55c1-bc25-49a5e87a6194"
+    },
+    {
+      "id": "053ee1ec-abd3-5667-ad32-6ddf7fb303e6",
+      "name": "Trigger, webhook",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cf7bd244-ebc1-5fa8-9c1d-11b13decfbfc",
+              "name": "trigger",
+              "value": "webhook",
+              "type": "string"
+            },
+            {
+              "id": "4920467a-9e7c-53de-ba11-156b3a0d4522",
+              "name": "body",
+              "value": "={{ $json.body ?? {} }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "851c73a0-6ee4-54a9-b8c4-86c999b2513f",
+      "name": "Run input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "dd91ec84-0e31-5748-bdf6-c460471cfb71",
+              "name": "run",
+              "value": "={{ { \"window_end\": $json.body?.window_end, \"window_hours\": $json.body?.window_hours, \"rerun\": $json.body?.rerun, \"trigger\": $json.trigger } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "3172cb9e-b895-5860-8d99-3ef975f575be",
+      "name": "Run clock",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "645cd02b-5904-515f-9726-1874ad953bf5",
+              "name": "run_at",
+              "value": "={{ $now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\") }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "9ede50fb-9f69-5674-abf9-f984eb82eb56",
+      "name": "Report section",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "2cbc8103-84d7-5e6f-9e8b-bc3a121d68ff",
+      "name": "window",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-run-window",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"window_end\": $('Run input').first().json.run?.window_end, \"window_hours\": $('Run input').first().json.run?.window_hours, \"rerun\": $('Run input').first().json.run?.rerun, \"trigger\": $('Run input').first().json.run?.trigger, \"execution_id\": String($execution.id), \"engine\": 'n8n' }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f4daeeaf-3678-5db5-aaba-2e7ceec125e7",
+      "name": "window, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "dc10784c-8aee-5555-8bf8-55bc6fef7d22",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5fea474b-cd7a-5cee-8195-5dc3b1516f2b",
+      "name": "window, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2160,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "449ab950-7f59-5b37-aba9-3e7f1e0bbf73",
+              "name": "stop",
+              "value": "={{ { step: \"window\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "8a14b03a-d4b4-52bb-b6a8-042286d8435d",
+      "name": "window, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "0583f3e3-ba45-5bdc-b5f9-032fb300b82a",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22f7a35d-4ba6-5fb5-bd86-7a5434431da4",
+      "name": "window, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "9298c1a7-d851-5517-bad1-de4261177fc8",
+      "name": "window, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2880,
+        0
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
+      }
+    },
+    {
+      "id": "24af6439-bb39-511e-847b-4def1479cecb",
+      "name": "Start run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3120,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/run-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"morning-check\" }) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a0ad479f-776e-5f22-b3d6-30a7055d2416",
+      "name": "Start run, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3360,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "3247de9c-fef2-57f5-b2f4-619d17aa9407",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5ef481ff-52b9-5385-89b5-00f7a23a62ea",
+      "name": "Start run, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3600,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2b8d13ef-7f3d-5162-a617-608bceb686eb",
+              "name": "stop",
+              "value": "={{ { step: \"Start run\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "813d0db3-999d-58eb-9344-a167072102ba",
+      "name": "Start run, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3840,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "2f3a24c0-e09b-5e9a-8298-a0c8b87c9eec",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "036280c6-0211-5844-846e-b9c3f014f322",
+      "name": "Start run, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        4080,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a9024a14-8851-5c05-8e8d-892cf7736a01",
+      "name": "Start run, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        4320,
+        0
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
+      }
+    },
+    {
+      "id": "7cd33839-cae0-5c55-a07c-1757361f2f54",
+      "name": "list",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        4560,
+        0
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://127.0.0.1:5151/",
+        "authentication": "bearerAuth",
+        "tool": {
+          "__rl": true,
+          "mode": "id",
+          "value": "list_servers"
+        },
+        "inputMode": "json",
+        "jsonInput": "{}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "liteMcpToken0001",
+          "name": "Lite MCP token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "af132e3c-4cea-5ff0-8598-51b1a950edf1",
+      "name": "listed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4800,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-list-servers",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"list\": (() => { try { return $('list').first().json; } catch (e) { return null; } })(), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "24dfe564-be9f-57a4-bdd2-031539decd15",
+      "name": "logs, list",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5040,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "5231e646-1cd3-5076-8349-179a620a5d78",
+              "name": "items",
+              "value": "={{ (() => { try { return $('listed').first().json; } catch (e) { return null; } })()?.output?.rows ?? [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "041aa53d-7bcf-5f0c-bbc9-ad02dba400e2",
+      "name": "logs, any?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5280,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "60ddf1b4-fa4d-5134-9d53-1bbc323613c6",
+              "leftValue": "={{ (() => { try { return $('listed').first().json; } catch (e) { return null; } })()?.output?.continue === true && Array.isArray($json.items) && $json.items.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ef5c7fa2-aa03-52af-be3f-4f81c5bbe3f4",
+      "name": "logs, items",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        5520,
+        0
+      ],
+      "parameters": {
+        "fieldToSplitOut": "items",
+        "include": "noOtherFields",
+        "options": {}
+      }
+    },
+    {
+      "id": "17868aaa-880a-5beb-a530-5a78eb5b4839",
+      "name": "logs, loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        5760,
+        0
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "7bcdd725-4551-5e70-ba2c-b6dfea508a8b",
+      "name": "schedule",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        6000,
+        0
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://127.0.0.1:5151/",
+        "authentication": "bearerAuth",
+        "tool": {
+          "__rl": true,
+          "mode": "id",
+          "value": "get_collector_schedules"
+        },
+        "inputMode": "json",
+        "jsonInput": "={{ { \"server_name\": $('logs, loop').item.json?.server, \"collector_name\": $('logs, loop').item.json?.collector } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "liteMcpToken0001",
+          "name": "Lite MCP token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "80843dd6-54df-556f-aad8-5c06d594aaa4",
+      "name": "log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-read-collection-log",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('logs, loop').item.json?.server, \"collector\": $('logs, loop').item.json?.collector, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours }) }}",
+        "options": {
+          "timeout": 330000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b5ecf107-0a28-5472-b1d1-c9356ebea1ad",
+      "name": "log, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6480,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ffd3ab82-3e1f-51db-9ddd-255d27a883bc",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2d3277d4-61dd-5f53-8e8f-ff0ae6751f52",
+      "name": "log, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6720,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0f3bd830-df9f-5e22-927d-38146f99d6a4",
+              "name": "stop",
+              "value": "={{ { step: \"log\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "6a830485-2d1c-53af-a84b-947e21b6e893",
+      "name": "logs, record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6960,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ee5893d8-5e57-5872-a17d-327794d974d0",
+              "name": "row",
+              "value": "={{ $('logs, loop').item.json }}",
+              "type": "object"
+            },
+            {
+              "id": "7d14ad22-6f49-5e57-a110-da38da23ffa5",
+              "name": "schedule",
+              "value": "={{ (() => { try { return $('schedule').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "08c2f7ed-39f2-5379-a52b-a392bfdb885a",
+              "name": "log",
+              "value": "={{ (() => { try { return $('log').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "13a354a3-afc3-55cd-97ec-fc0a8f21411a",
+      "name": "logs, collected",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        7200,
+        0
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "records",
+        "options": {}
+      }
+    },
+    {
+      "id": "e095fdee-c935-5cd1-84dc-0727d33ae2fa",
+      "name": "logs",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7440,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f4c9c098-7ca2-5481-8bb5-bf64b541d01b",
+              "name": "logs",
+              "value": "={{ ($json.records ?? []) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "d640d5c0-06bf-5528-b625-63327fe0b804",
+      "name": "logs, none",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7680,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "730a03a1-3a7f-5934-9605-b10399f4bb2a",
+              "name": "records",
+              "value": "={{ [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "a965e4a2-2c40-565f-a0f4-9842e2fa4d48",
+      "name": "servers, list",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7920,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b59c0f74-fc73-501c-a522-cc908ad80797",
+              "name": "items",
+              "value": "={{ (() => { try { return $('listed').first().json; } catch (e) { return null; } })()?.output?.servers ?? [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "45dd9806-dc18-5bc2-a613-5b0f57a5b4d1",
+      "name": "servers, any?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        8160,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "8f4a1bb9-da65-5039-a9d8-322216de2d38",
+              "leftValue": "={{ (() => { try { return $('listed').first().json; } catch (e) { return null; } })()?.output?.continue === true && Array.isArray($json.items) && $json.items.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d8bb0344-5426-5668-a825-beed8f02241e",
+      "name": "servers, items",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        8400,
+        0
+      ],
+      "parameters": {
+        "fieldToSplitOut": "items",
+        "include": "noOtherFields",
+        "options": {}
+      }
+    },
+    {
+      "id": "b236bedb-152b-543c-9f63-5b83f4104c19",
+      "name": "servers, loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        8640,
+        0
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "f0965f3f-6011-5259-af01-7ee6ef51c476",
+      "name": "to_gate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8880,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-lite-to-gate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('servers, loop').item.json?.server, \"display_name\": $('servers, loop').item.json?.display_name, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": $now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\"), \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.expected_collectors, \"logs\": (() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "01ebbde2-f712-5b51-9a09-2ce15456c75a",
+      "name": "gate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9120,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/collection-health-gate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => { try { return $('to_gate').item.json; } catch (e) { return null; } })()?.output?.gate_input ?? {}) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e2c63e1c-0e35-5a38-8100-ebf5daf9b381",
+      "name": "gate, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9360,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "2c510bf8-251b-5607-b7d3-8832475ebc24",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e536df83-ed6e-53de-86cb-62457256f44a",
+      "name": "gate, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3d169b97-ed4c-5332-8a78-6f1c9b982339",
+              "name": "stop",
+              "value": "={{ { step: \"gate\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "0e3fb0c1-bc45-5dfa-ba16-5a0e2a2ede2b",
+      "name": "blocking",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        240
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://127.0.0.1:5151/",
+        "authentication": "bearerAuth",
+        "tool": {
+          "__rl": true,
+          "mode": "id",
+          "value": "get_blocked_process_reports"
+        },
+        "inputMode": "json",
+        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json?.server, \"hours_back\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "liteMcpToken0001",
+          "name": "Lite MCP token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0c55e663-7695-56e8-b123-29ccf495b55b",
+      "name": "deadlocks",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        240
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://127.0.0.1:5151/",
+        "authentication": "bearerAuth",
+        "tool": {
+          "__rl": true,
+          "mode": "id",
+          "value": "get_deadlocks"
+        },
+        "inputMode": "json",
+        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json?.server, \"hours_back\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "liteMcpToken0001",
+          "name": "Lite MCP token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "81897d1b-fb0e-571a-9379-d7ed7f29d0fe",
+      "name": "query_store",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        240
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://127.0.0.1:5151/",
+        "authentication": "bearerAuth",
+        "tool": {
+          "__rl": true,
+          "mode": "id",
+          "value": "get_query_store_regressions"
+        },
+        "inputMode": "json",
+        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json?.server, \"hours_back\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"full_text\": true } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "liteMcpToken0001",
+          "name": "Lite MCP token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0b381c31-757c-5a99-b5f0-a382ad6fa6aa",
+      "name": "server_config",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        240
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://127.0.0.1:5151/",
+        "authentication": "bearerAuth",
+        "tool": {
+          "__rl": true,
+          "mode": "id",
+          "value": "get_server_config"
+        },
+        "inputMode": "json",
+        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json?.server } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "liteMcpToken0001",
+          "name": "Lite MCP token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4984e2b1-7df1-5e79-85b1-a1e4f81b80fe",
+      "name": "query_store_health",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        240
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://127.0.0.1:5151/",
+        "authentication": "bearerAuth",
+        "tool": {
+          "__rl": true,
+          "mode": "id",
+          "value": "get_query_store_health"
+        },
+        "inputMode": "json",
+        "jsonInput": "={{ { \"server_name\": $('servers, loop').item.json?.server } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "liteMcpToken0001",
+          "name": "Lite MCP token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0e120531-6d95-51bf-82a5-9f0ed0db9251",
+      "name": "servers, record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1440,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6d56297b-6fc2-5d75-9854-63eba6fc6007",
+              "name": "srv",
+              "value": "={{ $('servers, loop').item.json }}",
+              "type": "object"
+            },
+            {
+              "id": "d568d5e2-6b93-5d6d-8c52-f78b13524780",
+              "name": "to_gate",
+              "value": "={{ (() => { try { return $('to_gate').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "7537b640-0cac-5cbb-b5a4-bbbfbb576e72",
+              "name": "gate",
+              "value": "={{ (() => { try { return $('gate').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "ed484fa7-42f5-5147-8f59-ae17ed1b9495",
+              "name": "blocking",
+              "value": "={{ (() => { try { return $('blocking').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "9e2676ec-c8ce-59d4-8937-899ee14e72ff",
+              "name": "deadlocks",
+              "value": "={{ (() => { try { return $('deadlocks').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "bf853561-4873-5885-9afc-261a6fb535e8",
+              "name": "query_store",
+              "value": "={{ (() => { try { return $('query_store').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "3880dfb1-387c-503f-9039-d561c57d856a",
+              "name": "server_config",
+              "value": "={{ (() => { try { return $('server_config').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "11a09cbf-4876-512b-9aa8-c018e01c5891",
+              "name": "query_store_health",
+              "value": "={{ (() => { try { return $('query_store_health').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "545709b2-4648-543a-8281-138541819e9f",
+      "name": "servers, collected",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        240
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "records",
+        "options": {}
+      }
+    },
+    {
+      "id": "31f82ae9-ec5c-5701-bb67-c108022a8747",
+      "name": "servers",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1920,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ab03926c-4ab4-56c2-a7a7-12503576f433",
+              "name": "servers",
+              "value": "={{ ($json.records ?? []) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "ef2041c9-22b0-5273-9a58-d63686087e3c",
+      "name": "servers, none",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2160,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1015c746-fe72-5755-b9a7-7bd9a1d4c246",
+              "name": "records",
+              "value": "={{ [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "1e93a387-2f7e-5f69-9b50-cf0d04d42397",
+      "name": "build",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-build-findings",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"servers\": (() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers, \"logs\": (() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs, \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "027d3334-cdbf-5a05-83b9-0ed7499ad218",
+      "name": "investigations, list",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2640,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cf971fd7-230d-56c1-a3e8-246f95c9172b",
+              "name": "items",
+              "value": "={{ (() => { try { return $('build').first().json; } catch (e) { return null; } })()?.output?.findings ?? [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "6f805043-8575-573d-8a61-e11cf062a112",
+      "name": "investigations, any?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2880,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "75d79887-09ad-5e07-84c4-3afea8aefac3",
+              "leftValue": "={{ (() => { try { return $('build').first().json; } catch (e) { return null; } })()?.output?.continue === true && Array.isArray($json.items) && $json.items.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5c581211-2301-53a0-a136-b5b18d6dff0b",
+      "name": "investigations, items",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        3120,
+        240
+      ],
+      "parameters": {
+        "fieldToSplitOut": "items",
+        "include": "noOtherFields",
+        "options": {}
+      }
+    },
+    {
+      "id": "19ea7524-d69b-5476-b3a9-9735dbb00ae0",
+      "name": "investigations, loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        3360,
+        240
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "9ed4d2da-970f-5add-9398-c69616773223",
+      "name": "investigation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3600,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/investigation-step",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('investigations, loop').item.json?.investigate) }}",
+        "options": {
+          "timeout": 430000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "247fb454-8de2-5656-96c2-f03330bab978",
+      "name": "check_input",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3840,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-check-input",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"finding\": $('investigations, loop').item.json, \"investigation\": (() => { try { return $('investigation').item.json; } catch (e) { return null; } })() }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "8730bcca-8910-59da-a36e-da967568ab6a",
+      "name": "check_input, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4080,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "fef01e51-d026-55db-9bfb-1769dad35d05",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "76b0107e-3565-5169-9002-6781cc445a4b",
+      "name": "check_input, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4320,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "85de6166-2e5d-57e5-b805-5e2cbbfbc959",
+              "name": "stop",
+              "value": "={{ { step: \"check_input\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "976c6b71-094a-5ba8-b621-4ce8fcaddff0",
+      "name": "number_check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4560,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/number-check",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => { try { return $('check_input').item.json; } catch (e) { return null; } })()?.output?.number_check_input) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b74cbd40-6a4d-5304-aa95-2d966b294071",
+      "name": "number_check, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4800,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "f01d0a22-9115-525f-aa59-9ebc1ccd144a",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b27aa32b-2401-5496-87d3-7e621d7aaa11",
+      "name": "number_check, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5040,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "481fd649-f092-5669-9d67-25e325b05071",
+              "name": "stop",
+              "value": "={{ { step: \"number_check\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "f2f0217b-3a7e-59e8-91f0-dbc20fc2b036",
+      "name": "investigations, record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5280,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "009a1aa9-7cd5-5e90-ba74-65a15b2b0435",
+              "name": "f",
+              "value": "={{ $('investigations, loop').item.json }}",
+              "type": "object"
+            },
+            {
+              "id": "4539466f-2f33-56b5-b75f-2e37f2c94f81",
+              "name": "investigation",
+              "value": "={{ (() => { try { return $('investigation').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "0c16567d-a8e9-5d80-bd0c-b16abe95395d",
+              "name": "check_input",
+              "value": "={{ (() => { try { return $('check_input').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "f0bd32df-304a-5525-bd1d-632e2456c40c",
+              "name": "number_check",
+              "value": "={{ (() => { try { return $('number_check').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "41c966e1-f3bd-52c5-af21-197ff4f1c8e2",
+      "name": "investigations, collected",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        5520,
+        240
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "records",
+        "options": {}
+      }
+    },
+    {
+      "id": "27106405-ae07-5234-8ea2-c8a0d7616b79",
+      "name": "investigations",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5760,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2467b836-b66e-5cae-8843-1d0ae5f30883",
+              "name": "investigations",
+              "value": "={{ ($json.records ?? []) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "1635d339-b056-5569-a6ff-6314d6d2b916",
+      "name": "investigations, none",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6000,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "738676a1-7560-5d86-abde-91e361514a02",
+              "name": "records",
+              "value": "={{ [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "d6bb9944-1cda-5562-aaa1-06b35a84c3eb",
+      "name": "variants_input",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6240,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-variants-input",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"build\": (() => { try { return $('build').first().json; } catch (e) { return null; } })(), \"investigations\": (() => { try { return $('investigations').first().json; } catch (e) { return null; } })()?.investigations, \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.run_key }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "17829c16-879b-548f-8380-9b15a91a4784",
+      "name": "variants_checks, list",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6480,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3ed80698-d303-539e-90f6-aa660667441d",
+              "name": "items",
+              "value": "={{ (() => { try { return $('variants_input').first().json; } catch (e) { return null; } })()?.output?.variants_inputs ?? [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "60e1e361-26ee-5496-a2a4-1d67d3d445f0",
+      "name": "variants_checks, any?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6720,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "20230bbc-3067-55b8-a253-fc01c45b1e3a",
+              "leftValue": "={{ (() => { try { return $('variants_input').first().json; } catch (e) { return null; } })()?.output?.continue === true && Array.isArray($json.items) && $json.items.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b503c30f-fe59-5829-a5e0-cdb43e759f35",
+      "name": "variants_checks, items",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        6960,
+        240
+      ],
+      "parameters": {
+        "fieldToSplitOut": "items",
+        "include": "noOtherFields",
+        "options": {}
+      }
+    },
+    {
+      "id": "1a5214a1-c9db-50d9-bc37-d0fd34c784f6",
+      "name": "variants_checks, loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        7200,
+        240
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "0813e6a3-8b43-5f5b-b300-59d06d086e97",
+      "name": "variants",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7440,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/query-variants",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('variants_checks, loop').item.json) }}",
+        "options": {
+          "timeout": 270000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "9e2d5000-58e9-534d-9a9e-fe5f93fead43",
+      "name": "vcheck",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7680,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/query-variants-check",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"input\": $('variants_checks, loop').item.json, \"output\": (() => { try { return $('variants').item.json; } catch (e) { return null; } })()?.output }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "93f0deb3-8f76-52b6-8e9c-0662541ee848",
+      "name": "vcheck, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7920,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "460aabf5-10bd-5ae7-931b-21e0e1b12bb4",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ad131d86-165d-5e62-9fec-3992e1cc96aa",
+      "name": "vcheck, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8160,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ea6afcae-5bb3-54a9-a5b5-9ae330d50b78",
+              "name": "stop",
+              "value": "={{ { step: \"vcheck\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "7484c538-66c8-59e7-b6a1-b6714c926b74",
+      "name": "variants_checks, record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8400,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3ae7dbb1-435f-5d7c-af27-f7f467d56b57",
+              "name": "v",
+              "value": "={{ $('variants_checks, loop').item.json }}",
+              "type": "object"
+            },
+            {
+              "id": "de62dafe-4524-5ad2-96d6-560fdb314a01",
+              "name": "variants",
+              "value": "={{ (() => { try { return $('variants').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "bcfa0d00-8828-5a5e-8baf-13f814a01dce",
+              "name": "vcheck",
+              "value": "={{ (() => { try { return $('vcheck').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "8532e402-ef2d-5ad9-9746-2a131b65fed3",
+      "name": "variants_checks, collected",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        8640,
+        240
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "records",
+        "options": {}
+      }
+    },
+    {
+      "id": "5aa8b851-88c8-5303-a703-5c3c55d3c970",
+      "name": "variants_checks",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8880,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "20e6d2e3-e43e-5d0a-92cb-9c11b780579d",
+              "name": "variants_checks",
+              "value": "={{ Object.fromEntries(($json.records ?? []).map((r) => [r.v?.finding_id, r.vcheck])) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "b0d740f1-d3eb-553b-b5c3-aef10c0aa22d",
+      "name": "variants_checks, none",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        9120,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fb069f46-19f5-596e-a7e0-18b16b48a1d5",
+              "name": "records",
+              "value": "={{ [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "56b80026-faeb-5fd0-bda4-1295a37e089b",
+      "name": "approvals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9360,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-build-approvals",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"build\": (() => { try { return $('build').first().json; } catch (e) { return null; } })(), \"investigations\": (() => { try { return $('investigations').first().json; } catch (e) { return null; } })()?.investigations, \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.run_key, \"variants_checks\": (() => { try { return $('variants_checks').first().json; } catch (e) { return null; } })()?.variants_checks, \"resume_url\": $execution.resumeUrl, \"now\": $now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\") }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c8361bff-4829-5c09-b5d4-83bbd041b8a7",
+      "name": "history",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-finding-history",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"servers\": (() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers, \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"build\": (() => { try { return $('build').first().json; } catch (e) { return null; } })(), \"investigations\": (() => { try { return $('investigations').first().json; } catch (e) { return null; } })()?.investigations }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0e00e25f-f2a4-53e8-800c-8e5d510695bd",
+      "name": "write",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-write-report-with-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.run_key, \"run_at\": $('Run clock').first().json.run_at, \"servers\": (() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers, \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"build\": (() => { try { return $('build').first().json; } catch (e) { return null; } })(), \"investigations\": (() => { try { return $('investigations').first().json; } catch (e) { return null; } })()?.investigations, \"history\": (() => { try { return $('history').first().json; } catch (e) { return null; } })(), \"approvals\": (() => { try { return $('approvals').first().json; } catch (e) { return null; } })(), \"ledger_run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"rerun\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.rerun }) }}",
+        "options": {
+          "timeout": 210000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c635f7cd-5989-564d-ae7e-08cbac7f2433",
+      "name": "write, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ace79d67-b494-5738-85ab-c45826846303",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "049de76e-9546-5d65-898b-38d55e81d12d",
+      "name": "write, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "24cd0b33-a97c-57fe-b13a-bd7aa8c601c0",
+              "name": "stop",
+              "value": "={{ { step: \"write\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "9a5e6da4-c711-5b79-b2d6-a87490c31335",
+      "name": "Report stopped",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        960,
+        480
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "f1f868a9-5d80-5f76-a068-f1a53b9250bf",
+      "name": "Finish run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/run-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ call: 'finish_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"morning-check\", stop: (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null, report: (() => { try { return $('write').first().json; } catch (e) { return null; } })() }) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "09bac55e-111c-52f9-b6f9-4e55330f76ad",
+      "name": "Finish run, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "28303c7a-df3f-59f5-a285-9ded6638a02a",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "24e41dc2-0ca2-5f72-9fd7-724ec38349e7",
+      "name": "Finish run, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1680,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7947fda6-6b73-5104-bbc5-8283ed79d1f5",
+              "name": "stop",
+              "value": "={{ { step: \"Finish run\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "919dfc86-cd4e-5802-8ff8-c27ce125d925",
+      "name": "Finish run, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "49107cd4-232b-5121-892d-01087d28f012",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "be2d5218-9b4d-57ff-953a-3669fa2d3fef",
+      "name": "Finish run, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2160,
+        480
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c3630b2f-d329-59f9-a2d3-bca9331a30d2",
+      "name": "Finish run, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        480
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
+      }
+    },
+    {
+      "id": "c22255b9-fb36-5c01-aaea-c1d5f41bf5df",
+      "name": "Run stopped?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "89d122e1-362d-571a-b4cb-71665b5a8e3d",
+              "leftValue": "={{ ((() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null) != null }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fd680faa-d838-59b7-aa18-05098f1936ab",
+      "name": "Run, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2880,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "834b36b1-ad77-531b-b99b-ec650fb0c187",
+              "name": "stop",
+              "value": "={{ (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "a9b2ed6f-f76c-5082-a76f-b9f559dbdb55",
+      "name": "Run, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3120,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "fd7d266b-91be-5854-9d57-5d0fd9b3472d",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f612ccd6-5607-5a2a-8822-2bb481ac7dd0",
+      "name": "Run, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3360,
+        480
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "8da43b3c-6c67-51ff-b7fc-5c30e4162b54",
+      "name": "Run, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3600,
+        480
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
+      }
+    },
+    {
+      "id": "9d634395-c6ac-5ff6-a538-124f5e549505",
+      "name": "Approval wanted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3840,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "88973ce0-af5a-5398-963b-ec766f533c21",
+              "leftValue": "={{ (() => { try { return $('approvals').first().json; } catch (e) { return null; } })()?.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "642bf588-9e30-5626-9299-a32ea5173c73",
+      "name": "Wait state",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4080,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6159096e-6da5-50c7-94e5-5317499974be",
+              "name": "waiting_for_approval",
+              "value": "={{ true }}",
+              "type": "boolean"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "1dbb3515-6b03-5ce5-9f5b-cffe47756cf0",
+      "name": "Wait for approval",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4320,
+        480
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "incomingAuthentication": "jwtAuth",
+        "responseMode": "responseNode",
+        "limitWaitTime": true,
+        "limitType": "atSpecifiedTime",
+        "maxDateAndTime": "={{ (() => { try { return $('approvals').first().json; } catch (e) { return null; } })()?.output?.wait_until }}",
+        "options": {}
+      },
+      "webhookId": "8912f31d-34f3-5801-a64c-2cbaa2d99a60",
+      "credentials": {
+        "jwtAuth": {
+          "id": "approverKey0001",
+          "name": "Approver key"
+        }
+      }
+    },
+    {
+      "id": "9dfbf982-4831-5bf5-85cf-7fcf04f5ff12",
+      "name": "Answer came?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4560,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "d7883d49-94cf-5f43-a1a9-19c29b90d3b1",
+              "leftValue": "={{ $json.headers != null }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "420c7d62-24e9-58d3-a57e-1aad6f3a2e42",
+      "name": "Check resume",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4800,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/approval-check-resume",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ authorization: $json.headers.authorization ?? null, body: $json.body ?? null, requests: (() => { try { return $('approvals').first().json; } catch (e) { return null; } })()?.output?.requests }) }}",
+        "options": {
+          "timeout": 75000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "34a5f3f9-1ffb-55cd-bbfa-754a89194549",
+      "name": "Resume?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5040,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "33094394-333b-55d1-9663-e803138e2dff",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a2de0454-cc23-5874-8258-c3f8cad50b51",
+      "name": "Answer the approver, accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        5280,
+        480
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', accepted: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "62bf2ab6-cdac-57e5-8c99-14fa8794d3f7",
+      "name": "Answer the approver, refused",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        5520,
+        480
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: $json.output?.status ?? $json.status ?? 'error', reasons: $json.output?.reasons ?? [$json.error ?? 'the check gave no answer'] }) }}",
+        "options": {
+          "responseCode": 403
+        }
+      }
+    },
+    {
+      "id": "a283930b-4a58-588a-b409-f41d1787b509",
+      "name": "Decide input, signed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5760,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d4b5a4f5-bc9b-5ca8-a8c0-0dffc4c97d57",
+              "name": "requests",
+              "value": "={{ (() => { try { return $('approvals').first().json; } catch (e) { return null; } })()?.output?.requests }}",
+              "type": "array"
+            },
+            {
+              "id": "368dd072-e339-5716-8304-24f957b07447",
+              "name": "jwt_payload",
+              "value": "={{ $('Check resume').last().json.output?.jwt_payload }}",
+              "type": "object"
+            },
+            {
+              "id": "dde971f8-60a3-5ecb-badb-efd764e4a23f",
+              "name": "authorization",
+              "value": "={{ $('Wait for approval').last().json.headers.authorization ?? ('Bearer ' + (typeof $('Wait for approval').last().json.body === 'string' ? JSON.parse($('Wait for approval').last().json.body) : $('Wait for approval').last().json.body).token) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "3d0afb6f-37a1-5271-8858-e9ddd9c70d7f",
+      "name": "Decide input, no answer",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6000,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7ae9e68d-cb2b-52df-adda-af148156c776",
+              "name": "requests",
+              "value": "={{ (() => { try { return $('approvals').first().json; } catch (e) { return null; } })()?.output?.requests }}",
+              "type": "array"
+            },
+            {
+              "id": "7ae17825-e73b-5eb7-8348-fb4ec83abcb8",
+              "name": "jwt_payload",
+              "value": "={{ null }}",
+              "type": "object"
+            },
+            {
+              "id": "2a2b93d3-dfc2-5dd3-ba9a-dd77746de408",
+              "name": "authorization",
+              "value": "={{ null }}",
+              "type": "string"
+            },
+            {
+              "id": "9b15e0a0-5c8f-5925-ab9a-80c86a8505d4",
+              "name": "resume_check",
+              "value": "={{ $('Check resume').isExecuted ? ($('Check resume').last().json.output ?? null) : null }}",
+              "type": "object"
+            },
+            {
+              "id": "199920e8-c2f5-5075-b870-77e6ff8006d6",
+              "name": "wait_ran_out",
+              "value": "={{ $('Wait for approval').isExecuted }}",
+              "type": "boolean"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "a55287c9-135f-52d9-a352-48bd4a4d5ed1",
+      "name": "decide",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6240,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-approval-decide",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "500ec6b5-a6fa-5c58-8ff4-4a117cf8d46e",
+      "name": "fix_tests, list",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6480,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a30785cd-8b2b-5e67-bda6-f4690bb16a25",
+              "name": "items",
+              "value": "={{ (() => { try { return $('decide').first().json; } catch (e) { return null; } })()?.output?.approved ?? [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "4632475f-a11f-5565-8765-3ffd1a4ab49a",
+      "name": "fix_tests, any?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6720,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ad1280e3-b9cc-5cf8-84ec-c60f2723bf5b",
+              "leftValue": "={{ (() => { try { return $('decide').first().json; } catch (e) { return null; } })()?.output?.continue === true && Array.isArray($json.items) && $json.items.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7dd57be9-2936-5583-bf70-031db88e7821",
+      "name": "fix_tests, items",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        6960,
+        480
+      ],
+      "parameters": {
+        "fieldToSplitOut": "items",
+        "include": "noOtherFields",
+        "options": {}
+      }
+    },
+    {
+      "id": "f2061020-1d04-5bce-ad63-da3742f610ad",
+      "name": "fix_tests, loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        7200,
+        480
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "75fa2323-14ed-5213-956b-41ccda05ad30",
+      "name": "fix_test",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7440,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/fix-test",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('fix_tests, loop').item.json) }}",
+        "options": {
+          "timeout": 375000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "1024af23-add3-5cb9-a9fb-d22524aef9bf",
+      "name": "fix_test, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7680,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "01b457c9-2f3b-55d6-a1dd-42d037efea63",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f07b86ce-76a5-5e26-babf-90f6841d472d",
+      "name": "fix_test, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7920,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "22905587-fc72-5532-ac6b-e5b59caf38ae",
+              "name": "stop",
+              "value": "={{ { step: \"fix_test\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "c59a45ce-d45f-5880-af76-c71d2cbaa138",
+      "name": "fix_tests, record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8160,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ea0cd727-4c13-5e67-977b-ee9bafc393e5",
+              "name": "a",
+              "value": "={{ $('fix_tests, loop').item.json }}",
+              "type": "object"
+            },
+            {
+              "id": "1919815d-6948-5601-a76c-701964ee19b9",
+              "name": "fix_test",
+              "value": "={{ (() => { try { return $('fix_test').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "ba594442-0fca-52ad-8f31-5ea9df213c47",
+      "name": "fix_tests, collected",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        8400,
+        480
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "records",
+        "options": {}
+      }
+    },
+    {
+      "id": "d8f54e3b-d667-55f2-a49e-40c9be18b94f",
+      "name": "fix_tests",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8640,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "18246a48-492f-5280-a0f9-c25e553befe5",
+              "name": "fix_tests",
+              "value": "={{ ($json.records ?? []) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "9a8f4261-d3c5-525c-9ccd-262cb004a592",
+      "name": "fix_tests, none",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8880,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "8da2a6cb-ab93-5218-8541-a4d09572e219",
+              "name": "records",
+              "value": "={{ [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "7ece85ed-ff44-546b-8773-8569eb4a4dcc",
+      "name": "fixes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9120,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-write-report",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"mode\": \"fixes\", \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.run_key, \"run_at\": $('Run clock').first().json.run_at, \"resume_url\": $execution.resumeUrl, \"decide\": (() => { try { return $('decide').first().json; } catch (e) { return null; } })(), \"fix_tests\": (() => { try { return $('fix_tests').first().json; } catch (e) { return null; } })()?.fix_tests }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "181094e0-4c76-59a9-9352-5aff5a7ccdbe",
+      "name": "fixes, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9360,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "38be4aed-3291-5d19-8d1e-ecca7eb3d107",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9d5fe5d6-86b6-5506-a03c-a72ba37b1252",
+      "name": "fixes, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2ad094e6-223c-5acb-bb6c-af15fddfc1c0",
+              "name": "stop",
+              "value": "={{ { step: \"fixes\", status: $json.output?.status ?? $json.status ?? 'error', outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "ae416931-3cf4-5e36-a4f3-b20772c6067d",
+      "name": "fixes, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "398ee185-79fc-54db-8201-488c026de73c",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fa3394db-7169-522b-9fc5-18371dcc941e",
+      "name": "fixes, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        480,
+        720
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "3036f039-24ef-5ef2-b142-2faf76abfe18",
+      "name": "fixes, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        720,
+        720
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '') }}"
+      }
+    },
+    {
+      "id": "420406be-fb77-5e70-a2cd-4626cf5cb7c9",
+      "name": "Approval done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        960,
+        720
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "245b82d5-73c0-5f04-8168-14201dbbb27d",
+      "name": "No approval to wait for",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        720
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Schedule": {
+      "main": [
+        [
+          {
+            "node": "Trigger, schedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run by webhook": {
+      "main": [
+        [
+          {
+            "node": "Trigger, webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger, schedule": {
+      "main": [
+        [
+          {
+            "node": "Run input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger, webhook": {
+      "main": [
+        [
+          {
+            "node": "Run input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run input": {
+      "main": [
+        [
+          {
+            "node": "Run clock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run clock": {
+      "main": [
+        [
+          {
+            "node": "window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "window": {
+      "main": [
+        [
+          {
+            "node": "window, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "window, continued?": {
+      "main": [
+        [
+          {
+            "node": "Start run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "window, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "window, stop": {
+      "main": [
+        [
+          {
+            "node": "window, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "window, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "window, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "window, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run": {
+      "main": [
+        [
+          {
+            "node": "Start run, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run, continued?": {
+      "main": [
+        [
+          {
+            "node": "list",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Start run, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run, stop": {
+      "main": [
+        [
+          {
+            "node": "Start run, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "Start run, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Start run, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "list": {
+      "main": [
+        [
+          {
+            "node": "listed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "listed": {
+      "main": [
+        [
+          {
+            "node": "logs, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "logs, list": {
+      "main": [
+        [
+          {
+            "node": "logs, any?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "logs, any?": {
+      "main": [
+        [
+          {
+            "node": "logs, items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "logs, none",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "logs, items": {
+      "main": [
+        [
+          {
+            "node": "logs, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "logs, loop": {
+      "main": [
+        [
+          {
+            "node": "logs, collected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "schedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "schedule": {
+      "main": [
+        [
+          {
+            "node": "log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "log": {
+      "main": [
+        [
+          {
+            "node": "log, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "log, continued?": {
+      "main": [
+        [
+          {
+            "node": "logs, record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "log, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "log, stop": {
+      "main": [
+        [
+          {
+            "node": "logs, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "logs, record": {
+      "main": [
+        [
+          {
+            "node": "logs, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "logs, collected": {
+      "main": [
+        [
+          {
+            "node": "logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "logs, none": {
+      "main": [
+        [
+          {
+            "node": "logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "logs": {
+      "main": [
+        [
+          {
+            "node": "servers, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, list": {
+      "main": [
+        [
+          {
+            "node": "servers, any?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, any?": {
+      "main": [
+        [
+          {
+            "node": "servers, items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "servers, none",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, items": {
+      "main": [
+        [
+          {
+            "node": "servers, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, loop": {
+      "main": [
+        [
+          {
+            "node": "servers, collected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "to_gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "to_gate": {
+      "main": [
+        [
+          {
+            "node": "gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gate": {
+      "main": [
+        [
+          {
+            "node": "gate, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gate, continued?": {
+      "main": [
+        [
+          {
+            "node": "blocking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "gate, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gate, stop": {
+      "main": [
+        [
+          {
+            "node": "servers, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "blocking": {
+      "main": [
+        [
+          {
+            "node": "deadlocks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "deadlocks": {
+      "main": [
+        [
+          {
+            "node": "query_store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "query_store": {
+      "main": [
+        [
+          {
+            "node": "server_config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "server_config": {
+      "main": [
+        [
+          {
+            "node": "query_store_health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "query_store_health": {
+      "main": [
+        [
+          {
+            "node": "servers, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, record": {
+      "main": [
+        [
+          {
+            "node": "servers, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, collected": {
+      "main": [
+        [
+          {
+            "node": "servers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, none": {
+      "main": [
+        [
+          {
+            "node": "servers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers": {
+      "main": [
+        [
+          {
+            "node": "build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "build": {
+      "main": [
+        [
+          {
+            "node": "investigations, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigations, list": {
+      "main": [
+        [
+          {
+            "node": "investigations, any?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigations, any?": {
+      "main": [
+        [
+          {
+            "node": "investigations, items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "investigations, none",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigations, items": {
+      "main": [
+        [
+          {
+            "node": "investigations, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigations, loop": {
+      "main": [
+        [
+          {
+            "node": "investigations, collected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "investigation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigation": {
+      "main": [
+        [
+          {
+            "node": "check_input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_input": {
+      "main": [
+        [
+          {
+            "node": "check_input, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_input, continued?": {
+      "main": [
+        [
+          {
+            "node": "number_check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "check_input, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_input, stop": {
+      "main": [
+        [
+          {
+            "node": "investigations, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "number_check": {
+      "main": [
+        [
+          {
+            "node": "number_check, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "number_check, continued?": {
+      "main": [
+        [
+          {
+            "node": "investigations, record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "number_check, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "number_check, stop": {
+      "main": [
+        [
+          {
+            "node": "investigations, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigations, record": {
+      "main": [
+        [
+          {
+            "node": "investigations, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigations, collected": {
+      "main": [
+        [
+          {
+            "node": "investigations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigations, none": {
+      "main": [
+        [
+          {
+            "node": "investigations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigations": {
+      "main": [
+        [
+          {
+            "node": "variants_input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_input": {
+      "main": [
+        [
+          {
+            "node": "variants_checks, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_checks, list": {
+      "main": [
+        [
+          {
+            "node": "variants_checks, any?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_checks, any?": {
+      "main": [
+        [
+          {
+            "node": "variants_checks, items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "variants_checks, none",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_checks, items": {
+      "main": [
+        [
+          {
+            "node": "variants_checks, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_checks, loop": {
+      "main": [
+        [
+          {
+            "node": "variants_checks, collected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "variants",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants": {
+      "main": [
+        [
+          {
+            "node": "vcheck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "vcheck": {
+      "main": [
+        [
+          {
+            "node": "vcheck, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "vcheck, continued?": {
+      "main": [
+        [
+          {
+            "node": "variants_checks, record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "vcheck, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "vcheck, stop": {
+      "main": [
+        [
+          {
+            "node": "variants_checks, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_checks, record": {
+      "main": [
+        [
+          {
+            "node": "variants_checks, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_checks, collected": {
+      "main": [
+        [
+          {
+            "node": "variants_checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_checks, none": {
+      "main": [
+        [
+          {
+            "node": "variants_checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "variants_checks": {
+      "main": [
+        [
+          {
+            "node": "approvals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "approvals": {
+      "main": [
+        [
+          {
+            "node": "Report section",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report section": {
+      "main": [
+        [
+          {
+            "node": "history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "history": {
+      "main": [
+        [
+          {
+            "node": "write",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "write": {
+      "main": [
+        [
+          {
+            "node": "write, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report stopped": {
+      "main": [
+        [
+          {
+            "node": "Finish run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "write, continued?": {
+      "main": [
+        [
+          {
+            "node": "Finish run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "write, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "write, stop": {
+      "main": [
+        [
+          {
+            "node": "Report stopped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run": {
+      "main": [
+        [
+          {
+            "node": "Finish run, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run, continued?": {
+      "main": [
+        [
+          {
+            "node": "Run stopped?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish run, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run, stop": {
+      "main": [
+        [
+          {
+            "node": "Finish run, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "Finish run, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish run, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run stopped?": {
+      "main": [
+        [
+          {
+            "node": "Run, stop",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Approval wanted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run, stop": {
+      "main": [
+        [
+          {
+            "node": "Run, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "Run, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval wanted?": {
+      "main": [
+        [
+          {
+            "node": "Wait state",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No approval to wait for",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait state": {
+      "main": [
+        [
+          {
+            "node": "Wait for approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for approval": {
+      "main": [
+        [
+          {
+            "node": "Answer came?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer came?": {
+      "main": [
+        [
+          {
+            "node": "Check resume",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Decide input, no answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check resume": {
+      "main": [
+        [
+          {
+            "node": "Resume?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resume?": {
+      "main": [
+        [
+          {
+            "node": "Answer the approver, accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Answer the approver, refused",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer the approver, refused": {
+      "main": [
+        [
+          {
+            "node": "Wait state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer the approver, accepted": {
+      "main": [
+        [
+          {
+            "node": "Decide input, signed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide input, signed": {
+      "main": [
+        [
+          {
+            "node": "decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide input, no answer": {
+      "main": [
+        [
+          {
+            "node": "decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "decide": {
+      "main": [
+        [
+          {
+            "node": "fix_tests, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_tests, list": {
+      "main": [
+        [
+          {
+            "node": "fix_tests, any?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_tests, any?": {
+      "main": [
+        [
+          {
+            "node": "fix_tests, items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "fix_tests, none",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_tests, items": {
+      "main": [
+        [
+          {
+            "node": "fix_tests, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_tests, loop": {
+      "main": [
+        [
+          {
+            "node": "fix_tests, collected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "fix_test",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_test": {
+      "main": [
+        [
+          {
+            "node": "fix_test, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_test, continued?": {
+      "main": [
+        [
+          {
+            "node": "fix_tests, record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "fix_test, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_test, stop": {
+      "main": [
+        [
+          {
+            "node": "fix_tests, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_tests, record": {
+      "main": [
+        [
+          {
+            "node": "fix_tests, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_tests, collected": {
+      "main": [
+        [
+          {
+            "node": "fix_tests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_tests, none": {
+      "main": [
+        [
+          {
+            "node": "fix_tests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fix_tests": {
+      "main": [
+        [
+          {
+            "node": "fixes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fixes": {
+      "main": [
+        [
+          {
+            "node": "fixes, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fixes, continued?": {
+      "main": [
+        [
+          {
+            "node": "Approval done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "fixes, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fixes, stop": {
+      "main": [
+        [
+          {
+            "node": "fixes, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fixes, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "fixes, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "fixes, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}
