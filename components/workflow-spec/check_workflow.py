@@ -89,6 +89,35 @@ SECTIONS_BEFORE = {"parts": (), "report": ("parts",), "then": ("parts", "report"
 # The approval step whose answer `then` reads, as `decide.output.approved` (GW16).
 DECIDE_ID = "decide"
 
+# GW38 (#148): the ids that an engine keeps for itself, each with the engine that keeps it. An id on this list is refused at any
+# depth, so one file cannot run on one engine and be refused by another. `decide` is not here: it is the approval step's own id,
+# which unique-id already keeps. An engine may keep its own refusal as a second guard, but it adds no name that is not here: each
+# engine's tests build a file with every name that engine keeps and check that the checker refuses it.
+ENGINE_IDS = {
+    # engines/langgraph/interpreter.py: ENGINE_NODES (the nodes of the graph) and the state keys of STATE_KEYS without a `_`
+    "wait_for_approval": ("langgraph", "windmill"), "start_run": ("langgraph", "windmill"), "finish_run": ("langgraph", "windmill"),
+    "stopped": ("langgraph",),
+    "request": ("langgraph",), "stop": ("langgraph", "windmill"), "answer": ("langgraph", "windmill"), "resume_check": ("langgraph",),
+    "call_check": ("langgraph",), "ran_out": ("langgraph",),
+    # engines/windmill/workflow_flow.py: RESERVED, and the other module ids that build() makes with a fixed name (the builder's own
+    # duplicate guard would refuse them, after the checker had passed the file)
+    "engine_run": ("windmill",), "run_stop": ("windmill",), "run_failed": ("windmill",), "wait_loop": ("windmill",),
+    "check_resume": ("windmill",), "wait_end": ("windmill",), "decide_input": ("windmill",),
+    "run_failed_stop": ("windmill",), "parts_end": ("windmill",), "finish_run_stopped": ("windmill",),
+    "start_run_stopped": ("windmill",), "finish_run_continues": ("windmill",), "start_run_continues": ("windmill",),
+    "approval_after": ("windmill",),
+    # engines/n8n/generate.py: the node names of the generator that are one word, so that an id can be one (the others hold a space
+    # or a comma, which an id cannot). `decide` is also a node name, and is the approval step's own id.
+    "Schedule": ("n8n",), "Stopped": ("n8n",),
+}
+# Kept as a pattern: (the pattern, the engine, what it is). LangGraph makes `_begin_<id>` and `_began_<id>` and keeps every other
+# `_` name for its state (_run_at, _start and the rest of STATE_KEYS, and the START and END of the graph), so an id may not start
+# with `_`. Windmill numbers its arms (`arm1`) and names the export of an arm `arm1_export`.
+ENGINE_ID_PATTERNS = (
+    (re.compile(r"_.*", re.DOTALL), "langgraph", "a name that starts with _ is one of its state keys and nodes"),
+    (re.compile(r"arm[0-9]+(_export)?"), "windmill", "arm<N> and arm<N>_export are the modules of its numbered arms"),
+)
+
 
 def shown(value):
     """A short form of a value for a reason."""
@@ -322,6 +351,30 @@ def check_unique_ids(doc):
             problems.append(reason(rule, where, f"id {name} is already used by {seen[name]}"))
         else:
             seen[name] = where
+    return problems
+
+
+def engine_id_reason(name):
+    """Why an engine keeps this id, as text, or None when none does."""
+    if name in ENGINE_IDS:
+        engines = ENGINE_IDS[name]
+        return f"the {' and '.join(engines)} engine{'s' if len(engines) > 1 else ''} keep{'' if len(engines) > 1 else 's'} this id for itself"
+    for pattern, engine, what in ENGINE_ID_PATTERNS:
+        if pattern.fullmatch(name):
+            return f"the {engine} engine keeps this id for itself: {what}"
+    return None
+
+
+def check_engine_ids(doc):
+    """No id of any entry, at any depth, is one that an engine keeps for itself (GW38). `decide` stays as unique-id has it."""
+    rule = "engine-id"
+    problems = []
+    for where, entry in all_entries(doc):
+        name = entry.get("id") if isinstance(entry, dict) else None
+        if isinstance(name, str):
+            why = engine_id_reason(name)
+            if why:
+                problems.append(reason(rule, where, f"id {name}: {why}"))
     return problems
 
 
@@ -860,6 +913,7 @@ def evaluate(doc, steps, tools):
     ctx = Context(doc)
     problems += check_entries(doc, ctx)
     problems += check_unique_ids(doc)
+    problems += check_engine_ids(doc)
     problems += check_names(doc, steps, tools)
     problems += check_paths(doc, ctx)
     problems += check_start_after(doc)

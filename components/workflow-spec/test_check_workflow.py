@@ -35,6 +35,7 @@ RULES = (
     "file-shape", "trigger", "entry-kind", "unique-id", "step-name", "tool-name", "on-false-word", "tries-only-on-step",
     "for-each-shape", "nested-for-each", "path-in", "path-when", "path-for-each", "path-key", "path-collect",
     "path-run-key", "path-report", "path-effect", "dollar-values", "section-order", "ledger-start-after", "approval-after",
+    "engine-id",
 )
 
 # A refused file: its rule, and one text for each reason it must give. Each text is found in exactly one reason,
@@ -48,6 +49,13 @@ FIXTURES = {
         "entry-kind: parts[1] (1x): id must be letters", "entry-kind: parts[1] (1x): needs exactly one of step, tool, for_each and effect, has 2",
         "entry-kind: parts[1] (1x): colour is not a key of an entry"]),
     "unique-id": ("unique-id", ["unique-id: report[0] (gate): id gate is already used by"]),
+    # GW38: an id of each engine's list, one nested in a loop, one that starts with _ and one of the numbered arms
+    "engine-id": ("engine-id", [
+        "engine-id: parts[1] (stopped): id stopped: the langgraph engine keeps this id for itself",
+        "engine-id: parts[2] (each).do[0] (answer): id answer: the langgraph and windmill engines keep this id for itself",
+        "engine-id: report[0] (_x): id _x: the langgraph engine keeps this id for itself: a name that starts with _",
+        "engine-id: report[1] (arm2): id arm2: the windmill engine keeps this id for itself: arm<N>",
+        "engine-id: report[2] (Schedule): id Schedule: the n8n engine keeps this id for itself"]),
     "step-name": ("step-name", [
         "step-name: parts[0] (window): step 'no-such-step'", "step-name: ledger.step: step 'no-such-ledger'",
         "step-name: approval.decide: step 'no-such-decide'"]),
@@ -339,6 +347,14 @@ def dropping_in_loops(target, text):
     return planted
 
 
+def engine_ids_outside_loops(doc):
+    """check_engine_ids as a first round might have read it: the entries of the sections' own lists, not those of a loop's do list."""
+    return [r for r in REAL_CHECK_ENGINE_IDS(doc) if ".do[" not in r]
+
+
+REAL_CHECK_ENGINE_IDS = cw.check_engine_ids
+
+
 def any_readable_path(doc, ctx):
     """The check of the first round of #208: ledger.report was any path readable at the end of report, parts ids included."""
     ledger = doc.get("ledger")
@@ -523,6 +539,19 @@ PLANTS = [
     ("entry-kind", "an empty tool name is not refused by the entry", "check_entry_kind", dropping("check_entry_kind", "tool must be a name"), "refused/entry-kind--empty-names"),
     ("entry-kind", "an id with a trailing newline is accepted", "IDENT", OLD_IDENT, "refused/entry-kind--newline-id"),
     ("unique-id", "an entry may be named decide", "check_unique_ids", decide_not_reserved, "refused/unique-id--decide"),
+    # GW38 (#148): the ids an engine keeps for itself
+    ("engine-id", "an id that an engine keeps is accepted", "check_engine_ids", NO_PROBLEMS, "refused/engine-id"),
+    ("engine-id", "an id nested in a loop is not looked at", "check_engine_ids", engine_ids_outside_loops, "refused/engine-id"),
+    ("engine-id", "a name of a LangGraph node is dropped from the list", "ENGINE_IDS", {k: v for k, v in cw.ENGINE_IDS.items() if k != "stopped"},
+     "refused/engine-id"),
+    ("engine-id", "a name two engines keep is told as one engine's", "ENGINE_IDS", {**cw.ENGINE_IDS, "answer": ("langgraph",)}, "refused/engine-id"),
+    ("engine-id", "a name of an n8n node is dropped from the list", "ENGINE_IDS", {k: v for k, v in cw.ENGINE_IDS.items() if k != "Schedule"},
+     "refused/engine-id"),
+    ("engine-id", "an id that starts with _ is accepted", "ENGINE_ID_PATTERNS", cw.ENGINE_ID_PATTERNS[1:], "refused/engine-id"),
+    ("engine-id", "a numbered arm of Windmill is accepted", "ENGINE_ID_PATTERNS", cw.ENGINE_ID_PATTERNS[:1], "refused/engine-id"),
+    ("engine-id", "an id that only starts like an engine name is refused", "ENGINE_ID_PATTERNS",
+     cw.ENGINE_ID_PATTERNS + ((re.compile(r"(?i)stop.*"), "langgraph", "a plant"),), "valid/engine-id"),
+    ("engine-id", "decide is refused as an engine id", "ENGINE_IDS", {**cw.ENGINE_IDS, "decide": ("langgraph",)}, "valid/engine-id"),
     ("path-in", "an empty key of in is accepted", "check_in", dropping("check_in", "empty key"), "refused/path-in--empty-key"),
     ("path-in", "a path with a trailing newline is accepted", "IDENT", OLD_IDENT, "refused/path-in--newline"),
     ("path-when", "a when that is not text is accepted", "check_when", dropping("check_when", "must be an id"), "refused/path-when--not-id"),
