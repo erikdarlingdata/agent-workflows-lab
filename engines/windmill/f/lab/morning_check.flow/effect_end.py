@@ -5,7 +5,7 @@ outcome) and `go_on` (true when the run goes on past the effect) added. Four mod
           in_progress, and a refused call or an unknown decision stops with status error and outcome ledger_failed.
   finish  finish_step ended the effect: a call that went on makes no stop, a refused one stops with ledger_failed.
   around  an `around` entry stopped, and `step` is its id: the record is stop_record.py's. `finish` is the answer of the finish_step
-          that was sent for it, or null when none was; a refused one replaces the stop with ledger_failed.
+          that was sent for it, or null when none was. A refused one replaces the stop with ledger_failed.
 With raise_when_failed (a list that ends the run at a stop, approval.then) a stop with any status but ok or empty fails the job.
 It decides nothing about the check itself."""
 
