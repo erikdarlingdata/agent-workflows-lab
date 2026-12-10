@@ -1,6 +1,6 @@
 """Parity of the LangGraph change review (engines/langgraph/change_review.py, #147 part 7) with the reference driver, case by case.
 
-For each of the 28 cases of engines/change-review/tests/parity.json (the 27 of flow_driver.CASES and the second run of the night after a
+For each of the 30 cases of engines/change-review/tests/parity.json (the 29 of flow_driver.CASES and the second run of the night after a
 first one, flow_driver.second_run_setup), flow_driver.play runs the case with flow_driver.run_flow replaced by one run of the graph:
 the case's environment of the driver (a fresh replay of the change night, the runner config, the steps), the driver's LedgerStub and
 its normalized row. The graph runs over a test runner that does what run_flow's `step` and `local_step` do: step_runner.run_step for
@@ -212,8 +212,22 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
     has no plants and its engine is langgraph. `request` is added to the request of the run (the schedule case's trigger)."""
     calls, order = [], []
     before = len(ledger.calls)  # a ledger that outlives an earlier run holds its calls
+    paths, unbuilt = set(), []  # as run_flow of the driver keeps them: the objects in the answers of d.PATH_SOURCES, and the keys that are not one
+
+    def remember(output):
+        stack = [output]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, (dict, list)) and id(item) not in paths:
+                paths.add(id(item))
+                stack.extend(item.values() if isinstance(item, dict) else item)
 
     def step(name, body, tries=1):
+        # #147 part 10c: a body that a workflow file can build holds, under each key of d.FILE_PATHS, an object of an earlier answer or
+        # null. The same identity rule as the driver's, so a finding that the graph builds in code (equal as a value) is a difference of the row.
+        for key in d.FILE_PATHS.get(name, ()):
+            if body.get(key) is not None and id(body[key]) not in paths:
+                unbuilt.append(f"{name}.{key}")
         edit = env["case"].body_edit
         if edit and edit[0] == name:
             body = edit[1](copy.deepcopy(body))
@@ -237,6 +251,8 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
             # A runner answer that is not 200 is not a stop: LangGraph's Runner hands the refusal body over, and the graph takes its
             # `output` (null), as the driver's step does (round 1 of PR 247, field-1 M1).
         calls.append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc.get("continue")})
+        if name in d.PATH_SOURCES:
+            remember(doc["output"])
         return doc
 
     def lite(tool, arguments):
@@ -258,7 +274,7 @@ def run_graph(env, ledger, execution_id, plants=(), engine=None, request=None):
         if entry["call"]["call"] == "finish_run":
             entry["call"]["report"] = copy.deepcopy((values.get("finish_input") or {}).get("report"))
     ORDERS.append({"order": order, "calls": [c["step"] for c in calls], "sets": copy.deepcopy(values.get("sets"))})
-    return {"calls": calls, **end}
+    return {"calls": calls, **end, **({"unbuilt": unbuilt} if unbuilt else {})}
 
 
 def schedule_problem():
@@ -344,7 +360,7 @@ def main():
     cases = [(c.name, c, {}) for c in d.CASES] + [(SECOND_RUN, d.CASES[0], {"after": d.second_run_setup})]
     failed = 0
     names = sorted(n for n, _, _ in cases)
-    good = names == sorted(want) and len(names) == 28
+    good = names == sorted(want) and len(names) == 30
     failed += not good
     print(f"FLAG cases {'PASS' if good else 'FAIL'}: {len(names)} cases, fixture {len(want)}")
     with mock.patch.object(d, "run_flow", run_graph):

@@ -126,6 +126,32 @@ def already_done_reasons(paths):
             f"another claim's or a half file, and no temporary file was touched" for name in missing]
 
 
+CHANGE_KEYS = ("change_absolute", "change_relative", "confirm_change_absolute", "confirm_change_relative")
+
+
+def float_figures(note):
+    """The note for the .json file: each median and each change of `per_metric` that is a whole number written as a float (#249). The
+    note reaches this step in a JSON body, and a body that went through JavaScript (the n8n export) holds 300 where the driver and LangGraph
+    hold 300.0 (JavaScript has no 300.0). So the file is the same text on every engine only when this step writes these figures as floats.
+    Anything else in the note is left as it is, and an integer too large for a float is kept."""
+    def as_float(value):
+        try:
+            return float(value) if isinstance(value, int) and not isinstance(value, bool) else value
+        except OverflowError:
+            return value
+    metrics = note.get("per_metric")
+    if not isinstance(metrics, list):
+        return note
+    out = []
+    for one in metrics:
+        if isinstance(one, dict):
+            one = {**one, **{key: as_float(one[key]) for key in CHANGE_KEYS if key in one}}
+            if isinstance(one.get("medians"), dict):
+                one["medians"] = {name: as_float(value) for name, value in one["medians"].items()}
+        out.append(one)
+    return {**note, "per_metric": out}
+
+
 def write_note(doc, note_dir=None):
     problem = cr.check_fields(doc, ("server", "change_key", "note", "markdown"), ("already_done",))
     if problem:
@@ -142,7 +168,7 @@ def write_note(doc, note_dir=None):
     if not isinstance(markdown, str) or not markdown.strip():
         return cr.bad_input("markdown must be the text of the note")
     texts = {"md": markdown if markdown.endswith("\n") else markdown + "\n",
-             "json": json.dumps(note, indent=2, ensure_ascii=True) + "\n"}
+             "json": json.dumps(float_figures(note), indent=2, ensure_ascii=True) + "\n"}
     shown = {"md": str(paths["md"].name), "json": str(paths["json"].name)}
     try:
         if doc.get("already_done"):
