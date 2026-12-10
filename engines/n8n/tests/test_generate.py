@@ -3,15 +3,13 @@
     python engines/n8n/tests/test_generate.py
 
 The committed engines/n8n/workflows/morning-check.generated.json must equal generate() of workflows/morning-check.json, and the
-export must keep the rules that the hand export keeps. Each rule is a function that returns its problems for an export, so the
-same function runs on the real export (and gives none) and on a copy with one planted defect (and gives some). The plants
-are named in PLANTS, and test_each_plant_is_caught fails on a plant that its rule lets through.
+export must keep the rules of n8n_rules.py and the wiring rules written here. Each rule is a function that returns its problems for
+an export, so the same function runs on the real export (and gives none) and on a copy with one planted defect (and gives some).
+The plants are named in PLANTS, and test_each_plant_is_caught fails on a plant that its rule lets through.
 
-Rules of test_morning_check_workflow.py that are not run on the generated export, and why: the ones that name a node of the hand
-export (Settings, Gate result, Server record, Build approvals, the pinned nodes of PR 139, the six token places) read a wiring
-that only the hand export has. The generated export reads each answer by the id of the file, and parity with the rows decides what
-it sends (part 7b). The rules that are general are run here: the webhook key, the runner credential, the wait of n8n longer than
-the limit of the runner, Never Error, the Lite credential, the Wait and the unix line ends.
+The rules check the webhook key, the runner credential, the wait of n8n longer than the limit of the runner, Never Error, the Lite
+credential, the Wait, the approval gate, the stop paths, the retries, the schedule time and the unix line ends. The generated export
+reads each answer by the id of the file, and parity with the rows (test_generated_parity.py) decides what it sends.
 """
 import copy
 import json
@@ -29,13 +27,7 @@ sys.path.insert(0, str(ROOT / "engines" / "morning-check"))
 import generate  # noqa: E402
 import ledger_step  # noqa: E402  (the real check of a finish_run body, in run_offline)
 import n8n_offline  # noqa: E402
-import n8n_rules  # noqa: E402  (the general rules of the hand export, run on the generated export too)
-
-# The hand export, read as a file (not through test_morning_check_workflow.py). The one check that compares the generated export
-# with it is test_the_generated_export_does_not_share_a_webhook_path_or_id_with_the_hand_export, which the removal of the hand
-# export drops with these two names.
-HAND_WORKFLOW = json.loads((ROOT / "engines" / "n8n" / "workflows" / "morning-check.json").read_bytes().decode("utf-8"))
-HAND_NODES = {n["name"]: n for n in HAND_WORKFLOW["nodes"]}
+import n8n_rules  # noqa: E402  (the general rules of the exports, run on the generated export)
 
 SOURCE = ROOT / "workflows" / "morning-check.json"
 COMMITTED = ROOT / "engines" / "n8n" / "workflows" / "morning-check.generated.json"
@@ -226,15 +218,15 @@ def wired_problems(export):
     return problems
 
 
-# What the Resume? of the hand export holds (the leftValue and the operator, as the export has them), written out so that the rule
-# of gate_problems stays when the hand export is removed, and so that the operator is pinned too (#148 part 9 step 5a).
+# What the Resume? of the export holds (the leftValue and the operator), written out here so that the rule of gate_problems does not
+# read it back from the export, and so that the operator is pinned too.
 RESUME_CONDITION = {"leftValue": "={{ $json.output?.continue === true }}",
                     "operator": {"type": "boolean", "operation": "true", "singleValue": True}}
 ACCEPTED, REFUSED, RESUME, WAIT_STATE = ("Answer the approver, accepted", "Answer the approver, refused", "Resume?", "Wait state")
 
 
 def gate_problems(export):
-    """The approval gate: Resume? holds one condition that reads what the hand export's Resume? reads (the check of the answer
+    """The approval gate: Resume? holds one condition that reads RESUME_CONDITION (the check of the answer
     said continue true), its true way is the accepted answer and its false way is the refused one. Nothing else decides."""
     names = nodes_of(export)
     if RESUME not in names:
@@ -299,7 +291,7 @@ def line_problems(data):
 
 # The rules below read the wiring, so that a change of the generator that is regenerated into the committed export is still caught:
 # the bytes case (the export equals generate()) says only that the two agree, these say what the export must be. Each expectation
-# is written here from the file and from the hand export, never read back from generate.py.
+# is written here from the file, never read back from generate.py.
 def ways_of(export, name):
     # a runner call sits behind its `body fits?` If (#212): a wire to the check is read as a wire to the call
     return [[t["node"].removesuffix(", body fits?") for t in way] for way in export["connections"].get(name, {}).get("main", [])]
@@ -508,7 +500,7 @@ def approval_problems(export):
     return problems
 
 
-# GW28 and GW29 (#243) on the wait of the export, run offline from "Wait state" by the hand test's approval_rounds: a first answer
+# GW28 and GW29 (#243) on the wait of the export, run offline from "Wait state" by approval_rounds of n8n_rules.py: a first answer
 # whose check refuses it, a second answer, the end of the wait, and the resume_check that decide gets. The export is made with a
 # small limit, so a second answer of twice that size is refused by its `body too large` Set and no check call is made.
 SMALL_LIMIT = 10000
@@ -716,6 +708,22 @@ PLANTS = [
 ]
 
 
+CONFIG = json.loads((ROOT / "engines" / "morning-check" / "config.json").read_text(encoding="utf-8"))
+
+
+def schedule_time_problems(export, config):
+    """The Schedule node fires daily at schedule_at_utc of the morning check config, and the workflow runs in UTC."""
+    problems = []
+    minute, hour, *rest = nodes_of(export)["Schedule"]["parameters"]["rule"]["interval"][0]["expression"].split()
+    if rest != ["*", "*", "*"]:
+        problems.append(f"the schedule is not daily: {rest}")
+    if "%02d:%02d" % (int(hour), int(minute)) != config["schedule_at_utc"]:
+        problems.append(f"the schedule fires at {hour}:{minute}, not at {config['schedule_at_utc']}")
+    if export["settings"].get("timezone") != "UTC":
+        problems.append("the workflow does not run in UTC")
+    return problems
+
+
 class Generated(unittest.TestCase):
     def test_the_committed_export_is_what_generate_makes_of_the_file(self):
         self.assertEqual(COMMITTED.read_bytes(), generate.render(EXPORT))
@@ -802,13 +810,21 @@ class Generated(unittest.TestCase):
         finally:
             generate.check_workflow.check_engine_ids = real
 
-    def test_the_generated_export_does_not_share_a_webhook_path_or_id_with_the_hand_export(self):
-        hook = nodes_of(EXPORT)["Run by webhook"]["parameters"]["path"]
-        self.assertNotEqual(hook, HAND_NODES["Run by webhook"]["parameters"]["path"])
-        self.assertNotEqual(EXPORT["id"], HAND_WORKFLOW["id"])
-        self.assertNotIn(nodes_of(EXPORT)["Wait for approval"]["webhookId"], {n.get("webhookId") for n in HAND_WORKFLOW["nodes"]})
+    def test_the_schedule_fires_at_the_time_the_ledger_is_told_the_run_was_scheduled_for_and_in_utc(self):
+        # The alarm reads scheduled_for against its own daily_at, so a trigger at another time, or in another zone, is a run that the
+        # alarm calls unmatched on a morning that nothing is wrong. The committed file is read, not generate()'s own output.
+        committed = json.loads(COMMITTED.read_bytes().decode("utf-8"))
+        self.assertEqual(schedule_time_problems(committed, CONFIG), [])
+        for what, change in (("another hour", lambda e: nodes_of(e)["Schedule"]["parameters"]["rule"]["interval"][0].update(expression="0 8 * * *")),
+                             ("another minute", lambda e: nodes_of(e)["Schedule"]["parameters"]["rule"]["interval"][0].update(expression="5 7 * * *")),
+                             ("another zone", lambda e: e["settings"].update(timezone="Europe/Berlin")),
+                             ("no zone", lambda e: e["settings"].pop("timezone"))):
+            planted = copy.deepcopy(committed)
+            change(planted)
+            with self.subTest(plant=what):
+                self.assertNotEqual(schedule_time_problems(planted, CONFIG), [], what)
 
-    def test_each_trigger_and_the_saved_state_are_as_the_hand_export_has_them(self):
+    def test_each_trigger_and_the_saved_state_are_as_the_file_says(self):
         names = nodes_of(EXPORT)
         self.assertIs(names["Schedule"].get("disabled"), True)
         self.assertEqual(names["Schedule"]["parameters"]["rule"]["interval"][0]["expression"], DOC["trigger"]["schedule"])
