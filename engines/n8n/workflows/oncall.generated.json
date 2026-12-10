@@ -1512,7 +1512,7 @@
             {
               "id": "5f91bb7e-9d2c-571f-8f34-12175f222977",
               "name": "logs",
-              "value": "={{ ($json.records ?? []) }}",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"row\": r.row.value })) }}",
               "type": "array"
             }
           ]

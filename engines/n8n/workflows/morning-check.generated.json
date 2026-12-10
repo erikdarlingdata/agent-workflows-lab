@@ -1085,7 +1085,7 @@
             {
               "id": "f4c9c098-7ca2-5481-8bb5-bf64b541d01b",
               "name": "logs",
-              "value": "={{ ($json.records ?? []) }}",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"row\": r.row.value })) }}",
               "type": "array"
             }
           ]
@@ -1725,7 +1725,7 @@
             {
               "id": "ab03926c-4ab4-56c2-a7a7-12503576f433",
               "name": "servers",
-              "value": "={{ ($json.records ?? []) }}",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"srv\": r.srv.value })) }}",
               "type": "array"
             }
           ]
@@ -2446,7 +2446,7 @@
             {
               "id": "2467b836-b66e-5cae-8843-1d0ae5f30883",
               "name": "investigations",
-              "value": "={{ ($json.records ?? []) }}",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"f\": r.f.value })) }}",
               "type": "array"
             }
           ]
@@ -4587,7 +4587,7 @@
             {
               "id": "18246a48-492f-5280-a0f9-c25e553befe5",
               "name": "fix_tests",
-              "value": "={{ ($json.records ?? []) }}",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"a\": r.a.value })) }}",
               "type": "array"
             }
           ]
