@@ -376,6 +376,23 @@ class RuleCases(unittest.TestCase):
         self.assertEqual(print_problems(printed, self.FLOW), [])
         self.assertEqual(json.loads(printed), BUILDER.build(DOC))
 
+    def test_push_puts_the_built_flow_in_place_of_the_hand_flow_and_keeps_the_hand_flow_by_default(self):
+        built = dict(PUSH.flows(WORKFLOW_FILE))
+        hand = dict(PUSH.flows())
+        self.assertEqual(set(built), set(hand))
+        self.assertEqual(built["f/lab/morning_check"]["value"], PUSH.resolve_inline(self.FLOW, FLOW_DIR)["value"])
+        self.assertNotEqual(built["f/lab/morning_check"]["value"], hand["f/lab/morning_check"]["value"])
+        hand_file = json.loads((FLOW_DIR / "flow.json").read_text(encoding="utf-8"))
+        self.assertEqual(hand["f/lab/morning_check"]["value"], PUSH.resolve_inline(hand_file, FLOW_DIR)["value"])
+        out = io.StringIO()
+        self.assertEqual(PUSH.main(["push", "--workflow", str(WORKFLOW_FILE), "--dry-run"], out), 0)
+        self.assertIn("flow     f/lab/morning_check (", out.getvalue())
+
+    def test_print_with_no_workflow_file_pushes_and_prints_nothing(self):
+        out = io.StringIO()
+        self.assertEqual(PUSH.main(["push", "--print"], out), 2)
+        self.assertIn("--print needs --workflow", out.getvalue())
+
     # ---- the path rule, once
     PLAIN = ["results.a?.b", "results.a", "flow_input.window_end", "flow_input.iter.value", "flow_input.iter.value?.finding_id",
              "resume", "({})", '({ a: results.x?.y, b: flow_input.k, c: true, d: "text", e: null, f: 3 })', BUILDER.NOW]
