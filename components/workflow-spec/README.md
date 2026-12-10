@@ -87,6 +87,7 @@ The rule (GW38): the checker refuses every id that any engine keeps for itself, 
 | windmill | `engine_run`, `start_run`, `finish_run`, `run_stop`, `run_failed`, `wait_loop`, `wait_for_approval`, `answer`, `check_resume`, `wait_end`, `decide_input`, `stop` | `RESERVED` of `engines/windmill/workflow_flow.py` |
 | windmill | `run_failed_stop`, `parts_end`, `report_runs`, `finish_run_stopped`, `start_run_stopped`, `finish_run_continues`, `start_run_continues`, `approval_after` | the other module ids that `build()` makes with a fixed name |
 | windmill | `arm<N>_export` (`arm1_export`, `arm2_export` and so on) | the module that exports the ids of a numbered arm in `build()` |
+| windmill | `run_stop_at_<id>`, `run_failed_at_<id>`, `run_failed_stop_at_<id>`, `run_end_at_<id>`, `arm<N>_export_at_<id>` | the modules of the copy of `report` that the builder runs at a clean stop before `start_run` (GW37, #147 part 9b) |
 | n8n | `Schedule`, `Stopped` | the node names of `engines/n8n/generate.py` that are one word. Every other node name of the generator holds a space or a comma, which an id cannot |
 
 ### An id that is another id plus a suffix of the Windmill builder (#277)
@@ -106,8 +107,9 @@ The rule (GW38): the checker refuses every id that any engine keeps for itself, 
 | `_stopped`, `_key`, `_begin`, `_finish`, `_end<N>` | an `effect` |
 | `_began` | an `effect` with a `when` |
 | `_release<N>`, `_finish_failed<N>`, `_finish_failed<N>_skipped`, `_finish_failed<N>_if` | an `effect` with `release_on` and an `around` entry that stops its list |
+| `_at_<stop>` | an entry of `report` when `ledger.report_before_start` is `true` (GW37, #147 part 9b). The copy of `report` that runs at a clean stop before `start_run` makes each module of `report` again. Each id gets `_at_` and the id of the stop at its end. So the entry `write` gets `write_at_<stop>`, and `write_now_at_<stop>` when its `in` holds `$now`. `<stop>` is a step of `parts`, outside a loop, up to and with `start_after`, whose `on_false` is `stop`. Any other end, such as `write_at_noon`, passes. |
 
-A name that an engine makes from an id of the file is not on the list. The n8n names hold a comma (`<id>, loop`), so no id can meet them. A Windmill module id such as `<id>_skipped` meets another id only when two ids of one file differ by that suffix, and the builder refuses that file as a second guard (`module()` in `workflow_flow.py`). The checker does not yet refuse it.
+A name that an engine makes from an id of the file is not on the list. The n8n names hold a comma (`<id>, loop`), so no id can meet them. A Windmill module id such as `<id>_skipped` meets another id only when two ids of one file differ by that suffix. The checker refuses that pair by the table above, and the builder refuses the file as a second guard (`module()` in `workflow_flow.py`).
 
 ## Limits
 

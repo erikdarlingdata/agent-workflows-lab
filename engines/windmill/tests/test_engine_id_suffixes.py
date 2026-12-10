@@ -4,12 +4,17 @@ Windmill builder adds to that other id, and only when the builder gives that suf
     python engines/windmill/tests/test_engine_id_suffixes.py
 
 The names come from the builder, not from the checker's table: a file for each kind of entry that gets a suffix is built with
-workflow_flow.py (so are the two shipped files), and every module id that is the id of an entry plus a suffix must be refused by the
+workflow_flow.py (so are the shipped files), and every module id that is the id of an entry plus a suffix must be refused by the
 checker when a file holds it as the id of another entry, with a reason that names both ids and the windmill engine. The table must
 also hold no row that no built flow uses. A case for each row of the table: the pair is refused in both orders, for one number and
 for twelve (a numbered suffix matches any number), and ids beside it build: the same suffix on an entry that does not get it, the
 suffix with a letter for its number, and the suffixed id with one more letter at either end. The plants take a row out of the table,
 and change what a kind is, and the same checks must then fail.
+
+The kind report-copy (GW37, #147 part 9b) is an entry of `report` in a file with report_before_start: the builder makes each of
+its module ids again with `_at_` and the id of a clean stop before start_run. Its ids beside the pair also end in `_at_` and a
+stop that runs no copy, or hold the suffix of a row that the entry does not get. The same file without report_before_start must
+pass with the pair. The plants of report_copy_stops and report_copy_match must each be refused by one of those ids.
 """
 
 import copy
@@ -28,9 +33,9 @@ ARMS = {"key": "window.output.id", "prefix": "s:", "around": ["s"], "stale_after
         "stops": {"already_done": "already_done", "in_progress": "in_progress"}}
 
 
-def checker(without_suffix=None, kinds=None):
+def checker(without_suffix=None, kinds=None, copy_stops=None, copy_match=None):
     """A fresh module of check_workflow.py: with one row of WINDMILL_ID_SUFFIXES out (named as the table shows it), or with
-    windmill_entry_kinds replaced, as a plant."""
+    windmill_entry_kinds, report_copy_stops or report_copy_match replaced, as a plant."""
     spec = importlib.util.spec_from_file_location("check_workflow_of_the_windmill_engine_id_suffix_test", CHECKER_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -38,6 +43,10 @@ def checker(without_suffix=None, kinds=None):
         module.WINDMILL_ID_SUFFIXES = tuple(row for row in module.WINDMILL_ID_SUFFIXES if row[1] != without_suffix)
     if kinds is not None:
         module.windmill_entry_kinds = kinds
+    if copy_stops is not None:
+        module.report_copy_stops = copy_stops
+    if copy_match is not None:
+        module.report_copy_match = copy_match
     return module
 
 
@@ -56,6 +65,16 @@ def effect(**keys):
     return {"id": "a", "effect": {**ARMS, **keys}}
 
 
+def copy_file():
+    """GW37: a file with report_before_start whose only stop that runs the copy of `report` is `window`. `early` (on_false end)
+    and `maybe` (go_on) come before it, and `later` stops after start_after, so none of the three runs the copy."""
+    doc = make_file(report=[{"id": "a", "step": STEP, "in": {"as_of": "$now"}}])
+    doc["ledger"]["report_before_start"] = True
+    doc["parts"] = [{"id": "early", "step": STEP, "on_false": "end"}, {"id": "maybe", "step": STEP, "on_false": "go_on"},
+                    *doc["parts"], {"id": "later", "step": STEP}]
+    return doc
+
+
 EFFECT_REPORT = [{"id": "s", "step": STEP}]
 # Each kind of WINDMILL_ID_SUFFIXES: a file whose entry `a` is of that kind, and the section that holds `a` (the extra entry of
 # a case goes in that section, before everything else of it and after everything else of it).
@@ -71,11 +90,13 @@ CASES = {
     "effect": ("report", make_file(report=EFFECT_REPORT + [effect()])),
     "effect-when": ("report", make_file(report=EFFECT_REPORT + [{**effect(), "when": "window"}])),
     "effect-release": ("report", make_file(report=EFFECT_REPORT + [effect(release_on=["bad_input"])])),
+    "report-copy": ("report", copy_file()),
 }
 
 
 def shipped():
-    return [json.loads((ROOT / "workflows" / f"{name}.json").read_text(encoding="utf-8")) for name in ("morning-check", "oncall")]
+    names = ("morning-check", "oncall", "change-review")
+    return [json.loads((ROOT / "workflows" / f"{name}.json").read_text(encoding="utf-8")) for name in names]
 
 
 def ids_of_file(node):
@@ -151,7 +172,24 @@ def suffix_problems(check):
 
 
 def example(shown, number):
-    return shown.replace("<N>", str(number))
+    return shown.replace("<N>", str(number)).replace("<stop>", "window")
+
+
+def quiet_files(doc, section, kind, name, beside):
+    """The files of a case whose ids beside the pair must pass the checker and build."""
+    quiet = copy.deepcopy(doc)
+    if kind != "report-copy":
+        quiet[section] += beside
+        return [quiet]
+    # An entry of parts gets no copy, so the ids beside go there. The copy runs at window alone: `_at_` and a stop that runs no
+    # copy (early ends, maybe goes on, later comes after start_after), or an id of no entry, is no suffix of a. So is the suffix
+    # of a row that a does not get (a has no when). And a file without report_before_start makes no copy at all.
+    near = [tool("a" + "_at_" + end) for end in ("early", "maybe", "later", "noon")] + [tool("a_call_at_window")]
+    quiet["parts"] += beside + near
+    plain = copy.deepcopy(doc)
+    del plain["ledger"]["report_before_start"]
+    plain["report"].append(tool(name))
+    return [quiet, plain]
 
 
 def pair_problems(check, rows=None):
@@ -170,13 +208,12 @@ def pair_problems(check, rows=None):
             beside = [tool("p"), tool("p" + example(shown, number)), tool(name + "x"), tool("x" + name), tool("a" + shown.replace("<N>", "x"))]
             if "<N>" not in shown:
                 beside = beside[:4]
-            quiet = copy.deepcopy(doc)
-            quiet[section] += beside
-            reasons = check.evaluate(quiet, steps, tools)
-            if reasons:
-                bad.append(f"ids beside {name} are refused: {reasons}")
-            elif not BUILDER_BUILDS(quiet):
-                bad.append(f"ids beside {name} do not build")
+            for quiet in quiet_files(doc, section, kind, name, beside):
+                reasons = check.evaluate(quiet, steps, tools)
+                if reasons:
+                    bad.append(f"ids beside {name} are refused: {reasons}")
+                elif not BUILDER_BUILDS(quiet):
+                    bad.append(f"ids beside {name} do not build")
     return bad
 
 
@@ -188,11 +225,39 @@ def BUILDER_BUILDS(doc):
     return True
 
 
+REAL = checker()
+COPY_ROW = [row for row in REAL.WINDMILL_ID_SUFFIXES if row[2] == "report-copy"]
+
+
+def stop_ids(doc, keep):
+    """The ids of the steps of parts for which keep(index, entry, index of start_after) is true."""
+    parts = doc.get("parts", [])
+    last = next((n for n, e in enumerate(parts) if e.get("id") == doc.get("ledger", {}).get("start_after")), len(parts))
+    return {e["id"] for n, e in enumerate(parts) if "step" in e and keep(n, e, last)}
+
+
+# Plants of report_copy_stops, each with the id beside the pair that it must refuse: an `end` stop runs the copy, a stop after
+# start_after runs it, and a file without report_before_start makes it.
+COPY_STOP_PLANTS = {
+    "a_at_early": lambda doc: REAL.report_copy_stops(doc) | stop_ids(doc, lambda n, e, last: n <= last and e.get("on_false") == "end")
+                              if REAL.report_copy_stops(doc) else set(),
+    "a_at_later": lambda doc: REAL.report_copy_stops(doc) | stop_ids(doc, lambda n, e, last: n > last and e.get("on_false", "stop") == "stop")
+                              if REAL.report_copy_stops(doc) else set(),
+    "a_at_window": lambda doc: REAL.report_copy_stops({**doc, "ledger": {**doc.get("ledger", {}), "report_before_start": True}}),
+}
+# Plants of report_copy_match: any end is a stop, and the middle may be the suffix of any row.
+COPY_MATCH_PLANTS = {
+    "a_at_noon": lambda name, base_id, kinds, stops: REAL.report_copy_match(name, base_id, kinds, set(stops) | {name.rsplit("_at_", 1)[-1]}),
+    "a_call_at_window": lambda name, base_id, kinds, stops: REAL.report_copy_match(name, base_id, {r[2] for r in REAL.WINDMILL_ID_SUFFIXES}, stops),
+}
+
+
 class WindmillSuffixIdTests(unittest.TestCase):
     def test_the_builder_makes_ids_from_an_id_and_a_suffix(self):
         # The control for the checks below: a discovery that found nothing would pass them all.
         made = set().union(*(m for _, _, m, _ in built_pairs()))
-        for known in ("a_skipped", "a_now", "a_loop", "a_keyed", "a_record1", "a_continues", "a_stopped1", "a_key", "a_finish_failed1_if"):
+        for known in ("a_skipped", "a_now", "a_loop", "a_keyed", "a_record1", "a_continues", "a_stopped1", "a_key", "a_finish_failed1_if",
+                      "a_at_window", "a_now_at_window", "a_continues_at_window", "run_report_at_plan"):
             self.assertIn(known, made)
 
     def test_the_table_holds_every_suffix_the_builder_made(self):
@@ -210,7 +275,7 @@ class WindmillSuffixIdTests(unittest.TestCase):
     def test_the_pair_of_each_row_is_refused_in_both_orders_and_the_ids_beside_it_build(self):
         self.assertEqual(pair_problems(checker()), [])
 
-    def test_the_two_shipped_files_pass(self):
+    def test_the_shipped_files_pass(self):
         check = checker()
         steps, tools = check.load_names()
         for doc in shipped():
@@ -239,6 +304,22 @@ class WindmillSuffixIdTests(unittest.TestCase):
     def test_a_kind_that_every_entry_has_is_found(self):
         every = {row[2] for row in checker().WINDMILL_ID_SUFFIXES}
         self.assertTrue(pair_problems(checker(kinds=lambda entry, in_loop, in_around, by_id: every)))
+
+    def test_a_copy_with_no_stop_is_found(self):
+        self.assertTrue(suffix_problems(checker(copy_stops=lambda doc: set())))
+        self.assertTrue(pair_problems(checker(copy_stops=lambda doc: set()), COPY_ROW))
+
+    def test_a_stop_that_runs_no_copy_is_found_by_its_id_beside_the_pair(self):
+        for refused, plant in COPY_STOP_PLANTS.items():
+            with self.subTest(plant=refused):
+                problems = pair_problems(checker(copy_stops=plant), COPY_ROW)
+                self.assertTrue(any(f"id {refused}:" in p for p in problems), problems)
+
+    def test_a_copy_match_with_any_end_or_any_middle_is_found_by_its_id_beside_the_pair(self):
+        for refused, plant in COPY_MATCH_PLANTS.items():
+            with self.subTest(plant=refused):
+                problems = pair_problems(checker(copy_match=plant), COPY_ROW)
+                self.assertTrue(any(f"id {refused}:" in p for p in problems), problems)
 
 
 if __name__ == "__main__":

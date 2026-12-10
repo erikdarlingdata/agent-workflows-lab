@@ -116,13 +116,17 @@ ENGINE_IDS = {
 ENGINE_ID_PATTERNS = (
     (re.compile(r"_.*", re.DOTALL), "langgraph", "a name that starts with _ is one of its state keys and nodes"),
     (re.compile(r"arm[0-9]+_export"), "windmill", "arm<N>_export is the module that exports the ids of its numbered arm N"),
+    # GW37 (#147 part 9b): the copy of `report` that runs at a clean stop before start_run makes these fixed names again, each with
+    # `_at_` and the id of the stop at its end. The ids of the report entries in that copy are rows of WINDMILL_ID_SUFFIXES.
+    (re.compile(r"(?:run_stop|run_failed|run_failed_stop|run_end|arm[0-9]+_export)_at_[A-Za-z_][A-Za-z0-9_]*"), "windmill",
+     "<name>_at_<id> is a module of the copy of report that runs at a clean stop before start_run (GW37)"),
 )
 
 # #277 (GW38 part 2): the module ids that engines/windmill/workflow_flow.py makes from the id of an entry and a suffix of its own. A
 # flow holds one module of each id, so an id of the file that is another id of the file plus one of these suffixes builds as one
 # id, and the builder refuses the file after this checker passed it. A plain prefix rule would refuse `submit` with `submit_effect`,
-# which the shipped files hold and which build, so each suffix carries the kind of entry that gets it (WINDMILL_ENTRY_KINDS says what
-# a kind is). <N> is any number: the builder counts up for each prefix of one list (Builder.numbered). Each row is
+# which the shipped files hold and which build, so each suffix carries the kind of entry that gets it (windmill_entry_kinds says what
+# a kind is, and report_copy_stops says when an entry of report has the kind report-copy). <N> is any number: the builder counts up for each prefix of one list (Builder.numbered). Each row is
 # (the suffix as a pattern, the suffix as shown, the kind, what the module is).
 WINDMILL_ID_SUFFIXES = (
     (re.compile(r"_now"), "_now", "clock", "the clock module of a step whose input holds $now"),
@@ -143,6 +147,11 @@ WINDMILL_ID_SUFFIXES = (
     (re.compile(r"_finish_failed[0-9]+"), "_finish_failed<N>", "effect-release", "the finish_step failed call of an effect with release_on"),
     (re.compile(r"_finish_failed[0-9]+_skipped"), "_finish_failed<N>_skipped", "effect-release", "the no-call side of that finish_step failed branch"),
     (re.compile(r"_finish_failed[0-9]+_if"), "_finish_failed<N>_if", "effect-release", "the branch that sends finish_step failed"),
+    # GW37 (#147 part 9b): each module id of `report` again, with `_at_` and the id of the stop, in the copy of `report` that runs
+    # at a clean stop before start_run. The pattern shows the shape; report_copy_match decides, because the end must be the id of
+    # a stop of that file (report_copy_stops), and the middle must be a suffix of another row that the entry gets.
+    (re.compile(r"(?:_[A-Za-z0-9_]+)?_at_[A-Za-z_][A-Za-z0-9_]*"), "_at_<stop>", "report-copy",
+     "the module of the copy of report that runs at the clean stop <stop> before start_run"),
 )
 
 
@@ -437,9 +446,43 @@ def windmill_entry_kinds(entry, in_loop, in_around, by_id):
     return kinds
 
 
-def windmill_suffix_reasons(entries):
+def report_copy_stops(doc):
+    """GW37 (#147 part 9b): the ids of the stops at which the Windmill builder runs a copy of `report`, whose module ids end in
+    `_at_<id>`. None unless ledger.report_before_start is true and `report` has an entry. They are the steps of `parts`, outside a
+    loop, up to and with ledger.start_after, whose on_false is stop (the default): an `end` stop there runs no report."""
+    ledger, parts, report = (doc.get(key) if isinstance(doc, dict) else None for key in ("ledger", "parts", "report"))
+    if not isinstance(ledger, dict) or ledger.get("report_before_start") is not True or not isinstance(report, list) or not report:
+        return set()
+    stops = set()
+    for entry in parts if isinstance(parts, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        if "step" in entry and entry.get("on_false", "stop") == "stop" and isinstance(entry.get("id"), str):
+            stops.add(entry["id"])
+        if entry.get("id") == ledger.get("start_after"):
+            break
+    return stops
+
+
+def report_copy_match(name, base_id, kinds, stops):
+    """The stop of `stops` when name is a module id that the copy of `report` makes for the report entry base_id (GW37): base_id
+    alone, or with a suffix of another row of WINDMILL_ID_SUFFIXES that the entry gets, then `_at_` and the id of the stop. Else
+    None. So `write_at_plan` and `write_now_at_plan` meet the copy of `write` at the stop `plan`, and `write_at_noon` does not."""
+    for stop in sorted(stops):
+        end = "_at_" + stop
+        core = name[:len(name) - len(end)]
+        if not name.endswith(end) or not core.startswith(base_id):
+            continue
+        if core == base_id or any(kind in kinds and pattern.fullmatch(core, len(base_id))
+                                  for pattern, _, kind, _ in WINDMILL_ID_SUFFIXES if kind != "report-copy"):
+            return stop
+    return None
+
+
+def windmill_suffix_reasons(entries, copy_stops=()):
     """(where, name, text) for each entry of `entries` (the pairs of where and entry that all_entries gives) whose id is the id of
-    another entry plus a suffix that the Windmill builder gives that other entry (#277)."""
+    another entry plus a suffix that the Windmill builder gives that other entry (#277). copy_stops: report_copy_stops of the file,
+    which gives each entry of `report` the kind report-copy (GW37)."""
     found = [(where, entry) for where, entry in entries if isinstance(entry, dict) and isinstance(entry.get("id"), str)]
     by_id = {entry["id"]: entry for _, entry in found}
     around = set()
@@ -455,11 +498,21 @@ def windmill_suffix_reasons(entries):
             if base is entry or not name.startswith(base_id):
                 continue
             kinds = windmill_entry_kinds(base, ".do[" in base_where, base_id in around, by_id)
+            if copy_stops and base_where.startswith("report"):
+                kinds = kinds | {"report-copy"}
             for pattern, shown_suffix, kind, what in WINDMILL_ID_SUFFIXES:
-                if kind in kinds and pattern.fullmatch(name, len(base_id)):
-                    found_reasons.append((where, name, f"id {name}: the windmill engine builds {what} under the id {base_id} + {shown_suffix}, "
-                                                       f"which is this id ({base_id} is at {base_where}), so the two ids build as one module id"))
-                    break
+                if kind not in kinds:
+                    continue
+                if kind == "report-copy":
+                    stop = report_copy_match(name, base_id, kinds, copy_stops)
+                    if stop is None:
+                        continue
+                    shown_suffix, what = name[len(base_id):], what.replace("<stop>", stop)
+                elif not pattern.fullmatch(name, len(base_id)):
+                    continue
+                found_reasons.append((where, name, f"id {name}: the windmill engine builds {what} under the id {base_id} + {shown_suffix}, "
+                                                   f"which is this id ({base_id} is at {base_where}), so the two ids build as one module id"))
+                break
     return found_reasons
 
 
@@ -475,7 +528,7 @@ def check_engine_ids(doc):
             why = engine_id_reason(name)
             if why:
                 problems.append(reason(rule, where, f"id {name}: {why}"))
-    for where, _, text in windmill_suffix_reasons(entries):
+    for where, _, text in windmill_suffix_reasons(entries, report_copy_stops(doc)):
         problems.append(reason(rule, where, text))
     return problems
 
