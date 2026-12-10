@@ -37,6 +37,7 @@ It reviews one pull request at one head commit and reports defects. Each finding
 
 ## What a round costs
 
-About $1.10 to $1.30 per review on Opus, plus a few cents per case for grading. This is the planning
-estimate that sizes the cap, not a measurement: the measured round 1 cost, $0.50 per case on Opus, is in `README.md`.
+The cap was sized from the cost of the live review agent's full Opus review, $1.10 to $1.30 per pull request,
+plus a few cents per case for grading. The eval reviewer has fewer rules and reads less, so round 1 measured
+$0.50 per case on Opus and $0.26 on Sol (see `README.md`).
 Round 1 is one review per case, with a cap of $40 for the whole round.
