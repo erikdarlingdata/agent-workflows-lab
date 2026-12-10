@@ -1277,6 +1277,55 @@ class StartRunDecision(unittest.TestCase):
         self.assertTrue(run.seen["Start run, failed"]["executed"])
 
 
+LOOP_DOC = {"schema": 1, "workflow": "loop-items", "trigger": {"poll_minutes": 5, "manual": True}, "input": ["xs"],
+            "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key"},
+            "parts": [{"id": "w", "step": "oncall-window"},
+                      {"id": "each", "for_each": "$run.xs", "as": "x", "do": [
+                          {"id": "a", "step": "oncall-submit", "in": "x"},
+                          {"id": "b", "step": "oncall-write-report", "in": {"v": "x.items"}}]}],
+            "report": [{"id": "rep", "step": "investigation-report"}]}
+
+
+def loop_bodies(items, doc=LOOP_DOC):
+    """The bodies that the two steps of the loop got, for a list `items` in the input of the run."""
+    calls = []
+
+    def step(name, body):
+        calls.append((name, copy.deepcopy(body)))
+        return copy.deepcopy(GO)
+
+    n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42").run(start="Run by webhook", item={"body": {"xs": items}})
+    return [body for name, body in calls if name == "oncall-submit"], [body for name, body in calls if name == "oncall-write-report"]
+
+
+class LoopItems(unittest.TestCase):
+    """An element of a loop's list reaches the steps as it is, whether the list holds texts or objects (the wrap of generate.ITEM_FIELD)."""
+
+    def test_a_list_of_texts_gives_each_step_the_text(self):
+        whole, field = loop_bodies(["blocking", "jobs"])
+        self.assertEqual(whole, ["blocking", "jobs"])
+        self.assertEqual(field, [{}, {}])  # a text has no `items`: the key is left out
+
+    def test_a_list_of_objects_gives_each_step_the_object_even_when_its_only_key_is_items(self):
+        whole, field = loop_bodies([{"items": "x"}, {"items": "y", "more": 1}, {"id": 3}])
+        self.assertEqual(whole, [{"items": "x"}, {"items": "y", "more": 1}, {"id": 3}])
+        self.assertEqual(field, [{"v": "x"}, {"v": "y"}, {}])
+
+    def test_the_records_of_the_loop_hold_the_element_itself(self):
+        for items in (["a", "b"], [{"items": "a"}, {"items": "b"}]):
+            doc = copy.deepcopy(LOOP_DOC)
+            doc["report"][0]["in"] = "each"
+            calls = []
+
+            def step(name, body):
+                calls.append((name, copy.deepcopy(body)))
+                return copy.deepcopy(GO)
+
+            n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42").run(start="Run by webhook", item={"body": {"xs": items}})
+            with self.subTest(items=items):
+                self.assertEqual([r["x"] for r in body_of(calls, "investigation-report")], items)
+
+
 class OfflineEvaluator(unittest.TestCase):
     def test_last_reads_the_last_item_of_a_node_and_throws_for_a_node_that_did_not_run(self):
         # the generated export reads `$('Wait for approval').last()`, which the offline run never reaches (it ends before the Wait)

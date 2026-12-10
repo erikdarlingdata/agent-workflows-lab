@@ -84,6 +84,7 @@ REFUSED_STATUS = "$json.output?.status ?? $json.status ?? 'error'"
 CHECKED = f"$json.refused !== {json.dumps(BODY_TOO_LARGE)} && $json.output?.outcome !== {json.dumps(BODY_TOO_LARGE)}"
 ENTRY_KEYS = ("id", "step", "tool", "for_each", "in", "when", "on_false", "tries", "as", "do", "key", "collect", "effect")
 LEDGER_FAILED = "ledger_failed"  # the stop outcome of a ledger call of an effect that was refused (GW31), as interpreter.py and the on-call driver word it
+ITEM_FIELD = "value"  # the field that holds a loop's element in the items that Split Out and Loop Over Items pass (see `loop`)
 ALREADY_SUCCEEDED = "already_succeeded"  # start_run's decision for a run key that already ended as succeeded (GW35)
 
 
@@ -222,7 +223,7 @@ class Builder:
         head, *fields = text.split(".")
         tail = "".join("?." + field for field in fields)
         if head == scope.as_name:
-            return f"$('{scope.loop}, loop').item.json{tail}"
+            return f"$('{scope.loop}, loop').item.json.{ITEM_FIELD}{tail}"
         base = self.answer_of(head, scope.reads_item(head))
         if self.kinds.get(head) == "for_each":
             base = f"{base}?.{head}"
@@ -487,7 +488,10 @@ class Builder:
 
     def loop(self, entry, frontier, scope, context):
         name, as_name = entry["id"], entry["as"]
-        listing = self.set_node(f"{name}, list", [("items", expression(self.path(entry["for_each"], scope) + " ?? []"), "array")])
+        # Every element is wrapped as {value: element} before the Split Out, and every read of the `as` name goes through `.value`.
+        # Without the wrap, Split Out gives an element that is a bare value (a text of a list of texts) as {items: <the text>}, which
+        # a read of the item cannot tell from an object element whose only key is `items`. The wrap is exact for every list (#148 8c).
+        listing = self.set_node(f"{name}, list", [("items", expression("(" + self.path(entry["for_each"], scope) + f" ?? []).map((element) => ({{ {ITEM_FIELD}: element }}))"), "array")])
         usable = "Array.isArray($json.items) && $json.items.length > 0"
         if "when" in entry:
             usable = self.continued(entry["when"], scope) + " && " + usable
@@ -500,7 +504,7 @@ class Builder:
         loop = self.add(f"{name}, loop", "n8n-nodes-base.splitInBatches", 3, {"batchSize": 1, "options": {}})
         self.wire([(split, 0)], loop)
         inner = Scope(name, as_name)
-        rows = [(as_name, expression(f"$('{name}, loop').item.json"), "object")]
+        rows = [(as_name, expression(f"$('{name}, loop').item.json.{ITEM_FIELD}"), "object")]
         record = f"{name}, record"
         self.kinds[name] = "for_each"
         end = self.entries(entry["do"], [(loop, 1)], inner, ("loop", record))
