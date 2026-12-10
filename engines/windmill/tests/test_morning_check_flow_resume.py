@@ -36,6 +36,7 @@ from flow_support import (
     PLANTS,
     REFUSED,
     ROOT,
+    SIZE_COUNTED,
     Threw,
     WALK_WINDOW,
     Walk,
@@ -132,6 +133,14 @@ class ResumeCheck(unittest.TestCase):
     SETUP_LATER = check_answer("precondition", reasons=["test: the approver key file cannot be read"])
     COUNTED = check_answer("ok", True, claims={"sub": "test-approver"})
     FAILED = {"status": "error", "continue": False, "error": "the runner did not answer: TimeoutError"}
+    # GW28 and GW29 of #243: an answer refused for its size before the check ran. The 413 of the runner carries `refused`, and
+    # the refusal of runner_step.py for the limit of a built flow carries the outcome of its output. A 413 with no marker is any
+    # other answer with no output, a check that gave no answer.
+    RUNNER_413 = {"status": "error", "continue": False, "refused": "body_too_large",
+                  "error": "the body is over 20000 bytes (max_body_bytes of the runner config)"}
+    NOT_SENT = {"status": "error", "continue": False, "output": {"outcome": "body_too_large"},
+                "error": "a body of 30617 bytes is over max_body_bytes (20000): not sent"}
+    UNMARKED_413 = {k: v for k, v in RUNNER_413.items() if k != "refused"}
     # (name, the rounds as (body, answer of the runner, wait_until passed), the round whose check decide gets, or None).
     CASES = [
         ("no call came in: a user cancelled the first wait, and the deadline job the last, with a setup problem",
@@ -144,6 +153,13 @@ class ResumeCheck(unittest.TestCase):
         ("a call whose check counted", [(CALL, SETUP, False), (CALL, COUNTED, False)], 1),
         ("the last call got no answer of check-resume, as n8n gives null for it",
          [(CALL, SETUP, False), (CALL, FAILED, False), (CANCELLED, SETUP_LATER, True)], 1),
+        ("a refused call, then a call that the runner refused for its size with a 413, then the cancel of the deadline job",
+         [(CALL, REFUSED, False), (CALL, RUNNER_413, False), (CANCELLED, SETUP_LATER, True)], 0),
+        ("a refused call, then a call not sent for its size, then the cancel of the deadline job",
+         [(CALL, REFUSED, False), (CALL, NOT_SENT, False), (CANCELLED, SETUP_LATER, True)], 0),
+        ("a call that the runner refused for its size, at wait_until", [(CALL, RUNNER_413, True)], None),
+        ("a 413 with no marker is a check that gave no answer, as n8n gives null for it",
+         [(CALL, REFUSED, False), (CALL, UNMARKED_413, False), (CANCELLED, SETUP_LATER, True)], 1),
     ]
     BAD_SIGNATURE = check_answer("ok", reasons=[TokenHeld.GATE.BAD_SIGNATURE])
     NOT_RS256 = check_answer("ok", reasons=["test: the token's header does not say RS256"])
@@ -267,7 +283,7 @@ class ResumeCheck(unittest.TestCase):
     def test_each_plant_of_resume_check_fails_a_case(self):
         changes = {name: change for name, change, _ in PLANTS}
         self.assertEqual(self.failed_cases(FLOW), [])
-        for name in (LAST_ROUND_ALWAYS, KEY_DROPPED, FIRST_CALL, CANCEL_COUNTED):
+        for name in (LAST_ROUND_ALWAYS, KEY_DROPPED, FIRST_CALL, CANCEL_COUNTED, SIZE_COUNTED):
             with self.subTest(plant=name):
                 self.assertNotEqual(self.failed_cases(plant(changes[name])), [], f"no case fails on: {name}")
 
