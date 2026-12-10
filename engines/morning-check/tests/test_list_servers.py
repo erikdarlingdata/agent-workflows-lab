@@ -1,15 +1,14 @@
 """Test of list_servers.py (morning-check-list-servers, #168): every case in cases/list_servers, the rules a case cannot show,
-the parity rows against the wirings (n8n on the nights of engines/lite-replay, LangGraph on lab-night-1 in test_offline.py), and a planted defect for each rule.
+the rows of each night of engines/lite-replay, and a planted defect for each rule.
 
     python engines/morning-check/tests/test_list_servers.py
 
-The parity rows read each wiring's own text, not a copy of it: the expressions of the n8n workflow
-run under node (a test that finds no node skips, and prints the skip), and LangGraph's row is in
+The n8n half of the parity rows is gone with the hand export (#148 part 9 step L5b): no wiring parses the list in JavaScript any more, and the
+generated n8n export runs this step through the runner (engines/n8n/tests/test_generated_parity.py checks its rows). LangGraph's row is in
 engines/langgraph/tests/test_offline.py, where the graph reads the same night over MCP.
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,8 +24,6 @@ import mc_common  # noqa: E402
 CONFIG = mc_common.load_config()
 ROOT = cb.MC.parents[1]
 NIGHTS = ROOT / "engines" / "lite-replay" / "nights"
-N8N = json.loads((ROOT / "engines" / "n8n" / "workflows" / "morning-check.json").read_text(encoding="utf-8"))
-NODE = shutil.which("node")
 TOKEN = "test-lite-token-168"
 
 
@@ -144,57 +141,18 @@ class Rules(unittest.TestCase):
         self.assertEqual((code, out["status"], len(out["rows"])), (0, "ok", len(CONFIG["expected_collectors"])))
 
 
-def js(expr, **variables):
-    """The value of a JavaScript expression of a wiring, under node, with the variables named. None for undefined."""
-    script = ("const d = JSON.parse(require('fs').readFileSync(0, 'utf8'));"
-              "const f = new Function(...Object.keys(d.vars), 'return (' + d.expr + ');');"
-              "console.log(JSON.stringify(f(...Object.values(d.vars)) ?? null));")
-    r = subprocess.run([NODE, "-e", script], input=json.dumps({"expr": expr, "vars": variables}).encode(), capture_output=True)
-    if r.returncode != 0:
-        raise AssertionError(r.stderr.decode("utf-8", "replace")[-300:])
-    return json.loads(r.stdout.decode("utf-8"))
-
-
 def night_list(night):
     """The answer of list_servers that the replay of the night gives."""
     return json.loads((NIGHTS / night / "list_servers.json").read_text(encoding="utf-8"))["_"]
 
 
-def pairs(servers):
-    return [(s["server"], s["display_name"]) for s in servers]
-
-
-def n8n_servers(answer):
-    """The servers that the n8n workflow reads from the answer: "Servers listed?" must say yes, "Servers" splits the field it
-    names, and "Server rows" reads server and display_name of each item (n8n gives the text block with its text read as JSON)."""
-    node = {n["name"]: n["parameters"] for n in N8N["nodes"]}
-    item = {"content": [{"type": "text", "text": answer}]}
-    condition = node["Servers listed?"]["conditions"]["conditions"][0]["leftValue"]
-    assert condition.startswith("={{ ") and condition.endswith(" }}"), condition
-    if js(condition[4:-3], **{"$json": item}) is not True:
-        return None
-    assert node["Servers"]["fieldToSplitOut"] == "content[0].text.servers"
-    rows = item["content"][0]["text"]["servers"]
-    wanted = {a["name"]: a["value"] for a in node["Server rows"]["assignments"]["assignments"]}
-    assert wanted["server"] == "={{ $json.server_name }}" and wanted["display_name"] == "={{ $json.display_name }}"
-    return [(js(wanted["server"][4:-3], **{"$json": r}), js(wanted["display_name"][4:-3], **{"$json": r})) for r in rows]
-
-
-@unittest.skipIf(NODE is None, "node is not on the PATH, so the expressions of the n8n workflow cannot run")
-class Parity(unittest.TestCase):
-    """The server list of the step equals what the n8n workflow parses today, on each night of the replay (#148 part 2a). The Windmill flow parses nothing in JavaScript: the runner step runs list_servers.py."""
+class Nights(unittest.TestCase):
+    """The rows of the step on each night of the replay (#148 part 2a). No wiring parses the list in JavaScript any more: the generated n8n export, the Windmill flow and LangGraph all run list_servers.py through the runner step."""
 
     def nights(self):
         found = sorted(p.name for p in NIGHTS.iterdir() if (p / "list_servers.json").is_file())
         self.assertGreaterEqual(len(found), 2)
         return found
-
-    def test_the_step_and_the_n8n_workflow_read_the_same_servers_on_each_night(self):
-        for night in self.nights():
-            with self.subTest(night=night):
-                out = list_servers.run({"list": night_list(night), "collectors": ["deadlocks"]}, CONFIG)
-                self.assertEqual(out["status"], "ok")
-                self.assertEqual(pairs(out["servers"]), n8n_servers(night_list(night)))
 
     def test_the_rows_of_each_night_are_the_servers_times_the_collectors(self):
         for night in self.nights():
@@ -203,14 +161,6 @@ class Parity(unittest.TestCase):
                 out = list_servers.run({"list": night_list(night)}, CONFIG)
                 self.assertEqual([(r["server"], r["collector"]) for r in out["rows"]],
                                  [(s, c) for s in names for c in CONFIG["expected_collectors"]])
-
-    def test_a_wiring_that_read_another_list_would_differ(self):
-        # The row reads what it compares: a night with one server fewer is not the list of the workflow.
-        night = self.nights()[0]
-        answer = night_list(night)
-        fewer = {**answer, "servers": answer["servers"][:-1]}
-        out = list_servers.run({"list": fewer, "collectors": ["deadlocks"]}, CONFIG)
-        self.assertNotEqual(pairs(out["servers"]), n8n_servers(answer))
 
 
 # Each plant: what it breaks, the text it replaces in list_servers.py, the text that stands in, and the check that must fail:

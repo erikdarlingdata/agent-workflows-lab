@@ -13,10 +13,9 @@ engines/langgraph/tests/test_oncall_parity.py, imported, not copied:
 * a null body key equals an absent key (a path to a step that did not run leaves its key out, and each step reads an absent key as null:
   investigation-report's `investigation` and `number_check`), and the driver's free-text `message` is not compared.
 
-The run key is `n8n:<execution_id>` here and `step-runner:<execution_id>` in the rows (the one allowed difference, as in
-test_oncall_workflow.py). driver-already-succeeded runs through the export too (GW35): start_run's decision ends the run with no later
-call and no finish_run. The committed export must equal generate() of the file, and the hand wiring engines/n8n/workflows/oncall.json
-stays the default of test_oncall_workflow.py (part 9 removes it).
+The run key is `n8n:<execution_id>` here and `step-runner:<execution_id>` in the rows (the one allowed difference between the export
+and the reference driver). driver-already-succeeded runs through the export too (GW35): start_run's decision ends the run with no later
+call and no finish_run. The committed export must equal generate() of the file.
 """
 import copy
 import json
@@ -224,7 +223,7 @@ class Rows(Folder):
 
     def test_a_submit_that_the_runner_timed_out_stops_with_the_runner_made_stop_and_keeps_the_key_begun(self):
         """The runner's 504 (output null): n8n reads its body as the answer, so the run sends finish_run failed with the runner-made stop
-        and no finish_step. The reference driver raises on it (the same end as test_oncall_workflow.py keeps)."""
+        and no finish_step. The reference driver raises on it (the same end)."""
         ledger = d.LedgerStub()
         got, seen = play(lg.case_named("submitted-report"), ledger=ledger, overrides={"oncall-submit": TIMED_OUT})
         self.assertEqual([c["call"]["call"] for c in got["ledger"]], ["start_run", "begin_step", "finish_run"])
