@@ -72,6 +72,7 @@ class LedgerStub:
         self.runs = {}
         self.failing = set()  # the names of calls that raise an error, for a test of a ledger that is down
         self.steps = {}
+        self.answering = {}  # call name -> the answer that the ledger gives instead, with no error raised (a refusal that is an answer)
 
     def advance(self, seconds):
         self.now += seconds
@@ -81,7 +82,7 @@ class LedgerStub:
         try:
             if body["call"] in self.failing:
                 raise LedgerError("50000 the ledger is down")
-            answer = getattr(self, "do_" + body["call"])(body)
+            answer = copy.deepcopy(self.answering[body["call"]]) if body["call"] in self.answering else getattr(self, "do_" + body["call"])(body)
         except LedgerError as e:
             self.calls.append({"call": body, "answer": {"status": "error", "message": str(e)}})
             raise
@@ -282,8 +283,14 @@ def run_flow(env, ledger, execution_id, plants=()):
         run["outcome"] = outcome
         if not state["started"]:
             return run  # a stop before the claim answered claimed: there is no run row to end
-        if ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": run_status}) is not None:
+        answer = ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": run_status})
+        # The answer is read, as the answer of change-review's cr_ledger.read_answer is: anything but {status: ok} is a refusal.
+        ended = answer is not None if "finish_run_refusal_ignored" in plants else isinstance(answer, dict) and answer.get("status") == "ok"
+        if ended:
             run["run_status"] = run_status
+        else:
+            run["outcome"] = "ledger_failed"  # the run row is not known to have ended: no run status is recorded
+            run["message"] = f"finish_run {run_status} was not answered ok, so the run status is not recorded"
         return run
 
     def stop(out):

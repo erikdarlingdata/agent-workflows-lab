@@ -74,7 +74,7 @@ class TheNote(unittest.TestCase):
         self.assertEqual((out["outcome"], out["written"]), ("write_failed", []))
         self.assertEqual([p.name for p in self.folder.iterdir()], [f"{cc.KEY}.md"])
 
-    def test_the_file_is_written_whole_to_a_temporary_name_before_it_is_moved(self):
+    def test_the_file_is_written_whole_to_a_temporary_name_of_this_call_before_it_is_moved(self):
         seen = []
         real = os.replace
 
@@ -83,45 +83,93 @@ class TheNote(unittest.TestCase):
             real(src, dst)
         with mock.patch.object(cr_write_note.os, "replace", replace):
             self.write()
-        self.assertEqual(seen[0], (f"{cc.KEY}.md.tmp", MARKDOWN[:10], False))
+        name, head, final_there = seen[0]
+        self.assertRegex(name, rf"^{cc.KEY}\.md\.{os.getpid()}\.[0-9a-f]{{8}}\.tmp$")
+        self.assertEqual((head, final_there), (MARKDOWN[:10], False))
 
-    def leave_temporary_files(self):
-        """The state of a call that died after writing both temporary files and before moving them: the pair of an earlier call."""
+    def leave_temporary_files(self, md="claim A md\n", js='{"claim": "A"}'):
+        """The state of a claim that died after it wrote its temporary files under the fixed names of the old code, or that is still
+        writing them: the files of another claim of this key. No call of this step may read, move, change or remove them."""
         self.folder.mkdir()
-        (self.folder / f"{cc.KEY}.md.tmp").write_text(MARKDOWN, encoding="utf-8")
-        (self.folder / f"{cc.KEY}.json.tmp").write_text(json.dumps(NOTE), encoding="utf-8")
+        (self.folder / f"{cc.KEY}.md.tmp").write_text(md, encoding="utf-8")
+        (self.folder / f"{cc.KEY}.json.tmp").write_text(js, encoding="utf-8")
+        return {name: (self.folder / name).read_bytes() for name in (f"{cc.KEY}.md.tmp", f"{cc.KEY}.json.tmp")}
 
-    def test_an_already_done_answer_with_the_final_files_missing_moves_the_temporary_pair_and_writes_nothing_new(self):
-        self.leave_temporary_files()
-        out = self.write({**DOC, "already_done": True, "markdown": "# Another text\n"})
-        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, "already_noted"))
-        self.assertEqual(out["written"], [f"{cc.KEY}.md", f"{cc.KEY}.json"])
-        self.assertEqual((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8"), MARKDOWN)
-        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), [f"{cc.KEY}.json", f"{cc.KEY}.md"])
+    def temporary_files_are_as_left(self, left):
+        self.assertEqual({name: (self.folder / name).read_bytes() for name in left}, left)
 
-    def test_an_already_done_answer_removes_a_temporary_file_only_when_its_final_file_is_there(self):
-        self.leave_temporary_files()
+    def test_an_already_done_answer_makes_no_final_file_from_a_temporary_pair_that_may_be_another_claims(self):
+        left = self.leave_temporary_files()
+        out = self.write({**DOC, "already_done": True, "markdown": "# Claim B text\n"})
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("ok", True, "already_noted", []))
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), sorted(left))
+        self.temporary_files_are_as_left(left)
+        for kind in ("md", "json"):
+            self.assertEqual(len([r for r in out["reasons"] if f"{cc.KEY}.{kind} is not there" in r]), 1, out["reasons"])
+
+    def test_an_already_done_answer_does_not_turn_a_truncated_temporary_file_into_the_missing_final_file(self):
+        left = self.leave_temporary_files(js='{"server": "lab-f", "change_k')  # the json copy that a crash cut short
         (self.folder / f"{cc.KEY}.md").write_text("final\n", encoding="utf-8")
         out = self.write({**DOC, "already_done": True})
-        self.assertEqual((out["outcome"], out["written"]), ("already_noted", [f"{cc.KEY}.json"]))
+        self.assertEqual((out["status"], out["outcome"], out["written"]), ("ok", "already_noted", []))
+        self.assertFalse((self.folder / f"{cc.KEY}.json").exists())
         self.assertEqual((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8"), "final\n")
-        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), [f"{cc.KEY}.json", f"{cc.KEY}.md"])
-        out = self.write({**DOC, "already_done": True})
-        self.assertEqual((out["outcome"], out["written"]), ("already_noted", []))
+        self.temporary_files_are_as_left(left)
+        self.assertEqual(len([r for r in out["reasons"] if "is not there" in r]), 1, out["reasons"])
+        self.assertIn(f"{cc.KEY}.json is not there", out["reasons"][0])
 
-    def test_an_already_done_answer_with_no_copy_to_move_is_write_failed_and_moves_nothing(self):
-        self.folder.mkdir()
-        (self.folder / f"{cc.KEY}.md.tmp").write_text(MARKDOWN, encoding="utf-8")  # the md copy is the only one of its kind
-        out = self.write({**DOC, "already_done": True})
-        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("error", False, "write_failed"))
-        self.assertEqual([p.name for p in self.folder.iterdir()], [f"{cc.KEY}.md.tmp"])
-
-    def test_a_note_that_is_there_removes_the_leftover_temporary_file_of_a_final_file_that_is_there(self):
+    def test_an_already_done_answer_with_both_files_there_answers_so_and_leaves_every_temporary_file_alone(self):
         self.write()
-        (self.folder / f"{cc.KEY}.md.tmp").write_text("old\n", encoding="utf-8")
+        (self.folder / f"{cc.KEY}.md.tmp").write_text("another claim's\n", encoding="utf-8")
+        before = {p.name: p.read_bytes() for p in self.folder.iterdir()}
+        out = self.write({**DOC, "already_done": True})
+        self.assertEqual((out["status"], out["outcome"], out["written"], out["reasons"]), ("ok", "already_noted", [], ["both files of the note are there"]))
+        self.assertEqual({p.name: p.read_bytes() for p in self.folder.iterdir()}, before)
+
+    def test_a_temporary_file_of_another_name_is_left_alone_and_the_note_is_written_beside_it(self):
+        left = self.leave_temporary_files(md="planted md\n", js="planted json")
+        out = self.write()
+        self.assertEqual((out["status"], out["outcome"], out["written"]), ("ok", "noted", [f"{cc.KEY}.md", f"{cc.KEY}.json"]))
+        self.assertEqual((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8"), MARKDOWN)
+        self.assertEqual(json.loads((self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8")), NOTE)
+        self.temporary_files_are_as_left(left)
+        self.assertEqual(len(list(self.folder.iterdir())), 4)
+
+    def test_a_note_that_is_there_leaves_a_temporary_file_of_another_claim_alone(self):
+        self.write()
+        (self.folder / f"{cc.KEY}.md.tmp").write_text("another claim's\n", encoding="utf-8")
         out = self.write()
         self.assertEqual(out["outcome"], "already_noted")
+        self.assertEqual((self.folder / f"{cc.KEY}.md.tmp").read_text(encoding="utf-8"), "another claim's\n")
+
+    def test_the_temporary_file_is_created_exclusively_so_an_existing_file_of_its_name_is_never_opened(self):
+        self.folder.mkdir()
+        taken = self.folder / "taken.tmp"
+        taken.write_text("not this call's\n", encoding="utf-8")
+        with mock.patch.object(cr_write_note, "tmp_name", lambda final: taken):
+            out = self.write()
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("error", False, "write_failed"))
+        self.assertEqual(taken.read_text(encoding="utf-8"), "not this call's\n")
+        self.assertEqual([p.name for p in self.folder.iterdir()], ["taken.tmp"])
+
+    def test_a_claim_whose_move_comes_after_another_claim_placed_the_files_is_not_write_failed(self):
+        # Claim B (same key, a stale take over) writes and places both files between claim A's write and A's os.replace.
+        real = os.replace
+        state = {"b_ran": False}
+
+        def replace(src, dst):
+            if not state["b_ran"]:
+                state["b_ran"] = True
+                placed = cr_write_note.settle(cr_write_note.cr.note_paths(cc.SERVER, cc.KEY, self.dir),
+                                              {"md": "# Claim B\n", "json": json.dumps({**NOTE, "verdict": "claim b"}) + "\n"})
+                self.assertEqual(len(placed), 2)
+            real(src, dst)
+        with mock.patch.object(cr_write_note.os, "replace", replace):
+            out = self.write()
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, "noted"))
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), [f"{cc.KEY}.json", f"{cc.KEY}.md"])
+        json.loads((self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8"))  # whole, whichever claim's it is
+        self.assertTrue((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8").endswith("\n"))
 
     def test_a_server_name_never_makes_a_path(self):
         for server in ("..", ".", "a/b", "a\\b", "x:y"):
@@ -144,7 +192,8 @@ class TheNote(unittest.TestCase):
         for doc in ({}, {**DOC, "change_key": "AB" * 32, "note": {**NOTE, "change_key": "AB" * 32}},
                     {**DOC, "change_key": "ab" * 31, "note": {**NOTE, "change_key": "ab" * 31}}, {**DOC, "note": {**NOTE, "change_key": "cd" * 32}},
                     {**DOC, "note": {**NOTE, "server": "other"}}, {**DOC, "note": []}, {**DOC, "markdown": " "}, {**DOC, "markdown": 1},
-                    {**DOC, "x": 1}):
+                    {**DOC, "x": 1},
+                    *({**DOC, "change_key": hostile, "note": {**NOTE, "change_key": hostile}} for hostile in cc.HOSTILE_KEYS)):
             with self.subTest(doc=str(doc)[:60]):
                 out = self.write(doc)
                 self.assertEqual((out["status"], out["continue"], out["outcome"]), ("precondition", False, "bad_input"))
@@ -177,25 +226,33 @@ class Plants(unittest.TestCase):
                 raise ValueError("server must be a server name")
             return server
 
-        def removes_the_only_copy(paths):
-            for kind in ("md", "json"):
-                if cr_write_note.tmp_of(paths[kind]).exists():
-                    cr_write_note.tmp_of(paths[kind]).unlink()
-            return []
+        def fixed_tmp_name(final):
+            return final.with_name(final.name + ".tmp")
 
-        def moves_what_it_can(paths):
+        def moves_the_temporary_pair(paths):
+            """The old already_done: each missing final file is made from the temporary file of the fixed name."""
             placed = []
             for kind in ("md", "json"):
-                if not paths[kind].exists() and cr_write_note.tmp_of(paths[kind]).exists():
-                    os.replace(cr_write_note.tmp_of(paths[kind]), paths[kind])
+                tmp = paths[kind].with_name(paths[kind].name + ".tmp")
+                if not paths[kind].exists() and tmp.exists():
+                    os.replace(tmp, paths[kind])
                     placed.append(paths[kind].name)
-            if len(placed) < 2:
-                raise FileNotFoundError("a file is missing")
-            return placed
+            return [f"moved {', '.join(placed)}"] if placed else ["both files of the note are there"]
 
+        def removes_the_temporary_files(paths):
+            for kind in ("md", "json"):
+                tmp = paths[kind].with_name(paths[kind].name + ".tmp")
+                if tmp.exists():
+                    tmp.unlink()
+            return real_reasons(paths)
+
+        def opens_for_write(path, mode, **kwargs):
+            return open(path, "w", **kwargs)
+
+        real_reasons = cr_write_note.already_done_reasons
         plants = [
             ("the files are written to the final names", mock.patch.object(cr_write_note, "settle", final_names_written_directly),
-             "test_the_file_is_written_whole_to_a_temporary_name_before_it_is_moved"),
+             "test_the_file_is_written_whole_to_a_temporary_name_of_this_call_before_it_is_moved"),
             ("the files are written to the final names (crash)", mock.patch.object(cr_write_note, "settle", final_names_written_directly),
              "test_a_crash_before_the_move_leaves_no_file_under_the_final_name"),
             ("a note that is there is replaced", mock.patch.object(cr_write_note, "settle", replaces_a_note),
@@ -204,15 +261,21 @@ class Plants(unittest.TestCase):
              "test_a_note_that_is_there_is_kept_and_the_answer_is_already_noted"),
             ("the server is the folder name as it is", mock.patch.object(cr_write_note.cr, "folder_of", folder_is_the_raw_name),
              "test_a_server_name_never_makes_a_path"),
-            ("the temporary files are removed before they are moved", mock.patch.object(cr_write_note, "recover", removes_the_only_copy),
-             "test_an_already_done_answer_with_the_final_files_missing_moves_the_temporary_pair_and_writes_nothing_new"),
-            ("the stale temporary file of a final file that is there is kept", mock.patch.object(cr_write_note, "clear_stale", lambda paths: None),
-             "test_an_already_done_answer_removes_a_temporary_file_only_when_its_final_file_is_there"),
-            ("a short pair is half moved", mock.patch.object(cr_write_note, "recover", moves_what_it_can),
-             "test_an_already_done_answer_with_no_copy_to_move_is_write_failed_and_moves_nothing"),
-            ("a leftover temporary file is kept", mock.patch.object(cr_write_note, "clear_stale", lambda paths: None),
-             "test_a_note_that_is_there_removes_the_leftover_temporary_file_of_a_final_file_that_is_there"),
+            ("an already_done answer makes the final files from the temporary pair", mock.patch.object(cr_write_note, "already_done_reasons", moves_the_temporary_pair),
+             "test_an_already_done_answer_makes_no_final_file_from_a_temporary_pair_that_may_be_another_claims"),
+            ("an already_done answer makes a final file from a truncated temporary file", mock.patch.object(cr_write_note, "already_done_reasons", moves_the_temporary_pair),
+             "test_an_already_done_answer_does_not_turn_a_truncated_temporary_file_into_the_missing_final_file"),
+            ("an already_done answer removes the temporary files", mock.patch.object(cr_write_note, "already_done_reasons", removes_the_temporary_files),
+             "test_an_already_done_answer_with_both_files_there_answers_so_and_leaves_every_temporary_file_alone"),
+            ("the temporary name is the same for every call", mock.patch.object(cr_write_note, "tmp_name", fixed_tmp_name),
+             "test_a_claim_whose_move_comes_after_another_claim_placed_the_files_is_not_write_failed"),
+            ("the temporary name is the same for every call (another claim's file)", mock.patch.object(cr_write_note, "tmp_name", fixed_tmp_name),
+             "test_a_temporary_file_of_another_name_is_left_alone_and_the_note_is_written_beside_it"),
+            ("the temporary file is opened for write, not created", mock.patch.object(cr_write_note, "open", opens_for_write, create=True),
+             "test_the_temporary_file_is_created_exclusively_so_an_existing_file_of_its_name_is_never_opened"),
             ("any text is a change key", mock.patch.object(cr_write_note.cr, "CHANGE_KEY", re.compile(".+")),
+             "test_an_input_that_is_not_valid_writes_nothing"),
+            ("a change key is read by its prefix", mock.patch.object(cr_write_note.cr, "CHANGE_KEY", cc.PrefixOnly(cr_write_note.cr.CHANGE_KEY)),
              "test_an_input_that_is_not_valid_writes_nothing"),
         ]
         for description, patch, method in plants:

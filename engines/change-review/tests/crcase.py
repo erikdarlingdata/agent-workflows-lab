@@ -57,6 +57,19 @@ class FakeLite:
         return [name for name, _ in self.calls]
 
 
+HOSTILE_KEYS = (KEY + "/../../x", KEY + "a")  # a valid key with a tail: re.match accepts both, re.fullmatch neither
+
+
+class PrefixOnly:
+    """A defective copy of a compiled key pattern whose fullmatch is match: a plant for a key check that reads only a prefix."""
+
+    def __init__(self, pattern):
+        self.pattern = pattern
+
+    def fullmatch(self, text):
+        return self.pattern.match(text)
+
+
 def caught(case_class, method, patch):
     """True when the case fails or errors with the plant applied."""
     result = unittest.TestResult()

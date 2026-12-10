@@ -263,8 +263,22 @@ def scenario_already_succeeded(plants=()):
     return problems
 
 
+def scenario_finish_run_refused(plants=()):
+    """A ledger that answers {status: error} for finish_run, an answer and not a raised error: the run is not recorded as ended."""
+    ledger = d.LedgerStub()
+    ledger.answering = {"finish_run": {"status": "error", "message": "50022 the run has a started step"}}
+    row = d.play(NOTED, plants, ledger)
+    problems = []
+    expect(problems, ledger_calls(row)[-1] == "finish_run", f"ledger {ledger_calls(row)}")
+    expect(problems, row["run_status"] is None, f"run status {row['run_status']}")
+    expect(problems, row["outcome"] == "ledger_failed", f"outcome {row['outcome']}")
+    expect(problems, "finish_run" in row.get("message", ""), "no message")
+    return problems
+
+
 # plant name -> (scenario that must catch it)
 PLANTS = {
+    "finish_run_refusal_ignored": scenario_finish_run_refused,
     "bare_run_key": scenario_noted,
     "begin_step_for_too_recent": scenario_too_recent_beside_a_ready_set,
     "held_goes_on": scenario_held,
@@ -323,6 +337,9 @@ class TheEnds(unittest.TestCase):
 
     def test_a_finish_step_that_the_ledger_refuses_ends_ledger_failed_and_sends_finish_run_failed(self):
         self.check(scenario_finish_step_refused)
+
+    def test_a_finish_run_that_the_ledger_answers_with_an_error_is_ledger_failed_and_records_no_run_status(self):
+        self.check(scenario_finish_run_refused)
 
     def test_a_note_step_that_died_with_no_output_sends_no_finish_step_and_the_key_stays_begun(self):
         self.check(scenario_died)

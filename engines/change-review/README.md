@@ -57,10 +57,11 @@ Workflow `change-review`, run key `ledger_run_key`. `start_run` once per run, `b
 | `begin_step` already_done / in_progress | ok, false, `already_reviewed` / `held` (the run ends `incomplete`) |
 | any other ledger answer, a failed call, an answer that is not an object with status ok | error, false, `ledger_failed` |
 | write-note `noted` or `already_noted` | `finish_step` finished |
-| write-note `write_failed` or `bad_input` (known to have written nothing under a final name) | `finish_step` failed |
+| write-note `write_failed` or `bad_input` (known to have left no complete note and none of its temporary files: after `write_failed` one final file may be there, and a rerun places the other) | `finish_step` failed |
 | a step that gave no output, a crash, a timeout or any other answer | no `finish_step`: the key stays begun for the reaper |
 | a `finish_step` that was not answered ok | `ledger_failed`, then `finish_run` `failed` (#193). The step key stays started for the reaper: error 50022 refuses only `succeeded` and `incomplete` while a step is begun |
-| `begin_step` already_done, final note files missing | `change-review-write-note` with `already_done` true moves the `.tmp` pair to the final names with `os.replace`, and removes a `.tmp` file only when its final file is there |
+| a `finish_run` that was not answered ok | `ledger_failed` with no run status recorded: the flow's outcome is `ledger_failed` and its run status stays empty, never the word that was sent (`after_finish_run`, #191). The run report is written before `finish_run`, so it holds the outcome of the run, not this refusal |
+| `begin_step` already_done, final note files missing | `change-review-write-note` with `already_done` true makes no final file from any `.tmp` file, moves, removes and makes no `.tmp` file, and answers ok, `already_noted`, with a reason line for each final file that is not there (as on-call `already_reported`, #193) |
 
 For `finish_run` the outcomes of the sets go to `ledger_step.pick_run_status` as they are, with the words of #147 section 2. `ledger_step.CLEAN_OUTCOMES["change-review"]` is `noted`, `already_noted`, `already_reviewed`, `too_recent` and `no_change`: every outcome clean ends the run `succeeded`. `ledger_step.INCOMPLETE_OUTCOMES["change-review"]` is `held` (a stop because another run holds the set, as `claim_refused` is for on-call): a run with a `held` set and no failure ends `incomplete`. Any failure word (`changes_not_watched`, `ledger_failed`, `write_failed`, `bad_input`, `step_failed`), an empty list and a word of no table end it `failed`, and a failure beats `held`.
 

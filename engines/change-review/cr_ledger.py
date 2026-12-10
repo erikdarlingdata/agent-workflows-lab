@@ -11,13 +11,14 @@ The calls, in order (workflow `change-review`, the run key of cr_run_window `led
                  the note files are named by the key and are never replaced (cr_write_note). go goes on. already_done ends the set as
                  already_reviewed, in_progress as held (the run ends incomplete). Any other answer, stale included, is ledger_failed.
     finish_step  once per begun set, after cr_write_note answered (finish_step_word): finished after a note that is there (noted,
-                 already_noted), failed only for an answer that is known to have written nothing (write_failed, bad_input), and
+                 already_noted), failed only for an answer that is known to have left no complete note (write_failed, bad_input), and
                  NOTHING for a step that gave no output (it died or timed out, and the files may be half done): the key stays begun,
                  and the reaper frees it after the stale time (components/run-ledger/README.md).
     finish_run   once, after cr_write_run_report. The word is picked by ledger_step.pick_run_status from the outcomes of the run
                  (run_end). A finish_step that the ledger refused or did not answer ends the flow ledger_failed and the flow sends
                  finish_run `failed` (#193): the step key stays started for the reaper, and error 50022 refuses only succeeded and
-                 incomplete while a step is begun, so `failed` is accepted (run-ledger README).
+                 incomplete while a step is begun, so `failed` is accepted (run-ledger README). The answer of finish_run is read too
+                 (after_finish_run): one that is not ok ends the flow ledger_failed with no run status recorded.
 
 Every answer of the ledger is read (read_answer): one that is not an object with status ok is a failure, never a pass.
 """
@@ -73,8 +74,9 @@ def begin_decision(answer):
 
 def finish_step_word(note_answer):
     """`finished`, `failed` or None (send nothing) from the whole answer of cr_write_note, or None when the step gave no output.
-    `failed` only for an outcome that is known to have written nothing under a final name: write_failed (the temporary files of the
-    call are removed) and bad_input (nothing was tried). A runner-made stop (a timeout, a crash, no output) has no outcome of this step,
+    `failed` only for an outcome that is known to have left no complete note and no file of this call under a temporary name:
+    write_failed (the temporary files of the call are removed, but one final file may be there already, and a rerun places the other)
+    and bad_input (nothing was tried). A runner-made stop (a timeout, a crash, no output) has no outcome of this step,
     so the key stays begun."""
     if not isinstance(note_answer, dict):
         return None
@@ -91,6 +93,13 @@ def after_finish_step(answer):
     ledger_failed and sends finish_run `failed` (#193). The step key stays started for the reaper, and the ledger accepts `failed`
     while a step is begun: error 50022 refuses only succeeded and incomplete (run-ledger README)."""
     return None if read_answer(answer) else (LEDGER_FAILED, "failed")
+
+
+def after_finish_run(answer):
+    """None when finish_run was answered ok and the run ended with the word that was sent. Else LEDGER_FAILED ((status, continue,
+    outcome)): the ledger refused the word or did not answer, so the run row is not known to have ended, and the flow reports
+    ledger_failed and records no run status, never the word it sent (#191)."""
+    return None if read_answer(answer) else LEDGER_FAILED
 
 
 def finish_run_input(stop, report, outcomes):

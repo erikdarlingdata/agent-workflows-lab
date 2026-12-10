@@ -27,7 +27,7 @@ class TheCalls(unittest.TestCase):
         body = cr_ledger.begin_step_body("langgraph:e1", cc.KEY, cc.CONFIG)
         self.assertEqual((body["call"], body["step_name"], body["effect_key"], body["stale_after_seconds"], body["take_over_stale"]),
                          ("begin_step", "change-review-note", f"change-review:{cc.KEY}", 1800, 1))
-        for bad in ("x", "AB" * 32, None, 5):
+        for bad in ("x", "AB" * 32, None, 5, *cc.HOSTILE_KEYS):
             with self.subTest(key=bad):
                 with self.assertRaises(ValueError):
                     cr_ledger.effect_key(bad)
@@ -76,6 +76,12 @@ class TheCalls(unittest.TestCase):
         for answer in (None, {}, {"status": "error"}, "ok", {"status": "unavailable"}):
             with self.subTest(answer=answer):
                 self.assertEqual(cr_ledger.after_finish_step(answer), (LEDGER_FAILED, "failed"))
+
+    def test_a_finish_run_that_was_not_answered_ok_is_ledger_failed(self):
+        self.assertIsNone(cr_ledger.after_finish_run({"status": "ok", "changed": 1}))
+        for answer in (None, {}, {"status": "error", "message": "50022"}, "ok", {"status": "unavailable"}, [{"status": "ok"}]):
+            with self.subTest(answer=answer):
+                self.assertEqual(cr_ledger.after_finish_run(answer), LEDGER_FAILED)
 
     def test_finish_run_failed_is_the_end_the_ledger_step_picks_for_a_ledger_failed_stop(self):
         self.assertEqual(cr_ledger.run_end(stop("error", "ledger_failed"), None, None), "failed")
@@ -178,13 +184,18 @@ class Plants(unittest.TestCase):
              "test_every_set_noted_already_reviewed_too_recent_or_without_change_ends_the_run_succeeded", "finish_run_input"),
             ("a held set is sent as noted", lambda stop, report, outcomes: translated(stop, report, outcomes, {"held": "noted"}),
              "test_a_held_set_ends_the_run_incomplete_and_a_failure_beats_it", "finish_run_input"),
+            ("a failed finish_run is not read", lambda answer: None if answer is not None else LEDGER_FAILED,
+             "test_a_finish_run_that_was_not_answered_ok_is_ledger_failed", "after_finish_run"),
+            ("the effect key reads a prefix of the change key", mock.patch.object(cr_ledger.cr, "CHANGE_KEY", cc.PrefixOnly(cr_ledger.cr.CHANGE_KEY)),
+             "test_the_effect_key_is_the_change_key_under_the_workflow_and_the_begin_body_takes_over_a_stale_claim_after_1800_seconds", None),
             ("the effect key has no workflow", lambda change_key: change_key,
              "test_the_effect_key_is_the_change_key_under_the_workflow_and_the_begin_body_takes_over_a_stale_claim_after_1800_seconds", "effect_key"),
         ]
         for description, replacement, method, target in plants:
             with self.subTest(plant=description):
-                self.assertTrue(cc.caught(TheCalls if target != "finish_run_input" else TheEnds, method,
-                                          mock.patch.object(cr_ledger, target, replacement)), f"the planted defect '{description}' passed its case")
+                patch = replacement if target is None else mock.patch.object(cr_ledger, target, replacement)  # None: it is a patch already
+                self.assertTrue(cc.caught(TheCalls if target != "finish_run_input" else TheEnds, method, patch),
+                                f"the planted defect '{description}' passed its case")
 
 
 if __name__ == "__main__":

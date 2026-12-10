@@ -421,6 +421,20 @@ class Plants(unittest.TestCase):
         self.assertIn("finish_run", ledger_calls(row))
         self.assertIsNone(row["run_status"])  # the stub refuses it with 50022, as the ledger does, and the row stays started
 
+    def test_a_finish_run_that_the_ledger_answers_with_an_error_is_ledger_failed_and_records_no_run_status(self):
+        # The refusal is an answer ({status: error}), not a raised error: the run row is not known to have ended (#191).
+        def checks(plants=()):
+            ledger = d.LedgerStub()
+            ledger.answering = {"finish_run": {"status": "error", "message": "50022 the run has a started step"}}
+            row = d.play(d.CASES[0], plants, ledger)
+            self.assertEqual(ledger_calls(row)[-1], "finish_run")
+            self.assertIsNone(row["run_status"])
+            self.assertEqual(row["outcome"], "ledger_failed")
+            self.assertIn("finish_run", row["message"])
+        checks()
+        with self.assertRaises(AssertionError):
+            checks({"finish_run_refusal_ignored"})
+
     def test_a_finish_step_refusal_that_sends_no_finish_run_is_caught_by_the_ledger_failed_case(self):
         with self.assertRaises(AssertionError):
             finish_step_refused(self, {"finish_step_failure_sends_no_finish_run"})
