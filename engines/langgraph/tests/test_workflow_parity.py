@@ -45,8 +45,8 @@ It prints one FLAG line for each point and exits 1 if one fails:
   a fixture with a start_run, gate, write or tool row changed (workflow-plant-night-*, caught by the reach point's reader), and
   the bare fromisoformat in volatile (workflow-plant-volatile-bare-parse), a row moved within one server and a run-level
   call moved in the interpreter's rows, each listed difference and each of its keys taken out of the table, a write body
-  with approvals or history of the wrong id or an unlisted nested key changed, and a finish_run whose report is history's
-  answer (workflow-plant-interpreter-*).
+  with approvals or history of the wrong id or an unlisted nested key changed, and a finish_run with no report or with a
+  stop of error (workflow-plant-interpreter-*).
 """
 
 import argparse
@@ -1032,10 +1032,11 @@ def interpreter_points(fixture_text, case, hand=None):
                          ("write-build-changed", lambda b: {**b, "build": {"planted": True}})]:
         caught = order_problems(fixture_rows, with_change(rows, write, change), INTERPRETER_DIFFERENCES)
         ok &= flag(f"workflow-plant-interpreter-{name}", any(p.startswith(RUN_LEVEL + ":") for p in caught), f"{caught[:1]}")
-    last_history = [{**r, "whole": {**r.get("whole", r["body"]), "report": history.get("answer")}} if is_finish(r) else r
-                    for r in rows]
-    status = run_status_problems(fixture_rows, last_history)
-    ok &= flag("workflow-plant-interpreter-report-last-history", bool(status), f"{status[:1]}")
+    for name, change in [("finish-report-null", {"report": None}),
+                         ("finish-stop-error", {"stop": {"step": write, "status": "error", "outcome": None}})]:
+        status = run_status_problems(fixture_rows, [{**r, "whole": {**r.get("whole", r["body"]), **change}} if is_finish(r)
+                                                    else r for r in rows])
+        ok &= flag(f"workflow-plant-interpreter-{name}", bool(status), f"{status[:1]}")
     across = sorted(rows, key=lambda r: (server_of(r) != "lab-b",))  # lab-b's rows first: the order across servers is free
     ok &= flag("workflow-interpreter-servers-free", not order_problems(fixture_rows, across, INTERPRETER_DIFFERENCES),
                "the rows of lab-b put first still compare equal")
