@@ -531,6 +531,8 @@ class SmokeCases(unittest.TestCase):
         self.assertEqual(self.ledger_bodies(BUILDER.build(named), answers)[1]["report"], history)
         none = copy.deepcopy(DOC)
         del none["ledger"]["report"]
+        # GW25 (#227) refuses a morning-check file with no ledger.report, so the copy takes a name outside REPORT_WORKFLOWS
+        none["workflow"] = "change-review"
         self.assertIsNone(self.ledger_bodies(BUILDER.build(none), answers)[1]["report"])
 
     def test_a_clean_stop_in_parts_followed_by_a_failed_report_write_gives_finish_run_the_failed_write(self):
