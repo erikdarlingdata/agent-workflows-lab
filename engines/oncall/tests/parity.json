@@ -1782,11 +1782,7 @@
        "stderr_tail": ""
       },
       "run_key": "step-runner:<execution_id>",
-      "stop": {
-       "outcome": "submitted",
-       "status": "ok",
-       "step": "oncall-submit"
-      },
+      "stop": null,
       "workflow_name": "oncall"
      }
     }
@@ -3235,6 +3231,30 @@
      },
      "continue": false,
      "step": "investigation-step"
+    },
+    {
+     "answer": {
+      "continue": false,
+      "lite_status": null,
+      "outcome": "investigation_failed",
+      "reasons": [
+       "the investigation stopped with status precondition and did not go on"
+      ],
+      "status": "precondition"
+     },
+     "body": {
+      "investigation": {
+       "continue": false,
+       "cost_usd": null,
+       "messages": [
+        "the component files are not valid: tools.json: correct_investigation_report is not a read: a read tool starts with one of get_, list_; tools.json: correct_investigation_report is not a plain read: its name has correct"
+       ],
+       "result": null,
+       "status": "precondition"
+      }
+     },
+     "continue": false,
+     "step": "oncall-investigation-check"
     }
    ],
    "ledger": [
@@ -3264,7 +3284,7 @@
       "stop": {
        "outcome": "investigation_failed",
        "status": "precondition",
-       "step": "investigation-step"
+       "step": "oncall-investigation-check"
       },
       "workflow_name": "oncall"
      }
@@ -4857,6 +4877,168 @@
     {
      "answer": {
       "continue": true,
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [],
+      "status": "ok"
+     },
+     "body": {
+      "investigation": {
+       "continue": true,
+       "cost_usd": "<normalized>",
+       "duration_ms": "<normalized>",
+       "messages": [],
+       "model": "replay",
+       "num_turns": 4,
+       "result": {
+        "evidence": [
+         {
+          "field": "reports_returned",
+          "tool": "get_blocked_process_reports",
+          "value": 4
+         },
+         {
+          "field": "max_wait_ms",
+          "tool": "get_blocking_stats",
+          "value": 88888
+         }
+        ],
+        "finding_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+        "server": "lab-f",
+        "status": "ok",
+        "summary": "Lite returned 4 blocked process reports for lab-f in the hour before the claim. One session was the head blocker in all of them, sleeping inside an open transaction, and the longest wait was 88888 ms.",
+        "verdict": "real",
+        "window_end": "2026-02-03T14:21:00.000000Z",
+        "window_start": "2026-02-03T13:21:00Z"
+       },
+       "status": "ok",
+       "tool_data": [
+        {
+         "input": {
+          "as_of": "2026-02-03T14:21:00.000000Z",
+          "hours_back": 1,
+          "server_name": "lab-f"
+         },
+         "is_error": false,
+         "result": {
+          "effective_start": "2026-02-03T13:21:00Z",
+          "hours_back": 1,
+          "reports": [
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 68,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:06:20Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 18400
+           },
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 71,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:07:41Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 31900
+           },
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 77,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:09:05Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 67300
+           },
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 83,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:11:30Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 24100
+           }
+          ],
+          "reports_returned": 4,
+          "server": "lab-f",
+          "truncated": false,
+          "window_truncated": false
+         },
+         "tool": "get_blocked_process_reports"
+        },
+        {
+         "input": {
+          "as_of": "2026-02-03T14:21:00.000000Z",
+          "hours_back": 1,
+          "server_name": "lab-f"
+         },
+         "is_error": false,
+         "result": {
+          "distinct_blockers": 1,
+          "hours_back": 1,
+          "max_wait_ms": 67300,
+          "report_count": 4,
+          "server": "lab-f",
+          "top_blocker": {
+           "query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+           "spid": 57
+          }
+         },
+         "tool": "get_blocking_stats"
+        },
+        {
+         "input": {
+          "as_of": "2026-02-03T14:21:00.000000Z",
+          "hours_back": 1,
+          "server_name": "lab-f"
+         },
+         "is_error": false,
+         "result": {
+          "hours_back": 1,
+          "objects": [
+           {
+            "database_name": "StackOverflow2013",
+            "lock_waits": 4,
+            "object_name": "dbo.Users",
+            "wait_time_ms": 141700
+           }
+          ],
+          "server": "lab-f"
+         },
+         "tool": "get_object_locking"
+        }
+       ],
+       "tool_data_truncated": false
+      }
+     },
+     "continue": true,
+     "step": "oncall-investigation-check"
+    },
+    {
+     "answer": {
+      "continue": true,
       "messages": [],
       "number_check_input": {
        "allow": [
@@ -5847,11 +6029,7 @@
        "stderr_tail": ""
       },
       "run_key": "step-runner:<execution_id>",
-      "stop": {
-       "outcome": "submitted",
-       "status": "ok",
-       "step": "oncall-submit"
-      },
+      "stop": null,
       "workflow_name": "oncall"
      }
     }
@@ -7444,6 +7622,168 @@
     {
      "answer": {
       "continue": true,
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [],
+      "status": "ok"
+     },
+     "body": {
+      "investigation": {
+       "continue": true,
+       "cost_usd": "<normalized>",
+       "duration_ms": "<normalized>",
+       "messages": [],
+       "model": "replay",
+       "num_turns": 4,
+       "result": {
+        "evidence": [
+         {
+          "field": "reports_returned",
+          "tool": "get_blocked_process_reports",
+          "value": 4
+         },
+         {
+          "field": "max_wait_ms",
+          "tool": "get_blocking_stats",
+          "value": 99999
+         }
+        ],
+        "finding_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+        "server": "lab-f",
+        "status": "ok",
+        "summary": "Lite returned 4 blocked process reports for lab-f in the hour before the claim. One session was the head blocker in all of them, sleeping inside an open transaction, and the longest wait was 99999 ms.",
+        "verdict": "real",
+        "window_end": "2026-02-03T14:21:00.000000Z",
+        "window_start": "2026-02-03T13:21:00Z"
+       },
+       "status": "ok",
+       "tool_data": [
+        {
+         "input": {
+          "as_of": "2026-02-03T14:21:00.000000Z",
+          "hours_back": 1,
+          "server_name": "lab-f"
+         },
+         "is_error": false,
+         "result": {
+          "effective_start": "2026-02-03T13:21:00Z",
+          "hours_back": 1,
+          "reports": [
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 68,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:06:20Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 18400
+           },
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 71,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:07:41Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 31900
+           },
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 77,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:09:05Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 67300
+           },
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 83,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:11:30Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 24100
+           }
+          ],
+          "reports_returned": 4,
+          "server": "lab-f",
+          "truncated": false,
+          "window_truncated": false
+         },
+         "tool": "get_blocked_process_reports"
+        },
+        {
+         "input": {
+          "as_of": "2026-02-03T14:21:00.000000Z",
+          "hours_back": 1,
+          "server_name": "lab-f"
+         },
+         "is_error": false,
+         "result": {
+          "distinct_blockers": 1,
+          "hours_back": 1,
+          "max_wait_ms": 67300,
+          "report_count": 4,
+          "server": "lab-f",
+          "top_blocker": {
+           "query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+           "spid": 57
+          }
+         },
+         "tool": "get_blocking_stats"
+        },
+        {
+         "input": {
+          "as_of": "2026-02-03T14:21:00.000000Z",
+          "hours_back": 1,
+          "server_name": "lab-f"
+         },
+         "is_error": false,
+         "result": {
+          "hours_back": 1,
+          "objects": [
+           {
+            "database_name": "StackOverflow2013",
+            "lock_waits": 4,
+            "object_name": "dbo.Users",
+            "wait_time_ms": 141700
+           }
+          ],
+          "server": "lab-f"
+         },
+         "tool": "get_object_locking"
+        }
+       ],
+       "tool_data_truncated": false
+      }
+     },
+     "continue": true,
+     "step": "oncall-investigation-check"
+    },
+    {
+     "answer": {
+      "continue": true,
       "messages": [],
       "number_check_input": {
        "allow": [
@@ -8426,11 +8766,7 @@
        "stderr_tail": ""
       },
       "run_key": "step-runner:<execution_id>",
-      "stop": {
-       "outcome": "submitted",
-       "status": "ok",
-       "step": "oncall-submit"
-      },
+      "stop": null,
       "workflow_name": "oncall"
      }
     }
@@ -10102,6 +10438,168 @@
     {
      "answer": {
       "continue": true,
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [],
+      "status": "ok"
+     },
+     "body": {
+      "investigation": {
+       "continue": true,
+       "cost_usd": "<normalized>",
+       "duration_ms": "<normalized>",
+       "messages": [],
+       "model": "replay",
+       "num_turns": 4,
+       "result": {
+        "evidence": [
+         {
+          "field": "reports_returned",
+          "tool": "get_blocked_process_reports",
+          "value": 4
+         },
+         {
+          "field": "max_wait_ms",
+          "tool": "get_blocking_stats",
+          "value": 67300
+         }
+        ],
+        "finding_id": "5b0e7a52-3c1d-4f6e-9a28-7d41c3e0b9f4",
+        "server": "lab-f",
+        "status": "ok",
+        "summary": "Lite returned 4 blocked process reports for lab-f in the hour before the claim. One session was the head blocker in all of them, sleeping inside an open transaction, and the longest wait was 67300 ms.",
+        "verdict": "real",
+        "window_end": "2026-02-03T14:21:00.000000Z",
+        "window_start": "2026-02-03T13:21:00Z"
+       },
+       "status": "ok",
+       "tool_data": [
+        {
+         "input": {
+          "as_of": "2026-02-03T14:21:00.000000Z",
+          "hours_back": 1,
+          "server_name": "lab-f"
+         },
+         "is_error": false,
+         "result": {
+          "effective_start": "2026-02-03T13:21:00Z",
+          "hours_back": 1,
+          "reports": [
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 68,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:06:20Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 18400
+           },
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 71,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:07:41Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 31900
+           },
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 77,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:09:05Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 67300
+           },
+           {
+            "blocked_query_text": "SELECT u.Id, u.DisplayName FROM dbo.Users AS u WHERE u.Id = 8801;",
+            "blocked_spid": 83,
+            "blocking_chain_depth": 1,
+            "blocking_open_transactions": 1,
+            "blocking_query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+            "blocking_spid": 57,
+            "blocking_status": "sleeping",
+            "database_name": "StackOverflow2013",
+            "event_time": "2026-02-03T14:11:30Z",
+            "lock_mode": "S",
+            "wait_resource": "KEY: 5:72057594043432960 (f4a7c91d3e08)",
+            "wait_time_ms": 24100
+           }
+          ],
+          "reports_returned": 4,
+          "server": "lab-f",
+          "truncated": false,
+          "window_truncated": false
+         },
+         "tool": "get_blocked_process_reports"
+        },
+        {
+         "input": {
+          "as_of": "2026-02-03T14:21:00.000000Z",
+          "hours_back": 1,
+          "server_name": "lab-f"
+         },
+         "is_error": false,
+         "result": {
+          "distinct_blockers": 1,
+          "hours_back": 1,
+          "max_wait_ms": 67300,
+          "report_count": 4,
+          "server": "lab-f",
+          "top_blocker": {
+           "query_text": "UPDATE dbo.Users SET Reputation = Reputation + 1 WHERE Id = 8801;",
+           "spid": 57
+          }
+         },
+         "tool": "get_blocking_stats"
+        },
+        {
+         "input": {
+          "as_of": "2026-02-03T14:21:00.000000Z",
+          "hours_back": 1,
+          "server_name": "lab-f"
+         },
+         "is_error": false,
+         "result": {
+          "hours_back": 1,
+          "objects": [
+           {
+            "database_name": "StackOverflow2013",
+            "lock_waits": 4,
+            "object_name": "dbo.Users",
+            "wait_time_ms": 141700
+           }
+          ],
+          "server": "lab-f"
+         },
+         "tool": "get_object_locking"
+        }
+       ],
+       "tool_data_truncated": false
+      }
+     },
+     "continue": true,
+     "step": "oncall-investigation-check"
+    },
+    {
+     "answer": {
+      "continue": true,
       "messages": [],
       "number_check_input": {
        "allow": [
@@ -11062,11 +11560,7 @@
        "stderr_tail": ""
       },
       "run_key": "step-runner:<execution_id>",
-      "stop": {
-       "outcome": "submitted",
-       "status": "ok",
-       "step": "oncall-submit"
-      },
+      "stop": null,
       "workflow_name": "oncall"
      }
     }
