@@ -33,7 +33,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 39
+CASE_COUNT = 41
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -124,6 +124,9 @@ def rule_problems(name, got):
     if any("Proposed fix" in line and not line.startswith("Proposed fix (for a person, not run): ") for line in lines):
         found.append("a proposed fix is not marked for a person")
     # The data holds every line of the explanation that the markdown shows, in the same order (#147 part 10c, round 1).
+    # This compares by prefix, so a text that is only a leading part of the block passes it (round 1's `text[0]`), and so does a text that lost
+    # a trailing newline. The cases with an explanation_text catch those, among them the two summaries that hold a blank line and a trailing
+    # newline (#253).
     start = lines.index("## Explanation") + 1
     shown_text = note["explanation"]["text"].split("\n")
     if lines[start:start + len(shown_text)] != shown_text:
