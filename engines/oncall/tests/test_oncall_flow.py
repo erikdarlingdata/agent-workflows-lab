@@ -199,11 +199,14 @@ def takeover(plants=()):
     return [(r["outcome"], r["run_status"]) for r in (first, second, third)], decisions, finished, third
 
 
-def finish_step_refused(test, plants=()):
+def finish_step_refused(test, plants=(), as_answer=False):
     """The checks of the case 'a ledger that refuses finish_step ends the run failed' (#193). The plants run them, and the case that
-    owns them must fail."""
+    owns them must fail. `as_answer` makes the refusal an answer ({status: error}) that no raised error carries."""
     ledger = d.LedgerStub()
-    ledger.failing = {"finish_step"}
+    if as_answer:
+        ledger.answering = {"finish_step": {"status": "error", "message": "50041 this attempt does not hold the claim"}}
+    else:
+        ledger.failing = {"finish_step"}
     row = d.play(d.CASES[0], plants, ledger, execution_id="run-9")
     test.assertEqual((row["outcome"], row["run_status"]), ("ledger_failed", "failed"))
     # finish_run goes with failed, which 50022 does not refuse, and the step key stays started, for a person to clear or for a later run to take over after the stale limit
@@ -434,6 +437,12 @@ class Plants(unittest.TestCase):
         checks()
         with self.assertRaises(AssertionError):
             checks({"finish_run_refusal_ignored"})
+
+    def test_a_finish_step_that_the_ledger_answers_with_an_error_is_ledger_failed_and_the_run_ends_failed(self):
+        # The refusal is an answer ({status: error}), not a raised error, and the flow reads it as it reads finish_run (#191, #193).
+        finish_step_refused(self, as_answer=True)
+        with self.assertRaises(AssertionError):
+            finish_step_refused(self, {"finish_step_answer_read_as_not_none"}, as_answer=True)
 
     def test_a_finish_step_refusal_that_sends_no_finish_run_is_caught_by_the_ledger_failed_case(self):
         with self.assertRaises(AssertionError):

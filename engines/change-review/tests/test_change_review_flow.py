@@ -183,16 +183,34 @@ def scenario_died(plants=()):
     expect(problems, ledger_calls(first) == ["start_run", "begin_step", "finish_run"], f"ledger {ledger_calls(first)}")
     expect(problems, (first["outcome"], first["run_status"]) == ("step_failed", "failed"), f"end {first['outcome']} {first['run_status']}")
     expect(problems, ledger.steps.get("change-review:" + change_key_of(first), {}).get("status") != "failed", "the key was freed")
-    expect(problems, (second["outcome"], second["run_status"]) == ("held", "incomplete"), f"second {second['outcome']}")
+    expect(problems, (second["outcome"], second["run_status"]) == ("held", "failed"), f"second {second['outcome']}")
     return problems
 
 
 def scenario_held(plants=()):
     _, _, second, _ = takeover(plants)
     problems = []
-    expect(problems, (second["outcome"], second["run_status"]) == ("held", "incomplete"), f"end {second['outcome']} {second['run_status']}")
+    expect(problems, (second["outcome"], second["run_status"]) == ("held", "failed"), f"end {second['outcome']} {second['run_status']}")
     expect(problems, ledger_calls(second) == ["start_run", "begin_step", "finish_run"], f"ledger {ledger_calls(second)}")
     expect(problems, not set(names(second)) & {"change-review-read-samples", "change-note", "change-review-write-note"}, "a held set was worked")
+    return problems
+
+
+def scenario_held_by_the_same_run(plants=()):
+    """A retry with the run key of a run whose note step died: begin_step answers in_progress on the run's own claim, the set is held,
+    and the run ends failed, which the ledger accepts. The word that the table gave before CR6a, incomplete, is refused (50022)
+    while the run's own claim is started, so the run row stayed running (CR6a, M1 of the review of PR 195)."""
+    ledger = d.LedgerStub()
+    with tempfile.TemporaryDirectory() as reports:
+        first = d.play(NOTED, plants, ledger, execution_id="heldsamerun1", reports=reports, dying_note=True)
+        second = d.play(NOTED, plants, ledger, execution_id="heldsamerun1", reports=reports)
+    problems = []
+    expect(problems, first["run_key"] == second["run_key"], "the two runs have two keys")
+    expect(problems, (second["outcome"], second["run_status"]) == ("held", "failed"), f"end {second['outcome']} {second['run_status']}")
+    sent = [c["call"]["run_status"] for c in ledger.calls if c["call"]["call"] == "finish_run"]
+    expect(problems, sent == ["failed", "failed"], f"finish_run words {sent}")
+    expect(problems, all(c["answer"]["status"] == "ok" for c in ledger.calls if c["call"]["call"] == "finish_run"), "finish_run was refused")
+    expect(problems, ledger.runs[second["run_key"]] == "failed", f"the run row is {ledger.runs.get(second['run_key'])}")
     return problems
 
 
@@ -282,6 +300,7 @@ PLANTS = {
     "bare_run_key": scenario_noted,
     "begin_step_for_too_recent": scenario_too_recent_beside_a_ready_set,
     "held_goes_on": scenario_held,
+    "held_ends_incomplete": scenario_held_by_the_same_run,
     "already_done_writes": scenario_already_reviewed,
     "gate_ignored": scenario_gate_of_step_8_fails,
     "gate_ignored_by_candidates": scenario_gate_fails,
@@ -323,8 +342,11 @@ class TheEnds(unittest.TestCase):
     def test_a_step_that_the_ledger_holds_as_finished_is_already_reviewed_and_not_written_again(self):
         self.check(scenario_already_reviewed)
 
-    def test_a_step_that_another_run_holds_is_held_and_the_run_ends_incomplete(self):
+    def test_a_step_that_another_run_holds_is_held_and_the_run_ends_failed(self):
         self.check(scenario_held)
+
+    def test_a_retry_with_the_run_key_that_holds_the_claim_ends_failed_and_the_ledger_accepts_it(self):
+        self.check(scenario_held_by_the_same_run)
 
     def test_a_ready_set_is_noted_in_the_order_of_the_table_and_the_ledger_wraps_the_note(self):
         self.check(scenario_noted)

@@ -108,7 +108,7 @@ CLEAN_OUTCOMES = {
 # engines/oncall/tests/test_oncall_steps.py (TheEnds) runs both on every stop of the flow driver and requires the same end.
 INCOMPLETE_OUTCOMES = {
     "oncall": ("no_request", "claim_refused", "already_succeeded", "submit_in_progress"),
-    "change-review": ("held",),
+    "change-review": (),  # a held set ends the run failed, as CR6a on #147 rules: the ledger refuses incomplete while this run holds the claim
 }
 # The workflows that have a report step, which runs after start_run on every path (rule 5 of #148). For them a run with no report
 # is not a clean end.
@@ -274,8 +274,9 @@ def pick_run_status(doc, workflow):
                      -> failed (rule 6 and GW9 of #148)
       report_failed  a report that did not go on -> failed (the wirings end that night failed)
       outcomes       a list of outcomes, by outcomes_end: every word in CLEAN_OUTCOMES[workflow] -> succeeded, any word in
-                     INCOMPLETE_OUTCOMES (on-call, R5 on #126, and held for change-review) and no failing one -> incomplete, an empty list, an item that is not
-                     a word of the workflow or any other word -> failed (CR6 and CR7 on #147 for change-review)
+                     INCOMPLETE_OUTCOMES (on-call, R5 on #126) and no failing one -> incomplete, an empty list, an item that is not
+                     a word of the workflow or any other word -> failed (CR6a and CR7 on #147 for change-review: held is such a
+                     word, and change review never ends incomplete)
       report_ok      a report that went on: findings_complete the boolean true -> succeeded, otherwise incomplete (the three wirings)
       no_report      a stop with ok or empty and no report, for a workflow with a report step (REPORT_WORKFLOWS) -> failed: the
                      report step runs after start_run on every path, so its answer is missing

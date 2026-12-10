@@ -132,6 +132,7 @@ REQUIREMENTS_OTHER = "engines/langgraph/requirements.txt"
 WINDOWS_SET = frozenset((
     "components/approval-gate/test_check_resume.py",
     "components/missed-run-alarm/test_alarm.py",
+    "engines/change-review/tests/test_cr_write_note.py",
     "engines/langgraph/tests/test_cli_guards.py",
     "engines/langgraph/tests/test_http_answers.py",
     "engines/langgraph/tests/test_listen_wake.py",

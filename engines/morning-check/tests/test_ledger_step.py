@@ -1107,25 +1107,24 @@ def check_finish_run_new_form_oncall_outcomes_follow_r5():
 
 def check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7():
     """CR6 and CR7 on #147 section 2 and the table of #191: succeeded when every item is noted, already noted, already reviewed, too
-    recent or without change, incomplete for a held set (another run holds it) when nothing fails, otherwise failed (a note that was
-    not written leaves its claim started, which only failed can end)."""
+    recent or without change, otherwise failed: a held set (a claim that is started, the run's own on a retry included) and a note that
+    was not written leave a claim started, which only failed can end. Change review never ends incomplete (CR6a on #147)."""
     problems = []
     for word in ("noted", "already_noted", "already_reviewed", "too_recent", "no_change"):
         problems += word_of(f"change review {word}", "succeeded", "outcomes", workflow="change-review", stop=None, report=None, outcomes=[word])
     problems += word_of("all five words", "succeeded", "outcomes", workflow="change-review", stop=None, report=None,
                         outcomes=["noted", "already_noted", "already_reviewed", "too_recent", "no_change", "noted"])
-    problems += word_of("change review held", "incomplete", "outcomes", workflow="change-review", stop=None, report=None, outcomes=["held"])
-    problems += word_of("a held set among noted sets", "incomplete", "outcomes", workflow="change-review", stop=None, report=None,
-                        outcomes=["noted", "held", "already_reviewed"])
-    for word in ("note_not_written", "changes_not_watched", "ledger_failed", "submitted", "a_word_of_no_table"):
+    for word in ("held", "note_not_written", "changes_not_watched", "ledger_failed", "submitted", "a_word_of_no_table"):
         problems += word_of(f"change review {word}", "failed", "outcomes", workflow="change-review", stop=None, report=None, outcomes=[word])
     problems += word_of("one failure among noted sets", "failed", "outcomes", workflow="change-review", stop=None, report=None,
                         outcomes=["noted", "note_not_written", "too_recent"])
-    problems += word_of("a failure beats a held set", "failed", "outcomes", workflow="change-review", stop=None, report=None,
+    problems += word_of("a held set among noted sets", "failed", "outcomes", workflow="change-review", stop=None, report=None,
+                        outcomes=["noted", "held", "already_reviewed"])
+    problems += word_of("a held set beside a failure", "failed", "outcomes", workflow="change-review", stop=None, report=None,
                         outcomes=["held", "note_not_written"])
     problems += word_of("noted with the run report ok", "succeeded", "outcomes", workflow="change-review", stop=None,
                         report=report_with(), outcomes=["noted"])
-    problems += word_of("a held set with the run report ok", "incomplete", "outcomes", workflow="change-review", stop=None,
+    problems += word_of("a held set with the run report ok", "failed", "outcomes", workflow="change-review", stop=None,
                         report=report_with(), outcomes=["held"])
     return problems
 
@@ -1906,7 +1905,7 @@ DEFECTS = [
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
     ("no_change is a failure for change review", "CLEAN_OUTCOMES", clean_outcomes_with("change-review", drop="no_change"),
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
-    ("held is a failure for change review", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("change-review", drop="held"),
+    ("held is incomplete for change review", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("change-review", add="held"),
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),
     ("already_reviewed is incomplete for change review", "INCOMPLETE_OUTCOMES", incomplete_outcomes_with("change-review", add="already_reviewed"),
      "check_finish_run_new_form_change_review_outcomes_follow_cr6_and_cr7"),

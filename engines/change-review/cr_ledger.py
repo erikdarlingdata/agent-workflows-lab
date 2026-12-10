@@ -9,7 +9,8 @@ The calls, in order (workflow `change-review`, the run key of cr_run_window `led
     begin_step   once per set that is not too_recent, before the sample reads (step 6), effect key `change-review:<change_key>`
                  (effect_key), stale after `effect_stale_after_seconds` (1800) with take_over_stale 1. It is safe to take over, because
                  the note files are named by the key and are never replaced (cr_write_note). go goes on. already_done ends the set as
-                 already_reviewed, in_progress as held (the run ends incomplete). Any other answer, stale included, is ledger_failed.
+                 already_reviewed, in_progress as held (the run ends failed, CR6a: the ledger refuses incomplete while this run holds the
+                 claim). Any other answer, stale included, is ledger_failed.
     finish_step  once per begun set, after cr_write_note answered (finish_step_word): finished after a note that is there (noted,
                  already_noted), failed only for an answer that is known to have left no complete note (write_failed, bad_input), and
                  NOTHING for a step that gave no output (it died or timed out, and the files may be half done): the key stays begun,
@@ -74,10 +75,10 @@ def begin_decision(answer):
 
 def finish_step_word(note_answer):
     """`finished`, `failed` or None (send nothing) from the whole answer of cr_write_note, or None when the step gave no output.
-    `failed` only for an outcome that is known to have left no complete note and no file of this call under a temporary name:
-    write_failed (the temporary files of the call are removed, but one final file may be there already, and a rerun places the other)
-    and bad_input (nothing was tried). A runner-made stop (a timeout, a crash, no output) has no outcome of this step,
-    so the key stays begun."""
+    `failed` only for an outcome that is known to have left no final file of this call and none under a temporary name: write_failed
+    (the temporary files are removed, a .md that was placed is removed again, or the call found one final file and placed nothing) and
+    bad_input (nothing was tried). A runner-made stop (a timeout, a crash, no output) has no outcome of this step, and
+    write_left_file (the .md this call placed could not be removed) is not in the list either, so the key stays begun (CR6a on #147)."""
     if not isinstance(note_answer, dict):
         return None
     status, outcome = note_answer.get("status"), note_answer.get("outcome")
@@ -106,10 +107,10 @@ def finish_run_input(stop, report, outcomes):
     """The `stop`, `report` and `outcomes` of the new form of finish_run (#155). `stop` is {step, status, outcome} or None, `report` the
     answer of cr_write_run_report (with its exit_code and output, as the runner wrote it) or None, `outcomes` the list of the
     outcomes of the sets and servers, or None. The words go as they are: ledger_step.CLEAN_OUTCOMES["change-review"] has noted, already_noted,
-    already_reviewed, too_recent and no_change, and INCOMPLETE_OUTCOMES["change-review"] has held (#147 sections 2 and 6, #191)."""
+    already_reviewed, too_recent and no_change, and `held` is not one of them, so it ends the run failed (#147 sections 2 and 6, CR6a, #191)."""
     return {"stop": stop, "report": report, "outcomes": None if outcomes is None else list(outcomes)}
 
 
 def run_end(stop, report, outcomes):
-    """The word for finish_run: succeeded, incomplete or failed, by the one table of the ledger step."""
+    """The word for finish_run: succeeded or failed (change review never sends incomplete, CR6a on #147), by the one table of the ledger step."""
     return ledger_step.pick_run_status(finish_run_input(stop, report, outcomes), WORKFLOW)[0]

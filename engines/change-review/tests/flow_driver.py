@@ -312,6 +312,8 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         word = forced or state.get("forced") or cr_ledger.run_end(stop, report, outcomes)
         if "success_end_always" in plants:
             word = "succeeded"
+        if "held_ends_incomplete" in plants and "held" in (outcomes or []):
+            word = "incomplete"  # the end that the table gave before CR6a: a ledger that holds this run's own claim refuses it
         finished = ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": word})
         refused = None if "finish_run_refusal_ignored" in plants and finished is not None else cr_ledger.after_finish_run(finished)
         if refused:
@@ -373,7 +375,7 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         def done(outcome):
             state["sets"].append({"server": server, "change_key": key, "state": item["state"], "outcome": outcome})
             state["outcomes"].append(outcome)
-            return outcome not in ("ledger_failed", "write_failed", "step_failed", "bad_input")
+            return outcome not in ("ledger_failed", "write_failed", "write_left_file", "step_failed", "bad_input")
 
         if item["state"] == "too_recent" and "begin_step_for_too_recent" not in plants:
             return done("too_recent")

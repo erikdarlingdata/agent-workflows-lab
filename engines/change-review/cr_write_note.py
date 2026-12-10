@@ -15,19 +15,24 @@ Input (JSON object):
 
 The files are reports/change-review/<server>/<change_key>.md and .json, the server written as %XX for every character that is not a
 letter, digit, dot, dash or underscore. The key is the change, and the ledger's effect key lets one run write it. A final file that
-is there when this call looks is kept, and the temporary file of that kind is not made. Each file is written to a temporary name of
-this call (<change_key>.md.<pid>.<random>.tmp, the same for .json) in the same folder, created with mode "x" so that an existing file
-or link of that name is never opened, and moved to its final name with os.replace, so a crash leaves no half file under a final
-name. No other call's temporary file is read, moved or removed. Two claims of one key that both find a kind missing can both place
-it: every file is whole, the later os.replace stays, and neither call fails because of the other.
+is there when this call looks is kept. Both files are written to a temporary name of this call (<change_key>.md.<pid>.<random>.tmp,
+the same for .json) in the same folder, created with mode "x" so that an existing file or link of that name is never opened, before
+either is moved to its final name with os.replace, so a crash leaves no half file under a final name. No other call's temporary
+file is read, moved or removed. The note is placed as a pair or not at all (CR6a on #147, B1 of the review of PR 195): a failed
+write places nothing, and a .json move that fails after the .md move removes the .md this call placed. A call that finds exactly
+one final file writes neither (it answers write_failed with a reason for a person), because the file that is there may belong
+to another verdict than the one this call holds. Two claims of one key that both find no final file can both place the pair:
+every file is whole, the later os.replace stays, and neither call fails because of the other.
 
 Output: status, lite_status, continue, outcome, server, change_key, written, paths, reasons.
     ok            outcome `noted`: written lists the file names this call placed (md, json). outcome `already_noted`: both final files were
                   there, or already_done was true, so nothing was written. continue is true in both.
     precondition  the input is not valid. Outcome bad_input, continue false. Nothing is written.
-    error         a file could not be written or moved. Outcome write_failed, continue false. The temporary files of this call are
-                  removed, and a final file that was already moved stays, so the note may be one file short: a rerun finds the missing
-                  kind and places only it.
+    error         outcome write_failed, continue false: no final file of this call remains (a file could not be written or moved, the
+                  temporary files of this call are removed, and a .md that was placed has been removed again), or the call found one
+                  final file and placed nothing. Outcome write_left_file, continue false: the .md this call placed could not be
+                  removed after the .json failed, so a final file of this call remains and `written` names it. cr_ledger sends
+                  finish_step failed after the first and no finish_step after the second, which leaves the claim started.
 """
 import json
 import os
@@ -44,32 +49,60 @@ def tmp_name(final):
     return final.with_name(f"{final.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
 
 
+class FileLeft(OSError):
+    """The .md this call placed could not be removed after the .json failed: a final file of this call remains (CR6a on #147)."""
+
+    def __init__(self, name, moved_error, removal_error):
+        super().__init__(f"{name} was placed, the .json could not be ({moved_error.__class__.__name__}: {mc.shown(moved_error, 120)}), "
+                         f"and {name} could not be removed ({removal_error.__class__.__name__}: {mc.shown(removal_error, 120)})")
+        self.name = name
+
+
 def settle(paths, texts):
-    """Places each kind that has no final file, through a temporary name of this call and os.replace. The temporary file is created
-    with mode "x", so an existing file or link of that name is never opened or followed. Returns the names placed. Raises OSError,
-    with the temporary files of this call removed. Another claim of the same key that places its files between this call's write and
-    its replace does not make this call fail: every file is whole, and the later os.replace is the one that stays."""
-    placed, made = [], []
+    """Places both kinds, neither of which has a final file. Both temporary files of this call are written whole (mode "x", so an
+    existing file or link of that name is never opened or followed) before either is moved. If a write fails, the temporary files of
+    this call are removed and nothing is placed. The .md is moved first, then the .json: if the .json move fails, the .md this call
+    placed is removed, so the call never leaves one kind of the pair. Returns the names placed. Raises OSError with no final file of
+    this call left, or FileLeft when the .md this call placed could not be removed (CR6a, B1 of the review of PR 195). Another claim of
+    the same key that places its files between this call's write and its replace does not make this call fail: every file is
+    whole, and the later os.replace is the one that stays."""
+    made = {}
     try:
         for kind in ("md", "json"):
             final = paths[kind]
-            if final.exists():
-                continue
             final.parent.mkdir(parents=True, exist_ok=True)
             tmp = tmp_name(final)
             with open(tmp, "x", encoding="utf-8", newline="\n") as f:
-                made.append(tmp)
+                made[kind] = tmp
                 f.write(texts[kind])
-            os.replace(tmp, final)
-            made.remove(tmp)
-            placed.append(final.name)
+        os.replace(made["md"], paths["md"])
+        del made["md"]
+        try:
+            os.replace(made["json"], paths["json"])
+        except OSError as moved_error:
+            try:
+                paths["md"].unlink(missing_ok=True)
+            except OSError as removal_error:
+                raise FileLeft(paths["md"].name, moved_error, removal_error) from moved_error
+            raise
+        del made["json"]
     finally:
-        for tmp in made:
+        for tmp in made.values():
             try:
                 tmp.unlink()
             except OSError:
                 pass
-    return placed
+    return [paths["md"].name, paths["json"].name]
+
+
+def one_file_reason(paths):
+    """The reason line of a call that found exactly one final file of the pair: it places nothing, and a person decides (CR6a)."""
+    there = [paths[k].name for k in ("md", "json") if paths[k].exists()]
+    missing = [paths[k].name for k in ("md", "json") if not paths[k].exists()]
+    if len(there) != 1:
+        return None
+    return (f"only {there[0]} of the note is there and {missing[0]} is not: this call writes neither file, because the file that is there "
+            f"may belong to another verdict than the one this call holds, so a person must look at the note and remove or complete it")
 
 
 def already_done_reasons(paths):
@@ -109,7 +142,13 @@ def run(doc, config, note_dir=None):
         if all(p.exists() for p in paths.values()):
             return cr.result("ok", True, "already_noted", server=server, change_key=key, written=[], paths=shown,
                              reasons=["both files of the note are there, so nothing was written"])
+        if (reason := one_file_reason(paths)) is not None:
+            return cr.result("error", False, "write_failed", server=server, change_key=key, written=[], paths=shown, reasons=[reason])
         placed = settle(paths, texts)
+    except FileLeft as e:
+        return cr.result("error", False, "write_left_file", server=server, change_key=key, written=[e.name], paths=shown,
+                         reasons=[f"a final file of this call is still there: {e}. The claim is not finished, so it stays started "
+                                  f"until the stale limit and a person may remove {e.name}"])
     except OSError as e:
         return cr.result("error", False, "write_failed", server=server, change_key=key, written=[], paths=shown,
                          reasons=[f"a file of the note could not be written: {e.__class__.__name__}: {mc.shown(e, 200)}"])

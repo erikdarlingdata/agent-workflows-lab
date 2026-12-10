@@ -63,6 +63,10 @@ class TheCalls(unittest.TestCase):
         self.assertEqual(cr_ledger.finish_step_word(answer("error", False, "write_failed")), "failed")
         self.assertEqual(cr_ledger.finish_step_word(answer("precondition", False, "bad_input")), "failed")
 
+    def test_a_note_write_that_left_a_final_file_sends_no_finish_step_so_the_claim_stays_started(self):
+        # CR6a: the .md this call placed could not be removed, so the key is not freed: a rerun would find one file and a person must act.
+        self.assertIsNone(cr_ledger.finish_step_word({"status": "error", "continue": False, "outcome": "write_left_file"}))
+
     def test_a_step_that_died_or_gave_no_outcome_sends_no_finish_step(self):
         for answer in (None, "", [], {}, {"status": "error", "continue": False}, {"status": "error", "continue": False, "outcome": None},
                        {"status": "unavailable", "continue": False, "outcome": "write_failed"},
@@ -99,11 +103,11 @@ class TheEnds(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertEqual(cr_ledger.run_end(None, REPORT_OK, [word]), "succeeded")
 
-    def test_a_held_set_ends_the_run_incomplete_and_a_failure_beats_it(self):
-        for words in (["held"], ["noted", "held"], ["held", "already_reviewed", "too_recent"], ["held", "held"]):
-            with self.subTest(words=words):
-                self.assertEqual(cr_ledger.run_end(None, REPORT_OK, words), "incomplete")
-        for words in (["held", "write_failed"], ["ledger_failed", "held"], ["held", "whatever"]):
+    def test_a_held_set_ends_the_run_failed_and_incomplete_is_never_the_word(self):
+        # CR6a: the ledger refuses incomplete (50022) while the run's own claim is started, which a retry with the same run key meets
+        # as in_progress, so a held set ends the run failed, and no list of outcomes gives incomplete.
+        for words in (["held"], ["noted", "held"], ["held", "already_reviewed", "too_recent"], ["held", "held"],
+                      ["held", "write_failed"], ["ledger_failed", "held"], ["held", "whatever"]):
             with self.subTest(words=words):
                 self.assertEqual(cr_ledger.run_end(None, REPORT_OK, words), "failed")
 
@@ -133,7 +137,7 @@ class TheEnds(unittest.TestCase):
     def test_the_ledger_step_has_the_words_of_147_section_2_and_this_flow_translates_none(self):
         self.assertEqual(set(ledger_step.CLEAN_OUTCOMES["change-review"]),
                          {"noted", "already_noted", "already_reviewed", "too_recent", "no_change"})
-        self.assertEqual(ledger_step.INCOMPLETE_OUTCOMES["change-review"], ("held",))
+        self.assertEqual(ledger_step.INCOMPLETE_OUTCOMES["change-review"], ())  # held is no incomplete word: CR6a
         every_word = ["noted", "already_noted", "already_reviewed", "too_recent", "no_change", "held", "changes_not_watched", "x"]
         self.assertEqual(cr_ledger.finish_run_input(None, None, every_word)["outcomes"], every_word)
         self.assertIsNone(cr_ledger.finish_run_input(None, None, None)["outcomes"])
@@ -161,7 +165,13 @@ class Plants(unittest.TestCase):
         def translated(stop, report, outcomes, words):
             return {"stop": stop, "report": report, "outcomes": None if outcomes is None else [words.get(o, o) for o in outcomes]}
 
+        def finish_failed_for_a_left_file(answer):
+            word = real_finish(answer)
+            return word or ("failed" if isinstance(answer, dict) and answer.get("outcome") == "write_left_file" else None)
+
         plants = [
+            ("a left final file frees the key", finish_failed_for_a_left_file,
+             "test_a_note_write_that_left_a_final_file_sends_no_finish_step_so_the_claim_stays_started", "finish_step_word"),
             ("a held set goes on to the note", begin_goes_on_when_held,
              "test_begin_step_go_goes_on_already_done_is_already_reviewed_and_in_progress_is_held", "begin_decision"),
             ("an ended run is started again", start_goes_on_when_already_succeeded,
@@ -183,7 +193,7 @@ class Plants(unittest.TestCase):
             ("no_change is sent as too_recent", lambda stop, report, outcomes: translated(stop, report, outcomes, {"no_change": "too_recent"}),
              "test_every_set_noted_already_reviewed_too_recent_or_without_change_ends_the_run_succeeded", "finish_run_input"),
             ("a held set is sent as noted", lambda stop, report, outcomes: translated(stop, report, outcomes, {"held": "noted"}),
-             "test_a_held_set_ends_the_run_incomplete_and_a_failure_beats_it", "finish_run_input"),
+             "test_a_held_set_ends_the_run_failed_and_incomplete_is_never_the_word", "finish_run_input"),
             ("a failed finish_run is not read", lambda answer: None if answer is not None else LEDGER_FAILED,
              "test_a_finish_run_that_was_not_answered_ok_is_ledger_failed", "after_finish_run"),
             ("the effect key reads a prefix of the change key", mock.patch.object(cr_ledger.cr, "CHANGE_KEY", cc.PrefixOnly(cr_ledger.cr.CHANGE_KEY)),
