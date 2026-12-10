@@ -14,7 +14,10 @@ and resumes it with the item that n8n would give (the signed answer of the appro
 The comparison is GW19: the rows of each server in call order, the run-level calls (ledger calls, server list, findings build, report) in
 the fixture's order, the order across servers free; the files that the real steps wrote and the ledger calls as the LangGraph point
 compares them. A row that differs by one of the differences of N8N_DIFFERENCES is compared without the listed keys, and each listed
-difference must be used by a row of some case.
+difference must be used by a row of some case. Two more are named in the code: GW27 (a wait that refuses a late call: in the case
+of a wait that ran out, the check row of the late answer and decide's resume_check, nothing else) and the whole-valued float of
+fixes.md (JS writes 1.0 as 1). A row that is whole in the fixture and a digest in the export (its body is bigger in the file's form)
+is read on the whole body of both.
 """
 import concurrent.futures
 import copy
@@ -60,9 +63,7 @@ N8N_DIFFERENCES = {
 
 # Cases that still differ, with what is open (the handoff of part 7b): they are run and their differences are kept by
 # test_the_open_cases_still_differ, which fails the day one of them matches, so that it leaves this table.
-OPEN = {
-    "stop-log": "lab-a's to_gate row: the stop of a collection log read gives another to_gate answer (open)",
-}
+OPEN = {}
 
 
 # ---------------------------------------------------------------- the export, run one process at a time
@@ -441,6 +442,72 @@ class Plants(unittest.TestCase):
         name = sorted(got["files"])[0]
         got["files"][name] = {"planted": True}
         self.assertTrue([p for p in self.added(want, got) if p.startswith("file " + name)])
+
+    # -- GW27: what the named difference of a wait that refuses a late call lets through, and nothing else
+
+    def ran_out(self):
+        return fixture_case("wait-ran-out"), copy.deepcopy(run_cases()["wait-ran-out"])
+
+    @staticmethod
+    def replant(got, step, change):
+        """`change` applied to the whole body of the first row of `step`, and the row's body kept as shrink makes it."""
+        i = next(n for n, r in enumerate(got["rows"]) if r["step"] == step)
+        got["_whole"][i]["body"] = change(copy.deepcopy(got["_whole"][i]["body"]))
+        got["rows"][i]["body"] = twp.shrink(got["_whole"][i]["body"])
+
+    def test_the_ran_out_case_matches_only_with_the_late_check_set_aside(self):
+        want, got = self.ran_out()
+        self.assertEqual(case_problems(want, got), [])
+        self.assertTrue(case_problems(want, got, wait_refuses=()), "the late check row and the decide body differ without GW27's difference")
+
+    def test_a_decide_field_other_than_resume_check_changed_fails_in_the_ran_out_case(self):
+        for field_name, value in (("wait_ran_out", False), ("authorization", "Bearer x"), ("requests", [])):
+            want, got = self.ran_out()
+            self.replant(got, DECIDE_STEP, lambda body: {**body, field_name: value})
+            with self.subTest(field=field_name):
+                self.assertTrue(case_problems(want, got))
+
+    def test_a_resume_check_that_is_not_null_fails_in_the_ran_out_case(self):
+        want, got = self.ran_out()
+        self.replant(got, DECIDE_STEP, lambda body: {**body, "resume_check": {"continue": True}})
+        self.assertTrue(case_problems(want, got))
+
+    def test_a_dropped_row_that_is_not_the_late_check_fails_in_the_ran_out_case(self):
+        want, got = self.ran_out()
+        i = next(n for n, r in enumerate(got["rows"]) if r["step"] == "morning-check-build-findings")
+        del got["rows"][i], got["_whole"][i]
+        self.assertTrue(case_problems(want, got))
+
+    def test_a_late_check_the_export_ran_is_not_excused(self):
+        # an export that does run the check is compared whole, as an engine whose wait can take the late call is: a check row out of place shows
+        want, got = self.ran_out()
+        check = next(r for r in want["rows"] if r["step"] == CHECK_STEP)
+        got["rows"].insert(0, copy.deepcopy(check))
+        got["_whole"].insert(0, copy.deepcopy(check))
+        self.assertTrue(case_problems(want, got))
+
+    def test_the_late_check_may_be_missing_in_the_ran_out_case_alone(self):
+        want, got = self.night()
+        i = next(n for n, r in enumerate(got["rows"]) if r["step"] == CHECK_STEP)
+        del got["rows"][i], got["_whole"][i]
+        self.assertTrue(self.added(want, got))
+
+    # -- the whole-valued float of fixes.md
+
+    def test_a_whole_valued_float_of_fixes_md_is_read_as_the_int_and_nothing_else_of_a_number(self):
+        self.assertEqual(file_form("a.fixes.md", ["x 1.0, y 21.0.", "z 1.5", "w 1.05", "v 3.10", "u 1.0.1", "t 1"]),
+                         ["x 1, y 21.", "z 1.5", "w 1.05", "v 3.10", "u 1.0.1", "t 1"])
+        self.assertEqual(file_form("a.json", ["x 1.0"]), ["x 1.0"])
+
+    def test_a_number_of_fixes_md_changed_to_another_number_fails(self):
+        for other in ("1.5", "2"):
+            want, got = self.night()
+            name = next(n for n in got["files"] if n.endswith(".fixes.md"))
+            lines = got["files"][name]
+            self.assertTrue(any("duration_vs_original 1," in line for line in lines))
+            got["files"][name] = [line.replace("duration_vs_original 1,", f"duration_vs_original {other},", 1) for line in lines]
+            with self.subTest(other=other):
+                self.assertTrue([p for p in self.added(want, got) if p.startswith("file " + name)])
 
     def test_a_listed_difference_taken_out_of_the_table_fails(self):
         want, got = self.night()
