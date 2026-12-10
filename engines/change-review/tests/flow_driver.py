@@ -314,7 +314,6 @@ CASES = [
     Case("changes-not-watched-read", mutate=with_no_trace_flag_read),
     Case("changes-not-watched-gate", mutate=with_log_gap("server_config", "2026-03-09T00:00:00", "2026-03-09T12:00:00")),
     Case("no-change", mutate=with_no_change),
-    Case("two-servers-the-second-has-a-set", mutate=with_a_server_without_a_change_first),
     Case("too-recent", mutate=with_change_at("2026-03-10T02:00:00.0000000Z", "2026-03-10T01:00:00.0000000Z")),
     Case("too-old", mutate=with_change_at("2026-03-09T08:00:00.0000000Z", "2026-03-09T07:00:00.0000000Z")),
     Case("cannot-place", mutate=with_trace_flag("2026-03-09T20:00:00.0000000Z")),
@@ -331,6 +330,8 @@ CASES = [
     Case("read-changes-no-output", step_edit=("change-review-read-changes", with_no_output)),
     Case("candidates-no-output", step_edit=("change-candidates", with_no_output)),
     Case("server-list-failed", body_edit=("morning-check-list-servers", with_a_failed_list)),
+    # A night of two servers (#147 part 10a): the first has no change, the second has the set.
+    Case("two-servers-the-second-has-a-set", mutate=with_a_server_without_a_change_first),
 ]
 
 
