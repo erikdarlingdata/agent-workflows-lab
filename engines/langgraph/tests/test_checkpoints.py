@@ -43,7 +43,7 @@ t.NIGHTS.update(MINE)
 
 def command(d, port, *args, checkpoints=None, lite=None, lite_url=None):
     """One command of interpreter.py on workflows/morning-check.json (t.CLI), as test_offline.graph, with the checkpoint
-    file and the replay file given. Its signature is the contract of test_cli_guards.py and test_token_shape.py."""
+    file and the replay file given. Its signature is the contract of test_cli_guards.py, test_token_shape.py and test_wiring.py."""
     thread = args[args.index("--thread") + 1]
     cmd = [*t.CLI, *args, "--checkpoints",
            str(checkpoints or d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{port}", "--key-file",
