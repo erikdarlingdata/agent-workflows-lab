@@ -22,6 +22,7 @@ is read on the whole body of both.
 import concurrent.futures
 import copy
 import datetime
+import hashlib
 import json
 import re
 import subprocess
@@ -54,7 +55,8 @@ N8N_DIFFERENCES = {
     **twp.INTERPRETER_DIFFERENCES,
     "check-input-numbers": ("morning-check-check-input", None, (),
                             "JS writes a whole number that python wrote as 3.0 as 3, so the body of the export is 2 bytes shorter than "
-                            "the hand graph's and its digest differs: the row is compared by the scalars of its body and its answer"),
+                            "the hand graph's and its digest differs: its answer is compared as it is, and its body by check_input_problems "
+                            "(the digest has no scalars to compare, so the export's whole body is read)"),
     "window-trigger": ("morning-check-run-window", None, ("trigger", "engine"),
                        "the run is by webhook, so trigger is webhook as the hand graph defaults it, and the body names the engine "
                        "(n8n here, langgraph in the fixture)"),
@@ -223,7 +225,10 @@ def graph_args(d, proxy_port, lite_url, command, thread, *extra, interpreted=Fal
     return [sys.executable, MARKER, command, thread, str(d), str(proxy_port), lite_url, *extra]
 
 
-NORMAL_KEY = re.compile(r"(?:langgraph|n8n)-[\w-]+")
+# The export's own run key is `n8n-<execution id>-<stamp>` (run_window.py builds it from the engine, the execution id and the stamp), so
+# only that form is rewritten to the fixture's word: the fixture is stored already rewritten, and a key of another engine in the export
+# (the engine sent as langgraph) must stay as it is and differ.
+NORMAL_KEY = re.compile(r"\bn8n-[A-Za-z0-9]{1,40}-\d{8}T\d{6}Z")
 LOCK = threading.Lock()
 CASES = {}
 
@@ -332,14 +337,55 @@ def canon_shrunk(body):
 
 # fixes.md: JS writes a whole-valued float as an int (the body that the real write step gets from the export has 1 where the hand
 # graph's has 1.0), so the text of the step differs by that number alone. A token that is digits, ".0", not preceded by a digit or a dot and not
-# followed by a digit is read as the int, on both sides; any other change of a number (1.5, 2) still differs.
-WHOLE_FLOAT = re.compile(r"(?<![\d.])(\d+)\.0(?!\d)")
+# followed by a digit or by a dot and a digit (a version such as 3.0.1) is read as the int, on both sides, and a dot that ends a sentence may
+# follow; any other change of a number (1.5, 2) still differs.
+WHOLE_FLOAT = re.compile(r"(?<![\d.])(\d+)\.0(?!\d|\.\d)")
 
 
 def file_form(name, value):
     if name.endswith(".fixes.md") and isinstance(value, list):
         return [WHOLE_FLOAT.sub(r"\1", line) if isinstance(line, str) else line for line in value]
     return value
+
+
+def whole_leaf_paths(value, path=()):
+    """The paths of the whole-number leaves (ints, not flags) of a body."""
+    if isinstance(value, dict):
+        return [p for k, v in value.items() for p in whole_leaf_paths(v, path + (k,))]
+    if isinstance(value, list):
+        return [p for n, v in enumerate(value) for p in whole_leaf_paths(v, path + (n,))]
+    return [path] if isinstance(value, int) and not isinstance(value, bool) else []
+
+
+def float_at(value, path):
+    """A copy of `value` with the leaf at `path` read back as a float (3 as 3.0)."""
+    value = copy.deepcopy(value)
+    node = value
+    for step in path[:-1]:
+        node = node[step]
+    node[path[-1]] = float(node[path[-1]])
+    return value
+
+
+def check_input_problems(want_rows, got):
+    """The body of the check-input row, which is a digest in the fixture with no scalars to compare (its listed difference leaves the
+    scalars out). The export's whole body is read instead: it must give the fixture's sha256 when one of its whole-number leaves is
+    read back as a float (python wrote 3.0 where JS wrote 3), so a nested value that changed, a key added or one dropped is a difference."""
+    step = N8N_DIFFERENCES["check-input-numbers"][0]
+    seen, fixture = {}, {}
+    for r in want_rows:
+        fixture[row_key(r, seen)] = r
+    seen, problems = {}, []
+    for row in twp.with_whole(got["rows"], got):
+        key = row_key(row, seen)
+        want, whole = fixture.get(key), row.get("whole")
+        if row["step"] != step or want is None or not is_digest(want.get("body")) or whole is None:
+            continue
+        sha = want["body"]["sha256"]
+        if not any(hashlib.sha256(twp.canon(float_at(whole, p)).encode("ascii")).hexdigest() == sha
+                   for p in whole_leaf_paths(whole)):
+            problems.append(f"{key[0]}: {step} body (row {key[2]}) is not the fixture's body with one whole number read as a float")
+    return problems
 
 
 def case_problems(want, got, differences=None, wait_refuses=None):
@@ -351,6 +397,7 @@ def case_problems(want, got, differences=None, wait_refuses=None):
     if want["case"] in wait_refuses:
         want_rows, got_rows = without_late_check(want_rows, got, got_rows)
     problems = twp.order_problems(number_form(want_rows), number_form(got_rows), differences)
+    problems += check_input_problems(want["rows"], got)
     problems += twp.run_status_problems(want["rows"], twp.with_whole(got["rows"], got))
     problems += twp.report_problems(got["_whole"])
     # the ledger calls and their answers; the run_status of a finish_run is compared above, by what the ledger step picks from the body
