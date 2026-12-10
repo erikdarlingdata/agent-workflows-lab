@@ -299,5 +299,19 @@
     "base": "regression-note-keeps-the-agent-text",
     "edit": {"server": {"$delete": true}, "extra": 1, "set.rows": "none", "verdict.listed": null},
     "expect": {"status": "precondition", "reasons_mention": ["the input has a field this step does not read: extra", "server is not text", "set.rows is missing or of another type", "verdict needs restart and listed"]}
+  },
+  "a-summary-of-two-paragraphs-keeps-the-blank-line-between-them": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.result.summary": "CXPACKET waits rose from 100 to 400 ms per second after the change.\n\nThe setting changed in the same hour."},
+    "expect": {"status": "ok", "kept": true,
+               "contains": ["CXPACKET waits rose from 100 to 400 ms per second after the change.\n\nThe setting changed in the same hour."],
+               "explanation_text": "CXPACKET waits rose from 100 to 400 ms per second after the change.\n\nThe setting changed in the same hour."}
+  },
+  "a-summary-that-ends-with-a-newline-keeps-it-in-the-data": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.result.summary": "CXPACKET waits rose from 100 to 400 ms per second after the change.\n"},
+    "expect": {"status": "ok", "kept": true,
+               "contains": ["after the change.\n\nProposed fix (for a person, not run): Review the cost threshold."],
+               "explanation_text": "CXPACKET waits rose from 100 to 400 ms per second after the change.\n"}
   }
 }
