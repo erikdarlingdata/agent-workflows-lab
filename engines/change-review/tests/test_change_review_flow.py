@@ -118,7 +118,7 @@ def not_watched_ledger(case, plants):
     problems = []
     expect(problems, (row["outcome"], row["run_status"]) == ("changes_not_watched", "failed"), f"end {row['outcome']} {row['run_status']}")
     expect(problems, ledger_calls(row) == ["start_run", "finish_run"], f"ledger {ledger_calls(row)}")
-    expect(problems, ledger.runs.get(row["run_key"]) == "failed", f"the ledger holds the run as {ledger.runs.get(row['run_key'])}")
+    expect(problems, list(ledger.runs.values()) == ["failed"], f"the ledger holds the runs {list(ledger.runs.values())}")
     expect(problems, not row["notes"] and "change-review-claim" not in names(row), "a set was worked")
     reports = [json.loads(v) for k, v in row["run_report"].items() if k.endswith(".json")]
     expect(problems, [r["servers"][0]["outcome"] for r in reports if r["servers"]] == ["changes_not_watched"], f"run report {reports}")
