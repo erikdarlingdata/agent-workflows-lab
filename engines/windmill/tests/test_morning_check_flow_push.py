@@ -63,6 +63,8 @@ from flow_support import (
     read_both_problems,
     read_error_problems,
     redirect_problems,
+    one_flow_path_problems,
+    refused_flow_name_problems,
     refused_read_problems,
     refused_workflow_file_problems,
     secret_problems,
@@ -304,6 +306,14 @@ class Push(unittest.TestCase):
 
     def test_a_file_of_workflows_that_the_checker_refuses_stops_the_push_with_its_reason_before_a_call(self):
         self.assertEqual(refused_workflow_file_problems(self.push), [])
+
+    def test_a_workflow_key_that_is_not_a_plain_flow_name_stops_the_push_before_a_call(self):
+        # A review of PR 268: the name goes into the request path as it is. The plants are in PUSH_PLANTS.
+        self.assertEqual(refused_flow_name_problems(self.push), [])
+
+    def test_two_files_that_give_one_flow_path_stop_the_push_before_a_call(self):
+        # A review of PR 268: the second file would send flows/update over the first. The plant is in PUSH_PLANTS.
+        self.assertEqual(one_flow_path_problems(self.push), [])
 
     def push_over_a_schedule(self, get_status, get_body, schedules=None):
         """Push over a schedule that is already there, the `schedules/get` answering get_status and get_body. Returns the

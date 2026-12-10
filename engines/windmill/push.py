@@ -949,9 +949,21 @@ def built_flow(workflow_file):
 def flows(workflow_file=None):
     """[(path, flow)] for each file of WORKFLOWS (#148 part 9), or for workflow_file alone when it is given. Each file is
     checked and built before the list is returned, so a file that is refused stops the push with its reason and nothing sent.
-    A flow is named from its file's `workflow` key. No hand flow is read."""
+    So does a flow name that is not letters, digits and _ (it goes into the request path as it is, so a space, ?, / or .. must
+    never reach a call), and two files that give one flow path (the second would update the first). Both refusals name the
+    file or files. A flow is named from its file's `workflow` key. No hand flow is read."""
     files = [Path(workflow_file)] if workflow_file else sorted(WORKFLOWS.glob("*.json"))
-    return [(f"f/{FOLDER}/{name}", resolve_inline(flow, SCRIPTS)) for name, flow in map(built_flow, files)]
+    built, seen = [], {}
+    for file in files:
+        name, flow = built_flow(file)
+        if re.fullmatch(r"[A-Za-z0-9_]+", name) is None:
+            raise ApiError(f"the workflow file {file.name} gives the flow name {name!r} from its `workflow` key, which is not "
+                           "only letters, digits and _ (a - counts as _)")
+        if name in seen:
+            raise ApiError(f"the workflow files {seen[name]} and {file.name} give one flow path, f/{FOLDER}/{name}")
+        seen[name] = file.name
+        built.append((f"f/{FOLDER}/{name}", flow))
+    return [(path, resolve_inline(flow, SCRIPTS)) for path, flow in built]
 
 
 def schedules():
