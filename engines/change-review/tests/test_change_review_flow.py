@@ -460,16 +460,18 @@ class TheFixture(unittest.TestCase):
                 self.assertEqual(self.doc["cases"][name], committed["cases"][name], "run flow_driver.py --print to rewrite parity.json")
         self.assertEqual({k: v for k, v in self.doc.items() if k != "cases"}, {k: v for k, v in committed.items() if k != "cases"})
 
-    def test_a_second_run_of_the_night_is_already_reviewed(self):
+    def test_a_second_run_of_the_night_with_its_note_files_there_is_already_noted_and_makes_no_model_call(self):
+        # The second run shares the first run's note folder, so the claim step finds the .json (CR4) and the set ends already_noted.
         row = self.doc["cases"]["second-run-already-reviewed"]
-        self.assertEqual((row["outcome"], row["run_status"]), ("already_reviewed", "succeeded"))
+        self.assertEqual((row["outcome"], row["run_status"]), ("already_noted", "succeeded"))
+        self.assertEqual([c["step"] for c in row["calls"]].count("change-note"), 0)
 
     def test_the_fixture_prints_the_same_bytes_twice(self):
         self.assertEqual(d.dump(d.generate()), d.dump(self.doc))
 
     def test_every_run_status_in_the_fixture_is_the_one_that_the_ledger_step_gives_for_its_outcome(self):
         # A run that sent no start_run (CR2: no change, only too recent sets, no server, changes not watched) has no run status.
-        words = {"noted": "succeeded", "already_reviewed": "succeeded", "too_recent": "succeeded"}
+        words = {"noted": "succeeded", "already_reviewed": "succeeded", "already_noted": "succeeded", "too_recent": "succeeded"}
         for name, row in self.doc["cases"].items():
             with self.subTest(case=name):
                 sent = [c["call"]["call"] for c in row["ledger"]]

@@ -439,6 +439,29 @@
     },
     {
      "answer": {
+      "attempts": 1,
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "continue": true,
+      "decision": "go",
+      "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "claimed change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 as attempt 1"
+      ],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
+      "server": "lab-f"
+     },
+     "continue": true,
+     "step": "change-review-claim"
+    },
+    {
+     "answer": {
       "answers": {
        "bytes": 1628,
        "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
@@ -1246,6 +1269,7 @@
      "answer": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "continue": true,
+      "finish_step": "finished",
       "lite_status": null,
       "outcome": "noted",
       "paths": {
@@ -1263,7 +1287,9 @@
       ]
      },
      "body": {
+      "attempts": 1,
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
        "bytes": 3179,
        "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
@@ -1276,6 +1302,29 @@
      },
      "continue": true,
      "step": "change-review-write-note"
+    },
+    {
+     "answer": {
+      "attempts": 1,
+      "change_key": "e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1",
+      "continue": true,
+      "decision": "go",
+      "effect_key": "change-review:e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "claimed change-review:e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1 as attempt 1"
+      ],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "change_key": "e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1",
+      "ledger_run_key": "n8n:<execution_id>",
+      "server": "lab-f"
+     },
+     "continue": true,
+     "step": "change-review-claim"
     },
     {
      "answer": {
@@ -1536,6 +1585,7 @@
      "answer": {
       "change_key": "e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1",
       "continue": true,
+      "finish_step": "finished",
       "lite_status": null,
       "outcome": "noted",
       "paths": {
@@ -1553,7 +1603,9 @@
       ]
      },
      "body": {
+      "attempts": 1,
       "change_key": "e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1",
+      "ledger_run_key": "n8n:<execution_id>",
       "markdown": "# Change review: lab-f, trace_flags at 2026-03-09T20:00:00Z\nOnly server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds previous_capture_time to trace flag rows and captures database settings on a schedule.\nVerdict: could not check\n\nWhy: The change was not checked: it is cannot_place. a trace flag row has no previous_capture_time\n\n## Change\nKey: e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1\nRun time: 2026-03-10T12:00:00Z\nChanged at (T): 2026-03-09T20:00:00Z\nPrevious capture (P): none, so the change cannot be placed.\nWindow baseline: 2026-03-08T20:00:00Z to 2026-03-09T08:00:00Z\nWindow current: 2026-03-09T20:00:00Z to 2026-03-10T02:00:00Z\nWindow confirm: 2026-03-10T02:00:00Z to 2026-03-10T08:00:00Z\nRow: {\"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"enabled\": true, \"trace_flag\": 1117}\n\n## Metrics\nNo metric was read.\n\n## Gates and what was not judged\nGates: not run for this set.\nCPU is not judged: the check has no percent unit, so no change in CPU is reported either way.\n\n## Explanation\nNo explanation was asked for: the data of this change cannot be trusted.\n",
       "note": {
        "as_of": "2026-03-10T12:00:00Z",
@@ -1681,8 +1733,7 @@
       "run_key": "n8n:<execution_id>",
       "stale_after_seconds": 1800,
       "step_name": "change-review-note",
-      "take_over_stale": 1,
-      "workflow_name": "change-review"
+      "take_over_stale": 1
      }
     },
     {
@@ -1695,8 +1746,7 @@
       "call": "finish_step",
       "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "run_key": "n8n:<execution_id>",
-      "step_status": "finished",
-      "workflow_name": "change-review"
+      "step_status": "finished"
      }
     },
     {
@@ -1711,8 +1761,7 @@
       "run_key": "n8n:<execution_id>",
       "stale_after_seconds": 1800,
       "step_name": "change-review-note",
-      "take_over_stale": 1,
-      "workflow_name": "change-review"
+      "take_over_stale": 1
      }
     },
     {
@@ -1725,8 +1774,7 @@
       "call": "finish_step",
       "effect_key": "change-review:e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1",
       "run_key": "n8n:<execution_id>",
-      "step_status": "finished",
-      "workflow_name": "change-review"
+      "step_status": "finished"
      }
     },
     {
@@ -2155,32 +2203,7 @@
      "step": "change-review-write-run-report"
     }
    ],
-   "ledger": [
-    {
-     "answer": {
-      "decision": "started",
-      "status": "ok"
-     },
-     "call": {
-      "call": "start_run",
-      "run_key": "n8n:<execution_id>",
-      "started_by": "manual",
-      "workflow_name": "change-review"
-     }
-    },
-    {
-     "answer": {
-      "changed": 1,
-      "status": "ok"
-     },
-     "call": {
-      "call": "finish_run",
-      "run_key": "n8n:<execution_id>",
-      "run_status": "failed",
-      "workflow_name": "change-review"
-     }
-    }
-   ],
+   "ledger": [],
    "notes": {},
    "outcome": "changes_not_watched",
    "run_key": "n8n:<execution_id>",
@@ -2188,7 +2211,7 @@
     "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"changes_not_watched\"\n    }\n  ],\n  \"sets\": [],\n  \"skipped\": []\n}\n",
     "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: changes_not_watched\n\n## Sets\n\n- none\n\n## Skipped (no note)\n\n- none\n"
    },
-   "run_status": "failed"
+   "run_status": null
   },
   "changes-not-watched-read": {
    "calls": [
@@ -2564,32 +2587,7 @@
      "step": "change-review-write-run-report"
     }
    ],
-   "ledger": [
-    {
-     "answer": {
-      "decision": "started",
-      "status": "ok"
-     },
-     "call": {
-      "call": "start_run",
-      "run_key": "n8n:<execution_id>",
-      "started_by": "manual",
-      "workflow_name": "change-review"
-     }
-    },
-    {
-     "answer": {
-      "changed": 1,
-      "status": "ok"
-     },
-     "call": {
-      "call": "finish_run",
-      "run_key": "n8n:<execution_id>",
-      "run_status": "failed",
-      "workflow_name": "change-review"
-     }
-    }
-   ],
+   "ledger": [],
    "notes": {},
    "outcome": "changes_not_watched",
    "run_key": "n8n:<execution_id>",
@@ -2597,7 +2595,7 @@
     "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"changes_not_watched\"\n    }\n  ],\n  \"sets\": [],\n  \"skipped\": []\n}\n",
     "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: changes_not_watched\n\n## Sets\n\n- none\n\n## Skipped (no note)\n\n- none\n"
    },
-   "run_status": "failed"
+   "run_status": null
   },
   "current-gate-fails": {
    "calls": [
@@ -2993,6 +2991,29 @@
      },
      "continue": true,
      "step": "change-candidates"
+    },
+    {
+     "answer": {
+      "attempts": 1,
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "continue": true,
+      "decision": "go",
+      "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "claimed change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 as attempt 1"
+      ],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
+      "server": "lab-f"
+     },
+     "continue": true,
+     "step": "change-review-claim"
     },
     {
      "answer": {
@@ -3690,6 +3711,7 @@
      "answer": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "continue": true,
+      "finish_step": "finished",
       "lite_status": null,
       "outcome": "noted",
       "paths": {
@@ -3707,7 +3729,9 @@
       ]
      },
      "body": {
+      "attempts": 1,
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
        "bytes": 1692,
        "sha256": "791989cdae76b4d9aee949b9fa54c2e05264ef49693a5ca0c5add013b49efbaf"
@@ -3785,8 +3809,7 @@
       "run_key": "n8n:<execution_id>",
       "stale_after_seconds": 1800,
       "step_name": "change-review-note",
-      "take_over_stale": 1,
-      "workflow_name": "change-review"
+      "take_over_stale": 1
      }
     },
     {
@@ -3799,8 +3822,7 @@
       "call": "finish_step",
       "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "run_key": "n8n:<execution_id>",
-      "step_status": "finished",
-      "workflow_name": "change-review"
+      "step_status": "finished"
      }
     },
     {
@@ -4198,32 +4220,7 @@
      "step": "change-review-write-run-report"
     }
    ],
-   "ledger": [
-    {
-     "answer": {
-      "decision": "started",
-      "status": "ok"
-     },
-     "call": {
-      "call": "start_run",
-      "run_key": "n8n:<execution_id>",
-      "started_by": "manual",
-      "workflow_name": "change-review"
-     }
-    },
-    {
-     "answer": {
-      "changed": 1,
-      "status": "ok"
-     },
-     "call": {
-      "call": "finish_run",
-      "run_key": "n8n:<execution_id>",
-      "run_status": "succeeded",
-      "workflow_name": "change-review"
-     }
-    }
-   ],
+   "ledger": [],
    "notes": {},
    "outcome": "no_change",
    "run_key": "n8n:<execution_id>",
@@ -4231,7 +4228,7 @@
     "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"no_change\"\n    }\n  ],\n  \"sets\": [],\n  \"skipped\": []\n}\n",
     "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: no_change\n\n## Sets\n\n- none\n\n## Skipped (no note)\n\n- none\n"
    },
-   "run_status": "succeeded"
+   "run_status": null
   },
   "no-server": {
    "calls": [
@@ -4310,32 +4307,7 @@
      "step": "change-review-write-run-report"
     }
    ],
-   "ledger": [
-    {
-     "answer": {
-      "decision": "started",
-      "status": "ok"
-     },
-     "call": {
-      "call": "start_run",
-      "run_key": "n8n:<execution_id>",
-      "started_by": "manual",
-      "workflow_name": "change-review"
-     }
-    },
-    {
-     "answer": {
-      "changed": 1,
-      "status": "ok"
-     },
-     "call": {
-      "call": "finish_run",
-      "run_key": "n8n:<execution_id>",
-      "run_status": "succeeded",
-      "workflow_name": "change-review"
-     }
-    }
-   ],
+   "ledger": [],
    "notes": {},
    "outcome": "no_server",
    "run_key": "n8n:<execution_id>",
@@ -4343,7 +4315,7 @@
     "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": \"no_server\",\n  \"servers\": [],\n  \"sets\": [],\n  \"skipped\": []\n}\n",
     "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no_server\n\n## Servers\n\n- none\n\n## Sets\n\n- none\n\n## Skipped (no note)\n\n- none\n"
    },
-   "run_status": "succeeded"
+   "run_status": null
   },
   "noted": {
    "calls": [
@@ -4739,6 +4711,29 @@
      },
      "continue": true,
      "step": "change-candidates"
+    },
+    {
+     "answer": {
+      "attempts": 1,
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "continue": true,
+      "decision": "go",
+      "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "claimed change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 as attempt 1"
+      ],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
+      "server": "lab-f"
+     },
+     "continue": true,
+     "step": "change-review-claim"
     },
     {
      "answer": {
@@ -5549,6 +5544,7 @@
      "answer": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "continue": true,
+      "finish_step": "finished",
       "lite_status": null,
       "outcome": "noted",
       "paths": {
@@ -5566,7 +5562,9 @@
       ]
      },
      "body": {
+      "attempts": 1,
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
        "bytes": 3179,
        "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
@@ -5644,8 +5642,7 @@
       "run_key": "n8n:<execution_id>",
       "stale_after_seconds": 1800,
       "step_name": "change-review-note",
-      "take_over_stale": 1,
-      "workflow_name": "change-review"
+      "take_over_stale": 1
      }
     },
     {
@@ -5658,8 +5655,7 @@
       "call": "finish_step",
       "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "run_key": "n8n:<execution_id>",
-      "step_status": "finished",
-      "workflow_name": "change-review"
+      "step_status": "finished"
      }
     },
     {
@@ -6132,6 +6128,29 @@
     },
     {
      "answer": {
+      "attempts": 1,
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "continue": true,
+      "decision": "go",
+      "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "claimed change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 as attempt 1"
+      ],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
+      "server": "lab-f"
+     },
+     "continue": true,
+     "step": "change-review-claim"
+    },
+    {
+     "answer": {
       "answers": {
        "bytes": 1628,
        "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
@@ -6939,6 +6958,7 @@
      "answer": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "continue": true,
+      "finish_step": "finished",
       "lite_status": null,
       "outcome": "noted",
       "paths": {
@@ -6956,7 +6976,9 @@
       ]
      },
      "body": {
+      "attempts": 1,
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
        "bytes": 3179,
        "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
@@ -7040,8 +7062,7 @@
       "run_key": "n8n:<execution_id>",
       "stale_after_seconds": 1800,
       "step_name": "change-review-note",
-      "take_over_stale": 1,
-      "workflow_name": "change-review"
+      "take_over_stale": 1
      }
     },
     {
@@ -7054,8 +7075,7 @@
       "call": "finish_step",
       "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "run_key": "n8n:<execution_id>",
-      "step_status": "finished",
-      "workflow_name": "change-review"
+      "step_status": "finished"
      }
     },
     {
@@ -7483,6 +7503,29 @@
      },
      "continue": true,
      "step": "change-candidates"
+    },
+    {
+     "answer": {
+      "attempts": 1,
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "continue": true,
+      "decision": "go",
+      "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "claimed change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 as attempt 1"
+      ],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
+      "server": "lab-f"
+     },
+     "continue": true,
+     "step": "change-review-claim"
     },
     {
      "answer": {
@@ -8287,6 +8330,7 @@
      "answer": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "continue": true,
+      "finish_step": "finished",
       "lite_status": null,
       "outcome": "noted",
       "paths": {
@@ -8304,7 +8348,9 @@
       ]
      },
      "body": {
+      "attempts": 1,
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
        "bytes": 3176,
        "sha256": "557e3f85fd17efe5eefe575d631ab2f2002e3efc9f270681ed067cce7f6d28f4"
@@ -8382,8 +8428,7 @@
       "run_key": "n8n:<execution_id>",
       "stale_after_seconds": 1800,
       "step_name": "change-review-note",
-      "take_over_stale": 1,
-      "workflow_name": "change-review"
+      "take_over_stale": 1
      }
     },
     {
@@ -8396,8 +8441,7 @@
       "call": "finish_step",
       "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "run_key": "n8n:<execution_id>",
-      "step_status": "finished",
-      "workflow_name": "change-review"
+      "step_status": "finished"
      }
     },
     {
@@ -8828,6 +8872,29 @@
     },
     {
      "answer": {
+      "attempts": 1,
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "continue": false,
+      "decision": "already_done",
+      "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "lite_status": null,
+      "outcome": "already_noted",
+      "reasons": [
+       "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.json is there and the ledger holds the claim as finished, so no model call is made"
+      ],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
+      "server": "lab-f"
+     },
+     "continue": false,
+     "step": "change-review-claim"
+    },
+    {
+     "answer": {
       "continue": true,
       "lite_status": null,
       "outcome": null,
@@ -8854,7 +8921,7 @@
       "sets": [
        {
         "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
-        "outcome": "already_reviewed",
+        "outcome": "already_noted",
         "server": "lab-f",
         "state": "ready"
        }
@@ -8890,8 +8957,7 @@
       "run_key": "n8n:<execution_id>",
       "stale_after_seconds": 1800,
       "step_name": "change-review-note",
-      "take_over_stale": 1,
-      "workflow_name": "change-review"
+      "take_over_stale": 1
      }
     },
     {
@@ -8917,11 +8983,11 @@
      "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
     }
    },
-   "outcome": "already_reviewed",
+   "outcome": "already_noted",
    "run_key": "n8n:<execution_id>",
    "run_report": {
-    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"already_reviewed\"\n    }\n  ],\n  \"skipped\": []\n}\n",
-    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (ready): already_reviewed\n\n## Skipped (no note)\n\n- none\n",
+    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"already_noted\"\n    }\n  ],\n  \"skipped\": []\n}\n",
+    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (ready): already_noted\n\n## Skipped (no note)\n\n- none\n",
     "n8n%3Asetuprun.json": "{\n  \"run_key\": \"n8n:setuprun\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"noted\"\n    }\n  ],\n  \"skipped\": []\n}\n",
     "n8n%3Asetuprun.md": "# Change review run n8n:setuprun\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (ready): noted\n\n## Skipped (no note)\n\n- none\n"
    },
@@ -9321,6 +9387,29 @@
      },
      "continue": true,
      "step": "change-candidates"
+    },
+    {
+     "answer": {
+      "attempts": 1,
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "continue": true,
+      "decision": "go",
+      "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "claimed change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 as attempt 1"
+      ],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
+      "server": "lab-f"
+     },
+     "continue": true,
+     "step": "change-review-claim"
     },
     {
      "answer": {
@@ -10131,6 +10220,7 @@
      "answer": {
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "continue": true,
+      "finish_step": "finished",
       "lite_status": null,
       "outcome": "noted",
       "paths": {
@@ -10148,7 +10238,9 @@
       ]
      },
      "body": {
+      "attempts": 1,
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+      "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
        "bytes": 3035,
        "sha256": "bc9385cbc68124cc6512bb05060063e8b51904a6b7201f610c37f7646971b642"
@@ -10226,8 +10318,7 @@
       "run_key": "n8n:<execution_id>",
       "stale_after_seconds": 1800,
       "step_name": "change-review-note",
-      "take_over_stale": 1,
-      "workflow_name": "change-review"
+      "take_over_stale": 1
      }
     },
     {
@@ -10240,8 +10331,7 @@
       "call": "finish_step",
       "effect_key": "change-review:916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "run_key": "n8n:<execution_id>",
-      "step_status": "finished",
-      "workflow_name": "change-review"
+      "step_status": "finished"
      }
     },
     {
@@ -10674,6 +10764,29 @@
     },
     {
      "answer": {
+      "attempts": 1,
+      "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "continue": true,
+      "decision": "go",
+      "effect_key": "change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "claimed change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be as attempt 1"
+      ],
+      "server": "lab-f",
+      "status": "ok"
+     },
+     "body": {
+      "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "ledger_run_key": "n8n:<execution_id>",
+      "server": "lab-f"
+     },
+     "continue": true,
+     "step": "change-review-claim"
+    },
+    {
+     "answer": {
       "continue": false,
       "finding": null,
       "listed": {
@@ -10854,6 +10967,7 @@
      "answer": {
       "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
       "continue": true,
+      "finish_step": "finished",
       "lite_status": null,
       "outcome": "noted",
       "paths": {
@@ -10871,7 +10985,9 @@
       ]
      },
      "body": {
+      "attempts": 1,
       "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
+      "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
        "bytes": 1552,
        "sha256": "1f0e2c054198240b9b0da036176751530ad251c56383e0b5a425fd7324f893a2"
@@ -10949,8 +11065,7 @@
       "run_key": "n8n:<execution_id>",
       "stale_after_seconds": 1800,
       "step_name": "change-review-note",
-      "take_over_stale": 1,
-      "workflow_name": "change-review"
+      "take_over_stale": 1
      }
     },
     {
@@ -10963,8 +11078,7 @@
       "call": "finish_step",
       "effect_key": "change-review:c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
       "run_key": "n8n:<execution_id>",
-      "step_status": "finished",
-      "workflow_name": "change-review"
+      "step_status": "finished"
      }
     },
     {
@@ -11427,32 +11541,7 @@
      "step": "change-review-write-run-report"
     }
    ],
-   "ledger": [
-    {
-     "answer": {
-      "decision": "started",
-      "status": "ok"
-     },
-     "call": {
-      "call": "start_run",
-      "run_key": "n8n:<execution_id>",
-      "started_by": "manual",
-      "workflow_name": "change-review"
-     }
-    },
-    {
-     "answer": {
-      "changed": 1,
-      "status": "ok"
-     },
-     "call": {
-      "call": "finish_run",
-      "run_key": "n8n:<execution_id>",
-      "run_status": "succeeded",
-      "workflow_name": "change-review"
-     }
-    }
-   ],
+   "ledger": [],
    "notes": {},
    "outcome": "too_recent",
    "run_key": "n8n:<execution_id>",
@@ -11460,7 +11549,7 @@
     "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"too_recent\"\n    }\n  ],\n  \"sets\": [],\n  \"skipped\": []\n}\n",
     "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: too_recent\n\n## Sets\n\n- none\n\n## Skipped (no note)\n\n- none\n"
    },
-   "run_status": "succeeded"
+   "run_status": null
   }
  },
  "engine": "n8n",

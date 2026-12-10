@@ -8,6 +8,7 @@ The host steps of the change review flow (#147, part 5a, #191). They are fixed s
 | `change-review-read-changes` | `cr_read_changes.py` | Per server: the three change reads, the whole `server_config` collection log and its schedule. Gives `answers`, `collection_logs` and `schedules`. |
 | `change-review-read-samples` | `cr_read_samples.py` | Per ready set: `get_wait_stats` (limit 10, so a tie at the cut of 3 is decided by name in `change-samples`), `get_wait_trend` for the top wait types, `get_query_store_duration_trend`, `get_server_properties` for `server_start`, and the logs and schedules of the two gates. |
 | `change-review-significance` | `cr_significance.py` | Runs `change-significance` once per metric. Always `ok` with `continue` true. A crash or timeout of one check is `undecided` for that metric. There is no `steps.json` entry for `change-significance` itself. |
+| `change-review-claim` | `cr_claim.py` | Runs `begin_step` for one set (`ledger_run_key`, effect key `change-review:<change_key>`, 1800 s, take over) and answers `decision` and `attempts`: ok with `continue` true for `go`; ok, false, `held` for `in_progress`; ok, false, `already_reviewed` for `already_done`; error, false, `ledger_failed` for anything else. When the note's `.json` is there it answers ok, false, `already_noted` instead (finishing the claim at once after a `go`), so no model call follows. |
 | `change-review-write-note` | `cr_write_note.py` | Writes `reports/change-review/<server>/<change_key>.md` and `.json` as a pair: both temporary names are written before either `os.replace`, and a `.json` that fails after the `.md` was placed removes that `.md`. A final file is never replaced, and a call that finds exactly one final file writes neither. |
 | `change-review-write-run-report` | `cr_write_run_report.py` | Writes `reports/change-review-runs/<run_key>.md` and `.json` through temporary names and `os.replace`. It lists the skipped rows, which no note holds. |
 
@@ -48,16 +49,18 @@ The words of #147 section 2 that no host step says are said by the components or
 
 ## The ledger (#147 section 6)
 
-Workflow `change-review`, run key `ledger_run_key`. `start_run` once per run, `begin_step` per set that is not `too_recent` (effect key `change-review:<change_key>`, stale after 1800 s, take over), `finish_step` after the note step, `finish_run` at the end by `ledger_step.pick_run_status`.
+Workflow `change-review`, run key `ledger_run_key`. The order of the engine (CR2 to CR4 on #147): `change-review-run-window`, the server list, for each server the change reads, the gate of the `server_config` log and `change-candidates`. `start_run` comes after `change-candidates`, once per run, and only when at least one set is not `too_recent`: an hour with no change, no server, changes not watched, or only `too_recent` sets writes no ledger row and no `finish_run` (the run report is still written, and the run has no run status). Then for each set that is not `too_recent`, the host step `change-review-claim` runs `begin_step` (effect key `change-review:<change_key>`, step name `change-review-note`, stale after 1800 s, take over) and answers `decision` and `attempts`. The sample reads, the checks, the verdict and `change-note` follow, and `change-review-write-note` ends the claim itself with `finish_step` (it takes `ledger_run_key` and `attempts` of the claim's answer), as the report writer does. No engine calls the ledger between the two steps and carries one number for a set, `attempts`. `finish_run` comes at the end by `ledger_step.pick_run_status`.
+
+The claim looks for `reports/change-review/<server>/<change_key>.json` before it claims (CR4). When the file is there and `begin_step` answers `go`, the claim step finishes the claim at once with `finish_step` and answers ok, `continue` false, outcome `already_noted`; when it answers `already_done` there is nothing to finish and the answer is the same. A rerun after a crash between the note write and `finish_step` therefore makes no model call. A note that is there does not turn a failed ledger into `already_noted`: any other decision (`in_progress`, `stale`) or a failed call reads as it does for a set with no note. A second `begin_step` of the same run for the same key answers `in_progress` with the first attempt's number (pinned in `engines/morning-check/tests/test_ledger_step.py`), so the claim answers `held` and the run ends `failed`.
 
 | Answer | Result |
 |---|---|
 | `start_run` started, restarted, resumed | go on |
-| `start_run` already_succeeded | ok, false, `already_succeeded`, no `finish_run` |
-| `begin_step` go | go on |
+| `start_run` already_succeeded (sent after change-candidates, CR2) | ok, false, `already_succeeded`, no `finish_run` |
+| `begin_step` go | go on, with `attempts` for the note step |
 | `begin_step` already_done / in_progress | ok, false, `already_reviewed` / `held` (the run ends `failed`: the flow never sends `incomplete`, which the ledger refuses while this run holds the claim, CR6a on #147) |
 | any other ledger answer, a failed call, an answer that is not an object with status ok | error, false, `ledger_failed` |
-| write-note `noted` or `already_noted` | `finish_step` finished |
+| write-note `noted` or `already_noted` (the step sends it itself when it got `ledger_run_key` and `attempts`, both or neither) | `finish_step` finished |
 | write-note `write_failed` or `bad_input` (known to have left no final file of the call and none of its temporary files: the pair is placed together or not at all, and a call that finds exactly one final file places nothing) | `finish_step` failed |
 | write-note `write_left_file` (the `.md` that this call placed could not be removed after the `.json` failed) | no `finish_step`: the claim stays started for the reaper, and a person removes the `.md` (CR6a on #147) |
 | a step that gave no output, a crash, a timeout or any other answer | no `finish_step`: the key stays begun for the reaper |
