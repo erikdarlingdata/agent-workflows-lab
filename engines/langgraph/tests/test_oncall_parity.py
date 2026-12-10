@@ -76,7 +76,10 @@ def ledger_answer(ledger, body, with_continue=False):
         return {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "messages": [str(e)]},
                 "exit_code": 1}
     if with_continue:  # the run-ledger step's output carries `continue`, which the interpreter reads (the stub's answer is the row)
-        answer = {**answer, "continue": answer.get("status") == "ok"}
+        # continue is false for the decisions that do no work (ledger_step.py: begin_step answers true only for go, start_run false
+        # for already_succeeded)
+        answer = {**answer, "continue": answer.get("status") == "ok" and answer.get("decision") not in (
+            "already_done", "in_progress", "stale", "already_succeeded")}
     return {"status": answer.get("status"), "continue": answer.get("status") == "ok", "output": answer, "exit_code": 0}
 
 
