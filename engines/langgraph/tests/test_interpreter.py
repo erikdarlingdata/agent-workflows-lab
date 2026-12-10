@@ -717,7 +717,7 @@ PLANTS = [
     # GW37: a run that never started ends at its first report entry, so a second entry never runs
     ("interp-plant-unstarted-ends-at-first-report-entry", "interp-report-before-start",
      '                if nxt == FINISH_RUN and report_first and not s.get("_started"):\n',
-     '                if report_first and not s.get("_started"):\n'),
+     '                if report_first and not s.get("_started") and section[eid] == "report":\n'),
     # GW37: a key true with an empty report sends finish_run for a run that never started
     ("interp-plant-empty-report-finishes", "interp-report-before-start",
      '        report_first = ledger.get("report_before_start") is True and bool(report)\n',
