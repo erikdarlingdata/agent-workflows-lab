@@ -78,8 +78,8 @@ def failure_text(node, builder, stop_record, written):
 
 def failed_write_problems(node, builder, stop_record):
     text = failure_text(node, builder, stop_record, WRITE_FAILED)
-    want = ["finish_run stopped the run with status error, outcome ledger_unavailable", "write stopped the run with status error, outcome write_crashed"]
-    return [f"the failure text {text!r} lacks {part!r}" for part in want if text is None or part not in text]
+    want = OLD_TEXT + ". The run had stopped before that: write stopped the run with status error, outcome write_crashed"
+    return [] if text == want else [f"the failure text is {text!r}, not {want!r}"]
 
 
 def no_stop_problems(node, builder, stop_record):

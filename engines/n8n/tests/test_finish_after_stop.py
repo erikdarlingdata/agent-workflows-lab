@@ -83,8 +83,8 @@ def failure_text(module, written):
 
 def failed_write_problems(module):
     text = failure_text(module, stop_answer("error", "write_crashed"))
-    want = ["The run stopped at Finish run: error ledger_unavailable", "write: error write_crashed"]
-    return [f"the failure text {text!r} lacks {part!r}" for part in want if text is None or part not in text]
+    want = OLD_TEXT + ". The run had stopped before that at write: error write_crashed"
+    return [] if text == want else [f"the failure text is {text!r}, not {want!r}"]
 
 
 def no_stop_problems(module):
