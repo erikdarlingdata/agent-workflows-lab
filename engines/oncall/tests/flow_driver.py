@@ -7,8 +7,8 @@ finish_run. Every step is the real step. What the driver stands in for:
 * Lite is a replay of lab-incident-1 (engines/lite-replay), one fresh replay for each run.
 * The model is the recorded Claude CLI of lite-replay (model_wrapper.py), with the answer that the case writes.
 * The ledger is a recording stub (LedgerStub). The live ledger is SQL Server, so the driver sends it the calls that
-  engines/morning-check/ledger_step.py takes (start_run, finish_run) and the calls of the stored procedures that no step
-  carries yet (begin_step, finish_step), and records each call and its answer. #155 moves the run_status choice into the ledger step.
+  engines/morning-check/ledger_step.py takes (start_run, begin_step, finish_step, finish_run: the run-ledger step carries all
+  four since #133) and records each call and its answer. #155 moved the run_status choice into the ledger step.
 
 The ledger run starts right after the claim answers claimed (Lite's claim is the lock, R2), so a poll with no open request and a
 refused claim, and any error before the claim, make no ledger call and end clean with no finish_run (R1). Where R1 and R5
@@ -39,6 +39,7 @@ sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
 sys.path.insert(0, str(ROOT / "engines" / "step-runner"))
 import oc_common as oc  # noqa: E402
 import ledger_step  # noqa: E402  (engines/morning-check, which oc_common puts on the path)
+import step_records  # noqa: E402  (the same folder: failed_log is the text of a failed log read, #192, #210)
 import claude_cli  # noqa: E402
 import lite_replay  # noqa: E402
 import step_runner  # noqa: E402
@@ -262,13 +263,16 @@ def run_flow(env, ledger, execution_id, plants=()):
     run = {"calls": [], "outcome": None, "run_status": None, "run_key": run_key}
     state = {"started": False}
 
-    def step(name, body):
+    def step_doc(name, body):
         http_status, doc = step_runner.run_step(env["steps"][name], name, json.dumps(body).encode("utf-8"), ROOT,
                                                 config_path=env["step_configs"].get(name, env["runner_config"]))
         if http_status != 200:
             raise RuntimeError(f"step {name} gave {http_status}: {doc.get('error')}")
         run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc["continue"]})
-        return doc["output"]
+        return doc
+
+    def step(name, body):
+        return step_doc(name, body)["output"]
 
     def ledger_call(body):
         try:
@@ -325,9 +329,15 @@ def run_flow(env, ledger, execution_id, plants=()):
         return stop(window)
     entry = window["entry"]
     for read in window["log_reads"]:
-        log = step("morning-check-read-collection-log", read)
-        entry["collection_logs"][read["collector"]] = (log or {}).get("collection_log") or {
-            "status": "error", "message": "the log read gave no answer"}
+        # A read whose answer gives no collection_log writes the text of #192 (step_records.failed_log, the one rule of the morning
+        # check): the stop line is read from the whole answer of the runner, not from its output alone (#210).
+        answer = step_doc("morning-check-read-collection-log", read)
+        log = answer["output"]
+        if "bare_log_text" in plants:  # the plant: the sentence with no stop line, as the flow wrote it before #210
+            failed = {"status": "error", "message": step_records.NO_LOG}
+        else:
+            failed = step_records.failed_log(answer)
+        entry["collection_logs"][read["collector"]] = (log or {}).get("collection_log") or failed
     mapped = step("morning-check-lite-to-gate", entry)
     if not (mapped or {}).get("gate_input"):
         return stop(mapped)
@@ -451,7 +461,7 @@ def read_text(path):
 
 
 def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submit=False, reports=None, refused_submit=False,
-         dying_submit=False, declined_submit=None):
+         dying_submit=False, declined_submit=None, read_gives=None):
     """Runs the case once from a fresh replay and returns its row of the fixture. `after` is a function of (env, ledger) that runs
     a flow first on the same replay (the second run of a night), and the row is the run that follows it. `dead_submit` points
     oncall-submit at a port that nothing listens on, so its call fails (outcome submit_failed). `refused_submit` points it at a
@@ -459,7 +469,9 @@ def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submi
     outlives the run, so a second run of a takeover sees the files of the first. `dying_submit` runs oncall-submit through
     submit_dies.py: it calls Lite, which holds the report, and the process ends with code 9 before it prints (no output).
     `declined_submit` ("not_served" or "bad_input") runs oncall-submit through submit_declines.py: it makes no call, and its answer
-    is submit_not_served or bad_input (the two ends that free the effect key besides submit_refused)."""
+    is submit_not_served or bad_input (the two ends that free the effect key besides submit_refused). `read_gives` ("line" or "none")
+    runs morning-check-read-collection-log through read_gives.py: the read stops with no collection_log, and the answer has a stop
+    line (a message) or none, so the text of a failed log read (#192, #210) shows in the entry that goes to the gate."""
     import uuid
     execution_id = execution_id or str(uuid.uuid4())
     ledger = ledger or LedgerStub()
@@ -467,6 +479,10 @@ def play(case, plants=(), ledger=None, execution_id=None, after=None, dead_submi
         other = None
         if dying_submit:
             env["steps"]["oncall-submit"] = {**env["steps"]["oncall-submit"], "command": ["python", "engines/oncall/tests/submit_dies.py"]}
+        if read_gives:
+            env["steps"]["morning-check-read-collection-log"] = {
+                **env["steps"]["morning-check-read-collection-log"],
+                "command": ["python", "engines/oncall/tests/read_gives.py", read_gives]}
         if declined_submit:
             env["steps"]["oncall-submit"] = {**env["steps"]["oncall-submit"],
                                              "command": ["python", "engines/oncall/tests/submit_declines.py", declined_submit]}

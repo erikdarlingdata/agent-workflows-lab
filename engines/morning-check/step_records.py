@@ -7,11 +7,14 @@ left as it is, and a value that holds a record of another shape reaches the step
 
     servers         records `{srv: {server, display_name}, logs, gate, blocking, deadlocks, query_store, server_config,
                     query_store_health}` become the entries `{server, display_name, gate, <the five reads>, collection_logs}`.
-                    `logs` is the list that the loop over the flat rows of list-servers leaves, as it leaves it (GW17 on #148):
+                    `logs` is on each record, or is the `logs` input of the step when a record has no `logs` key (the
+                    workflow file runs the log loop once at run level, B1 of PR 201). It is the list that the loop over the
+                    flat rows of list-servers leaves, as it leaves it (GW17 on #148):
                     `[{"row": {server, display_name, collector}, "log": the answer of read-collection-log}]`, for every
                     server. `collection_logs_of` keeps the records whose row.server is the server of the record (by
                     controls.name_key) and keys them by row.collector. lite-to-gate reads its `logs` input through the same
-                    function. A `log` with no `collection_log` reads as a failed read. Two records for one server and
+                    function. A `log` with no `collection_log` reads as a failed read that says why (#192: "the log read gave no answer: " and the
+                    stop line of the answer, as the hand graph writes it, with the word error; NO_STOP_LINE when the answer gives none). Two records for one server and
                     one collector are a precondition: the records are left as they are, so the step refuses them.
                     An answer that is null (the item was skipped or stopped, rule 4) is left out, so it reads as a missing
                     answer, as an entry with no such key does today. With no records at all (null, [] or {}) and a `listed`
@@ -31,11 +34,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import controls  # noqa: E402
+import mc_common as mc  # noqa: E402
 from check_input import step_output  # noqa: E402
 
 STAND_IN = "(server list)"
 READS = ("blocking", "deadlocks", "query_store", "server_config", "query_store_health")
 NO_LOG = "the log read gave no answer"
+# What the hand graph writes when a stopped step gave no line (NO_STOP_LINE of engines/langgraph/morning_check.py, the ruling
+# on #192: one text for one answer).
+NO_STOP_LINE = "the step stopped and gave no line that says why"
 NO_SERVERS = "list_servers gave no servers"
 
 
@@ -67,14 +74,80 @@ def collection_logs_of(logs, server):
             continue
         if collector in found:
             raise DuplicateRecord("logs holds two records for one server and one collector")
-        log = step_output(record.get("log"))
+        answer = record.get("log")
+        log = step_output(answer)
         given = log.get("collection_log") if isinstance(log, dict) else None
-        found[collector] = given or {"status": "error", "message": NO_LOG}
+        found[collector] = given or failed_log(answer)
     return found
 
 
-def entry_of(record):
-    """The entry of today's shape for one record of the server loop."""
+def failed_log(answer):
+    """The collection_log that stands for a log answer that gave none (#192), in the form of the hand graph (engines/langgraph/
+    morning_check.py, the ruling on #192): the word `error`, whatever word the step answered with (an `empty` that carries no
+    collection_log must never read as a clean log), and "the log read gave no answer: " with the stop line of the whole answer
+    (stop_line), where a runner refusal such as a 429 gives its `error`. An answer with no line (null, not an object, no
+    messages, no stderr_tail, no error) gives NO_STOP_LINE in the line's place, as the hand graph does. The escapes are written and there is no cut:
+    lite_to_gate hides the token in the message first and cuts at 200 after, when it reads the envelope (run_rows), as it
+    does for every other message of a read error. A cut here would come before the hide, and a token that starts before
+    character 200 and ends after it would be left as a prefix that no longer matches. The message is not hidden for the
+    build step: entry_of puts it into collection_logs as it is, and nothing there reads the message, only the status."""
+    line = stop_line(answer)
+    word = "error"
+    if line is None:
+        line = NO_STOP_LINE
+    return {"status": word, "message": f"{NO_LOG}: {mc.shown(line)}"}
+
+
+def stop_line(answer):
+    """The line that says why a step stopped, from the whole answer of the runner, or None when the answer gives none. It reads
+    the answer as the hand graph does (engines/langgraph/morning_check.py step_stop_line, #702): the messages of the step's
+    output joined with "; ", else the last line of stderr_tail that is not blank (a step that wrote no JSON), else the
+    runner's `error`. A test of the LangGraph engine compares the two at run time."""
+    if not isinstance(answer, dict):
+        return None
+    output = answer.get("output")
+    said = output.get("messages") if isinstance(output, dict) else None
+    lines = [m for m in said if isinstance(m, str) and m.strip()] if isinstance(said, list) else []
+    if lines:
+        return "; ".join(lines)
+    tail = answer.get("stderr_tail")
+    lines = [line for line in tail.splitlines() if line.strip()] if isinstance(tail, str) else []
+    if lines:
+        return lines[-1]
+    error = answer.get("error")
+    if isinstance(error, str) and error.strip():
+        return error
+    return None
+
+
+class MissingSchedule(ValueError):
+    """A record of the log loop that leaves no `schedule` of its own (GW18 on #148)."""
+
+
+NO_SCHEDULE = {"no_schedule": True}
+
+
+def schedules_of(logs, server):
+    """{collector: the get_collector_schedules answer} of one server, from the `schedule` of the same records as
+    collection_logs_of reads (GW18 on #148: the log loop of a workflow file leaves `{row, schedule, log}`, since a file has no
+    way to build the `schedules` map). It reads the records through collection_logs_of, with each `schedule` put where the log
+    goes, so the records of the server are kept and keyed by one rule (row.server by controls.name_key, keyed by row.collector),
+    a duplicate raises DuplicateRecord, and None means `logs` is not a list of records. A kept record whose `schedule` is
+    missing or null raises MissingSchedule."""
+    if not isinstance(logs, list):
+        return None
+    as_logs = [{**r, "log": {"collection_log": NO_SCHEDULE if r.get("schedule") is None else r["schedule"]}}
+               if isinstance(r, dict) else r for r in logs]
+    found = collection_logs_of(as_logs, server)
+    if found is not None and any(v is NO_SCHEDULE for v in found.values()):
+        raise MissingSchedule("a record of logs has no schedule, and schedules was not given")
+    return found
+
+
+def entry_of(record, run_logs=None):
+    """The entry of today's shape for one record of the server loop. A record with no `logs` key of its own reads the run-level
+    `run_logs` (the `logs` input of the step: the workflow file runs the log loop once, before the server loop, so its records
+    are not nested in the server records, B1 of PR 201 on #148), filtered to the server of the record."""
     item = record["srv"]
     entry = {"server": item.get("server")}
     if "display_name" in item:
@@ -84,7 +157,7 @@ def entry_of(record):
     for key in READS:
         if record.get(key) is not None:
             entry[key] = record[key]
-    logs = collection_logs_of(record.get("logs"), item.get("server"))
+    logs = collection_logs_of(record["logs"] if "logs" in record else run_logs, item.get("server"))
     if logs is not None:
         entry["collection_logs"] = logs
     return entry
@@ -109,7 +182,8 @@ def servers_of(doc):
     if not isinstance(servers, list):
         return servers
     try:
-        return [entry_of(r) if is_record(r, "srv") and "server" not in r else r for r in servers]
+        run_logs = doc.get("logs")
+        return [entry_of(r, run_logs) if is_record(r, "srv") and "server" not in r else r for r in servers]
     except DuplicateRecord:
         # The records stay as they are, so the step refuses them as a precondition, as it refuses a record of another shape.
         return servers

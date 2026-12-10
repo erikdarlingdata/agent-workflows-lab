@@ -1,0 +1,2562 @@
+{
+  "id": "oncallFlow000001",
+  "name": "lab: on-call",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC"
+  },
+  "nodes": [
+    {
+      "name": "Run by webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "oncall",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "morningCheckHook001",
+          "name": "Morning check webhook key"
+        }
+      },
+      "webhookId": "e717526f-4b2c-5561-9209-6243613ba273",
+      "id": "6c343cbc-abd4-5bef-b22a-269ac004ec46",
+      "position": [
+        0,
+        120
+      ]
+    },
+    {
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "disabled": true,
+      "id": "70009d2e-e93e-5536-9aa0-95abce8fa544",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a211f384-fb0f-5a37-b3d4-4c7a0b241625",
+              "name": "families",
+              "value": "={{ [\"blocking\"] }}",
+              "type": "array"
+            },
+            {
+              "id": "b35eed8d-66ee-597d-8b20-896b444049a4",
+              "name": "max_brief_bytes",
+              "value": "={{ 8192 }}",
+              "type": "number"
+            },
+            {
+              "id": "11aa4e1f-5010-5599-a059-33a28c88f5f5",
+              "name": "ledger_run_key",
+              "value": "={{ 'n8n:' + $execution.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "a999a662-3846-53c3-91a9-8e7cd16ded17",
+      "position": [
+        240,
+        60
+      ]
+    },
+    {
+      "name": "Each family",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "parameters": {
+        "fieldToSplitOut": "families",
+        "include": "noOtherFields",
+        "options": {}
+      },
+      "id": "4888ba87-fc31-57c8-b0b5-4c64b569cf44",
+      "position": [
+        480,
+        60
+      ]
+    },
+    {
+      "name": "List requests",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://127.0.0.1:5151/",
+        "authentication": "bearerAuth",
+        "tool": {
+          "__rl": true,
+          "mode": "id",
+          "value": "list_investigation_requests"
+        },
+        "inputMode": "json",
+        "jsonInput": "={{ { state: 'open', family: $json.families } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "liteMcpToken0001",
+          "name": "Lite MCP token"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "e9043714-2f99-534d-8c1f-d161ef732c67",
+      "position": [
+        720,
+        60
+      ]
+    },
+    {
+      "name": "All lists",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "lists",
+        "options": {}
+      },
+      "id": "6760d454-9841-5f4a-89cd-29bbfb83489d",
+      "position": [
+        960,
+        60
+      ]
+    },
+    {
+      "name": "Pick",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/investigation-request-pick",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ lists: $json.lists.map(l => l.content?.[0]?.text ?? null), families: $('Settings').first().json.families }) }}",
+        "options": {
+          "timeout": 70000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "0706cde6-de92-506d-aecb-cfea37265931",
+      "position": [
+        1200,
+        60
+      ]
+    },
+    {
+      "name": "Request picked?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "859e2d85-695a-5845-8b74-ba0ec0a0587c",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "34bb86d1-2a7d-5236-a9da-3382d25c2092",
+      "position": [
+        1440,
+        60
+      ]
+    },
+    {
+      "name": "Stopped, no run",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e4e31385-75e2-5c69-9785-56ef6d9b530d",
+              "name": "step",
+              "value": "={{ $prevNode.name }}",
+              "type": "string"
+            },
+            {
+              "id": "0e7cd6ec-c81f-58e1-b8f5-35e2422b85d6",
+              "name": "status",
+              "value": "={{ $json.output?.status ?? 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "add6ba08-d7e7-5dea-9caa-55ef608ae33e",
+              "name": "outcome",
+              "value": "={{ $json.output?.outcome ?? 'step_failed' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "e3188a09-3808-557b-84f8-4b67cb533ec9",
+      "position": [
+        1440,
+        300
+      ]
+    },
+    {
+      "name": "Claim",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/oncall-claim",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ request_id: $('Pick').first().json.output.request.request_id }) }}",
+        "options": {
+          "timeout": 130000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "146f9c82-6f1d-5c3c-a17f-4b4e439343dd",
+      "position": [
+        1680,
+        60
+      ]
+    },
+    {
+      "name": "Claimed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "f5c118ce-3ab9-5cde-9428-f3ec50416202",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ceb29649-4e3e-5b54-b489-a5eef92fb43b",
+      "position": [
+        1920,
+        60
+      ]
+    },
+    {
+      "name": "Start run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/run-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', workflow_name: 'oncall', run_key: $('Settings').first().json.ledger_run_key }) }}",
+        "options": {
+          "timeout": 100000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "71fccb21-c6db-5d94-b366-d091fcec9d0a",
+      "position": [
+        2160,
+        60
+      ]
+    },
+    {
+      "name": "Run started?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "94ba1532-80ff-5818-bbc3-8ba9f6f463fd",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3103433d-ea62-5718-a3f6-8e162f9bd1f1",
+      "position": [
+        2400,
+        60
+      ]
+    },
+    {
+      "name": "Already succeeded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "f5fce46c-7135-5cca-8552-1ceafe5981be",
+              "leftValue": "={{ $json.output?.decision === 'already_succeeded' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1cf41665-53d5-5ff0-aa11-0247fb2175a4",
+      "position": [
+        2400,
+        300
+      ]
+    },
+    {
+      "name": "Stopped, already succeeded",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ff4c3510-32a4-525e-99b6-d4f17af1973e",
+              "name": "step",
+              "value": "={{ 'Start run' }}",
+              "type": "string"
+            },
+            {
+              "id": "59b27ef1-8274-5b2b-9377-ea7f3f2207e6",
+              "name": "status",
+              "value": "={{ 'ok' }}",
+              "type": "string"
+            },
+            {
+              "id": "769e1520-5a18-5207-bad2-de81d878de37",
+              "name": "outcome",
+              "value": "={{ 'already_succeeded' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "fc6087ac-9199-5cef-b5ea-be2660d2947e",
+      "position": [
+        2640,
+        300
+      ]
+    },
+    {
+      "name": "Stopped, ledger failed, no run",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f4ecaedf-db67-5a64-9ee7-4f7a517f0f90",
+              "name": "step",
+              "value": "={{ 'Start run' }}",
+              "type": "string"
+            },
+            {
+              "id": "763dcc98-861f-5d7e-a7fa-ec6578ed2f5d",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "e3b5f3d6-8ce1-54e1-8acc-e242c6d8fb3b",
+              "name": "outcome",
+              "value": "={{ 'ledger_failed' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "56d7e6b1-5802-587d-87d0-fb6d91c499e1",
+      "position": [
+        2640,
+        420
+      ]
+    },
+    {
+      "name": "Window",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/oncall-window",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ claim: $('Claim').first().json.output.claim }) }}",
+        "options": {
+          "timeout": 150000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "d2d6e28a-f020-5b20-8c71-fb8c68834067",
+      "position": [
+        2640,
+        60
+      ]
+    },
+    {
+      "name": "Window ok?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "bfd4b715-82c4-5834-97d9-5ae3fa4febb4",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b8afca2c-9b64-567d-a4fb-0c1cc307068d",
+      "position": [
+        2880,
+        60
+      ]
+    },
+    {
+      "name": "Stopped, step answer",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b4b005b4-5208-5991-b1f4-1775495b8ab7",
+              "name": "step",
+              "value": "={{ $prevNode.name }}",
+              "type": "string"
+            },
+            {
+              "id": "21ae0d13-5b37-589f-85bc-d63a225ce1ed",
+              "name": "status",
+              "value": "={{ $json.output?.status ?? 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "defd72c9-fc1d-50aa-b655-9060a43442ca",
+              "name": "outcome",
+              "value": "={{ $json.output?.outcome ?? 'step_failed' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "8f990d0a-c7fc-51a8-ac50-c318cc87d27c",
+      "position": [
+        2880,
+        600
+      ]
+    },
+    {
+      "name": "Each log read",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "parameters": {
+        "fieldToSplitOut": "output.log_reads",
+        "include": "noOtherFields",
+        "options": {}
+      },
+      "id": "8162df1d-8a58-56c3-b555-b2baa20e87e9",
+      "position": [
+        3120,
+        60
+      ]
+    },
+    {
+      "name": "Loop over log reads",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "ecf6bbfc-ee1a-5362-a77f-c3a37306c82e",
+      "position": [
+        3360,
+        60
+      ]
+    },
+    {
+      "name": "Read collection log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-read-collection-log",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 330000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "f2870a6a-29b2-555e-aa05-fe086f33dbd3",
+      "position": [
+        3600,
+        180
+      ]
+    },
+    {
+      "name": "All log reads",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "logs",
+        "options": {}
+      },
+      "id": "8dc6a415-b583-5917-be96-452468f53cd8",
+      "position": [
+        3600,
+        0
+      ]
+    },
+    {
+      "name": "Lite to gate input",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-lite-to-gate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...$('Window').first().json.output.entry, collection_logs: { ...($('Window').first().json.output.entry.collection_logs ?? {}), ...Object.fromEntries($('Window').first().json.output.log_reads.map((r, i) => [r.collector, ($json.logs[i] ?? {}).output?.collection_log ?? { status: 'error', message: 'the log read gave no answer: ' + Array.from(((answer, none = 'the step stopped and gave no line that says why', object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v), blank = (s) => /^[\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$/.test(s), said = object(answer?.output) ? answer.output.messages : null, lines = Array.isArray(said) ? said.filter((m) => typeof m === 'string' && !blank(m)) : [], tail = typeof answer?.stderr_tail === 'string' ? answer.stderr_tail.split(/\\r\\n|[\\n\\r\\v\\f\\x1c-\\x1e\\x85\\u2028\\u2029]/).filter((l) => !blank(l)) : [], error = answer?.error?.message ?? answer?.error) => !object(answer) ? none : lines.length ? lines.join('; ') : tail.length ? tail[tail.length - 1] : typeof error === 'string' && !blank(error) ? error : none)($json.logs[i])).slice(0, 1224).join('') }])) } }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "b4e12c70-b2e8-51d4-a8bf-615cbca635ea",
+      "position": [
+        3840,
+        0
+      ]
+    },
+    {
+      "name": "Mapped?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "26ddf761-6852-5c89-a520-74a2c5fac9c3",
+              "leftValue": "={{ !!$json.output?.gate_input }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9dfc76b5-6374-5c32-a9ae-eeb73cc6acd4",
+      "position": [
+        4080,
+        0
+      ]
+    },
+    {
+      "name": "Gate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/collection-health-gate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.output.gate_input) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "0b04a48f-aea9-54e5-a175-fe280b221cc1",
+      "position": [
+        4320,
+        0
+      ]
+    },
+    {
+      "name": "To finding",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/investigation-request-to-finding",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ claim: $('Claim').first().json.output.claim, max_brief_bytes: $('Settings').first().json.max_brief_bytes }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "65869688-b5e2-5d04-ba29-c72106c938f8",
+      "position": [
+        4560,
+        0
+      ]
+    },
+    {
+      "name": "Finding made?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ed5ff824-5a9b-5f33-ba9a-0170a1fd8275",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8c0035b6-1a4e-593a-9f86-545f83b7e16e",
+      "position": [
+        4800,
+        0
+      ]
+    },
+    {
+      "name": "Gate passed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "59a98c79-5182-508d-baf3-6167af34671c",
+              "leftValue": "={{ $('Gate').first().json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2836cce6-ceef-59b3-97a7-86cca5a8ba48",
+      "position": [
+        5040,
+        0
+      ]
+    },
+    {
+      "name": "Investigation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/investigation-step",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('To finding').first().json.output.finding) }}",
+        "options": {
+          "timeout": 430000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "58eb0b9c-8960-5a12-ba8a-86378afe3b08",
+      "position": [
+        5280,
+        -120
+      ]
+    },
+    {
+      "name": "Investigation failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6dd81ed0-c930-5b73-8ee5-af03a5376391",
+              "leftValue": "={{ $json.output?.continue !== true && !['ok', 'empty', 'unavailable', 'not_collected'].includes($json.output?.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f3accba4-febf-5a78-a02a-795caf1bfa33",
+      "position": [
+        5520,
+        -120
+      ]
+    },
+    {
+      "name": "Stopped, investigation failed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ba4ad6d0-9604-55cc-8d47-83ba397d9a4b",
+              "name": "step",
+              "value": "={{ 'Investigation' }}",
+              "type": "string"
+            },
+            {
+              "id": "c2508f03-8f04-546e-bfd0-dccfde42da46",
+              "name": "status",
+              "value": "={{ $json.output?.status ?? 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "4aff6546-e2a7-5a6b-a060-d67e7a68e280",
+              "name": "outcome",
+              "value": "={{ 'investigation_failed' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "7571e4e0-ffb7-5dce-b455-ee86306df053",
+      "position": [
+        5520,
+        600
+      ]
+    },
+    {
+      "name": "Investigation went on?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "81d9e4c4-9a71-5120-ae76-80e40e2bb70e",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3cc0db0f-29f3-5a3f-9571-a0637281a3f9",
+      "position": [
+        5760,
+        -120
+      ]
+    },
+    {
+      "name": "Check input",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-check-input",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ finding: { server: $('To finding').first().json.output.finding.finding.server, data: $('To finding').first().json.output.page, investigate: $('To finding').first().json.output.finding }, investigation: $json.output }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "9927cbb3-60e7-5100-8822-a2305e415e23",
+      "position": [
+        6000,
+        -120
+      ]
+    },
+    {
+      "name": "Check passed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "4d82a114-df81-574a-8f22-85663e75ee5e",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1ebc0c77-6ed2-53ff-9247-f91a9138bcf5",
+      "position": [
+        6240,
+        -120
+      ]
+    },
+    {
+      "name": "Number check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/number-check",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.output.number_check_input) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "be9eb68a-030b-5234-8cf2-9d187422ca5d",
+      "position": [
+        6480,
+        -120
+      ]
+    },
+    {
+      "name": "Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/investigation-report",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ claim: $('Claim').first().json.output.claim, gate: $('Gate').first().json.output ?? null, number_check: $('Number check').isExecuted ? $('Number check').first().json.output : null, investigation: $('Investigation').isExecuted ? $('Investigation').first().json.output : null }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "8675b401-b9e3-527c-b0bf-38c10dd82aed",
+      "position": [
+        6720,
+        0
+      ]
+    },
+    {
+      "name": "Report made?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "b8f99b09-77e1-5463-905f-7f6a90783e02",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3bc65ddb-1263-5de4-8a5e-78c7033d8a61",
+      "position": [
+        6960,
+        0
+      ]
+    },
+    {
+      "name": "Write report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/oncall-write-report",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ request_id: $('Pick').first().json.output.request.request_id, report: $('Report').first().json.output.submit, request: $('Claim').first().json.output.claim.brief.request }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "fa45c9b4-7d29-5d28-9790-de640fc625f7",
+      "position": [
+        7200,
+        0
+      ]
+    },
+    {
+      "name": "Report written?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "969dee41-d7f7-5762-b74a-63ab96b297ce",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3547f48c-ea3c-5f39-be4a-6541c96d4a00",
+      "position": [
+        7440,
+        0
+      ]
+    },
+    {
+      "name": "Begin submit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/run-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ call: 'begin_step', run_key: $('Settings').first().json.ledger_run_key, step_name: 'oncall-submit', effect_key: 'submit:' + $('Pick').first().json.output.request.request_id, stale_after_seconds: 900, take_over_stale: 1 }) }}",
+        "options": {
+          "timeout": 100000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "f8f6cd80-c908-5862-a854-31fed3be9033",
+      "position": [
+        7680,
+        0
+      ]
+    },
+    {
+      "name": "Submit may go?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "f15c6b44-968f-57f3-84e8-7ef29573e5d7",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "12f6da6f-35e9-5138-800d-10c3e4ada7fd",
+      "position": [
+        7920,
+        0
+      ]
+    },
+    {
+      "name": "Ledger answered?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "60c8dde6-cf35-5485-8b62-36eac757fd05",
+              "leftValue": "={{ $json.output?.status === 'ok' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a55830bc-6840-5bbd-81ee-dcd7c4312126",
+      "position": [
+        7920,
+        240
+      ]
+    },
+    {
+      "name": "Stopped, begin decided",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "994b86f9-51f0-5629-b39f-1ff1353f5afa",
+              "name": "step",
+              "value": "={{ 'Begin submit' }}",
+              "type": "string"
+            },
+            {
+              "id": "ab21d762-f308-5749-abe8-56873261074f",
+              "name": "status",
+              "value": "={{ 'ok' }}",
+              "type": "string"
+            },
+            {
+              "id": "9d5a03ed-8100-50b1-9812-d716c9da7662",
+              "name": "outcome",
+              "value": "={{ $json.output.decision === 'already_done' ? 'already_submitted' : 'submit_in_progress' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "272f0ab7-b7fa-56ae-a233-aaeef94d7e91",
+      "position": [
+        8160,
+        240
+      ]
+    },
+    {
+      "name": "Stopped, ledger failed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "5fc4fe59-2bdc-544b-b8ea-c711693ce5ff",
+              "name": "step",
+              "value": "={{ $prevNode.name }}",
+              "type": "string"
+            },
+            {
+              "id": "a2010f87-7586-5238-977f-fc2941765e62",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "e9d9eede-c126-5f80-80ca-c2efd7d4b97d",
+              "name": "outcome",
+              "value": "={{ 'ledger_failed' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "c2108a78-eaee-552d-b314-8eb6004fe6c3",
+      "position": [
+        8160,
+        360
+      ]
+    },
+    {
+      "name": "Submit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/oncall-submit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ submit: $('Report').first().json.output.submit }) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "4057ae13-1776-5863-a6f5-0620cb4c1be8",
+      "position": [
+        8160,
+        0
+      ]
+    },
+    {
+      "name": "Submit sent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "4443e297-8f50-51ef-b6f4-45b6da3b89fb",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cefb6e62-61a8-5dea-ac32-9e7657c5c7a8",
+      "position": [
+        8400,
+        0
+      ]
+    },
+    {
+      "name": "Finish step, finished",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/run-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ call: 'finish_step', run_key: $('Settings').first().json.ledger_run_key, effect_key: 'submit:' + $('Pick').first().json.output.request.request_id, attempt: $('Begin submit').first().json.output.attempts, step_status: 'finished' }) }}",
+        "options": {
+          "timeout": 100000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "c93e03d5-ea57-5739-94a6-d800cf57e978",
+      "position": [
+        8640,
+        -60
+      ]
+    },
+    {
+      "name": "Step finished?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "87f6718d-ac31-5f6e-8590-262f1e8b7866",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f9bacdfb-1b92-5867-b0b4-041516125724",
+      "position": [
+        8880,
+        -60
+      ]
+    },
+    {
+      "name": "Stopped, submit answer",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f6b95b3a-2a09-5514-94a3-3e3f6d64cc21",
+              "name": "step",
+              "value": "={{ 'Submit' }}",
+              "type": "string"
+            },
+            {
+              "id": "3d9ffa87-e375-5276-9bff-058afe0595d6",
+              "name": "status",
+              "value": "={{ $('Submit').first().json.output?.status ?? 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "a23fcc2c-6bcd-5ce3-a774-8ed06c2e30b1",
+              "name": "outcome",
+              "value": "={{ $('Submit').first().json.output?.outcome ?? 'step_failed' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "0a198729-ec27-5d3e-842d-2bf485a8775e",
+      "position": [
+        9120,
+        -60
+      ]
+    },
+    {
+      "name": "Key freed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "5af688c0-177f-5153-97eb-636a01b4aa30",
+              "leftValue": "={{ ['submit_refused', 'submit_not_served', 'bad_input'].includes($json.output?.outcome) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6a307b17-b3ab-5534-b9b7-8dc0e88fe5bc",
+      "position": [
+        8640,
+        120
+      ]
+    },
+    {
+      "name": "Finish step, failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/run-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ call: 'finish_step', run_key: $('Settings').first().json.ledger_run_key, effect_key: 'submit:' + $('Pick').first().json.output.request.request_id, attempt: $('Begin submit').first().json.output.attempts, step_status: 'failed' }) }}",
+        "options": {
+          "timeout": 100000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "a836fc8e-2df8-505e-af22-26f5a5a0e1f4",
+      "position": [
+        8880,
+        120
+      ]
+    },
+    {
+      "name": "Step freed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "3db98add-1f39-5eef-b9c8-12384853d3d2",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "69d41c61-8cb2-57b7-a7fb-ff4fa5df3a73",
+      "position": [
+        9120,
+        120
+      ]
+    },
+    {
+      "name": "Stopped, finish_step refused",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4ba541c6-d696-5a81-9a73-e581aa6c1456",
+              "name": "step",
+              "value": "={{ $prevNode.name }}",
+              "type": "string"
+            },
+            {
+              "id": "f0b0d1cc-3616-5c49-a117-250a70f0864a",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "88dfe466-04fd-5a7f-8228-48a58013f223",
+              "name": "outcome",
+              "value": "={{ 'ledger_failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "44c8152f-9b6f-5a1c-9d14-d992fb65758f",
+              "name": "message",
+              "value": "={{ 'finish_step for oncall-submit (submit:' + $('Pick').first().json.output.request.request_id + ') failed, so the step stays begun' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "d5a49a8b-311c-580d-af0b-42d90b4bc345",
+      "position": [
+        9120,
+        240
+      ]
+    },
+    {
+      "name": "Run end",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ef30ea49-4cc2-5e90-a3ea-0f357b31bc8b",
+              "name": "run_key",
+              "value": "={{ $('Settings').first().json.ledger_run_key }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "85ad5c49-e33f-5060-8ac2-90606afdfbf5",
+      "position": [
+        9600,
+        0
+      ]
+    },
+    {
+      "name": "End run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/run-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ call: 'finish_run', run_key: $json.run_key, workflow_name: 'oncall', stop: { step: $json.step, status: $json.status, outcome: $json.outcome }, report: null, outcomes: [$json.outcome] }) }}",
+        "options": {
+          "timeout": 100000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "d2e04e01-3675-5e1d-9100-4846908b3044",
+      "position": [
+        9840,
+        0
+      ]
+    },
+    {
+      "name": "Run ended",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a5237a32-fe86-5eb2-a71e-3a73f00d444b",
+              "name": "outcome",
+              "value": "={{ $('Run end').first().json.outcome }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "d706c8c2-8ed3-5615-b96c-8c15ee5ce9a7",
+      "position": [
+        10080,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Run by webhook": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Each family",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Each family": {
+      "main": [
+        [
+          {
+            "node": "List requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List requests": {
+      "main": [
+        [
+          {
+            "node": "All lists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All lists": {
+      "main": [
+        [
+          {
+            "node": "Pick",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick": {
+      "main": [
+        [
+          {
+            "node": "Request picked?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request picked?": {
+      "main": [
+        [
+          {
+            "node": "Claim",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, no run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim": {
+      "main": [
+        [
+          {
+            "node": "Claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claimed?": {
+      "main": [
+        [
+          {
+            "node": "Start run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, no run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run": {
+      "main": [
+        [
+          {
+            "node": "Run started?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run started?": {
+      "main": [
+        [
+          {
+            "node": "Window",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Already succeeded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already succeeded?": {
+      "main": [
+        [
+          {
+            "node": "Stopped, already succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, ledger failed, no run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Window": {
+      "main": [
+        [
+          {
+            "node": "Window ok?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Window ok?": {
+      "main": [
+        [
+          {
+            "node": "Each log read",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, step answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Each log read": {
+      "main": [
+        [
+          {
+            "node": "Loop over log reads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop over log reads": {
+      "main": [
+        [
+          {
+            "node": "All log reads",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read collection log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read collection log": {
+      "main": [
+        [
+          {
+            "node": "Loop over log reads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All log reads": {
+      "main": [
+        [
+          {
+            "node": "Lite to gate input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lite to gate input": {
+      "main": [
+        [
+          {
+            "node": "Mapped?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mapped?": {
+      "main": [
+        [
+          {
+            "node": "Gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, step answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gate": {
+      "main": [
+        [
+          {
+            "node": "To finding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "To finding": {
+      "main": [
+        [
+          {
+            "node": "Finding made?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finding made?": {
+      "main": [
+        [
+          {
+            "node": "Gate passed?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, step answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gate passed?": {
+      "main": [
+        [
+          {
+            "node": "Investigation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Investigation": {
+      "main": [
+        [
+          {
+            "node": "Investigation failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Investigation failed?": {
+      "main": [
+        [
+          {
+            "node": "Stopped, investigation failed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Investigation went on?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Investigation went on?": {
+      "main": [
+        [
+          {
+            "node": "Check input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check input": {
+      "main": [
+        [
+          {
+            "node": "Check passed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check passed?": {
+      "main": [
+        [
+          {
+            "node": "Number check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Number check": {
+      "main": [
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report": {
+      "main": [
+        [
+          {
+            "node": "Report made?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report made?": {
+      "main": [
+        [
+          {
+            "node": "Write report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, step answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write report": {
+      "main": [
+        [
+          {
+            "node": "Report written?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report written?": {
+      "main": [
+        [
+          {
+            "node": "Begin submit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, step answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Begin submit": {
+      "main": [
+        [
+          {
+            "node": "Submit may go?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit may go?": {
+      "main": [
+        [
+          {
+            "node": "Submit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ledger answered?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ledger answered?": {
+      "main": [
+        [
+          {
+            "node": "Stopped, begin decided",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, ledger failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit": {
+      "main": [
+        [
+          {
+            "node": "Submit sent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit sent?": {
+      "main": [
+        [
+          {
+            "node": "Finish step, finished",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Key freed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish step, finished": {
+      "main": [
+        [
+          {
+            "node": "Step finished?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step finished?": {
+      "main": [
+        [
+          {
+            "node": "Stopped, submit answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, finish_step refused",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Key freed?": {
+      "main": [
+        [
+          {
+            "node": "Finish step, failed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, step answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish step, failed": {
+      "main": [
+        [
+          {
+            "node": "Step freed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step freed?": {
+      "main": [
+        [
+          {
+            "node": "Stopped, submit answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stopped, finish_step refused",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stopped, step answer": {
+      "main": [
+        [
+          {
+            "node": "Run end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stopped, investigation failed": {
+      "main": [
+        [
+          {
+            "node": "Run end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stopped, begin decided": {
+      "main": [
+        [
+          {
+            "node": "Run end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stopped, ledger failed": {
+      "main": [
+        [
+          {
+            "node": "Run end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stopped, submit answer": {
+      "main": [
+        [
+          {
+            "node": "Run end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stopped, finish_step refused": {
+      "main": [
+        [
+          {
+            "node": "Run end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run end": {
+      "main": [
+        [
+          {
+            "node": "End run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "End run": {
+      "main": [
+        [
+          {
+            "node": "Run ended",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}

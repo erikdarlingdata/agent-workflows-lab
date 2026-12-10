@@ -1,0 +1,43 @@
+{
+ "description": "With logs and no schedules, each record's own schedule is read (GW18 of #148: the log loop of a workflow file leaves {row, schedule, log}), kept by row.server and keyed by row.collector like the logs. The records of test-server-2 hold a schedule of 10 minutes, and the gate input is the one of the 5 minute schedules of test-server-1 (max_gap_seconds 900, not 1800). The query_store record comes first.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": ["deadlocks", "query_store"],
+  "logs": [
+   {
+    "row": {"server": "test-server-1", "display_name": "Test One", "collector": "query_store"},
+    "schedule": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}},
+    "log": {"exit_code": 0, "status": "ok", "continue": true, "output": {"collection_log": {"runs": [{"collector": "query_store", "collection_time": "2026-01-15T05:50:00", "status": "SUCCESS"}]}}}
+   },
+   {
+    "row": {"server": "test-server-2", "display_name": null, "collector": "deadlocks"},
+    "schedule": {"overrides": [], "code_default": {"frequency_minutes": 10, "enabled": true}},
+    "log": {"collection_log": {"runs": [{"collector": "deadlocks", "collection_time": "2026-01-15T05:40:00", "status": "SUCCESS"}]}}
+   },
+   {
+    "row": {"server": "test-server-1", "display_name": "Test One", "collector": "deadlocks"},
+    "schedule": {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": true}},
+    "log": {"collection_log": {"runs": [{"collector": "deadlocks", "collection_time": "2026-01-15T05:55:00", "status": "SUCCESS"}]}}
+   }
+  ]
+ },
+ "expect": {
+  "status": "ok",
+  "continue": true,
+  "server": "test-server-1",
+  "gate_input": {
+   "window_start": "2026-01-15T00:00:00Z",
+   "window_end": "2026-01-15T06:00:00Z",
+   "as_of": "2026-01-15T06:00:30Z",
+   "expected": [{"source": "deadlocks", "max_gap_seconds": 900}, {"source": "query_store", "max_gap_seconds": 900}],
+   "runs": [
+    {"source": "deadlocks", "ran_at": "2026-01-15T05:55:00Z", "succeeded": true},
+    {"source": "query_store", "ran_at": "2026-01-15T05:50:00Z", "succeeded": true}
+   ],
+   "read_errors": []
+  }
+ }
+}
