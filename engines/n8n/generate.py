@@ -442,7 +442,11 @@ class Builder:
         signed = self.set_node("Decide input, signed", [
             ("requests", expression(f"{after}?.output?.requests"), "array"),
             ("jwt_payload", expression("$('Check resume').last().json.output?.jwt_payload"), "object"),
-            ("authorization", expression(f"{last}.headers.authorization ?? ('Bearer ' + (typeof {last}.body === 'string' ? JSON.parse({last}.body) : {last}.body).token)"), "string")])
+            ("authorization", expression(f"{last}.headers.authorization ?? ('Bearer ' + (typeof {last}.body === 'string' ? JSON.parse({last}.body) : {last}.body).token)"), "string"),
+            # GW26: a flow built from a workflow file sends all five decide keys on every path, as the hand graph and the Windmill
+            # decide input do (a missing resume_check reads as null and a missing wait_ran_out as false, so the decision is the same)
+            ("resume_check", expression("$('Check resume').last().json.output ?? null"), "object"),
+            ("wait_ran_out", expression("false"), "boolean")])
         self.wire([(accepted, 0)], signed)
         silent = self.set_node("Decide input, no answer", [
             ("requests", expression(f"{after}?.output?.requests"), "array"),
