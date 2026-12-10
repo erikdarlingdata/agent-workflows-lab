@@ -288,10 +288,14 @@ def line_problems(data):
 # the bytes case (the export equals generate()) says only that the two agree, these say what the export must be. Each expectation
 # is written here from the file and from the hand export, never read back from generate.py.
 def ways_of(export, name):
-    return [[t["node"] for t in way] for way in export["connections"].get(name, {}).get("main", [])]
+    # a runner call sits behind its `body fits?` If (#212): a wire to the check is read as a wire to the call
+    return [[t["node"].removesuffix(", body fits?") for t in way] for way in export["connections"].get(name, {}).get("main", [])]
 
 
 def fed_by(export, name):
+    # the feeders of a runner call are those of its `body fits?` If (#212), whose own wire to the call is not a feeder
+    check = name + ", body fits?"
+    name = check if any(n["name"] == check for n in export["nodes"]) else name
     return sorted(source for source, outputs in export["connections"].items() for way in outputs["main"] for t in way if t["node"] == name)
 
 
