@@ -1,6 +1,9 @@
 """The morning check as a LangGraph graph built at start from a workflow file (schema 1, components/workflow-spec).
 
-The file is checked with components/workflow-spec/check_workflow.py first: a file the checker refuses is not run. The graph
+The file is checked with components/workflow-spec/check_workflow.py first: a file the checker refuses is not run, and nor is
+one this interpreter would read wrongly: an id that is an engine node or a state key (or starts with `_`), a last report
+entry that is not a step of morning-check-write-report-with-ledger (GW22), a ledger.start_after step with on_false go_on or a
+`when`, or an `effect` (GW11 is not run here). The graph
 has one node per entry of the file, named by the entry's id, so the checkpoint keys are the file's ids. A `for_each` is one
 node with a self edge and one item per superstep; a retried item runs its whole `do` list again. The command line, the
 runner and Lite calls, the checkpoint file checks, the approval wait and the listener are morning_check.py's, imported.
@@ -11,7 +14,8 @@ Run it from the root of the repository, with the arguments of morning_check.py a
 
 The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
 - a stop (`continue` false and `on_false` stop) ends its list. In `parts` before the ledger's start_run it ends the run; after
-  it, the run goes to `report`, and a stop in `report` goes to finish_run. A stop in an item ends only that item.
+  it, the run goes to `report`, and a stop in `report` goes to finish_run. A stop in an item ends only that item. The run's
+  stop is its first failure, else its first clean stop (GW23): a failure replaces a clean stop, and nothing replaces a failure.
 - a clean stop (`ok` or `empty`) exits 0 and prints `STOPPED <outcome>`; any other stop exits 1 and leaves the thread where a
   `run` with the same --thread picks it up: the stopped step runs again, after start_run (decision restarted) when the ledger
   run was finished as failed.
@@ -47,6 +51,10 @@ CLEAN = ("ok", "empty")
 TOO_LARGE = "body_too_large"
 WAIT, DECIDE, START_RUN, FINISH_RUN, STOPPED = "wait_for_approval", "decide", "start_run", "finish_run", "stopped"
 ENGINE_NODES = (WAIT, START_RUN, FINISH_RUN, STOPPED)
+# The state keys of the graph that are not ids of the file: an id of the file may not be one, nor start with `_`.
+STATE_KEYS = ("request", "stop", "answer", "resume_check", "call_check", "ran_out", "_run_at", "_workflow_sha256", "_start",
+              "_started", "_finish", "_finished_failed", "_pickup", "_stopped_at")
+REPORT_WRITER = "morning-check-write-report-with-ledger"  # the report step finish_run sends (GW22, engines/n8n/generate.py)
 MISSING = object()
 
 
@@ -68,6 +76,21 @@ def checked(path):
     taken = [e["id"] for e in walk_entries(doc) if e.get("id") in ENGINE_NODES]
     if taken:
         return None, None, f"Not run: the workflow file uses an id that is an engine node: {taken[0]}"
+    taken = [e["id"] for e in walk_entries(doc) if e.get("id") in STATE_KEYS or str(e.get("id")).startswith("_")]
+    if taken:
+        return None, None, f"Not run: the workflow file uses an id that is a state key of the interpreter: {taken[0]}"
+    last = (doc.get("report") or [None])[-1]
+    if last is not None and last.get("step") != REPORT_WRITER:
+        # the file does not name the report step yet (GW22), so only the report writer of the morning check is read
+        return None, None, (f"Not run: the last entry of report, {last.get('id')}, is not a step of {REPORT_WRITER}, and "
+                            "the report step must be named in the file (GW22)")
+    start = next((e for e in doc["parts"] if e.get("id") == doc["ledger"]["start_after"]), {})
+    if start.get("on_false", "stop") != "stop" or "when" in start:
+        return None, None, (f"Not run: ledger.start_after {start.get('id')} has on_false go_on or a when, and start_run runs "
+                            "only after it continues")
+    taken = [e["id"] for e in walk_entries(doc) if "effect" in e]
+    if taken:
+        return None, None, f"Not run: {taken[0]} has an effect, and the interpreter does not run effects (GW11)"
     return data, doc, None
 
 
@@ -151,7 +174,8 @@ def build_from(doc, sha, max_body_bytes):
             when = entry.get("when")
             if when is None:
                 return False
-            return not mc.goes_on(local[when] if when in local else s.get(when))
+            value = local[when] if when in local else s.get(when)
+            return not (isinstance(value, dict) and mc.goes_on(value))  # a step that was skipped answers null
 
         def stops(entry, answer):
             return "step" in entry and entry.get("on_false", "stop") == "stop" and not mc.goes_on(answer)
@@ -185,11 +209,15 @@ def build_from(doc, sha, max_body_bytes):
         def entry_node(entry):
             def run(s):
                 if skipped(entry, s, {}):
-                    return {entry["id"]: None}
+                    return {entry["id"]: None, "_stopped_at": None}
                 answer = call(entry, s, {})
-                new = {entry["id"]: answer}
+                new = {entry["id"]: answer, "_stopped_at": None}
                 if stops(entry, answer):
-                    new["stop"] = stop_of(entry["id"], answer)
+                    # the run's stop is its first failure, else its first clean stop (GW23); the router reads _stopped_at
+                    new["_stopped_at"] = entry["id"]
+                    this, kept = stop_of(entry["id"], answer), s.get("stop")
+                    if kept is None or (kept.get("status") in CLEAN and this["status"] not in CLEAN):
+                        new["stop"] = this
                 return new
             return run
 
@@ -252,8 +280,9 @@ def build_from(doc, sha, max_body_bytes):
             stopped step again, after start_run when the ledger run was finished as failed."""
             stop = s.get("stop") or {}
             if not s.get("_pickup"):
-                raise mc.StepStopped(f"Stopped at {stop.get('step')}: {json.dumps(stop)}")
-            new = {"stop": None, "_pickup": False}
+                raise mc.StepStopped(f"Stopped at {stop.get('step')}: {json.dumps(stop)}: "
+                                     f"{mc.step_stop_line(s.get(stop.get('step')))}")
+            new = {"stop": None, "_stopped_at": None, "_pickup": False}
             if s.get("_finished_failed"):
                 a = ledger_start(s)
                 if not mc.goes_on(a):
@@ -268,7 +297,8 @@ def build_from(doc, sha, max_body_bytes):
         def any_approval(s):
             if s.get("stop") is not None:
                 return END if s["stop"].get("status") in CLEAN else STOPPED
-            return WAIT if approval and mc.goes_on(s.get(approval["after"])) else END
+            after = s.get(approval["after"]) if approval else None
+            return WAIT if isinstance(after, dict) and mc.goes_on(after) else END
 
         # The order of the nodes: parts with start_run after start_after, report, finish_run; then, after the wait, decide and
         # the entries of `then`.
@@ -283,9 +313,8 @@ def build_from(doc, sha, max_body_bytes):
 
         def router(eid, nxt):
             def route(s):
-                stop = s.get("stop")
-                if stop is not None and stop.get("step") == eid:
-                    clean = stop.get("status") in CLEAN
+                if s.get("_stopped_at") == eid:
+                    clean = (s.get("stop") or {}).get("status") in CLEAN
                     if section[eid] == "parts":
                         if not s.get("_started"):
                             return END if clean else STOPPED  # a stop before start_run ends the run
@@ -298,8 +327,7 @@ def build_from(doc, sha, max_body_bytes):
                 return nxt
             return route
 
-        keys = {k: Any for k in ["request", "stop", "answer", "resume_check", "call_check", "ran_out", "_run_at",
-                                 "_workflow_sha256", "_start", "_started", "_finish", "_finished_failed", "_pickup", DECIDE]}
+        keys = {k: Any for k in STATE_KEYS + (DECIDE,)}
         for e in walk_entries(doc):
             keys[e["id"]] = Any
             if "for_each" in e:

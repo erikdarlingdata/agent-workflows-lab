@@ -37,7 +37,8 @@ It prints one FLAG line for each point and exits 1 if one fails:
   differs by one of PR 201's differences is listed in INTERPRETER_DIFFERENCES with its reason and compared by its whole
   body without the listed keys (nested keys too: the whole bodies of the hand graph's run of the night in the same process,
   the fixture's digest only where that run's row is not the fixture's), each finish_run by the run_status that
-  ledger_step.pick_run_status picks from the interpreter's stop and report, and INTERPRETER_ONLY names the rows only the
+  ledger_step.pick_run_status picks from the interpreter's stop and report, and its report by the whole answer of the write
+  row before it (report_problems), and INTERPRETER_ONLY names the rows only the
   interpreter has (workflow-interpreter-differences-used: each listed difference names a row;
   workflow-interpreter-servers-free: another order across servers compares equal);
 - workflow-interpreter-stop-to-gate-parity: the same compare for the stop-to_gate case, where one server's to_gate stops
@@ -47,8 +48,8 @@ It prints one FLAG line for each point and exits 1 if one fails:
   a fixture with a start_run, gate, write or tool row changed (workflow-plant-night-*, caught by the reach point's reader), and
   the bare fromisoformat in volatile (workflow-plant-volatile-bare-parse), a row moved within one server and a run-level
   call moved in the interpreter's rows, each listed difference and each of its keys taken out of the table, a write body
-  with approvals or history of the wrong id or an unlisted nested key changed, and a finish_run with no report or with a
-  stop of error (workflow-plant-interpreter-*).
+  with approvals or history of the wrong id or an unlisted nested key changed, and a finish_run with no report, with a
+  stop of error or with history's answer as its report (workflow-plant-interpreter-*).
 """
 
 import argparse
@@ -959,6 +960,21 @@ def run_status_problems(fixture_rows, rows):
     return [] if want == got else [f"run_status: fixture {want}, interpreter {got}"]
 
 
+def report_problems(whole_rows):
+    """The report of each finish_run (rows before shrink): the whole answer of the write row before it (its status, continue
+    and output), or null when no write ran. The run_status word alone does not tell history's answer from the writer's."""
+    problems, write = [], None
+    for r in whole_rows:
+        if r["kind"] == "step" and r["step"] == STEP_OF["write"]:
+            write = {"status": r["status"], "continue": r["continue"], "output": r.get("answer")}
+        elif is_finish(r):
+            report = field(r.get("body"), "report")
+            got = {k: report.get(k) for k in ("status", "continue", "output")} if isinstance(report, dict) else report
+            if canon(got) != canon(write):
+                problems.append(f"finish_run {r.get('n')}: report {canon(got)[:200]}, the write answer {canon(write)[:200]}")
+    return problems
+
+
 def with_change(rows, step, change):
     """A copy of rows with change(whole body) applied to the whole body of the first row of `step`."""
     rows = [dict(r) for r in rows]
@@ -1005,7 +1021,8 @@ def interpreter_points(fixture_text, case, hand=None):
     in this process), and the plants of the comparison."""
     fixture_rows = with_whole(next(c for c in json.loads(fixture_text)["cases"] if c["case"] == NIGHT)["rows"], hand)
     rows = with_whole(case["rows"], case)
-    problems = order_problems(fixture_rows, rows, INTERPRETER_DIFFERENCES) + run_status_problems(fixture_rows, rows)
+    problems = (order_problems(fixture_rows, rows, INTERPRETER_DIFFERENCES) + run_status_problems(fixture_rows, rows)
+                + report_problems(case["_whole"]))
     ok = flag("workflow-interpreter-parity", not problems and case["runs"] and all(r["exit"] == 0 for r in case["runs"]),
               f"runs {case['runs']}, differ: {problems[:3]}")
     stale = [n for n, (s, call, _k, _w) in INTERPRETER_DIFFERENCES.items()
@@ -1039,6 +1056,10 @@ def interpreter_points(fixture_text, case, hand=None):
         status = run_status_problems(fixture_rows, [{**r, "whole": {**r.get("whole", r["body"]), **change}} if is_finish(r)
                                                     else r for r in rows])
         ok &= flag(f"workflow-plant-interpreter-{name}", bool(status), f"{status[:1]}")
+    told = next(r for r in case["_whole"] if r["step"] == STEP_OF["history"])
+    sent = {"status": told["status"], "continue": told["continue"], "output": told.get("answer")}
+    wrong = report_problems([{**r, "body": {**r["body"], "report": sent}} if is_finish(r) else r for r in case["_whole"]])
+    ok &= flag("workflow-plant-interpreter-finish-report-history", bool(wrong), f"{wrong[:1]}")
     across = sorted(rows, key=lambda r: (server_of(r) != "lab-b",))  # lab-b's rows first: the order across servers is free
     ok &= flag("workflow-interpreter-servers-free", not order_problems(fixture_rows, across, INTERPRETER_DIFFERENCES),
                "the rows of lab-b put first still compare equal")
@@ -1053,7 +1074,8 @@ def interpreter_stop_points(fixture_text, fresh, name="stop-to_gate"):
     case = run_case(name, plant, resume, interpreted=True)
     fixture_rows = with_whole(want["rows"], next(c for c in fresh["_cases"] if c["case"] == name))
     rows = with_whole(case["rows"], case)
-    problems = order_problems(fixture_rows, rows, INTERPRETER_DIFFERENCES) + run_status_problems(fixture_rows, rows)
+    problems = (order_problems(fixture_rows, rows, INTERPRETER_DIFFERENCES) + run_status_problems(fixture_rows, rows)
+                + report_problems(case["_whole"]))
     exits = [r["exit"] for r in case["runs"]] == [r["exit"] for r in want["runs"]]
     ok = flag("workflow-interpreter-stop-to-gate-parity", not problems and exits,
               f"runs {case['runs']}, differ: {problems[:3]}")
