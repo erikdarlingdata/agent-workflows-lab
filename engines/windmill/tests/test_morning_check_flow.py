@@ -62,6 +62,7 @@ from flow_support import (
     plants_of_part,
     resume_loop_problems,
     retry_problems,
+    set_expr,
     set_problems,
     step_of,
     stop_problems,
@@ -184,6 +185,95 @@ def windmill_files():
     return sorted(p for p in WINDMILL.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
 
 
+# The flows that workflow_flow.py builds, which are the flows Windmill runs (#148 part 9): the rules below read these, not a
+# hand-written flow.
+BUILT_FILES = {"morning-check": ROOT / "workflows" / "morning-check.json", "oncall": ROOT / "workflows" / "oncall.json",
+               "effect": WINDMILL / "tests" / "effect_flow.json"}
+
+
+def built_flow(name):
+    builder = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_rules")
+    return builder.build(json.loads(BUILT_FILES[name].read_text(encoding="utf-8")))
+
+
+def built_plant(name, change):
+    flow = built_flow(name)
+    change(flow)
+    return flow
+
+
+CONTAINERS = ("branchone", "forloopflow", "whileloopflow")
+
+
+def python_module_problems(flow):
+    """Every module that is not a container runs Python from a file beside the flow."""
+    problems = []
+    for m in built_modules(flow["value"]["modules"]):
+        value = m["value"]
+        if value["type"] not in CONTAINERS and ((value["type"], value.get("language")) != ("rawscript", "python3") or inline_file(m) is None):
+            problems.append(f"{m['id']} does not run Python from a file beside the flow")
+    return problems
+
+
+def step_problems(flow):
+    """The runner steps of the flow that steps.json does not name."""
+    steps = {step_of(p[0]["module"]) for p in modules_of(flow).values()} - {None}
+    return [f"step {s} is not in steps.json" for s in sorted(steps - set(STEPS))]
+
+
+def wait_problems(flow, waits):
+    """Only wait_for_approval suspends, it suspends for the limit of the approval plus one minute, it sits in a loop, and decide
+    comes only after that loop ends. A flow with no wait (waits false) has no module that suspends."""
+    found, problems = modules_of(flow), []
+    suspending = sorted(mid for mid, places in found.items() for p in places if p["module"].get("suspend"))
+    if suspending != (["wait_for_approval"] if waits else []):
+        problems.append(f"the modules that suspend are {suspending}")
+    if waits and "wait_for_approval" in found:
+        if found["wait_for_approval"][0]["module"].get("suspend", {}).get("timeout") != 7260:
+            problems.append("the wait does not last 7260 seconds")
+        arm = found["wait_for_approval"][0]["around"][-1]
+        if arm[1] != "loop":
+            problems.append("wait_for_approval is not in a loop")
+        elif "decide" not in found or any(p["start"] < found[arm[0]][0]["end"] for p in found["decide"]):
+            problems.append("decide is missing or runs before the wait loop ends")
+    return problems
+
+
+def move_to_front(flow, mid):
+    place = modules_of(flow)[mid][0]
+    place["siblings"].remove(place["module"])
+    place["siblings"].insert(0, place["module"])
+
+
+def add_suspend(flow, mid):
+    module(flow, mid)["suspend"] = {"required_events": 1, "timeout": 7260, "continue_on_disapprove_timeout": True}
+
+
+# (what is planted, a change of the built morning-check flow, the check that must find it)
+BUILT_RULE_PLANTS = [
+    ("an expression with return", lambda f: set_expr(f, "listed", "body", "(() => { return { list: [] }; })()"), expression_problems),
+    ("n8n syntax left in", lambda f: set_expr(f, "to_gate_now", "value", "({ now: $json.now })"), expression_problems),
+    ("the item of a loop read outside every loop", lambda f: set_expr(f, "listed", "body", "({ server: flow_input.iter.value })"),
+     expression_problems),
+    ("a runner key written into the flow", lambda f: module(f, "gate")["value"]["input_transforms"]["runner_key"].update(
+        value="test-key-not-a-variable"), credential_problems),
+    ("an address in a static input", lambda f: module(f, "list")["value"]["input_transforms"]["lite_url"].update(
+        value="http://127.0.0.1:5151/"), credential_problems),
+    ("an address written in an expression", lambda f: set_expr(f, "list", "arguments", "({ url: 'http://127.0.0.1:5151/' })"),
+     credential_problems),
+    ("a step that steps.json does not name", lambda f: module(f, "gate")["value"]["input_transforms"]["step"].update(
+        value="no-such-step"), step_problems),
+    ("a module that runs JavaScript", lambda f: module(f, "gate")["value"].update(language="deno"), python_module_problems),
+    ("a module with its script written into the flow", lambda f: module(f, "gate")["value"].update(content="print(1)"),
+     python_module_problems),
+    ("a wait that lasts one minute less", lambda f: module(f, "wait_for_approval")["suspend"].update(timeout=7200),
+     lambda f: wait_problems(f, True)),
+    ("a wait that does not suspend", lambda f: module(f, "wait_for_approval").pop("suspend"), lambda f: wait_problems(f, True)),
+    ("a second module that suspends", lambda f: add_suspend(f, "decide"), lambda f: wait_problems(f, True)),
+    ("decide moved before the wait", lambda f: move_to_front(f, "decide"), lambda f: wait_problems(f, True)),
+]
+
+
 # The values that the setup of the README gives the server (#495). Windmill's own default for SERVER_BIND_ADDR is in no file
 # of this repository, so the setup names the loopback address, a port, and a base URL at that address and port.
 README_BASE_URL = re.compile(r"`BASE_URL` and `BASE_INTERNAL_URL` are then `" + re.escape("http://127.0.0.1") + r":(\d+)`")
@@ -220,6 +310,13 @@ class TheFlow(unittest.TestCase):
         self.assertEqual(windmill, n8n)
         self.assertTrue(windmill <= set(STEPS), windmill - set(STEPS))
 
+    def test_the_steps_of_every_built_flow_are_in_steps_json(self):
+        for name in BUILT_FILES:
+            with self.subTest(flow=name):
+                flow = built_flow(name)
+                self.assertEqual(step_problems(flow), [])
+                self.assertTrue({step_of(p[0]["module"]) for p in modules_of(flow).values()} - {None} <= set(STEPS))
+
     def test_the_flow_calls_every_tool_of_lite_that_the_n8n_wiring_calls(self):
         windmill = sorted(tool_of(p[0]["module"]) for p in modules_of(FLOW).values() if tool_of(p[0]["module"]))
         n8n = sorted(n["parameters"]["tool"]["value"] for n in N8N["nodes"] if n["type"] == MCP)
@@ -234,7 +331,19 @@ class TheFlow(unittest.TestCase):
         self.assertEqual(module(FLOW, "loop_approved")["value"]["iterator"]["expr"], "results.decide.output.approved")
 
     def test_the_wait_lasts_the_limit_of_the_approval_plus_one_minute(self):
-        self.assertEqual(module(FLOW, "wait_for_approval")["suspend"]["timeout"], 7260)
+        self.assertEqual(module(built_flow("morning-check"), "wait_for_approval")["suspend"]["timeout"], 7260)
+
+    def test_only_wait_for_approval_suspends_and_decide_comes_after_the_wait_loop(self):
+        for name in BUILT_FILES:
+            with self.subTest(flow=name):
+                self.assertEqual(wait_problems(built_flow(name), name == "morning-check"), [])
+
+    def test_every_built_flow_follows_the_rules_of_expressions_and_credentials(self):
+        for name in BUILT_FILES:
+            flow = built_flow(name)
+            for check in (expression_problems, credential_problems):
+                with self.subTest(flow=name, check=check.__name__):
+                    self.assertEqual(check(flow), [])
 
     def test_every_inline_script_is_beside_the_flow_and_uses_the_standard_library_only(self):
         used = {inline_file(p[0]["module"]) for p in modules_of(FLOW).values()} - {None}
@@ -257,12 +366,9 @@ class TheFlow(unittest.TestCase):
                 self.assertIn("main", {n.name for n in tree.body if isinstance(n, ast.FunctionDef)})
 
     def test_every_module_runs_python_from_a_file_beside_the_flow(self):
-        for mid, places in modules_of(FLOW).items():
-            value = places[0]["module"]["value"]
-            if value["type"] not in ("branchone", "forloopflow", "whileloopflow"):
-                with self.subTest(module=mid):
-                    self.assertEqual((value["type"], value.get("language")), ("rawscript", "python3"))
-                    self.assertIsNotNone(inline_file(places[0]["module"]))
+        for name in BUILT_FILES:
+            with self.subTest(flow=name):
+                self.assertEqual(python_module_problems(built_flow(name)), [])
 
     def test_the_files_of_the_wiring_name_no_address_and_hold_no_key(self):
         self.assertEqual(file_problems(windmill_files()), [])
@@ -333,6 +439,16 @@ class Plants(unittest.TestCase):
                 with mock.patch.dict(N8N_NODES, {node: change()}):
                     self.assertNotEqual(check(FLOW), [], f"{check.__name__} did not find: {name}")
                 self.assertEqual(check(FLOW), [])
+
+    def test_each_planted_defect_fails_its_check_on_the_built_flow(self):
+        for name, change, check in BUILT_RULE_PLANTS:
+            with self.subTest(plant=name):
+                self.assertEqual(check(built_flow("morning-check")), [])
+                self.assertNotEqual(check(built_plant("morning-check", change)), [], f"{name} was not found")
+
+    def test_a_suspending_module_in_a_flow_with_no_wait_fails(self):
+        self.assertEqual(wait_problems(built_flow("effect"), False), [])
+        self.assertNotEqual(wait_problems(built_plant("effect", lambda f: add_suspend(f, "window")), False), [])
 
     def test_a_schedule_that_is_switched_on_or_at_another_hour_fails(self):
         self.assertNotEqual(schedule_problems(None, dict(SCHEDULE, enabled=True)), [])
