@@ -23,11 +23,12 @@ because the notes and the run report hold the run key inside their digests.
 Beside the parity, one rule that the row cannot show, because `calls` and `ledger` are two lists: the order of the ledger calls
 among the steps. start_run comes before the first claim and finish_run comes after the run report, the last step of the run.
 
-Two shapes that no case of the fixture has run through the driver itself: one night through flow_driver.play with the driver's own
+Three shapes that no case of the fixture has run through the driver itself: one night through flow_driver.play with the driver's own
 run_flow and once through the graph, each on a fresh ledger, and the two whole rows compared as above, the driver's row in the place of
 the fixture's (CROSS): a set whose claim answers held (a ledger stub in which another run holds the set's effect key, so begin_step
 answers in_progress), and a run report that lists a skipped row (beside the change, a server_config row whose value in use did not
-change). Each checks first that the driver's row has its shape, so a set-up that misses the shape fails.
+change), and beside them a server list that failed whose start_run the ledger refuses (no run report and no finish_run, CR2c). Each
+checks first that the driver's row has its shape, so a set-up that misses the shape fails.
 
 The schedule path (CR5), which the driver has not: the noted night through the graph with trigger schedule in the request, as the
 outside scheduler writes it. The run window answers started_by schedule and scheduled_for the start of the hour of the run's clock,
@@ -96,6 +97,13 @@ def held_ledger():
     return ledger
 
 
+def refusing_start_run():
+    """A ledger stub that is down for start_run: the call raises, so the run has no row."""
+    ledger = d.LedgerStub()
+    ledger.failing.add("start_run")
+    return ledger
+
+
 def with_a_skipped_row(night_dir):
     """Beside the change, at its time, a server_config row whose value in use did not change: change-candidates skips it, so the run
     report lists it under `skipped`. The night has no change.json, whose agreement checks allow one change only."""
@@ -115,6 +123,8 @@ CROSS = [
     ("held-claim", d.CASES[0], held_ledger, lambda row: row["outcome"] == "held"),
     ("skipped-row", d.Case("skipped-row", mutate=with_a_skipped_row), d.LedgerStub,
      lambda row: "value_in_use did not change" in json.dumps(row["run_report"])),
+    ("list-failed-start-refused", next(c for c in d.CASES if c.name == "server-list-failed"), refusing_start_run,
+     lambda row: [c["call"]["call"] for c in row["ledger"]] == ["start_run"] and not row["run_report"]),
 ]
 
 
