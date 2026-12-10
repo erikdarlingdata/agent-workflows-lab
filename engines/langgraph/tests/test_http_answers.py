@@ -920,17 +920,21 @@ def main():
              f"{len(texts) * 2 - len(differ)} of {len(texts) * 2} cuts same")
 
         # failed_log of step_records writes the log read's failure as this engine does (the ruling on #192), compared here
-        # at run time on answers that give a stop line: the messages of the step, a stderr_tail with a last line, a runner
-        # error, a hidden character, and the order of the three. With no limit and no token, one_line only writes escapes.
+        # at run time on answers that give a stop line (the messages of the step, a stderr_tail with a last line, a runner
+        # error, a hidden character, and the order of the three) and on answers that give none (null, text, no messages, a
+        # blank error, an `empty` answer), which read as the text of a step that gave no line, not the bare sentence.
+        # With no limit and no token, one_line only writes escapes.
         stops = [{"exit_code": 1, "status": "error", "output": {"messages": ["no server", "again"]}},
                  {"exit_code": 1, "status": "error", "output": {"messages": ["a" + chr(0x202e) + "b", "  "]}},
                  {"exit_code": 1, "output": None, "stderr_tail": "Traceback\n  File x\nValueError: bad\n\n", "error": "e"},
                  {"exit_code": 1, "output": {"messages": []}, "stderr_tail": "  \n", "error": "the runner timed out"},
-                 {"status": "error", "error": "step is already running, the most at once is 2"},
-                 {"exit_code": 1, "output": {"messages": ["from the step"]}, "stderr_tail": "from stderr", "error": "from the runner"}]
+                 {"status": "unavailable", "error": "step is already running, the most at once is 2"},
+                 {"exit_code": 1, "output": {"messages": ["from the step"]}, "stderr_tail": "from stderr", "error": "from the runner"},
+                 None, "text", {"status": "error", "error": "  "}, {"exit_code": 1, "output": {"messages": []}},
+                 {"exit_code": 1, "status": "empty", "continue": False, "output": {"status": "empty", "messages": []}}]
         differ = [i for i, a in enumerate(stops)
                   if step_records.failed_log(a) != {"status": "error", "message": NO_ANSWER + mc.one_line(mc.step_stop_line(a), 10 ** 6)}]
-        flag("log-read-same-as-step-records", not differ and len(stops) == 6,
+        flag("log-read-same-as-step-records", not differ and len(stops) == 11,
              f"{len(stops) - len(differ)} of {len(stops)} answers give the same collection log")
 
         # One good row and one bad row: the good server's record and the bad row's, so build_findings refuses the list.

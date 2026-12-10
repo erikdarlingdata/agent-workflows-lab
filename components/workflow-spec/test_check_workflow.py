@@ -488,6 +488,24 @@ class CommandLineTests(unittest.TestCase):
         code, output = self.run_checker(os.path.join(TESTS, "valid", "morning-check-shape.json"))
         self.assertEqual((code, output), (0, {"status": "ok", "continue": True, "reasons": []}))
 
+    def test_every_shipped_workflow_file_passes_the_checker_and_a_changed_copy_does_not(self):
+        # Part 5 of #148: the files an engine builds from (workflows/*.json) are checked as an engine reads them, by the command.
+        folder = os.path.join(os.path.dirname(os.path.dirname(HERE)), "workflows")
+        shipped = sorted(name for name in os.listdir(folder) if name.endswith(".json"))
+        self.assertIn("morning-check.json", shipped)
+        for name in shipped:
+            with self.subTest(file=name):
+                code, output = self.run_checker(os.path.join(folder, name))
+                self.assertEqual((code, output), (0, {"status": "ok", "continue": True, "reasons": []}))
+        # The same file with one step name changed is refused, so the loop above reads the checker's answer and not only a code.
+        with open(os.path.join(folder, "morning-check.json"), encoding="utf-8") as handle:
+            text = handle.read()
+        with tempfile.TemporaryDirectory() as scratch:
+            path = self.write(scratch, "changed.json", text.replace('"morning-check-build-findings"', '"no-such-step"').encode("utf-8"))
+            code, output = self.run_checker(path)
+        self.assertEqual(code, 1)
+        self.assertTrue(any(r.startswith("step-name:") for r in output["reasons"]), output)
+
     def test_a_refused_file_exits_1_with_status_ok_and_a_reason_for_each_problem(self):
         code, output = self.run_checker(os.path.join(TESTS, "refused", "dollar-values.json"))
         self.assertEqual(code, 1)

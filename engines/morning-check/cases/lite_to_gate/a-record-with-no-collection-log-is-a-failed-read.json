@@ -1,5 +1,5 @@
 {
- "description": "A log answer that gave no collection_log and no message (a step that stopped without a line, and a null answer) reads as a failed read of that collector: an error word with the fixed message of the step_records reader, and no run (#192 keeps this sentence only for an answer with no message).",
+ "description": "A log answer that gave no collection_log and no message (a step that stopped without a line, and a null answer) reads as a failed read of that collector: an error word with the text the hand graph writes for a step that gave no line (the ruling on #192: one text for one answer), and no run.",
  "input": {
   "server": "test-server-1",
   "window_end": "2026-01-15T06:00:00Z",
@@ -27,8 +27,8 @@
   "gate_input": {
    "runs": [],
    "read_errors": [
-    {"source": "deadlocks", "message": "get_collection_log answered error: the log read gave no answer"},
-    {"source": "query_store", "message": "get_collection_log answered error: the log read gave no answer"}
+    {"source": "deadlocks", "message": "get_collection_log answered error: the log read gave no answer: the step stopped and gave no line that says why"},
+    {"source": "query_store", "message": "get_collection_log answered error: the log read gave no answer: the step stopped and gave no line that says why"}
    ]
   }
  }

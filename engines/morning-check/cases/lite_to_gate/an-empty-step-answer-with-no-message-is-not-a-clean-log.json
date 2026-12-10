@@ -22,7 +22,7 @@
   "gate_input": {
    "runs": [],
    "read_errors": [
-    {"source": "deadlocks", "message": "get_collection_log answered error: the log read gave no answer"}
+    {"source": "deadlocks", "message": "get_collection_log answered error: the log read gave no answer: the step stopped and gave no line that says why"}
    ]
   }
  }

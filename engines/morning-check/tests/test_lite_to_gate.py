@@ -768,8 +768,16 @@ class RecordLogs(unittest.TestCase):
         # #192: a failed log read says why, in the form of the hand graph (error, "the log read gave no answer: <line>").
         ("a runner refusal of the log read reads as the fixed sentence", "given or failed_log(answer)",
          'given or {"status": "error", "message": NO_LOG}', "a-runner-refusal-of-the-log-read-says-why"),
-        ("an answer with no message gets an empty message", 'return {"status": word, "message": NO_LOG}',
-         'return {"status": word, "message": ""}', "a-record-with-no-collection-log-is-a-failed-read"),
+        ("a runner refusal of the log read keeps the refusal's word, error is not written", 'word = "error"',
+         'word = answer.get("status") if isinstance(answer, dict) and isinstance(answer.get("status"), str) else "error"',
+         "a-runner-refusal-of-the-log-read-says-why"),
+        ("an answer with no line gets the bare sentence", "    if line is None:\n        line = NO_STOP_LINE\n",
+         '    if line is None:\n        return {"status": word, "message": NO_LOG}\n', "a-record-with-no-collection-log-is-a-failed-read"),
+        ("an answer with no line gets the bare sentence, an empty step answer", "    if line is None:\n        line = NO_STOP_LINE\n",
+         '    if line is None:\n        return {"status": word, "message": NO_LOG}\n',
+         "an-empty-step-answer-with-no-message-is-not-a-clean-log"),
+        ("an answer with no line gets no text after the sentence", "    if line is None:\n        line = NO_STOP_LINE\n",
+         '    if line is None:\n        line = ""\n', "a-record-with-no-collection-log-is-a-failed-read"),
         ("the step's own word is written, as a precondition", 'word = "error"',
          'word = answer.get("status") if isinstance(answer, dict) and isinstance(answer.get("status"), str) else "error"',
          "a-step-answer-with-no-collection-log-reads-as-the-hand-graph-reads-it"),
@@ -865,6 +873,37 @@ class RecordLogs(unittest.TestCase):
                     with mock.patch.object(lite_to_gate.step_records, "collection_logs_of", plant.collection_logs_of):
                         return lite_to_gate.run(doc, CONFIG, token_reader=lambda: self.CROSSING_TOKEN)
                 self.assertNotEqual(self.crossing_problems(run_logs), [], f"the planted defect {description!r} passed")
+
+    # GW18 of #148: with no `schedules` the step reads each record's `schedule` (step_records.schedules_of). Each plant changes
+    # the text of the file that holds the rule, and the case that names it must fail.
+    SCHEDULE_PLANTS = [
+        ("a null schedule is a schedule", "NO_SCHEDULE if r.get(\"schedule\") is None else r[\"schedule\"]", "r.get(\"schedule\")",
+         "a-record-with-a-null-schedule-and-no-schedules-is-a-precondition"),
+        ("a record with no schedule is accepted", "if found is not None and any(v is NO_SCHEDULE for v in found.values()):",
+         "if False:", "a-record-with-no-schedule-and-no-schedules-is-a-precondition"),
+        ("the schedule is read from the log's place", 'r["schedule"]}', 'r["log"]}',
+         "schedules-are-read-from-the-records-when-absent"),
+    ]
+
+    def test_each_planted_schedule_defect_fails_the_case_that_names_it(self):
+        for description, old, new, name in self.SCHEDULE_PLANTS:
+            with self.subTest(defect=description):
+                case = cb.load(cb.MC / "cases" / "lite_to_gate" / f"{name}.json")
+                self.assertIsNone(cb.mismatch(case["expect"], lite_to_gate.run(case["input"], CONFIG)), name)
+                plant = cb.planted("step_records.py", old, new)
+
+                def run_planted():
+                    with mock.patch.object(lite_to_gate.step_records, "schedules_of", plant.schedules_of):
+                        return lite_to_gate.run(case["input"], CONFIG)
+                self.assertTrue(plant_caught(case, description, run_planted, name),
+                                f"the planted defect {description!r} passed {name}")
+
+    def test_a_schedules_input_that_is_given_is_not_read_from_the_records_without_the_check(self):
+        name = "schedules-that-are-given-are-used-over-the-records"
+        case = cb.load(cb.MC / "cases" / "lite_to_gate" / f"{name}.json")
+        self.assertIsNone(cb.mismatch(case["expect"], lite_to_gate.run(case["input"], CONFIG)), name)
+        plant = cb.planted("lite_to_gate.py", 'if "schedules" not in doc and logs is not None:', "if logs is not None:")
+        self.assertTrue(plant_caught(case, "the records win over schedules", lambda: plant.run(case["input"], CONFIG), name))
 
     def test_logs_and_collection_logs_together_fail_without_the_check(self):
         name = "logs-and-collection-logs-together-are-a-precondition"

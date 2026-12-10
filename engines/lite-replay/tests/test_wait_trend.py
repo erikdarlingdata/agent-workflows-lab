@@ -59,15 +59,25 @@ class WaitTrendOnEveryNight(unittest.TestCase):
         return out
 
     def test_a_call_with_no_wait_type_is_invalid_on_every_night(self):
+        """Lite's argument filter (McpUnknownArgumentGuard.RefuseMissingRequired) answers a call that leaves the key out with
+        isError true, before the tool reads the server or the window (#197)."""
+        said = ("Missing required argument 'wait_type' for tool 'get_wait_trend'. Accepted parameters: as_of, bucket_minutes, "
+                "hours_back, server_name, wait_type. The call was refused before it ran, because the tool cannot run without it.")
         for night in NIGHTS:
             lite = self.lite(night)
             for what, arguments in (("with the window", {"server_name": "lab-a", **self.window(night)}),
                                     ("with nothing else", {})):
                 with self.subTest(night=night, call=what):
-                    got, is_error = lite.call(TOOL, arguments)
-                    self.assertFalse(is_error)
+                    text, is_error = lite.call(TOOL, arguments)
+                    self.assertTrue(is_error)
+                    got = json.loads(text)
                     self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "wait_type"}))
-                    self.assertIn("wait_type is required", got["message"])
+                    self.assertEqual(got["message"], said)
+        # a wait_type sent as null is a key that is there, which the filter counts as present: it is not the missing-argument
+        # answer, and the replay keeps the answer it gave before for it
+        got, is_error = self.lite("lab-night-1").call(TOOL, {"server_name": "lab-a", "wait_type": None, **self.window("lab-night-1")})
+        self.assertFalse(is_error)
+        self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "wait_type"}))
 
     def test_a_wait_type_the_night_lacks_is_empty_and_a_server_it_lacks_has_no_recording(self):
         held = self.trend_nights()
@@ -170,7 +180,7 @@ class WaitTrendOnEveryNight(unittest.TestCase):
                 self.assertEqual(got["bucket_minutes"], width)
             with self.subTest(night=night, case="that width named gives the same answer"):
                 self.assertEqual(lite.call(TOOL, {**call, "bucket_minutes": width}), lite.call(TOOL, call))
-            for bad in (0, -5, 1441, 2.5, "5", True):
+            for bad in (0, -5, 1441, 2.5, "five", "5 ", "5.0", "", "1441", True):
                 with self.subTest(night=night, bucket_minutes=bad):
                     got, is_error = lite.call(TOOL, {**call, "bucket_minutes": bad})
                     self.assertFalse(is_error)
@@ -199,8 +209,15 @@ class Plants(unittest.TestCase):
     passes on the unchanged replay in the class above."""
 
     class WaitTypeNotRequired(lite_replay.Replay):
+        def guard_refusal(self, name, arguments):
+            return super().guard_refusal(name, {"wait_type": "CXPACKET", **arguments}) if name == TOOL else None
+
         def refused(self, name, arguments):
             return super().refused(name, {"wait_type": "CXPACKET", **arguments}) if name == TOOL else None
+
+    class MissingRequiredIsNotAnError(lite_replay.Replay):
+        def guard_refusal(self, name, arguments):
+            return None
 
     class NoEmptyForAnotherWaitType(lite_replay.Replay):
         def wait_trend(self, server, wait_type):
@@ -246,7 +263,8 @@ class Plants(unittest.TestCase):
 
         plants = [
             ("a call with no wait_type is read as a wait type", invalid_no_type, {"replay_class": self.WaitTypeNotRequired}),
-            ("a wait type the night lacks has no answer", empty, {"replay_class": self.NoEmptyForAnotherWaitType}),
+            ("a missing wait_type is answered with isError false", invalid_no_type, {"replay_class": self.MissingRequiredIsNotAnError}),
+            ("a wait type the night lacks has no answer", empty,{"replay_class": self.NoEmptyForAnotherWaitType}),
             ("a bucket_minutes of 0 or 2000 is allowed", buckets, {"replay_class": self.AnyBucketMinutesAllowed}),
             ("a width that the night does not hold is served", buckets, {"replay_class": self.AnyBucketMinutesServed}),
         ]
