@@ -1,0 +1,19 @@
+{
+ "description": "With no schedules input, a record of the server that has no schedule is a precondition (GW18 of #148), as a duplicate record is: the step does not guess a schedule. The record of another server without one is not read.",
+ "input": {
+  "server": "test-server-1",
+  "window_end": "2026-01-15T06:00:00Z",
+  "window_hours": 6,
+  "as_of": "2026-01-15T06:00:30Z",
+  "collectors": ["deadlocks"],
+  "logs": [
+   {"row": {"server": "test-server-2", "display_name": null, "collector": "deadlocks"}, "log": {"collection_log": {"runs": []}}},
+   {"row": {"server": "test-server-1", "display_name": null, "collector": "deadlocks"}, "log": {"collection_log": {"runs": []}}}
+  ]
+ },
+ "expect": {
+  "status": "precondition",
+  "continue": false,
+  "messages": ["a record of logs has no schedule, and schedules was not given"]
+ }
+}

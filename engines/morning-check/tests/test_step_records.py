@@ -5,7 +5,7 @@ each takes today.
 
 The night is lab-night-1 of engines/lite-replay, read in this process the way the LangGraph wiring reads it: the reads of each server,
 its collection logs, lite_to_gate and the collection health gate. The same night is then given to each step twice, as the entries that
-the wiring builds today and as the records of #148 section 3's file (`{srv, logs, gate, ...}`, `{f, investigation, ...}`), and the two
+the wiring builds today and as the records of #148 section 3's file (`{srv, gate, ...}` with the run-level `logs`, `{f, investigation, ...}`), and the two
 outputs must be equal. PLANTS names, for each rule of step_records.py, a defect and the case that must catch it: a case that passes
 with the rule broken proves nothing, so the last test fails when one does.
 """
@@ -101,7 +101,7 @@ def read_night():
         to_gate = lite_to_gate.run(entry, CONFIG)
         verdict = gate.evaluate(to_gate["gate_input"])
         today = {"server": server, "display_name": display, "gate": verdict}
-        record = {"srv": item, "logs": logs, "to_gate": envelope(to_gate), "gate": envelope(verdict)}
+        record = {"srv": item, "to_gate": envelope(to_gate), "gate": envelope(verdict)}
         if verdict.get("continue") is True:
             window = {"server_name": server, "hours_back": HOURS, "as_of": WINDOW_END}
             reads = {"blocking": tool("get_blocked_process_reports", window), "deadlocks": tool("get_deadlocks", window),
@@ -123,7 +123,15 @@ def entries():
 
 
 def records():
+    """The records of the server loop in the shape of workflows/morning-check.json: no `logs` of their own (B1 of PR 201: the
+    file runs the log loop once at run level and gives it to the step as `logs`)."""
     return copy.deepcopy(RECORDS)
+
+
+def run_doc(recs, logs=None, **extra):
+    """The input of build-findings in the file's shape: the server records and the run-level `logs` (LOGS unless given)."""
+    return {"servers": recs, "logs": copy.deepcopy(LOGS) if logs is None else logs, "window_end": WINDOW_END,
+            "window_hours": HOURS, **extra}
 
 
 def gates_of(servers):
@@ -196,9 +204,31 @@ def twice(call):
 
 def case_build_findings_night():
     today = build_of(ENTRIES)
-    got = build_findings.run({"servers": records(), "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
+    got = build_findings.run(run_doc(records()), CONFIG)
     problems = [] if today["findings"] and today["nothing_found"] else ["the night holds no finding or no clean read"]
     return problems + differences("build-findings on the night", today, got)
+
+
+def case_build_findings_file_shape():
+    """B1 of PR 201: the file's server records carry no logs, and build gets the run-level `logs`. The build of that shape equals the
+    build of today's entries and of records that each carry the same logs, and a record's own `logs` wins over the run level."""
+    today = build_of(ENTRIES)
+    nested = records()
+    for record in nested:
+        record["logs"] = copy.deepcopy(LOGS)
+    problems = []
+    if any("logs" in r for r in records()):
+        problems.append("the premise: a record of the file's shape holds logs")
+    if not today["nothing_found"]:
+        problems.append("the premise: the night holds no clean read, so the logs decide nothing")
+    unread = build_findings.run({"servers": records(), "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
+    if unread == today:
+        problems.append("the premise: the build does not read collection logs")
+    problems += differences("the file's shape", today, build_findings.run(run_doc(records()), CONFIG))
+    problems += differences("records that each carry the logs", today, build_findings.run(
+        {"servers": nested, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG))
+    problems += differences("own logs over the run level", today, build_findings.run(run_doc(nested, logs=[]), CONFIG))
+    return problems
 
 
 def case_build_findings_null_read():
@@ -206,29 +236,28 @@ def case_build_findings_null_read():
     recs[0]["blocking"] = None
     today = entries()
     del today[0]["blocking"]
-    want, got = build_of(today), build_findings.run({"servers": recs, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
+    want, got = build_of(today), build_findings.run(run_doc(recs), CONFIG)
     said = any("no get_blocked_process_reports answer was given" in m for m in got["messages"])
     return ([] if said else ["a null read is not a missing read"]) + differences("a null read", want, got)
 
 
-def log_record(recs, server, collector):
-    """The record of the flat log list (shared by the server records) for a server and a collector."""
-    return next(r for r in recs[0]["logs"] if r["row"]["server"] == server and r["row"]["collector"] == collector)
+def log_record(logs, server, collector):
+    """The record of the flat log list (the run-level `logs`) for a server and a collector."""
+    return next(r for r in logs if r["row"]["server"] == server and r["row"]["collector"] == collector)
 
 
 def case_build_findings_null_log():
     """A log that is null, and one whose answer holds no collection_log (a step that stopped), are failed reads."""
     first, second = CONFIG["expected_collectors"][:2]
     server = ENTRIES[2]["server"]
-    recs = records()
-    log_record(recs, server, first)["log"] = None
-    log_record(recs, server, second)["log"] = envelope({"status": "precondition", "continue": False, "messages": ["no server"]})
+    recs, logs = records(), copy.deepcopy(LOGS)
+    log_record(logs, server, first)["log"] = None
+    log_record(logs, server, second)["log"] = envelope({"status": "precondition", "continue": False, "messages": ["no server"]})
     today = entries()
     for collector in (first, second):
         today[2]["collection_logs"][collector] = {"status": "error", "message": step_records.NO_LOG}
-    problems = differences("a null log", build_of(today), build_findings.run(
-        {"servers": recs, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG))
-    got = step_records.normalize({"servers": recs})["servers"][2]["collection_logs"]
+    problems = differences("a null log", build_of(today), build_findings.run(run_doc(recs, logs=logs), CONFIG))
+    got = step_records.normalize({"servers": recs, "logs": logs})["servers"][2]["collection_logs"]
     return problems + differences("the failed reads", today[2]["collection_logs"], got)
 
 
@@ -282,7 +311,7 @@ def case_logs_cross_lite_to_gate_and_normalize():
     recs = records()
     for record, verdict in zip(recs, gated):
         record["gate"] = envelope(verdict)
-    normalized = step_records.normalize({"servers": recs})["servers"]
+    normalized = step_records.normalize({"servers": recs, "logs": copy.deepcopy(LOGS)})["servers"]
     for today, entry in zip(ENTRIES, normalized):
         if "collection_logs" not in today:  # a server that did not pass the gate has none in today's entry; its logs are not read
             continue
@@ -300,7 +329,7 @@ def case_display_name_clash():
     recs[1]["srv"]["display_name"] = clash
     today[1]["display_name"] = clash
     want = build_of(today)
-    got = build_findings.run({"servers": recs, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
+    got = build_findings.run(run_doc(recs), CONFIG)
     problems = [] if want["status"] == "precondition" else [f"the premise: today's shape answers {want['status']}"]
     return problems + differences("a display name that is a server name", want, got)
 
@@ -521,21 +550,21 @@ CASES = {name[5:]: fn for name, fn in sorted(globals().items()) if name.startswi
 
 # ---- the planted defects: (rule, what went wrong, target in step_records, replacement, the case that must catch it) ----
 
-def plant_entry_without_name(record):
-    entry = ORIGINAL["entry_of"](record)
+def plant_entry_without_name(record, run_logs=None):
+    entry = ORIGINAL["entry_of"](record, run_logs)
     entry["server"] = None
     return entry
 
 
-def plant_entry_with_null_reads(record):
-    entry = ORIGINAL["entry_of"](record)
+def plant_entry_with_null_reads(record, run_logs=None):
+    entry = ORIGINAL["entry_of"](record, run_logs)
     for key in step_records.READS:
         entry.setdefault(key, None)
     return entry
 
 
-def plant_entry_without_logs(record):
-    entry = ORIGINAL["entry_of"](record)
+def plant_entry_without_logs(record, run_logs=None):
+    entry = ORIGINAL["entry_of"](record, run_logs)
     entry.pop("collection_logs", None)
     return entry
 
@@ -577,8 +606,8 @@ def plant_logs_with_duplicates(logs, server):
     return logs_read_wrongly(logs, server, refuse_duplicates=False)
 
 
-def plant_entry_without_display_name(record):
-    entry = ORIGINAL["entry_of"](record)
+def plant_entry_without_display_name(record, run_logs=None):
+    entry = ORIGINAL["entry_of"](record, run_logs)
     entry.pop("display_name", None)
     return entry
 
@@ -610,6 +639,14 @@ def plant_stand_in_with_status_of_the_list(listed):
     if out:
         out["gate"]["status"] = "precondition"
     return out
+
+
+def plant_servers_drop_the_run_level_logs(doc):
+    """B1 of PR 201: the records are mapped, and the run-level `logs` of the document is not given to them."""
+    servers = doc.get("servers")
+    if isinstance(servers, list) and all(step_records.is_record(r, "srv") for r in servers):
+        return [step_records.entry_of(r) for r in servers]
+    return ORIGINAL["servers_of"](doc)
 
 
 def plant_servers_drop_the_unreadable(doc):
@@ -653,6 +690,8 @@ PLANTS = [
     ("display-name", "the display name of a record is not read", "entry_of", plant_entry_without_display_name,
      "display_name_clash"),
     ("logs-read", "the logs of a record are not read", "entry_of", plant_entry_without_logs, "build_findings_night"),
+    ("logs-run-level", "the run-level logs of the document are not given to the records", "servers_of",
+     plant_servers_drop_the_run_level_logs, "build_findings_file_shape"),
     ("logs-server-filter", "the logs of every server are kept", "collection_logs_of", plant_logs_of_every_server,
      "logs_of_each_server"),
     ("logs-server-filter", "the server of a log record is compared as written", "collection_logs_of", plant_logs_server_as_written,
@@ -708,7 +747,7 @@ class Cases(unittest.TestCase):
                     found = problems_of(case)
                 self.assertTrue(found, f"the planted defect '{description}' passed {case}")
         self.assertEqual(sorted({rule for rule, *_ in PLANTS}), sorted({
-            "server-name", "null-read-is-missing", "display-name", "logs-read", "logs-server-filter", "logs-collector-key",
+            "server-name", "null-read-is-missing", "display-name", "logs-read", "logs-run-level", "logs-server-filter", "logs-collector-key",
             "logs-duplicate-is-a-precondition", "logs-cross-test", "null-log-is-an-error", "no-servers-key-added",
             "stand-in-without-key", "stand-in-server", "stand-in-only-when-stopped", "neither-shape-refused", "investigation-id", "fix-test-id",
             "fix-test-null", "today-shape-kept"}))

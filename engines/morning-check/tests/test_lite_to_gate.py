@@ -783,6 +783,37 @@ class RecordLogs(unittest.TestCase):
                 self.assertTrue(plant_caught(case, description, run_planted, name),
                                 f"the planted defect {description!r} passed {name}")
 
+    # GW18 of #148: with no `schedules` the step reads each record's `schedule` (step_records.schedules_of). Each plant changes
+    # the text of the file that holds the rule, and the case that names it must fail.
+    SCHEDULE_PLANTS = [
+        ("a null schedule is a schedule", "NO_SCHEDULE if r.get(\"schedule\") is None else r[\"schedule\"]", "r.get(\"schedule\")",
+         "a-record-with-a-null-schedule-and-no-schedules-is-a-precondition"),
+        ("a record with no schedule is accepted", "if found is not None and any(v is NO_SCHEDULE for v in found.values()):",
+         "if False:", "a-record-with-no-schedule-and-no-schedules-is-a-precondition"),
+        ("the schedule is read from the log's place", 'r["schedule"]}', 'r["log"]}',
+         "schedules-are-read-from-the-records-when-absent"),
+    ]
+
+    def test_each_planted_schedule_defect_fails_the_case_that_names_it(self):
+        for description, old, new, name in self.SCHEDULE_PLANTS:
+            with self.subTest(defect=description):
+                case = cb.load(cb.MC / "cases" / "lite_to_gate" / f"{name}.json")
+                self.assertIsNone(cb.mismatch(case["expect"], lite_to_gate.run(case["input"], CONFIG)), name)
+                plant = cb.planted("step_records.py", old, new)
+
+                def run_planted():
+                    with mock.patch.object(lite_to_gate.step_records, "schedules_of", plant.schedules_of):
+                        return lite_to_gate.run(case["input"], CONFIG)
+                self.assertTrue(plant_caught(case, description, run_planted, name),
+                                f"the planted defect {description!r} passed {name}")
+
+    def test_a_schedules_input_that_is_given_is_not_read_from_the_records_without_the_check(self):
+        name = "schedules-that-are-given-are-used-over-the-records"
+        case = cb.load(cb.MC / "cases" / "lite_to_gate" / f"{name}.json")
+        self.assertIsNone(cb.mismatch(case["expect"], lite_to_gate.run(case["input"], CONFIG)), name)
+        plant = cb.planted("lite_to_gate.py", 'if "schedules" not in doc and logs is not None:', "if logs is not None:")
+        self.assertTrue(plant_caught(case, "the records win over schedules", lambda: plant.run(case["input"], CONFIG), name))
+
     def test_logs_and_collection_logs_together_fail_without_the_check(self):
         name = "logs-and-collection-logs-together-are-a-precondition"
         case = cb.load(cb.MC / "cases" / "lite_to_gate" / f"{name}.json")

@@ -7,8 +7,8 @@ finish_run. Every step is the real step. What the driver stands in for:
 * Lite is a replay of lab-incident-1 (engines/lite-replay), one fresh replay for each run.
 * The model is the recorded Claude CLI of lite-replay (model_wrapper.py), with the answer that the case writes.
 * The ledger is a recording stub (LedgerStub). The live ledger is SQL Server, so the driver sends it the calls that
-  engines/morning-check/ledger_step.py takes (start_run, finish_run) and the calls of the stored procedures that no step
-  carries yet (begin_step, finish_step), and records each call and its answer. #155 moves the run_status choice into the ledger step.
+  engines/morning-check/ledger_step.py takes (start_run, begin_step, finish_step, finish_run: the run-ledger step carries all
+  four since #133) and records each call and its answer. #155 moved the run_status choice into the ledger step.
 
 The ledger run starts right after the claim answers claimed (Lite's claim is the lock, R2), so a poll with no open request and a
 refused claim, and any error before the claim, make no ledger call and end clean with no finish_run (R1). Where R1 and R5
