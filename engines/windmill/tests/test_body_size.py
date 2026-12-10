@@ -146,6 +146,23 @@ def boundary_problems(step_script, wait_script):
     return problems
 
 
+def limit_problems(builder):
+    """Where a module of a built flow that calls the runner lacks the one limit. The parity fixture has no approval part, so its
+    flow holds no wait module: the flow of workflows/morning-check.json (it has one) is built too, and must hold a wait."""
+    problems = []
+    for name, workflow in (("the parity fixture", FIXTURE["workflow"]),
+                           ("morning-check", json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))):
+        modules = [m for m in flows.walk(builder.build(workflow)["value"]["modules"]) if inline_file(m) in ("runner_step.py", "wait_step.py")]
+        if not modules:
+            problems.append(f"{name}: no runner or wait module")
+        if name == "morning-check" and not any(inline_file(m) == "wait_step.py" for m in modules):
+            problems.append(f"{name}: no wait module, so the wait is not checked")
+        for m in modules:
+            if transforms(m).get("max_body_bytes") != {"type": "static", "value": builder.MAX_BODY_BYTES}:
+                problems.append(f"{name}: {m['id']} ({inline_file(m)}) does not carry the limit")
+    return problems
+
+
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
 class BodySize(unittest.TestCase):
     @classmethod
@@ -174,12 +191,8 @@ class BodySize(unittest.TestCase):
             runner.close()
 
     def test_every_runner_module_of_the_built_flow_and_the_wait_carry_the_one_limit(self):
-        flow = self.builder.build(FIXTURE["workflow"])
-        modules = [m for m in flows.walk(flow["value"]["modules"]) if inline_file(m) in ("runner_step.py", "wait_step.py")]
-        self.assertTrue(modules)
         self.assertEqual(self.builder.MAX_BODY_BYTES, 6000000)
-        for m in modules:
-            self.assertEqual(transforms(m)["max_body_bytes"], {"type": "static", "value": self.builder.MAX_BODY_BYTES}, m["id"])
+        self.assertEqual(limit_problems(self.builder), [])
 
     def test_plant_each_defect_is_caught_by_its_cases(self):
         for plant, new in SCRIPT_PLANTS.items():
@@ -194,6 +207,11 @@ class BodySize(unittest.TestCase):
         planted = loaded(BUILDER_FILE, old, '}\n        extra = {"continue_on_error": True}')
         with self.subTest(plant="no limit in the built flow", case="parity point"):
             self.assertTrue(parity_problems(self.node, planted, loaded(FLOW_DIR / "runner_step.py")))
+        # a builder that leaves the limit out of the wait module only: the runner modules still carry it, so the parity point passes
+        old = 'RUNNER.items()},\n                         "max_body_bytes": static(MAX_BODY_BYTES)},\n                        suspend=SUSPEND'
+        no_wait_limit = loaded(BUILDER_FILE, old, 'RUNNER.items()}},\n                        suspend=SUSPEND')
+        with self.subTest(plant="no limit in the wait of the built flow", case="every module carries the limit"):
+            self.assertTrue(limit_problems(no_wait_limit))
 
 
 if __name__ == "__main__":
