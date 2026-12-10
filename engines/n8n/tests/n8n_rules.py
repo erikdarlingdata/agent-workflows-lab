@@ -1,13 +1,11 @@
-"""Rules and fixtures for the n8n exports that more than one test file reads (#148 part 9). A test file imports them from here, not
-from test_morning_check_workflow.py, which the removal of the hand wiring deletes.
+"""Rules and fixtures for the n8n exports that more than one test file reads (#148 part 9). A test file imports them from here.
 
     the steps of the runner: STEPS, LIMITS, RUNNER_URL, too_short
     the webhook key of every export: EXPORTS, HOOK_CREDENTIAL, UNPUBLISH_HEADING, unpublished_in, webhook_key_problems
     the approval wait run offline and the size refusal of a check: WAIT_STATE, FIRST_CHECK, SECOND_CHECK, RUNNER_413, RUNNER_429,
         RUNNER_504, SIZE_ROUNDS, WAIT_REQUESTS, Decided, approval_rounds, check_label, size_refusal_problems, OLD_RESUME_CHECK
 
-Nothing here reads engines/n8n/workflows/morning-check.json or oncall.json by name (EXPORTS reads every file of the folder), and
-nothing here imports LangGraph code. The code is moved from test_morning_check_workflow.py as it was.
+EXPORTS reads every file of engines/n8n/workflows. Nothing here imports LangGraph code.
 """
 import json
 import re

@@ -49,7 +49,7 @@ IMPORTER = "engines/n8n/tests/test_generated_oncall_parity.py"
 REQUIREMENTS = "engines/langgraph/tests/test_requirements.py"
 LIVE = "engines/langgraph/tests/test_live.py"
 WINDMILL = "engines/windmill/tests/test_morning_check_flow.py"
-N8N = "engines/n8n/tests/test_morning_check_workflow.py"
+N8N = "engines/n8n/tests/test_n8n_files.py"
 LITE = "engines/lite-replay/tests/test_lite_replay.py"
 LEDGER_STEP = "engines/morning-check/tests/test_ledger_step.py"
 NUMBER_CHECK = "components/number-check/test_check.py"
@@ -1116,13 +1116,12 @@ def case_pythons_for_gives_3_10_to_every_pull_request_event_3_13_to_a_push_and_f
 
 PLANT_READS = ["engines/morning-check/config.json", "engines/morning-check/mc_common.py", "engines/morning-check/tests/clock_behind.py",
                "engines/morning-check/approval_decide.py", "engines/step-runner/steps.json", "engines/step-runner/agents/claude_cli.py",
-               "engines/n8n/workflows/morning-check.json", "components/approval-gate/approval_gate.py",
-               "components/approval-gate/sign_approval.py", "components/fix-test/fix_test.py",
+               "components/approval-gate/approval_gate.py", "components/approval-gate/sign_approval.py", "components/fix-test/fix_test.py",
                "components/clean-result-control/clean_result_control.py"]
 
 
 def case_a_pull_request_that_changes_a_path_the_plant_files_read_or_import_selects_them_and_a_near_miss_does_not(m):
-    """The plant files read engines/morning-check/config.json, engines/step-runner/steps.json and the n8n morning-check wiring, and
+    """The plant files read engines/morning-check/config.json and engines/step-runner/steps.json, and
     import the morning-check code and the component folders it imports. A change to any of them can stop a plant from being caught,
     so it selects the three plant files on every pull request event. A folder or file named like one of them does not."""
     problems = []
@@ -1132,7 +1131,7 @@ def case_a_pull_request_that_changes_a_path_the_plant_files_read_or_import_selec
             code, out = run_plan(m, changed=[path], tests=WITH_PLANTS, **settings)
             problems += is_exactly(f"{what}, {path}: files", sorted(plan_files(out)), sorted(WITH_PLANTS))
         for path in ("engines/morning-check-x/a.py", "engines/step-runner-x/steps.json", "engines/n8n/workflows/other.json",
-                     "engines/n8n/workflows/morning-check.json.bak", "components/approval-gate-x/a.py", "components/number-check/check.py"):
+                     "engines/n8n/workflows/morning-check.generated.json", "components/approval-gate-x/a.py", "components/number-check/check.py"):
             code, out = run_plan(m, changed=[path], tests=WITH_PLANTS, **settings)
             problems += is_exactly(f"{what}, {path}: files", sorted(plan_files(out)), others)
     return problems

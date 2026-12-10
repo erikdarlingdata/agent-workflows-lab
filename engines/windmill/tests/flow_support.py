@@ -55,12 +55,6 @@ WINDMILL = ROOT / "engines" / "windmill"
 FLOW_DIR = WINDMILL / "f" / "lab" / "morning_check.flow"
 
 
-N8N = json.loads((ROOT / "engines" / "n8n" / "workflows" / "morning-check.json").read_bytes().decode("utf-8"))
-
-
-N8N_NODES = {n["name"]: n for n in N8N["nodes"]}
-
-
 STEPS = {s["name"]: s for s in json.loads((ROOT / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]}
 
 
