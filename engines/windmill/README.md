@@ -1,6 +1,6 @@
 # Windmill
 
-This folder runs the morning check of `engines/morning-check/README.md` as one Windmill flow, `f/lab/morning_check`. It is the same wiring as `engines/n8n/workflows/morning-check.json`: the same steps of `engines/step-runner/`, the same Lite reads, in the same order, with the same values. Windmill holds no logic of the check. Each step calls the runner or Lite, and the flow branches only on `continue` and on whether Lite listed servers that each have a name.
+This folder runs the morning check of `engines/morning-check/README.md` as one Windmill flow, `f/lab/morning_check`. It is the same wiring as the generated n8n export `engines/n8n/workflows/morning-check.generated.json`: the same steps of `engines/step-runner/`, the same Lite reads, in the same order, with the same values. Windmill holds no logic of the check. Each step calls the runner or Lite, and the flow branches only on `continue` and on whether Lite listed servers that each have a name.
 
 It was built and run on Windmill Community Edition (CE) 1.899.0. The approval wait ends only on an answer that the runner step `approval-check-resume` accepts, or at `wait_until`. Then decide gets only the claims that this step verified (see "The approval wait in Windmill CE").
 

@@ -25,8 +25,6 @@ from flow_support import (
     FLOW_TEST_PREFIX,
     HERE,
     LoopbackServer,
-    N8N,
-    N8N_NODES,
     NO_PROXY,
     PLANT_PARTS,
     PUSH_PLANTS,
@@ -60,11 +58,9 @@ def schedule_problems(schedule=None, flow=None):
     # sending a key the flow does not read, and run_window.py reads a missing trigger as manual.
     inputs = flow["schema"]["properties"]
     problems += [f"the schedule sends {key!r}, which is not an input of the built flow" for key in schedule.get("args", {}) if key not in inputs]
-    cron = N8N_NODES["Every day at 07:00 UTC"]["parameters"]["rule"]["interval"][0]["expression"]
+    # #148 part 9 step L5b: the time is the config's own (the hand n8n export that this once read is gone).
     hour, minute = CONFIG["schedule_at_utc"].split(":")
-    if cron != f"{int(minute)} {int(hour)} * * *":
-        problems.append(f"the n8n trigger runs at {cron}, not at {CONFIG['schedule_at_utc']} of the config")
-    want = {"schedule": "0 " + cron, "timezone": N8N["settings"]["timezone"], "script_path": "f/lab/morning_check", "is_flow": True,
+    want = {"schedule": f"0 {int(minute)} {int(hour)} * * *", "timezone": "UTC", "script_path": "f/lab/morning_check", "is_flow": True,
             "args": {"trigger": "schedule"}, "enabled": False}
     if schedule != want:
         problems.append(f"the schedule is {schedule} and not {want}")
