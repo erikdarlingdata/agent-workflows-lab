@@ -4147,7 +4147,9 @@ def push_of_a_workflows_folder(push, files):
                 (Path(folder) / name).write_text(text, encoding="utf-8")
             out = io.StringIO()
             env = dict(NO_PROXY, WINDMILL_URL=server.url, WINDMILL_WORKSPACE="lab", WINDMILL_TOKEN="test-token-never-printed")
-            with mock.patch.dict(os.environ, env), mock.patch.object(push, "WORKFLOWS", Path(folder)), mock.patch.object(push.time, "sleep"):
+            # A planted copy of push.py lives in a folder of its own, so the places that it reads are set to the real ones.
+            places = {"HERE": WINDMILL, "TREE": FLOW_DIR.parent, "SCRIPTS": FLOW_DIR, "WORKFLOWS": Path(folder)}
+            with mock.patch.dict(os.environ, env), mock.patch.multiple(push, **places), mock.patch.object(push.time, "sleep"):
                 code = push.main(["push"], out)
     finally:
         server.close()
