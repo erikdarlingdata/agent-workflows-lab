@@ -1,8 +1,8 @@
 """Offline cases of the graph's branches and of what it passes on: `python engines/langgraph/tests/test_wiring.py`.
 
 It starts the real step runner with the test steps file, the test nights and the helpers of tests/test_offline.py and
-tests/test_checkpoints.py, in a temporary folder of its own, and runs each command of morning_check.py as a separate
-process. A test proxy in front of the runner changes the runner's answer of one step, in the shape that
+tests/test_checkpoints.py, in a temporary folder of its own, and runs each command of interpreter.py on
+workflows/morning-check.json as a separate process. A test proxy in front of the runner changes the runner's answer of one step, in the shape that
 engines/step-runner/step_runner.py gives (its own top_level works out the status and continue). It prints one FLAG line
 for each case and exits 1 if one fails:
 - gate-error-finding: one server's gate answers `error` (its call drops) and the other server has findings. The real
@@ -90,7 +90,8 @@ OURS = {"wra": "2026-10-01T06:00:00Z", "wrb": "2026-10-02T06:00:00Z", "wrc": "20
         "wfa": "2026-11-21T06:00:00Z", "wfb": "2026-11-22T06:00:00Z", "wfc": "2026-11-23T06:00:00Z",
         "wfd": "2026-11-24T06:00:00Z", "wfe": "2026-11-25T06:00:00Z", "wff": "2026-11-26T06:00:00Z",
         "wfg": "2026-11-27T06:00:00Z", "wfh": "2026-11-28T06:00:00Z", "wfi": "2026-11-29T06:00:00Z",
-        "wfj": "2026-11-30T06:00:00Z", "wfk": "2026-12-01T06:00:00Z"}
+        "wfj": "2026-11-30T06:00:00Z", "wfk": "2026-12-01T06:00:00Z",
+        "wfl": "2026-12-02T06:00:00Z"}
 c.MINE.update(OURS)
 t.NIGHTS.update(OURS)
 BUILD = "morning-check-build-findings"
@@ -230,15 +231,16 @@ def build_stops(d, port):
     return ok
 
 
-WRITE, LEDGER = "morning-check-write-report-with-ledger", "morning-check-run-ledger"
+WRITE, LEDGER = "morning-check-write-report-with-ledger", t.LEDGER
 HISTORY = "morning-check-finding-history"
 MISSING = object()
 
 
 def finish_sent(new):
-    """The run_status of each finish_run call that the run sent to the ledger, in order."""
-    return [(x["body"] or {}).get("run_status") for x in new
-            if x["step"] == LEDGER and (x["body"] or {}).get("call") == "finish_run"]
+    """The word of each finish_run call that the run sent to the ledger, in order. The interpreter's finish_run body has no
+    run_status: it sends the stop and the report, and the real ledger step picks the word from them (pick_run_status), as
+    t.ledger_calls does."""
+    return [word for call, _, word in t.ledger_calls(new) if call == "finish_run"]
 
 
 def with_complete(value, **more):
@@ -287,8 +289,24 @@ def finish_status(d, port):
     for label, thread, complete in (("not-written", "wfi", False), ("not-written-complete", "wfj", True)):
         stop = with_complete(complete, status="error", **{"continue": False})
         rc, st, err, new, _ = night(d, port, thread, change={WRITE: stop})
-        seen[label] = (rc == 1 and "Report not written" in st.get("stopped", "") and finish_sent(new) == ["failed"],
-                       rc, finish_sent(new))
+        # The interpreter ends at its `stopped` node ("Stopped at write: ..."), and the finish_run it sent before carries the
+        # stop of the write, so the real ledger step picks failed whatever findings_complete says.
+        snap = c.command(d, port, "state", "--thread", thread)[1]
+        seen[label] = (rc == 1 and "Stopped at write:" in st.get("stopped", "") and snap.get("next") == ["stopped"]
+                       and finish_sent(new) == ["failed"], rc, finish_sent(new))
+    # #278: when finish_run is refused too, the line is "Run not finished: ..." and names the earlier stop after ". Stopped at write: "
+    # (the stop, then the write's own line), so a shared cause that fails both does not hide the stop.
+    def refuse_finish(code, a, b):
+        if (b or {}).get("call") != "finish_run":
+            return code, a
+        return 200, doc(0, {"status": "error", "continue": False, "messages": ["test ledger refusal 6602"]})
+    stop = with_complete(False, status="error", messages=["test write refusal 3391"], **{"continue": False})
+    rc, st, err, new, _ = night(d, port, "wfl", change={WRITE: stop, LEDGER: refuse_finish})
+    line = st.get("stopped", "")
+    head, _, tail = line.partition(". Stopped at write: ")
+    seen["not-written-finish-refused"] = (rc == 1 and head.startswith("Run not finished: ") and "test ledger refusal 6602" in head
+                                          and tail.startswith('{"step": "write", "status": "error"')
+                                          and tail.endswith(": test write refusal 3391"), rc, line[-200:])
     ok = all(v[0] for v in seen.values())
     print(f"FLAG finish-status {'PASS' if ok else 'FAIL'}: " + " ".join(f"{k}={v}" for k, v in seen.items()))
     return ok
@@ -545,7 +563,7 @@ def server_list_failed(d, port):
 
 def stops_read_output(d, port):
     """The six stops that end the run read goes_on, as n8n's Ifs read output.continue."""
-    ledger, write = "morning-check-run-ledger", "morning-check-write-report-with-ledger"
+    ledger, write = LEDGER, WRITE
     seen = {}
     for label, thread, name, call in (("run-window", "wry", "morning-check-run-window", None),
                                       ("ledger-start", "wrz", ledger, "start_run"), ("report-write", "wsa", write, None),
@@ -592,16 +610,22 @@ def continue_text_call(call, hits, value):
 
 def stops_on(d, port, v, threads):
     """The six stops, each on its own night of `threads`, with the step's continue `v` in place of true."""
-    ledger, write = "morning-check-run-ledger", "morning-check-write-report-with-ledger"
+    ledger, write = LEDGER, WRITE
     seen = {}
-    for label, thread, name, call, text in (("run-window", threads[0], "morning-check-run-window", None, "Run window failed"),
+    for label, thread, name, call, text in (("run-window", threads[0], "morning-check-run-window", None, "Stopped at window:"),
                                             ("ledger-start", threads[1], ledger, "start_run", "Ledger start failed"),
-                                            ("report-write", threads[2], write, None, "Report not written"),
-                                            ("finish-run", threads[3], ledger, "finish_run", "Run not finished")):
+                                            ("report-write", threads[2], write, None, "Stopped at write:"),
+                                            ("finish-run", threads[3], ledger, "finish_run", "Run not finished: ")):
         hits = []
         rc, st, err, new, _ = night(d, port, thread, change={name: continue_text_call(call, hits, v)})
-        failed = [x for x in new if x["step"] == ledger and (x["body"] or {}).get("run_status") == "failed"]
-        seen[label] = (rc == 1 and text in st.get("stopped", "") and len(hits) == 1
+        # The word that the real ledger step picks from each finish_run body (t.ledger_calls); the stop of the report write sends
+        # failed once, and the finish_run that did not go on is the one call whose answer the test changed.
+        failed = [w for w in finish_sent(new) if w == "failed"]
+        # The line of a finish_run that did not go on is the whole "Run not finished: ..." line, and it names no earlier stop
+        # on a night that had none.
+        line = st.get("stopped", "")
+        pinned = line.startswith(text) and ". Stopped at " not in line if label == "finish-run" else text in line
+        seen[label] = (rc == 1 and pinned and len(hits) == 1
                        and len(failed) == (1 if label == "report-write" else 0), rc, len(hits), len(failed))
     rc0, st0, err0, _, _ = night(d, port, threads[4], drops={write: 3})
     hits = []
@@ -617,7 +641,7 @@ def stops_on(d, port, v, threads):
     finally:
         p.shutdown()
     seen["fixes-write"] = (rc == 0 and st.get("next") == ["wait_for_approval"] and rc2 == 1
-                           and "Fixes not written" in st2.get("stopped", "") and len(hits) == 1, rc, rc2, len(hits))
+                           and "Stopped at fixes:" in st2.get("stopped", "") and len(hits) == 1, rc, rc2, len(hits))
     return seen
 
 
