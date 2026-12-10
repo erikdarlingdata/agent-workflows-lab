@@ -154,11 +154,11 @@ def example(shown, number):
     return shown.replace("<N>", str(number))
 
 
-def pair_problems(check):
+def pair_problems(check, rows=None):
     """The cases of each row of the table: the pair refused in both orders for one number and for twelve, and the ids beside it built."""
     bad = []
     steps, tools = check.load_names()
-    for pattern, shown, kind, _ in check.WINDMILL_ID_SUFFIXES:
+    for pattern, shown, kind, _ in rows or check.WINDMILL_ID_SUFFIXES:
         section, doc = CASES[kind]
         for number in (1, 12) if "<N>" in shown else (1,):
             name = "a" + example(shown, number)
@@ -227,9 +227,10 @@ class WindmillSuffixIdTests(unittest.TestCase):
                 self.assertTrue(suffix_problems(checker(without_suffix=shown)))
 
     def test_a_row_out_of_the_table_is_found_by_the_pairs(self):
-        for pattern, shown, kind, _ in checker().WINDMILL_ID_SUFFIXES:
+        rows = checker().WINDMILL_ID_SUFFIXES
+        for pattern, shown, kind, _ in rows:
             with self.subTest(row=shown):
-                self.assertTrue(any(example(shown, 1) in p for p in pair_problems(checker(without_suffix=shown))))
+                self.assertTrue(any(example(shown, 1) in p for p in pair_problems(checker(without_suffix=shown), rows)))
 
     def test_a_kind_that_no_entry_has_is_found(self):
         self.assertTrue(suffix_problems(checker(kinds=lambda entry, in_loop, in_around, by_id: set())))
