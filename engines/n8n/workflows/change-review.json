@@ -464,6 +464,12 @@
               "name": "word",
               "value": "={{ $json.output?.outcome ?? 'step_failed' }}",
               "type": "string"
+            },
+            {
+              "id": "7a900f32-48b1-5d48-802e-a999f3cab90e",
+              "name": "failed",
+              "value": "={{ !['ok', 'empty'].includes($json.output?.status) }}",
+              "type": "boolean"
             }
           ]
         },
@@ -562,6 +568,12 @@
               "name": "word",
               "value": "={{ 'changes_not_watched' }}",
               "type": "string"
+            },
+            {
+              "id": "311b53ee-48de-57a5-a35e-54e9d282c562",
+              "name": "failed",
+              "value": "={{ true }}",
+              "type": "boolean"
             }
           ]
         },
@@ -695,6 +707,12 @@
               "name": "word",
               "value": "={{ $json.output?.outcome ?? 'step_failed' }}",
               "type": "string"
+            },
+            {
+              "id": "32c79e38-6c15-5943-9afc-62580d5b872b",
+              "name": "failed",
+              "value": "={{ !['ok', 'empty'].includes($json.output?.status) }}",
+              "type": "boolean"
             }
           ]
         },
@@ -708,7 +726,7 @@
       ]
     },
     {
-      "name": "Not watched?",
+      "name": "Run starts first?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "parameters": {
@@ -720,8 +738,8 @@
           },
           "conditions": [
             {
-              "id": "afdfa591-b238-53ec-944f-86a09614c376",
-              "leftValue": "={{ $json.word === 'changes_not_watched' }}",
+              "id": "55927324-86a4-5450-9ee0-e76f5645649a",
+              "leftValue": "={{ $json.word === 'changes_not_watched' || $json.failed === true }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -734,7 +752,7 @@
         },
         "options": {}
       },
-      "id": "fc646bce-508f-5a58-ab9c-3de7ca3b45a8",
+      "id": "d3ca2cd2-7b61-5abf-9c2c-e3911830fc4f",
       "position": [
         3360,
         120
@@ -750,7 +768,7 @@
             {
               "id": "7ac05d4e-c5d6-5f04-9a64-68533ecccfb4",
               "name": "st",
-              "value": "={{ { ...$json.st, servers: [...$json.st.servers, { server: $('Server state').first().json.server, outcome: $('Not watched?').first().json.word }], outcomes: [...$json.st.outcomes, $('Not watched?').first().json.word] } }}",
+              "value": "={{ { ...$json.st, servers: [...$json.st.servers, { server: $('Server state').first().json.server, outcome: $('Run starts first?').first().json.word }], outcomes: [...$json.st.outcomes, $('Run starts first?').first().json.word] } }}",
               "type": "object"
             }
           ]
@@ -765,7 +783,7 @@
       ]
     },
     {
-      "name": "Not watched, started already?",
+      "name": "Stop, started already?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "parameters": {
@@ -777,7 +795,7 @@
           },
           "conditions": [
             {
-              "id": "20a3ac1a-ac93-5cc4-be71-96719058b2c1",
+              "id": "42e533ee-8718-5d8e-b860-3afb011806f0",
               "leftValue": "={{ $json.st.started === true }}",
               "rightValue": "",
               "operator": {
@@ -791,14 +809,14 @@
         },
         "options": {}
       },
-      "id": "07c2dd92-2e69-5ac2-a5f5-9d609bd22432",
+      "id": "31747787-6203-57c0-97b3-213631b72abb",
       "position": [
         3600,
         360
       ]
     },
     {
-      "name": "Not watched, start run",
+      "name": "Stop, start run",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "parameters": {
@@ -826,14 +844,14 @@
         }
       },
       "onError": "continueRegularOutput",
-      "id": "dd2e75e3-0dea-5fce-a3ee-f9a38063a99a",
+      "id": "a1c8face-2a84-5bf3-8e09-4a5d51c99420",
       "position": [
         3840,
         120
       ]
     },
     {
-      "name": "Not watched, run started?",
+      "name": "Stop, run started?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "parameters": {
@@ -845,7 +863,7 @@
           },
           "conditions": [
             {
-              "id": "742e2572-85c6-526d-97f7-4e2fa7ab154b",
+              "id": "2bb3b049-b219-535a-a177-046fa0436946",
               "leftValue": "={{ $json.output?.continue === true }}",
               "rightValue": "",
               "operator": {
@@ -859,14 +877,14 @@
         },
         "options": {}
       },
-      "id": "2ac57b91-8807-5856-bbc4-25d0a6c43fc9",
+      "id": "6c815f6e-c6e9-5fc3-99f9-bec5aceecbb5",
       "position": [
         4080,
         120
       ]
     },
     {
-      "name": "Not watched, already succeeded?",
+      "name": "Stop, already succeeded?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "parameters": {
@@ -878,7 +896,7 @@
           },
           "conditions": [
             {
-              "id": "99e8b59d-fd84-5a41-9a67-0eabc2c0b545",
+              "id": "e92d476f-9c0c-561a-b12a-5b1427bbc4d1",
               "leftValue": "={{ $json.output?.decision === 'already_succeeded' }}",
               "rightValue": "",
               "operator": {
@@ -892,23 +910,23 @@
         },
         "options": {}
       },
-      "id": "3eb3dde2-676e-57db-96ac-5e59772517aa",
+      "id": "86011038-7296-59f0-8a51-ae452a091dd9",
       "position": [
         4320,
         120
       ]
     },
     {
-      "name": "Not watched, mark started",
+      "name": "Stop, mark started",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "parameters": {
         "assignments": {
           "assignments": [
             {
-              "id": "53da3414-e0e8-579d-b56a-c981bf94ef1f",
+              "id": "9ee80d5d-9e2d-5889-a5fd-21fce8047ddc",
               "name": "st",
-              "value": "={{ { ...$('Not watched?').first().json.st, started: true } }}",
+              "value": "={{ { ...$('Run starts first?').first().json.st, started: true } }}",
               "type": "object"
             }
           ]
@@ -916,27 +934,27 @@
         "includeOtherFields": false,
         "options": {}
       },
-      "id": "fa127544-49d1-5bf6-b0a5-603a4ddf0e9c",
+      "id": "23231bda-a66b-52d1-a076-fcf175826f38",
       "position": [
         4320,
         240
       ]
     },
     {
-      "name": "Not watched, stopped, already succeeded",
+      "name": "Stop, stopped, already succeeded",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "parameters": {
         "assignments": {
           "assignments": [
             {
-              "id": "7bd391b9-07cb-5355-9085-a4a69c2905df",
+              "id": "2b57380e-cfe3-5881-9b6a-2380b9d3ab97",
               "name": "outcome",
               "value": "={{ 'already_succeeded' }}",
               "type": "string"
             },
             {
-              "id": "a904147b-289f-56db-adb2-4e9354ea5adc",
+              "id": "008c7256-b798-5fcc-9a27-e6f7c711f8b5",
               "name": "run_key",
               "value": "={{ $('Window').first().json.output.ledger_run_key }}",
               "type": "string"
@@ -946,27 +964,27 @@
         "includeOtherFields": false,
         "options": {}
       },
-      "id": "413fabe5-d4ef-5912-9f2d-44e7ae0b7062",
+      "id": "256ff35c-2c9a-58b8-bdba-6978c22ea713",
       "position": [
         4560,
         0
       ]
     },
     {
-      "name": "Not watched, stopped, ledger failed, no run",
+      "name": "Stop, stopped, ledger failed, no run",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "parameters": {
         "assignments": {
           "assignments": [
             {
-              "id": "4188f13f-adf9-539b-a468-d82a82ad1879",
+              "id": "826be529-f8ef-553a-ba9e-245ff9d4b7ae",
               "name": "outcome",
               "value": "={{ 'ledger_failed' }}",
               "type": "string"
             },
             {
-              "id": "86725a51-4f91-5ded-ab5f-d36e61d07eb8",
+              "id": "ffe4f007-f0fc-508e-b0df-ec8f47f83a4f",
               "name": "run_key",
               "value": "={{ $('Window').first().json.output.ledger_run_key }}",
               "type": "string"
@@ -976,10 +994,261 @@
         "includeOtherFields": false,
         "options": {}
       },
-      "id": "ebbade39-39c8-5dfa-892a-7458232b5742",
+      "id": "5400b6c6-1bf9-5f0d-9a5f-20732f83bc7b",
       "position": [
         4560,
         120
+      ]
+    },
+    {
+      "name": "List failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "723d89b6-2804-5fe8-89e6-2935159c1afd",
+              "leftValue": "={{ !['ok', 'empty'].includes($json.st.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d4d17b00-3801-590b-bdb5-b209e253b386",
+      "position": [
+        1920,
+        120
+      ]
+    },
+    {
+      "name": "List stop, started already?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cdd11116-8022-5b9a-a093-23b14d5e2c38",
+              "leftValue": "={{ $json.st.started === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7060e9d0-9f11-5ef9-91b8-ad06925ac91d",
+      "position": [
+        2160,
+        120
+      ]
+    },
+    {
+      "name": "List stop, start run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/run-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', workflow_name: 'change-review', run_key: $('Window').first().json.output.ledger_run_key, started_by: $('Window').first().json.output.started_by }) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "9f63ed18-3ab7-5c6b-b421-a071987cdf5d",
+      "position": [
+        2400,
+        120
+      ]
+    },
+    {
+      "name": "List stop, run started?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "368e8690-b9f6-5365-8431-4514dfa65f6b",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1d80b45c-037a-58ea-965c-eacbec16ad6d",
+      "position": [
+        2640,
+        120
+      ]
+    },
+    {
+      "name": "List stop, already succeeded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "d6ba61df-836d-594a-b4b6-e638bac9f2cf",
+              "leftValue": "={{ $json.output?.decision === 'already_succeeded' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0453cfd2-8ab2-5a6a-9fc0-e8ef0d011e72",
+      "position": [
+        2880,
+        120
+      ]
+    },
+    {
+      "name": "List stop, mark started",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c0c56d8c-792a-5b0a-acfc-60e667f78b57",
+              "name": "st",
+              "value": "={{ { ...$('Stopped, server list').first().json.st, started: true } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "cf102831-3581-51f3-99f5-9329937d68dc",
+      "position": [
+        2880,
+        240
+      ]
+    },
+    {
+      "name": "List stop, stopped, already succeeded",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ff58f74b-3469-527c-b1ea-d8d96fb2c71d",
+              "name": "outcome",
+              "value": "={{ 'already_succeeded' }}",
+              "type": "string"
+            },
+            {
+              "id": "7526e1df-cf5d-58d0-8212-88a86a90f2d8",
+              "name": "run_key",
+              "value": "={{ $('Window').first().json.output.ledger_run_key }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "e4242940-a3dd-5fcc-8821-40527bac320f",
+      "position": [
+        3120,
+        240
+      ]
+    },
+    {
+      "name": "List stop, stopped, ledger failed, no run",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e7a4e327-3387-5d99-b090-d2b7e7291e64",
+              "name": "outcome",
+              "value": "={{ 'ledger_failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "f3e9937e-885b-5d36-842e-7f22a3271b7c",
+              "name": "run_key",
+              "value": "={{ $('Window').first().json.output.ledger_run_key }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "e6d2eabc-e66c-5540-9b23-804c0703502d",
+      "position": [
+        3120,
+        360
       ]
     },
     {
@@ -2855,7 +3124,7 @@
       "id": "7958b118-83a0-583b-9087-f7274a26c140",
       "position": [
         2400,
-        120
+        240
       ]
     },
     {
@@ -2879,7 +3148,7 @@
       "id": "2e17cba1-f5cd-52f8-98e4-28ff173233ef",
       "position": [
         2640,
-        120
+        240
       ]
     },
     {
@@ -2902,8 +3171,8 @@
       },
       "id": "882f9c00-45fa-5471-9cdf-7e7988a0a6c9",
       "position": [
-        1920,
-        120
+        2160,
+        240
       ]
     },
     {
@@ -2937,8 +3206,8 @@
       "onError": "continueRegularOutput",
       "id": "5e66765d-b8a2-59f8-9730-3d59e3e2207d",
       "position": [
-        2160,
-        120
+        2400,
+        360
       ]
     },
     {
@@ -2961,8 +3230,8 @@
       },
       "id": "abf92f39-a6f0-5fcb-b25f-855fd43378b0",
       "position": [
-        2400,
-        240
+        2640,
+        360
       ]
     },
     {
@@ -2994,8 +3263,8 @@
       },
       "id": "0fa220ce-f10e-5a93-9eec-6e27a28f5bbe",
       "position": [
-        2640,
-        240
+        2880,
+        360
       ]
     },
     {
@@ -3029,8 +3298,8 @@
       "onError": "continueRegularOutput",
       "id": "752d4db1-ed31-5b82-b1c8-086ab8d7bc0c",
       "position": [
-        2880,
-        120
+        3120,
+        480
       ]
     },
     {
@@ -3062,7 +3331,7 @@
       },
       "id": "3499e46f-c291-53a6-b720-20e2da4ea220",
       "position": [
-        3120,
+        3360,
         240
       ]
     },
@@ -3098,8 +3367,8 @@
       },
       "id": "e0320770-1930-572b-ba7c-0e512bc9f229",
       "position": [
-        3360,
-        240
+        3600,
+        480
       ]
     },
     {
@@ -3128,8 +3397,8 @@
       },
       "id": "f7139dd3-0abe-5600-9157-3b3e9105f3f0",
       "position": [
-        3360,
-        360
+        3600,
+        600
       ]
     },
     {
@@ -3158,8 +3427,8 @@
       },
       "id": "2761c6e0-1648-5d22-bd06-fcabd9049e00",
       "position": [
-        2880,
-        240
+        3120,
+        600
       ]
     }
   ],
@@ -3419,7 +3688,7 @@
       "main": [
         [
           {
-            "node": "Not watched?",
+            "node": "Run starts first?",
             "type": "main",
             "index": 0
           }
@@ -3430,7 +3699,7 @@
       "main": [
         [
           {
-            "node": "Not watched?",
+            "node": "Run starts first?",
             "type": "main",
             "index": 0
           }
@@ -3441,18 +3710,18 @@
       "main": [
         [
           {
-            "node": "Not watched?",
+            "node": "Run starts first?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Not watched?": {
+    "Run starts first?": {
       "main": [
         [
           {
-            "node": "Not watched, started already?",
+            "node": "Stop, started already?",
             "type": "main",
             "index": 0
           }
@@ -3466,7 +3735,7 @@
         ]
       ]
     },
-    "Not watched, started already?": {
+    "Stop, started already?": {
       "main": [
         [
           {
@@ -3477,65 +3746,170 @@
         ],
         [
           {
-            "node": "Not watched, start run",
+            "node": "Stop, start run",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Not watched, start run": {
+    "Stop, start run": {
       "main": [
         [
           {
-            "node": "Not watched, run started?",
+            "node": "Stop, run started?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Not watched, run started?": {
+    "Stop, run started?": {
       "main": [
         [
           {
-            "node": "Not watched, mark started",
+            "node": "Stop, mark started",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Not watched, already succeeded?",
+            "node": "Stop, already succeeded?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Not watched, already succeeded?": {
+    "Stop, already succeeded?": {
       "main": [
         [
           {
-            "node": "Not watched, stopped, already succeeded",
+            "node": "Stop, stopped, already succeeded",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Not watched, stopped, ledger failed, no run",
+            "node": "Stop, stopped, ledger failed, no run",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Not watched, mark started": {
+    "Stop, mark started": {
       "main": [
         [
           {
             "node": "Server ended",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stopped, server list": {
+      "main": [
+        [
+          {
+            "node": "List failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List stop, started already?": {
+      "main": [
+        [
+          {
+            "node": "Closing state",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "List stop, start run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List stop, start run": {
+      "main": [
+        [
+          {
+            "node": "List stop, run started?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List stop, run started?": {
+      "main": [
+        [
+          {
+            "node": "List stop, mark started",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "List stop, already succeeded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List stop, already succeeded?": {
+      "main": [
+        [
+          {
+            "node": "List stop, stopped, already succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "List stop, stopped, ledger failed, no run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List stop, mark started": {
+      "main": [
+        [
+          {
+            "node": "Closing state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List failed?": {
+      "main": [
+        [
+          {
+            "node": "List stop, started already?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Closing state",
             "type": "main",
             "index": 0
           }
@@ -4409,17 +4783,6 @@
       ]
     },
     "Last server": {
-      "main": [
-        [
-          {
-            "node": "Closing state",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Stopped, server list": {
       "main": [
         [
           {
