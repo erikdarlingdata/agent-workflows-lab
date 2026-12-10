@@ -1,9 +1,8 @@
 """The morning check as a LangGraph graph built at start from a workflow file (schema 1, components/workflow-spec).
 
 The file is checked with components/workflow-spec/check_workflow.py first: a file the checker refuses is not run, and nor is
-one this interpreter would read wrongly: an id that is an engine node or a state key (or starts with `_`), a last report
-entry that is not a step of morning-check-write-report-with-ledger (GW22), a ledger.start_after step with on_false go_on or a
-`when`, or an `effect` (GW11 is not run here). The graph
+one this interpreter would read wrongly: an id that is an engine node or a state key (or starts with `_`), a
+ledger.start_after step with on_false go_on or a `when`, or an `effect` (GW11 is not run here). The graph
 has one node per entry of the file, named by the entry's id, so the checkpoint keys are the file's ids. A `for_each` is one
 node with a self edge and one item per superstep; a retried item runs its whole `do` list again. The command line, the
 runner and Lite calls, the checkpoint file checks, the approval wait and the listener are morning_check.py's, imported.
@@ -54,7 +53,6 @@ ENGINE_NODES = (WAIT, START_RUN, FINISH_RUN, STOPPED)
 # The state keys of the graph that are not ids of the file: an id of the file may not be one, nor start with `_`.
 STATE_KEYS = ("request", "stop", "answer", "resume_check", "call_check", "ran_out", "_run_at", "_workflow_sha256", "_start",
               "_started", "_finish", "_finished_failed", "_pickup", "_stopped_at")
-REPORT_WRITER = "morning-check-write-report-with-ledger"  # the report step finish_run sends (GW22, engines/n8n/generate.py)
 MISSING = object()
 
 
@@ -79,11 +77,6 @@ def checked(path):
     taken = [e["id"] for e in walk_entries(doc) if e.get("id") in STATE_KEYS or str(e.get("id")).startswith("_")]
     if taken:
         return None, None, f"Not run: the workflow file uses an id that is a state key of the interpreter: {taken[0]}"
-    last = (doc.get("report") or [None])[-1]
-    if last is not None and last.get("step") != REPORT_WRITER:
-        # the file does not name the report step yet (GW22), so only the report writer of the morning check is read
-        return None, None, (f"Not run: the last entry of report, {last.get('id')}, is not a step of {REPORT_WRITER}, and "
-                            "the report step must be named in the file (GW22)")
     start = next((e for e in doc["parts"] if e.get("id") == doc["ledger"]["start_after"]), {})
     if start.get("on_false", "stop") != "stop" or "when" in start:
         return None, None, (f"Not run: ledger.start_after {start.get('id')} has on_false go_on or a when, and start_run runs "
@@ -180,12 +173,16 @@ def build_from(doc, sha, max_body_bytes):
         def stops(entry, answer):
             return "step" in entry and entry.get("on_false", "stop") == "stop" and not mc.goes_on(answer)
 
+        def at_start(s, key):
+            """ledger.run_key, ledger.scheduled_for or ledger.started_by, read at start_after (GW21): null when the file
+            leaves the key out or its path gives nothing."""
+            value = resolve(ledger[key], s, {}, None) if key in ledger else None
+            return None if value is MISSING else value
+
         def ledger_start(s):
-            o = (s.get(ledger["start_after"]) or {}).get("output") or {}
-            run_key = resolve(ledger["run_key"], s, {}, None)
-            return step(ledger["step"], {"call": "start_run", "run_key": None if run_key is MISSING else run_key,
-                                         "workflow_name": workflow, "scheduled_for": o.get("scheduled_for"),
-                                         "started_by": o.get("started_by")})
+            return step(ledger["step"], {"call": "start_run", "run_key": at_start(s, "run_key"), "workflow_name": workflow,
+                                         "scheduled_for": at_start(s, "scheduled_for"),
+                                         "started_by": at_start(s, "started_by")})
 
         def guarded(fn):
             """Every node: a pick-up under another file is refused before any call; the state keeps the file's SHA-256 and
@@ -262,14 +259,14 @@ def build_from(doc, sha, max_body_bytes):
                 raise mc.StepStopped(f"Ledger start failed: {json.dumps(a)[:500]}")
             return {"_start": a, "_started": True}
 
-        last_report = report[-1]["id"] if report else None
+        report_step = ledger.get("report")  # GW22a: finish_run sends this step's whole answer, and no report with none
 
         def finish_run(s):
             stop = s.get("stop")
             run_key = resolve(ledger["run_key"], s, {}, None)
             f = step(ledger["step"], {"call": "finish_run", "run_key": None if run_key is MISSING else run_key,
                                       "workflow_name": workflow, "stop": stop,
-                                      "report": s.get(last_report) if isinstance(s.get(last_report), dict) else None})
+                                      "report": s.get(report_step) if isinstance(s.get(report_step), dict) else None})
             if not mc.goes_on(f):
                 raise mc.StepStopped(f"Run not finished: {json.dumps(f)[:500]}")
             failed = stop is not None and stop.get("status") not in CLEAN

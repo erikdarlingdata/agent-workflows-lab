@@ -10,9 +10,10 @@ step saw. It prints one FLAG line for each point and exits 1 if one fails:
 - interp-now-per-step-run: two steps that read `$now` get two readings, and `$run_at` is one reading for the run (GW7);
 - interp-pickup-other-file-refused: a thread that stopped under one file and is picked up under another runs no step (GW8);
 - interp-body-too-large: a body over max_body_bytes is not sent, and the stop is `error` with outcome body_too_large (GW2);
-- interp-report-step-named: a file whose last report entry is not a step of morning-check-write-report-with-ledger (history,
-  a tool, a loop) is refused with one `Not run:` line; the writer last and an empty report run, and with an empty report
-  finish_run sends no report (GW22);
+- interp-report-named-by-ledger: finish_run sends the whole answer of the step ledger.report names (history before the
+  writer too), and no report when the file has no ledger.report (GW22a);
+- interp-schedule-from-ledger: start_run sends the values of ledger.scheduled_for and ledger.started_by, read at
+  start_after, and null for a key the file leaves out (GW21), not the window answer's own fields;
 - interp-state-key-ids-refused: an id that is a state key of the graph (STATE_KEYS) or starts with `_` is refused, inside a
   loop too; `Stop`, `stop_x`, `x_`, `decide` with no approval and workflows/morning-check.json run;
 - interp-when-null-skips: a `when` on a step that was skipped (null), outside a loop, inside one, and on approval.after,
@@ -55,7 +56,8 @@ LEDGER = "run-ledger"
 
 def doc_of(parts, report):
     return {"schema": 1, "workflow": "morning-check", "trigger": {"manual": True}, "parts": parts, "report": report,
-            "ledger": {"step": LEDGER, "start_after": "w", "run_key": "w.output.key"}}
+            "ledger": {"step": LEDGER, "start_after": "w", "run_key": "w.output.key",
+                       **({"report": report[-1]["id"]} if report else {})}}  # GW22a: the last report entry is the report
 
 
 class Steps:
@@ -158,7 +160,6 @@ def body_too_large(module):
 # A file the checker accepts: step and tool names of steps.json and tools.json, start_after `w`.
 W = {"id": "w", "step": "morning-check-run-window"}
 WRITE = {"id": "r", "step": "morning-check-write-report-with-ledger"}
-HISTORY = {"id": "h", "step": "morning-check-finding-history"}
 
 
 def file_of(parts, report, **more):
@@ -206,17 +207,34 @@ def verdicts(module, refuse, accept, word):
     return not bad, f"wrong: {bad[:3]}"
 
 
-def report_step_named(module):
-    refuse = [("h", {"doc": file_of([W], [WRITE, HISTORY])}),
-              ("t", {"doc": file_of([W], [WRITE, {"id": "t", "tool": "list_servers"}])}),
-              ("each", {"doc": file_of([W], [WRITE, loop_of("each", [{"id": "n", "step": "number-check", "in": "s"}])])})]
-    accept = [("writer last", {"doc": file_of([W], [HISTORY, WRITE])}), ("empty", {"doc": file_of([W], [])})]
-    ok, detail = verdicts(module, refuse, accept, lambda n: f"the last entry of report, {n},")
-    steps = Steps()
-    run(module, doc_of([step_entry("w")], []), steps)
-    finish = [c[1] for c in steps.calls if c[0] == LEDGER and c[1].get("call") == "finish_run"]
-    ok = ok and len(finish) == 1 and finish[0]["report"] is None
-    return ok, f"{detail}, finish of an empty report {finish}"
+def with_ledger(doc, **keys):
+    """`doc` with its ledger's keys set (a value of None takes the key out)."""
+    ledger = {**doc["ledger"], **keys}
+    return {**doc, "ledger": {k: v for k, v in ledger.items() if v is not None}}
+
+
+def report_named_by_ledger(module):
+    answers = {f"step-{i}": {**OK, "output": {**OK["output"], "said": i}} for i in ("h", "r")}
+    doc = doc_of([step_entry("w")], [step_entry("h"), step_entry("r")])
+    got = {}
+    for name, report in [("h", "h"), ("r", "r"), ("none", None)]:
+        steps = Steps(answers)
+        run(module, with_ledger(doc, report=report), steps)
+        finish = [c[1] for c in steps.calls if c[0] == LEDGER and c[1].get("call") == "finish_run"]
+        got[name] = finish[0]["report"] if len(finish) == 1 else f"finish_run calls: {len(finish)}"
+    return got == {"h": answers["step-h"], "r": answers["step-r"], "none": None}, f"reports {got}"
+
+
+def schedule_from_ledger(module):
+    w = {**OK, "output": {**OK["output"], "key": "k1", "at": "T1", "by": "U1", "scheduled_for": "T0", "started_by": "U0"}}
+    doc = doc_of([step_entry("w")], [step_entry("r")])
+    got = {}
+    for name, keys in [("named", {"scheduled_for": "w.output.at", "started_by": "w.output.by"}), ("left out", {})]:
+        steps = Steps({"step-w": w})
+        run(module, with_ledger(doc, **keys), steps)
+        start = [c[1] for c in steps.calls if c[0] == LEDGER and c[1].get("call") == "start_run"]
+        got[name] = [(b.get("scheduled_for"), b.get("started_by")) for b in start]
+    return got == {"named": [("T1", "U1")], "left out": [(None, None)]}, f"start_run (scheduled_for, started_by) {got}"
 
 
 def state_key_ids_refused(module):
@@ -316,7 +334,8 @@ def stopped_line_says_why(module):
 
 POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-tries-not-on-answer", tries_not_on_answer),
           ("interp-now-per-step-run", now_per_step_run), ("interp-pickup-other-file-refused", pickup_other_file_refused),
-          ("interp-body-too-large", body_too_large), ("interp-report-step-named", report_step_named),
+          ("interp-body-too-large", body_too_large), ("interp-report-named-by-ledger", report_named_by_ledger),
+          ("interp-schedule-from-ledger", schedule_from_ledger),
           ("interp-state-key-ids-refused", state_key_ids_refused), ("interp-when-null-skips", when_null_skips),
           ("interp-start-after-continues", start_after_continues), ("interp-effect-refused", effect_refused),
           ("interp-first-failure-kept", first_failure_kept), ("interp-stopped-line-says-why", stopped_line_says_why)]
@@ -334,8 +353,12 @@ PLANTS = [
      "                if kept is not None and kept != sha:\n", "                if False:\n"),
     ("interp-plant-no-size-check", "interp-body-too-large",
      "            if size > max_body_bytes:\n", "            if False:\n"),
-    ("interp-plant-report-step-guessed", "interp-report-step-named",
-     '    if last is not None and last.get("step") != REPORT_WRITER:\n', "    if False:\n"),
+    ("interp-plant-report-last-entry", "interp-report-named-by-ledger",
+     '        report_step = ledger.get("report")  # GW22a: finish_run sends this step\'s whole answer, and no report with none\n',
+     '        report_step = report[-1]["id"] if report else None\n'),
+    ("interp-plant-schedule-from-window", "interp-schedule-from-ledger",
+     "            value = resolve(ledger[key], s, {}, None) if key in ledger else None\n",
+     '            value = ((s.get(ledger["start_after"]) or {}).get("output") or {}).get(key)\n'),
     ("interp-plant-state-key-ids", "interp-state-key-ids-refused",
      '    taken = [e["id"] for e in walk_entries(doc) if e.get("id") in STATE_KEYS or str(e.get("id")).startswith("_")]\n',
      "    taken = []\n"),

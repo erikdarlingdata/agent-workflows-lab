@@ -1070,11 +1070,13 @@ def run_status_problems(fixture_rows, rows):
 
 
 def report_problems(whole_rows):
-    """The report of each finish_run (rows before shrink): the whole answer of the write row before it (its status, continue
-    and output), or null when no write ran. The run_status word alone does not tell history's answer from the writer's."""
+    """The report of each finish_run (rows before shrink): the whole answer (its status, continue and output) of the last row
+    before it of the step that the file's ledger.report names (GW22a: the write step), or null when that step did not run.
+    The run_status word alone does not tell history's answer from the writer's."""
+    named = STEP_OF[json.loads(WORKFLOW_FILE.read_text(encoding="utf-8"))["ledger"]["report"]]
     problems, write = [], None
     for r in whole_rows:
-        if r["kind"] == "step" and r["step"] == STEP_OF["write"]:
+        if r["kind"] == "step" and r["step"] == named:
             write = {"status": r["status"], "continue": r["continue"], "output": r.get("answer")}
         elif is_finish(r):
             report = field(r.get("body"), "report")
