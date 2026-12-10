@@ -495,8 +495,8 @@ class Plants(unittest.TestCase):
     # -- the whole-valued float of fixes.md
 
     def test_a_whole_valued_float_of_fixes_md_is_read_as_the_int_and_nothing_else_of_a_number(self):
-        self.assertEqual(file_form("a.fixes.md", ["x 1.0, y 21.0.", "z 1.5", "w 1.05", "v 3.10", "u 1.0.1", "t 1"]),
-                         ["x 1, y 21.", "z 1.5", "w 1.05", "v 3.10", "u 1.0.1", "t 1"])
+        self.assertEqual(file_form("a.fixes.md", ["x 1.0, y 21.0.", "z 1.5", "w 1.05", "v 3.10", "u 0.50", "s 10.01", "t 1"]),
+                         ["x 1, y 21.", "z 1.5", "w 1.05", "v 3.10", "u 0.50", "s 10.01", "t 1"])
         self.assertEqual(file_form("a.json", ["x 1.0"]), ["x 1.0"])
 
     def test_a_number_of_fixes_md_changed_to_another_number_fails(self):
