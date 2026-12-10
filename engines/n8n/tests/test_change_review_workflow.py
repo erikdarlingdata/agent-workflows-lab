@@ -22,6 +22,12 @@ are played from the webhook and compared without that field (the one allowed dif
 `webhook`. Three cases start at the schedule trigger (one for each node that sends start_run) and check that the run window answers
 scheduled_for as the start of the hour and started_by schedule, that start_run carries both, and that the rest is the fixture's row.
 
+Live cases (LIVE, round 1 of #235): the refusals of the ledger and the run window stop are in no row of parity.json, so each is the export
+against the reference driver run live on its own recording stub, whole row compared: start_run down and already_succeeded at each of the
+three start_run nodes, begin_step, finish_step and finish_run down, a window_end that is not a time, and a run report step that ends with
+no output on a night with no stop. For the three ends that have one the driver's `message` is left out of the compare (the export does not
+build it), and the case checks that the driver has a message and the export has none.
+
 Plants (PLANTS): one changed node each, run alone against the case that must catch it. A plant that its case does not catch is a FLAG.
 The checks that print PASS for a plant pass when the case found a problem. `case_attempt_of_a_takeover` is the one case that is not a
 row of parity.json: a key that an earlier attempt left failed gives attempts 2, and the note step must send that to finish_step.
@@ -48,7 +54,7 @@ _spec.loader.exec_module(d)
 
 WORKFLOW_FILE = ROOT / "engines" / "n8n" / "workflows" / "change-review.json"
 PARITY = json.loads(d.PARITY.read_text(encoding="utf-8"))
-LIMITS = oncall.STEP_LIMITS  # steps.json, which holds every step that the export calls (the four components of LOCAL_STEPS included)
+LIMITS = oncall.STEP_LIMITS  # steps.json, which holds every step that the export calls (the four change-* components included)
 TRIGGERS = ["Run by webhook", "Every hour"]
 LOCAL = ("change-review-claim", "change-review-write-note")
 
