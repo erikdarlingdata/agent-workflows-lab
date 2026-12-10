@@ -1015,7 +1015,8 @@ class RuleCases(unittest.TestCase):
             self.assertNotEqual(BUILDER.plain_problems(expr), [], expr)
 
     def test_the_branch_rule_takes_only_a_plain_path_compared_to_true(self):
-        for expr in ["results.a?.output?.continue === true", "results.run_stop?.failed === true"]:
+        for expr in ["results.a?.output?.continue === true", "results.run_stop?.failed === true",
+                     "results.a === null || results.a?.output?.continue === true"]:
             self.assertEqual(BUILDER.branch_problems(expr), [], expr)
         for expr in ["results.a?.continue", "results.a?.continue == true", "results.a?.continue === true && results.b?.c === true",
                      "results.a.continue === true", "Array.isArray(results.a)"]:
@@ -1025,8 +1026,8 @@ class RuleCases(unittest.TestCase):
         doc = copy.deepcopy(DOC)
         next(e for e in doc["parts"] if e["id"] == "variants_input").pop("on_false")
         doc["parts"][doc["parts"].index(next(e for e in doc["parts"] if e["id"] == "variants_input"))]["when"] = "build"
-        with self.assertRaisesRegex(ValueError, "on_false go_on"):
-            BUILDER.build(doc)
+        # a step with when and a stop is built since part 8b step 2: its stop test goes on for a skip (null) and for a continue
+        self.assertIn(" === null || ", json.dumps(BUILDER.build(doc)))
         doc = copy.deepcopy(DOC)
         doc["parts"][1]["id"] = "decide"
         with self.assertRaises(ValueError):

@@ -40,7 +40,7 @@ PATH_RE = re.compile(PATH)
 OBJECT_RE = re.compile(rf"\(\{{(?: {ENTRY}(?:, {ENTRY})* )?\}}\)")
 # A whole body read from a step that goes on: the path, then `?? {}` for a step that stopped and left no object (GW20).
 WHOLE_RE = re.compile(rf"{PATH} \?\? \{{\}}")
-BRANCH_RE = re.compile(rf"{PATH} === true")
+BRANCH_RE = re.compile(rf"(?:{PATH} === null \|\| )?{PATH} === true")
 
 NOW = r"({ now: new Date().toISOString().replace(/\.\d+Z$/, 'Z') })"
 STOP_AFTER_IF = "result.resumed === true || result.deadline_passed === true"
@@ -243,8 +243,8 @@ class Builder:
         if "for_each" in e:
             out = self.loop(e, scope)
         else:
-            if e.get("when") and self.stops(e):
-                raise ValueError(f"{eid}: a step with when must say on_false go_on: a skip is not a stop")
+            # A step with `when` and a stop (the default or end) stops only when it ran and did not continue: a skip answers null and
+            # goes on (workflows/oncall.json, oncall-investigation-check, GW33 and GW34). build_list reads that in its test.
             now_id = None
             if self.uses_now(e.get("in")):
                 now_id = f"{eid}_now"
@@ -401,8 +401,10 @@ class Builder:
                        "export": lambda: [self.stop_record(eid, scope, False)],
                        "record": lambda: leaf(default_scope),
                        "group": lambda: on_stop(eid, scope)}[kind]()
-            modules.append(self.branch(nest_id, f"{eid} continues?", f"{self.locate(eid, scope)}?.output?.continue === true", arm_modules,
-                                       default))
+            where = self.locate(eid, scope)
+            # A skipped step (its `when` did not continue) answers null and is no stop; one that ran must continue.
+            test = f"{where} === null || {where}?.output?.continue === true" if e.get("when") else f"{where}?.output?.continue === true"
+            modules.append(self.branch(nest_id, f"{eid} continues?", test, arm_modules, default))
             scope.nests.append((nest_id, arm.exports()))
             if kind == "export" and nest_arm:
                 modules.append(self.export(self.numbered("arm"), scope))
