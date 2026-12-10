@@ -19,7 +19,9 @@ prints one FLAG line for each point and exits 1 if one fails:
   text that is a string or an object, and the answers LiteMCP reads as failed calls). morning_check.LiteMCP reads it through a
   stand-in OPENER, as the interpreter's `lite` (interpreter.build_from on workflows/morning-check.json, run in this process
   and stopped after the step morning-check-list-servers), and the real step list_servers.py reads what LiteMCP gave. The
-  step's message must be the row's "step_want", else its "want". LiteMCP is the Lite client of every real run of
+  step's message must be the row's "step_want", else its "want". The step cuts at 200 and writes the escapes again, so it hides
+  LiteMCP's own cut at 300 and its own escapes: each isError row is also read straight from LiteMCP, whose message must be what
+  mc_common.shown writes at 300. LiteMCP is the Lite client of every real run of
   interpreter.py, and this point is what runs it on the generated rows (the hand graph that did is gone, #148).
 """
 
@@ -102,6 +104,31 @@ def answer_of_result(result):
         mc.OPENER = saved
 
 
+def served(result):
+    """What LiteMCP gives for a call of list_servers that Lite answers with `result`, through the stand-in OPENER."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode("utf-8")
+    saved = mc.OPENER
+    mc.OPENER = types.SimpleNamespace(open=lambda request, timeout=None: io.BytesIO(body))
+    try:
+        return mc.LiteMCP("http://127.0.0.1:1/mcp", TOKEN)("list_servers", {})
+    finally:
+        mc.OPENER = saved
+
+
+def error_message(result):
+    """The message that LiteMCP must give for an isError result that has a first text, written by mc_common.shown (the
+    engine-free copy of one_line's rule) at 300 with the token hidden; None for a result of another kind. A first text that is
+    not a string is written by token_walked first, which the "token_walked" rows of the fixture check on their own."""
+    content = result.get("content")
+    if result.get("isError") is not True or not isinstance(content, list):
+        return None
+    texts = [b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+    if not texts:
+        return None
+    first = texts[0] if isinstance(texts[0], str) else mc.token_walked(texts[0], TOKEN)
+    return mc_common.shown(first, 300, TOKEN)
+
+
 def lite_message(row):
     """The message of the list step's stop for a "lite" row, or what went wrong: a step that did not run, or an answer that is
     not the stop of a list with no server."""
@@ -124,8 +151,13 @@ def check(fixture):
     rows = fixture["list_servers"]
     lite = [r for r in rows if r["mode"] == "lite"]
     bad = differing([{**r, "want": r.get("step_want", r["want"])} for r in lite], lite_message)
-    ok &= flag("parity-list_servers-lite", not bad and len(lite) >= 100, f"{len(lite)} rows, differ: {bad[:3]}")
-    wants =[r["want"] for r in rows] + [r["want"] for r in functions["one_line"]]
+    # The step cuts at 200 and writes the escapes again, so LiteMCP's own cut at 300 and its own escapes are not seen through the
+    # step: the isError rows are also read straight from LiteMCP's answer.
+    errors = [{**r, "want": error_message(r["result"])} for r in lite if error_message(r["result"]) is not None]
+    direct = differing([{**r, "want": {"status": "error", "message": r["want"]}} for r in errors], lambda r: served(r["result"]))
+    ok &= flag("parity-list_servers-lite", not bad and not direct and len(lite) >= 100 and len(errors) >= 60,
+               f"{len(lite)} rows, differ: {bad[:3]}; {len(errors)} isError rows read from LiteMCP, differ: {direct[:3]}")
+    wants = [r["want"] for r in rows] + [r["want"] for r in functions["one_line"]]
     hidden = sum("[hidden]" in w for w in wants)
     escapes = sum("\\u" in w or "\\U" in w for w in wants)
     cut = sum(len(r["want"]) < len(r["text"]) for r in functions["one_line"] if r["limit"] in (40, 200, 300))
