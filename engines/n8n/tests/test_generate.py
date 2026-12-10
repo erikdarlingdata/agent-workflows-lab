@@ -770,11 +770,12 @@ class Generated(unittest.TestCase):
             generate.generate(doc)
 
     def test_a_file_id_that_is_the_name_of_a_generated_node_is_refused(self):
-        # `Schedule` is made with the triggers, and `Stopped` when a stop of parts after start_run is wired
+        # `Schedule` is made with the triggers, and `Stopped` when a stop of parts after start_run is wired. GW38: the checker
+        # refuses both ids (rule engine-id), so generate() stops there, before the node name of add() is used twice.
         for name, base in (("Schedule", DOC), ("Stopped", STOP_DOC)):
             doc = copy.deepcopy(base)
             doc["parts"].insert(2, {"id": name, "tool": "list_servers"})
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "used twice"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, f"the workflow file is refused: .*id {name}: the n8n engine keeps"):
                 generate.generate(doc)
 
     def test_the_generated_export_does_not_share_a_webhook_path_or_id_with_the_hand_export(self):
