@@ -1107,11 +1107,12 @@ class Replay:
         timed = []
         for run in doc["runs"]:
             value = run.get("collection_time") if isinstance(run, dict) else None
-            moment = (parse_instant(value) or parse_instant(value + "Z")) if isinstance(value, str) else None  # Lite's "o" text has no offset
+            # Lite's "o" text has 7 fraction digits and no offset: parse_read_time cuts the fraction, as 3.10's fromisoformat needs
+            moment = (parse_read_time(value) or parse_read_time(value + "Z")) if isinstance(value, str) else None
             if moment is None:
                 return None
             timed.append((moment, run))
-        recorded_start = parse_instant(doc.get("effective_start"))
+        recorded_start = parse_read_time(doc.get("effective_start"))
         if recorded_start is None:
             return None
         runs = [r for t, r in sorted(timed, key=lambda t_r: t_r[0], reverse=True) if start <= t <= end]

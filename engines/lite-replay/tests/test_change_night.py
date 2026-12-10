@@ -612,7 +612,7 @@ class Plants(unittest.TestCase):
             if "runs" not in doc:
                 return out
             start = lite_replay.parse_instant(arguments["as_of"]) - timedelta(hours=arguments["hours_back"])
-            doc["runs"] = [r for r in doc["runs"] if lite_replay.parse_instant(r["collection_time"] + "Z") != start]
+            doc["runs"] = [r for r in doc["runs"] if lite_replay.parse_read_time(r["collection_time"] + "Z") != start]
             return json.dumps(doc)
 
     class LogWindowWithNoLimit(lite_replay.Replay):
