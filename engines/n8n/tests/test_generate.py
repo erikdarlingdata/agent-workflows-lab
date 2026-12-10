@@ -1051,11 +1051,11 @@ WINDOW_OK = answer(request_id="r1")
 BEGIN_BODY = {"call": "begin_step", "step_name": "oncall-submit", "effect_key": "submit:r1", "stale_after_seconds": 900,
               "take_over_stale": 1, "run_key": "n8n:42"}
 FINISH_BODY = {"call": "finish_step", "effect_key": "submit:r1", "attempt": 3, "step_status": "finished", "run_key": "n8n:42"}
-NO_ANSWER = object()
+NOT_ANSWERED = object()
 
 
 def run_flow(doc, answers=None, ledger=None):
-    """The export of doc, run offline. `answers` is step name -> its answer, `ledger` is the call of run-ledger -> its answer (NO_ANSWER
+    """The export of doc, run offline. `answers` is step name -> its answer, `ledger` is the call of run-ledger -> its answer (NOT_ANSWERED
     for a call the runner gave no answer to). Returns the calls in order, as (step, body) with the ledger call as `run-ledger:<call>`,
     and the run, whose `seen` holds each node that ran."""
     answers = {"oncall-window": WINDOW_OK, **(answers or {})}
@@ -1068,7 +1068,7 @@ def run_flow(doc, answers=None, ledger=None):
             if body["call"] == "finish_run":
                 ledger_step.pick_run_status(body, doc["workflow"])
             found = ledger.get(body["call"], GO)
-            return None if found is NO_ANSWER else copy.deepcopy(found)
+            return None if found is NOT_ANSWERED else copy.deepcopy(found)
         calls.append((name, copy.deepcopy(body)))
         return copy.deepcopy(answers.get(name, GO))
 
@@ -1140,7 +1140,7 @@ class EffectEntry(unittest.TestCase):
                 self.assertIn("investigation-report", names_of(calls))
 
     def test_a_refused_begin_step_and_an_unknown_decision_stop_with_ledger_failed(self):
-        for what, given in (("refused", refused("precondition", "precondition")), ("no answer", NO_ANSWER), ("unknown decision", answer(go=False, decision="weird"))):
+        for what, given in (("refused", refused("precondition", "precondition")), ("no answer", NOT_ANSWERED), ("unknown decision", answer(go=False, decision="weird"))):
             calls, _ = run_flow(EFFECT_DOC, ledger={"begin_step": given})
             with self.subTest(what=what):
                 self.assertNotIn("oncall-submit", names_of(calls))
@@ -1158,9 +1158,9 @@ class EffectEntry(unittest.TestCase):
 
     def test_a_refused_finish_step_ends_the_run_with_ledger_failed_after_a_finish_and_after_a_release(self):
         for answers in ({}, {"oncall-submit": refused("submit_refused")}):
-            for given in (refused("precondition", "precondition"), NO_ANSWER):
+            for given in (refused("precondition", "precondition"), NOT_ANSWERED):
                 calls, _ = run_flow(EFFECT_DOC, answers, {"finish_step": given})
-                with self.subTest(released=bool(answers), given=given is NO_ANSWER):
+                with self.subTest(released=bool(answers), given=given is NOT_ANSWERED):
                     self.assertEqual(stop_of_run(calls), {"step": "sub_effect", "status": "error", "outcome": "ledger_failed"})
                     self.assertEqual(names_of(calls).count("run-ledger:finish_step"), 1)
 

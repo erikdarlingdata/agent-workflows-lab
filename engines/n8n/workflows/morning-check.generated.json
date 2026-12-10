@@ -538,7 +538,7 @@
             {
               "id": "2b8d13ef-7f3d-5162-a617-608bceb686eb",
               "name": "stop",
-              "value": "={{ { step: \"Start run\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "value": "={{ { step: \"Start run\", status: $json.output?.decision === \"already_succeeded\" ? 'ok' : (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.decision === \"already_succeeded\" ? \"already_succeeded\" : $json.output?.outcome ?? null } }}",
               "type": "object"
             }
           ]
