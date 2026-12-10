@@ -744,7 +744,7 @@ PLANTS = [
     ("the line is cut at 1225", log_replace(".slice(0, 1224)", ".slice(0, 1225)"), ("failedlogs", None)),
     ("blank messages are not filtered", log_replace("typeof m === 'string' && !blank(m)", "typeof m === 'string'"), ("failedlogs", None)),
     ("blank lines of stderr_tail are not filtered", log_replace(".filter((l) => !blank(l))", ""), ("failedlogs", None)),
-    ("error.message is read as the error", log_replace("error = answer?.error)", "error = answer?.error?.message ?? answer?.error)"),
+    ("error.message is not read", log_replace("error = answer?.error?.message ?? answer?.error)", "error = answer?.error)"),
      ("failedlogs", None)),
     ("an empty collection_log is kept", log_replace("((g) => g && (typeof g !== 'object' || Object.keys(g).length) ? g : null)(($json.logs[i] ?? {}).output?.collection_log)",
                                                    "($json.logs[i] ?? {}).output?.collection_log"), ("failedlogs", None)),

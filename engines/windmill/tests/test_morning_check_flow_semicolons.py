@@ -68,7 +68,7 @@ LOG_CASES = [
     ("a backslash that the text holds", {"status": "error", "continue": False, "error": "x" * (CUT - 2) + "\\u202e"},
      {"status": "error", "message": NO_ANSWER + "x" * (CUT - 2) + "\\u"}),
     ("an error that is an object with a message", {"status": "error", "continue": False, "error": {"message": "m\u202e"}},
-     {"status": "error", "message": NO_ANSWER + NO_STOP_LINE}),  # #218: an object is no line, as step_records reads it
+     {"status": "error", "message": NO_ANSWER + "m\\u202e"}),
     # #10: no error and no collection log gave the whole answer as JSON, cut at 200, so the step's own line, which starts late
     # in it, was lost. Now it is the step's line, as step_stop_line of LangGraph gives it: the output's messages, then the
     # last line of stderr_tail, then the error, then a fixed text.

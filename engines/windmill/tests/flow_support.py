@@ -288,7 +288,7 @@ STOP_LINE = (r"((answer, none = 'the step stopped and gave no line that says why
              r"lines = Array.isArray(said) ? said.filter((m) => typeof m === 'string' && !blank(m)) : [], "
              "tail = typeof answer?.stderr_tail === 'string' ? answer.stderr_tail.split(/" + STOP_BREAKS + "/)"
              r".filter((l) => !blank(l)) : [], "
-             r"error = answer?.error) => !object(answer) ? none : lines.length ? lines.join('; ') "
+             r"error = answer?.error?.message ?? answer?.error) => !object(answer) ? none : lines.length ? lines.join('; ') "
              r": tail.length ? tail[tail.length - 1] : typeof error === 'string' && !blank(error) ? error : none)(<answer>)")
 
 

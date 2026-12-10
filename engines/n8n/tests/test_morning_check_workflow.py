@@ -3117,8 +3117,8 @@ LOG_STOP_CASES = [
     ("a stderr tail that is not a string", {"output": None, "stderr_tail": 5}, LOG_NO_ANSWER + NO_STOP_LINE),
     ("no messages, no tail and an error", {"output": {"messages": []}, "stderr_tail": " \n", "error": "runner error"},
      LOG_NO_ANSWER + "runner error"),
-    # #218: an error is read when it is text only, as step_records.stop_line and the hand graph read it (an object is no line).
-    ("an error that is an object with a message", {"error": {"message": "the call threw"}}, LOG_NO_ANSWER + NO_STOP_LINE),
+    ("an error that is an object with a message, as a call that threw gives it", {"error": {"message": "the call threw"}},
+     LOG_NO_ANSWER + "the call threw"),
     ("no line at all", {"status": "error", "continue": False, "output": {"message": "not a messages list"}},
      LOG_NO_ANSWER + NO_STOP_LINE),
     ("an answer that is not an object", ["a list"], LOG_NO_ANSWER + NO_STOP_LINE),
@@ -3166,12 +3166,12 @@ class LogReadStopLine(unittest.TestCase):
     def test_the_entry_of_a_log_read_is_the_one_the_on_call_driver_writes_over_many_answers(self):
         self.assertEqual(self.entry_problems(None)[:6], [])
 
-    def test_an_empty_collection_log_and_an_error_object_are_each_caught_by_that_comparison(self):
+    def test_an_empty_collection_log_and_an_unread_error_message_are_each_caught_by_that_comparison(self):
         log = [a["value"] for a in NODES["Log record"]["parameters"]["assignments"]["assignments"] if a["name"] == "log"][0]
         kept = "$json.output?.collection_log ?? {"
         gate = "((g) => g && (typeof g !== 'object' || Object.keys(g).length) ? g : null)($json.output?.collection_log) ?? {"
         plants = (("an empty collection_log is kept", gate, kept),
-                  ("error.message is read as the error", "error = answer?.error)", "error = answer?.error?.message ?? answer?.error)"))
+                  ("error.message is not read", "error = answer?.error?.message ?? answer?.error)", "error = answer?.error)"))
         for label, old, new in plants:
             with self.subTest(label):
                 self.assertIn(old, log)
