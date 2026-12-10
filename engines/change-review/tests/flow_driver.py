@@ -344,6 +344,30 @@ CONTRADICTS = agent_answer("Nothing moved after the change on {server}: every wa
                            "and no wait time changed.")
 
 
+def without_a_summary(finding):
+    """The recorded answer of KEPT with no `summary`, which schema.json requires: the step runner gives status error, no write-up
+    (`result` null) and continue false."""
+    recorded = KEPT(finding)
+    del recorded["answer"]["summary"]
+    return recorded
+
+
+def stopped_with_a_summary(finding):
+    """The recorded answer of KEPT with status `error` and its summary: the schema allows it (it asks for a summary whatever the
+    status), so the step has a write-up and continue false."""
+    recorded = KEPT(finding)
+    recorded["answer"]["status"] = "error"
+    return recorded
+
+
+
+def with_a_cut_investigation(body):
+    """The investigation that check-input is given says its tool data was cut: check-input answers unavailable with continue false,
+    so there is no input for the number check."""
+    body["investigation"]["tool_data_truncated"] = True
+    return body
+
+
 CASES = [
     Case("noted"),
     Case("restart-inside-the-span", mutate=with_server_start("2026-03-09T20:30:00Z")),
@@ -375,6 +399,11 @@ CASES = [
     # read holds (the note says the number check failed), and a text that says nothing moved under a regression verdict.
     Case("agent-invented-number", model=INVENTED),
     Case("agent-contradicts-the-verdict", model=CONTRADICTS),
+    # The agent steps that fail or write nothing (CR8 on #147, round 1 of PR 247): a failed agent step never fails the set (CR6), so
+    # each of these still ends noted, and the note says why it has no explanation. Each differs from "noted" in the agent step alone.
+    Case("agent-no-write-up", model=without_a_summary),
+    Case("agent-stopped-with-a-summary", model=stopped_with_a_summary),
+    Case("agent-check-input-stops", body_edit=("morning-check-check-input", with_a_cut_investigation)),
 ]
 
 
@@ -593,8 +622,9 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
     def agent_steps(verdict):
         """Steps 12 and 13 for one verdict, as the on-call driver runs them: investigation-step with the finding, then check-input with
         the page of the verdict as the data, then number-check. Returns the `agent` of change-note: {summary, proposed_fix,
-        number_check}, or None when the agent step gave no write-up (the note says so). number_check is None when the check did not
-        run: the investigation did not continue, or check-input gave no input for it."""
+        number_check}. `agent` is None when no agent ran or the answer has no summary (the note says so). An answer with status `error`
+        and a summary keeps the summary, with a null number_check (the investigation did not continue). number_check is None whenever
+        the check did not run: the investigation did not continue, or check-input gave no input for it."""
         finding = verdict["finding"]
         if finding:
             env["models"].mkdir(parents=True, exist_ok=True)

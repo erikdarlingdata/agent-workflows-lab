@@ -30,7 +30,7 @@ attempts carried to the note step), the gates whose windows change-review-read-s
 each metric (change-review-significance) whose `continue` never branches the set off the verdict and the note.
 
 The agent steps 12 and 13 are plain code in the `review` node as the driver has them: `agent` of change-note is {summary, proposed_fix,
-number_check}, and null when no agent ran or the investigation gave no write-up. `resume` is not built: a thread that has a checkpoint already is refused (a new run needs a new --thread). The state that a
+number_check}, and null when no agent ran or the answer has no summary (an `error` answer with a summary keeps it, with a null number_check). `resume` is not built: a thread that has a checkpoint already is refused (a new run needs a new --thread). The state that a
 resume needs is in the checkpoint (CR7): the sets of the server being worked (`pending`), the index of the next one (`at`), each set's
 change_key, the attempts of its claim and its outcome (`sets`, the attempts null for a set that had no claim), and the run's outcome
 list (`outcomes`). The run report gets each set without its attempts, as the driver sends it.
@@ -194,8 +194,9 @@ def build_graph(step, lite, thread_id):
     def agent_steps(verdict):
         """Steps 12 and 13 (#147 part 10b, CR6) for one verdict that continued, as agent_steps of the driver: investigation-step with
         the verdict's finding, then morning-check-check-input with the verdict's page as the data, then number-check. Returns the
-        `agent` of change-note, {summary, proposed_fix, number_check}, or None when the investigation gave no write-up (the note then
-        says so). number_check is None when it did not run: the investigation did not continue, or check-input gave no input for it.
+        `agent` of change-note, {summary, proposed_fix, number_check}. `agent` is None when no agent ran or the answer has no summary
+        (the note then says so). An answer with status `error` and a summary keeps the summary, with a null number_check. number_check
+        is None whenever it did not run: the investigation did not continue, or check-input gave no input for it.
         A failed agent step never fails the set."""
         finding = verdict["finding"]
         investigation = call("investigation-step", {"finding": finding})

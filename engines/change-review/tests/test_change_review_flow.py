@@ -24,7 +24,7 @@ import flow_driver as d  # noqa: E402
 
 (NOTED, RESTART, BEFORE, NO_SERVER, READ_FAILS, GATE_FAILS, NO_CHANGE, TOO_RECENT, TOO_OLD, CANNOT_PLACE, BESIDE_RECENT,
  CURRENT_GATE, WINDOW_CUT, NO_CLIENT, NO_GATE_INPUT, READ_BAD_INPUT, READ_NO_OUTPUT, CANDIDATES_NO_OUTPUT,
- LIST_FAILED, THREE_SERVERS, AGENT_INVENTED, AGENT_CONTRADICTS) = d.CASES
+ LIST_FAILED, THREE_SERVERS, AGENT_INVENTED, AGENT_CONTRADICTS, AGENT_NO_WRITE_UP, AGENT_STOPPED, AGENT_CHECK_STOPS) = d.CASES
 AGENT_STEPS = ["investigation-step", "morning-check-check-input", "number-check"]
 STALE = 1801  # seconds: past the 1800 of config.json effect_stale_after_seconds
 
@@ -494,6 +494,66 @@ def scenario_agent_contradicts(plants=()):
     return problems
 
 
+def failed_agent_row(case, steps, kept_text, plants=()):
+    """The common part of the three rows of an agent step that fails or writes nothing (CR8 on #147): a failed agent step never fails
+    the set (CR6), so the row ends noted and succeeded, the agent steps are those of `steps` and no others, the note's explanation is
+    not kept and its text is the fixed one, `kept_text`. Returns the row, the problems and the `agent` that change-note was given."""
+    row = d.play(case, plants)
+    problems = []
+    expect(problems, (row["outcome"], row["run_status"]) == ("noted", "succeeded"), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, agent_calls(row) == steps, f"agent steps {agent_calls(row)}")
+    agent = None
+    try:
+        agent = bodies_of(row, "change-note")[0]["agent"]
+        note = answers_of(row, "change-note")[0]
+        expect(problems, note["note"]["explanation"] == {"kept": False, "text": kept_text}, f"explanation {note['note']['explanation']}")
+        expect(problems, kept_text in note_lines(row), "the note does not say why it has no explanation")
+        expect(problems, "Set cost threshold" not in note["markdown"], "the proposed fix was kept")
+        expect(problems, len(row["notes"]) == 2, f"notes {sorted(row['notes'])}")
+    except (IndexError, KeyError, TypeError) as e:
+        problems.append(f"missing {e!r}")
+    return row, problems, agent
+
+
+def scenario_agent_no_write_up(plants=()):
+    """The recorded answer has no summary, so it fails schema.json: the investigation step gives status error and no write-up,
+    `agent` is null, and the number check and check-input do not run."""
+    row, problems, agent = failed_agent_row(AGENT_NO_WRITE_UP, ["investigation-step"],
+                                            "No explanation was written: the agent step gave no answer.", plants)
+    investigation = answers_of(row, "investigation-step")[0]
+    expect(problems, (investigation["status"], investigation["continue"], investigation["result"]) == ("error", False, None),
+           f"investigation {investigation['status']} {investigation['continue']}")
+    expect(problems, agent is None, f"agent {agent}")
+    return problems
+
+
+def scenario_agent_stopped_with_a_summary(plants=()):
+    """The answer has status error and a summary, which the schema allows: the step does not continue, so `agent` keeps the summary
+    with a null number_check, and the note says the number check did not run."""
+    row, problems, agent = failed_agent_row(AGENT_STOPPED, ["investigation-step"],
+                                            "The explanation was not kept: the number check did not run.", plants)
+    investigation = answers_of(row, "investigation-step")[0]
+    expect(problems, (investigation["status"], investigation["continue"]) == ("error", False), f"investigation {investigation['status']}")
+    expect(problems, agent is not None and agent["summary"] == investigation["result"]["summary"] and agent["number_check"] is None,
+           f"agent {agent}")
+    expect(problems, agent is None or agent["summary"] not in answers_of(row, "change-note")[0]["markdown"], "the text was kept")
+    return problems
+
+
+def scenario_agent_check_input_stops(plants=()):
+    """check-input is given an investigation whose tool data was cut and stops: `agent` keeps the summary with a null number_check,
+    number-check does not run, and the note says the number check did not run."""
+    row, problems, agent = failed_agent_row(AGENT_CHECK_STOPS, ["investigation-step", "morning-check-check-input"],
+                                            "The explanation was not kept: the number check did not run.", plants)
+    investigation, checked = answers_of(row, "investigation-step")[0], answers_of(row, "morning-check-check-input")[0]
+    expect(problems, (investigation["status"], investigation["continue"]) == ("ok", True), f"investigation {investigation['status']}")
+    expect(problems, checked["continue"] is False, f"check-input {checked['status']} {checked['continue']}")
+    expect(problems, agent is not None and agent["summary"] == investigation["result"]["summary"] and agent["number_check"] is None,
+           f"agent {agent}")
+    expect(problems, agent is None or agent["summary"] not in answers_of(row, "change-note")[0]["markdown"], "the text was kept")
+    return problems
+
+
 # plant name -> (scenario that must catch it)
 PLANTS = {
     "agent_for_no_continue": scenario_agent_not_run_without_continue,
@@ -594,6 +654,15 @@ class TheEnds(unittest.TestCase):
 
     def test_a_text_that_says_nothing_moved_stays_below_the_verdict_line_of_the_check(self):
         self.check(scenario_agent_contradicts)
+
+    def test_an_agent_step_that_writes_nothing_leaves_agent_null_and_the_set_is_still_noted(self):
+        self.check(scenario_agent_no_write_up)
+
+    def test_an_agent_step_that_stopped_with_a_summary_keeps_it_with_a_null_number_check(self):
+        self.check(scenario_agent_stopped_with_a_summary)
+
+    def test_a_check_input_that_stops_keeps_the_summary_with_a_null_number_check(self):
+        self.check(scenario_agent_check_input_stops)
 
     def test_a_ready_set_is_noted_in_the_order_of_the_table_and_the_ledger_wraps_the_note(self):
         self.check(scenario_noted)
@@ -712,14 +781,18 @@ class TheFixture(unittest.TestCase):
 
     def test_the_agent_steps_are_in_every_row_whose_verdict_continued_and_in_no_other(self):
         # #147 part 10b, CR5: steps 12 and 13 run for a verdict whose continue is true, and the note gets the agent of that run.
+        # The three rows of CR8 stop early: an answer with no write-up stops after investigation-step and the note gets agent null, an
+        # answer that stopped stops there too and keeps its summary, and a check-input that stops leaves number-check out.
+        stops = {"agent-no-write-up": AGENT_STEPS[:1], "agent-stopped-with-a-summary": AGENT_STEPS[:1],
+                 "agent-check-input-stops": AGENT_STEPS[:2]}
         seen = 0
         for name, row in self.doc["cases"].items():
             with self.subTest(case=name):
                 verdicts = [c["answer"]["continue"] for c in row["calls"] if c["step"] == "change-verdict"]
                 steps = [c["step"] for c in row["calls"] if c["step"] in AGENT_STEPS]
-                self.assertEqual(steps, AGENT_STEPS * verdicts.count(True))
+                self.assertEqual(steps, stops.get(name, AGENT_STEPS) * verdicts.count(True))
                 notes = [c["body"]["agent"] for c in row["calls"] if c["step"] == "change-note"]
-                self.assertEqual([a is not None for a in notes], verdicts)
+                self.assertEqual([a is not None for a in notes], [v and name != "agent-no-write-up" for v in verdicts])
                 seen += len(steps)
         self.assertGreater(seen, 0)
 
