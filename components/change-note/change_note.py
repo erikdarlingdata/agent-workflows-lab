@@ -390,7 +390,7 @@ def build(server, as_of, change, gates, verdict, agent):
             "previous_capture_times": captures, "windows": change["windows"], "rows": change["rows"], "verdict": verdict["verdict"], "rule": verdict["rule"],
             "reasons": verdict["reasons"], "per_metric": verdict["per_metric"], "restart": verdict["restart"], "gates": gates,
             "not_judged": [CPU_NOT_JUDGED] + verdict["listed"]["not_judged"],
-            "explanation": {"kept": explanation_kept(agent), "text": text[0]},
+            "explanation": {"kept": explanation_kept(agent), "text": "\n".join(text)},  # every line the markdown shows, not the first only (#147 part 10c, round 1)
             "proposed_fix": fix if fix else None}
     return note, "\n".join(lines) + "\n"
 

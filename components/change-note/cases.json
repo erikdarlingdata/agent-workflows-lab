@@ -180,6 +180,7 @@
     "edit": {"investigation.status": "unavailable", "investigation.result.status": "unavailable",
              "investigation.result.could_not_check": [{"part": "get_server_config_changes", "tool_status": "unavailable"}, {"part": "the deadlocks of the night", "tool_status": "not_collected"}]},
     "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: regression"},
+               "explanation_text": "The explanation was not kept: the investigation did not finish (status unavailable).\nThese parts were not read: get_server_config_changes (unavailable), a part the agent named (not_collected).",
                "contains": ["The explanation was not kept: the investigation did not finish (status unavailable).",
                             "These parts were not read: get_server_config_changes (unavailable), a part the agent named (not_collected)."],
                "absent": ["CXPACKET waits rose", "Proposed fix", "the deadlocks of the night", "the number check"]}

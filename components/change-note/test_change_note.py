@@ -90,6 +90,8 @@ def case_problems(expect, got):
             found.append(f"the note says {phrase!r}")
     if "kept" in expect and got["note"]["explanation"]["kept"] is not expect["kept"]:
         found.append(f"explanation.kept is {got['note']['explanation']['kept']!r}")
+    if "explanation_text" in expect and got["note"]["explanation"]["text"] != expect["explanation_text"]:
+        found.append(f"explanation.text is {got['note']['explanation']['text']!r}")
     return found
 
 
@@ -121,6 +123,11 @@ def rule_problems(name, got):
         found.append("a proposed fix is in a note whose agent text was not kept")
     if any("Proposed fix" in line and not line.startswith("Proposed fix (for a person, not run): ") for line in lines):
         found.append("a proposed fix is not marked for a person")
+    # The data holds every line of the explanation that the markdown shows, in the same order (#147 part 10c, round 1).
+    start = lines.index("## Explanation") + 1
+    shown_text = note["explanation"]["text"].split("\n")
+    if lines[start:start + len(shown_text)] != shown_text:
+        found.append("explanation.text is not the lines of the explanation in the markdown")
     if got["note"]["rule"] != verdict["rule"] or note["reasons"] != verdict["reasons"]:
         found.append("the note does not carry the rule and reasons of the verdict")
     return found
