@@ -135,7 +135,7 @@ WRITE = "morning-check-write-report"
 
 
 def cmd(d, port, thread, *args):
-    c = [sys.executable, str(t.ENGINE / "morning_check.py"), *args, "--thread", thread,
+    c = [*t.CLI, *args, "--thread", thread,
          "--checkpoints", str(d / f"cp-{thread}.sqlite"), "--runner", f"http://127.0.0.1:{port}", "--key-file",
          str(d / "key"), "--steps", str(d / "steps.json"), "--lite-replay", str(d / f"lite-{thread}.json")]
     return c + (["--request", str(d / f"request-{thread}.json")] if args[0] == "run" else [])

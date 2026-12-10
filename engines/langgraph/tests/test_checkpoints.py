@@ -1,7 +1,7 @@
 """Offline cases of the checkpoint file and the commands: `python engines/langgraph/tests/test_checkpoints.py`.
 
 It starts the real step runner with the test steps file, the test nights and the helpers of tests/test_offline.py, in a
-temporary folder of its own, and runs each command of morning_check.py as a separate process. It prints one FLAG line for
+temporary folder of its own, and runs each command of interpreter.py on workflows/morning-check.json as a separate process. It prints one FLAG line for
 each case and exits 1 if one fails:
 - resume-not-waiting: `resume` of a thread that never ran (with and without an approval file), of a checkpoint file that
   is not there, and of a thread that stopped at the report write each print `stopped` and exit 1, and no step runs; no
@@ -9,7 +9,8 @@ each case and exits 1 if one fails:
   the report write keeps its checkpoint, and `run` picks it up.
 - dropped-call: a call of a step that drops before the runner answers is an `error` answer, and the run goes on as n8n's
   "On Error: continue" (one drop of the build step: called once, the report written); a failed report write whose
-  `finish_run` call with `failed` drops makes the write once and the ledger call once, and stops the run.
+  `finish_run` call with `failed` drops makes the write once and the ledger call once, and stops the run (the interpreter
+  says `Run not finished`, with the dropped answer, where the hand graph said `Report not written`).
 - checkpoint-write: with the checkpoint file locked for writes during a signed resume, the resume stops with `stopped`
   and exit 1 before decide runs (`durability="sync"`), and the thread still waits for approval.
 - run-finished: `run` of a thread that finished prints `stopped`, exits 1 and runs no step.
@@ -41,9 +42,10 @@ t.NIGHTS.update(MINE)
 
 
 def command(d, port, *args, checkpoints=None, lite=None, lite_url=None):
-    """One command of morning_check.py, as test_offline.graph, with the checkpoint file and the replay file given."""
+    """One command of interpreter.py on workflows/morning-check.json (t.CLI), as test_offline.graph, with the checkpoint
+    file and the replay file given. Its signature is the contract of test_cli_guards.py and test_token_shape.py."""
     thread = args[args.index("--thread") + 1]
-    cmd = [sys.executable, str(t.ENGINE / "morning_check.py"), *args, "--checkpoints",
+    cmd = [*t.CLI, *args, "--checkpoints",
            str(checkpoints or d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{port}", "--key-file",
            str(d / "key"), "--steps", str(d / "steps.json")]
     cmd += ["--lite-url", lite_url] if lite_url else ["--lite-replay", str(d / f"lite-{lite or thread}.json")]
@@ -128,13 +130,15 @@ def not_waiting(d, port):
     (d / "fail-morning-check-write-report-with-ledger").write_text("x")
     rc2, st2, _ = command(d, port, "run", "--thread", "cpb")
     (d / "fail-morning-check-write-report-with-ledger").unlink()
-    stopped = rc2 == 1 and "Report not written" in st2.get("stopped", "")
+    # The interpreter stops a failed write at its `stopped` node ("Stopped at write: ..."), where the hand graph stayed at
+    # write_report ("Report not written"). The thread keeps its checkpoint there and `run` picks it up.
+    stopped = rc2 == 1 and "Stopped at write:" in st2.get("stopped", "")
     at_write = (stopped and refused("at-write-report", "resume", "--thread", "cpb", "--approval", str(t.approve(d, "cpb")))
-                and command(d, port, "state", "--thread", "cpb")[1].get("next") == ["write_report"])
+                and command(d, port, "state", "--thread", "cpb")[1].get("next") == ["stopped"])
     n = len(t.calls(d))
     rc3, st3, _ = command(d, port, "run", "--thread", "cpb")
     picked = rc3 == 0 and st3.get("next") == ["wait_for_approval"] and t.steps_of(t.calls(d)[n:]) == [
-        "morning-check-run-ledger", "morning-check-write-report-with-ledger", "morning-check-run-ledger"]
+        t.LEDGER, "morning-check-write-report-with-ledger", t.LEDGER]
     ok = ran and unknown and no_file and at_write and picked
     print(f"FLAG resume-not-waiting {'PASS' if ok else 'FAIL'}: first_run={ran} unknown_thread={unknown} "
           f"missing_file={no_file} file_made={missing.exists()} stopped_at_write={at_write} pick_up_by_run={picked} "
@@ -174,20 +178,24 @@ def dropped_call(d, port):
                 and build.get("continue") is False and "no answer from the runner" in str(build.get("error")))
     # The write answers a crash (an answer, not retried); then the finish_run call with `failed` drops.
     proxy2 = t.DropProxy(port)
-    proxy2.drops = DropAt(proxy2, {"morning-check-run-ledger": {2}})
+    proxy2.drops = DropAt(proxy2, {t.LEDGER: {2}})
     (d / "fail-morning-check-write-report-with-ledger").write_text("x")
     n2 = len(t.calls(d))
     rc2, st2, err2 = command(d, proxy2.port, "run", "--thread", "cpc")
     (d / "fail-morning-check-write-report-with-ledger").unlink()
     new2 = t.steps_of(t.calls(d)[n2:])
-    write_once = (rc2 == 1 and "Report not written" in st2.get("stopped", "")
+    # The interpreter's finish_run sends the write's stop and report, and a finish_run that drops raises "Run not finished"
+    # with the dropped answer (where the hand graph ignored the answer of that call and said "Report not written"). The
+    # text names the finish_run failure only: the write's failure is not in the line (this is what main gives, pinned as it is).
+    write_once = (rc2 == 1 and "Run not finished:" in st2.get("stopped", "")
+                  and "no answer from the runner" in st2.get("stopped", "")
                   and new2.count("morning-check-write-report-with-ledger") == 1
-                  and proxy2.seen.get("morning-check-run-ledger") == 2 and new2.count("morning-check-run-ledger") == 1)
+                  and proxy2.seen.get(t.LEDGER) == 2 and new2.count(t.LEDGER) == 1)
     ok = one_drop and write_once
     print(f"FLAG dropped-call {'PASS' if ok else 'FAIL'}: build_drop_is_an_answer={one_drop} (rc={rc} "
           f"seen={proxy.seen.get('morning-check-build-findings')} writes={len(writes)} build={json.dumps(build)[:120]!r} "
           f"st={json.dumps(st)[:120]!r} err={err[-120:]!r}) finish_drop_writes_once={write_once} (rc={rc2} "
-          f"writes={new2.count('morning-check-write-report-with-ledger')} ledger_seen={proxy2.seen.get('morning-check-run-ledger')} "
+          f"writes={new2.count('morning-check-write-report-with-ledger')} ledger_seen={proxy2.seen.get(t.LEDGER)} "
           f"st={json.dumps(st2)[:120]!r} err={err2[-120:]!r})")
     return ok
 
