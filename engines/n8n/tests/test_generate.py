@@ -1486,6 +1486,111 @@ class LoopRecords(unittest.TestCase):
                 self.assertEqual([r["a"] for r in got], [echo(item) for item in items])
 
 
+class TrimmedLoops(unittest.TestCase):
+    """The trimmed form of a loop in `in` (#276): {"path": <loop id>, "keep": [...], "drop": [...]}. The expression that the generator writes for it
+    runs in Node.js (n8n_offline.Evaluator) on records that cover each rule of components/workflow-spec/project_records.py, and what it gives,
+    as json.dumps, is what project() gives on the same records (the key order and the record order too)."""
+    DEEP = {"output": {"tool_data": {"rows": [1, 2]}, "keep_me": 3, "n": {"tool_data": "inner"}}, "status": "ok"}
+    # (name, the records of the loop `each` as the node holds them, keep, drop)
+    CASES = [
+        ("nested drop keeps the other keys", [{"x": {"id": 1}, "a": DEEP}, {"x": {"id": 2}, "a": DEEP}], None, ["a.output.tool_data"]),
+        ("a drop removes the last part only", [{"x": 1, "a": DEEP}], None, ["a.output", "a.status"]),
+        ("a drop of a first name", [{"x": 1, "a": DEEP}, {"a": 2}], None, ["a"]),
+        ("a part that is missing or is not an object changes nothing", [{"x": 1, "a": DEEP}, {"x": 2, "a": {"output": "text"}}, {"x": 3, "a": None},
+                                                                          {"x": 4, "a": {"output": [1, 2]}}, {"x": 5}],
+         None, ["a.output.tool_data.rows", "a.nothing.here", "b.r", "a.output.keep_me.deeper"]),
+        ("a record that is not an object stays as it is", ["blocking", 5, True, None, [1, 2], {"x": 1, "a": DEEP}], ["x", "a"], ["a.output"]),
+        ("a record that is not an object stays as it is without keep", ["blocking", None, [{"a": 1}], {"x": 1, "a": DEEP}], None, ["a.output.tool_data"]),
+        ("records that are null", [None, None], ["x"], None),
+        ("keep filters in the order of the record, not of keep", [{"b": 1, "x": 2, "a": 3}, {"a": 4, "x": 5}], ["x", "a"], None),
+        ("keep adds no key that the record lacks", [{"x": 1}, {"a": 2}, {}], ["a", "x", "b"], None),
+        ("keep then drop", [{"x": 1, "a": DEEP, "b": {"c": 1}}], ["a", "b"], ["a.output.tool_data", "b.c"]),
+        ("the order of the records is kept", [{"x": 3}, {"x": 1}, {"x": 2}], ["x"], None),
+        ("an empty list", [], ["x", "a"], ["a.output"]),
+        ("a key with the name of an inherited member is no key", [{"x": 1, "a": {}}, {"x": 2, "a": {"output": {"k": 1}}}], None,
+         ["a.constructor", "a.output.toString", "a.output.hasOwnProperty.x"]),
+    ]
+    # a loop that holds a value that is no list: the stored value as it is
+    NOT_LISTS = [("null", None), ("an object", {"x": 1}), ("a text", "records"), ("a number", 7)]
+
+    @staticmethod
+    def doc(keep, drop):
+        form = {"path": "each", **({} if keep is None else {"keep": keep}), **({} if drop is None else {"drop": drop})}
+        doc = copy.deepcopy(LOOP_DOC)
+        doc["report"][0]["in"] = {"records": form, "n": "w.status"}
+        return doc
+
+    @staticmethod
+    def call_body(export):
+        return next(n for n in export["nodes"] if n["name"] == "rep")["parameters"]["jsonBody"]
+
+    @classmethod
+    def give(cls, evaluator, expr, records):
+        """The body that the report call sends (parsed) when the loop `each` holds `records`."""
+        nodes = {"each": {"items": [{"each": copy.deepcopy(records)}], "executed": True}, "w": {"items": [{"status": "ok"}], "executed": True}}
+        text = evaluator.value(expr, {}, nodes, "x", "42")
+        return json.loads(text)
+
+    def test_the_generated_expression_gives_what_project_gives(self):
+        import project_records
+        ev = n8n_offline.Evaluator()
+        try:
+            for name, records, keep, drop in self.CASES + [(f"not a list: {n}", r, ["x", "a"], ["a.output"]) for n, r in self.NOT_LISTS]:
+                expr = self.call_body(generate.generate(self.doc(keep, drop)))
+                got = self.give(ev, expr, records)
+                with self.subTest(case=name):
+                    self.assertEqual(json.dumps(got.get("records")), json.dumps(project_records.project(copy.deepcopy(records), keep, drop)))
+                    self.assertEqual(got.get("n"), "ok")  # the other keys of the body are read as before
+        finally:
+            ev.close()
+
+    def test_the_stored_records_are_never_changed(self):
+        # the same expression reads the node twice in one evaluation, before and after: a record cut in place would show in the second read
+        ev = n8n_offline.Evaluator()
+        try:
+            for name, records, keep, drop in self.CASES:
+                body = self.call_body(generate.generate(self.doc(keep, drop)))[4:-3]
+                expr = "={{ (() => { const before = JSON.stringify($('each').first().json.each); const out = " + body + "; return JSON.stringify($('each').first().json.each) === before; })() }}"
+                with self.subTest(case=name):
+                    nodes = {"each": {"items": [{"each": copy.deepcopy(records)}], "executed": True}, "w": {"items": [{"status": "ok"}], "executed": True}}
+                    self.assertIs(ev.value(expr, {}, nodes, "x", "42"), True)
+        finally:
+            ev.close()
+
+    def test_a_loop_that_did_not_run_gives_no_records_as_a_plain_path_does(self):
+        # the node of the loop is unrun: the plain path reads null and the body leaves the key out, so the trimmed form does too
+        doc_trim, doc_plain = self.doc(["x"], None), self.doc(["x"], None)
+        doc_plain["report"][0]["in"]["records"] = "each"
+        ev = n8n_offline.Evaluator()
+        try:
+            nodes = {"each": {"items": [], "executed": False}, "w": {"items": [{"status": "ok"}], "executed": True}}
+            trimmed, plain = (ev.value(self.call_body(generate.generate(d)), {}, nodes, "x", "42") for d in (doc_trim, doc_plain))
+            self.assertEqual(trimmed, plain)
+            self.assertNotIn("records", json.loads(trimmed))
+        finally:
+            ev.close()
+
+    def test_a_whole_path_and_a_value_are_built_as_before(self):
+        doc = self.doc(["x"], None)
+        doc["report"][0]["in"] = {"records": "each", "n": {"value": 3}, "w": "w.status"}
+        body = self.call_body(generate.generate(doc))
+        self.assertIn('"n": 3', body)
+        self.assertNotIn("Object.fromEntries", body)
+
+    def test_the_trimmed_form_is_what_the_checker_accepts_and_the_export_runs(self):
+        # a whole run, offline: the step that takes the loop trimmed gets the records cut in its body
+        doc = self.doc(["x"], None)
+        calls = []
+
+        def step(name, body):
+            calls.append((name, copy.deepcopy(body)))
+            return copy.deepcopy(GO)
+
+        n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42").run(start="Run by webhook", item={"body": {"xs": ["p", {"items": "q"}]}})
+        got = body_of(calls, "investigation-report")
+        self.assertEqual(got["records"], [{"x": "p"}, {"x": {"items": "q"}}])
+
+
 TOOL_DOC = {"schema": 1, "workflow": "tool-read", "trigger": {"poll_minutes": 5, "manual": True}, "input": ["xs"],
             "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key"},
             "parts": [{"id": "w", "step": "oncall-window", "on_false": "go_on"},

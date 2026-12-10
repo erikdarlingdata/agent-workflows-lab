@@ -462,6 +462,56 @@ class GeneratedParity(unittest.TestCase):
 SCALARS_EITHER_WAY = {"fixes-records"}
 
 
+class TrimmedNight(unittest.TestCase):
+    """The trimmed forms of loops (#276) on the recorded night: a copy of workflows/morning-check.json in which history and write get
+    `servers` as {"path": "servers", "keep": [...]} and variants_input, approvals, history and write get `investigations` as {"path":
+    "investigations", "drop": [...]} (test_trimmed_night.py of the LangGraph tests builds it) runs on lab-night-1 once through this
+    export and once through interpreter.py. The body of each of the four steps, as the runner's proxy recorded it, is the same
+    text, byte for byte (json.dumps of the normalized body), and the records of the n8n body are cut."""
+
+    @staticmethod
+    def night_rows(copy_file, interpreted):
+        """The rows of the night's run (the first process, up to the wait) of the copy: through the export of the copy, or through interpreter.py."""
+        global EXPORT
+        saved = (twp.subprocess, twp.graph_args, twp.LEDGER_KEY, twp.WORKFLOW_FILE, EXPORT)
+        try:
+            if interpreted:
+                twp.WORKFLOW_FILE = copy_file
+            else:
+                twp.subprocess, twp.graph_args, twp.LEDGER_KEY = Shim(), graph_args, NORMAL_KEY
+                EXPORT = generate.generate(json.loads(copy_file.read_text(encoding="utf-8")))
+            case = twp.run_case(twp.NIGHT, None, None, interpreted=interpreted)
+        finally:
+            twp.subprocess, twp.graph_args, twp.LEDGER_KEY, twp.WORKFLOW_FILE, EXPORT = saved
+            for run in RUNS.values():
+                run.close()
+            RUNS.clear()
+        assert [r["exit"] for r in case["runs"]] == [0], case["runs"]
+        return case["_whole"]
+
+    def test_the_four_bodies_of_the_copy_are_the_interpreters_byte_for_byte(self):
+        import tempfile
+        import test_trimmed_night as ttn
+        with tempfile.TemporaryDirectory() as folder:
+            copy_file = ttn.trimmed_copy(Path(folder) / "morning-check-trimmed.json")
+            got = {}
+            for who, interpreted in (("n8n", False), ("interpreter", True)):
+                rows = self.night_rows(copy_file, interpreted)
+                got[who] = {step: [json.dumps(r["body"]) for r in rows if r["kind"] == "step" and r["step"] == step] for step in ttn.FOUR}
+        for step in ttn.FOUR:
+            with self.subTest(step=step):
+                self.assertEqual(len(got["interpreter"][step]), 1)
+                self.assertEqual(got["n8n"][step], got["interpreter"][step])
+        # and the copy was run cut, not whole: the bodies hold no tool_data or number_check_input, and a record of servers has srv and gate only
+        for step in ttn.FOUR:
+            body = json.loads(got["n8n"][step][0])
+            with self.subTest(trimmed=step):
+                self.assertEqual(ttn.paths_with(body["investigations"], ttn.DROPPED), [])
+                self.assertTrue(body["investigations"])
+                if step in (ttn.HISTORY, ttn.WRITE):
+                    self.assertTrue(ttn.records_ok(body, "servers", {"srv", "gate"}))
+
+
 class Plants(unittest.TestCase):
     """One plant for each rule of the comparison, each on a copy of the night's run: it must fail the case."""
 
