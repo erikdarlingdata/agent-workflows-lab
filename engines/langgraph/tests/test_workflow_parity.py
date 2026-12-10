@@ -28,6 +28,11 @@ It prints one FLAG line for each point and exits 1 if one fails:
 - workflow-file-build-logs: the in maps of the file's build and to_gate entries each give the `logs` loop as `logs`, and the loop
   runs before them (PR 201 B1 and #208: the steps read the collection logs only from that input), with a plant for logs removed
   from each in map (workflow-plant-build-logs-*);
+- workflow-file-ledger-keys: the three optional ledger keys of the file say what the hand flow does (GW21, GW22a and #208):
+  scheduled_for and started_by each read a field of the run window step's answer that start_run sends under that name in every
+  case, and report is the id of the step of the row just before finish_run (workflow-plant-ledger-keys-*: each key dropped,
+  report set to another step, to a path or to a step of parts, a path that reads no field of the answer, the two schedule
+  fields swapped, a path that reads another field);
 - workflow-fixture-reach: a stop at every id, a stop in a `for_each` item that leaves its other items running, a stop in `report`,
   a skipped `when`, a wait that ends with a signed answer and one that ends because it ran out (GW16: and a case with two rounds),
   and a row for each Lite tool of the morning check;
@@ -796,6 +801,46 @@ def build_logs_problems(doc):
     return bad
 
 
+def ledger_problems(doc, fixture):
+    """GW21, GW22a and #208: the three optional ledger keys of the file against the rows of the hand flow. scheduled_for and started_by
+    are `<id>.output.<field>` of an entry that ran before start_run: in every case the row of that entry's step has the field in its
+    answer, and the value is the one start_run sent under the key's name. report is the bare id of the entry whose step is the row
+    just before finish_run in every case that has one (finish_run sends that step's whole answer)."""
+    ledger = doc.get("ledger") if isinstance(doc.get("ledger"), dict) else {}
+    entries = {e.get("id"): e for _, e in cw.all_entries(doc) if isinstance(e, dict)}
+    bad = []
+    for key in ("scheduled_for", "started_by", "report"):
+        if not isinstance(ledger.get(key), str):
+            bad.append(f"the ledger states no {key}")
+    for case in fixture["cases"]:
+        rows = case["rows"]
+        calls = [(i, r) for i, r in enumerate(rows) if r["kind"] == "step" and r["step"] in LEDGER_STEPS]
+        start = next(((i, r) for i, r in calls if (r["body"] or {}).get("call") == "start_run"), None)
+        finish = next(((i, r) for i, r in calls if (r["body"] or {}).get("call") == "finish_run"), None)
+        for key in ("scheduled_for", "started_by"):
+            path = ledger.get(key)
+            if start is None or not isinstance(path, str):
+                continue
+            parts = path.split(".")
+            step = (entries.get(parts[0]) or {}).get("step")
+            if len(parts) != 3 or parts[1] != "output" or step is None:
+                bad.append(f"{case['case']}: {key} {path!r} gives no field of a step's answer")
+                continue
+            before = [r for r in rows[:start[0]] if r["kind"] == "step" and r["step"] == step]
+            answer = (before[-1].get("answer") if before else None) or {}
+            if not isinstance(answer, dict) or parts[2] not in answer:
+                bad.append(f"{case['case']}: {key} {path!r} gives no field, the answer of {step} has none by that name")
+            elif answer[parts[2]] != (start[1]["body"] or {}).get(key):
+                bad.append(f"{case['case']}: {key} {path!r} gives {answer[parts[2]]!r}, start_run sends {(start[1]['body'] or {}).get(key)!r}")
+        report = ledger.get("report")
+        if finish is not None and finish[0] > 0 and isinstance(report, str):
+            want = rows[finish[0] - 1]["step"]
+            have = (entries.get(report) or {}).get("step") if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", report) else None
+            if have != want:
+                bad.append(f"{case['case']}: report {report!r} is not the whole answer of the step before finish_run ({want}), it is {have!r}")
+    return bad
+
+
 def cross_points(fixture_text):
     """The file `workflows/morning-check.json` against the fixture, and a plant for each direction, for a stale NOT_IN_ROWS and for
     an id that calls another step."""
@@ -870,6 +915,34 @@ def cross_points(fixture_text):
     for id_ in ("build", "to_gate"):
         ok &= flag(f"workflow-plant-build-logs-{id_}", any(f"in map of {id_} " in p for p in build_logs_problems(without_logs(id_))),
                    f"problems: {build_logs_problems(without_logs(id_))[:2]}")
+    fixture_doc = json.loads(fixture_text)
+    found = ledger_problems(doc, fixture_doc)
+    ok &= flag("workflow-file-ledger-keys", not found, f"differences: {found[:2]}")
+
+    def with_ledger(**keys):
+        planted = json.loads(json.dumps(doc))
+        for key, value in keys.items():
+            if value is None:
+                planted["ledger"].pop(key, None)
+            else:
+                planted["ledger"][key] = value
+        return planted
+
+    for name, planted, expect in [
+        ("scheduled-for-dropped", with_ledger(scheduled_for=None), "states no scheduled_for"),
+        ("started-by-dropped", with_ledger(started_by=None), "states no started_by"),
+        ("report-dropped", with_ledger(report=None), "states no report"),
+        ("report-history", with_ledger(report="history"), "is not the whole answer"),
+        ("report-window", with_ledger(report="window"), "is not the whole answer"),
+        ("report-output", with_ledger(report="write.output"), "is not the whole answer"),
+        ("scheduled-for-misspelled", with_ledger(scheduled_for="window.output.scheduled_at"), "gives no field"),
+        ("started-by-misspelled", with_ledger(started_by="window.output.started"), "gives no field"),
+        ("schedule-fields-swapped", with_ledger(scheduled_for="window.output.started_by", started_by="window.output.scheduled_for"), "start_run sends"),
+        ("scheduled-for-run-key", with_ledger(scheduled_for="window.output.run_key"), "start_run sends"),
+        ("started-by-rerun", with_ledger(started_by="window.output.rerun"), "start_run sends"),
+    ]:
+        problems = ledger_problems(planted, fixture_doc)
+        ok &= flag(f"workflow-plant-ledger-keys-{name}", any(expect in p for p in problems), f"problems: {problems[:2]}")
     return ok
 
 

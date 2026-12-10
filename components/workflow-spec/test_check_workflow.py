@@ -79,11 +79,17 @@ FIXTURES = {
     "path-run-key--schedule-fields": ("path-run-key", [
         "path-run-key: ledger.scheduled_for: gate.output.scheduled_for reads gate, which does not run earlier",
         "path-run-key: ledger.started_by: gate.output.started_by reads gate, which does not run earlier"]),
-    "path-report": ("path-report", ["path-report: ledger.report: inner.output.report reads inner, which does not run earlier"]),
+    "path-report": ("path-report", ["path-report: ledger.report: inner is inside a loop of report, which leaves no answer to send"]),
+    "path-report--deeper": ("path-report", ["path-report: ledger.report: write.output is a path: finish_run sends the whole answer of write, so give write alone"]),
+    "path-report--parts": ("path-report", ["path-report: ledger.report: window is in parts, not in report"]),
+    "path-report--loop-item": ("path-report", ["path-report: ledger.report: item is an as name, not the id of a step in report"]),
+    "path-report--now": ("path-report", ["path-report: ledger.report: '$now' is not the id of a step in report: give the id alone"]),
+    "path-report--unknown": ("path-report", ["path-report: ledger.report: nothing is not an id of this file"]),
+    "path-report--loop": ("path-report", ["path-report: ledger.report: each is a for_each, and finish_run sends the answer of a step"]),
     "section-order--ledger-keys": ("section-order", [
         "section-order: ledger.scheduled_for: write.output.scheduled_for reads write, which does not run earlier in this list or an outer one, and write is in report",
         "section-order: ledger.started_by: fixes.output.started_by reads fixes, which does not run earlier in this list or an outer one, and fixes is in then",
-        "section-order: ledger.report: fixes.output.report reads fixes, which does not run earlier in this list or an outer one, and fixes is in then"]),
+        "section-order: ledger.report: fixes is in then, which runs after report"]),
     "path-effect": ("path-effect", [
         "path-effect: parts[4] (gap): effect.around ['a', 'c'] must be one run",
         "path-effect: parts[5] (late_key) effect.key: gap.output.key reads gap, which does not run earlier",
@@ -107,7 +113,7 @@ FIXTURES = {
     "file-shape--ledger-text": ("file-shape", [
         "ledger.step: must be a non-empty string, got 5", "ledger.start_after: must be a non-empty string, got 5",
         "ledger.scheduled_for: must be a non-empty string, got 5", "ledger.started_by: must be a non-empty string, got ''",
-        "ledger.report: must be a non-empty string, got 5"]),
+        "ledger.report: must be a non-empty string, got None"]),
     "file-shape--approval-text": ("file-shape", ["approval.after: must be a non-empty string, got 5", "approval.check: must be a non-empty string, got 5", "approval.decide: must be a non-empty string, got 5"]),
     "file-shape--approval-then": ("file-shape", ["approval.then: must be a list of entries, got 'later'"]),
     "file-shape--deep": ("file-shape", ["file: lists and objects nest deeper than 32 levels"]),
@@ -272,6 +278,18 @@ def dropping(target, text):
         return [r for r in real(*args, **kwargs) if text not in r]
 
     return planted
+
+
+def any_readable_path(doc, ctx):
+    """The check of the first round of #208: ledger.report was any path readable at the end of report, parts ids included."""
+    ledger = doc.get("ledger")
+    if not isinstance(ledger, dict) or not (isinstance(ledger.get("report"), str) and ledger["report"]):
+        return []
+    scope = cw.outer_scope(doc, "report")
+    entries = cw.list_of_section(doc, "report")
+    scope.update(cw.scope_at(entries, len(entries), {}))
+    ctx.current_section = "report"
+    return cw.resolve_path(ledger["report"], scope, ctx, "ledger.report", "path-report")
 
 
 def every_sibling_readable(entries, index):
@@ -449,8 +467,18 @@ PLANTS = [
     ("path-run-key", "scheduled_for is not checked", "LEDGER_START_PATHS", ("run_key", "started_by"), "refused/path-run-key--schedule-fields"),
     ("path-run-key", "started_by is not checked", "LEDGER_START_PATHS", ("run_key", "scheduled_for"), "refused/path-run-key--schedule-fields"),
     ("path-report", "report is not checked", "check_ledger_report", NO_PROBLEMS, "refused/path-report"),
-    ("path-report", "report reads only what parts ran", "report_end_scope", lambda doc: cw.outer_scope(doc, "report"), "valid/path-report"),
-    ("path-report", "report reads an id inside a loop", "exports_of", loop_ids_exported, "refused/path-report"),
+    ("path-report", "an id inside a loop of report is accepted", "check_ledger_report", dropping("check_ledger_report", "is inside a loop"), "refused/path-report"),
+    ("path-report", "a field of the answer is accepted", "check_ledger_report", dropping("check_ledger_report", "is a path"), "refused/path-report--deeper"),
+    ("path-report", "any path readable at the end of report is accepted (deeper)", "check_ledger_report", any_readable_path, "refused/path-report--deeper"),
+    ("path-report", "a step of parts is accepted", "check_ledger_report", dropping("check_ledger_report", "is in parts"), "refused/path-report--parts"),
+    ("path-report", "any path readable at the end of report is accepted (parts)", "check_ledger_report", any_readable_path, "refused/path-report--parts"),
+    ("path-report", "an as name is accepted", "check_ledger_report", dropping("check_ledger_report", "is an as name"), "refused/path-report--loop-item"),
+    ("path-report", "a $ value is accepted", "check_ledger_report", dropping("check_ledger_report", "is not the id of a step"), "refused/path-report--now"),
+    ("path-report", "any path readable at the end of report is accepted (now)", "check_ledger_report", any_readable_path, "refused/path-report--now"),
+    ("path-report", "a name that is not in the file is accepted", "check_ledger_report", dropping("check_ledger_report", "is not an id of this file"), "refused/path-report--unknown"),
+    ("path-report", "a loop is accepted", "check_ledger_report", dropping("check_ledger_report", "sends the answer of a step"), "refused/path-report--loop"),
+    ("path-report", "any path readable at the end of report is accepted (loop)", "check_ledger_report", any_readable_path, "refused/path-report--loop"),
+    ("section-order", "an id of approval.then as the report is not told as a later section", "check_ledger_report", dropping("check_ledger_report", "which runs after report"), "refused/section-order--ledger-keys"),
     ("section-order", "a ledger path that reads a later section is told by its role", "unreadable", unreadable_by_role,
      "refused/section-order--ledger-keys"),
     ("file-shape", "two arguments are read as one", "check_arguments", lambda argv: [], "cli/two-arguments"),

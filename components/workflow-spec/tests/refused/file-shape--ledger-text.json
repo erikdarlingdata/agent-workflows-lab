@@ -2,7 +2,7 @@
  "schema": 1,
  "workflow": "lab-flow",
  "trigger": {"poll_minutes": 5},
- "ledger": {"step": 5, "start_after": 5, "run_key": "$run_key", "scheduled_for": 5, "started_by": "", "report": 5},
+ "ledger": {"step": 5, "start_after": 5, "run_key": "$run_key", "scheduled_for": 5, "started_by": "", "report": null},
  "parts": [
   {"id": "window", "step": "morning-check-run-window"}
  ],

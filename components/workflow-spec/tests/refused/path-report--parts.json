@@ -1,0 +1,15 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key", "report": "window"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"}
+ ],
+ "report": [
+  {"id": "write", "step": "morning-check-write-report-with-ledger", "in": "window.output"},
+  {"id": "each", "for_each": "window.output.items", "as": "item", "do": [
+   {"id": "inner", "step": "morning-check-write-report-with-ledger"}
+  ]}
+ ]
+}

@@ -3,7 +3,7 @@
  "workflow": "lab-flow",
  "trigger": {"poll_minutes": 5},
  "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key",
-  "scheduled_for": "write.output.scheduled_for", "started_by": "fixes.output.started_by", "report": "fixes.output.report"},
+  "scheduled_for": "write.output.scheduled_for", "started_by": "fixes.output.started_by", "report": "fixes"},
  "parts": [
   {"id": "window", "step": "morning-check-run-window"},
   {"id": "approvals", "step": "morning-check-build-approvals", "in": "window.output"}
