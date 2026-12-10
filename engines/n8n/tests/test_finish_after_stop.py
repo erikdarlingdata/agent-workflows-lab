@@ -27,7 +27,7 @@ import n8n_offline  # noqa: E402
 
 GENERATE = ROOT / "engines" / "n8n" / "generate.py"
 DOC = json.loads((ROOT / "workflows" / "morning-check.json").read_bytes().decode("utf-8"))
-LEDGER = "morning-check-run-ledger"
+LEDGER = "run-ledger"
 FAILED = "Finish run, failed"
 REFUSED = {"status": "error", "continue": False, "output": {"continue": False, "status": "error", "outcome": "ledger_unavailable"}}
 GO = {"output": {"continue": True}, "continue": True}
