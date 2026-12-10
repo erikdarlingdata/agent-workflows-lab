@@ -67,6 +67,12 @@
               "name": "window_end",
               "value": "={{ $json.body?.window_end ?? '' }}",
               "type": "string"
+            },
+            {
+              "id": "1f0c6d5e-3b7a-5c1e-9d42-6a8e2b7f4c10",
+              "name": "trigger",
+              "value": "={{ $('Every hour').isExecuted ? 'schedule' : 'webhook' }}",
+              "type": "string"
             }
           ]
         },
@@ -88,7 +94,7 @@
         "url": "http://host.docker.internal:5199/steps/change-review-run-window",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ execution_id: $execution.id, ...($('Settings').first().json.window_end ? { window_end: $('Settings').first().json.window_end } : {}) }) }}",
+        "jsonBody": "={{ JSON.stringify({ execution_id: $execution.id, trigger: $('Settings').first().json.trigger, ...($('Settings').first().json.window_end ? { window_end: $('Settings').first().json.window_end } : {}) }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -824,7 +830,7 @@
         "url": "http://host.docker.internal:5199/steps/run-ledger",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ call: 'start_run', workflow_name: 'change-review', run_key: $('Window').first().json.output.ledger_run_key, started_by: $('Window').first().json.output.started_by }) }}",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', workflow_name: 'change-review', run_key: $('Window').first().json.output.ledger_run_key, started_by: $('Window').first().json.output.started_by, ...($('Window').first().json.output.scheduled_for ? { scheduled_for: $('Window').first().json.output.scheduled_for } : {}) }) }}",
         "options": {
           "timeout": 120000,
           "response": {
@@ -1075,7 +1081,7 @@
         "url": "http://host.docker.internal:5199/steps/run-ledger",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ call: 'start_run', workflow_name: 'change-review', run_key: $('Window').first().json.output.ledger_run_key, started_by: $('Window').first().json.output.started_by }) }}",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', workflow_name: 'change-review', run_key: $('Window').first().json.output.ledger_run_key, started_by: $('Window').first().json.output.started_by, ...($('Window').first().json.output.scheduled_for ? { scheduled_for: $('Window').first().json.output.scheduled_for } : {}) }) }}",
         "options": {
           "timeout": 120000,
           "response": {
@@ -1362,7 +1368,7 @@
         "url": "http://host.docker.internal:5199/steps/run-ledger",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ call: 'start_run', workflow_name: 'change-review', run_key: $('Window').first().json.output.ledger_run_key, started_by: $('Window').first().json.output.started_by }) }}",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', workflow_name: 'change-review', run_key: $('Window').first().json.output.ledger_run_key, started_by: $('Window').first().json.output.started_by, ...($('Window').first().json.output.scheduled_for ? { scheduled_for: $('Window').first().json.output.scheduled_for } : {}) }) }}",
         "options": {
           "timeout": 120000,
           "response": {
