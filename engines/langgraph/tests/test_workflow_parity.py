@@ -34,8 +34,9 @@ It prints one FLAG line for each point and exits 1 if one fails:
   for Python 3.10's fromisoformat (3 or 6 digits only), which the point runs under on every Python;
 - workflow-interpreter-parity: interpreter.py on workflows/morning-check.json gives lab-night-1's rows (GW19): the rows of
   each server in call order, the run-level calls in the fixture's order, the order across servers free; a row body that
-  differs by one of PR 201's differences is listed in INTERPRETER_DIFFERENCES with its reason and compared without the
-  listed keys, and INTERPRETER_ONLY names the rows only the interpreter has (workflow-interpreter-differences-used: each
+  differs by one of PR 201's differences is listed in INTERPRETER_DIFFERENCES with its reason and compared by its top-level
+  scalars without the listed keys (the digest's own rule, so a body kept whole and one kept as its digest compare alike),
+  and INTERPRETER_ONLY names the rows only the interpreter has (workflow-interpreter-differences-used: each
   listed difference names a row; workflow-interpreter-servers-free: another order across servers compares equal);
 - workflow-plant-*: a plant for each rule, which the rule must catch: a fixture with one row edited, a `server` of `prod-1`, a
   workflow file with a collectors value, a fixture with the stop at one id removed, a fixture with a Lite tool call left out,
@@ -174,6 +175,11 @@ def canon(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def top_scalars(value):
+    """The scalars of a dict's top level that a digest keeps: None, a flag, a number or a string of 200 characters at most."""
+    return {k: v for k, v in value.items() if v is None or isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= 200)}
+
+
 def shrink(value):
     """A body, answer or file over LIMIT bytes of canonical JSON, as its digest: {"sha256", "bytes"}, the scalars of its top level
     (a status, a count, a flag: what a reader branches on), and the ids of its `findings`. The digest is of the normalized
@@ -184,8 +190,7 @@ def shrink(value):
         return value
     digest = {"sha256": hashlib.sha256(text.encode("ascii")).hexdigest(), "bytes": len(text)}
     if isinstance(value, dict):
-        digest["scalars"] = {k: v for k, v in value.items() if v is None or isinstance(v, (bool, int, float))
-                             or (isinstance(v, str) and len(v) <= 200)}
+        digest["scalars"] = top_scalars(value)
         if isinstance(value.get("findings"), list):
             digest["findings"] = [f.get("id") if isinstance(f, dict) else f for f in value["findings"]]
     return digest
@@ -853,12 +858,41 @@ RUN_LEVEL = "run"
 INTERPRETER_ONLY = {"morning-check-list-servers": "PR 201 difference 3: the file calls part 2a's list step, where the hand graph "
                                                   "parses list_servers' answer in read_servers"}
 # The row bodies of the interpreter that differ from the fixture because of one of PR 201's differences, by name:
-# (step, ledger call or None, the body keys left out of both sides, whether the answer is left out too, the reason).
+# (step, ledger call or None, the body keys left out of both sides, whether the answer is left out too, the reason). A
+# listed row is compared by the top-level scalars of its body without those keys, and by its status, continue and answer.
+# The lines are of engines/langgraph/morning_check.py.
 INTERPRETER_DIFFERENCES = {
+    "window-trigger": ("morning-check-run-window", None, ("trigger",), False,
+                       "PR 201 difference 8: trigger comes from $run.trigger and is left out when the run gives none, where "
+                       "the hand graph defaults it to webhook (1589)"),
     "ledger-start": ("run-ledger", "start_run", ("workflow_name",), False,
-                     "PR 201 difference 2: the interpreter adds the file's workflow_name to start_run"),
+                     "PR 201 difference 2: the interpreter adds the file's workflow_name to start_run (and the window's "
+                     "scheduled_for and started_by, as the hand graph sends them)"),
+    "to-gate-logs": ("morning-check-lite-to-gate", None, ("collection_logs", "schedules", "logs"), False,
+                     "PR 201 difference 5: the run-level logs records {row, schedule, log} (GW17 amended, GW18), where the "
+                     "hand graph sends collection_logs and schedules maps (1643, 1656)"),
+    "build-records": ("morning-check-build-findings", None, ("servers", "logs", "listed"), False,
+                      "PR 201 difference 6: whole server records {srv, to_gate, gate, ...} with no logs of their own, the "
+                      "run-level logs and the list's answer, where the hand graph sends its entries with collection_logs (1673)"),
+    "variants-input-records": ("morning-check-variants-input", None, ("investigations",), False,
+                               "PR 201 difference 7: the investigations leaves are records {f, investigation, check_input, "
+                               "number_check} with whole answers, where the hand graph keeps finding_id and strips "
+                               "tool_data and number_check_input (1690)"),
+    "approvals-records": ("morning-check-build-approvals", None, ("investigations", "variants_checks"), False,
+                          "PR 201 difference 7: the investigations records, and variants_checks by finding id holds vcheck's "
+                          "whole answer, where the hand graph keeps its output only (1704)"),
+    "history-records": ("morning-check-finding-history", None, ("servers", "listed", "investigations"), False,
+                        "PR 201 differences 6 and 7: whole server records and the list's answer, where the hand graph strips "
+                        "servers to {server, gate} (1715); the investigations records"),
+    "write-records": ("morning-check-write-report-with-ledger", None, ("servers", "listed", "investigations"), False,
+                      "PR 201 differences 6 and 7: whole server records and the list's answer, where the hand graph strips "
+                      "servers to {server, gate} (1731); the investigations records"),
     "ledger-finish": ("run-ledger", "finish_run", ("run_status", "workflow_name", "stop", "report"), False,
                       "PR 201 difference 2: {call, run_key, workflow_name, stop, report}, and the ledger step picks run_status"),
+    "fixes-records": ("morning-check-write-report", None, ("fix_tests",), False,
+                      "PR 201 difference 7's record rule (GW15), which its list names for investigations and variants_checks "
+                      "only: the fix_tests leaves are {a, fix_test}, the approved entry and fix-test's whole answer, where "
+                      "the hand graph keeps {request_id, fix_test} (1766)"),
 }
 
 
@@ -876,17 +910,16 @@ def server_of(row):
 
 def listed_form(row, differences):
     """The row as the comparison reads it: the ledger under one name, and for each difference of the table that names the
-    row's step (and `call`), the body without the listed keys (a digest keeps only its scalars, without them) and, when the
+    row's step (and `call`), the top-level scalars of the body (a digest's own scalars) without the listed keys and, when the
     difference says so, no answer."""
     step = LEDGER_NAME if row["step"] in LEDGER_STEPS else row["step"]
     body, answer = row.get("body"), row.get("answer")
     for name, (of_step, call, keys, drop_answer, _why) in differences.items():
         if of_step != step or (call is not None and field(body, "call") != call):
             continue
-        if isinstance(body, dict) and "sha256" in body:
-            body = {"scalars": {k: v for k, v in (body.get("scalars") or {}).items() if k not in keys}}
-        elif isinstance(body, dict):
-            body = {k: v for k, v in body.items() if k not in keys}
+        if isinstance(body, dict):
+            kept = (body.get("scalars") or {}) if "sha256" in body else top_scalars(body)
+            body = {"scalars": {k: v for k, v in kept.items() if k not in keys}}
         if drop_answer:
             answer = None
     return canon([row["kind"], step, body, row["status"], row["continue"], answer])
