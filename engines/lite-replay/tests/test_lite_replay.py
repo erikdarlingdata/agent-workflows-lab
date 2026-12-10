@@ -401,6 +401,8 @@ class Protocol(unittest.TestCase):
                 arguments = {"server_name": "lab-a", "collector_name": "deadlocks"}
                 if name == "get_wait_trend":
                     arguments["wait_type"] = "SOS_SCHEDULER_YIELD"  # required, and lab-a holds it (#185)
+                if name == "get_query_duration_trend":
+                    arguments["bucket_minutes"] = 60  # the hour the night holds, so the window is the only thing wrong (#204)
                 # a tool is sent what it lists: the two duration trends have no collector_name in Lite (#197, #204)
                 listed = next(t for t in lite_replay.load_tools() if t["name"] == name)["inputSchema"]["properties"]
                 arguments = {k: v for k, v in arguments.items() if k in listed}
@@ -429,7 +431,8 @@ class Protocol(unittest.TestCase):
 
     def test_a_trend_for_another_window_and_a_database_names_both(self):
         doc = self.lite.call("get_query_duration_trend", {"server_name": "lab-a", "as_of": "2026-01-15T06:00:00Z",
-                                                          "hours_back": 1, "database_name": "StackOverflow2013"})
+                                                          "hours_back": 1, "bucket_minutes": 60,
+                                                          "database_name": "StackOverflow2013"})
         self.assertEqual(doc["result"]["content"][0]["text"], WRONG_WINDOW.format(tool="get_query_duration_trend", server="lab-a")
                          + ". the night holds the trend over every database, so ask again with no database_name")
         self.assertTrue(doc["result"]["isError"])
