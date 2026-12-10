@@ -977,7 +977,7 @@
         "url": "http://host.docker.internal:5199/steps/collection-health-gate",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify((() => { try { return $('to_gate').item.json; } catch (e) { return null; } })()?.output?.gate_input) }}",
+        "jsonBody": "={{ JSON.stringify((() => { try { return $('to_gate').item.json; } catch (e) { return null; } })()?.output?.gate_input ?? {}) }}",
         "options": {
           "timeout": 60000,
           "response": {
