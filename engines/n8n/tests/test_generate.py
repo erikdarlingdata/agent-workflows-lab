@@ -284,6 +284,227 @@ def line_problems(data):
     return ["the export has a carriage return"] if b"\r" in data else []
 
 
+# The rules below read the wiring, so that a change of the generator that is regenerated into the committed export is still caught:
+# the bytes case (the export equals generate()) says only that the two agree, these say what the export must be. Each expectation
+# is written here from the file and from the hand export, never read back from generate.py.
+def ways_of(export, name):
+    return [[t["node"] for t in way] for way in export["connections"].get(name, {}).get("main", [])]
+
+
+def fed_by(export, name):
+    return sorted(source for source, outputs in export["connections"].items() for way in outputs["main"] for t in way if t["node"] == name)
+
+
+def walk(export, start, take=lambda name, output, target: True):
+    """The names a run reaches from start when take(node, output, target) says which wires it follows."""
+    seen, queue = {start}, deque([start])
+    while queue:
+        name = queue.popleft()
+        for output, way in enumerate(export["connections"].get(name, {}).get("main", [])):
+            for target in way:
+                if target["node"] not in seen and take(name, output, target["node"]):
+                    seen.add(target["node"])
+                    queue.append(target["node"])
+    return seen
+
+
+def no_stop(name, output, target):
+    """The wires of a run with no stop: a `continued?` leaves by its true way, and nothing enters a `<id>, stop` node."""
+    return not (name.endswith(", continued?") and output == 1) and not target.endswith(", stop")
+
+
+def choosing(choice):
+    """take for walk: an If named in choice leaves only by the output given, every other node by all its outputs."""
+    return lambda name, output, target: choice.get(name, output) == output
+
+
+def rows_of(export, name):
+    return {row["name"]: (row["value"], row["type"]) for row in nodes_of(export)[name]["parameters"]["assignments"]["assignments"]}
+
+
+CONTINUED = "={{ $json.output?.continue === true }}"
+
+
+def continued_problems(export, doc=DOC):
+    """Each step that stops the run has `<id>, continued?` on the continue of its answer: true goes on, and false goes to `<id>, stop`
+    alone."""
+    names, problems = nodes_of(export), []
+    for entry, _, _ in entries_of(doc):
+        if "step" not in entry or entry.get("on_false", "stop") != "stop":
+            continue
+        gate, stop = f"{entry['id']}, continued?", f"{entry['id']}, stop"
+        ways = ways_of(export, gate)
+        if gate not in names or names[gate]["parameters"]["conditions"]["conditions"][0]["leftValue"] != CONTINUED:
+            problems.append(f"{gate} does not read the continue of the answer")
+        if len(ways) != 2 or ways[1] != [stop] or not ways[0] or stop in ways[0]:
+            problems.append(f"{gate} does not go on when true and to {stop} alone when false")
+    return problems
+
+
+def for_each_problems(export, doc=DOC):
+    """The nodes of each for_each: list, any? (true to the items, false to none), the loop, the record that gives `{<as>: item, <each
+    do id>: its answer}` back, the collection, and one final Set that both the done way and the empty way end in."""
+    problems = []
+    for entry, _, _ in entries_of(doc):
+        if "for_each" not in entry:
+            continue
+        id_, loop, record = entry["id"], f"{entry['id']}, loop", f"{entry['id']}, record"
+        wanted = {f"{id_}, list": [[f"{id_}, any?"]], f"{id_}, any?": [[f"{id_}, items"], [f"{id_}, none"]], f"{id_}, items": [[loop]],
+                  f"{id_}, none": [[id_]], f"{id_}, collected": [[id_]], record: [[loop]]}
+        for name, ways in wanted.items():
+            if ways_of(export, name) != ways:
+                problems.append(f"{name} does not lead to {ways}")
+        done_and_pass = ways_of(export, loop)
+        if len(done_and_pass) != 2 or done_and_pass[0] != [f"{id_}, collected"] or len(done_and_pass[1]) != 1:
+            problems.append(f"{loop} does not lead its done way to {id_}, collected and its loop way to one node")
+        elif record not in walk(export, done_and_pass[1][0], no_stop):
+            problems.append(f"a pass of {loop} with no stop does not reach {record}")
+        for item in entry["do"]:
+            if item["id"] in nodes_of(export) and record not in reach(export, item["id"]):
+                problems.append(f"{item['id']} does not reach {record}")
+        rows = rows_of(export, record)
+        if list(rows) != [entry["as"]] + [item["id"] for item in entry["do"]]:
+            problems.append(f"{record} does not give back the item and each answer of the do list")
+        for item in entry["do"]:
+            if f"$('{item['id']}').item.json" not in rows.get(item["id"], ("",))[0]:
+                problems.append(f"{record} does not read the answer of {item['id']} of this pass")
+    return problems
+
+
+def item_read_problems(export, doc=DOC):
+    """An id of a do list is read with `.item` (the pass), never with `.first()`, `.last()` or `.all()`, which give the answer of an
+    earlier pass for a step that did not run in this one."""
+    inside = {entry["id"] for entry, _, loop in entries_of(doc) if loop is not None}
+    problems = []
+    for node in export["nodes"]:
+        for found in re.findall(r"\$\('([^']+)'\)\.(first|last|all)\(", json.dumps(node["parameters"])):
+            if found[0] in inside:
+                problems.append(f"{node['name']} reads {found[0]} with .{found[1]}()")
+    return problems
+
+
+def happy_problems(export):
+    """A run with no stop goes from the clock to Finish run: every entry of parts and report leads on to the next, and the last one of
+    report leads to Finish run."""
+    if "Finish run" not in walk(export, "Run clock", no_stop):
+        return ["a run with no stop does not reach Finish run"]
+    return []
+
+
+APPROVAL_NODES = {"Approval wanted?", "Wait state", "Wait for approval", "decide", "No approval to wait for", "Run finished"}
+
+
+def stop_ends_problems(export, start):
+    """A stop that goes through Finish run (`start` is its Set) ends the run there, as the hand export ends at "Report not written".
+    The ledger answers continue true for a finish_run that records failed, so "Run stopped?" ends the run, and no node of the
+    approval runs. A run that had no stop still goes on to the approval."""
+    names, problems = nodes_of(export), []
+    if ways_of(export, "Finish run, continued?")[1:] != [["Finish run, stop"]]:
+        problems.append("Finish run, continued? does not lead its false way to Finish run, stop alone")
+    after = {"Finish run, continued?": 0}
+    for what, choice, ends in (("a finish_run that failed", {"Finish run, continued?": 1}, "Finish run, failed"),
+                               ("a stop that finish_run recorded", {"Finish run, continued?": 0, "Run stopped?": 0}, "Run, failed")):
+        reached = walk(export, start, choosing(choice))
+        if reached & APPROVAL_NODES:
+            problems.append(f"after {what} the run reaches {sorted(reached & APPROVAL_NODES)}")
+        if ends not in reached:
+            problems.append(f"after {what} the run does not end on {ends}")
+    if "Wait for approval" not in walk(export, "Finish run", choosing({**after, "Run stopped?": 1})):
+        problems.append("a run with no stop does not reach the approval after Finish run")
+    if "Run stopped?" not in names:
+        return problems + ["no Run stopped? after Finish run"]
+    if ways_of(export, "Run stopped?") != [["Run, stop"], ["Approval wanted?"]]:
+        problems.append("Run stopped? does not lead true to Run, stop and false to Approval wanted?")
+    text = names["Run stopped?"]["parameters"]["conditions"]["conditions"][0]["leftValue"]
+    for stopped in ("Stopped", "Report stopped"):
+        if stopped in names and f"$('{stopped}')" not in text:
+            problems.append(f"Run stopped? does not read {stopped}")
+    return problems
+
+
+def report_stop_problems(export):
+    return stop_ends_problems(export, "write, stop")
+
+
+def parts_stop_problems(export):
+    return stop_ends_problems(export, "build, stop")
+
+
+AFTER = "(() => { try { return $('approvals').first().json; } catch (e) { return null; } })()"
+LAST = "$('Wait for approval').last().json"
+CHECK_BODY = "={{ JSON.stringify({ authorization: $json.headers.authorization ?? null, body: $json.body ?? null, requests: " + AFTER + "?.output?.requests }) }}"
+SIGNED_ROWS = {
+    "requests": ("={{ " + AFTER + "?.output?.requests }}", "array"),
+    "jwt_payload": ("={{ $('Check resume').last().json.output?.jwt_payload }}", "object"),
+    "authorization": (f"={{{{ {LAST}.headers.authorization ?? ('Bearer ' + (typeof {LAST}.body === 'string' ? JSON.parse({LAST}.body) : {LAST}.body).token) }}}}", "string"),
+}
+NO_ANSWER_ROWS = {
+    "requests": SIGNED_ROWS["requests"],
+    "jwt_payload": ("={{ null }}", "object"),
+    "authorization": ("={{ null }}", "string"),
+    "resume_check": ("={{ $('Check resume').isExecuted ? ($('Check resume').last().json.output ?? null) : null }}", "object"),
+    "wait_ran_out": ("={{ $('Wait for approval').isExecuted }}", "boolean"),
+}
+SIGNED, NO_ANSWER, CHECK = "Decide input, signed", "Decide input, no answer", "Check resume"
+APPROVAL_WIRES = {"Approval wanted?": [["Wait state"], ["No approval to wait for"]], "Wait state": [["Wait for approval"]],
+                  "Wait for approval": [["Answer came?"]], "Answer came?": [[CHECK], [NO_ANSWER]], CHECK: [[RESUME]],
+                  ACCEPTED: [[SIGNED]], SIGNED: [["decide"]], NO_ANSWER: [["decide"]]}
+
+
+def approval_problems(export):
+    """The wait, the check of an answer and the two inputs of decide, as the hand export wires and fills them: the check is fed by
+    Answer came? (true) alone, the signed input only by the accepted answer, the input with no answer only by Answer came? (false),
+    and decide by those two inputs and nothing else. The rows of each node are written out whole (#521, #576)."""
+    names, problems = nodes_of(export), []
+    for name, ways in APPROVAL_WIRES.items():
+        if ways_of(export, name) != ways:
+            problems.append(f"{name} does not lead to {ways}")
+    for name, feeders in ((CHECK, ["Answer came?"]), (SIGNED, [ACCEPTED]), (NO_ANSWER, ["Answer came?"]), ("decide", sorted([SIGNED, NO_ANSWER]))):
+        if fed_by(export, name) != feeders:
+            problems.append(f"{name} is fed by {fed_by(export, name)}, not by {feeders}")
+    if names["Answer came?"]["parameters"]["conditions"]["conditions"][0]["leftValue"] != "={{ $json.headers != null }}":
+        problems.append("Answer came? does not read the headers of the call that resumed the wait")
+    check = names[CHECK]
+    if (check["parameters"]["url"], check["parameters"]["method"], check["parameters"]["jsonBody"]) != (hand.RUNNER_URL + "approval-check-resume", "POST", CHECK_BODY):
+        problems.append("Check resume is not a POST of the header, the body and the requests to approval-check-resume")
+    if "retryOnFail" in check or "maxTries" in check:
+        problems.append("Check resume is retried")
+    if rows_of(export, SIGNED) != SIGNED_ROWS:
+        problems.append("Decide input, signed is not the requests, the claims of Check resume and the token of the header (or of the body, #521)")
+    if rows_of(export, NO_ANSWER) != NO_ANSWER_ROWS:
+        problems.append("Decide input, no answer is not the requests, no claims, no token, the check when it ran and wait_ran_out (#576)")
+    if names["decide"]["parameters"]["jsonBody"] != "={{ JSON.stringify($json) }}":
+        problems.append("decide does not send the item of its input as it is")
+    return problems
+
+
+def tries_problems(export, doc=DOC):
+    """n8n makes 2 to 5 tries when a node retries on fail, so `tries` 1 is no retry setting, 2 to 5 is the number, and no node retries
+    with another number of tries."""
+    names, problems = nodes_of(export), []
+    for entry, _, _ in entries_of(doc):
+        if "step" not in entry:
+            continue
+        node, tries = names[entry["id"]], entry.get("tries")
+        if tries is not None and tries > 1:
+            if node.get("retryOnFail") is not True or node.get("maxTries") != tries:
+                problems.append(f"{entry['id']} does not retry {tries} times")
+        elif "retryOnFail" in node or "maxTries" in node:
+            problems.append(f"{entry['id']} retries with tries {tries}")
+    problems += [f"{n['name']} has maxTries {n.get('maxTries')}, and n8n makes 2 to 5" for n in export["nodes"]
+                 if n.get("retryOnFail") and not 2 <= n.get("maxTries", 0) <= 5]
+    return problems
+
+
+ONE_DOC = copy.deepcopy(DOC)
+next(e for e in ONE_DOC["report"] if e["id"] == "write")["tries"] = 1
+ONE_EXPORT = generate.generate(ONE_DOC)
+
+
+def tries_of_one_problems(export):
+    return tries_problems(export, ONE_DOC)
+
+
 # ---------------------------------------------------------------- the plants
 def edited(change):
     def plant(export):
@@ -348,6 +569,53 @@ PLANTS = [
     ("a webhook path with a space", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].update(path="morning check"))),
     ("a gate body that is no object after a stop of to_gate", go_on_body_problems,
      edited(lambda n, e: n["gate"]["parameters"].update(jsonBody=n["gate"]["parameters"]["jsonBody"].replace(" ?? {}", "")))),
+    # the plants of a generator change that is regenerated into the export (the second seat's list on PR 205), each by a rule on the wiring
+    ("an empty list that never reaches the Set of its loop", for_each_problems, edited(cut("servers, none", "servers"))),
+    ("the last entry of an item that never reaches the record", for_each_problems, edited(cut("query_store_health", "servers, record"))),
+    ("a record that drops the answers of its do list", for_each_problems,
+     edited(lambda n, e: n["servers, record"]["parameters"]["assignments"]["assignments"].__delitem__(slice(2, None)))),
+    ("an any? with its two ways swapped", for_each_problems, edited(lambda n, e: e["connections"]["servers, any?"]["main"].reverse())),
+    ("a none on the true way of any?", for_each_problems, edited(lambda n, e: e["connections"]["servers, any?"]["main"][0].append({"node": "servers, none", "type": "main", "index": 0}))),
+    ("the end of report that never reaches Finish run", happy_problems, edited(cut("write, continued?", "Finish run"))),
+    ("a continued? with its two ways swapped", continued_problems, edited(lambda n, e: e["connections"]["write, continued?"]["main"].reverse())),
+    ("a continued? that reads no answer", continued_problems, edited(lambda n, e: n["gate, continued?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ true }}"))),
+    ("every .item read that became .first()", item_read_problems,
+     edited(lambda n, e: [n[name]["parameters"].update(json.loads(json.dumps(n[name]["parameters"]).replace(".item.json", ".first().json"))) for name in n])),
+    ("Finish run, continued? with its false way on to the approval", report_stop_problems,
+     edited(lambda n, e: e["connections"]["Finish run, continued?"]["main"].__setitem__(1, [{"node": "Approval wanted?", "type": "main", "index": 0}]))),
+    ("a failed report write that goes on to the approval (no Run stopped?)", report_stop_problems,
+     edited(lambda n, e: (e["connections"]["Finish run, continued?"]["main"].__setitem__(0, [{"node": "Approval wanted?", "type": "main", "index": 0}]),
+                          e["nodes"].remove(n["Run stopped?"])))),
+    ("a Run stopped? with its ways swapped", report_stop_problems, edited(lambda n, e: e["connections"]["Run stopped?"]["main"].reverse())),
+    ("a Run stopped? that never sees the stop", report_stop_problems,
+     edited(lambda n, e: n["Run stopped?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ false }}"))),
+    ("a stop of parts that goes on to the approval (no Run stopped?)", parts_stop_problems,
+     edited(lambda n, e: (e["connections"]["Finish run, continued?"]["main"].__setitem__(0, [{"node": "Approval wanted?", "type": "main", "index": 0}]),
+                          e["nodes"].remove(n["Run stopped?"]))), STOP_EXPORT),
+    ("Approval wanted? with its false way to the Wait", approval_problems,
+     edited(lambda n, e: e["connections"]["Approval wanted?"]["main"].__setitem__(1, [{"node": "Wait state", "type": "main", "index": 0}]))),
+    ("Answer came? that reads the body, not the headers", approval_problems,
+     edited(lambda n, e: n["Answer came?"]["parameters"]["conditions"]["conditions"][0].update(leftValue="={{ $json.body != null }}"))),
+    ("Check resume that drops the body (#521)", approval_problems,
+     edited(lambda n, e: n[CHECK]["parameters"].update(jsonBody=n[CHECK]["parameters"]["jsonBody"].replace("body: $json.body ?? null, ", "")))),
+    ("Check resume that calls another step", approval_problems, edited(lambda n, e: n[CHECK]["parameters"].update(url=hand.RUNNER_URL + "approval-decide"))),
+    ("Check resume that is retried", approval_problems, edited(lambda n, e: n[CHECK].update(retryOnFail=True, maxTries=3))),
+    ("Check resume fed by the Wait, not by Answer came?", approval_problems,
+     edited(lambda n, e: (e["connections"]["Answer came?"]["main"].__setitem__(0, [{"node": "Decide input, no answer", "type": "main", "index": 0}]),
+                          e["connections"]["Wait for approval"]["main"][0].append({"node": CHECK, "type": "main", "index": 0})))),
+    ("Decide input, signed that takes the token of the body first (#521)", approval_problems,
+     edited(lambda n, e: [row.update(value=row["value"].replace("headers.authorization ?? ", "body.token ?? ")) for row in n[SIGNED]["parameters"]["assignments"]["assignments"] if row["name"] == "authorization"])),
+    ("Decide input, signed fed by Check resume, not by the accepted answer", approval_problems,
+     edited(lambda n, e: (e["connections"][ACCEPTED]["main"][0].clear(), e["connections"][CHECK]["main"][0].append({"node": SIGNED, "type": "main", "index": 0})))),
+    ("Decide input, no answer fed by the Wait, not by Answer came?", approval_problems,
+     edited(lambda n, e: (e["connections"]["Answer came?"]["main"].__setitem__(1, []),
+                          e["connections"]["Wait for approval"]["main"][0].append({"node": NO_ANSWER, "type": "main", "index": 0})))),
+    ("Decide input, no answer without wait_ran_out (#576)", approval_problems,
+     edited(lambda n, e: n[NO_ANSWER]["parameters"]["assignments"]["assignments"].__delitem__(-1))),
+    ("Decide fed by the signed input alone", approval_problems, edited(cut(NO_ANSWER, "decide"))),
+    ("a retry that was dropped", tries_problems, edited(lambda n, e: [n["write"].pop("retryOnFail"), n["write"].pop("maxTries")])),
+    ("a tries of 6 written as it stands", tries_problems, edited(lambda n, e: n["write"].update(maxTries=6))),
+    ("a tries of 1 written as a retry", tries_of_one_problems, edited(lambda n, e: n["write"].update(retryOnFail=True, maxTries=1, waitBetweenTries=2000)), ONE_EXPORT),
 ]
 
 
@@ -482,6 +750,59 @@ class Rules(unittest.TestCase):
         self.assertEqual({n for n, node in names.items() if node.get("retryOnFail")}, {"write", "fixes"})
         self.assertEqual((names["write"]["maxTries"], names["write"]["waitBetweenTries"]), (3, 2000))
 
+    def test_a_failed_report_write_ends_the_run_after_finish_run_and_no_node_of_the_approval_runs(self):
+        # the ledger answers continue true for a finish_run that records failed, so only Run stopped? ends the run there (the hand export
+        # ends at "Report not written", and the parity row stop-write has no check, decide or fix after finish_run)
+        self.assertEqual(report_stop_problems(EXPORT), [])
+        reached = walk(EXPORT, "write, stop", choosing({"Finish run, continued?": 0, "Run stopped?": 0}))
+        self.assertIn("Finish run", reached)
+        self.assertIn("Run, failed", reached)
+        self.assertEqual(reached & APPROVAL_NODES, set())
+
+    def test_a_stop_of_parts_after_start_run_ends_the_run_after_finish_run_too(self):
+        self.assertEqual(parts_stop_problems(STOP_EXPORT), [])
+        self.assertEqual(walk(STOP_EXPORT, "build, stop", choosing({"Finish run, continued?": 0, "Run stopped?": 0})) & APPROVAL_NODES, set())
+
+    def test_a_run_with_no_stop_still_goes_on_to_the_approval(self):
+        self.assertIn("Approval wanted?", walk(EXPORT, "Finish run", choosing({"Finish run, continued?": 0, "Run stopped?": 1})))
+        self.assertEqual(happy_problems(EXPORT), [])
+
+    def test_a_file_with_no_stop_after_start_run_has_no_run_stopped_check(self):
+        doc = copy.deepcopy(DOC)
+        doc["report"][-1]["on_false"] = "go_on"
+        names = nodes_of(generate.generate(doc))
+        self.assertNotIn("Run stopped?", names)
+        self.assertNotIn("Report stopped", names)
+
+    def test_each_step_continues_on_true_and_stops_on_false_and_each_for_each_is_wired_whole(self):
+        self.assertEqual(continued_problems(EXPORT), [])
+        self.assertEqual(for_each_problems(EXPORT), [])
+        self.assertEqual(item_read_problems(EXPORT), [])
+        self.assertGreaterEqual(sum(1 for e, _, _ in entries_of(DOC) if "for_each" in e), 5)
+
+    def test_the_check_of_an_answer_and_the_two_inputs_of_decide_are_wired_and_filled_as_the_hand_export_has_them(self):
+        self.assertEqual(approval_problems(EXPORT), [])
+        self.assertEqual(fed_by(EXPORT, "decide"), [NO_ANSWER, SIGNED])
+
+    def test_a_tries_of_1_sets_no_retry_and_a_tries_of_2_to_5_is_kept(self):
+        self.assertEqual(tries_problems(EXPORT), [])
+        self.assertEqual(tries_of_one_problems(ONE_EXPORT), [])
+        names = nodes_of(ONE_EXPORT)
+        self.assertNotIn("retryOnFail", names["write"])
+        self.assertNotIn("maxTries", names["write"])
+        self.assertTrue(names["fixes"]["retryOnFail"])
+        for tries in (2, 5):
+            doc = copy.deepcopy(DOC)
+            next(e for e in doc["report"] if e["id"] == "write")["tries"] = tries
+            with self.subTest(tries=tries):
+                self.assertEqual(nodes_of(generate.generate(doc))["write"]["maxTries"], tries)
+
+    def test_a_tries_above_5_is_refused_with_the_step_and_the_limit(self):
+        doc = copy.deepcopy(DOC)
+        next(e for e in doc["report"] if e["id"] == "write")["tries"] = 6
+        with self.assertRaisesRegex(ValueError, r"write: tries 6 .*5 at most"):
+            generate.generate(doc)
+
     def test_a_skipped_step_leaves_its_node_unrun_and_a_path_to_it_reads_null(self):
         text = nodes_of(EXPORT)["variants_checks, list"]["parameters"]["assignments"]["assignments"][0]["value"]
         self.assertIn("catch (e) { return null; }", text)
@@ -499,7 +820,8 @@ class Plants(unittest.TestCase):
         rules = {row[1] for row in PLANTS}
         for rule in (step_id_problems, never_error_problems, call_problems, wait_limit_problems, webhook_problems, loop_problems,
                      wait_problems, stop_problems_of_parts, if_problems, wired_problems, gate_problems, refused_loop_problems,
-                     header_problems, webhook_path_problems, go_on_body_problems):
+                     header_problems, webhook_path_problems, go_on_body_problems, continued_problems, for_each_problems, item_read_problems,
+                     happy_problems, report_stop_problems, parts_stop_problems, approval_problems, tries_problems, tries_of_one_problems):
             self.assertIn(rule, rules, rule.__name__)
 
     def test_the_webhook_list_of_the_hand_test_names_the_generated_export(self):

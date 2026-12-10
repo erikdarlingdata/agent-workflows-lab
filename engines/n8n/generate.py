@@ -18,7 +18,9 @@ How the file's parts become nodes (the names are the ids of the file, and every 
   that did not hold goes to a Set `<id>, none` and then to the same Set `<id>`.
 - a stop before `start_run` ends the run (a Stop and Error, or a quiet end for a clean `ok` or `empty` stop). After `start_run`
   it goes through the NoOp `Stopped` to the NoOp `Report section`, so that `report` always runs. A stop in `report` goes
-  through `Report stopped` to `Finish run`. A stop in an item ends the item. A stop in `approval.then` ends the n8n run.
+  through `Report stopped` to `Finish run`. A stop in an item ends the item. A stop in `approval.then` ends the n8n run. After `Finish run`
+  (the ledger answers continue true for a finish that records `failed`) an If `Run stopped?` sends a run that had a stop to a Set
+  `Run, stop` and the same end as a stop before `start_run`, so no approval wait follows a stop.
 - `Finish run` sends `{call, run_key, workflow_name, stop, report}` (rule 7), where `report` is the answer of the last entry of
   `report`, taken only when that entry is the report writer of the morning check (the file does not name its report step yet, GW22,
   so any other file is refused). A whole body read from a `go_on` step ends in `?? {}`. `approval` follows it: the JWT Wait of the README, with the check of an answer before the decide step.
@@ -44,6 +46,8 @@ APPROVER_CREDENTIAL = {"jwtAuth": {"id": "approverKey0001", "name": "Approver ke
 NOW = "$now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\")"
 # the runner waits for a step as long as its limit, so n8n waits longer (the wiring test of the hand export checks the same rule)
 WAIT_MARGIN_SECONDS = 30
+# a node that retries on fail makes at least 2 and at most 5 tries in n8n, whatever maxTries is set to
+N8N_MAX_TRIES = 5
 STOP_STATUS = "$json.output?.status ?? $json.status ?? 'error'"
 # the step of workflows/morning-check.json that writes the report (its last `report` entry): finish_run takes its answer as the report
 REPORT_WRITER = "morning-check-write-report-with-ledger"
@@ -127,7 +131,10 @@ class Builder:
                       "options": {"timeout": (limit + WAIT_MARGIN_SECONDS) * 1000, "response": {"response": {"neverError": True, "responseFormat": "json"}}},
                       "authentication": "genericCredentialType", "genericAuthType": "httpHeaderAuth"}
         extra = {"credentials": RUNNER_CREDENTIAL}
-        if tries is not None:
+        if tries is not None and tries > N8N_MAX_TRIES:
+            raise ValueError(f"{name}: tries {tries} is more than n8n can make, which is {N8N_MAX_TRIES} at most when a node retries on fail")
+        if tries is not None and tries > 1:
+            # n8n makes 2 to 5 tries whatever maxTries says, so one try (GW9) is no retry setting at all
             extra.update({"retryOnFail": True, "maxTries": tries, "waitBetweenTries": 2000})
         extra["onError"] = "continueRegularOutput"
         return self.add(name, "n8n-nodes-base.httpRequest", 4.2, parameters, **extra)
@@ -335,10 +342,14 @@ class Builder:
         self.wire([("Run input", 0)], "Run clock")
         return [("Run clock", 0)]
 
+    def stop_expression(self):
+        """The stop record of the run (the Set of the first stop that reached `Stopped` or `Report stopped`), or null when none ran."""
+        stops = [name for name in (self.stopped, self.report_stopped) if name]
+        return " ?? ".join(f"{self.answer_of(name, False)}?.stop" for name in stops) + " ?? null" if stops else "null"
+
     def finish(self, scope):
         ledger = self.doc["ledger"]
-        stops = [name for name in (self.stopped, self.report_stopped) if name]
-        stop = " ?? ".join(f"{self.answer_of(name, False)}?.stop" for name in stops) + " ?? null" if stops else "null"
+        stop = self.stop_expression()
         last = self.doc["report"][-1] if self.doc["report"] else None
         if last is not None and last.get("step") != REPORT_WRITER:
             # the file does not name the report step yet (ruling GW22 on #148), so only the report writer of the morning check is read
@@ -410,12 +421,21 @@ class Builder:
         ok = self.if_node("Finish run, continued?", "$json.output?.continue === true")
         self.wire([(finish, 0)], ok)
         self.end_run(self.stop_record("Finish run"), [(ok, 1)])
+        onward = [(ok, 0)]
+        stop = self.stop_expression()
+        if stop != "null":
+            # the ledger answers continue true for a finish_run that records `failed`, so a stop of parts or report ends the run here
+            # (rules 3 and 5, GW5: the hand export ends at "Report not written", and no approval follows a stop)
+            stopped = self.if_node("Run stopped?", f"({stop}) != null")
+            self.wire(onward, stopped)
+            self.end_run(self.set_node("Run, stop", [("stop", expression(stop), "object")]), [(stopped, 0)])
+            onward = [(stopped, 1)]
         if "approval" in self.doc:
             wanted, none = self.approval(scope)
-            self.wire([(ok, 0)], wanted)
+            self.wire(onward, wanted)
             self.wire(none, self.noop("No approval to wait for"))
         else:
-            self.wire([(ok, 0)], self.noop("Run finished"))
+            self.wire(onward, self.noop("Run finished"))
         return {"id": camel(self.name) + "Gen001", "name": f"lab: {self.name.replace('-', ' ')} (generated)", "active": False,
                 "settings": {"executionOrder": "v1", "saveDataSuccessExecution": "all", "saveDataErrorExecution": "all",
                              "saveManualExecutions": True, "timezone": "UTC"},
