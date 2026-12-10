@@ -49,7 +49,9 @@ TRIGGER_KEYS = ("schedule", "poll_minutes", "manual")
 LEDGER_KEYS = ("step", "start_after", "run_key")
 # GW21 and GW22a of #148 (#208): the paths of start_run's schedule fields (read at start_after, as run_key is), and the id of the step whose
 # whole answer finish_run sends as the run report (a step of report). A file may leave each out.
-LEDGER_OPTIONAL_KEYS = ("scheduled_for", "started_by", "report")
+LEDGER_OPTIONAL_KEYS = ("scheduled_for", "started_by", "report", "report_before_start")
+# GW37 of #148: report_before_start is true or false (default false), so it is not one of the keys that hold text.
+LEDGER_BOOL_KEYS = ("report_before_start",)
 LEDGER_START_PATHS = ("run_key", "scheduled_for", "started_by")
 # The workflows whose runs the ledger step ends failed when report is null: a copy of REPORT_WORKFLOWS in
 # engines/morning-check/ledger_step.py (that module is in a folder with a hyphen and imports the step runner's modules, so the
@@ -215,8 +217,13 @@ def check_file_shape(doc):
         elif len(set(keys)) != len(keys):
             problems.append(reason(rule, "input", "names a key twice"))
     if "ledger" in doc:
-        problems += object_keys_problems(rule, "ledger", doc["ledger"], LEDGER_KEYS, text_keys=LEDGER_KEYS + LEDGER_OPTIONAL_KEYS,
+        problems += object_keys_problems(rule, "ledger", doc["ledger"], LEDGER_KEYS,
+                                         text_keys=LEDGER_KEYS + tuple(k for k in LEDGER_OPTIONAL_KEYS if k not in LEDGER_BOOL_KEYS),
                                          optional=LEDGER_OPTIONAL_KEYS)
+        if isinstance(doc["ledger"], dict):
+            for key in LEDGER_BOOL_KEYS:
+                if key in doc["ledger"] and not isinstance(doc["ledger"][key], bool):
+                    problems.append(reason(rule, f"ledger.{key}", f"must be true or false, got {shown(doc['ledger'][key])}"))
         # GW25 (#227): the ledger step ends a run of these workflows failed when report is null, so a file without one fails every night.
         if isinstance(doc["ledger"], dict) and "report" not in doc["ledger"] and doc.get("workflow") in REPORT_WORKFLOWS:
             problems.append(reason(rule, "ledger.report", f"is required for workflow {doc['workflow']}: the ledger step ends a run with no report as failed"))

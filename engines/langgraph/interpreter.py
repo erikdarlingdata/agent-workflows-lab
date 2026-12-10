@@ -17,6 +17,10 @@ The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
   stop is its first failure, else its first clean stop (GW23): a failure replaces a clean stop, and nothing replaces a failure.
 - a stop of an entry with `on_false: end` (GW34, a `step` of `parts` only) goes straight to finish_run: the stop record is made as
   for any stop, the report is null and no entry of `report` runs. An `end` stop at an effect's around entry keeps GW31's finish_step.
+- ledger.report_before_start true (GW37): a stop with the default on_false at or before ledger.start_after goes to the `report`
+  entries with no start_run and no finish_run, and the run ends with the stop record: exit 0 when its status is clean, 1 and the
+  stopped line for a failure. `on_false: end` there still ends the run with no report. With the key false or left out, a stop
+  there ends the run with no report, as before.
 - start_run's decision is read (GW35): already_succeeded (the run key already ended as succeeded) ends the run right there, with no
   later entry and no finish_run, exit 0, and the stop `{step: start_run, status: ok, outcome: already_succeeded}`. started,
   restarted and resumed go on.
@@ -412,6 +416,15 @@ def build_from(doc, sha, max_body_bytes):
         entries = {e["id"]: e for e in parts + report + then}
         after_stop_in_parts = with_claims([report[0]["id"]])[0] if report else FINISH_RUN
 
+        # GW37: ledger.report_before_start true, and a report to run: a stop with the default on_false at or before start_after
+        # runs the report entries with no start_run and no finish_run. With the key false or left out, nothing here applies.
+        report_first = ledger.get("report_before_start") is True and bool(report)
+
+        def never_started_ends(s):
+            """GW37: the end of a run that never started: the stop record's outcome, exit 0 for a clean stop and 1 for a failure."""
+            stop = s.get("stop")
+            return STOPPED if stop is not None and stop.get("status") not in CLEAN else END
+
         def router(eid, nxt):
             def route(s):
                 if s.get("_stopped_at") == eid:
@@ -420,15 +433,19 @@ def build_from(doc, sha, max_body_bytes):
                     clean = (s.get("stop") or {}).get("status") in CLEAN
                     if section[eid] == "parts":
                         if not s.get("_started"):
+                            if report_first and not ends_run(s):
+                                return after_stop_in_parts  # GW37: the report runs for a run that never started
                             return END if clean else STOPPED  # a stop before start_run ends the run
                         if ends_run(s):
                             return FINISH_RUN  # GW34: an `end` stop skips the report part
                         return after_stop_in_parts
                     if section[eid] == "report":
-                        return FINISH_RUN
+                        return never_started_ends(s) if report_first and not s.get("_started") else FINISH_RUN
                     return END if clean else STOPPED
                 if eid in loops and s.get("_items_" + eid, 0) > len(s.get("_loop_" + eid) or []):
                     return eid
+                if nxt == FINISH_RUN and report_first and not s.get("_started"):
+                    return never_started_ends(s)  # GW37: the last report entry of a run that never started ends the run
                 return nxt
             return route
 
