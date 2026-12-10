@@ -444,6 +444,9 @@ SIGNED_ROWS = {
     "requests": ("={{ " + AFTER + "?.output?.requests }}", "array"),
     "jwt_payload": ("={{ $('Check resume').last().json.output?.jwt_payload }}", "object"),
     "authorization": (f"={{{{ {LAST}.headers.authorization ?? ('Bearer ' + (typeof {LAST}.body === 'string' ? JSON.parse({LAST}.body) : {LAST}.body).token) }}}}", "string"),
+    # GW26: all five keys of decide on every path (the hand graph and the Windmill decide input send them)
+    "resume_check": ("={{ $('Check resume').last().json.output ?? null }}", "object"),
+    "wait_ran_out": ("={{ false }}", "boolean"),
 }
 NO_ANSWER_ROWS = {
     "requests": SIGNED_ROWS["requests"],
@@ -619,6 +622,12 @@ PLANTS = [
                           e["connections"]["Wait for approval"]["main"][0].append({"node": NO_ANSWER, "type": "main", "index": 0})))),
     ("Decide input, no answer without wait_ran_out (#576)", approval_problems,
      edited(lambda n, e: n[NO_ANSWER]["parameters"]["assignments"]["assignments"].__delitem__(-1))),
+    ("Decide input, signed without resume_check (GW26)", approval_problems,
+     edited(lambda n, e: n[SIGNED]["parameters"]["assignments"]["assignments"].__delitem__(-2))),
+    ("Decide input, signed without wait_ran_out (GW26)", approval_problems,
+     edited(lambda n, e: n[SIGNED]["parameters"]["assignments"]["assignments"].__delitem__(-1))),
+    ("Decide input, signed that reads wait_ran_out from the Wait (GW26)", approval_problems,
+     edited(lambda n, e: [row.update(value="={{ $('Wait for approval').isExecuted }}") for row in n[SIGNED]["parameters"]["assignments"]["assignments"] if row["name"] == "wait_ran_out"])),
     ("Decide fed by the signed input alone", approval_problems, edited(cut(NO_ANSWER, "decide"))),
     ("a retry that was dropped", tries_problems, edited(lambda n, e: [n["write"].pop("retryOnFail"), n["write"].pop("maxTries")])),
     ("a tries of 6 written as it stands", tries_problems, edited(lambda n, e: n["write"].update(maxTries=6))),
