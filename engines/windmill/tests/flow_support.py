@@ -129,7 +129,7 @@ N8N_TO_WINDMILL = {
     "Run finished?": "run_finished_check", "Run finished": "run_finished", "Run not finished": "run_not_finished",
     "Finish run, failed": "finish_run_failed", "Any approval?": "any_approval", "No approval to wait for": "no_approval_to_wait_for",
     "Wait state": "wait_loop", "Wait for approval": "wait_for_approval", "Answer came?": None, "Check resume": "check_resume",
-    "Resume?": "wait_end", "Answer the approver, accepted": None, "Answer the approver, refused": None,
+    "Check resume, checked?": "check_resume", "Check resume, checked": "check_resume", "Resume?": "wait_end", "Answer the approver, accepted": None, "Answer the approver, refused": None,
     "Decide input, signed": "decide_input", "Decide input, no answer": "decide_input", "Decide": "decide", "Any approved?": "any_approved",
     "Each approved": "loop_approved", "Loop over approved": "loop_approved", "Fix test": "fix_test", "Fix test record": "fix_test_record",
     "All fix tests": "loop_approved:end", "Fix tests": "fix_tests", "Write fix results": "write_fix_results",
@@ -171,6 +171,9 @@ WINDMILL_ONLY = {
 OTHER_KIND = {
     "Wait state": "n8n goes back into the Wait through this Set step, which keeps one field so that a Wait that ran out has no "
                   "headers. Windmill goes back with the while loop wait_loop, and only answer reads what the wait got",
+    "Check resume, checked?": "n8n sends a check refused for its size around the NoOp Check resume, checked, so the last run of "
+                              "that NoOp is the last check that ran (GW28 and GW29 of #243). Windmill keeps every answer in "
+                              "check_resume, and wait_end gives its round checked false, so decide_input passes it by (ResumeCheck)",
     "Resume?": "a CE while loop ends on the stop_after_if of its last step, so wait_end ends the loop when check-resume says resume. "
                "The false way is the next round, or the end with no claims once wait_until has passed. n8n's false way goes back "
                "into the Wait, which ends at wait_until and then goes to the no-answer input",
