@@ -35,7 +35,7 @@ def main(step: str, body: dict, runner_url: str, runner_key: str, timeout_second
     data = json.dumps(body).encode("utf-8")
     # A body over max_body_bytes is not sent, as the runner would refuse it with a 413: the answer is an error whose output
     # names the outcome body_too_large, and the step stops like any other error (#212). A body of exactly max_body_bytes is sent,
-    # as the runner refuses only length > max_body_bytes. None (the hand flow's calls) checks nothing.
+    # as the runner refuses only length > max_body_bytes. None checks nothing.
     if max_body_bytes is not None and len(data) > max_body_bytes:
         return {"status": "error", "continue": False, "output": {"outcome": "body_too_large"},
                 "error": f"a body of {len(data)} bytes is over max_body_bytes ({max_body_bytes}): not sent"}

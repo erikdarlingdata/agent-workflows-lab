@@ -1,5 +1,5 @@
-"""The end of one round of the approval wait (#148, GW16), as the "Answer counts or wait_until passed?" step of the hand flow
-writes it. `answer_body` is the body of the call that ended the wait, `check_resume` the answer of the check step. It gives
+"""The end of one round of the approval wait (#148, GW16), the "Answer counts or wait_until passed?" step of the loop `wait_loop`.
+`answer_body` is the body of the call that ended the wait, `check_resume` the answer of the check step. It gives
 resumed, answered, came_in, checked, resume_check, jwt_payload, authorization, requests, resume_url, status, reasons and
 deadline_passed. The loop ends when resumed or deadline_passed is true. It decides nothing about the approvals."""
 import json
