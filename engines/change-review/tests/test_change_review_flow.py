@@ -24,7 +24,8 @@ import flow_driver as d  # noqa: E402
 
 (NOTED, RESTART, BEFORE, NO_SERVER, READ_FAILS, GATE_FAILS, NO_CHANGE, TOO_RECENT, TOO_OLD, CANNOT_PLACE, BESIDE_RECENT,
  CURRENT_GATE, WINDOW_CUT, NO_CLIENT, NO_GATE_INPUT, READ_BAD_INPUT, READ_NO_OUTPUT, CANDIDATES_NO_OUTPUT,
- LIST_FAILED, THREE_SERVERS) = d.CASES
+ LIST_FAILED, THREE_SERVERS, AGENT_INVENTED, AGENT_CONTRADICTS) = d.CASES
+AGENT_STEPS = ["investigation-step", "morning-check-check-input", "number-check"]
 STALE = 1801  # seconds: past the 1800 of config.json effect_stale_after_seconds
 
 
@@ -411,8 +412,93 @@ def scenario_finish_run_refused(plants=()):
     return problems
 
 
+def agent_calls(row):
+    return [s for s in names(row) if s in AGENT_STEPS]
+
+
+def note_lines(row):
+    return answers_of(row, "change-note")[0]["markdown"].split("\n")
+
+
+def scenario_agent_kept(plants=()):
+    """The regression row, whose recorded answer holds only numbers of the data: steps 12 and 13 run after change-verdict and before
+    change-note (CR5, CR6), with the verdict's finding and its page as the data, and the note keeps the text."""
+    row = d.play(NOTED, plants)
+    problems = []
+    expect(problems, agent_calls(row) == AGENT_STEPS, f"agent steps {agent_calls(row)}")
+    order = names(row)
+    for before, after in (("change-verdict", "investigation-step"), ("investigation-step", "morning-check-check-input"),
+                          ("morning-check-check-input", "number-check"), ("number-check", "change-note")):
+        expect(problems, before in order and after in order and order.index(before) < order.index(after), f"order {before} {after}")
+    try:
+        verdict, investigation = answers_of(row, "change-verdict")[0], answers_of(row, "investigation-step")[0]
+        expect(problems, bodies_of(row, "investigation-step")[0] == {"finding": verdict["finding"]}, "the agent got another finding")
+        checking = bodies_of(row, "morning-check-check-input")[0]
+        expect(problems, checking["finding"]["data"] == verdict["page"], "the check input has no page as its data")
+        agent = bodies_of(row, "change-note")[0]["agent"]
+        expect(problems, agent is not None and agent["summary"] == investigation["summary"], f"agent {agent}")
+        expect(problems, agent["number_check"]["status"] == "ok" and agent["number_check"]["unsupported"] == [], "the number check")
+        note = answers_of(row, "change-note")[0]
+        expect(problems, note["note"]["explanation"]["kept"] is True and investigation["summary"] in note["markdown"], "text not kept")
+        expect(problems, row["outcome"] == "noted" and row["run_status"] == "succeeded", f"end {row['outcome']} {row['run_status']}")
+    except (IndexError, KeyError, TypeError) as e:
+        problems.append(f"missing {e!r}")
+    return problems
+
+
+def scenario_agent_not_run_without_continue(plants=()):
+    """A verdict whose continue is false (a restart: could not check) runs neither agent step, and change-note gets agent null (CR5)."""
+    row = d.play(RESTART, plants)
+    problems = []
+    verdict = answers_of(row, "change-verdict")[0]
+    expect(problems, verdict["continue"] is False, f"the verdict continued: {verdict['rule']}")
+    expect(problems, agent_calls(row) == [], f"agent steps {agent_calls(row)}")
+    expect(problems, bodies_of(row, "change-note")[0]["agent"] is None, "the note got an agent")
+    expect(problems, any(l.startswith("No explanation was asked for") for l in note_lines(row)), "the note does not say none was asked for")
+    return problems
+
+
+def scenario_agent_invented_number(plants=()):
+    """The text has a number that no read holds: number-check says so, the verdict stays regression, and the note holds the fixed
+    text with that number and neither the text nor the proposed fix."""
+    row = d.play(AGENT_INVENTED, plants)
+    problems = []
+    expect(problems, agent_calls(row) == AGENT_STEPS, f"agent steps {agent_calls(row)}")
+    try:
+        check = answers_of(row, "number-check")[0]
+        expect(problems, [u["number"] for u in check["unsupported"]] == ["7777"], f"unsupported {check['unsupported']}")
+        agent = bodies_of(row, "change-note")[0]["agent"]
+        expect(problems, agent["number_check"]["unsupported"] == check["unsupported"], "the note got another check")
+        lines = note_lines(row)
+        text = "\n".join(lines)
+        expect(problems, lines[2] == "Verdict: regression", f"verdict line {lines[2]}")
+        expect(problems, "The explanation was not kept: the number check failed, these numbers are not in the data: 7777." in text, "no fixed text")
+        expect(problems, agent["summary"] not in text and "Set cost threshold" not in text, "the text or the fix was kept")
+    except (IndexError, KeyError, TypeError) as e:
+        problems.append(f"missing {e!r}")
+    return problems
+
+
+def scenario_agent_contradicts(plants=()):
+    """The text says nothing moved under a regression verdict: the verdict line is the check's, and the text stays below it."""
+    row = d.play(AGENT_CONTRADICTS, plants)
+    problems = []
+    try:
+        lines = note_lines(row)
+        summary = answers_of(row, "investigation-step")[0]["summary"]
+        expect(problems, lines[2] == "Verdict: regression", f"verdict line {lines[2]}")
+        expect(problems, summary in lines and lines.index(summary) > 2, "the text is not below the verdict line")
+        expect(problems, answers_of(row, "number-check")[0]["unsupported"] == [], "the number check found a number")
+    except (IndexError, KeyError, TypeError) as e:
+        problems.append(f"missing {e!r}")
+    return problems
+
+
 # plant name -> (scenario that must catch it)
 PLANTS = {
+    "agent_for_no_continue": scenario_agent_not_run_without_continue,
+    "agent_dropped": scenario_agent_kept,
+    "number_check_skipped": scenario_agent_invented_number,
     "finish_run_refusal_ignored": scenario_finish_run_refused,
     "bare_run_key": scenario_noted,
     "begin_step_for_too_recent": scenario_too_recent_beside_a_ready_set,
@@ -496,6 +582,18 @@ class TheEnds(unittest.TestCase):
 
     def test_a_retry_with_the_run_key_that_holds_the_claim_ends_failed_and_the_ledger_accepts_it(self):
         self.check(scenario_held_by_the_same_run)
+
+    def test_a_continuing_verdict_runs_the_agent_and_the_number_check_and_the_note_keeps_the_text(self):
+        self.check(scenario_agent_kept)
+
+    def test_a_verdict_that_does_not_continue_runs_no_agent_step_and_the_note_gets_agent_null(self):
+        self.check(scenario_agent_not_run_without_continue)
+
+    def test_a_number_that_no_read_holds_fails_the_check_and_the_note_has_the_fixed_text(self):
+        self.check(scenario_agent_invented_number)
+
+    def test_a_text_that_says_nothing_moved_stays_below_the_verdict_line_of_the_check(self):
+        self.check(scenario_agent_contradicts)
 
     def test_a_ready_set_is_noted_in_the_order_of_the_table_and_the_ledger_wraps_the_note(self):
         self.check(scenario_noted)
@@ -611,6 +709,19 @@ class TheFixture(unittest.TestCase):
         noted = dict(finished)["noted"]["report"]
         self.assertEqual(noted["exit_code"], 0)
         self.assertIn("output", noted)
+
+    def test_the_agent_steps_are_in_every_row_whose_verdict_continued_and_in_no_other(self):
+        # #147 part 10b, CR5: steps 12 and 13 run for a verdict whose continue is true, and the note gets the agent of that run.
+        seen = 0
+        for name, row in self.doc["cases"].items():
+            with self.subTest(case=name):
+                verdicts = [c["answer"]["continue"] for c in row["calls"] if c["step"] == "change-verdict"]
+                steps = [c["step"] for c in row["calls"] if c["step"] in AGENT_STEPS]
+                self.assertEqual(steps, AGENT_STEPS * verdicts.count(True))
+                notes = [c["body"]["agent"] for c in row["calls"] if c["step"] == "change-note"]
+                self.assertEqual([a is not None for a in notes], verdicts)
+                seen += len(steps)
+        self.assertGreater(seen, 0)
 
     def test_the_fixture_prints_the_same_bytes_twice(self):
         self.assertEqual(d.dump(d.generate()), d.dump(self.doc))
