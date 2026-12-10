@@ -264,6 +264,8 @@ class Builder:
         tail = "".join("?." + field for field in fields)
         if head == scope.as_name:
             return f"$('{scope.loop}, loop').item.json.{ITEM_FIELD}{tail}"
+        if head in self.not_run:
+            return "null" + tail  # an id after the stop of a copy of report (GW37): null, even for a loop that would read `?.<id>` of it
         node = self.node_of(head)
         base = self.read(head, scope)
         if self.kinds.get(node) == "tool":

@@ -223,7 +223,9 @@ def run_flow(export, env, ledger, execution_id, order):
         run["calls"].append({"step": "lite:" + tool, "body": arguments, "answer": answer, "continue": None})
         return answer if isinstance(answer, str) else json.dumps(answer)  # the MCP result holds the answer as text, as n8n gives it
 
-    offline = n8n_offline.Run(export, step, lite, execution_id)
+    # PausableRun clears the nodes of a loop at each pass, as n8n pairs `$('X').item` with the pass: a node of the loop that did not run in
+    # a pass (a `when` that skipped it) reads as not run, and not as its answer in the set before
+    offline = n8n_offline.PausableRun(export, step, lite, execution_id)
     offline.run(start=START, item={"body": {"window_end": d.lite_replay_as_of(), "change_log_collectors": list(d.GATE_COLLECTORS)}})
     run.update(run_end(offline, ends, kept.get("window")))
     return run
