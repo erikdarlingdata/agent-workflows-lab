@@ -479,13 +479,18 @@ def lite_step(seen, token=TOKEN, log=None):
 
 
 class Tools:
-    """A stand-in Lite for the interpreter: `answer` for list_servers and {} for any other tool, every tool name called."""
+    """A stand-in Lite for the interpreter: `answer` for list_servers, a good schedule (the shipped default, no override) for
+    get_collector_schedules and {} for any other tool, every tool name called. The schedules read is good so that the gate
+    input's status and read_errors come from the log read alone: a schedules read that also errored would keep the status
+    at error whatever word the log read gives (the runner-log-read cases, #273)."""
 
     def __init__(self, answer, token=TOKEN):
         self.answer, self.token, self.calls = answer, token, []
 
     def __call__(self, tool, args):
         self.calls.append(tool)
+        if tool == "get_collector_schedules":
+            return {"status": "ok", "overrides": [], "code_default": {"frequency_minutes": 5, "enabled": True}}
         return self.answer if tool == "list_servers" else {}
 
 
