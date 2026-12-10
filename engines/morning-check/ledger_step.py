@@ -101,10 +101,11 @@ STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "
 # A stop with one of these is a clean end (GW5 on #148, R1 on #126). Any other status is a failure (GW9).
 CLEAN_STOP_STATUSES = ("ok", "empty")
 # The outcome words of an item that end the run succeeded. On-call: submitted and already_submitted (R5 on #126). Change review:
-# noted, already_noted and too_recent (CR6 and CR7 on #147).
+# noted, already_noted, already_reviewed, too_recent and no_change (CR6 and CR7 on #147 section 2: a set that an earlier run noted, a
+# set too recent to review and a server with no change are clean ends, and the flow sends the words of the table as they are).
 CLEAN_OUTCOMES = {
     "oncall": ("submitted", "already_submitted"),
-    "change-review": ("noted", "already_noted", "too_recent"),
+    "change-review": ("noted", "already_noted", "already_reviewed", "too_recent", "no_change"),
 }
 # The on-call words that end the run incomplete (R5 on #126): a stop after the claim and before the submit. They are the outcomes
 # whose R1 row has status ok or empty (no_request, claim_refused, already_succeeded) and submit_in_progress (begin_step answered
@@ -113,6 +114,7 @@ CLEAN_OUTCOMES = {
 # engines/oncall/tests/test_oncall_steps.py (TheEnds) runs both on every stop of the flow driver and requires the same end.
 INCOMPLETE_OUTCOMES = {
     "oncall": ("no_request", "claim_refused", "already_succeeded", "submit_in_progress"),
+    "change-review": (),  # a held set ends the run failed, as CR6a on #147 rules: the ledger refuses incomplete while this run holds the claim
 }
 # The workflows that have a report step, which runs after start_run on every path (rule 5 of #148). For them a run with no report
 # is not a clean end.
@@ -279,7 +281,8 @@ def pick_run_status(doc, workflow):
       report_failed  a report that did not go on -> failed (the wirings end that night failed)
       outcomes       a list of outcomes, by outcomes_end: every word in CLEAN_OUTCOMES[workflow] -> succeeded, any word in
                      INCOMPLETE_OUTCOMES (on-call, R5 on #126) and no failing one -> incomplete, an empty list, an item that is not
-                     a word of the workflow or any other word -> failed (CR6 and CR7 on #147 for change-review)
+                     a word of the workflow or any other word -> failed (CR6a and CR7 on #147 for change-review: held is such a
+                     word, and change review never ends incomplete)
       report_ok      a report that went on: findings_complete the boolean true -> succeeded, otherwise incomplete (the three wirings)
       no_report      a stop with ok or empty and no report, for a workflow with a report step (REPORT_WORKFLOWS) -> failed: the
                      report step runs after start_run on every path, so its answer is missing
@@ -329,6 +332,9 @@ def effect_call(doc, call, run_key, settings):
     with `attempts` for finish_step; any other decision is status ok, continue false, and the engine reads `decision`. finish_step:
     effect_key, attempt (from begin_step) and step_status (finished or failed)."""
     try:
+        # The run key goes into the T-SQL too, so it meets VALUE_RULE here and no caller can skip the check (#191, as run_ledger and
+        # cr_claim already check it).
+        run_key = check_value("run_key", run_key)
         effect_key = check_value("effect_key", doc.get("effect_key"))
         if call == "begin_step":
             step_name = check_value("step_name", doc.get("step_name"))

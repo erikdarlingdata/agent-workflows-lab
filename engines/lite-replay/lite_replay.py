@@ -85,6 +85,7 @@ LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL = "list_investigation_requests", "claim_inves
 INVESTIGATION_TOOLS = (LIST_TOOL, CLAIM_TOOL, SUBMIT_TOOL)
 CHANGE_FILE = "change.json"
 WAIT_TREND_TOOL = "get_wait_trend"
+SERVER_PROPERTIES_TOOL = "get_server_properties"
 # A tool whose tools.json lists a server_name that is not required takes no name as Lite does (#188, #197): the one enabled
 # server of the night is the default. These tools take a server_name that only narrows the answer (Lite's
 # McpCollectorScheduleTools.GetCollectorSchedules reads no name as every scope), so a call with no name is not resolved here.
@@ -457,7 +458,8 @@ def utc_of(value):
 def load_change(night, nights_dir, recorded, window):
     """The facts of a change night, or None for a night with no change.json (#174). The marker holds `server`, `setting`
     (the configuration that changed) and `change_time`. Returns {server, setting, change_time, start, end, docs} where docs is
-    {tool: {key: parsed recording}}. Raises ValueError for a marker that is not that, and for a night that lacks one of the
+    {tool: {key: parsed recording}}. `server_start` is the optional time the SQL Server instance started (a time, or absent or
+    null for a night that records none): get_server_properties gives it as `sqlserver_start_time`. Raises ValueError for a marker that is not that, and for a night that lacks one of the
     reads of CHANGE_REQUIRED. The rules that say whether the recordings agree with each other are CHANGE_RULES, run by the
     Replay."""
     path = Path(nights_dir or NIGHTS) / night / CHANGE_FILE
@@ -475,12 +477,19 @@ def load_change(night, nights_dir, recorded, window):
     change_time = utc_of(doc.get("change_time"))
     if change_time is None:
         raise ValueError(f"{CHANGE_FILE} needs a change_time that is an ISO 8601 time")
+    server_start = None
+    if doc.get("server_start") is not None:
+        server_start = utc_of(doc["server_start"])
+        if server_start is None:
+            raise ValueError(f"{CHANGE_FILE} needs a server_start that is an ISO 8601 time, or none")
+        if server_start > window["as_of"]:
+            raise ValueError(f"{CHANGE_FILE} needs a server_start that is not after the end of the night's window")
     docs = {}
     for tool in CHANGE_REQUIRED:
         if tool not in recorded:
             raise ValueError(f"a change night needs a recording of {tool}")
         docs[tool] = {key: as_doc(value) for key, value in recorded[tool].items()}
-    return {"server": doc["server"], "setting": doc["setting"], "change_time": change_time,
+    return {"server": doc["server"], "setting": doc["setting"], "change_time": change_time, "server_start": server_start,
             "start": window["as_of"] - timedelta(hours=window["hours_back"]), "end": window["as_of"], "docs": docs}
 
 
@@ -877,6 +886,17 @@ class Replay:
                                          "truncation_note": None}}), server
         return None, server
 
+    def server_properties(self, server):
+        """(text, server) for get_server_properties on a change night: the properties of the night's server, made from the
+        marker and the window of the night. `sqlserver_start_time` is the `server_start` of change.json as a UTC time with Z,
+        next to `captured_at` (a time of the night, as in get_server_config), and null when the marker has none (#191). A server
+        the night does not hold has no recording."""
+        if server != self.change["server"]:
+            return None, server
+        start = self.change["server_start"]
+        return json.dumps({"server_name": server, "captured_at": self.window["captured_at_text"],
+                           "sqlserver_start_time": None if start is None else start.strftime("%Y-%m-%dT%H:%M:%SZ")}), server
+
     @staticmethod
     def no_server_named(arguments):
         """True when a call names no server: none, null or only blanks, as ServerResolver reads it. Another value is a name."""
@@ -952,6 +972,8 @@ class Replay:
     def lookup(self, name, arguments):
         """(text, server) of the recording for this call, or (None, server) when there is none."""
         server, _ = self.pick_server(name, arguments)
+        if self.change is not None and name == SERVER_PROPERTIES_TOOL:
+            return self.server_properties(server)
         if name == WAIT_TREND_TOOL:
             return self.wait_trend(server, arguments.get("wait_type"))
         collector = arguments.get("collector_name")

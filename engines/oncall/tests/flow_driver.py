@@ -73,6 +73,7 @@ class LedgerStub:
         self.runs = {}
         self.failing = set()  # the names of calls that raise an error, for a test of a ledger that is down
         self.steps = {}
+        self.answering = {}  # call name -> the answer that the ledger gives instead, with no error raised (a refusal that is an answer)
 
     def advance(self, seconds):
         self.now += seconds
@@ -82,7 +83,7 @@ class LedgerStub:
         try:
             if body["call"] in self.failing:
                 raise LedgerError("50000 the ledger is down")
-            answer = getattr(self, "do_" + body["call"])(body)
+            answer = copy.deepcopy(self.answering[body["call"]]) if body["call"] in self.answering else getattr(self, "do_" + body["call"])(body)
         except LedgerError as e:
             self.calls.append({"call": body, "answer": {"status": "error", "message": str(e)}})
             raise
@@ -286,8 +287,14 @@ def run_flow(env, ledger, execution_id, plants=()):
         run["outcome"] = outcome
         if not state["started"]:
             return run  # a stop before the claim answered claimed: there is no run row to end
-        if ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": run_status}) is not None:
+        answer = ledger_call({"call": "finish_run", "workflow_name": WORKFLOW, "run_status": run_status})
+        # The answer is read, as the answer of change-review's cr_ledger.read_answer is: anything but {status: ok} is a refusal.
+        ended = answer is not None if "finish_run_refusal_ignored" in plants else isinstance(answer, dict) and answer.get("status") == "ok"
+        if ended:
             run["run_status"] = run_status
+        else:
+            run["outcome"] = "ledger_failed"  # the run row is not known to have ended: no run status is recorded
+            run["message"] = f"finish_run {run_status} was not answered ok, so the run status is not recorded"
         return run
 
     def stop(out):
@@ -403,7 +410,11 @@ def run_flow(env, ledger, execution_id, plants=()):
         incomplete would be refused with 50022 while a step is started, so the flow ends ledger_failed and the run ends failed, the
         word that 50022 does not refuse (README of run-ledger: pass failed for a failed workflow). The step key stays started, for a person to clear or for a later run to take over after the stale limit
         (#193). Returns the run when it ended so, else None."""
-        if ledger_call({"call": "finish_step", **key, "step_status": step_status}) is None and "finish_step_failure_ignored" not in plants:
+        answer = ledger_call({"call": "finish_step", **key, "step_status": step_status})
+        # The answer is read as the answer of finish_run is, and as change-review's cr_ledger.read_answer reads it: anything but
+        # {status: ok} is a refusal, an error that the ledger gave as an answer included. The plant reads only a missing answer.
+        read_as_ok = answer is not None if "finish_step_answer_read_as_not_none" in plants else isinstance(answer, dict) and answer.get("status") == "ok"
+        if not read_as_ok and "finish_step_failure_ignored" not in plants:
             run["message"] = f"finish_step {step_status} for {effect['step_name']} ({effect['effect_key']}) failed, so the step stays begun"
             if "finish_step_failure_sends_no_finish_run" in plants:  # the plant: the ruling of PR 161, no finish_run
                 run["outcome"] = "ledger_failed"
