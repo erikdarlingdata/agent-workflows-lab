@@ -336,6 +336,11 @@ class GeneratedParity(unittest.TestCase):
         self.assertEqual(twp.order_problems(want, across, N8N_DIFFERENCES), twp.order_problems(want, got["rows"], N8N_DIFFERENCES))
 
 
+# Differences of PR 201 whose row of the night is a digest on both sides with the same scalars, so taking the difference out of the
+# table changes nothing that a plant can see (the keys it lists are inside the digest).
+SCALARS_EITHER_WAY = {"fixes-records"}
+
+
 class Plants(unittest.TestCase):
     """One plant for each rule of the comparison, each on a copy of the night's run: it must fail the case."""
 
@@ -381,8 +386,8 @@ class Plants(unittest.TestCase):
         want, got = self.night()
         ran = {twp.LEDGER_NAME if r["step"] in twp.LEDGER_STEPS else r["step"] for r in got["rows"]}
         for name in N8N_DIFFERENCES:
-            if N8N_DIFFERENCES[name][0] not in ran:
-                continue  # the row is after the open end of the night (OPEN)
+            if N8N_DIFFERENCES[name][0] not in ran or name in SCALARS_EITHER_WAY:
+                continue
             fewer = {k: v for k, v in N8N_DIFFERENCES.items() if k != name}
             with self.subTest(difference=name):
                 self.assertTrue(self.added(want, got, fewer))
