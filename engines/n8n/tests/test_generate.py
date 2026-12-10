@@ -717,7 +717,10 @@ def schedule_time_problems(export, config):
     minute, hour, *rest = nodes_of(export)["Schedule"]["parameters"]["rule"]["interval"][0]["expression"].split()
     if rest != ["*", "*", "*"]:
         problems.append(f"the schedule is not daily: {rest}")
-    if "%02d:%02d" % (int(hour), int(minute)) != config["schedule_at_utc"]:
+    if not (minute.isdigit() and hour.isdigit()):
+        # A step or a list such as `*/5 7 * * *` is not one time of day, and int() would raise on it in place of giving a problem (PR 288 review)
+        problems.append("the schedule is not daily at one time")
+    elif "%02d:%02d" % (int(hour), int(minute)) != config["schedule_at_utc"]:
         problems.append(f"the schedule fires at {hour}:{minute}, not at {config['schedule_at_utc']}")
     if export["settings"].get("timezone") != "UTC":
         problems.append("the workflow does not run in UTC")
@@ -817,6 +820,7 @@ class Generated(unittest.TestCase):
         self.assertEqual(schedule_time_problems(committed, CONFIG), [])
         for what, change in (("another hour", lambda e: nodes_of(e)["Schedule"]["parameters"]["rule"]["interval"][0].update(expression="0 8 * * *")),
                              ("another minute", lambda e: nodes_of(e)["Schedule"]["parameters"]["rule"]["interval"][0].update(expression="5 7 * * *")),
+                             ("a minute that is a step, not one time of day", lambda e: nodes_of(e)["Schedule"]["parameters"]["rule"]["interval"][0].update(expression="*/5 7 * * *")),
                              ("another zone", lambda e: e["settings"].update(timezone="Europe/Berlin")),
                              ("no zone", lambda e: e["settings"].pop("timezone"))):
             planted = copy.deepcopy(committed)
