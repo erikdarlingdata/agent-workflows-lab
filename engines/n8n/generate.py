@@ -533,15 +533,19 @@ class Builder:
         self.wire([(record, 0)], loop)
         collected = self.add(f"{name}, collected", "n8n-nodes-base.aggregate", 1, {"aggregate": "aggregateAllItemData", "destinationFieldName": "records", "options": {}})
         self.wire([(loop, 0)], collected)
+        # a whole record (no collect) gives the element under the `as` name again, as the interpreter's record does
+        whole = f"(r) => ({{ ...r, {js(as_name)}: r.{as_name}.{ITEM_FIELD} }})"
         records = "($json.records ?? [])"
         keyed = "key" in entry
         if "collect" in entry:
             records = f"{records}.map((r) => r.{entry['collect']})"
+        else:
+            records = f"{records}.map({whole})"
         if keyed:
             key_head, *key_fields = entry["key"].split(".")
             # a key that starts at the `as` name reads the element of the record, which is under `.value`
             key = "r." + key_head + (f"?.{ITEM_FIELD}" if key_head == as_name else "") + "".join("?." + f for f in key_fields)
-            pairs = f"($json.records ?? []).map((r) => [{key}, r.{entry['collect']}])" if "collect" in entry else f"($json.records ?? []).map((r) => [{key}, r])"
+            pairs = f"($json.records ?? []).map((r) => [{key}, r.{entry['collect']}])" if "collect" in entry else f"($json.records ?? []).map((r) => [{key}, ({whole})(r)])"
             value, kind = f"Object.fromEntries({pairs})", "object"
         else:
             value, kind = records, "array"

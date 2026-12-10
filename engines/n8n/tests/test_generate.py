@@ -1128,6 +1128,17 @@ class EffectEntry(unittest.TestCase):
         self.assertIn("attempt", body_of(calls, "run-ledger:finish_step"))
         self.assertIsNone(body_of(calls, "run-ledger:finish_step")["attempt"])
 
+    def test_an_effect_with_no_step_name_claims_under_the_step_of_the_last_around_entry(self):
+        """GW31: the default of step_name is the step of the last entry of `around`, not the first (the entries are two steps here)."""
+        def change(doc):
+            index = next(i for i, e in enumerate(doc["parts"]) if e["id"] == "sub")
+            doc["parts"].insert(index + 1, {"id": "sub2", "step": "oncall-write-report"})
+            next(e for e in doc["parts"] if e["id"] == "sub_effect")["effect"]["around"] = ["sub", "sub2"]
+        calls, _ = run_flow(effect_doc(change))
+        self.assertEqual(names_of(calls)[4:8], ["run-ledger:begin_step", "oncall-submit", "oncall-write-report", "run-ledger:finish_step"])
+        self.assertEqual(body_of(calls, "run-ledger:begin_step")["step_name"], "oncall-write-report")
+        self.assertEqual(body_of(calls, "run-ledger:begin_step"), {**BEGIN_BODY, "step_name": "oncall-write-report"})
+
     def test_already_done_and_in_progress_stop_with_status_ok_and_the_around_entry_does_not_run(self):
         for decision, outcome in (("already_done", "already_submitted"), ("in_progress", "submit_in_progress"),
                                   ("stale", "submit_in_progress")):
@@ -1325,6 +1336,142 @@ class LoopItems(unittest.TestCase):
             n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42").run(start="Run by webhook", item={"body": {"xs": items}})
             with self.subTest(items=items):
                 self.assertEqual([r["x"] for r in body_of(calls, "investigation-report")], items)
+
+
+def each_run(items, doc):
+    """The loop file `doc` run with `items` in the input; each step answers with the body it got. Returns the answer of the report step's body."""
+    calls = []
+
+    def step(name, body):
+        calls.append((name, copy.deepcopy(body)))
+        return {"status": "ok", "output": {"continue": True, "echo": copy.deepcopy(body)}, "continue": True}
+
+    n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42").run(start="Run by webhook", item={"body": {"xs": items}})
+    return body_of(calls, "investigation-report")
+
+
+def echo(body):
+    return {"status": "ok", "output": {"continue": True, "echo": body}, "continue": True}
+
+
+class LoopRecords(unittest.TestCase):
+    """The record of a loop item holds {value: element}, an object for every element, which a Set field of type object takes (the on-call
+    run died at its first family on n8n 2.50.7: 'fam' expects a object but we got 'blocking'), and collect and key read it through `.value`."""
+    KEYED = {**LOOP_DOC, "parts": [LOOP_DOC["parts"][0], {"id": "each", "for_each": "$run.xs", "as": "x", "key": "x", "collect": "a", "do": [
+        {"id": "a", "step": "oncall-submit", "in": "x"}]}], "report": [{"id": "rep", "step": "investigation-report", "in": "each"}]}
+    WHOLE = {**LOOP_DOC, "report": [{"id": "rep", "step": "investigation-report", "in": "each"}]}
+
+    def test_every_type_of_element_passes_the_set_types_of_the_record(self):
+        for items in (["blocking", "deadlocks"], [1, 2.5], [True, False], [{"a": 1}, {"items": "x"}], [["a"], ["b"]], [None]):
+            with self.subTest(items=items):
+                loop_bodies(items)  # the offline run stops with SetTypeError when a Set row holds a value of another type than its field
+
+    def test_a_text_element_in_a_record_row_of_type_object_is_what_n8n_refuses(self):
+        # the record row of the loop is typed object: what it holds has to be an object for a text element too
+        export = generate.generate(LOOP_DOC)
+        record = next(n for n in export["nodes"] if n["name"] == "each, record")
+        row = next(r for r in record["parameters"]["assignments"]["assignments"] if r["name"] == "x")
+        self.assertEqual(row["type"], "object")
+        with self.assertRaisesRegex(n8n_offline.SetTypeError, "'x' expects a object but we got 'blocking'"):
+            n8n_offline.set_value("x", row["type"], "blocking", record["typeVersion"])
+
+    def test_collect_gives_the_answer_of_the_step_for_each_element_of_any_type(self):
+        doc = copy.deepcopy(self.KEYED)
+        del doc["parts"][1]["key"]
+        for items in (["p", "q"], [3, 4], [{"id": "p"}, {"id": "q"}]):
+            with self.subTest(items=items):
+                self.assertEqual(each_run(items, doc), [echo(item) for item in items])
+
+    def test_key_names_each_record_by_the_element_or_a_field_of_it(self):
+        self.assertEqual(each_run(["p", "q"], self.KEYED), {"p": echo("p"), "q": echo("q")})
+        doc = copy.deepcopy(self.KEYED)
+        doc["parts"][1]["key"] = "x.id"
+        self.assertEqual(each_run([{"id": "p"}, {"id": "q"}], doc), {"p": echo({"id": "p"}), "q": echo({"id": "q"})})
+
+    def test_a_loop_with_no_collect_gives_whole_records_with_the_element_under_the_as_name(self):
+        for items in (["p", "q"], [{"items": "a"}]):
+            with self.subTest(items=items):
+                got = each_run(items, self.WHOLE)
+                self.assertEqual([r["x"] for r in got], items)
+                self.assertEqual([r["a"] for r in got], [echo(item) for item in items])
+
+
+TOOL_DOC = {"schema": 1, "workflow": "tool-read", "trigger": {"poll_minutes": 5, "manual": True}, "input": ["xs"],
+            "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key"},
+            "parts": [{"id": "w", "step": "oncall-window", "on_false": "go_on"},
+                      {"id": "t", "tool": "list_investigation_requests", "when": "w", "in": {"state": {"value": "open"}}},
+                      {"id": "use", "step": "oncall-submit", "in": {"whole": "t", "one": "t.requests"}}],
+            "report": [{"id": "rep", "step": "investigation-report"}]}
+TOOL_NAME = "list_investigation_requests"
+
+
+def tool_read(result, window_goes_on=True):
+    """The body that the step after the tool got, when the MCP Client gave `result` (a text is content[0].text, a dict the whole result)."""
+    calls = []
+
+    def step(name, body):
+        calls.append((name, copy.deepcopy(body)))
+        return copy.deepcopy(GO if window_goes_on or name != "oncall-window" else answer("empty", False))
+
+    n8n_offline.Run(generate.generate(TOOL_DOC), step, lambda tool, arguments: result, "42").run(start="Run by webhook", item={"body": {}})
+    return body_of(calls, "oncall-submit")
+
+
+class ToolReads(unittest.TestCase):
+    """GW36: a read of a tool's answer gives the parsed JSON of content[0].text, and the hook's refusals as {status: error, message}, and null
+    for a tool that did not run (the cases that no on-call row or morning-check row runs)."""
+    TEXT = '{"status": "ok", "requests": [{"id": "r1"}]}'
+
+    def test_a_read_of_the_tool_gives_the_parsed_answer_and_not_the_result_of_the_mcp_client(self):
+        self.assertEqual(tool_read(self.TEXT), {"whole": {"status": "ok", "requests": [{"id": "r1"}]}, "one": [{"id": "r1"}]})
+
+    def test_an_error_result_is_a_refusal_with_its_text_even_when_the_text_is_json(self):
+        got = tool_read({"isError": True, "content": [{"type": "text", "text": self.TEXT}]})
+        self.assertEqual(got, {"whole": {"status": "error", "message": self.TEXT}})
+
+    def test_content_that_is_no_list_is_a_refusal(self):
+        got = tool_read({"content": "nothing"})
+        self.assertEqual(got, {"whole": {"status": "error", "message": f"the content in the result of {TOOL_NAME} is not a list"}})
+
+    def test_a_result_with_no_text_and_a_text_that_is_not_json_are_refusals(self):
+        self.assertEqual(tool_read({"content": [{"type": "image"}]}), {"whole": {"status": "error", "message": f"{TOOL_NAME} gave no text"}})
+        self.assertEqual(tool_read("not json"), {"whole": {"status": "error", "message": f"the text of {TOOL_NAME} is not JSON"}})
+
+    def test_a_tool_that_did_not_run_reads_as_null_and_not_as_an_empty_object(self):
+        got = tool_read(self.TEXT, window_goes_on=False)
+        self.assertEqual(got, {"whole": None})
+
+
+class OfflineSetTypes(unittest.TestCase):
+    """The offline run checks the type of each Set field as n8n 2.50 does (n8n_offline.set_value), so a value of another type stops the run."""
+
+    def test_a_value_that_is_not_of_the_type_is_refused_and_one_that_n8n_converts_is_converted(self):
+        refused_rows = [("object", "blocking"), ("object", 5), ("object", [1]), ("object", True), ("array", {"a": 1}), ("array", "x"),
+                        ("number", "x"), ("number", {"a": 1}), ("boolean", 2), ("boolean", ""), ("boolean", "yes")]
+        for kind, value in refused_rows:
+            with self.subTest(kind=kind, value=value):
+                with self.assertRaisesRegex(n8n_offline.SetTypeError, f"'f' expects a {kind} but we got"):
+                    n8n_offline.set_value("f", kind, value, 3.4)
+        kept_rows = [("object", {"a": 1}, {"a": 1}), ("object", '{"a": 1}', {"a": 1}), ("array", [1], [1]), ("array", "[1, 2]", [1, 2]),
+                     ("number", 3, 3), ("number", "12", 12), ("number", True, 1), ("boolean", "TRUE", True), ("boolean", 0, False),
+                     ("string", "t", "t"), ("string", 5, "5"), ("string", {"a": 1}, '{"a":1}'), ("string", [1, 2], "[1,2]")]
+        for kind, value, want in kept_rows:
+            with self.subTest(kind=kind, value=value):
+                self.assertEqual(n8n_offline.set_value("f", kind, value, 3.4), want)
+        for kind in ("string", "number", "boolean", "array", "object"):
+            self.assertIsNone(n8n_offline.set_value("f", kind, None, 3.4), kind)
+
+    def test_a_set_node_that_holds_a_text_in_a_field_of_type_object_stops_the_run_unless_conversion_errors_are_ignored(self):
+        def workflow(options):
+            row = {"id": "1", "name": "fam", "value": "={{ 'blocking' }}", "type": "object"}
+            return {"nodes": [{"name": "S", "type": "n8n-nodes-base.set", "typeVersion": 3.4,
+                               "parameters": {"assignments": {"assignments": [row]}, "includeOtherFields": False, "options": options}}],
+                    "connections": {}}
+        with self.assertRaisesRegex(n8n_offline.SetTypeError, "'fam' expects a object but we got 'blocking'"):
+            n8n_offline.Run(workflow({}), None, None, "1").run(start="S")
+        run = n8n_offline.Run(workflow({"ignoreConversionErrors": True}), None, None, "1")
+        run.run(start="S")
+        self.assertEqual(run.seen["S"]["items"], [{"fam": "blocking"}])
 
 
 class OfflineEvaluator(unittest.TestCase):

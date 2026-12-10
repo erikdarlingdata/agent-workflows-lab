@@ -7,7 +7,10 @@ The calls leave through two hooks, which the caller gives:
 
 * `step(name, body)` for an HTTP Request to the runner (`.../steps/<name>`): returns the runner's answer (a dict with `output` and
   `continue`) or None when the runner gave no usable answer.
-* `lite(tool, arguments)` for an MCP Client step: returns what Lite answered, as the object that the node holds in `content[0].text`.
+* `lite(tool, arguments)` for an MCP Client step: returns what Lite answered, as the text that the node holds in `content[0].text`, or a
+  dict, which is the whole result of the node (a result with isError, content that is no list).
+
+Set nodes check the type of each field as n8n 2.50 does (set_value): a value of the wrong type stops the run with SetTypeError.
 
 What it does not do: n8n's own item pairing (`$('X').item` reads the last item of the node, and the pass of a loop is the caller's: the
 generated export of #148 uses it, and PausableRun clears the nodes of a loop at each pass), a node that runs twice with different
@@ -102,7 +105,8 @@ def set_value(name, kind, value, version):
     run: "'<name>' expects a <type> but we got <value>". Only the five types that the generator writes are checked."""
     if version >= 3.2 and value is None:
         return None
-    wrong = SetTypeError(f"'{name}' expects a {kind} but we got {json.dumps(value)[:60]}")
+    seen = f"'{value}'" if isinstance(value, str) else json.dumps(value)[:60]  # n8n's getValueDescription quotes a text
+    wrong = SetTypeError(f"'{name}' expects a {kind} but we got {seen}")
     if kind == "string":
         return json.dumps(value, separators=(",", ":")) if isinstance(value, (dict, list)) else _js_text(value)
     if kind == "number":
@@ -259,7 +263,9 @@ class Run:
             found = []
             for item in items:
                 arguments = self.expr(p["jsonInput"], item, prev)
-                found.append({"content": [{"type": "text", "text": self.lite(p["tool"]["value"], arguments)}]})
+                answered = self.lite(p["tool"]["value"], arguments)
+                # a dict is the whole result of the MCP Client (an isError result, content that is no list), a text is content[0].text
+                found.append(answered if isinstance(answered, dict) else {"content": [{"type": "text", "text": answered}]})
             return [found]
         raise NotImplementedError(node["type"])
 
