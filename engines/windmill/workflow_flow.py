@@ -46,22 +46,16 @@ CONSTANT = r'(?:true|false|null|-?[0-9]+(?:\.[0-9]+)?|"(?:[^"\\]|\\.)*")'
 # The trimmed form of a loop in `in` (#276): TRIM_HEAD called with the path of the loop's records, keep (null or the names) and drop
 # (the dotted paths, each split into its parts). TRIM_HEAD is the rules of components/workflow-spec/project_records.py in JavaScript,
 # one fixed text, so the entry is a plain path plus the constants of the file: no code of the file's reaches an expression.
+# It is one expression with no `return`, no semicolon and no statement, as the flow's own rules need: Windmill reads an input
+# expression that holds `return` as a function body. The recursive cut is passed to itself, and `reduce` stands for the loop.
 TRIM_HEAD = (
-    "((r, k, d) => { "
-    "const obj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v); "
-    "const cut = (v, p) => { "
-    "if (!obj(v) || !Object.prototype.hasOwnProperty.call(v, p[0])) return v; "
-    "if (p.length === 1) return Object.fromEntries(Object.entries(v).filter(([x]) => x !== p[0])); "
-    "const inner = cut(v[p[0]], p.slice(1)); "
-    "return inner === v[p[0]] ? v : Object.fromEntries(Object.entries(v).map(([x, y]) => [x, x === p[0] ? inner : y])); "
-    "}; "
-    "return Array.isArray(r) ? r.map((o) => { "
-    "if (!obj(o)) return o; "
-    "let c = k === null ? o : Object.fromEntries(Object.entries(o).filter(([x]) => k.includes(x))); "
-    "for (const p of d) c = cut(c, p); "
-    "return c; "
-    "}) : r; "
-    "})"
+    "((r, k, d) => ((obj) => ((cut) => Array.isArray(r) ? r.map((o) => !obj(o) ? o : "
+    "d.reduce((c, p) => cut(cut, c, p), k === null ? o : Object.fromEntries(Object.entries(o).filter(([x]) => k.includes(x))))) : r)"
+    "((cut, v, p) => !obj(v) || !Object.prototype.hasOwnProperty.call(v, p[0]) ? v : "
+    "p.length === 1 ? Object.fromEntries(Object.entries(v).filter(([x]) => x !== p[0])) : "
+    "((inner) => inner === v[p[0]] ? v : Object.fromEntries(Object.entries(v).map(([x, y]) => [x, x === p[0] ? inner : y])))"
+    "(cut(cut, v[p[0]], p.slice(1)))))"
+    "((v) => v !== null && typeof v === 'object' && !Array.isArray(v)))"
 )
 STRING = r'"(?:[^"\\]|\\.)*"'
 NAMES = rf"\[(?:{STRING}(?:, {STRING})*)?\]"
