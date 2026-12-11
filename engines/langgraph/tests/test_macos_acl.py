@@ -138,6 +138,7 @@ class FakeSubprocess:
         return getattr(subprocess, attr)
 
 
+MISSING = object()
 NAMES = ("sys", "os", "macos_acl_text", "own_account_name", "remove_acl", "subprocess")
 
 
@@ -149,7 +150,9 @@ class Patched:
         self.names = names
 
     def __enter__(self):
-        self.saved = {n: getattr(mc, n) for n in NAMES}
+        # A name that the engine lacks (the engine before #108) is set for the case and taken away after it, so that the
+        # cases fail on what that engine answers, not on a missing name.
+        self.saved = {n: getattr(mc, n, MISSING) for n in NAMES}
         self.stderr, sys.stderr = sys.stderr, io.StringIO()
         for n, v in self.names.items():
             setattr(mc, n, v)
@@ -160,7 +163,10 @@ class Patched:
         warned = sys.stderr.getvalue()
         sys.stderr = self.stderr
         for n, v in self.saved.items():
-            setattr(mc, n, v)
+            if v is MISSING:
+                delattr(mc, n)
+            else:
+                setattr(mc, n, v)
         self.warned = warned
         return False
 
