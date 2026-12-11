@@ -177,14 +177,22 @@ def credential_problems(flow):
             if key not in need and ("$var:" in text or "$res:" in text):
                 problems.append(f"{mid} reads a variable in {key}")
             # A read of a step result is no address, even when the step is named like a host name (the on-call flow has a
-            # step named local, and ADDRESS takes a read of its result for a name under that top-level domain).
-            if ADDRESS.search(re.sub(r"\bresults\.\w+", "", text)):
+            # step named local, and ADDRESS takes a read of its result for a name under that top-level domain). That holds
+            # for a read in a JavaScript expression only. A static value is searched whole. In an expression, a host named
+            # like such a read (results plus a top-level domain) is found when it stands directly after a quote, a slash, a
+            # dot, a word character or a hyphen, and is not found after a space or any other character (#123, PR 279).
+            if isinstance(value, dict) and value.get("type") == "javascript":
+                text = READ_OF_RESULT.sub("", value.get("expr", ""))
+            if ADDRESS.search(text):
                 problems.append(f"{mid} holds an address in {key}")
     return problems
 
 
 # ---- what may be in the files of engines/windmill ----
 
+# A read of a step result in an expression, to be taken out before ADDRESS looks. Directly after a quote, a slash, a dot, a word
+# character or a hyphen it is no read, so it stays and ADDRESS can find it. After a space or any other character it is taken out.
+READ_OF_RESULT = re.compile(r"(?<![\w.'\"`/-])results\.\w+")
 ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|localhost|https?://|\b[\w-]+\.(?:com|net|org|io|internal|local)\b", re.I)
 
 
@@ -1314,11 +1322,17 @@ FAMILY_WRITES = {"as it is": lambda value: value, "JSON-quoted": lambda value: j
                  "in URL-safe base64": lambda value: url_safe(value.encode()).decode()}
 
 
+# The bar of a hide() with its pattern already compiled. It was 0.1 s, and one echo took 0.109 s of CPU time in a run, so the
+# case failed on a machine with nothing wrong (#123, PR 291). The defects that the plants of family_problems put back take
+# seconds, so the plants still fail at this bar.
+MATCH_UNDER = 0.3
+
+
 def family_problems(push):
     """How long Api.hide takes on a cut echo of the worst run of each family of forms (#410), in a process of its own. The
     value is x, 40 units of FAMILY_RUNS and a q. Its echo is cut before the q, or before the last 4 characters as hex or
     base64. Each hide() must take under 1 second with the compile of its pattern. The best of 3 more hide() calls, with
-    the pattern already compiled, must end in under 0.1 seconds. Before #410, a space of the value could be &#32; in an
+    the pattern already compiled, must end in under MATCH_UNDER seconds. Before #410, a space of the value could be &#32; in an
     echo, and the value could hold the text &#32;. So a cut echo of 24 pairs of a space and &#32; took 4.6 s. So did each
     separator beside the text of its entity, and each form in UTF-16 or UTF-32 that a RUN or a sign rule also reads, such
     as the two spaces of U+2020 in UTF-16-LE or the lone + of U+2B00. Then there are whole echoes of 40 pairs of a space and
@@ -1349,7 +1363,7 @@ def family_problems(push):
     echo = json.dumps(json.dumps(json.dumps(value)))[1:-1]
     echoes.append(["a cut echo of x, 8 times a backslash and a +, 40 times a space and the text &#32; and a q, JSON-quoted "
                    "three times, in UTF-8", value, echo[:echo.rindex("q")], None])
-    return timed_problems(push, echoes, match_under=0.1)
+    return timed_problems(push, echoes, match_under=MATCH_UNDER)
 
 
 def long_run_problems(push):

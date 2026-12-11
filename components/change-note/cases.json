@@ -346,5 +346,35 @@
     "base": "regression-note-keeps-the-agent-text",
     "edit": {"number_check": {"status": "error", "continue": true, "unsupported": []}},
     "expect": {"status": "ok", "kept": false, "contains": ["The explanation was not kept: the number check failed, it did not pass."], "absent": ["CXPACKET waits rose", "Proposed fix"]}
+  },
+  "a-previous-capture-that-is-no-time-comes-after-a-real-time": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"set.rows": [{"configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "x"},
+                          {"configuration_name": "max degree of parallelism", "old_value_in_use": 0, "new_value_in_use": 4, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "2026-03-10T02:00:00"}]},
+    "expect": {"status": "ok", "kept": true, "contains": ["Previous capture (P): 2026-03-10T02:00:00Z, x\n"]}
+  },
+  "a-previous-capture-in-year-1-comes-first-with-a-four-digit-year": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"set.rows": [{"configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "2026-03-10T02:00:00"},
+                          {"configuration_name": "max degree of parallelism", "old_value_in_use": 0, "new_value_in_use": 4, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "0001-01-01T00:00:00"}]},
+    "expect": {"status": "ok", "kept": true, "contains": ["Previous capture (P): 0001-01-01T00:00:00Z, 2026-03-10T02:00:00Z\n"]}
+  },
+  "a-blank-summary-with-status-error-names-the-error-and-the-unread-parts": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": "error", "investigation.result.status": "error", "investigation.continue": false, "investigation.result.summary": " \n ", "number_check": null,
+             "investigation.result.could_not_check": [{"part": "get_server_config_changes", "tool_status": "unavailable"}, {"part": "the deadlocks of the night", "tool_status": "not_collected"}]},
+    "expect": {"status": "ok", "kept": false,
+               "explanation_text": "The explanation was not kept: the investigation did not finish (status error).\nThese parts were not read: get_server_config_changes (unavailable), a part the agent named (not_collected).",
+               "absent": ["the agent step gave no answer", "Proposed fix"]}
+  },
+  "a-blank-summary-under-a-verdict-that-said-no-agent-is-a-note": {
+    "base": "a-failed-gate-writes-a-could-not-check-note",
+    "edit": {"investigation": {"status": "ok", "continue": true, "result": {"summary": " "}}, "number_check": null},
+    "expect": {"status": "ok", "kept": false, "explanation_text": "No explanation was asked for: the data of this change cannot be trusted."}
+  },
+  "a-blank-summary-with-status-error-under-a-verdict-that-said-no-agent-is-refused": {
+    "base": "a-failed-gate-writes-a-could-not-check-note",
+    "edit": {"investigation": {"status": "error", "continue": false, "result": {"summary": " "}}, "number_check": null},
+    "expect": {"status": "precondition", "reasons_mention": ["the verdict said no agent"]}
   }
 }

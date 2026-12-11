@@ -29,9 +29,11 @@ It prints one FLAG line for each point and exits 1 if one fails:
   step of the rows (workflow-plant-cross-*: one plant for each direction, a stale NOT_IN_ROWS and an id that calls another step);
 - workflow-file-to-gate-stop: the stop-to_gate case of the rows shows the gate called after a to_gate stop (GW20 on #148), and the
   file's to_gate entry says `on_false: go_on`, so the file reaches the gate call too (workflow-plant-to-gate-stop-*);
-- workflow-file-build-logs: the in map of the file's to_gate entry gives the `logs` loop as `logs`, and the loop runs before it
-  (PR 201 B1 and #208: the step reads the collection logs only from that input; build reads none since #276), with a plant for
-  logs removed from the in map (workflow-plant-build-logs-to_gate);
+- workflow-file-build-logs: the in map of the file's to_gate entry gives the `logs` loop as `logs`, as the trimmed form with a
+  `where` on row.server equal to srv.server (the records of its own server alone, #276), and the loop runs before it (PR 201 B1
+  and #208: the step reads the collection logs only from that input; build reads none since #276), with a plant for logs removed
+  from the in map (workflow-plant-build-logs-to_gate) and one for the whole loop, the form with no where and a where on another
+  field or another path (workflow-plant-build-logs-where-*);
 - workflow-file-ledger-keys: the three optional ledger keys of the file say what the fixture's ledger rows show (GW21, GW22a and #208):
   scheduled_for and started_by each read a field of the run window step's answer that start_run sends under that name in every
   case, and report is the id of the step of the row just before finish_run (workflow-plant-ledger-keys-*: each key dropped,
@@ -930,11 +932,15 @@ def to_gate_stop_problems(doc, fixture):
     return bad
 
 
+OWN_LOGS = {"path": "logs", "where": {"field": "row.server", "equals": "srv.server"}}
+
+
 def build_logs_problems(doc):
     """PR 201 B1, #208 and #276: the file runs the log loop once, as `logs`, before the server loop, so lite-to-gate (in the server
     loop) reads the collection logs only from its own `logs` input. Its in map must name that loop as `logs`, and the loop must run
-    before it (a removed key leaves the step with no logs, and every server reads as unchecked). Build-findings reads no `logs`
-    input since #276: lite-to-gate gives it the log controls of each server."""
+    before it (a removed key leaves the step with no logs, and every server reads as unchecked). The value is the trimmed form of
+    the loop with a `where` (OWN_LOGS): the records of this server alone, so a body does not grow with the number of servers.
+    Build-findings reads no `logs` input since #276: lite-to-gate gives it the log controls of each server."""
     parts = doc.get("parts") if isinstance(doc.get("parts"), list) else []
     ids = [e.get("id") for e in parts if isinstance(e, dict)]
     entries = {e.get("id"): e for _, e in cw.all_entries(doc) if isinstance(e, dict)}
@@ -944,8 +950,10 @@ def build_logs_problems(doc):
         bad.append("the file has no `logs` loop in parts")
     for id_, outer in (("to_gate", "servers"),):
         given = (entries.get(id_) or {}).get("in")
-        if not isinstance(given, dict) or given.get("logs") != "logs":
+        if not isinstance(given, dict) or "logs" not in given:
             bad.append(f"the in map of {id_} does not give the `logs` loop as `logs`")
+        elif given["logs"] != OWN_LOGS:
+            bad.append(f"the in map of {id_} gives every server's logs as `logs`: it must be {json.dumps(OWN_LOGS)} (#276)")
         elif "logs" in ids and outer in ids and ids.index("logs") > ids.index(outer):
             bad.append(f"the `logs` loop runs after {outer}, which reads it as `logs` in {id_}")
     return bad
@@ -1066,6 +1074,20 @@ def cross_points(fixture_text):
     for id_ in ("to_gate",):
         ok &= flag(f"workflow-plant-build-logs-{id_}", any(f"in map of {id_} " in p for p in build_logs_problems(without_logs(id_))),
                    f"problems: {build_logs_problems(without_logs(id_))[:2]}")
+
+    def with_logs(value):
+        planted = json.loads(json.dumps(doc))
+        for _, e in cw.all_entries(planted):
+            if isinstance(e, dict) and e.get("id") == "to_gate":
+                e["in"]["logs"] = value
+        return planted
+
+    # #276: the loop given whole, or the trimmed form with its `where` removed or changed, gives each server every server's logs.
+    for name, value in (("whole-loop", "logs"), ("no-where", {"path": "logs"}),
+                        ("another-field", {"path": "logs", "where": {"field": "row.collector", "equals": "srv.server"}}),
+                        ("another-equals", {"path": "logs", "where": {"field": "row.server", "equals": "srv.display_name"}})):
+        problems = build_logs_problems(with_logs(value))
+        ok &= flag(f"workflow-plant-build-logs-where-{name}", any("gives every server's logs" in p for p in problems), f"problems: {problems[:2]}")
     fixture_doc = json.loads(fixture_text)
     found = ledger_problems(doc, fixture_doc)
     ok &= flag("workflow-file-ledger-keys", not found, f"differences: {found[:2]}")

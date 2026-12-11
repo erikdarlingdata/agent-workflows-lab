@@ -12,7 +12,8 @@ Input (JSON object):
     schedules        {collector: the answer of get_collector_schedules for that collector and server}
     logs             instead of collection_logs (#168, GW17 of #148): the records that a for_each over the flat rows of
                      list_servers leaves, `[{"row": {server, display_name, collector}, "log": the answer of
-                     read-collection-log}]`, for every server. The step keeps the records whose row.server is its server
+                     read-collection-log}]`. workflows/morning-check.json gives each call only the records of its own server (a
+                     `where` on row.server, #276). The step keeps the records whose row.server is its server
                      (by controls.name_key) and keys them by row.collector, so the gate_input is the one that
                      collection_logs gives for the same logs. Two records for one server and collector, or a list that is
                      not records, are a precondition. A log answer with no collection_log reads as a failed read.

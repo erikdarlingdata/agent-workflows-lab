@@ -11,7 +11,8 @@ left as it is, and a value that holds a record of another shape reaches the step
                     workflow file runs the log loop once at run level, B1 of PR 201). It is the list that the loop over the
                     flat rows of list-servers leaves, as it leaves it (GW17 on #148):
                     `[{"row": {server, display_name, collector}, "log": the answer of read-collection-log}]`, for every
-                    server. `collection_logs_of` keeps the records whose row.server is the server of the record (by
+                    server (the file gives lite-to-gate only the records of its own server, a `where` on row.server, #276).
+                    `collection_logs_of` keeps the records whose row.server is the server of the record (by
                     controls.name_key) and keys them by row.collector. lite-to-gate reads its `logs` input through the same
                     function. A `log` with no `collection_log` reads as a failed read that says why (#192: "the log read gave no answer: " and the
                     stop line of the answer, as LangGraph's step_stop_line writes it, with the word error; NO_STOP_LINE when the answer gives none). Two records for one server and

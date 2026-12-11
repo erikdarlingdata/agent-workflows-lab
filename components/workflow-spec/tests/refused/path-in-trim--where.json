@@ -1,0 +1,30 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "list", "tool": "list_servers"},
+  {"id": "servers", "for_each": "list.output.servers", "as": "srv", "do": [
+   {"id": "gate", "step": "collection-health-gate", "in": "srv.server"},
+   {"id": "blocking", "tool": "get_blocked_process_reports", "in": {"server_name": "srv.server"}}
+  ]},
+  {"id": "use", "step": "morning-check-build-findings", "in": {
+   "where_text": {"path": "servers", "where": "srv.server"},
+   "extra_key": {"path": "servers", "where": {"field": "srv.server", "equals": "window.output.end", "colour": "red"}},
+   "no_equals": {"path": "servers", "where": {"field": "srv.server"}},
+   "field_one_name": {"path": "servers", "where": {"field": "srv", "equals": "window.output.end"}},
+   "field_not_text": {"path": "servers", "where": {"field": 5, "equals": "window.output.end"}},
+   "field_bad_part": {"path": "servers", "where": {"field": "srv..server", "equals": "window.output.end"}},
+   "field_unknown": {"path": "servers", "where": {"field": "nothing.server", "equals": "window.output.end"}},
+   "field_loop_id": {"path": "servers", "where": {"field": "servers.server", "equals": "window.output.end"}},
+   "equals_no_dot": {"path": "servers", "where": {"field": "srv.server", "equals": "window"}},
+   "equals_dollar": {"path": "servers", "where": {"field": "srv.server", "equals": "$run.window_end"}},
+   "equals_not_text": {"path": "servers", "where": {"field": "srv.server", "equals": 5}},
+   "equals_unreadable": {"path": "servers", "where": {"field": "srv.server", "equals": "srv.server"}},
+   "equals_unknown": {"path": "servers", "where": {"field": "srv.server", "equals": "nothing.end"}},
+   "equals_loop_id": {"path": "servers", "where": {"field": "srv.server", "equals": "servers.server"}}}}
+ ],
+ "report": []
+}

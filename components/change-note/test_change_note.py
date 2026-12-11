@@ -33,7 +33,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 47
+CASE_COUNT = 52
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -153,7 +153,7 @@ def all_problems():
 # Planted defects. Each replaces one rule of change_note.py, and names the case that must catch it.
 
 REAL = {name: getattr(change_note, name) for name in ("explanation", "metric_line", "gate_lines", "restart_lines", "not_judged_lines", "previous_captures",
-                                                      "listed_lines", "number_check_passed", "same_gates", "fmt", "has_summary")}
+                                                      "listed_lines", "number_check_passed", "same_gates", "fmt", "has_summary", "utc_text")}
 
 
 def verdict_from_the_agent(verdict, agent):
@@ -217,6 +217,15 @@ def first_row_previous_capture(change):
 
 def previous_captures_sorted_as_text(change):
     return sorted(REAL["previous_captures"](change))
+
+
+def previous_captures_with_no_time_first(change):
+    # sorted is stable: a text that is no time moves to the front and the rest keep their order
+    return sorted(REAL["previous_captures"](change), key=lambda text: change_note.utc_moment(text) is not None)
+
+
+def utc_text_with_an_unpadded_year(moment):
+    return f"{moment.year}" + REAL["utc_text"](moment)[4:]
 
 
 def only_the_baseline_gate_compared(given, read):
@@ -307,6 +316,12 @@ DEFECTS = [
     ("a number of -0 is shown as -0", "fmt", negative_zero_shown, "a-negative-zero-median-is-shown-as-0"),
     ("a summary of blank space is kept as an empty explanation", "has_summary", lambda result: isinstance(result, dict) and isinstance(result.get("summary"), str),
      "a-blank-summary-is-no-answer"),
+    ("a previous capture that is no time comes first", "previous_captures", previous_captures_with_no_time_first,
+     "a-previous-capture-that-is-no-time-comes-after-a-real-time"),
+    ("a year below 1000 is written with no leading zeros", "utc_text", utc_text_with_an_unpadded_year,
+     "a-previous-capture-in-year-1-comes-first-with-a-four-digit-year"),
+    ("a blank summary of an investigation that did not finish is no answer", "blank_summary_of_unfinished", lambda investigation, result: False,
+     "a-blank-summary-with-status-error-names-the-error-and-the-unread-parts"),
     ("the scope line drifts from the one of change-verdict", "SCOPE", change_note.SCOPE.replace("on a schedule", "daily"), "regression-note-keeps-the-agent-text"),
 ]
 
@@ -321,7 +336,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 48)
+        self.assertEqual(len(DEFECTS), 51)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

@@ -59,7 +59,8 @@ def utc_moment(text):
 
 def utc_text(moment):
     """A moment in the form of change-verdict: the fraction with no trailing zeros, and a Z."""
-    text = moment.strftime("%Y-%m-%dT%H:%M:%S")
+    # strftime("%Y") writes a year below 1000 with no leading zeros on Linux, which utc_moment then refuses: the year is written by hand (#123, PR 300).
+    text = f"{moment.year:04d}" + moment.strftime("-%m-%dT%H:%M:%S")
     if moment.microsecond:
         text += f".{moment.microsecond:06d}".rstrip("0")
     return text + "Z"
@@ -233,17 +234,26 @@ def has_summary(result):
     return isinstance(result, dict) and isinstance(result.get("summary"), str) and bool(result["summary"].strip())
 
 
+def blank_summary_of_unfinished(investigation, result):
+    """A blank summary of an investigation that did not finish (a status word other than ok, such as error). The note says that the
+    investigation did not finish and names the parts it could not read, as investigation-report does, and not that the agent gave no
+    answer (#123, PR 300). A blank summary of status ok, and a result with no summary text at all, stay no answer."""
+    return (isinstance(result, dict) and isinstance(result.get("summary"), str)
+            and investigation.get("status") in STATUS_WORDS and investigation.get("status") != "ok")
+
+
 def read_agent(investigation, number_check, verdict, problems):
     """The agent of the note, from the outputs of investigation-step and number-check as they are (null when a step did not run), as
-    {summary, proposed_fix, number_check, status, unread}. It is None when no investigation ran or its answer has no summary text. An
-    answer with status `error` and a summary keeps the summary (#147 part 10c, rules that the change review driver held before)."""
+    {summary, proposed_fix, number_check, status, unread}. It is None when no investigation ran or its answer has no summary text, unless
+    the status says it did not finish (see blank_summary_of_unfinished). An answer with status `error` and a summary keeps the summary
+    (#147 part 10c, rules that the change review driver held before)."""
     if investigation is None:
         return None
     if not isinstance(investigation, dict):
         problems.append("investigation is not an object: the output of investigation-step")
         return None
     result = investigation.get("result")
-    if not has_summary(result):
+    if not has_summary(result) and not blank_summary_of_unfinished(investigation, result):
         return None
     if not agent_allowed(verdict):
         problems.append("investigation is given, and the verdict said no agent: a verdict that trusts no data is explained by nobody")
@@ -287,10 +297,10 @@ def previous_captures(change):
     that is no time comes last."""
     texts = {row["previous_capture_time"] for row in change["rows"] if isinstance(row.get("previous_capture_time"), str)}
 
-    def order(text):
-        moment = utc_moment(text)
-        return (moment is None, moment or datetime.min.replace(tzinfo=timezone.utc), text)
-    return sorted({utc_text(utc_moment(text)) if utc_moment(text) else text for text in texts}, key=order)
+    # The moments are sorted first and written after, so the order never depends on how a text is written (#123, PR 300). Two texts of
+    # one moment are one moment.
+    moments = sorted({utc_moment(text) for text in texts} - {None})
+    return [utc_text(moment) for moment in moments] + sorted(text for text in texts if utc_moment(text) is None)
 
 
 def scope_line():

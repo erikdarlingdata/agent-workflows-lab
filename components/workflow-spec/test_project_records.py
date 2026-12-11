@@ -12,7 +12,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from project_records import project  # noqa: E402
+from project_records import field_equals as real_field_equals, project  # noqa: E402
 
 
 def investigation_record(number):
@@ -135,6 +135,140 @@ class BothTests(unittest.TestCase):
     def test_neither_keep_nor_drop_returns_the_records_unchanged(self):
         records = [investigation_record(1)]
         self.assertEqual(project(records), records)
+
+
+def log_record(server, collector="wait_stats", **more):
+    """A record of the logs loop of morning-check.json: as `row`, and the ids of its do list."""
+    return {"row": {"server": server, "collector": collector}, "schedule": {"output": {"every": 10}}, "log": {"output": {"server": server}}, **more}
+
+
+FIELD = ["row", "server"]
+
+# The rules of `where`, each as (name, the call for a given project function, what it must give). The plants below run the same table
+# with one rule broken and require the named case to fail, so a case that does not depend on its rule shows up there.
+OWN = [log_record("lab-a"), log_record("lab-b"), log_record("lab-a", "perfmon"), log_record("lab-c")]
+WHERE_CASES = [
+    ("exact", lambda p: p(OWN, where=(FIELD, "lab-a")), [OWN[0], OWN[2]]),
+    ("no_record_for_the_name", lambda p: p(OWN, where=(FIELD, "lab-z")), []),
+    ("the_order_is_kept", lambda p: p([log_record("lab-a", "c"), log_record("lab-b"), log_record("lab-a", "a")], where=(FIELD, "lab-a")),
+     [log_record("lab-a", "c"), log_record("lab-a", "a")]),
+    ("two_records_for_one_name_are_both_kept", lambda p: p([log_record("lab-a"), log_record("lab-a")], where=(FIELD, "lab-a")),
+     [log_record("lab-a"), log_record("lab-a")]),
+    ("a_name_that_differs_only_by_case_is_another_name",
+     lambda p: p([log_record("LAB-A", "x"), log_record("lab-a", "y")], where=(FIELD, "lab-a")), [log_record("lab-a", "y")]),
+    ("no_trimming", lambda p: p([log_record(" lab-a"), log_record("lab-a "), log_record("lab-a", "y")], where=(FIELD, "lab-a")),
+     [log_record("lab-a", "y")]),
+    ("a_record_that_is_not_a_dict_is_left_out", lambda p: p([None, "lab-a", 5, ["lab-a"], log_record("lab-a")], where=(FIELD, "lab-a")),
+     [log_record("lab-a")]),
+    ("a_missing_field_is_left_out", lambda p: p([{"row": {}}, {"other": 1}, {}, log_record("lab-a")], where=(FIELD, "lab-a")), [log_record("lab-a")]),
+    ("a_field_that_is_not_a_string_is_left_out",
+     lambda p: [p([{"row": {"server": value}}, log_record("lab-b")], where=(FIELD, text)) for value, text in ((5, "5"), (True, "True"), (None, "None"), (["a"], "['a']"))],
+     [[], [], [], []]),
+    ("a_field_reached_through_something_that_is_not_a_dict_is_left_out",
+     lambda p: p([{"row": "lab-a"}, {"row": ["lab-a"]}, {"row": None}, {"row": [{"server": "lab-a"}]}, log_record("lab-a")], where=(FIELD, "lab-a")),
+     [log_record("lab-a")]),
+    ("a_value_that_is_not_a_string_gives_nothing",
+     lambda p: [p(OWN, where=(FIELD, value)) for value in (None, 5, True, ["lab-a"], {"a": "lab-a"})], [[], [], [], [], []]),
+    ("a_value_that_is_not_a_string_gives_nothing_even_when_a_field_is_null",
+     lambda p: p([{"row": {"server": None}}], where=(FIELD, None)), []),
+    ("a_value_that_is_not_a_list_comes_back_as_it_is", lambda p: [p(value, where=(FIELD, "lab-a")) for value in (None, {"row": 1}, "text", 5)],
+     [None, {"row": 1}, "text", 5]),
+    ("where_runs_before_keep", lambda p: p(OWN, keep=["log"], where=(FIELD, "lab-b")), [{"log": {"output": {"server": "lab-b"}}}]),
+    ("where_runs_before_drop", lambda p: p(OWN, drop=["row.server"], where=(FIELD, "lab-c")),
+     [{"row": {"collector": "wait_stats"}, "schedule": {"output": {"every": 10}}, "log": {"output": {"server": "lab-c"}}}]),
+    ("a_field_of_one_part", lambda p: p([{"server": "lab-a"}, {"server": "lab-b"}], where=(["server"], "lab-b")), [{"server": "lab-b"}]),
+    ("a_deeper_field", lambda p: p([{"a": {"b": {"c": "x"}}}, {"a": {"b": {"c": "y"}}}], where=(["a", "b", "c"], "y")), [{"a": {"b": {"c": "y"}}}]),
+]
+
+
+class WhereTests(unittest.TestCase):
+    def test_each_rule_of_where(self):
+        for name, call, expected in WHERE_CASES:
+            with self.subTest(case=name):
+                self.assertEqual(call(project), expected)
+
+    def test_the_input_is_unchanged_and_the_result_is_a_new_list(self):
+        records = [log_record("lab-a"), log_record("lab-b")]
+        before = copy.deepcopy(records)
+        out = project(records, where=(FIELD, "lab-a"))
+        self.assertEqual(records, before)
+        self.assertIsNot(out, records)
+
+    def test_without_where_every_record_stays(self):
+        self.assertEqual(project(OWN, where=None), OWN)
+        self.assertEqual(project([None, "x"], keep=["a"]), [None, "x"])
+
+
+def project_without_the_filter(records, keep=None, drop=None, where=None):
+    return project(records, keep, drop)
+
+
+def project_with_keep_first(records, keep=None, drop=None, where=None):
+    """keep and drop ran before where: the field is cut away before it is read."""
+    if not isinstance(records, list):
+        return records
+    cut = project(records, keep, drop)
+    return project(cut, where=where)
+
+
+def project_that_gives_the_records_for_a_value_that_is_not_text(records, keep=None, drop=None, where=None):
+    if where is not None and not isinstance(where[1], str):
+        where = None
+    return project(records, keep, drop, where)
+
+
+def project_that_filters_a_list_that_is_not_one(records, keep=None, drop=None, where=None):
+    if where is not None and not isinstance(records, list):
+        return []
+    return project(records, keep, drop, where)
+
+
+class PlantTests(unittest.TestCase):
+    """Each plant breaks one rule of where in a copy of the reference, and the case of that rule must fail."""
+
+    def failing(self, planted_project):
+        return [name for name, call, expected in WHERE_CASES if call(planted_project) != expected]
+
+    def planted_field_equals(self, planted):
+        """project() with field_equals replaced: the module's own function is put back afterwards."""
+        import project_records
+        real = project_records.field_equals
+        project_records.field_equals = planted
+        try:
+            return self.failing(project_records.project)
+        finally:
+            project_records.field_equals = real
+
+    def test_a_plant_for_each_rule_is_found(self):
+        def walk(record, field_parts):
+            for part in field_parts:
+                if not isinstance(record, dict) or part not in record:
+                    return None
+                record = record[part]
+            return record
+
+        plants = {
+            "casefold": (lambda r, f, v: isinstance(walk(r, f), str) and walk(r, f).casefold() == v.casefold(), "a_name_that_differs_only_by_case_is_another_name"),
+            "strip": (lambda r, f, v: isinstance(walk(r, f), str) and walk(r, f).strip() == v.strip(), "no_trimming"),
+            "text of anything": (lambda r, f, v: walk(r, f) is not None and str(walk(r, f)) == v, "a_field_that_is_not_a_string_is_left_out"),
+            "a non-dict record stays": (lambda r, f, v: True if not isinstance(r, dict) else real_field_equals(r, f, v), "a_record_that_is_not_a_dict_is_left_out"),
+            "a missing field stays": (lambda r, f, v: True if isinstance(r, dict) and walk(r, f) is None else real_field_equals(r, f, v), "a_missing_field_is_left_out"),
+            "a list is walked like a dict": (lambda r, f, v: any(real_field_equals(item, f[1:], v) for item in r["row"]) if isinstance(r, dict) and isinstance(r.get("row"), list) else real_field_equals(r, f, v),
+                                              "a_field_reached_through_something_that_is_not_a_dict_is_left_out"),
+        }
+        for name, (planted, case) in plants.items():
+            with self.subTest(plant=name):
+                self.assertIn(case, self.planted_field_equals(planted))
+
+    def test_a_plant_for_the_order_and_the_value_rules_is_found(self):
+        self.assertIn("exact", self.failing(project_without_the_filter))
+        self.assertIn("where_runs_before_keep", self.failing(project_with_keep_first))
+        self.assertIn("where_runs_before_drop", self.failing(project_with_keep_first))
+        self.assertIn("a_value_that_is_not_a_string_gives_nothing", self.failing(project_that_gives_the_records_for_a_value_that_is_not_text))
+        self.assertIn("a_value_that_is_not_a_list_comes_back_as_it_is", self.failing(project_that_filters_a_list_that_is_not_one))
+
+    def test_the_real_function_has_no_failing_case(self):
+        self.assertEqual(self.failing(project), [])
 
 
 if __name__ == "__main__":

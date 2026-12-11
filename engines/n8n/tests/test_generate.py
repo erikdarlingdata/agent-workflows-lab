@@ -1568,8 +1568,9 @@ class TrimmedLoops(unittest.TestCase):
     NOT_LISTS = [("null", None), ("an object", {"x": 1}), ("a text", "records"), ("a number", 7)]
 
     @staticmethod
-    def doc(keep, drop):
-        form = {"path": "each", **({} if keep is None else {"keep": keep}), **({} if drop is None else {"drop": drop})}
+    def doc(keep, drop, where=None):
+        form = {"path": "each", **({} if keep is None else {"keep": keep}), **({} if drop is None else {"drop": drop}),
+                **({} if where is None else {"where": {"field": where, "equals": "w.status"}})}
         doc = copy.deepcopy(LOOP_DOC)
         doc["report"][0]["in"] = {"records": form, "n": "w.status"}
         return doc
@@ -1595,6 +1596,86 @@ class TrimmedLoops(unittest.TestCase):
                 with self.subTest(case=name):
                     self.assertEqual(json.dumps(got.get("records")), json.dumps(project_records.project(copy.deepcopy(records), keep, drop)))
                     self.assertEqual(got.get("n"), "ok")  # the other keys of the body are read as before
+        finally:
+            ev.close()
+
+    # The `where` of the form (#276): (name, the records of the loop, keep, drop, the field, what `w.status` holds (MISSING for no key)).
+    # Each is one rule of project_records.py, and the same case is pinned by the reference, the interpreter and the Windmill flow.
+    MISSING = object()
+    SERVERS = [{"x": {"server": "lab-a"}, "a": 1}, {"x": {"server": "lab-b"}, "a": 2}, {"x": {"server": "lab-a"}, "a": 3}]
+    WHERE_CASES = [
+        ("only the records of the server stay, in order", SERVERS, None, None, "x.server", "lab-a"),
+        ("two records of one exact name are both kept", SERVERS, ["a"], None, "x.server", "lab-a"),
+        ("a server with no record gives an empty list", SERVERS, None, None, "x.server", "lab-z"),
+        ("names that differ only by case are not equal", [{"x": {"server": "LAB-A"}}, {"x": {"server": "lab-a"}}], None, None, "x.server", "lab-a"),
+        ("no trimming", [{"x": {"server": "lab-a "}}, {"x": {"server": " lab-a"}}, {"x": {"server": "lab-a"}}], None, None, "x.server", "lab-a"),
+        ("a record that is not an object is left out", ["lab-a", 5, None, [{"server": "lab-a"}], True, {"x": {"server": "lab-a"}}], None, None, "x.server", "lab-a"),
+        ("a field that is missing, not a string or reached through a non-object is left out",
+         [{"x": {}}, {"x": {"server": 5}}, {"x": {"server": None}}, {"x": "lab-a"}, {"x": ["lab-a"]}, {"x": {"server": ["lab-a"]}}, {"a": 1},
+          {"x": {"server": "lab-a"}}], None, None, "x.server", "lab-a"),
+        ("a number is not the text of the number", [{"x": {"server": 5}}, {"x": {"server": "5"}}], None, None, "x.server", "5"),
+        ("equals that is a number gives an empty list", [{"x": {"server": 5}}, {"x": {"server": "5"}}], None, None, "x.server", 5),
+        ("equals that is null gives an empty list", [{"x": {"server": None}}, {"x": {"server": "lab-a"}}], None, None, "x.server", None),
+        ("equals that does not resolve gives an empty list", [{"x": {"server": "lab-a"}}, {"x": {"server": None}}], None, None, "x.server", MISSING),
+        ("a field of three names", [{"x": {"a": {"b": "lab-a"}}}, {"x": {"a": {"b": "lab-b"}}}, {"x": {"a": "lab-a"}}], None, None, "x.a.b", "lab-a"),
+        ("an inherited name is not a field", [{"x": {}}, {"x": "abc"}], None, None, "x.constructor.name", "Object"),
+        ("where runs before keep, which may cut the field", [{"x": {"server": "lab-a"}, "a": 1}, {"x": {"server": "lab-b"}, "a": 2}], ["a"], None, "x.server", "lab-a"),
+        ("where runs before drop, which may cut the field", [{"x": {"server": "lab-a"}, "a": 1}, {"x": {"server": "lab-b"}, "a": 2}], None, ["x.server"], "x.server", "lab-a"),
+        ("a stopped read that kept its row stays", [{"x": {"server": "lab-a"}, "a": None}, {"x": {"server": "lab-b"}, "a": None}], ["x"], None, "x.server", "lab-a"),
+        ("an empty list", [], None, None, "x.server", "lab-a"),
+    ]
+    WHERE_NOT_LISTS = [("null", None), ("an object", {"x": {"server": "lab-a"}}), ("a text", "lab-a"), ("a number", 7)]
+
+    def give_where(self, evaluator, expr, records, status):
+        """The `records` of the body that the report call sends, when the loop `each` holds `records` and `w.status` holds `status`."""
+        item = {} if status is self.MISSING else {"status": status}
+        nodes = {"each": {"items": [{"each": copy.deepcopy(records)}], "executed": True}, "w": {"items": [item], "executed": True}}
+        return json.loads(evaluator.value(expr, {}, nodes, "x", "42")).get("records")
+
+    def where_mismatches(self, evaluator, build=lambda text: text):
+        """The cases (and not-list values) where the expression (changed by `build`) does not give what project() gives."""
+        import project_records
+        bad = []
+        for name, records, keep, drop, case_field, status in self.WHERE_CASES + [(f"not a list: {n}", r, ["x"], ["x.a"], "x.server", "lab-a") for n, r in self.WHERE_NOT_LISTS]:
+            expr = build(self.call_body(generate.generate(self.doc(keep, drop, case_field))))
+            want = project_records.project(copy.deepcopy(records), keep, drop,
+                                           (case_field.split("."), None if status is self.MISSING else status))
+            try:
+                got = json.dumps(self.give_where(evaluator, expr, records, status))
+            except ValueError:  # the changed expression threw
+                got = None
+            if got != json.dumps(want):
+                bad.append(name)
+        return bad
+
+    def test_where_gives_what_project_gives(self):
+        ev = n8n_offline.Evaluator()
+        try:
+            self.assertEqual(self.where_mismatches(ev), [])
+        finally:
+            ev.close()
+
+    # a rule broken in the text of the expression, and the case that must then differ from project()
+    WHERE_PLANTS = [
+        ("equals of any type", "typeof where[1] === 'string' && ", "", "equals that is a number gives an empty list"),
+        ("case folded", "pick(r, where[0]) === where[1]", "String(pick(r, where[0])).toLowerCase() === where[1].toLowerCase()", "names that differ only by case are not equal"),
+        ("trimmed", "pick(r, where[0]) === where[1]", "String(pick(r, where[0])).trim() === where[1].trim()", "no trimming"),
+        ("the field read as text", "pick(r, where[0]) === where[1]", "String(pick(r, where[0])) === where[1]", "a number is not the text of the number"),
+        ("an inherited name read", "plain(o) && Object.keys(o).includes(k) ? o[k]", "o != null && o[k] !== undefined ? o[k]", "an inherited name is not a field"),
+        ("a non-object read through", "Object.keys(o).includes(k) ? o[k] : undefined", "Object.keys(o).includes(k) ? o[k] : o", "a field that is missing, not a string or reached through a non-object is left out"),
+        ("keep before where", "records.filter((r) =>", "records.map((r) => keep === null ? r : Object.fromEntries(Object.entries(r).filter(([k]) => keep.includes(k)))).filter((r) =>",
+         "where runs before keep, which may cut the field"),
+        ("no filter", "where === null ? records : records.filter(", "records || records.filter(", "only the records of the server stay, in order"),
+    ]
+
+    def test_each_rule_of_where_broken_in_the_expression_changes_a_case(self):
+        ev = n8n_offline.Evaluator()
+        try:
+            for what, old, new, case in self.WHERE_PLANTS:
+                text = self.call_body(generate.generate(self.doc(None, None, "x.server")))
+                self.assertIn(old, text, what)
+                with self.subTest(plant=what):
+                    self.assertIn(case, self.where_mismatches(ev, lambda t: t.replace(old, new)))
         finally:
             ev.close()
 
