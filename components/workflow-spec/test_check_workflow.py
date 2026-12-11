@@ -202,6 +202,11 @@ FIXTURES = {
         "path-in: parts[5] (more).do[1] (inner_keyed) in.records: each.x reads a field of each, which is a loop",
         "path-in: report[0] (report_whole) in: each.x reads a field of each, which is a loop",
         "path-in: report[1] (report_keyed) in.records: each.x reads a field of each, which is a loop"]),
+    # #325: the same field of a loop's value, as the list of a for_each and as a key
+    "path-for-each--loop-field": ("path-for-each", [
+        "path-for-each: parts[4] (over_field) for_each: each.x reads a field of each, which is a loop"]),
+    "path-key--loop-field": ("path-key", [
+        "path-key: parts[4] (keyed) key: each.x reads a field of each, which is a loop"]),
     "path-in--empty-key": ("path-in", ["path-in: parts[1] (a): in has an empty key"]),
     "path-in--newline": ("path-in", ["path-in: parts[1] (a) in: 'window.output\\n' is not a path"]),
     "path-when--not-id": ("path-when", ["path-when: parts[1] (a): when must be an id, got 5", "path-when: parts[2] (b): when must be an id, got 'window\\n'"]),
@@ -644,6 +649,10 @@ PLANTS = [
      lambda entry, in_loop, in_around, by_id: {row[2] for row in cw.WINDMILL_ID_SUFFIXES}, "valid/engine-id"),
     ("path-in", "a field of a loop is read like any readable path (#325)", "read_in",
      lambda path, scope, ctx, where: cw.resolve_path(path, scope, ctx, where, "path-in"), "refused/path-in--loop-field"),
+    ("path-for-each", "a field of a loop is read like any readable path (#325)", "read_path",
+     lambda path, scope, ctx, where, role: cw.resolve_path(path, scope, ctx, where, role), "refused/path-for-each--loop-field"),
+    ("path-key", "a field of a loop is read like any readable path (#325)", "read_path",
+     lambda path, scope, ctx, where, role: cw.resolve_path(path, scope, ctx, where, role), "refused/path-key--loop-field"),
     ("path-in", "an empty key of in is accepted", "check_in", dropping("check_in", "empty key"), "refused/path-in--empty-key"),
     ("path-in", "a path with a trailing newline is accepted", "IDENT", OLD_IDENT, "refused/path-in--newline"),
     ("path-when", "a when that is not text is accepted", "check_when", dropping("check_when", "must be an id"), "refused/path-when--not-id"),

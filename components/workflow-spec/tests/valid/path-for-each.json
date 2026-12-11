@@ -7,7 +7,8 @@
  "parts": [
   {"id": "window", "step": "morning-check-run-window"},
   {"id": "from_step", "for_each": "window.output.items", "as": "a", "do": [{"id": "gate", "step": "collection-health-gate", "in": "a"}]},
-  {"id": "from_input", "for_each": "$run.items", "as": "b", "do": [{"id": "check", "step": "number-check", "in": "b"}]}
+  {"id": "from_input", "for_each": "$run.items", "as": "b", "do": [{"id": "check", "step": "number-check", "in": "b"}]},
+  {"id": "over_loop", "for_each": "from_step", "as": "c", "do": [{"id": "again", "step": "number-check", "in": "c"}]}
  ],
  "report": []
 }

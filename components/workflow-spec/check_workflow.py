@@ -735,11 +735,10 @@ class Context:
         self.input_keys = set(k for k in keys if isinstance(k, str)) if isinstance(keys, list) else set()
 
 
-def read_in(path, scope, ctx, where):
-    """Problems of one path of `in`: resolve_path, and no field read after a loop id (#325). A loop's value is a list of the
-    per-item results, so `each.x` names nothing: one engine sent {} and the other threw, and a key of a map in went missing.
-    The whole loop (`each`) and the item name inside the loop's do (`x`, kind as) are still fine."""
-    role = "path-in"
+def read_path(path, scope, ctx, where, role):
+    """Problems of one path of `in`, `for_each` or `key`: resolve_path, and no field read after a loop id (#325). A loop's value
+    is a list of the per-item results, so `each.x` names nothing: one engine sent {} and the other threw, and a key of a map in
+    went missing. The whole loop (`each`) and the item name inside the loop's do (`x`, kind as) are still fine."""
     found = resolve_path(path, scope, ctx, where, role)
     if found or not isinstance(path, str) or path.startswith("$") or "." not in path:
         return found
@@ -748,6 +747,11 @@ def read_in(path, scope, ctx, where):
         return [reason(role, where, f"{path} reads a field of {root}, which is a loop: its value is a list of the per-item results, "
                                     f"so {path} names nothing. Read {root} whole, or read the item name inside the loop's do list")]
     return found
+
+
+def read_in(path, scope, ctx, where):
+    """Problems of one path of `in` (#325)."""
+    return read_path(path, scope, ctx, where, "path-in")
 
 
 def check_in(entry, where, scope, ctx):
@@ -891,14 +895,14 @@ def check_for_each_path(entry, where, scope, ctx):
     """The list that a for_each loops over is a path to something that ran earlier."""
     if "for_each" not in entry:
         return []
-    return resolve_path(entry["for_each"], scope, ctx, f"{where} for_each", "path-for-each")
+    return read_path(entry["for_each"], scope, ctx, f"{where} for_each", "path-for-each")  # a field of an earlier loop too (#325)
 
 
 def check_key(entry, where, scope, ctx):
     """key is a path of the item (or of what ran before the loop) that names each item's record."""
     if "key" not in entry or "for_each" not in entry:
         return []
-    return resolve_path(entry["key"], scope, ctx, f"{where} key", "path-key")
+    return read_path(entry["key"], scope, ctx, f"{where} key", "path-key")  # a field of an earlier loop too (#325)
 
 
 def check_collect(entry, where):
