@@ -72,7 +72,8 @@ def whole_copy(path):
     trim of #276 (trimmed_copy below then writes what is already there), so this is the comparison file of the four steps."""
     doc = json.loads(off.WORKFLOW.read_text(encoding="utf-8"))
     for section in ("parts", "report"):
-        for entry in doc[section]:
+        # the entries of a loop's do list too: lite-to-gate's `logs` has a `where` (#276) and sits in the servers loop
+        for entry in [e for top in doc[section] for e in (top, *top.get("do", ()))]:
             given = entry.get("in")
             if not isinstance(given, dict):
                 continue
