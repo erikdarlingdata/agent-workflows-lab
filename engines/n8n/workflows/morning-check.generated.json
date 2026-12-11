@@ -48,6 +48,12 @@
               "name": "trigger",
               "value": "schedule",
               "type": "string"
+            },
+            {
+              "id": "f9cba08f-1e7d-53fe-b54e-b764410bc452",
+              "name": "body",
+              "value": "={{ {\"window_hours\": 12} }}",
+              "type": "object"
             }
           ]
         },
