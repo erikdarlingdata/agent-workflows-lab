@@ -100,12 +100,15 @@ SERVER_FILTER_TOOLS = ("get_collector_schedules",)
 # The tools whose tools.json lists every parameter Lite's tool takes, so that Lite's McpUnknownArgumentGuard.Refuse can be
 # mirrored for them: a key that is not one of the listed parameters is refused (#197). The other tools list fewer
 # parameters than Lite's (limit, database_name and others), so a refusal there would turn away an argument Lite accepts.
-UNKNOWN_ARGUMENT_TOOLS = ("get_query_store_duration_trend", "get_query_duration_trend")
+# get_object_locking is here since its tools.json lists server_name, limit and database_name as Lite's tool does, and Lite reads no
+# window for it, so a call that sends hours_back or as_of gets Lite's refusal (#323).
+UNKNOWN_ARGUMENT_TOOLS = ("get_query_store_duration_trend", "get_query_duration_trend", "get_object_locking")
 # The two trends of every query on a server (#197, #204): Lite sums across every query, so they take no query_id, and the night
 # holds each one over every database and at one width, the hour (the points of the recording are one for each hour).
-ALL_QUERY_TREND_TOOLS = UNKNOWN_ARGUMENT_TOOLS
+ALL_QUERY_TREND_TOOLS = ("get_query_store_duration_trend", "get_query_duration_trend")
 ALL_QUERY_TREND_BUCKET = 60
-MAX_HOURS_BACK = 168  # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
+MAX_TOP = 1000  # Lite's McpHelpers.MaxTop, the ceiling of ValidateTop for a limit
+MAX_HOURS_BACK = 168 # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
 INT_TEXT = re.compile(r"[+-]?[0-9]+", re.ASCII)
 INT_MIN, INT_MAX = -2**31, 2**31 - 1
 # The integer parameters that Lite declares as int? (a null is read as the default): every bucket_minutes, and these. The rest of
@@ -1455,6 +1458,13 @@ class Replay:
                 return refusal("wait_type", "wait_type must be text.")
         if (text := self.pick_server(name, arguments)[1]) is not None:
             return text
+        limit = arguments.get("limit")
+        if name == "get_object_locking" and isinstance(limit, int) and not isinstance(limit, bool):
+            # Lite asks McpHelpers.ValidateTop after it resolves the server and before it reads (#323): 1 to MaxTop.
+            if limit <= 0:
+                return refusal("limit", f"Invalid limit value '{limit}'. Must be a positive integer (1-{MAX_TOP}).")
+            if limit > MAX_TOP:
+                return refusal("limit", f"limit value '{limit}' exceeds maximum of {MAX_TOP}. Use a smaller value.")
         if name == "get_query_duration_trend":
             # This tool asks ValidateWindow with the same 168-hour ceiling first (McpQueryTools), then the width (#123).
             if (text := hours_back_refusal(arguments.get("hours_back"))) is not None:
@@ -1501,8 +1511,32 @@ class Replay:
             text = f"no recording of {name} for server {server if server is not None else NO_SERVER} in night {self.night}: {why}"
             result = {"content": [{"type": "text", "text": text}], "isError": True}
         else:
-            result = {"content": [{"type": "text", "text": self.with_read_time(name, text)}], "isError": False}
+            result = {"content": [{"type": "text", "text": self.with_read_time(name, self.object_locking_page(name, text, arguments))}],
+                      "isError": False}
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+    @staticmethod
+    def object_locking_page(name, text, arguments):
+        """The recorded get_object_locking answer as Lite filters it (#323): `database_name` keeps the rows of that database (a
+        blank is no filter), and a filter that leaves no row answers Lite's `empty` status. `limit` is accepted and not applied: the
+        nights hold one object row for a server, so a cap of 1 or more keeps every row (a limit Lite's ValidateTop refuses is
+        refused before this, in `refused`). Any other tool, and an answer that holds no `objects` list, is given as recorded."""
+        if name != "get_object_locking":
+            return text
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            return text
+        rows = doc.get("objects") if isinstance(doc, dict) else None
+        if not isinstance(rows, list):
+            return text
+        database = arguments.get("database_name")
+        if isinstance(database, str) and not dotnet_blank(database):
+            rows = [r for r in rows if isinstance(r, dict) and r.get("database_name") == database]
+            if not rows:
+                return json.dumps({"status": "empty", "message": f"No lock/latch contention in database '{database}' at the latest snapshot.",
+                                   "hints": {}})
+        return text if rows == doc["objects"] else json.dumps({**doc, "objects": rows})
 
     def log_in_window(self, name, text, arguments):
         """The text of get_collection_log for a window inside the night's window, when log_windows is on, else None (#147 part 9a).

@@ -225,13 +225,21 @@
   },
   {
    "name": "get_object_locking",
-   "description": "The objects with lock waits in a window.",
+   "description": "The objects with lock waits, from the latest daily snapshot (not a window), top contended objects first.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "server_name": {
       "type": "string",
-      "description": "The server name, as list_servers gives it."
+      "description": "Server name or display name."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Maximum rows to return. Default 75."
+     },
+     "database_name": {
+      "type": "string",
+      "description": "Limit to one database. Omit for all databases."
      }
     },
     "required": []

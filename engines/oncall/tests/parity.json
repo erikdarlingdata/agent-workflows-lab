@@ -304,8 +304,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -517,8 +515,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -1491,8 +1487,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -1832,8 +1826,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -2331,8 +2323,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -2544,8 +2534,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -3427,8 +3415,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -3569,8 +3555,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -4042,8 +4026,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -4255,8 +4237,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -5229,8 +5209,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -5557,8 +5535,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -5778,8 +5754,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -6760,8 +6734,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -6951,13 +6923,10 @@
        },
        {
         "input": {
-         "as_of": "2026-02-03T14:21:00.000000Z",
-         "hours_back": 1,
          "server_name": "lab-f"
         },
         "is_error": false,
         "result": {
-         "hours_back": 1,
          "objects": [
           {
            "database_name": "StackOverflow2013",
@@ -7124,13 +7093,10 @@
         },
         {
          "input": {
-          "as_of": "2026-02-03T14:21:00.000000Z",
-          "hours_back": 1,
           "server_name": "lab-f"
          },
          "is_error": false,
          "result": {
-          "hours_back": 1,
           "objects": [
            {
             "database_name": "StackOverflow2013",
@@ -7461,13 +7427,10 @@
         },
         {
          "input": {
-          "as_of": "2026-02-03T14:21:00.000000Z",
-          "hours_back": 1,
           "server_name": "lab-f"
          },
          "is_error": false,
          "result": {
-          "hours_back": 1,
           "objects": [
            {
             "database_name": "StackOverflow2013",
@@ -7719,8 +7682,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -7946,13 +7907,10 @@
         },
         {
          "input": {
-          "as_of": "2026-02-03T14:21:00.000000Z",
-          "hours_back": 1,
           "server_name": "lab-f"
          },
          "is_error": false,
          "result": {
-          "hours_back": 1,
           "objects": [
            {
             "database_name": "StackOverflow2013",
@@ -8348,8 +8306,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -8562,8 +8518,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -9437,8 +9391,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -9708,8 +9660,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -9921,8 +9871,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -10895,8 +10843,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -11086,13 +11032,10 @@
        },
        {
         "input": {
-         "as_of": "2026-02-03T14:21:00.000000Z",
-         "hours_back": 1,
          "server_name": "lab-f"
         },
         "is_error": false,
         "result": {
-         "hours_back": 1,
          "objects": [
           {
            "database_name": "StackOverflow2013",
@@ -11259,13 +11202,10 @@
         },
         {
          "input": {
-          "as_of": "2026-02-03T14:21:00.000000Z",
-          "hours_back": 1,
           "server_name": "lab-f"
          },
          "is_error": false,
          "result": {
-          "hours_back": 1,
           "objects": [
            {
             "database_name": "StackOverflow2013",
@@ -11596,13 +11536,10 @@
         },
         {
          "input": {
-          "as_of": "2026-02-03T14:21:00.000000Z",
-          "hours_back": 1,
           "server_name": "lab-f"
          },
          "is_error": false,
          "result": {
-          "hours_back": 1,
           "objects": [
            {
             "database_name": "StackOverflow2013",
@@ -11846,8 +11783,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -12073,13 +12008,10 @@
         },
         {
          "input": {
-          "as_of": "2026-02-03T14:21:00.000000Z",
-          "hours_back": 1,
           "server_name": "lab-f"
          },
          "is_error": false,
          "result": {
-          "hours_back": 1,
           "objects": [
            {
             "database_name": "StackOverflow2013",
@@ -12553,8 +12485,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -12766,8 +12696,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -13740,8 +13668,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -13931,13 +13857,10 @@
        },
        {
         "input": {
-         "as_of": "2026-02-03T14:21:00.000000Z",
-         "hours_back": 1,
          "server_name": "lab-f"
         },
         "is_error": false,
         "result": {
-         "hours_back": 1,
          "objects": [
           {
            "database_name": "StackOverflow2013",
@@ -14104,13 +14027,10 @@
         },
         {
          "input": {
-          "as_of": "2026-02-03T14:21:00.000000Z",
-          "hours_back": 1,
           "server_name": "lab-f"
          },
          "is_error": false,
          "result": {
-          "hours_back": 1,
           "objects": [
            {
             "database_name": "StackOverflow2013",
@@ -14441,13 +14361,10 @@
         },
         {
          "input": {
-          "as_of": "2026-02-03T14:21:00.000000Z",
-          "hours_back": 1,
           "server_name": "lab-f"
          },
          "is_error": false,
          "result": {
-          "hours_back": 1,
           "objects": [
            {
             "database_name": "StackOverflow2013",
@@ -14680,8 +14597,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -14907,13 +14822,10 @@
         },
         {
          "input": {
-          "as_of": "2026-02-03T14:21:00.000000Z",
-          "hours_back": 1,
           "server_name": "lab-f"
          },
          "is_error": false,
          "result": {
-          "hours_back": 1,
           "objects": [
            {
             "database_name": "StackOverflow2013",
@@ -15297,8 +15209,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
@@ -15510,8 +15420,6 @@
          },
          {
           "arguments": {
-           "as_of": "2026-02-03T14:21:00.000000Z",
-           "hours_back": 1,
            "server_name": "lab-f"
           },
           "tool": "get_object_locking",
