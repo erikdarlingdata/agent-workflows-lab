@@ -122,8 +122,9 @@ TIMED_OUT = {"exit_code": None, "output": None, "stderr_tail": "", "error": "ste
 
 
 KNOWN_TYPE_VERSIONS = {"@n8n/n8n-nodes-langchain.mcpClient": 1.1, "n8n-nodes-base.aggregate": 1, "n8n-nodes-base.httpRequest": 4.2,
-                       "n8n-nodes-base.if": 2.2, "n8n-nodes-base.scheduleTrigger": 1.2, "n8n-nodes-base.set": 3.4,
-                       "n8n-nodes-base.splitInBatches": 3, "n8n-nodes-base.splitOut": 1, "n8n-nodes-base.webhook": 2}
+                       "n8n-nodes-base.if": 2.2, "n8n-nodes-base.noOp": 1, "n8n-nodes-base.scheduleTrigger": 1.2, "n8n-nodes-base.set": 3.4,
+                       "n8n-nodes-base.splitInBatches": 3, "n8n-nodes-base.splitOut": 1, "n8n-nodes-base.stopAndError": 1,
+                       "n8n-nodes-base.webhook": 2}
 # The offline run evaluates each expression in `node`, where process and require exist. The expression of n8n runs in a sandbox
 # that has neither, so the offline run would pass a node that fails in n8n.
 SANDBOX_NAME = re.compile(r"\b(process|require)\b")

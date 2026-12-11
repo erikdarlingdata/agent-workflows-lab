@@ -353,7 +353,7 @@ def schedule_problem(name, export=None):
     if window.get("started_by") != "schedule":
         problem = problem or f"{name}: the run window answers started_by {window.get('started_by')!r}, not schedule"
     starts = [e["call"] for e in got["ledger"] if e["call"]["call"] == "start_run"]
-    wanted = str(window.get("scheduled_for")).replace("Z", "+00:00")
+    wanted = window.get("scheduled_for")
     if len(starts) != 1 or starts[0].get("started_by") != "schedule" or starts[0].get("scheduled_for") != wanted:
         problem = problem or f"{name}: the start_run body needs started_by schedule and scheduled_for {wanted}: {starts}"
     return problem or first_difference(for_file(without_collectors(want)), for_file(as_manual(got))) or order_problem(order)
@@ -377,17 +377,17 @@ def without_change_key(body):
     return body
 
 
-# Not a row of parity.json: a claim that is refused as bad input (the body has no change_key) on a night with two ready sets. The set ends
-# with the word bad_input and the run does not go on to the second set. The row is the reference driver's own, run live.
+# Not a row of parity.json: a claim that is refused as bad input (the body has no change_key) on a night with two ready sets. The run ends
+# with the word bad_input and run status failed. The row is the reference driver's own, run live.
 CLAIM_BAD_INPUT = d.Case("claim-bad-input", mutate=d.with_trace_flag("2026-03-09T20:00:00.0000000Z"), body_edit=("change-review-claim", without_change_key))
 
 
 def claim_bad_input_problem(export=None):
-    got, order = play(export or EXPORT, CLAIM_BAD_INPUT)
-    claims = [c for c in got["calls"] if c["step"] == "change-review-claim"]
-    if len(claims) != 1:
-        return f"a claim that answers bad_input ends the run: {len(claims)} claim calls were made, not 1"
-    return trigger_problem("webhook") or first_difference(for_file(d.play(CLAIM_BAD_INPUT)), for_file(got)) or order_problem(order)
+    got, order = play(export or EXPORT, CLAIM_BAD_INPUT)  # the body edit takes the change_key out of each claim, so both sets are refused
+    want = d.play(CLAIM_BAD_INPUT)
+    if (want["outcome"], want["run_status"]) != ("bad_input", "failed"):
+        return f"the reference driver ends {(want['outcome'], want['run_status'])}, and the case needs bad_input and failed"
+    return trigger_problem("webhook") or first_difference(for_file(want), for_file(got)) or order_problem(order)
 
 
 def static_problems(export):
