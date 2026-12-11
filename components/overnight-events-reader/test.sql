@@ -5029,6 +5029,7 @@ WITH
         @xo_cur datetime2(3) = NULL,
         @xo_start datetime2(3) = NULL,
         @xo_mode integer = NULL,
+        @xo_cur_oldest datetime2(3) = NULL,
         @xo_note nvarchar(1200) = NULL;
 
     IF (LEN(@xr_def) - LEN(REPLACE(@xr_def, @xo_marker_name, N''))) / LEN(@xo_marker_name) < 1
@@ -5194,16 +5195,112 @@ WITH
     SELECT
         @xo_expected = REPLACE(CONVERT(varchar(23), @xo_first_oldest, 121), ' ', 'T') + '+00:00';
 
+    /*
+    The window starts before every event of the files, so the part is not_collected and covered
+    from the later of the oldest event of the files and the start of the session (#123). The
+    session was restarted to make the files, and its start by the rule of the reader can read
+    later than the oldest event of the first file, so the test reads the start as the checks
+    below do (#oer_test_expected_start) and expects:
+      mode 0, the start is before the oldest event of the first file: that oldest event;
+      mode 1, the start is more than 250 ms after it: the start, within 250 ms;
+      mode 3, between the two (from 20 ms before to 250 ms after): either answer;
+      mode 2, the start cannot be read by the rule: only the status is checked, with a SKIP line.
+    What the check is for stays: the reader reads the oldest file of the run and not only the file
+    written to now. A reader that takes the oldest event of the current file (plant 56) states the
+    current file's oldest event, which is seconds after both answers above, so it fails here
+    whenever the two can be told apart. Where the later of the start and the first oldest event
+    is within 250 ms of the oldest event of the current file, they cannot be, and the test prints
+    a SKIP line for that part.
+    */
+    SELECT TOP (1)
+        @xo_cur_oldest = o.oldest_utc
+    FROM
+    (
+        SELECT
+            oldest_utc = CONVERT(datetime2(3), MIN(f.timestamp_utc)),
+            made = TRY_CONVERT(bigint, REPLACE(RIGHT(f.file_name, CHARINDEX(N'_', REVERSE(f.file_name)) - 1), N'.xel', N''))
+        FROM sys.fn_xe_file_target_read_file(@xo_pattern, NULL, NULL, NULL) AS f
+        GROUP BY
+            f.file_name
+    ) AS o
+    ORDER BY
+        o.made DESC;
+
+    EXECUTE #oer_test_expected_start
+        @session = N'oer_test_order',
+        @create_utc = @xo_create OUTPUT,
+        @gain_ms = @xo_gain_ms OUTPUT,
+        @c_utc = @xo_c OUTPUT,
+        @file_utc = @xo_cur OUTPUT,
+        @start_utc = @xo_start OUTPUT;
+
+    SELECT
+        @xo_mode =
+            CASE
+                WHEN @xo_start IS NULL
+                OR @xo_cur IS NULL
+                OR @xo_gain_ms IS NULL
+                OR (@xo_c IS NOT NULL AND @xo_c > DATEADD(MILLISECOND, -250, @xo_cur))
+                THEN 2
+                WHEN @xo_start > DATEADD(MILLISECOND, 250, @xo_first_oldest) THEN 1
+                WHEN @xo_start > DATEADD(MILLISECOND, -20, @xo_first_oldest) THEN 3
+                ELSE 0
+            END,
+        @xo_covered = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23), 126);
+
+    IF @xo_mode = 2
+    BEGIN
+        SELECT
+            @skipped += 1;
+
+        RAISERROR(N'SKIP case 25: the oldest time of the deadlock part is checked on its status only: the start by the rule cannot be told from a start floored at the current file here (no time zone name, or c within 250 ms of that file)', 0, 1) WITH NOWAIT;
+    END;
+
     IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
-    OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xo_expected
+    OR (@xo_mode = 0 AND ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xo_expected)
+    OR (@xo_mode = 1 AND ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_covered, @xo_start)), 2000000) > 250)
+    OR (@xo_mode = 3
+        AND ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xo_expected
+        AND ISNULL(ABS(DATEDIFF_BIG(MILLISECOND, @xo_covered, @xo_start)), 2000000) > 250)
     BEGIN
         SELECT
             @fail_message =
-                N'case 25: the deadlock part did not take its oldest time from the first file made (status ' +
+                N'case 25: the deadlock part did not take its oldest time from the first file made, or the start of the session if that is later (status ' +
                 ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'missing') +
-                N', covered_from expected ' + @xo_expected +
+                N', covered_from expected ' +
+                CASE
+                    WHEN @xo_mode = 1 THEN N'the start by the rule ' + ISNULL(CONVERT(varchar(23), @xo_start, 121), N'missing')
+                    WHEN @xo_mode = 3 THEN @xo_expected + N' or the start by the rule ' + ISNULL(CONVERT(varchar(23), @xo_start, 121), N'missing') + N' within 250 ms'
+                    ELSE @xo_expected
+                END +
                 N', got ' + ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') +
                 N', oldest event of all the files ' + REPLACE(CONVERT(varchar(23), @xo_true_oldest, 121), ' ', 'T') + '+00:00' + N').';
+
+        THROW 51252, @fail_message, 1;
+    END;
+
+    IF @xo_mode = 2
+    OR @xo_cur_oldest IS NULL
+    OR ABS(DATEDIFF_BIG(MILLISECOND, CASE WHEN @xo_start > @xo_first_oldest THEN @xo_start ELSE @xo_first_oldest END, @xo_cur_oldest)) <= 250
+    BEGIN
+        IF @xo_mode <> 2
+        BEGIN
+            SELECT
+                @skipped += 1;
+
+            RAISERROR(N'SKIP case 25: whether the deadlock part reads the oldest file of the run is not checked: the later of the start and the oldest event of the first file is within 250 ms of the oldest event of the file written to now, so the two cannot be told apart here', 0, 1) WITH NOWAIT;
+        END;
+    END;
+    ELSE
+    IF ABS(DATEDIFF_BIG(MILLISECOND, @xo_covered, @xo_cur_oldest)) <= 250
+    BEGIN
+        SELECT
+            @fail_message =
+                N'case 25: the deadlock part took its oldest time from the file written to now, not from the first file made (covered_from ' +
+                ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'missing') +
+                N', oldest event of the file written to now ' + REPLACE(CONVERT(varchar(23), @xo_cur_oldest, 121), ' ', 'T') + '+00:00' +
+                N', oldest event of the first file ' + REPLACE(CONVERT(varchar(23), @xo_first_oldest, 121), ' ', 'T') + '+00:00' +
+                N', start by the rule ' + ISNULL(CONVERT(varchar(23), @xo_start, 121), N'missing') + N').';
 
         THROW 51252, @fail_message, 1;
     END;
@@ -6107,8 +6204,25 @@ WITH
         SELECT
             @xf_expected = REPLACE(CONVERT(varchar(23), @xr_oldest, 121), ' ', 'T') + '+00:00';
 
+        /* covered_from is the later of the oldest event and the start of system_health, read by the rule of the reader, as in case 6 (#123) */
+        EXECUTE #oer_test_expected_start
+            @session = N'system_health',
+            @create_utc = @dr_create OUTPUT,
+            @gain_ms = @dr_gain OUTPUT,
+            @c_utc = @dr_cand OUTPUT,
+            @file_utc = @dr_name_utc OUTPUT,
+            @start_utc = @dr_start OUTPUT;
+
         IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
-        OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xf_expected
+        OR NOT
+        (
+            ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') = @xf_expected
+            OR
+            (
+                @dr_start > @xr_oldest
+                AND ABS(DATEDIFF_BIG(MILLISECOND, TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23), 126), @dr_start)) <= 1000
+            )
+        )
         BEGIN
             SELECT
                 @fail_message =
@@ -6403,7 +6517,28 @@ WITH
     SELECT
         @xc_expected = REPLACE(CONVERT(varchar(23), @xc_own_oldest, 121), ' ', 'T') + '+00:00';
 
-    IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xc_expected
+    /*
+    covered_from is the later of the oldest event of the own session and the start of that session
+    (#123): the event of the other session is before both, so it still cannot be the answer. The start
+    is read by the rule of the reader and accepted within 1 second, as in case 6.
+    */
+    EXECUTE #oer_test_expected_start
+        @session = N'oer_test_own',
+        @create_utc = @dr_create OUTPUT,
+        @gain_ms = @dr_gain OUTPUT,
+        @c_utc = @dr_cand OUTPUT,
+        @file_utc = @dr_name_utc OUTPUT,
+        @start_utc = @dr_start OUTPUT;
+
+    IF NOT
+    (
+        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') = @xc_expected
+        OR
+        (
+            @dr_start > @xc_own_oldest
+            AND ABS(DATEDIFF_BIG(MILLISECOND, TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23), 126), @dr_start)) <= 1000
+        )
+    )
     BEGIN
         SELECT
             @fail_message =
@@ -6885,8 +7020,31 @@ WITH
     SELECT
         @xn_expected = REPLACE(CONVERT(varchar(23), @xn_oldest, 121), ' ', 'T') + '+00:00';
 
+    /*
+    covered_from is the later of the oldest event and the start of the session (#123). The session
+    writes its 1500 events as soon as it starts, so its start by the rule of the reader (create_time
+    plus the gain of the tick count) can read later than its oldest event. The start is read here
+    by that rule, once, for this check and the filtered read below (the checks with a shift of 1000
+    ms or 2000 ms are later than the start), and accepted within 1 second.
+    */
+    EXECUTE #oer_test_expected_start
+        @session = N'oer_test_none',
+        @create_utc = @dr_create OUTPUT,
+        @gain_ms = @dr_gain OUTPUT,
+        @c_utc = @dr_cand OUTPUT,
+        @file_utc = @dr_name_utc OUTPUT,
+        @start_utc = @dr_start OUTPUT;
+
     IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
-    OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xn_expected
+    OR NOT
+    (
+        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') = @xn_expected
+        OR
+        (
+            @dr_start > @xn_oldest
+            AND ABS(DATEDIFF_BIG(MILLISECOND, TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23), 126), @dr_start)) <= 1000
+        )
+    )
     BEGIN
         SELECT
             @fail_message =
@@ -7050,8 +7208,17 @@ WITH
     SELECT
         @xn_expected = REPLACE(CONVERT(varchar(23), CONVERT(datetime2(3), DATEADD(MILLISECOND, CONVERT(integer, @xn_kept), @xn_oldest7)), 121), ' ', 'T') + '+00:00';
 
+    /* The later of that time and the start of the session read at the first check of this case (#123), the start within 1 second */
     IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
-    OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xn_expected
+    OR NOT
+    (
+        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') = @xn_expected
+        OR
+        (
+            @dr_start > CONVERT(datetime2(3), DATEADD(MILLISECOND, CONVERT(integer, @xn_kept), @xn_oldest7))
+            AND ABS(DATEDIFF_BIG(MILLISECOND, TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23), 126), @dr_start)) <= 1000
+        )
+    )
     BEGIN
         SELECT
             @fail_message =
