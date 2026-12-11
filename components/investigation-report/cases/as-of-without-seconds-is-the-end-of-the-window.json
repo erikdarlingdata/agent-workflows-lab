@@ -114,7 +114,7 @@
     "evidence": [
       [
         "get_blocked_process_reports",
-        "reports_returned=3",
+        "wait_seconds=12",
         "verified"
       ],
       [
