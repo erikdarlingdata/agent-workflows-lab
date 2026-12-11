@@ -2175,21 +2175,47 @@ class Checks(unittest.TestCase):
             self.assertIn(name, CHECKS)
 
 
+# The planted defects run in DEFECT_PARTS files, each every DEFECT_PARTS-th one by its index (#343), so that no file runs long on
+# Windows (the same split as the plants of the Windmill push check, #720). If the parts grow long, raise DEFECT_PARTS and add
+# one test_ledger_step_plants_<k>.py of 20 lines like the others: PlantedDefects fails when the files are not the parts 1 to DEFECT_PARTS.
+DEFECT_PARTS = 3
+DEFECT_FILE = re.compile(r"test_ledger_step_plants_(\d+)\.py")
+
+
+def defects_of_part(path):
+    """The defects of DEFECTS that the plants file at the path runs: part k, from the k in the file's name, is every DEFECT_PARTS-th
+    defect from the index k - 1. A file that is not named for a part has none, which makes its case fail."""
+    found = DEFECT_FILE.fullmatch(Path(path).name)
+    return DEFECTS[int(found.group(1)) - 1::DEFECT_PARTS] if found else []
+
+
+def check_planted_defects(test, defects):
+    """Each defect of the list (DEFECTS, or one part of it) must fail the check that it names."""
+    for description, target, replacement, check in defects:
+        with test.subTest(defect=description):
+            test.assertIn(check, CHECKS)
+            owner, name = target if isinstance(target, tuple) else (ledger_step, target)
+            with mock.patch.object(owner, name, replacement):
+                try:
+                    found = CHECKS[check]()
+                finally:
+                    os.environ.pop(ledger_step.PASSWORD_ENV, None)
+            test.assertTrue(found, f"the planted defect '{description}' passed {check}")
+
+
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
         self.assertEqual(len(DEFECTS), 124)  # 107 on main before this branch, 6 of change review, 3 of the n8n on-call part, 2 of GW33, 5 of report_outcomes, 1 of #123
 
-    def test_each_planted_defect_fails_the_check_it_names(self):
-        for description, target, replacement, check in DEFECTS:
-            with self.subTest(defect=description):
-                self.assertIn(check, CHECKS)
-                owner, name = target if isinstance(target, tuple) else (ledger_step, target)
-                with mock.patch.object(owner, name, replacement):
-                    try:
-                        found = CHECKS[check]()
-                    finally:
-                        os.environ.pop(ledger_step.PASSWORD_ENV, None)
-                self.assertTrue(found, f"the planted defect '{description}' passed {check}")
+    def test_the_plants_files_beside_this_one_are_the_parts_one_to_the_last_once_each(self):
+        numbers = sorted(int(found.group(1)) for found in (DEFECT_FILE.fullmatch(p.name) for p in HERE.iterdir()) if found)
+        self.assertEqual(numbers, list(range(1, DEFECT_PARTS + 1)))
+
+    def test_the_parts_run_every_planted_defect_once_and_a_file_that_is_no_part_runs_none(self):
+        ran = [defect for k in range(1, DEFECT_PARTS + 1) for defect in defects_of_part(HERE / f"test_ledger_step_plants_{k}.py")]
+        self.assertEqual(len(ran), len(DEFECTS))
+        self.assertEqual(sorted(map(id, ran)), sorted(map(id, DEFECTS)))
+        self.assertEqual(defects_of_part(HERE / "test_ledger_step_plants_x.py"), [])
 
 
 @unittest.skipUnless(os.name == "nt", "the step before sqlcmd is a line for cmd.exe, so it runs only where cmd.exe is")
