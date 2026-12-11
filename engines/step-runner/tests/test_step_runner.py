@@ -1690,6 +1690,49 @@ class ApprovalCheckResumeStep(unittest.TestCase):
                 self.assertNotIn("jwt_payload", doc["output"])
 
 
+class StepThatDoesNotReadItsBody(unittest.TestCase):
+    """#338: on Windows the runner's write of a body over the pipe's buffer blocked before the limit was applied, so a step that
+    never reads its input was never killed. Each case runs in a thread with a join time, so the old code fails the case and
+    does not hang the file. A held step ends by itself after 30 s, so a failed case leaves no process behind."""
+
+    BODY_LIMIT = 70 * 1024
+
+    def run_in_thread(self, command, body, timeout_seconds, join_seconds):
+        step = {"command": ["python", "-c", command], "timeout_seconds": timeout_seconds}
+        answer = {}
+
+        def go():
+            answer["result"] = step_runner.run_step(step, "unread", body, HERE)
+
+        started = time.monotonic()
+        thread = threading.Thread(target=go, daemon=True)
+        thread.start()
+        thread.join(join_seconds)
+        self.assertFalse(thread.is_alive(), f"run_step did not answer within {join_seconds} s: the limit of the step was not applied")
+        return answer["result"], time.monotonic() - started
+
+    def test_a_step_that_never_reads_a_70_kb_body_answers_504_at_its_limit(self):
+        limit = 1 + step_runner.KILL_WAIT_SECONDS
+        (status, doc), elapsed = self.run_in_thread("import time; time.sleep(30)", b"x" * self.BODY_LIMIT, 1, limit + 5)
+        self.assertEqual(status, 504)
+        self.assertIn("timed out after 1 s", doc["error"])
+        self.assertIsNone(doc["exit_code"])
+        self.assertLess(elapsed, limit)
+
+    def test_a_step_that_reads_a_5_mb_body_gets_all_of_it(self):
+        size = 5 * 1024 * 1024
+        command = "import sys, json; print(json.dumps({'status': 'ok', 'continue': True, 'length': len(sys.stdin.buffer.read())}))"
+        (status, doc), _ = self.run_in_thread(command, b"x" * size, 60, 60)
+        self.assertEqual(status, 200)
+        self.assertEqual(doc["output"]["length"], size)
+
+    def test_a_step_that_exits_at_once_without_reading_a_70_kb_body_answers_with_its_own_exit(self):
+        (status, doc), _ = self.run_in_thread("import sys; sys.exit(3)", b"x" * self.BODY_LIMIT, 60, 30)
+        self.assertEqual(status, 200)
+        self.assertEqual(doc["exit_code"], 3)
+        self.assertEqual(doc["status"], "error")
+
+
 class MissingFiles(unittest.TestCase):
     """The files a step needs are looked for where the step reads them, and a file that is not there is named (#216)."""
 

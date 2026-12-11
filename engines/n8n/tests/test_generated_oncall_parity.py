@@ -99,9 +99,7 @@ def make_run_flow(seen_order, timed_out=(), start=START):
                 (env["models"] / f"{body['finding']['id']}.json").write_text(json.dumps(model(body["finding"])), encoding="utf-8")
             step_def = env["steps"][name]
             if name in timed_out:
-                # reads its body first, as test_oncall_parity's held step does: on Windows a body over the pipe's buffer that is never read
-                # keeps the runner from answering its 504 at the limit
-                step_def = {**step_def, "command": ["python", "-c", "import sys, threading; sys.stdin.buffer.read(); threading.Event().wait()"],
+                step_def = {**step_def, "command": ["python", "-c", "import threading; threading.Event().wait()"],
                             "timeout_seconds": 1}
             # a status other than 200 is no stop of the run: the HTTP Request node has Never Error and reads the body as the answer
             http_status, doc = d.step_runner.run_step(step_def, name, json.dumps(body).encode("utf-8"), d.ROOT,
