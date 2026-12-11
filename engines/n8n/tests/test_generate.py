@@ -1601,16 +1601,16 @@ class TrimmedLoops(unittest.TestCase):
     # The `where` of the form (#276): (name, the records of the loop, keep, drop, the field, what `w.status` holds (MISSING for no key)).
     # Each is one rule of project_records.py, and the same case is pinned by the reference, the interpreter and the Windmill flow.
     MISSING = object()
-    SERVERS = [{"x": {"server": "lab-a"}, "n": 1}, {"x": {"server": "lab-b"}, "n": 2}, {"x": {"server": "lab-a"}, "n": 3}]
+    SERVERS = [{"x": {"server": "lab-a"}, "a": 1}, {"x": {"server": "lab-b"}, "a": 2}, {"x": {"server": "lab-a"}, "a": 3}]
     WHERE_CASES = [
         ("only the records of the server stay, in order", SERVERS, None, None, "x.server", "lab-a"),
-        ("two records of one exact name are both kept", SERVERS, ["n"], None, "x.server", "lab-a"),
+        ("two records of one exact name are both kept", SERVERS, ["a"], None, "x.server", "lab-a"),
         ("a server with no record gives an empty list", SERVERS, None, None, "x.server", "lab-z"),
         ("names that differ only by case are not equal", [{"x": {"server": "LAB-A"}}, {"x": {"server": "lab-a"}}], None, None, "x.server", "lab-a"),
         ("no trimming", [{"x": {"server": "lab-a "}}, {"x": {"server": " lab-a"}}, {"x": {"server": "lab-a"}}], None, None, "x.server", "lab-a"),
         ("a record that is not an object is left out", ["lab-a", 5, None, [{"server": "lab-a"}], True, {"x": {"server": "lab-a"}}], None, None, "x.server", "lab-a"),
         ("a field that is missing, not a string or reached through a non-object is left out",
-         [{"x": {}}, {"x": {"server": 5}}, {"x": {"server": None}}, {"x": "lab-a"}, {"x": ["lab-a"]}, {"x": {"server": ["lab-a"]}}, {"n": 1},
+         [{"x": {}}, {"x": {"server": 5}}, {"x": {"server": None}}, {"x": "lab-a"}, {"x": ["lab-a"]}, {"x": {"server": ["lab-a"]}}, {"a": 1},
           {"x": {"server": "lab-a"}}], None, None, "x.server", "lab-a"),
         ("a number is not the text of the number", [{"x": {"server": 5}}, {"x": {"server": "5"}}], None, None, "x.server", "5"),
         ("equals that is a number gives an empty list", [{"x": {"server": 5}}, {"x": {"server": "5"}}], None, None, "x.server", 5),
@@ -1618,8 +1618,8 @@ class TrimmedLoops(unittest.TestCase):
         ("equals that does not resolve gives an empty list", [{"x": {"server": "lab-a"}}, {"x": {"server": None}}], None, None, "x.server", MISSING),
         ("a field of three names", [{"x": {"a": {"b": "lab-a"}}}, {"x": {"a": {"b": "lab-b"}}}, {"x": {"a": "lab-a"}}], None, None, "x.a.b", "lab-a"),
         ("an inherited name is not a field", [{"x": {}}, {"x": "abc"}], None, None, "x.constructor.name", "Object"),
-        ("where runs before keep, which may cut the field", [{"x": {"server": "lab-a"}, "n": 1}, {"x": {"server": "lab-b"}, "n": 2}], ["n"], None, "x.server", "lab-a"),
-        ("where runs before drop, which may cut the field", [{"x": {"server": "lab-a"}, "n": 1}, {"x": {"server": "lab-b"}, "n": 2}], None, ["x.server"], "x.server", "lab-a"),
+        ("where runs before keep, which may cut the field", [{"x": {"server": "lab-a"}, "a": 1}, {"x": {"server": "lab-b"}, "a": 2}], ["a"], None, "x.server", "lab-a"),
+        ("where runs before drop, which may cut the field", [{"x": {"server": "lab-a"}, "a": 1}, {"x": {"server": "lab-b"}, "a": 2}], None, ["x.server"], "x.server", "lab-a"),
         ("a stopped read that kept its row stays", [{"x": {"server": "lab-a"}, "a": None}, {"x": {"server": "lab-b"}, "a": None}], ["x"], None, "x.server", "lab-a"),
         ("an empty list", [], None, None, "x.server", "lab-a"),
     ]
