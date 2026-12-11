@@ -65,6 +65,8 @@ sys.path.insert(0, str(ROOT / "components" / "workflow-spec"))
 import check_workflow  # noqa: E402  (the checker: an engine part reads a file only after it answers continue true)
 
 RUNNER_URL = "http://host.docker.internal:5199/steps/"
+# A plain webhook path: words joined by single slashes (the rule of webhook_path_problems in tests/test_generate.py)
+WEBHOOK_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9_-]+)*")
 # The runner's own default max_body_bytes (step_runner.DEFAULT_MAX_BODY_BYTES, and the interpreter's MAX_BODY_BYTES): a call whose
 # body is over it is not made, and the step stops with status error and outcome body_too_large (#212). A body of exactly this many
 # bytes is sent, as the runner refuses only `length > max_body_bytes`. generate(doc, max_body_bytes=...) states another limit.
@@ -274,8 +276,9 @@ class Builder:
         if self.kinds.get(node) == "for_each":
             base = f"{base}?.{node}"
             if not tail:
-                # a bare read of a loop that did not run (a clean stop before it, or a skipped loop) is null, as the interpreter's state has
-                # it, and not undefined, which JSON.stringify leaves out of a body and which is no body at all as a whole body (#123 C106.1)
+                # a bare read of a loop that did not run (a clean stop before it) is null, as the interpreter's state has it, and not
+                # undefined, which JSON.stringify leaves out of a body and which is no body at all as a whole body (#123 C106.1). A loop
+                # that a `when` skipped did run to its "none" Set, so it reads [] on both engines and never reaches this null
                 base = f"({base} ?? null)"
         return base + tail
 
@@ -867,6 +870,11 @@ def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES, config=None):
     if doc["workflow"].startswith("="):
         # the name is the webhook path, and n8n reads a parameter that starts with "=" as an expression
         raise ValueError(f"the workflow name {doc['workflow']!r} starts with '=', which n8n reads as an expression in the webhook path")
+    if not WEBHOOK_PATH.fullmatch(doc["workflow"]):
+        # the checker takes any name with text in it, as the other engines do. Here the name is the head of the webhook path, and the same
+        # rule as webhook_path_problems in the tests (#123 C37.2) keeps a space, an empty part or a slash at either end out of the export
+        raise ValueError(f"the workflow name {doc['workflow']!r} is not a plain webhook path: n8n needs words of letters, digits, '_' and '-' "
+                         "joined by single slashes, the first starting with a letter or digit")
     return Builder(doc, limits or load_limits(), max_body_bytes, load_config(doc["workflow"]) if config is None else config).build()
 
 
