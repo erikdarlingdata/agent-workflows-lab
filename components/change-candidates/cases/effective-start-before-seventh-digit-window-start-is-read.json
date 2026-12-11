@@ -1,0 +1,12 @@
+{
+  "description": "as_of has a 7th fraction digit (#123), and the server_config store starts 200 nanoseconds before the window start. The store covers the window, so the run reads it, and the empty answers are no_change.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00.0000005Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000003Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000005Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "empty", "continue": false, "outcome": "no_change", "sets": [], "skipped": [], "reason_count": 1}
+}

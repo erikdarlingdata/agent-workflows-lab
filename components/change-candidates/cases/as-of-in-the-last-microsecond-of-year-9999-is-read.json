@@ -1,0 +1,12 @@
+{
+  "description": "as_of is in the last microsecond of year 9999 and has a 7th fraction digit (#123). Rounding the window start up added a microsecond to it and the step stopped with error (OverflowError). The window start is compared at the full precision of the text and nothing is added, so the run reads the empty answers.",
+  "input": {
+    "server": "lab-f", "as_of": "9999-12-31T23:59:59.9999999Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "9999-12-29T23:59:59.9999999Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "9999-12-29T23:59:59.9999999Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "9999-12-29T23:59:59.9999999Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "empty", "continue": false, "outcome": "no_change", "sets": [], "skipped": [], "reason_count": 1}
+}
