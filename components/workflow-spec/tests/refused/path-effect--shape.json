@@ -6,8 +6,8 @@
  "parts": [
   {"id": "window", "step": "morning-check-run-window"},
   {"id": "a", "step": "number-check"},
-  {"id": "x", "effect": {"key": "$now", "around": ["a"], "colour": 1, "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
-  {"id": "y", "effect": {"key": "$now", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "x", "effect": {"key": "$run_at", "around": ["a"], "colour": 1, "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
+  {"id": "y", "effect": {"key": "$run_at", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
   {"id": "z", "effect": "claim"}
  ],
  "report": []

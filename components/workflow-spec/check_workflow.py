@@ -57,18 +57,44 @@ LEDGER_START_PATHS = ("run_key", "scheduled_for", "started_by")
 # engines/morning-check/ledger_step.py (that module is in a folder with a hyphen and imports the step runner's modules, so the
 # checker does not import it). A test imports both and asserts they are equal (GW25, #227).
 REPORT_WORKFLOWS = ("morning-check", "oncall")
-# Why $now is refused in each of them (GW24, #227).
+# Why $now is refused in each of them (GW24, #227), and in an effect key (#341).
 NOW_IN_LEDGER = {
     "run_key": "$now is a reading of the clock, and finish_run must send the key that start_run sent: give a $ value such as $run_at "
                "or a path to something that ran up to start_after",
     "scheduled_for": "$now is the clock, not a schedule time: give $run_at or a path to the time the run was due",
     "started_by": "$now is the clock, not a starter: give a path to schedule, manual or retry, the words the ledger step takes, "
                   "such as window.output.started_by",
+    # An effect key (#341): $now fits VALUE_RULE, but LangGraph reads the clock again on a pick-up after an around stop and n8n builds
+    # the key twice (begin_step and finish_step), so the key differs and the effect can run twice. Windmill refuses it at build.
+    "effect": "$now is a reading of the clock, and an engine can read it again on a pick-up or at finish_step, so the "
+              "effect gets another key and can run twice: give a $ value such as $run_at, a field of a step's output or $run.<key>",
 }
-# Why $engine is refused in started_by (GW24b, #227): an engine resolves it to its own name, and the ledger step takes only
-# schedule, manual or retry (STARTED_BY in engines/morning-check/ledger_step.py), so every start_run of the file would fail.
-ENGINE_IN_STARTED_BY = ("$engine is the name of the engine, and the ledger step takes only schedule, manual or retry: give a path "
-                        "to one of them, such as window.output.started_by")
+# The $ values that ledger_step takes in each role (#341), from its own rules in engines/morning-check/ledger_step.py. Every other
+# $ value there stops the ledger step with precondition before any SQL, on every run of the file. The checker passes a $ value it
+# does not resolve to its text, so the table holds what each engine resolves it to:
+#   run_key and an effect key: check_value takes 1 to 200 letters, digits and : . _ + - (VALUE_RULE). $engine (a name),
+#     $execution_id, $run_key (<engine>:<execution_id>) and $run_at (a time) all fit, and $resume_url (a link) does not. $now fits
+#     the rule but is in no row: the clock is read again by each engine, so it has its own reason in every role (NOW_IN_LEDGER).
+#   scheduled_for: tsql_time reads a time with an offset, which only $run_at is.
+#   started_by: STARTED_BY is schedule, manual or retry, which no $ value is (GW24b, #227: $engine is the name of the engine).
+# $run.<key> is a key of input, whose value the checker cannot know, so it stays accepted in every role.
+LEDGER_DOLLAR_FITS = {
+    "run_key": ("$engine", "$execution_id", "$run_key", "$run_at"),
+    "scheduled_for": ("$run_at",),
+    "started_by": (),
+    "effect": ("$engine", "$execution_id", "$run_key", "$run_at"),
+}
+# The one refusal of each role for a $ value that is not in its row. {value} is that $ value, {fits} is what fits there.
+LEDGER_DOLLAR_REFUSED = {
+    "run_key": "{value} is not text the ledger step takes as a run key, which is 1 to 200 letters, digits and : . _ + - "
+               "(VALUE_RULE in engines/morning-check/ledger_step.py), so every start_run of the file would fail. Read {fits} instead",
+    "scheduled_for": "{value} is not a time with an offset, which the ledger step takes as a schedule time (tsql_time in "
+                     "engines/morning-check/ledger_step.py), so every start_run of the file would fail. Read {fits} instead",
+    "started_by": "{value} is not one of schedule, manual or retry, the only words the ledger step takes as a starter (STARTED_BY in "
+                  "engines/morning-check/ledger_step.py), so every start_run of the file would fail. Read {fits} instead",
+    "effect": "{value} is not text the ledger step takes as an effect key, which is 1 to 200 letters, digits and : . _ + - "
+              "(VALUE_RULE in engines/morning-check/ledger_step.py), so every begin_step of the file would fail. Read {fits} instead",
+}
 APPROVAL_KEYS = ("after", "check", "decide", "then")
 ENTRY_KEYS = ("id", "step", "tool", "for_each", "as", "do", "key", "collect", "in", "when", "on_false", "tries", "effect")
 KINDS = ("step", "tool", "for_each", "effect")
@@ -738,10 +764,38 @@ class Context:
 # The two roles whose path becomes one ledger value (#334), and what fits there. An item name (kind as) is readable in an effect
 # key inside the loop, never in a ledger start path (start_after is a top-level entry of parts).
 LEDGER_VALUE_ROLES = ("path-run-key", "path-effect")
-LEDGER_VALUE_FITS = {
-    "path-run-key": "Read a field of a step's output that ran up to start_after (name.output.field), $run.<key> or a $ value instead",
-    "path-effect": "Read a field of a step's output (name.output.field), an item name inside the loop, $run.<key> or a $ value instead",
+LEDGER_VALUE_READS = {
+    "path-run-key": ["a field of a step's output that ran up to start_after (name.output.field)"],
+    # A text field of the item, for example s.id: the item of a loop can be an object or a list, and then its bare name is no text (#341).
+    "path-effect": ["a field of a step's output (name.output.field)", "a text field of the item inside the loop (for example s.id)"],
 }
+
+
+def ledger_field(role, where):
+    """The row of LEDGER_DOLLAR_FITS that a path of this role is read for: the key of ledger (`ledger.started_by`), or an effect key."""
+    return "effect" if role == "path-effect" else where.rsplit(".", 1)[-1]
+
+
+def ledger_fits(role, where, in_loop=False):
+    """What fits in the role of a ledger value (#341): the reads, $run.<key> and the $ values of its row, as a sentence end. The item
+    of a loop is named only where the effect is inside a loop (in_loop): at the top level its name is not readable."""
+    reads = LEDGER_VALUE_READS[role]
+    if role == "path-effect" and not in_loop:
+        reads = reads[:1]
+    items = [*reads, "$run.<key>", *LEDGER_DOLLAR_FITS[ledger_field(role, where)]]
+    return f"{', '.join(items[:-1])} or {items[-1]}"
+
+
+def ledger_dollar_problem(value, role, where, in_loop=False):
+    """The refusal of a $ value that ledger_step cannot take in this role (#341), as a list of reasons. $now has its own reason
+    where NOW_IN_LEDGER has one for the role (the three ledger paths and an effect key), and a $ value with a field or one that is
+    not a value of the file is for resolve_path."""
+    field = ledger_field(role, where)
+    if value not in DOLLAR_VALUES or value in LEDGER_DOLLAR_FITS[field]:
+        return []
+    if value == "$now" and field in NOW_IN_LEDGER:
+        return [reason(role, where, NOW_IN_LEDGER[field])]
+    return [reason(role, where, LEDGER_DOLLAR_REFUSED[field].format(value=value, fits=ledger_fits(role, where, in_loop)))]
 
 
 def read_path(path, scope, ctx, where, role):
@@ -762,7 +816,7 @@ def read_path(path, scope, ctx, where, role):
     if role in LEDGER_VALUE_ROLES:
         what = f"reads {root}, which is a loop" if path == root else f"reads a field of {root}, which is a loop"
         return [reason(role, where, f"{path} {what}: its value is a list of the per-item results, and here one value is needed, "
-                                    f"which ledger_step refuses as a list. {LEDGER_VALUE_FITS[role]}")]
+                                    f"which ledger_step refuses as a list. Read {ledger_fits(role, where, 'as' in scope.values())} instead")]
     if "." not in path:
         return found
     return [reason(role, where, f"{path} reads a field of {root}, which is a loop: its value is a list of the per-item results, "
@@ -1023,7 +1077,11 @@ def check_effect(entry, index, entries, outer, where, ctx, label="parts"):
         problems.append(reason(role, where, "an effect in report is refused when ledger.report_before_start is true: "
                                             "a run that stops before start_after never starts, and an effect needs a started run"))
     scope = scope_at(entries, positions[0], outer)
-    return problems + (read_path(effect["key"], scope, ctx, f"{where} effect.key", role) if "key" in effect else [])
+    if "key" not in effect:
+        return problems
+    # A $ value that ledger_step cannot take as a key stops every begin_step of the file (#341).
+    refused = ledger_dollar_problem(effect["key"], role, f"{where} effect.key", "as" in scope.values()) if isinstance(effect["key"], str) else []
+    return problems + (refused or read_path(effect["key"], scope, ctx, f"{where} effect.key", role))
 
 
 # ---------------------------------------------------------------- the whole file
@@ -1140,8 +1198,10 @@ def check_run_key(doc, ctx):
                 # run_key read from it would differ between start_run and finish_run.
                 problems.append(reason(role, f"ledger.{key}", NOW_IN_LEDGER[key]))
                 continue
-            if key == "started_by" and ledger[key] == "$engine":
-                problems.append(reason(role, "ledger.started_by", ENGINE_IN_STARTED_BY))
+            # A $ value that ledger_step cannot take here stops every start_run of the file (#341, and $engine in started_by, GW24b).
+            refused = ledger_dollar_problem(ledger[key], role, f"ledger.{key}")
+            if refused:
+                problems += refused
                 continue
             problems += read_path(ledger[key], scope, ctx, f"ledger.{key}", role)
     return problems

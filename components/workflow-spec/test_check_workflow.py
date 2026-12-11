@@ -46,16 +46,44 @@ def loop_field(path):
             f"so {path} names nothing. Read each whole instead")
 
 
-def ledger_loop(path, role):
+# What fits in each role of a ledger value, with the $ values that ledger_step takes there (#341): the advice of every refusal below.
+LEDGER_FITS = {
+    "run_key": "Read a field of a step's output that ran up to start_after (name.output.field), $run.<key>, $engine, $execution_id, "
+               "$run_key or $run_at instead",
+    "scheduled_for": "Read a field of a step's output that ran up to start_after (name.output.field), $run.<key> or $run_at instead",
+    "started_by": "Read a field of a step's output that ran up to start_after (name.output.field) or $run.<key> instead",
+    "effect": "Read a field of a step's output (name.output.field), $run.<key>, $engine, $execution_id, $run_key or $run_at instead",
+    # The item of a loop is named only where the effect is inside a loop (#341): at the top level its name is not readable.
+    "effect-in-loop": "Read a field of a step's output (name.output.field), a text field of the item inside the loop (for example s.id), "
+                      "$run.<key>, $engine, $execution_id, $run_key or $run_at instead",
+}
+NOW_AS_EFFECT_KEY = ("$now is a reading of the clock, and an engine can read it again on a pick-up or at finish_step, "
+                     "so the effect gets another key and can run twice: give a $ value such as $run_at, a field of a step's output "
+                     "or $run.<key>")
+
+
+def ledger_loop(path, field, in_loop=False):
     """The refusal of a loop id, bare or with a field, in a ledger start path or an effect key (#334): one value is needed there,
-    and the advice names what fits in that role."""
+    and the advice names what fits in that role (field is run_key, scheduled_for, started_by or effect)."""
     what = "reads each, which is a loop" if path == "each" else "reads a field of each, which is a loop"
-    fits = {
-        "path-run-key": "Read a field of a step's output that ran up to start_after (name.output.field), $run.<key> or a $ value instead",
-        "path-effect": "Read a field of a step's output (name.output.field), an item name inside the loop, $run.<key> or a $ value instead",
-    }[role]
+    advice = LEDGER_FITS["effect-in-loop" if field == "effect" and in_loop else field]
     return (f"{path} {what}: its value is a list of the per-item results, and here one value is needed, "
-            f"which ledger_step refuses as a list. {fits}")
+            f"which ledger_step refuses as a list. {advice}")
+
+
+def ledger_dollar(value, field, in_loop=False):
+    """The refusal of a $ value that ledger_step cannot take in a role (#341)."""
+    head = {
+        "run_key": "is not text the ledger step takes as a run key, which is 1 to 200 letters, digits and : . _ + - "
+                   "(VALUE_RULE in engines/morning-check/ledger_step.py), so every start_run of the file would fail.",
+        "scheduled_for": "is not a time with an offset, which the ledger step takes as a schedule time (tsql_time in "
+                         "engines/morning-check/ledger_step.py), so every start_run of the file would fail.",
+        "started_by": "is not one of schedule, manual or retry, the only words the ledger step takes as a starter (STARTED_BY in "
+                      "engines/morning-check/ledger_step.py), so every start_run of the file would fail.",
+        "effect": "is not text the ledger step takes as an effect key, which is 1 to 200 letters, digits and : . _ + - "
+                  "(VALUE_RULE in engines/morning-check/ledger_step.py), so every begin_step of the file would fail.",
+    }[field]
+    return f"{value} {head} {LEDGER_FITS['effect-in-loop' if field == 'effect' and in_loop else field]}"
 
 
 FIXTURES = {
@@ -227,20 +255,20 @@ FIXTURES = {
         "path-key: parts[3] (keyed) key: " + loop_field("each.x")]),
     # #325 follow-up: the same refusal in the three ledger start paths and in an effect key
     "path-run-key--loop-field": ("path-run-key", [
-        "path-run-key: ledger.run_key: " + ledger_loop("each.x", "path-run-key"),
-        "path-run-key: ledger.scheduled_for: " + ledger_loop("each.x.y", "path-run-key"),
-        "path-run-key: ledger.started_by: " + ledger_loop("each.x", "path-run-key")]),
+        "path-run-key: ledger.run_key: " + ledger_loop("each.x", "run_key"),
+        "path-run-key: ledger.scheduled_for: " + ledger_loop("each.x.y", "scheduled_for"),
+        "path-run-key: ledger.started_by: " + ledger_loop("each.x", "started_by")]),
     "path-effect--loop-field": ("path-effect", [
-        "path-effect: parts[3] (claim_effect) effect.key: " + ledger_loop("each.x", "path-effect"),
-        "path-effect: parts[5] (more_effect) effect.key: " + ledger_loop("each.x.y", "path-effect")]),
+        "path-effect: parts[3] (claim_effect) effect.key: " + ledger_loop("each.x", "effect"),
+        "path-effect: parts[5] (more_effect) effect.key: " + ledger_loop("each.x.y", "effect")]),
     # #334: the whole loop is one list too, so a ledger start path and an effect key refuse it (in, for_each and key accept it)
     "path-run-key--loop-bare": ("path-run-key", [
-        "path-run-key: ledger.run_key: " + ledger_loop("each", "path-run-key"),
-        "path-run-key: ledger.scheduled_for: " + ledger_loop("each", "path-run-key"),
-        "path-run-key: ledger.started_by: " + ledger_loop("each", "path-run-key")]),
+        "path-run-key: ledger.run_key: " + ledger_loop("each", "run_key"),
+        "path-run-key: ledger.scheduled_for: " + ledger_loop("each", "scheduled_for"),
+        "path-run-key: ledger.started_by: " + ledger_loop("each", "started_by")]),
     "path-effect--loop-bare": ("path-effect", [
-        "path-effect: parts[3] (claim_effect) effect.key: " + ledger_loop("each", "path-effect"),
-        "path-effect: parts[4] (more).do[1] (second_effect) effect.key: " + ledger_loop("each", "path-effect")]),
+        "path-effect: parts[3] (claim_effect) effect.key: " + ledger_loop("each", "effect"),
+        "path-effect: parts[4] (more).do[1] (second_effect) effect.key: " + ledger_loop("each", "effect", True)]),
     "path-in--empty-key": ("path-in", ["path-in: parts[1] (a): in has an empty key"]),
     "path-in--newline": ("path-in", ["path-in: parts[1] (a) in: 'window.output\\n' is not a path"]),
     "path-when--not-id": ("path-when", ["path-when: parts[1] (a): when must be an id, got 5", "path-when: parts[2] (b): when must be an id, got 'window\\n'"]),
@@ -288,8 +316,20 @@ FIXTURES = {
     "path-run-key--now": ("path-run-key", [
         "path-run-key: ledger.run_key: $now is a reading of the clock", "path-run-key: ledger.scheduled_for: $now is the clock, not a schedule time",
         "path-run-key: ledger.started_by: $now is the clock, not a starter"]),
-    "path-run-key--engine": ("path-run-key", [
-        "path-run-key: ledger.started_by: $engine is the name of the engine, and the ledger step takes only schedule, manual or retry"]),
+    "path-run-key--engine": ("path-run-key", ["path-run-key: ledger.started_by: " + ledger_dollar("$engine", "started_by")]),
+    # #341: a $ value that ledger_step cannot take in a role, one file for each role (an effect key has only the one)
+    "path-run-key--dollar-run-key": ("path-run-key", ["path-run-key: ledger.run_key: " + ledger_dollar("$resume_url", "run_key")]),
+    "path-run-key--dollar-scheduled-for": ("path-run-key", [
+        "path-run-key: ledger.scheduled_for: " + ledger_dollar("$execution_id", "scheduled_for")]),
+    "path-run-key--dollar-started-by": ("path-run-key", ["path-run-key: ledger.started_by: " + ledger_dollar("$run_at", "started_by")]),
+    "path-effect--dollar": ("path-effect", [
+        "path-effect: parts[2] (claim_effect) effect.key: " + ledger_dollar("$resume_url", "effect")]),
+    # The item advice only where the effect is in a loop; $now as an effect key is refused with its own reason, in a loop too
+    "path-effect--dollar-in-loop": ("path-effect", [
+        "path-effect: parts[3] (each).do[1] (note_effect) effect.key: " + ledger_dollar("$resume_url", "effect", True)]),
+    "path-effect--now": ("path-effect", [
+        "path-effect: parts[2] (claim_effect) effect.key: " + NOW_AS_EFFECT_KEY,
+        "path-effect: parts[3] (each).do[1] (note_effect) effect.key: " + NOW_AS_EFFECT_KEY]),
     "dollar-values--ledger-now-fields": ("dollar-values", [
         "dollar-values: ledger.run_key: $now has no fields", "dollar-values: ledger.scheduled_for: $nowx is not a value of the file"]),
     "dollar-values--empty-field": ("dollar-values", ["dollar-values: parts[0] (window) in: $now has no fields"]),
@@ -626,7 +666,13 @@ PLANTS = [
     ("path-collect", "collect may name an id outside the loop", "check_collect", NO_PROBLEMS, "refused/path-collect"),
     ("path-run-key", "run_key is not checked", "check_run_key", NO_PROBLEMS, "refused/path-run-key"),
     ("path-run-key", "$now is accepted in the ledger start keys", "check_run_key", dropping("check_run_key", "clock"), "refused/path-run-key--now"),
-    ("path-run-key", "$engine is accepted in started_by", "check_run_key", dropping("check_run_key", "$engine is the name"), "refused/path-run-key--engine"),
+    ("path-run-key", "$engine is accepted in started_by", "check_run_key", dropping("check_run_key", "is not one of schedule, manual or retry"), "refused/path-run-key--engine"),
+    # #341: each role takes only the $ values that ledger_step takes there
+    ("path-run-key", "$resume_url is accepted as a run key", "check_run_key", dropping("check_run_key", "is not text the ledger step takes as a run key"), "refused/path-run-key--dollar-run-key"),
+    ("path-run-key", "a $ value that is not a time is accepted as a schedule time", "check_run_key", dropping("check_run_key", "is not a time with an offset"), "refused/path-run-key--dollar-scheduled-for"),
+    ("path-run-key", "$run_at is accepted as a starter", "check_run_key", dropping("check_run_key", "is not one of schedule, manual or retry"), "refused/path-run-key--dollar-started-by"),
+    ("path-effect", "$resume_url is accepted as an effect key", "check_effect", dropping("check_effect", "is not text the ledger step takes as an effect key"), "refused/path-effect--dollar"),
+    ("path-effect", "$now is accepted as an effect key", "LEDGER_DOLLAR_FITS", {**cw.LEDGER_DOLLAR_FITS, "effect": (*cw.LEDGER_DOLLAR_FITS["effect"], "$now")}, "refused/path-effect--now"),
     ("file-shape", "morning-check needs no ledger report", "REPORT_WORKFLOWS", ("oncall",), "refused/file-shape--report-morning-check"),
     ("file-shape", "oncall needs no ledger report", "REPORT_WORKFLOWS", ("morning-check",), "refused/file-shape--report-oncall"),
     ("file-shape", "every workflow needs a ledger report", "REPORT_WORKFLOWS", ("morning-check", "oncall", "lab-flow"), "valid/path-run-key"),
