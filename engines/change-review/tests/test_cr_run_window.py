@@ -47,6 +47,19 @@ class TheWindow(unittest.TestCase):
             with self.subTest(doc=doc):
                 self.assertEqual(run(doc)["outcome"], "bad_input")
 
+    def test_an_execution_id_is_refused_for_every_character_but_an_ASCII_letter_or_digit_and_kept_whole_otherwise(self):
+        # C75.1 of #123: the run key is `<engine>:<id>`, so a colon, a dot, a dash, an underscore, a space, a line end and a non-ASCII
+        # letter or digit must each be refused. Widening the character class by any of them passed the old tests.
+        for bad in ("", "a:b", "a.b", "a-b", "a_b", "a b", "a/b", "a\\b", "a'b", "a\n", "\na", "aé", "٣", "１", "a\x00", "a" + "b" * 40):
+            with self.subTest(execution_id=bad):
+                self.assertEqual(run({"execution_id": bad})["outcome"], "bad_input")
+        for good in ("a", "Z", "0", "e42", "AbC123xyz", "x" * 40):
+            with self.subTest(execution_id=good):
+                self.assertEqual(run({"execution_id": good, "engine": "windmill"})["ledger_run_key"], f"windmill:{good}")
+        for not_text in (42, True, ["a"], {"a": 1}):
+            with self.subTest(execution_id=not_text):
+                self.assertEqual(run({"execution_id": not_text})["outcome"], "bad_input")
+
     def test_a_window_of_the_config_under_24_hours_is_refused(self):
         out = cr_run_window.run({}, {**cc.CONFIG, "window_hours": 12}, now=NOW)
         self.assertEqual(out["outcome"], "bad_input")

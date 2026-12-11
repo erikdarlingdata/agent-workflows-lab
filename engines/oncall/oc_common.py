@@ -48,6 +48,9 @@ SCHEDULES_TOOL = "get_collector_schedules"
 # `succeeded` is only submitted and already_submitted. `incomplete` is a stop with status ok or empty after the claim and before
 # the submit (already_succeeded, and submit_in_progress, where another run holds the submit). `failed` is every other stop: a
 # status of error, unavailable or precondition (rule 6 of #148, M3 of the ruling on PR 160), and any word that is not listed here.
+# Of the four incomplete words only submit_in_progress reaches finish_run in the flow today: no_request and claim_refused stop before
+# the run row starts, and already_succeeded ends the flow with no finish_run because that run already ended. They stay listed so this
+# table is the same as ledger_step.INCOMPLETE_OUTCOMES, which takes a list of outcomes of any caller (#123, C19.1).
 CLEAN_OUTCOMES = ("submitted", "already_submitted")
 INCOMPLETE_OUTCOMES = ("no_request", "claim_refused", "already_succeeded", "submit_in_progress")
 

@@ -52,7 +52,7 @@ The rows of a data answer, by source:
 
 Every other field of a row stays in the row, and so in the key. `change_time` is the first capture that held the new value, and the change happened between `previous_capture_time` and it (`:94`).
 
-The row times have no offset. Lite writes them as UTC, with up to 7 digits of fraction (`Lite/Services/LocalDataService.ConfigChanges.cs:65`, `:86`: "naive-UTC", written by `ToString("o")` at `McpConfigHistoryTools.cs:85`), so a row time with no offset reads as UTC and the fraction is cut to 6 digits. The one exception is `effective_start`, a floor: its fraction is rounded up, so a store that starts 100 ns after the window start is not read as reaching it. A row time that is not an ISO 8601 time, or hour 24, or a `previous_capture_time` after its `change_time`, is a `precondition`. The step lists one problem for each bad value (at most 50 lines), and judges no row.
+The row times have no offset. Lite writes them as UTC, with up to 7 digits of fraction (`Lite/Services/LocalDataService.ConfigChanges.cs:65`, `:86`: "naive-UTC", written by `ToString("o")` at `McpConfigHistoryTools.cs:85`), so a row time with no offset reads as UTC and the fraction is cut to 6 digits. The one exception is `effective_start`, a floor: it is compared with the window start at the full precision of its text, so a store that starts 100 ns after the window start is not read as reaching it, even when `as_of` has a 7th digit, and one that starts at it, or before it, is. An `as_of` whose window starts before year 1 is a `precondition`. A row time that is not an ISO 8601 time, or hour 24, or a `previous_capture_time` after its `change_time`, is a `precondition`. The step lists one problem for each bad value (at most 50 lines), and judges no row.
 
 ## The states
 
@@ -67,7 +67,7 @@ A set is the rows of one source with one `change_time` (the same instant, howeve
 
 The time of a set decides before its placement: a trace flag set from 6 hours ago is `too_recent` and waits, and one from 40 hours ago is `too_old`. The design lists `ready` as T from `as_of` minus 24 hours to `as_of` minus 12 hours, and `too_recent` as T plus 12 hours 15 minutes after `as_of`. The two overlap for T from 12 hours 15 minutes to 12 hours before `as_of`, and the step gives that range to `too_recent`, because a set never passes before its settle time.
 
-A server row whose `old_value_in_use` equals its `new_value_in_use`, both known numbers, is skipped: only its configured value changed, and a value that is not in use has not changed anything. A `null` on either side is not a known value, so a row with `null` before and after is a change and joins its set. It is listed in `skipped` (`source`, `change_time`, `configuration_name`, `value_in_use`, `reason`) and joins no set, so it is not part of the key of the set it shares a time with.
+A server row whose `old_value_in_use` equals its `new_value_in_use`, both known numbers, is skipped: only its configured value changed, and a value that is not in use has not changed anything. A `null` on either side is not a known value, so a row with `null` before and after is a change and joins its set. A skipped row is listed in `skipped` (`source`, `change_time`, `configuration_name`, `value_in_use`, `reason`) and joins no set, so it is not part of the key of the set it shares a time with.
 
 The windows of a set, as ISO 8601 UTC times with a `Z`:
 

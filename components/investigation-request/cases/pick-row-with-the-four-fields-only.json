@@ -1,0 +1,34 @@
+{
+  "description": "A row that holds only request_id, family, state and opened_at is picked and passed through as it is (#123, PR 138).",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 1,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "a1000000-0000-0000-0000-000000000001",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "request_id": "a1000000-0000-0000-0000-000000000001",
+    "request": {
+      "request_id": "a1000000-0000-0000-0000-000000000001",
+      "family": "blocking",
+      "state": "open",
+      "opened_at": "2026-01-15T10:00:00Z"
+    }
+  }
+}

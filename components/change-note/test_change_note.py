@@ -33,7 +33,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 41
+CASE_COUNT = 47
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -112,7 +112,7 @@ def rule_problems(name, got):
         found.append("CPU is not named as not judged")
     investigation = document.get("investigation")
     result = (investigation or {}).get("result")
-    summary = result["summary"] if isinstance(result, dict) and isinstance(result.get("summary"), str) else None
+    summary = result["summary"] if isinstance(result, dict) and isinstance(result.get("summary"), str) and result["summary"].strip() else None
     # The text is kept only when the investigation's status is ok and the number check passed (#147 part 10c, CR8).
     passed = summary is not None and investigation.get("status") == "ok" and change_note.number_check_passed({"number_check": document.get("number_check")})
     if note["explanation"]["kept"] is not passed:
@@ -124,9 +124,8 @@ def rule_problems(name, got):
     if any("Proposed fix" in line and not line.startswith("Proposed fix (for a person, not run): ") for line in lines):
         found.append("a proposed fix is not marked for a person")
     # The data holds every line of the explanation that the markdown shows, in the same order (#147 part 10c, round 1).
-    # This compares by prefix, so a text that is only a leading part of the block passes it (round 1's `text[0]`), and so does a text that lost
-    # a trailing newline. The cases with an explanation_text catch those, among them the two summaries that hold a blank line and a trailing
-    # newline (#253).
+    # This compares by prefix, so it does not catch a text that is only a leading part of the block, or one that lost a leading or a trailing
+    # newline. The cases with an explanation_text catch those: the summaries that hold a blank line, a leading newline and a trailing newline.
     start = lines.index("## Explanation") + 1
     shown_text = note["explanation"]["text"].split("\n")
     if lines[start:start + len(shown_text)] != shown_text:
@@ -154,7 +153,7 @@ def all_problems():
 # Planted defects. Each replaces one rule of change_note.py, and names the case that must catch it.
 
 REAL = {name: getattr(change_note, name) for name in ("explanation", "metric_line", "gate_lines", "restart_lines", "not_judged_lines", "previous_captures",
-                                                      "listed_lines", "number_check_passed")}
+                                                      "listed_lines", "number_check_passed", "same_gates", "fmt", "has_summary")}
 
 
 def verdict_from_the_agent(verdict, agent):
@@ -214,6 +213,30 @@ def previous_captures_as_the_rows_hold_them(change):
 
 def first_row_previous_capture(change):
     return REAL["previous_captures"](dict(change, rows=change["rows"][:1]))
+
+
+def previous_captures_sorted_as_text(change):
+    return sorted(REAL["previous_captures"](change))
+
+
+def only_the_baseline_gate_compared(given, read):
+    def baseline(gates):
+        return None if gates is None else (gates["baseline"]["status"], gates["baseline"]["continue"])
+    return baseline(given) == baseline(read)
+
+
+def number_check_without_its_status(agent):
+    check = agent.get("number_check")
+    return bool(check) and check["continue"] is True and not check.get("unsupported")
+
+
+def explanation_without_a_leading_newline(agent, verdict):
+    text, fix = REAL["explanation"](agent, verdict)
+    return [line.lstrip("\n") for line in text], fix
+
+
+def negative_zero_shown(value):
+    return f"{value:,.3f}".rstrip("0").rstrip(".") if abs(value) < 1e15 else REAL["fmt"](value)
 
 
 def number_to_six_digits(value):
@@ -276,6 +299,15 @@ DEFECTS = [
      lambda result, tool_data: [(item["part"], item["tool_status"]) for item in result.get("could_not_check", [])],
      "an-investigation-that-could-not-read-a-part-is-not-kept-though-the-number-check-passed"),
     ("every unread part is named", "MAX_NAMED", 100, "twelve-unread-parts-name-ten-and-count-the-rest"),
+    ("only the baseline gate is compared with the verdict's", "same_gates", only_the_baseline_gate_compared, "a-gate-that-differs-in-current-confirm-is-refused"),
+    ("a number check is read for continue and unsupported numbers, not its status", "number_check_passed", number_check_without_its_status,
+     "a-number-check-with-status-error-and-continue-true-is-not-kept"),
+    ("the previous captures are sorted as text", "previous_captures", previous_captures_sorted_as_text, "previous-captures-in-the-same-second-are-in-time-order"),
+    ("the text of the explanation loses a leading newline", "explanation", explanation_without_a_leading_newline, "a-summary-that-starts-with-a-newline-keeps-it-in-the-data"),
+    ("a number of -0 is shown as -0", "fmt", negative_zero_shown, "a-negative-zero-median-is-shown-as-0"),
+    ("a summary of blank space is kept as an empty explanation", "has_summary", lambda result: isinstance(result, dict) and isinstance(result.get("summary"), str),
+     "a-blank-summary-is-no-answer"),
+    ("the scope line drifts from the one of change-verdict", "SCOPE", change_note.SCOPE.replace("on a schedule", "daily"), "regression-note-keeps-the-agent-text"),
 ]
 
 
@@ -289,7 +321,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 41)
+        self.assertEqual(len(DEFECTS), 48)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

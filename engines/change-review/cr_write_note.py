@@ -9,7 +9,7 @@ Input (JSON object):
     markdown    the `markdown` of change-note (the content of the .md file)
     ledger_run_key, attempts
                   optional, and only together (CR3 on #147): the run key and the `attempts` of the answer of change-review-claim. With
-                  them the step ends the claim itself, after the write: finish_step `finished` after a note that is there (noted,
+                  them (a run key and an `attempts` that finish_step accepts, checked before any file is written) the step ends the claim itself, after the write: finish_step `finished` after a note that is there (noted,
                   already_noted), `failed` after write_failed or bad_input... (cr_ledger.finish_step_word), and nothing after
                   write_left_file. The answer then has `finish_step` (the word sent, or null). A finish_step that the ledger did not
                   answer ok makes the answer error, continue false, outcome ledger_failed: the note is on disk and the claim stays
@@ -21,7 +21,8 @@ Input (JSON object):
                 already_noted, because the ledger holds the note.
 
 The files are reports/change-review/<server>/<change_key>.md and .json, the server written as %XX for every character that is not a
-letter, digit, dot, dash or underscore. The key is the change, and the ledger's effect key lets one run write it. A final file that
+letter, digit, dot, dash or underscore (and a trailing dot or the first character of a Windows device name such as con or nul also as %XX,
+cr_common.folder_of). The key is the change, and the ledger's effect key lets one run write it. A final file that
 is there when this call looks is kept. Both files are written to a temporary name of this call (<change_key>.md.<pid>.<random>.tmp,
 the same for .json) in the same folder, created with mode "x" so that an existing file or link of that name is never opened, before
 either is moved to its final name with os.replace, so a crash leaves no half file under a final name. No other call's temporary
@@ -203,6 +204,9 @@ def run(doc, config, note_dir=None, settings=None):
         return cr.bad_input("ledger_run_key and attempts go together: the input has only one of them")
     try:
         ledger_step.check_value("ledger_run_key", doc["ledger_run_key"])  # before any file is written (#191)
+        # finish_step refuses any other attempt, so a bad one found after the write left the note on disk and the claim started (C58.2, C61.3
+        # of #123). The rule is the one of ledger_step.effect_call.
+        ledger_step.whole_number("attempts", doc["attempts"], 1, 1000000)
     except ValueError as e:
         return cr.bad_input(str(e))
     own = {k: v for k, v in doc.items() if k not in ("ledger_run_key", "attempts")}
