@@ -67,6 +67,8 @@ class CallArguments(unittest.TestCase):
 
     @staticmethod
     def arguments(tool, window):
+        if tool == "get_object_locking":  # Lite declares no hours_back or as_of for it (#123)
+            return {}
         return {**window, "wait_type": "CXPACKET"} if tool == TREND else dict(window)
 
     def test_tools_json_requires_only_what_lite_requires(self):
