@@ -983,11 +983,18 @@ class TheFixture(unittest.TestCase):
         # A run that sent no start_run (CR2: no change, only too recent sets, no server, and a plan that died) has no run status. A
         # server that is not watched sends one (CR2b), and the run ends failed.
         words = {"noted": "succeeded", "no_change": "succeeded", "already_reviewed": "succeeded", "already_noted": "succeeded", "too_recent": "succeeded",
-                 "changes_not_watched": "failed", "bad_input": "failed", "step_failed": "failed"}
+                 "changes_not_watched": "failed", "bad_input": "failed", "step_failed": "failed", "held": "failed", None: "failed"}
         for name, row in self.doc["cases"].items():
             with self.subTest(case=name):
                 sent = [c["call"]["call"] for c in row["ledger"]]
-                self.assertEqual(row["run_status"], words[row["outcome"]] if "start_run" in sent else None)
+                if row["outcome"] in ("ledger_failed", "already_succeeded"):
+                    # The ledger refusal rows (#147): a run that the ledger refused ends failed when its finish_run was answered ok, and
+                    # has no status when no finish_run was answered (a start_run that was refused or already succeeded, a finish_run
+                    # that was refused).
+                    finished = any(c["call"]["call"] == "finish_run" and c["answer"]["status"] == "ok" for c in row["ledger"])
+                    self.assertEqual(row["run_status"], "failed" if finished else None)
+                else:
+                    self.assertEqual(row["run_status"], words[row["outcome"]] if "start_run" in sent else None)
 
 
 class TheFlowTable(unittest.TestCase):
