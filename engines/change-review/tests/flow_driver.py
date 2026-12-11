@@ -3,7 +3,9 @@
 The driver runs FLOW, a table in the shape of a workflow file (components/workflow-spec, schema 1), with the rules of
 engines/langgraph/interpreter.py. It is the reference for workflows/change-review.json: parity.json holds its rows. The order is:
 
-* window (the run window, on_false end), list (the Lite tool list_servers) and listed (the server list, on_false go_on).
+* window (the run window, on_false end), list (the Lite tool list_servers) and listed (the server list, on_false go_on). A server
+  list that failed (a status that is not ok or empty) is a failure stop before any server is read (CR2c): the plan sends start_run,
+  and a start_run that the ledger refuses there ends the run ledger_failed with no run report and no finish_run (C66.1 of #123).
 * The server loop over listed.output.servers as srv: changes (the change reads), to_gate (the gate input of the `server_config`
   log), gate (collection-health-gate, on_false go_on) and candidates (change-candidates, with the gate's whole output).
 * plan (change-review-plan): the flat list of sets, each server's word, and whether the run needs a ledger row (CR2, CR2b,

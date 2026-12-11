@@ -13,7 +13,8 @@ engine sends and the settings are the ledger settings of the runner config. It i
 files are named by the key and are never replaced (cr_write_note). `change-review-write-note` ends the claim itself with finish_step,
 so no engine calls the ledger between the two steps and each engine carries one number for a set: `attempts`.
 
-The note file is checked first (CR4 on #147). When reports/change-review/<server>/<change_key>.json is there, the set is noted:
+The note file is looked for once begin_step has answered (CR4 on #147, C61.1 of #123: the claim is made first, and a bad change_key
+or run key is refused before either). When reports/change-review/<server>/<change_key>.json is there, the set is noted:
 if begin_step answers go the step finishes the claim at once with finish_step (a rerun after a crash between the write and
 finish_step), if it answers already_done there is nothing to finish, and either way the answer is ok, continue false, outcome
 already_noted, so the rerun makes no model call. Any other answer of begin_step is read as it is for a set with no note (held for
