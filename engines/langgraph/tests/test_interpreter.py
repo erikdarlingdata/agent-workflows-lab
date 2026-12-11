@@ -834,6 +834,12 @@ PLANTS = [
      "            return this\n"),
     ("interp-plant-router-reads-run-stop", "interp-first-failure-kept",
      '                if s.get("_stopped_at") == eid:\n', '                if (s.get("stop") or {}).get("step") == eid:\n'),
+    # #123 C83.3: a begin_step stop that replaces an earlier failure, and a pick-up that knows the around entries but not the claim
+    ("interp-plant-begin-stop-replaces", "interp-first-failure-kept",
+     '"_stopped_at": BEGIN + eid, "stop": first_stop(s, this)}', '"_stopped_at": BEGIN + eid, "stop": this}'),
+    ("interp-plant-pickup-at-effect-id-lost", "interp-effect-picked-up",
+     'resume_at = {**{a: BEGIN + eid for a, eid in around_of.items()}, **{eid: BEGIN + eid for eid in effects}}',
+     "resume_at = {a: BEGIN + eid for a, eid in around_of.items()}"),
     ("interp-plant-stop-line-no-cause", "interp-stopped-line-says-why",
      "                                     f\"{mc.step_stop_line(s.get(stop.get('step')))}\")\n",
      "                                     \"\")\n"),
