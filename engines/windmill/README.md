@@ -308,7 +308,7 @@ The test is twelve files in `tests/`. Each runs alone, and CI runs each file on 
 | `test_morning_check_flow_resume.py` | The token, the resume check and the `isError` answer of `list_servers`. |
 | `test_morning_check_flow_scripts.py` | The scripts of the modules. |
 | `test_morning_check_flow_wait_step.py` | `wait_step.py` and its retry. |
-| `test_morning_check_flow_list_servers.py` | The rows of `list_servers_parity.json`, the generated inputs with the text that LangGraph writes: the text functions of `lite_call.py` are checked against its "functions" rows, and each answer goes through `lite_call.py` and the step `engines/morning-check/list_servers.py`, against the row's `step_want` where the step writes another text than LangGraph's `want`, else against `want` (LangGraph's own test of the same file is `engines/langgraph/tests/test_list_servers_parity.py`, #7). |
+| `test_morning_check_flow_list_servers.py` | The rows of `list_servers_parity.json`, the generated inputs with the text that LangGraph writes: the text functions of `lite_call.py` are checked against its "functions" rows, and each answer goes through `lite_call.py` and the step `engines/morning-check/list_servers.py`, against the row's `step_want`, else against its `want` (LangGraph's own test of the same file is `engines/langgraph/tests/test_list_servers_parity.py`, #7). |
 | `test_morning_check_flow_semicolons.py` | The semicolon scan of the built flows. |
 | `test_morning_check_flow_push_keys.py` | The key shapes and the raw server cases of `push.py`. |
 | `test_morning_check_flow_push.py` | The cases of `push.py`, including the timed ones. |
