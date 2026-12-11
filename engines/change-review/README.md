@@ -57,7 +57,7 @@ A step's `status` is one of the runner's six words. A stop has one `outcome`. A 
 | significance: bad input | precondition | false | bad_input |
 | write-note: files placed | ok | true | noted |
 | write-note: both files already there | ok | true | already_noted |
-| write-note: a file could not be written or moved, and no final file of the call remains; or exactly one final file was found and nothing was written | error | false | write_failed |
+| write-note: a file could not be written or moved, and no final file of the call remains | error | false | write_failed |
 | write-note: the `.md` that the call placed could not be removed after the `.json` failed | error | false | write_left_file |
 | write-note: bad input | precondition | false | bad_input |
 | write-run-report: files written | ok | true | |
@@ -94,8 +94,8 @@ The claim step looks for `reports/change-review/<server>/<change_key>.json` once
 | `begin_step` go | go on, with `attempts` for the note step |
 | `begin_step` already_done / in_progress | ok, false, `already_reviewed` / `held` (the run ends `failed`: the flow never sends `incomplete`, which the ledger refuses while this run holds the claim, CR6a on #147) |
 | any other ledger answer, a failed call, an answer that is not an object with status ok | error, false, `ledger_failed` |
-| write-note `noted` or `already_noted` (the step sends it itself when it got `ledger_run_key` and `attempts`, both or neither, and a run key and an `attempts` of 1 to 1000000 that `finish_step` accepts: otherwise the call is `bad_input` and writes nothing) | `finish_step` finished |
-| write-note `write_failed` or `bad_input` (known to have left no final file of the call and none of its temporary files: the pair is placed together or not at all, and a call that finds exactly one final file places nothing) | `finish_step` failed |
+| write-note `noted` or `already_noted` (the step sends it itself when it got `ledger_run_key` and `attempts`, both or neither, and a run key and an `attempts` of 1 to 1000000 that `finish_step` accepts: otherwise the call is `bad_input`, writes nothing and sends no `finish_step`, so the claim stays started for the reaper) | `finish_step` finished |
+| write-note `write_failed` (known to have left no final file of the call and none of its temporary files: the pair is placed together or not at all) | `finish_step` failed |
 | write-note `write_left_file` (the `.md` that this call placed could not be removed after the `.json` failed) | no `finish_step`: the claim stays started for the reaper, and a person removes the `.md` (CR6a on #147) |
 | a step that gave no output, a crash, a timeout or any other answer | no `finish_step`: the key stays begun for the reaper |
 | a `finish_step` that was not answered ok | `ledger_failed`, then `finish_run` `failed` (#193). The step key stays started for the reaper: error 50022 refuses only `succeeded` and `incomplete` while a step is begun |

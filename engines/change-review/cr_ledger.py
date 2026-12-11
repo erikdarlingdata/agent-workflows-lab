@@ -79,7 +79,7 @@ def begin_decision(answer):
 def finish_step_word(note_answer):
     """`finished`, `failed` or None (send nothing) from the whole answer of cr_write_note, or None when the step gave no output.
     `failed` only for an outcome that is known to have left no final file of this call and none under a temporary name: write_failed
-    (the temporary files are removed, a .md that was placed is removed again, or the call found one final file and placed nothing) and
+    (the temporary files are removed, and a .md that was placed is removed again) and
     bad_input (nothing was tried). A runner-made stop (a timeout, a crash, no output) has no outcome of this step, and
     write_left_file (the .md this call placed could not be removed) is not in the list either, so the key stays begun (CR6a on #147)."""
     if not isinstance(note_answer, dict):

@@ -14,8 +14,9 @@ files are named by the key and are never replaced (cr_write_note). `change-revie
 so no engine calls the ledger between the two steps and each engine carries one number for a set: `attempts`.
 
 The note file is looked for once begin_step has answered (CR4 on #147, C61.1 of #123: the claim is made first, and a bad change_key
-or run key is refused before either). When reports/change-review/<server>/<change_key>.json is there, the set is noted:
-if begin_step answers go the step finishes the claim at once with finish_step (a rerun after a crash between the write and
+or run key is refused before either). When both reports/change-review/<server>/<change_key>.md and .json are there, the set is noted
+(one of them alone is not a note: a call that stopped between its two moves left it, and the set goes on to the note step, which
+writes the pair again, C51.2 of #123): if begin_step answers go the step finishes the claim at once with finish_step (a rerun after a crash between the write and
 finish_step), if it answers already_done there is nothing to finish, and either way the answer is ok, continue false, outcome
 already_noted, so the rerun makes no model call. Any other answer of begin_step is read as it is for a set with no note (held for
 in_progress), because a claim that another caller holds is not this step's to finish.
@@ -60,7 +61,9 @@ def run(doc, config, note_dir=None, settings=None):
     if began.get("status") != "ok":
         return cr.result(began["status"] if began.get("status") in ledger_step.STATUS_WORDS else "error", False, "ledger_failed",
                          reasons=[f"begin_step for {effect} was not answered ok: {m}" for m in began.get("messages", [])], **fields)
-    noted = paths["json"].exists()
+    # Both files make a note. A lone .md or a lone .json is what a call that stopped between the two moves leaves (C51.2, L7 of the review of
+    # PR 195), so the set is claimed as one with no note and the note step writes the pair again.
+    noted = paths["json"].exists() and paths["md"].exists()
     if noted and decision == "go":
         finished = ledger_step.effect_call({"effect_key": effect, "attempt": attempts, "step_status": "finished"}, "finish_step",
                                            run_key, settings)
