@@ -247,6 +247,28 @@ class Rows(Folder):
         self.assertEqual(ledger.steps[next(iter(ledger.steps))]["status"], "started")
         self.assertIsNone(lg.order_problem(seen))
 
+    def test_a_504_of_each_timed_step_ends_the_export_as_it_ends_the_graph(self):
+        """#123 (PR 319 L2): the reference driver raises on a 504 from any step, so the export is held to the interpreter's run of the same
+        file, and to the end each step has: oncall-window, investigation-step and the submit end the run with finish_run failed (only the
+        submit has begun a step, which stays started), and the log read, the check input and the number check go on to a submitted
+        report, as a stop of the log read ends only its loop and the other two are on_false go_on."""
+        went_on = ("submitted", "succeeded", ["start_run", "begin_step", "finish_step", "finish_run"], True)
+        ends = {"oncall-window": (None, "failed", ["start_run", "finish_run"], False),
+                "investigation-step": ("investigation_failed", "failed", ["start_run", "finish_run"], False),
+                "morning-check-read-collection-log": went_on,
+                "morning-check-check-input": went_on,
+                "number-check": went_on,
+                "oncall-submit": (None, "failed", ["start_run", "begin_step", "finish_run"], False)}
+        end_of = lambda row: (row["outcome"], row["run_status"], [c["call"]["call"] for c in row["ledger"]], row["submit_file"] is not None)  # noqa: E731
+        for step, want in ends.items():
+            with self.subTest(step=step):
+                timed_out = {**TIMED_OUT, "error": f"step {step} timed out after 60 s and was killed"}
+                got, seen = play(lg.case_named("submitted-report"), ledger=d.LedgerStub(), overrides={step: timed_out})
+                graph, _ = lg.play(lg.case_named("submitted-report"), lg.FileFlow(), ledger=d.LedgerStub(), timed_out=(step,))
+                self.assertEqual(end_of(got), want)
+                self.assertEqual(end_of(graph), want)
+                self.assertIsNone(lg.order_problem(seen))
+
 
 if __name__ == "__main__":
     unittest.main()

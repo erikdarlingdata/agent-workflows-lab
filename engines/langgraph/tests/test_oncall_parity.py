@@ -99,7 +99,9 @@ def run_graph(env, ledger, execution_id, module, seen, timed_out=()):
 
     def step(name, body, tries=1):
         if name in timed_out:
-            held = {**env["steps"][name], "command": ["python", "-c", "import threading; threading.Event().wait()"],
+            # the held step reads its body first: a body over the pipe's buffer (check-input's) blocks the runner's write of it, and
+            # the runner's own limit never starts (#123 C39.2)
+            held = {**env["steps"][name], "command": ["python", "-c", "import sys, threading; sys.stdin.buffer.read(); threading.Event().wait()"],
                     "timeout_seconds": 1}
             http_status, doc = d.step_runner.run_step(held, name, json.dumps(body).encode("utf-8"), d.ROOT,
                                                       config_path=env["step_configs"].get(name, env["runner_config"]))
