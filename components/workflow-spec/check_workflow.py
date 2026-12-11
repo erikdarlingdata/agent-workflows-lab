@@ -736,16 +736,18 @@ class Context:
 
 
 def read_path(path, scope, ctx, where, role):
-    """Problems of one path of `in`, `for_each` or `key`: resolve_path, and no field read after a loop id (#325). A loop's value
-    is a list of the per-item results, so `each.x` names nothing: one engine sent {} and the other threw, and a key of a map in
-    went missing. The whole loop (`each`) and the item name inside the loop's do (`x`, kind as) are still fine."""
+    """Problems of one path of `in`, `for_each`, `key`, an effect key or a ledger start path: resolve_path, and no field read after
+    a loop id (#325). A loop's value is a list of the per-item results, so `each.x` names nothing: one engine sent {} and the
+    other threw, a key of a map in went missing, and a ledger or effect key went null. The whole loop (`each`) and the item name
+    inside the loop's do (`x`, kind as) are still fine. The refusal says only to read the loop whole: the item name is not
+    readable in every role (not in for_each, ledger paths or an effect outside the loop)."""
     found = resolve_path(path, scope, ctx, where, role)
     if found or not isinstance(path, str) or path.startswith("$") or "." not in path:
         return found
     root = path.split(".")[0]
     if scope.get(root) == "for_each":
         return [reason(role, where, f"{path} reads a field of {root}, which is a loop: its value is a list of the per-item results, "
-                                    f"so {path} names nothing. Read {root} whole, or read the item name inside the loop's do list")]
+                                    f"so {path} names nothing. Read {root} whole instead")]
     return found
 
 
@@ -1003,7 +1005,7 @@ def check_effect(entry, index, entries, outer, where, ctx, label="parts"):
         problems.append(reason(role, where, "an effect in report is refused when ledger.report_before_start is true: "
                                             "a run that stops before start_after never starts, and an effect needs a started run"))
     scope = scope_at(entries, positions[0], outer)
-    return problems + (resolve_path(effect["key"], scope, ctx, f"{where} effect.key", role) if "key" in effect else [])
+    return problems + (read_path(effect["key"], scope, ctx, f"{where} effect.key", role) if "key" in effect else [])
 
 
 # ---------------------------------------------------------------- the whole file
@@ -1123,7 +1125,7 @@ def check_run_key(doc, ctx):
             if key == "started_by" and ledger[key] == "$engine":
                 problems.append(reason(role, "ledger.started_by", ENGINE_IN_STARTED_BY))
                 continue
-            problems += resolve_path(ledger[key], scope, ctx, f"ledger.{key}", role)
+            problems += read_path(ledger[key], scope, ctx, f"ledger.{key}", role)
     return problems
 
 

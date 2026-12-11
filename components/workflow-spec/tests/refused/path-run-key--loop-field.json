@@ -1,0 +1,15 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "begin", "run_key": "each.x",
+  "scheduled_for": "each.x.y", "started_by": "each.x"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "each", "for_each": "window.output.sets", "as": "s", "do": [
+   {"id": "claim", "step": "number-check", "in": "s"}
+  ]},
+  {"id": "begin", "step": "number-check"}
+ ],
+ "report": []
+}
