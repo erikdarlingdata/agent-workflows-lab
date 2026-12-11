@@ -2147,7 +2147,7 @@ def inside_repo(path):
         return False
 
 
-# The stopped line of a --checkpoints path inside the repository: morning_check.py, interpreter.py and change_review.py print it (#267, #271).
+# The stopped line of a --checkpoints path inside the repository: morning_check.py and interpreter.py print it (#267, #271).
 IN_REPO_STOP = ("Not run: the checkpoint file holds the claim answer of an on-call night and the approver's token of a "
                 "morning-check night, so it lives outside the repository")
 
