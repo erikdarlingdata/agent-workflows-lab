@@ -735,20 +735,38 @@ class Context:
         self.input_keys = set(k for k in keys if isinstance(k, str)) if isinstance(keys, list) else set()
 
 
+# The two roles whose path becomes one ledger value (#334), and what fits there. An item name (kind as) is readable in an effect
+# key inside the loop, never in a ledger start path (start_after is a top-level entry of parts).
+LEDGER_VALUE_ROLES = ("path-run-key", "path-effect")
+LEDGER_VALUE_FITS = {
+    "path-run-key": "Read a field of a step's output that ran up to start_after (name.output.field), $run.<key> or a $ value instead",
+    "path-effect": "Read a field of a step's output (name.output.field), an item name inside the loop, $run.<key> or a $ value instead",
+}
+
+
 def read_path(path, scope, ctx, where, role):
     """Problems of one path of `in`, `for_each`, `key`, an effect key or a ledger start path: resolve_path, and no field read after
     a loop id (#325). A loop's value is a list of the per-item results, so `each.x` names nothing: one engine sent {} and the
-    other threw, a key of a map in went missing, and a ledger or effect key went null. The whole loop (`each`) and the item name
-    inside the loop's do (`x`, kind as) are still fine. The refusal says only to read the loop whole: the item name is not
-    readable in every role (not in for_each, ledger paths or an effect outside the loop)."""
+    other threw, a key of a map in went missing, and a ledger or effect key went null. The whole loop (`each`) is still fine in
+    in, for_each and key, and the item name inside the loop's do (`x`, kind as) everywhere it is readable. The refusal says only to read the loop whole: the item name is not
+    readable in every role (not in for_each, ledger paths or an effect outside the loop).
+    The ledger start paths and an effect key (LEDGER_VALUE_ROLES) are each one value, and ledger_step refuses a list (the null the
+    engines send for an effect key too) before any SQL, so a loop id there, bare or with a field, stops every run (#334): the
+    whole loop is refused for those two roles, with the advice of what fits there."""
     found = resolve_path(path, scope, ctx, where, role)
-    if found or not isinstance(path, str) or path.startswith("$") or "." not in path:
+    if found or not isinstance(path, str) or path.startswith("$"):
         return found
     root = path.split(".")[0]
-    if scope.get(root) == "for_each":
-        return [reason(role, where, f"{path} reads a field of {root}, which is a loop: its value is a list of the per-item results, "
-                                    f"so {path} names nothing. Read {root} whole instead")]
-    return found
+    if scope.get(root) != "for_each":
+        return found
+    if role in LEDGER_VALUE_ROLES:
+        what = f"reads {root}, which is a loop" if path == root else f"reads a field of {root}, which is a loop"
+        return [reason(role, where, f"{path} {what}: its value is a list of the per-item results, and here one value is needed, "
+                                    f"which ledger_step refuses as a list. {LEDGER_VALUE_FITS[role]}")]
+    if "." not in path:
+        return found
+    return [reason(role, where, f"{path} reads a field of {root}, which is a loop: its value is a list of the per-item results, "
+                                f"so {path} names nothing. Read {root} whole instead")]
 
 
 def read_in(path, scope, ctx, where):
