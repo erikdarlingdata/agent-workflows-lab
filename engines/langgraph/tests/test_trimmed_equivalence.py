@@ -117,8 +117,10 @@ def normalized(new, whole, name):
     for key in CLOCK.get(name, ()):
         if key in whole:
             out[key] = whole[key]
-    differ = sorted(k for k in set(out) | set(whole)
-                    if k not in TRIMMED_INPUTS and json.dumps(out.get(k), sort_keys=True) != json.dumps(whole.get(k), sort_keys=True))
+    # The two ledger keys are not read by the report step (answer_of takes them out, as ledger_step.py does).
+    differ = {k: first_difference(json.dumps(whole.get(k), sort_keys=True), json.dumps(out.get(k), sort_keys=True))
+              for k in sorted(set(out) | set(whole))
+              if k not in TRIMMED_INPUTS + LEDGER_KEYS and json.dumps(out.get(k), sort_keys=True) != json.dumps(whole.get(k), sort_keys=True)}
     return out, differ
 
 
@@ -171,8 +173,12 @@ def case(label, run):
     # Two copies of the runner root, so the whole file's steps and the trimmed file's steps each write to their own report folder.
     d = Path(tempfile.mkdtemp(prefix="lg-eq-steps-"))
     repo_w, repo_n = off.copy_runner_root(d / "w"), off.copy_runner_root(d / "n")
-    (d / "w" / "home").mkdir()
-    (d / "n" / "home").mkdir()
+    for side in ("w", "n"):
+        # The settings file of the fix test, which the variants and approvals steps read from the home of the account.
+        (d / side / "home" / ".step-runner").mkdir(parents=True)
+        (d / side / "home" / ".step-runner" / "fix-test.json").write_text(json.dumps(
+            {**off.SETTINGS, "copy_of": "StackOverflow2013", "result_dir": str(d / side / "home" / "fix-results")}),
+            encoding="utf-8")
     ok = True
     for name in FIVE:
         new, differ = normalized(body_n[name], body_w[name], name)
