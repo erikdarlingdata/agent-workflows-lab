@@ -10,9 +10,12 @@ and the flow stops at it like at any other error. The cases run the real scripts
   stop of the run that the fixture names (the other engines read the same file);
 - the boundary: a body of exactly the limit is sent, and one byte more is not (the runner refuses only `length > max_body_bytes`),
   for runner_step.py and for the call of wait_step.py;
-- a call with no max_body_bytes is not checked.
-Each case has plants, a script or the builder with one change that the case must catch: no check, `>=` for `>`, and a builder that
-leaves the limit out of its runner modules.
+- a call with no max_body_bytes is not checked;
+- every runner module of the built flow, and the wait module, carries the one limit: the flow of the parity fixture has no approval
+  part and so no wait, which is why the flow of workflows/morning-check.json is built too.
+Each case has plants, a script or the builder with one change that the case must catch: no check, `>=` for `>`, an answer of
+body_too_large with continue true, a builder that leaves the limit out of its runner modules, and a builder that leaves it out of
+the wait module only (the parity point passes that one, and the morning-check case finds it).
 """
 import json
 import shutil
@@ -141,6 +144,9 @@ def boundary_problems(step_script, wait_script):
                     problems.append(f"{name}: a body of {size} bytes with the limit {limit} was {'sent' if sent else 'not sent'}")
                 if not wanted and name == "runner_step" and (answer or {}).get("output") != {"outcome": "body_too_large"}:
                     problems.append(f"{name}: the answer of a body that was not sent is {answer}")
+                # The flow stops at the step because of continue false: an answer with continue true goes on (#123, PR 230).
+                if not wanted and name == "runner_step" and (answer or {}).get("continue") is not False:
+                    problems.append(f"{name}: the answer of a body that was not sent has continue {(answer or {}).get('continue')}")
             finally:
                 runner.close()
     return problems
@@ -202,6 +208,11 @@ class BodySize(unittest.TestCase):
             if plant == "no check":
                 with self.subTest(plant=plant, case="parity point"):
                     self.assertTrue(parity_problems(self.node, loaded(BUILDER_FILE), step))
+        # an answer of body_too_large that says continue true
+        goes_on = loaded(FLOW_DIR / "runner_step.py", '"continue": False, "output": {"outcome": "body_too_large"}',
+                         '"continue": True, "output": {"outcome": "body_too_large"}')
+        with self.subTest(plant="continue true in the answer of body_too_large", case="boundary"):
+            self.assertTrue(boundary_problems(goes_on, loaded(FLOW_DIR / "wait_step.py")))
         # a builder that leaves the limit out of its runner modules checks nothing
         old = ', "max_body_bytes": static(MAX_BODY_BYTES)}\n        extra = {"continue_on_error": True}'
         planted = loaded(BUILDER_FILE, old, '}\n        extra = {"continue_on_error": True}')

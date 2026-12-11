@@ -66,6 +66,6 @@ A second set of cases exists. It is kept off this repository until the shadow ru
 - Extra serious findings, checked against the code:
   - Opus reported 23: 8 real, 11 real but minor, 3 wrong, 1 unsure.
   - Sol reported 42: 12 real, 24 real but minor, 6 wrong.
-- Cost for each case: $0.50 for Opus, $0.26 for Sol. This is the measured cost of round 1. The $1.10 to $1.30 in `ACCEPTANCE.md` is the measured cost of the live review agent's full Opus review per pull request, which sized the $40 cap. The eval reviewer measured $0.50 per case on Opus.
+- Cost for each case: $0.50 for Opus, $0.26 for Sol. This is the measured cost of round 1. The $1.10 to $1.30 in `ACCEPTANCE.md` is the cost of the live review agent's full Opus review per pull request, which sized the $40 cap (with a few cents per case for grading). The eval reviewer measured $0.50 per case on Opus.
 
 Caveat: 20 of the 24 counted findings came from earlier Sol reviews, so the set favours Sol. On the other 4, both found 2.
