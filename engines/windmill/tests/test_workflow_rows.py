@@ -76,8 +76,8 @@ WINDMILL_DIFFERENCES = {
     "write-floats": ("morning-check-write-report-with-ledger", None, (), _FLOAT_RECORDS),
     "fixes-records": ("morning-check-write-report", None, (), _FLOAT_RECORDS),
     "window-engine": ("morning-check-run-window", None, ("engine", "execution_id"),
-                      "Windmill: engine is windmill and execution_id the id of the flow job (engine_run.py), where the hand "
-                      "graph sends langgraph and the id of its thread"),
+                      "Windmill: engine is windmill and execution_id the id of the flow job (engine_run.py), where the "
+                      "fixture's run (LangGraph) sends langgraph and the id of its thread"),
     "check-input-number-form": ("morning-check-check-input", None, (),
                                 "Windmill: the body is over the limit and kept as its digest, and the JavaScript of the flow has one "
                                 "number type, so the cost_usd of 0.0 that the fixture's body holds is 0 in the flow's. The flow's whole "
@@ -85,20 +85,20 @@ WINDMILL_DIFFERENCES = {
                                 "fixture's digest whole, nested values included"),
     "check-resume-token": ("approval-check-resume", None, (),
                            "Windmill: the answer of the wait arrives as the resume body {token}, and the check gets it as body with "
-                           "authorization null (wait_end.py, #148 GW16), where the hand graph sends 'Bearer <token>' as the "
+                           "authorization null (wait_end.py, #148 GW16), where the fixture's run (LangGraph) sends 'Bearer <token>' as the "
                            "Authorization header and a null body. An answer with a body beside its token (GW29 of #243) arrives as "
-                           "{token, body}, where the hand graph sends that body. At the end of the wait with no call, CE gives the check "
-                           "the cancel object of the deadline job as body (CANCEL), where the wake of the hand graph sends a null body. "
+                           "{token, body}, where the fixture's run sends that body. At the end of the wait with no call, CE gives the check "
+                           "the cancel object of the deadline job as body (CANCEL), where the wake of the fixture's run sends a null body. "
                            "Only those forms are the same (SHAPES): the flow's row must be exactly authorization null with body {token}, "
                            "{token, body} or the cancel object, and any other authorization or body key is a difference. A body kept as "
-                           "its digest is compared as the flow's whole body in the hand graph's form, made a digest again"),
+                           "its digest is compared as the flow's whole body in the fixture's form, made a digest again"),
 }
 # The exit codes of a process that differ from the fixture's because of what Windmill is, by the process of run_case: (the fixture's
 # exit, the walk's exit, the reason). Every other process must exit as the fixture's does.
 EXIT_DIFFERENCES = {
     "resume-too-large": (1, 0, "Windmill: CE answers 201 to every call of the resume link and the flow goes on. The check of an answer "
                                "over the limit of the check is not sent, and the loop starts a new wait (GW28 of #212), so the process "
-                               "ends with the wait suspended. The hand graph refuses an approval file over LISTEN_BODY_MAX and exits 1"),
+                               "ends with the wait suspended. The interpreter's run refuses an approval file over LISTEN_BODY_MAX and exits 1"),
 }
 # For the digest rule of the table: the keys whose whole numbers the fixture's body holds as floats (the name of a table entry to the keys).
 FLOAT_KEYS = {"check-input-number-form": ("cost_usd",), "variants-input-floats": ("cost_usd",), "approvals-floats": ("cost_usd",),
@@ -188,7 +188,7 @@ class FlowRun(Walk):
 
 
 def answer_of(approval):
-    """The resume body of the walk for an approval file of run_case ({authorization, body} of the hand graph's answer), and whether a
+    """The resume body of the walk for an approval file of run_case ({authorization, body} of the fixture's answer), and whether a
     call came in. The token of 'Bearer <token>' arrives as {token}, as sign_approval.py sends it in the body, and the answer's body
     beside it when there is one (GW29 of #243: an answer padded for its size). An answer with neither, or no approval file, is the
     wake at the end of the wait with no call, as LangGraph reads it: CE then gives the step after the wait CANCEL."""
@@ -348,10 +348,10 @@ def as_float(value, keys, key=None):
 
 
 def resume_token(body):
-    """The body of the check of the wait's answer in the hand graph's form, 'Bearer <token>' as authorization and the answer's body
+    """The body of the check of the wait's answer in the fixture's form, 'Bearer <token>' as authorization and the answer's body
     or null as body, from Windmill's: authorization null with the body {token} or {token, body} (GW29 of #243: an answer padded for
     its size), and no other key. The cancel object of the deadline job (CANCEL) with authorization null is the wake's null body.
-    Any other pair of authorization and body is left as it is, so it differs from the hand graph's."""
+    Any other pair of authorization and body is left as it is, so it differs from the fixture's."""
     if not isinstance(body, dict) or "sha256" in body or body.get("authorization") is not None:
         return body
     inner = body.get("body")
@@ -725,8 +725,8 @@ class RowCases(unittest.TestCase):
             with self.subTest(plant=name):
                 self.assertTrue(order_problems(fixture, planted, DIFFERENCES), f"{name} compared equal")
 
-    def test_a_wake_and_a_padded_answer_are_the_hand_graph_forms_and_any_other_body_differs(self):
-        # GW29 of #243, on the night's check row: the wake's check (the cancel object here, a null body in the hand graph), and a check
+    def test_a_wake_and_a_padded_answer_are_the_fixture_forms_and_any_other_body_differs(self):
+        # GW29 of #243, on the night's check row: the wake's check (the cancel object here, a null body in the fixture), and a check
         # body over P.LIMIT that both sides keep as a digest (the token and a padded body here, the Bearer form there).
         rows, fixture = self.night()
         row = next(r for r in rows if r["step"] == "approval-check-resume")
@@ -744,13 +744,13 @@ class RowCases(unittest.TestCase):
             with self.subTest(plant=name):
                 self.assertFalse(pair(woke["body"], {**row["body"], "body": inner}), f"{name} compared equal to the wake")
         padded = {**row["body"], "body": {**row["body"]["body"], "body": "x" * 30000}}
-        hand = P.shrink({**want["body"], "body": "x" * 30000})
-        self.assertIn("sha256", hand)
-        self.assertTrue(pair(hand, P.shrink(padded), padded), "the padded answer differs from the hand graph's form")
+        fixture_padded = P.shrink({**want["body"], "body": "x" * 30000})
+        self.assertIn("sha256", fixture_padded)
+        self.assertTrue(pair(fixture_padded, P.shrink(padded), padded), "the padded answer differs from the fixture's form")
         for name, whole in (("another padding", {**padded, "body": {**padded["body"], "body": "y" * 30000}}),
                             ("an authorization beside the token", {**padded, "authorization": "Bearer <jwt>"})):
             with self.subTest(plant=name):
-                self.assertFalse(pair(hand, P.shrink(whole), whole), f"{name} compared equal")
+                self.assertFalse(pair(fixture_padded, P.shrink(whole), whole), f"{name} compared equal")
 
     def refused_check_problems(self, case):
         """GW28 of #243 in a size case: decide gets the output of the check of resume-refused, the first check of the wait."""

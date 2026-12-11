@@ -1,5 +1,5 @@
 {
- "description": "The runner refused the read-collection-log step (429, so Lite was never called). Its refusal text follows the sentence that says the log read gave no answer, as the hand graph writes it (#192). The refusal carries the runner's word unavailable (step_runner sends it for a 429) and an error text, and no messages. The log read still gets the word error.",
+ "description": "The runner refused the read-collection-log step (429, so Lite was never called). Its refusal text follows the sentence that says the log read gave no answer, as step_records.failed_log writes it (#192). The refusal carries the runner's word unavailable (step_runner sends it for a 429) and an error text, and no messages. The log read still gets the word error.",
  "input": {
   "server": "test-server-1",
   "window_end": "2026-01-15T06:00:00Z",

@@ -36,8 +36,7 @@ from flow_support import (
     planted_lite,
 )
 
-# The flow that workflow_flow.py builds from the morning check file: its wait loop runs wait_end.py and decide_input.py (the
-# hand flow's JavaScript for the same two steps is gone from these checks, #148 part 9).
+# The flow that workflow_flow.py builds from the morning check file: its wait loop runs wait_end.py and decide_input.py.
 BUILT = load(WINDMILL / "workflow_flow.py", "workflow_flow_for_resume").build(
     json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
 

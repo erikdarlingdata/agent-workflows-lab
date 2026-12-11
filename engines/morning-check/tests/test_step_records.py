@@ -76,7 +76,7 @@ def tool(name, arguments):
 
 def read_night():
     """(today's entries, the records of the same night, the lite_to_gate inputs of today's shape, the log records). The entries
-    are what morning_check.py builds in read_servers, the records what the for_each of the file leaves for the same items, and
+    are what the list-servers step leaves, the records what the for_each of the file leaves for the same items, and
     the log records what the for_each over the flat rows of list-servers leaves, one for each row of every server."""
     listed = tool("list_servers", {})
     flat = list_servers.run({"list": listed}, CONFIG)
@@ -273,8 +273,8 @@ def case_build_findings_null_log():
     log_record(logs, server, first)["log"] = None
     log_record(logs, server, second)["log"] = envelope({"status": "precondition", "continue": False, "messages": ["no server"]})
     today = entries()
-    # The step that stopped said why (#192), so its message follows the sentence of the hand graph, with the word error.
-    # A null log has no line, so it gets the hand graph's NO_STOP_LINE.
+    # The step that stopped said why (#192), so its message follows the sentence of failed_log, with the word error.
+    # A null log has no line, so it gets NO_STOP_LINE.
     today[2]["collection_logs"][first] = {"status": "error", "message": step_records.NO_LOG + ": " + step_records.NO_STOP_LINE}
     today[2]["collection_logs"][second] = {"status": "error", "message": step_records.NO_LOG + ": no server"}
     problems = differences("a null log", build_of(today), build_findings.run(run_doc(recs, logs=logs), CONFIG))
@@ -325,7 +325,7 @@ def failed_logs_of(answers):
 
 
 def case_logs_runner_refusal_says_why():
-    """A log answer that gave no collection_log is the hand graph's form (#192): the word error, whatever word the answer had,
+    """A log answer that gave no collection_log is failed_log's form (#192): the word error, whatever word the answer had,
     and "the log read gave no answer: " with the stop line, which is the refusal's text for a runner refusal (429: Lite was never
     called), the messages of the step joined, else the last line of stderr_tail, else the runner's error, in that order."""
     said = "step morning-check-read-collection-log is already running, the most at once is 2. Try again later"
@@ -370,7 +370,7 @@ def case_logs_message_is_not_cut():
 
 def case_logs_answer_with_no_message():
     """A log answer that says nothing (null, an object with no messages, text that is not an object, a blank message, an
-    `empty` answer with no message) gets the hand graph's text for a step that gave no line, and the word error, never the
+    `empty` answer with no message) gets failed_log's text for a step that gave no line, and the word error, never the
     word of the answer (the ruling on #192: one text for one answer)."""
     fixed = {"status": "error", "message": "the log read gave no answer: the step stopped and gave no line that says why"}
     answers = [None, {"exit_code": 1, "status": "precondition", "continue": False, "output": {"messages": []}},
@@ -842,9 +842,9 @@ PLANTS = [
      plant_logs_with_the_fixed_sentence, "logs_runner_refusal_says_why"),
     ("failed-log-no-message", "an answer with no message gets no sentence", "collection_logs_of",
      plant_logs_without_a_message_say_nothing, "logs_answer_with_no_message"),
-    ("failed-log-no-message", "an answer with no line gets the bare sentence, not the hand graph's text", "collection_logs_of",
+    ("failed-log-no-message", "an answer with no line gets the bare sentence, not the step's text", "collection_logs_of",
      plant_logs_with_the_bare_sentence_for_no_line, "logs_answer_with_no_message"),
-    ("failed-log-no-message", "a null log gets the bare sentence, not the hand graph's text", "collection_logs_of",
+    ("failed-log-no-message", "a null log gets the bare sentence, not the step's text", "collection_logs_of",
      plant_logs_with_the_bare_sentence_for_no_line, "build_findings_null_log"),
     ("failed-log-word", "the word of the step is written, so a 429 reads as its word", "collection_logs_of",
      plant_logs_with_the_word_of_the_step, "logs_runner_refusal_says_why"),

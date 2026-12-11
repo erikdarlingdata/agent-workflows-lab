@@ -1100,13 +1100,28 @@ SELECT
                 BEGIN
                     SELECT
                         @dl_status = 'not_collected',
-                        @dl_covered_from = @sh_oldest,
+                        /* A restart after the oldest event leaves a hole from it, so the window is covered from the start, not from the oldest event (#123) */
+                        @dl_covered_from =
+                            CASE
+                                WHEN @sh_started_utc > @sh_oldest
+                                THEN @sh_started_utc
+                                ELSE @sh_oldest
+                            END,
                         @dl_reason =
                             N'system_health keeps events from ' +
                             ISNULL(REPLACE(CONVERT(varchar(23), @sh_oldest, 121), ' ', 'T') + N'+00:00', N'no time: its files hold no event') +
                             N' only, after @since, so deadlocks before then are not seen. ' +
                             CONVERT(nvarchar(20), @dl_count) +
                             N' deadlock(s) found after it.';
+
+                    IF @sh_started_utc > @sh_oldest
+                    BEGIN
+                        SELECT
+                            @dl_reason +=
+                                N' system_health started at ' +
+                                REPLACE(CONVERT(varchar(23), @sh_started_utc, 121), ' ', 'T') +
+                                N'+00:00, after that, so the window is covered only from then.';
+                    END;
                 END;
                 ELSE
                 IF @sh_started_utc > @since_utc

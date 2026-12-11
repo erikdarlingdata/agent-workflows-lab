@@ -1033,12 +1033,18 @@ class TheFixture(unittest.TestCase):
         "run-report-no-output": (None, "failed", ["start_run", "begin_step", "finish_step", "finish_run"]),
     }
 
+    # `skipped-row` ends as `noted` with the same ledger calls as `noted`, so its tuple above is the one of `noted`: only the skipped
+    # rows that its change-candidates answers list tell the two apart. A row not named here lists none (a finding on PR 295).
+    SKIPPED_ROWS = {"skipped-row": 1}
+
     def test_each_refusal_row_holds_its_outcome_its_run_status_and_the_names_of_its_ledger_calls_in_order(self):
         self.assertEqual(len(self.REFUSAL_ROWS), 14)
         for name, (outcome, run_status, calls) in self.REFUSAL_ROWS.items():
             with self.subTest(case=name):
                 row = self.doc["cases"][name]
                 self.assertEqual((row["outcome"], row["run_status"], ledger_calls(row)), (outcome, run_status, calls))
+                skipped = sum(len(a.get("skipped") or []) for a in answers_of(row, "change-candidates"))
+                self.assertEqual(skipped, self.SKIPPED_ROWS.get(name, 0), "skipped rows in the change-candidates answers")
 
     def test_the_fixture_prints_the_same_bytes_twice(self):
         self.assertEqual(d.dump(d.generate()), d.dump(self.doc))

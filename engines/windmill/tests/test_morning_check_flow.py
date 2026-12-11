@@ -58,7 +58,7 @@ def schedule_problems(schedule=None, flow=None):
     # sending a key the flow does not read, and run_window.py reads a missing trigger as manual.
     inputs = flow["schema"]["properties"]
     problems += [f"the schedule sends {key!r}, which is not an input of the built flow" for key in schedule.get("args", {}) if key not in inputs]
-    # #148 part 9 step L5b: the time is the config's own (the hand n8n export that this once read is gone).
+    # #148 part 9 step L5b: the time is the config's own.
     hour, minute = CONFIG["schedule_at_utc"].split(":")
     want = {"schedule": f"0 {int(minute)} {int(hour)} * * *", "timezone": "UTC", "script_path": "f/lab/morning_check", "is_flow": True,
             "args": {"trigger": "schedule"}, "enabled": False}

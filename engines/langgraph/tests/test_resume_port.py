@@ -106,7 +106,7 @@ sys.path.insert(0, str(HERE.parent))
 import interpreter  # noqa: E402
 import morning_check as m  # noqa: E402
 
-# main() runs the pick-up of workflows/morning-check.json as interpreter.py gives it (the hand graph's pick-up is not used).
+# main() runs the pick-up of workflows/morning-check.json as interpreter.py gives it.
 PICK_UP = interpreter.pick_up_of(json.loads((m.ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
 THREAD = "port-night"
 OLD_BASE = "http://127.0.0.1/langgraph/morning-check/resume"

@@ -9,6 +9,7 @@ Each rule is a small function or a constant, so that the test can plant a defect
 """
 import hashlib
 import json
+import math
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -69,7 +70,7 @@ def parse_time(value, require_offset):
 
     Lite writes the times of its change rows as UTC with no offset and up to seven digits of fraction (the README cites the lines),
     so a row time with no offset reads as UTC. A time that the workflow supplies must say its zone, so require_offset is true for
-    as_of. Hour 24 is refused, and the fraction is cut to 6 digits (parse_floor rounds it up where a time is a floor)."""
+    as_of. Hour 24 is refused, and the fraction is cut to 6 digits (exact_time keeps the rest where a time is a floor)."""
     if not isinstance(value, str):
         raise ValueError("a time must be a string")
     match = TIME_PATTERN.match(value)
@@ -90,12 +91,23 @@ def parse_time(value, require_offset):
         raise ValueError(f"not a time that exists: {shown(value)}") from None
 
 
-def parse_floor(value):
-    """parse_time for a time that is the floor of an answer (effective_start): the fraction past the 6th digit is rounded up, not
-    cut. A store that starts 100 ns after the window start does not reach it, and cutting would move the floor to the safe side."""
+def exact_time(value):
+    """A time as (the moment cut to 6 digits, the digits past the 6th with trailing zeros cut). Two of them compare in time order at
+    the full precision of the text: the tail compares as text, and once trailing zeros are cut that is the order of the fractions.
+    It is used where a time is a floor (effective_start and the window start), so a store that starts 100 ns after the window
+    start does not reach it. A whole hour or a whole-minute offset leaves the tail as it is."""
     moment = parse_time(value, require_offset=False)
     fraction = TIME_PATTERN.match(value).group(7) or ""
-    return moment + timedelta(microseconds=1) if any(digit != "0" for digit in fraction[6:]) else moment
+    return moment, fraction[6:].rstrip("0")
+
+
+def exact_text(exact):
+    """An exact_time pair as ISO 8601 with a Z, with the digits past the 6th when there are any."""
+    moment, tail = exact
+    text = utc_text(moment)
+    if not tail:
+        return text
+    return (text[:-1] if moment.microsecond else text[:-1] + ".000000") + tail + "Z"
 
 
 def utc_text(moment):
@@ -213,6 +225,13 @@ def read_run(doc, problems):
     elif window_is_short(hours):
         problems.append("window_hours must be at least 24, so that the reads reach the oldest ready change")
         hours = None
+    if as_of is not None and hours is not None:
+        try:
+            as_of - timedelta(hours=hours)
+        except OverflowError:
+            # A window that starts before year 1 has no start to compare: the step stopped with error (OverflowError) before (#123).
+            problems.append(f"as_of {shown(doc.get('as_of'))} minus window_hours {hours} is before year 1, so the window has no start")
+            hours = None
     return server, as_of, hours
 
 
@@ -243,7 +262,7 @@ def read_notice(where, holder, problems):
     start = holder.get("effective_start")
     if start is not None:
         try:
-            start = parse_floor(start)
+            start = exact_time(start)
         except ValueError as error:
             problems.append(f"{where}.effective_start: {error}")
             return None
@@ -256,7 +275,7 @@ def truncation_of(notice, window_start):
     if notice["truncated"]:
         return "the answer says window_truncated is true"
     if notice["effective_start"] is not None and notice["effective_start"] > window_start:
-        return f"the store starts at {utc_text(notice['effective_start'])}, after the window start {utc_text(window_start)}"
+        return f"the store starts at {exact_text(notice['effective_start'])}, after the window start {exact_text(window_start)}"
     return None
 
 
@@ -421,7 +440,10 @@ def evaluate(doc):
         return stop_document("precondition", problems, server)
 
     # A read that does not reach back to the window start leaves changes in the missing hours unseen: unavailable, never no_change.
-    window_start = as_of - timedelta(hours=hours)
+    # The window start and an effective_start compare at the full precision of their text (exact_time), so a store that starts at as_of
+    # minus the window, written with a 7th digit that is not 0, covers the window, and one that starts 100 ns after it does not (#123).
+    as_of_moment, as_of_tail = exact_time(doc["as_of"])
+    window_start = (as_of_moment - timedelta(hours=hours), as_of_tail)
     cut_short = {source: truncation_of(notice, window_start) for source, notice in read_notices.items() if notice is not None}
     cut_short = {source: why for source, why in cut_short.items() if why}
     dropped = dropped_sources(read_status)
@@ -477,6 +499,15 @@ def refuse_constant(name):
     raise ValueError(f"{name} is not JSON")
 
 
+def refuse_overflow(text):
+    """A number that overflows a float (1e999) is read as Infinity, which is no more JSON than the constant is, and the row that
+    held it would be written back as text that no JSON parser reads (#123)."""
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(f"{text} is too large to read")
+    return number
+
+
 def parser_failure(error):
     if isinstance(error, RecursionError):
         return TOO_DEEP
@@ -498,7 +529,7 @@ def main(argv=None, stdin=None, stdout=None):
             else:
                 data = stdin.buffer.read() if hasattr(stdin, "buffer") else stdin.read()
             try:
-                doc = json.loads(decode(data), parse_constant=refuse_constant)
+                doc = json.loads(decode(data), parse_constant=refuse_constant, parse_float=refuse_overflow)
             except (ValueError, RecursionError) as error:
                 output = stop_document("precondition", [parser_failure(error)])
             else:

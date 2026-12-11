@@ -4,12 +4,12 @@ flow_support.py.
 
     python engines/windmill/tests/test_morning_check_flow_list_servers.py
 
-The hand flow parsed the answer in JavaScript (#632). The built flow does not: the step reads the answer with mc_common.classify
+The built flow does not parse the answer in JavaScript (#632): the step reads the answer with mc_common.classify
 (#148 part 9), so these cases run the two Python files and no Node.js. The fixture list_servers_parity.json holds generated
-inputs with the bytes that LangGraph's hand graph writes for them (#7). Windmill's CI does not install LangGraph, so this file
+inputs with the bytes that the text functions and the step write for them (#7). Windmill's CI does not install LangGraph, so this file
 reads the rows: the "functions" rows check the text functions of lite_call.py, and each "list_servers" row goes through lite_call.py
-and the step. Where the step writes another text than the hand graph, the row has a "step_want" key and the case compares
-with it, else with "want" (LangGraph's own test of the file reads "want" only). Windmill is not started. Standard library only.
+and the step, whose message the case compares with the row's "want". LangGraph's own test of the file (engines/langgraph/tests/test_list_servers_parity.py)
+reads the same "want" of the "functions" rows and of the "lite" rows. Windmill is not started. Standard library only.
 """
 
 import json
@@ -97,7 +97,7 @@ def parity_problems(lite=None, step=None):
     """Where lite_call.py or list_servers.py give other bytes than the fixture says. `lite` and `step` are the real files when they
     are None. The "functions" rows go to the text functions of lite_call.py. The rows of mode "lite" are results of list_servers
     that go through lite_call.py first, and those of mode "data" go to the step as they are. Each gives a stop: continue false, no
-    server, no rows, one message, which is the "step_want" of the row or else its "want", and the status that
+    server, no rows, one message, which is the "want" of the row, and the status that
     expected_status reads from it."""
     fixture = json.loads(PARITY.read_text(encoding="utf-8"))
     lite = lite or load(FLOW_DIR / "lite_call.py", "lite_call")
@@ -118,7 +118,7 @@ def parity_problems(lite=None, step=None):
             problems.append(f"{row['name']}: lite_call raised {listed}")
             continue
         got = step.run({"list": listed}, CONFIG, token_reader=lambda: token)
-        message = row.get("step_want", row["want"])
+        message = row["want"]
         want = {"status": expected_status(message, step), "continue": False, "servers": [], "rows": [], "messages": [message]}
         if got != want:
             problems.append(f"{row['name']}: {ascii(got)[:200]} for {ascii(want)[:150]}")
@@ -185,12 +185,6 @@ class ListServers(unittest.TestCase):
 
     def test_the_text_functions_of_lite_call_and_each_row_of_the_shared_fixture_give_the_fixture_s_bytes(self):
         self.assertEqual(parity_problems()[:5], [])
-
-    def test_a_row_with_a_step_want_is_a_row_where_the_step_writes_another_text_than_want(self):
-        # A stale step_want, equal to want, would hide a row the step now reads as the hand graph did.
-        rows = json.loads(PARITY.read_text(encoding="utf-8"))["list_servers"]
-        self.assertGreaterEqual(len(rows), 100)
-        self.assertEqual([r["name"] for r in rows if r.get("step_want", object()) == r["want"]], [])
 
     def test_a_change_of_one_file_alone_fails_the_fixture(self):
         for name, changes in LITE_PLANTS:

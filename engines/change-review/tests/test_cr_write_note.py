@@ -248,6 +248,19 @@ class TheNote(unittest.TestCase):
                             f.unlink()
                         child.rmdir()
 
+    def test_a_windows_device_name_or_a_trailing_dot_is_written_as_a_folder_of_its_own(self):
+        # C32.1 of #123: con, nul and the like open a device on Windows, and a trailing dot is dropped there, so `srv.` shared the folder
+        # of `srv`.
+        folders = {"con": "%63on", "NUL": "%4EUL", "Com1": "%43om1", "lpt9": "%6Cpt9", "aux.txt": "%61ux.txt", "srv.": "srv%2E",
+                   "srv..": "srv.%2E", "console": "console", "com10": "com10", "com0": "com0", "lpt": "lpt", "my.con": "my.con"}
+        for server, folder in folders.items():
+            with self.subTest(server=server):
+                self.assertEqual(cr_write_note.cr.folder_of(server), folder)
+                doc = {**DOC, "server": server, "note": {**NOTE, "server": server}}
+                self.assertEqual(self.write(doc)["outcome"], "noted")
+                self.assertTrue((self.dir / folder / f"{cc.KEY}.json").exists())
+        self.assertNotEqual(cr_write_note.cr.folder_of("srv."), cr_write_note.cr.folder_of("srv"))
+
     def test_an_input_that_is_not_valid_writes_nothing(self):
         for doc in ({}, {**DOC, "change_key": "AB" * 32, "note": {**NOTE, "change_key": "AB" * 32}},
                     {**DOC, "change_key": "ab" * 31, "note": {**NOTE, "change_key": "ab" * 31}}, {**DOC, "note": {**NOTE, "change_key": "cd" * 32}},
@@ -340,11 +353,13 @@ class TheEndOfTheClaim(unittest.TestCase):
         out = self.write()
         self.assertEqual((out["outcome"], "finish_step" in out, self.sent), ("noted", False, []))
 
-    def test_a_bad_attempt_is_a_ledger_failure_and_sends_nothing(self):
-        for attempts in (0, True, "1"):
+    def test_a_bad_attempt_is_bad_input_with_no_file_and_no_ledger_call(self):
+        # C58.2 and C61.3 of #123: the check came after the write, so attempts 0 left both files and answered ledger_failed.
+        for attempts in (0, True, "1", None, 1000001):
             self.sent.clear()
             out = self.write(ledger_run_key="n8n:run-1", attempts=attempts)
-            self.assertEqual((out["outcome"], out["continue"], self.sent), ("ledger_failed", False, []))
+            self.assertEqual((out["status"], out["continue"], out["outcome"], self.sent), ("precondition", False, "bad_input", []), repr(attempts))
+            self.assertFalse((self.dir / cc.SERVER).exists(), repr(attempts))
 
 
 class Plants(unittest.TestCase):

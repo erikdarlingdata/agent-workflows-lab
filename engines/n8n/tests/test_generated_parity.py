@@ -9,7 +9,7 @@ the two waits of #243 where a signed answer is refused for its size between a re
 The cases, the setup of a case (the runner, the proxy, the replay of Lite, the planted stop, the signed and the refused answer, the
 wait that runs out), normalize and the comparison are those of engines/langgraph/tests/test_workflow_parity.py, imported, not
 copied. The run of one case is that file's run_case with its processes (the run and each resume) played by this export in place of
-the hand graph: the shim below answers each one. PausableRun of n8n_offline holds the run at "Wait for approval" and resumes it with
+the interpreter's: the shim below answers each one. PausableRun of n8n_offline holds the run at "Wait for approval" and resumes it with
 the item that n8n would give: the header and the body of the approver's answer, or the items that went in when the wait ran out or
 the wake came. Each resume calls the runner that its process names, so the check of resume-runner-413 meets the small
 max_body_bytes. GW28: decide gets the check of resume-refused in both waits of #243 (resume_check_problems).
@@ -66,7 +66,7 @@ N8N_DIFFERENCES = {
     "fixes-records": ("morning-check-write-report", None, (), _FLOAT_RECORDS),
     "check-input-numbers": ("morning-check-check-input", None, (),
                             "JS writes a whole number that python wrote as 3.0 as 3, so the body of the export is 2 bytes shorter than "
-                            "the hand graph's and its digest differs: its answer is compared as it is, and its body by check_input_problems "
+                            "the fixture's and its digest differs: its answer is compared as it is, and its body by check_input_problems "
                             "(the digest has no scalars to compare, so the export's whole body is read)"),
     "window-trigger": ("morning-check-run-window", None, ("trigger", "engine"),
                        "the run is by webhook, so trigger is webhook where the fixture's run gives none, and the body names the "
@@ -93,7 +93,7 @@ OPEN = {}
 
 # ---------------------------------------------------------------- the export, run one process at a time
 
-# n8n_offline.PausableRun (moved there for #243, so that test_generate.py and the hand test run the wait too): it stops at
+# n8n_offline.PausableRun (moved there for #243, so that test_generate.py and the other generated parity tests run the wait too): it stops at
 # "Wait for approval" and resumes the run with the item that n8n would give.
 PausableRun = n8n_offline.PausableRun
 
@@ -130,7 +130,7 @@ def lite_tool(url):
 
 
 def wall_clock():
-    """`$now` of the run, as the hand graph reads its own: the clock of the box (the night ends in the past of it)."""
+    """`$now` of the run, as the interpreter reads its own: the clock of the box (the night ends in the past of it)."""
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -261,7 +261,7 @@ def is_digest(body):
 
 def aligned(want_rows, got):
     """The export's rows, each with its whole body (`whole`, which a listed difference reads) where the fixture's row is not a digest.
-    A body over twp.LIMIT bytes is kept as its digest, and the export's file-form bodies are larger than the hand graph's, so a row can
+    A body over twp.LIMIT bytes is kept as its digest, and the export's file-form bodies are larger than the fixture's, so a row can
     be whole in the fixture and a digest in the export: its listed difference is then read on the whole body of both, not on the
     scalars of one side against all the keys of the other (the to_gate row of stop-log, the write row of the night)."""
     seen = {}
@@ -331,8 +331,8 @@ def without_wake_check(want_rows, got_rows):
     return [r for n, r in enumerate(want_rows) if n != wakes[0]]
 
 
-# fixes.md: JS writes a whole-valued float as an int (the body that the real write step gets from the export has 1 where the hand
-# graph's has 1.0), so the text of the step differs by that number alone. A token that is digits, ".0", not preceded by a digit or a dot and not
+# fixes.md: JS writes a whole-valued float as an int (the body that the real write step gets from the export has 1 where the
+# fixture's has 1.0), so the text of the step differs by that number alone. A token that is digits, ".0", not preceded by a digit or a dot and not
 # followed by a digit or by a dot and a digit (a version such as 3.0.1) is read as the int, on both sides, and a dot that ends a sentence may
 # follow; any other change of a number (1.5, 2) still differs.
 WHOLE_FLOAT = re.compile(r"(?<![\d.])(\d+)\.0(?!\d|\.\d)")

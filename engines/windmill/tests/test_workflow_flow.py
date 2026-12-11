@@ -158,7 +158,7 @@ def wait_problems(flow):
         problems.append("wait_end does not end the loop on resumed or deadline_passed")
     if loops[0]["value"].get("skip_failures") is not False:
         problems.append("the wait loop skips failures")
-    # PR 279 review M1 and M2: the checks of the hand flow that the built flow had no rule for. A wait that goes on after its
+    # PR 279 review M1 and M2: two rules of the built flow. A wait that goes on after its
     # last try would not fail the run on a refused rebuild, and the loop must read the requests and the link of the wait, not
     # those of the first build: check_resume compares the `aud` of a token with the resume_url of the requests it is given.
     if wait.get("continue_on_error") is True:
@@ -216,7 +216,7 @@ def print_problems(printed, flow):
 
 
 def continue_problems(flow):
-    """Every branch on a continue reads the `continue` of the output of the step (`?.output?.continue`), as the hand flow does. The
+    """Every branch on a continue reads the `continue` of the output of the step (`?.output?.continue`). The
     top-level `continue` of the runner's answer is false for a step that says error with continue true (#148, PR 207 B1)."""
     return [f"{m['id']}: the branch {b['expr']!r} does not read output?.continue"
             for m in walk(flow["value"]["modules"]) if m["value"]["type"] == "branchone"
@@ -226,7 +226,7 @@ def continue_problems(flow):
 CALL_FILES = ("runner_step.py", "lite_call.py")
 # What the builder decides for a call by the step or the tool: the body, and the raise of a step with tries.
 NOT_COMPARED = {"body", "arguments", "raise_when_unreachable", "max_body_bytes", "answer_only"}  # max_body_bytes: the size check of #212. answer_only: GW36, the parsed answer of a tool
-# The settings of each call of a step or a tool, the values the retired hand flow carried (#148 part 9 step 2b).
+# The settings of each call of a step or a tool, the values the built flow carries (#148 part 9 step 2b).
 RUNNER_VARIABLES = {"runner_url": "$var:f/lab/step_runner_url", "runner_key": "$var:f/lab/step_runner_key"}
 LITE_VARIABLES = {"lite_url": "$var:f/lab/lite_mcp_url", "lite_token": "$var:f/lab/lite_mcp_token"}
 STEP_TIMEOUTS = {"morning-check-run-window": 60, "morning-check-run-ledger": 100, "morning-check-read-collection-log": 330,
@@ -280,7 +280,7 @@ def whole_body_problems(flow, doc):
     return problems
 
 
-RETRY_SPACING = 2  # seconds, the spacing the retired hand flow's retries had
+RETRY_SPACING = 2  # seconds, the spacing of the built flow's retries
 
 
 def spacing_problems(flow):
@@ -1510,7 +1510,7 @@ class RuleCases(unittest.TestCase):
         self.assertEqual(json.loads(printed), BUILDER.build(DOC))
 
     def test_push_pushes_every_file_of_workflows_and_a_workflow_file_alone_when_one_is_named(self):
-        # #148 part 9: the flows of the push are the built flows of workflows/*.json, and the hand flow.json is not read.
+        # #148 part 9: the flows of the push are the built flows of workflows/*.json, and no flow.json is read.
         every = dict(PUSH.flows())
         files = sorted((ROOT / "workflows").glob("*.json"))
         self.assertEqual(len(every), len(files))
@@ -1630,7 +1630,7 @@ class RuleCases(unittest.TestCase):
         self.assertNotIn("Traceback", text)
         doc = copy.deepcopy(DOC)
         doc["workflow"] = "no-such-flow"
-        # a name that Windmill does not have yet is a new flow, with no hand flow behind it and no schedule
+        # a name that Windmill does not have yet is a new flow, with no schedule
         code, text = self.push_with(doc, "--dry-run")
         self.assertEqual(code, 0, text[:300])
         self.assertIn("flow     f/lab/no_such_flow (", text)
@@ -1648,7 +1648,7 @@ class RuleCases(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-        # the two values of the old hand flow's engine_run.py, which the built script keeps (#148 part 9 step 2b)
+        # the two values of the built script's engine_run.py (#148 part 9 step 2b)
         self.assertEqual(built["execution_id"], "ab12cd34ef56")
         self.assertEqual(built["resume_url"], "base/api/w/lab/jobs_u/flow/resume_suspended/ab12-cd34-ef56")
         self.assertEqual(built["run_key"], "windmill:ab12cd34ef56")
@@ -1767,7 +1767,7 @@ class RuleCases(unittest.TestCase):
                                      setting_problems))
 
     def test_plant_a_timeout_and_a_credential_that_differ_are_caught_by_the_setting_rule(self):
-        # the table of settings is the one the hand flow had: a call whose timeout or variable is another is a call to look at
+        # the table of settings is the built flow's: a call whose timeout or variable is another is a call to look at
         self.assertEqual(transforms(find(self.FLOW, "window"))["timeout_seconds"], {"type": "static", "value": 60})
         self.assertTrue(self.planted(lambda f: transforms(find(f, "list")).update(timeout_seconds={"type": "static", "value": 61}),
                                      setting_problems))

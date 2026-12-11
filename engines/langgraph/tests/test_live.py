@@ -211,7 +211,7 @@ def main():
         keys.append((next((c["body"] for c in failed_run if c["step"] == t.LEDGER), None) or {}).get("run_key"))
         _, snap, _ = two.graph("state")
         last = failed_run[-1] if failed_run else {"body": {}}
-        # The interpreter stops at its `stopped` node ("Stopped at write: ...") where the hand graph stayed at write_report. Its
+        # The interpreter stops at its `stopped` node ("Stopped at write: ..."). Its
         # finish_run body has no run_status: it sends the write's stop, and the real ledger step (pick_run_status, through
         # t.ledger_calls, and the answer of the live step) gives `failed`.
         sent_stop = ((last["body"] or {}).get("stop") or {}).get("step")

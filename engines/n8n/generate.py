@@ -281,7 +281,7 @@ class Builder:
             return "{}"
         if isinstance(given, str):
             # a whole body read from a go_on step is `{}` when that step stopped and left no object (ruling GW20 on #148: the gate
-            # gets {} after a to_gate stop, as the hand export sends), since JSON.stringify(undefined) is no body at all
+            # gets {} after a to_gate stop, as the interpreter sends), since JSON.stringify(undefined) is no body at all
             if given.split(".")[0] in self.go_on:
                 return self.path(given, scope) + " ?? {}"
             return self.path(given, scope)
@@ -659,7 +659,7 @@ class Builder:
             rule = {"field": "cronExpression", "expression": trigger["schedule"]}
         else:
             rule = {"field": "minutes", "minutesInterval": trigger["poll_minutes"]}
-        # the schedule is saved switched off and the workflow is not active, as the hand export is (the README)
+        # the schedule is saved switched off and the workflow is not active (the README)
         schedule = self.add("Schedule", "n8n-nodes-base.scheduleTrigger", 1.2, {"rule": {"interval": [rule]}}, disabled=True)
         # GW39 (#148): a schedule or poll run has no body, so each input that config.json names (the value LangGraph and Windmill read from
         # that file) is sent as the run's body. `trigger` is the node's own word and `window_end` is the clock's (the run window step ends
@@ -754,7 +754,7 @@ class Builder:
             ("requests", expression(f"{after}?.output?.requests"), "array"),
             ("jwt_payload", expression("$('Check resume').last().json.output?.jwt_payload"), "object"),
             ("authorization", expression(f"{last}.headers.authorization ?? ('Bearer ' + (typeof {last}.body === 'string' ? JSON.parse({last}.body) : {last}.body).token)"), "string"),
-            # GW26: a flow built from a workflow file sends all five decide keys on every path, as the hand graph and the Windmill
+            # GW26: a flow built from a workflow file sends all five decide keys on every path, as the interpreter and the Windmill
             # decide input do (a missing resume_check reads as null and a missing wait_ran_out as false, so the decision is the same)
             ("resume_check", expression("$('Check resume').last().json.output ?? null"), "object"),
             ("wait_ran_out", expression("false"), "boolean")])
@@ -816,7 +816,7 @@ class Builder:
         onward = [(ok, 0)]
         if stop != "null":
             # the ledger answers continue true for a finish_run that records `failed`, so a stop of parts or report ends the run here
-            # (rules 3 and 5, GW5: the hand export ends at "Report not written", and no approval follows a stop)
+            # (rules 3 and 5, GW5: the run ends here, and no approval follows a stop)
             stopped = self.if_node("Run stopped?", f"({stop}) != null")
             self.wire(onward, stopped)
             self.end_run(self.set_node("Run, stop", [("stop", expression(stop), "object")]), [(stopped, 0)])

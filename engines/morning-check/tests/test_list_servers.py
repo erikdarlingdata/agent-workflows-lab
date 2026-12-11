@@ -3,7 +3,7 @@ the rows of each night of engines/lite-replay, and a planted defect for each rul
 
     python engines/morning-check/tests/test_list_servers.py
 
-The n8n half of the parity rows is gone with the hand export (#148 part 9 step L5b): no wiring parses the list in JavaScript any more, and the
+No wiring parses the list in JavaScript (#148 part 9 step L5b): the
 generated n8n export runs this step through the runner (engines/n8n/tests/test_generated_parity.py checks its rows). LangGraph's row is in
 engines/langgraph/tests/test_offline.py, where the graph reads the same night over MCP.
 """

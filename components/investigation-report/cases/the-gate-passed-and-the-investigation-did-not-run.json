@@ -1,0 +1,53 @@
+{
+  "description": "The gate passed and the investigation did not run: no rule has an entry for the evidence, so the one entry is investigation-step with the status not_run, as an inferred basis (#123, PR 219).",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "11111111-2222-3333-4444-555555555555",
+      "claim_id": "66666666-7777-8888-9999-000000000000",
+      "lease_until": "2026-01-01T10:15:00Z",
+      "claim_count": 1,
+      "brief_format": 1,
+      "report_formats": [
+        1
+      ],
+      "brief": {
+        "composed_at": "2026-01-01T10:00:00Z",
+        "request": {
+          "server": "test-server"
+        }
+      }
+    },
+    "gate": {
+      "status": "ok",
+      "continue": true,
+      "result": "collection healthy",
+      "sources": [],
+      "unexpected_sources": [],
+      "messages": []
+    },
+    "investigation": null,
+    "number_check": null
+  },
+  "expect": {
+    "verdict": "needs_person",
+    "agent_text": false,
+    "evidence": [
+      [
+        "investigation-step",
+        "status=not_run",
+        "inferred"
+      ]
+    ],
+    "reasons": [
+      "the investigation did not run"
+    ],
+    "summary_contains": [
+      "Could not check.",
+      "The investigation did not run.",
+      "The summary that the agent wrote is not sent."
+    ],
+    "status": "ok",
+    "continue": true
+  }
+}

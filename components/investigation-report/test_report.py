@@ -36,7 +36,7 @@ REPORT = os.path.join(HERE, "report.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 108
+MIN_CASES = 122
 
 # Lite's submit_investigation_report: the arguments this step sends, the verdicts and the limits
 # (PerformanceMonitor.Common/Investigations/InvestigationToolCore.cs).
@@ -177,10 +177,20 @@ def apostrophe_problems(submit):
             for name in ("root_cause", "summary", "evidence") if any(mark in submit[name] for mark in APOSTROPHES)]
 
 
+def fixed_evidence_problems(submit):
+    """One line for each entry of the evidence that the step wrote itself (basis inferred: a part that was not read, the gate,
+    the investigation not run) with an apostrophe in its tool or key_numbers. The entries of a cited value are not these:
+    their text is a value of the data."""
+    return [f"evidence holds an apostrophe: {item!r}"[:300] for item in json.loads(submit["evidence"])
+            if (item["basis"] == "inferred" or item["tool"] == "collection-health-gate") and any(mark in item["tool"] + item["key_numbers"] for mark in APOSTROPHES)]
+
+
 # A fixed text names the numbers, fields, values, tools and parts that the agent wrote, each in a checked shape and
 # each marked as one the step could not check. So a sentence that says none of the agent's text is sent is false on
 # those submits: the closing sentence says only that the summary is not sent (the second seat's review of the #214 fix).
-NONE_OF_THE_TEXT_IS_SENT = re.compile(r"\b(none|no|nothing)\b[^.]*\b(text|words|write-up)\b[^.]*\bsent\b", re.IGNORECASE)
+# The sentence may say what is not sent as "text", "words", "write-up", "summary", or by what the agent wrote or said (#123, PR 219:
+# "Nothing the agent wrote is sent" passed when only the first three words were listed).
+NONE_OF_THE_TEXT_IS_SENT = re.compile(r"\b(none|no|nothing)\b[^.]*\b(text|words|write-up|summary|wrote|written|said|says)\b[^.]*\bsent\b", re.IGNORECASE)
 
 
 def false_claim_problems(submit):
@@ -766,7 +776,15 @@ class CaseTests(unittest.TestCase):
             for refused in (False, True):
                 with mock.patch.object(report, "agent_text_allowed", (lambda *args, **kwargs: False) if refused else REAL["agent_text_allowed"]):
                     submit = report.evaluate(copy.deepcopy(case["input"])).get("submit")
-                if submit is None or (not refused and summary_is_the_agents(submit, case["input"])):
+                if submit is None:
+                    continue
+                if not refused and summary_is_the_agents(submit, case["input"]):
+                    # The summary is the agent's text and may hold any character, but the entries of the evidence that the
+                    # step wrote itself (the status of a part not read, of the gate, of the investigation) are fixed text
+                    # that goes out beside it (#123, PR 219).
+                    with self.subTest(case=name, part="fixed entries of the evidence"):
+                        problems = fixed_evidence_problems(submit)
+                        self.assertEqual(problems, [])
                     continue
                 fixed += 1
                 with self.subTest(case=name, agent_text_refused=refused):
@@ -774,9 +792,14 @@ class CaseTests(unittest.TestCase):
                     self.assertEqual(false_claim_problems(submit), [])
         self.assertGreater(fixed, 100, "too few cases send the fixed text for this test to mean anything")
         # The check itself: it finds the two wordings that said none of the text is sent, and not the closing sentence.
-        for old in ("None of the agent" + chr(0x2019) + "s text is sent.", "None of the text the agent wrote is sent."):
+        for old in ("None of the agent" + chr(0x2019) + "s text is sent.", "None of the text the agent wrote is sent.", "Nothing the agent wrote is sent.",
+                    "No summary is sent."):
             self.assertEqual(len(false_claim_problems({"root_cause": "Could not check. " + old, "summary": "x"})), 1, old)
         self.assertEqual(false_claim_problems({"root_cause": report.CLOSING, "summary": report.CLOSING}), [])
+        # The check of the evidence: it finds an apostrophe in an entry that the step wrote, and not in a cited value.
+        entry = {"tool": "investigation-step", "arguments": {}, "key_numbers": "status=agent" + chr(0x2019) + "s", "basis": "inferred"}
+        self.assertEqual(len(fixed_evidence_problems({"evidence": json.dumps([entry])})), 1)
+        self.assertEqual(fixed_evidence_problems({"evidence": json.dumps([dict(entry, tool="x", basis="verified")])}), [])
         for text in (report.CLOSING, report.SHORT_FIXED_TEXT, report.NO_PARTS_TEXT, report.GENERIC_PART, report.GENERIC_TOOL, report.GENERIC_FIELD):
             self.assertFalse(any(mark in text for mark in APOSTROPHES), text)
 
