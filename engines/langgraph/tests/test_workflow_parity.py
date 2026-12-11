@@ -370,7 +370,7 @@ def run_case(name, plant, resume):
     (d / "request.json").write_text(json.dumps({"window_end": t.NIGHT_END}), encoding="utf-8")
     port = t.free_port()
     thread = re.sub("[^a-z0-9]", "", name.lower())[:40]
-    case = {"case": name, "runs": []}
+    case = {"case": name, "runs": [], "_stderr": []}  # _stderr: (process, last 40 lines of its stderr), for a test that names a failed run (#320)
     with open(d / "runner.log", "w") as log:
         runner = subprocess.Popen([sys.executable, "engines/step-runner/step_runner.py", "--port", str(port), "--steps",
                                    str(d / "steps.json"), "--key-file", str(d / "key"), "--config", str(d / "config.json")],
@@ -407,6 +407,7 @@ def run_case(name, plant, resume):
                 said = {"unparsed": last[-200:]}
             case["runs"].append({"process": label, "exit": p.returncode, "next": said.get("next"),
                                  "stopped": said.get("stopped")})
+            case["_stderr"].append((label, "\n".join(p.stderr.splitlines()[-40:])))
 
         process("run", graph_args(d, pport, lite_url, "run", thread, "--request", str(d / "request.json")))
         window = t.NIGHT_END

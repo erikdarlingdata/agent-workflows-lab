@@ -55,11 +55,32 @@ def size(body):
     return len(json.dumps(body).encode("utf-8"))
 
 
+def failed_runs(case):
+    """The interpreter runs of `case` that did not exit 0, as text with the last 40 lines of each one's stderr, or "" when all did.
+    A Python with no langgraph stops interpreter.py at its import, and without this check the test reports the empty run as a
+    flow mismatch (#320)."""
+    return "\n".join(f"interpreter run {run['process']!r} exited {run['exit']}, stderr:\n{err}"
+                     for run, (_, err) in zip(case["runs"], case["_stderr"]) if run["exit"] != 0)
+
+
+class InterpreterExitCases(unittest.TestCase):
+    def test_a_failed_run_is_named_with_its_stderr(self):
+        crashed = {"runs": [{"process": "run", "exit": 1}, {"process": "resume-signed", "exit": 0}],
+                   "_stderr": [("run", "Traceback (most recent call last):\nModuleNotFoundError: No module named 'langgraph'"),
+                               ("resume-signed", "")]}
+        said = failed_runs(crashed)
+        self.assertIn("'run' exited 1", said)
+        self.assertIn("No module named 'langgraph'", said)
+        self.assertNotIn("resume-signed", said)
+
+    def test_runs_that_exited_0_are_not_named(self):
+        self.assertEqual(failed_runs({"runs": [{"process": "run", "exit": 0}], "_stderr": [("run", "a warning")]}), "")
+
+
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
 class TrimmedNightCases(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.node = subprocess.Popen(["node", "-e", JS_EVAL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
         cls.scratch = tempfile.TemporaryDirectory(prefix="wm-trim-night-")
         copy = T.trimmed_copy(Path(cls.scratch.name) / "morning-check-trimmed.json")
         doc = json.loads(copy.read_text(encoding="utf-8"))
@@ -69,6 +90,11 @@ class TrimmedNightCases(unittest.TestCase):
             cls.interpreter = P.run_case(NIGHT, None, "signed")
         finally:
             P.WORKFLOW_FILE = saved
+        failed = failed_runs(cls.interpreter)
+        if failed:
+            cls.scratch.cleanup()
+            raise AssertionError(failed)
+        cls.node = subprocess.Popen(["node", "-e", JS_EVAL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
         cls.windmill = R.case_of(NIGHT, cls.node, flow=R.BUILDER.build(doc))
         cls.wm_bodies, cls.int_bodies = four_bodies(cls.windmill), four_bodies(cls.interpreter)
 
