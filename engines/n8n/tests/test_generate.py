@@ -962,6 +962,21 @@ class Generated(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "starts with '='"):
             generate.generate(doc)
 
+    def test_a_workflow_name_that_is_not_a_plain_webhook_path_is_refused(self):
+        # the checker takes any name with text in it, so the generator refuses the shapes webhook_path_problems refuses (#123 C37.2)
+        for name in ("morning check", "morning//check", "morning/check/", "/morning-check"):
+            with self.subTest(name=name):
+                doc = copy.deepcopy(DOC)
+                doc["workflow"] = name
+                self.assertEqual(generate.check_workflow.evaluate(doc, *generate.check_workflow.load_names()), [])
+                with self.assertRaisesRegex(ValueError, "not a plain webhook path"):
+                    generate.generate(doc)
+
+    def test_a_workflow_name_of_words_joined_by_single_slashes_is_accepted(self):
+        doc = copy.deepcopy(DOC)
+        doc["workflow"] = "morning/check_2-a"
+        self.assertEqual(webhook_path_problems(generate.generate(doc)), [])
+
     def test_a_file_id_that_is_the_name_of_a_generated_node_is_refused(self):
         # `Schedule` is made with the triggers, and `Stopped` when a stop of parts after start_run is wired. GW38: the checker
         # refuses both ids (rule engine-id), so generate() stops there, before the node name of add() is used twice.
