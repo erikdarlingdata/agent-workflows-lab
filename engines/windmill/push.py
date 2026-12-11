@@ -6,6 +6,8 @@ The wmill CLI needs Node.js 19 or later, so this script does the same push with 
                                                            (a schedule that is new is off, an old one is kept, and a new flow has none)
     python engines/windmill/push.py push --dry-run         lists what it would push, and pushes nothing
     python engines/windmill/push.py push --workflow <file>  only the flow built from that workflow file
+    python engines/windmill/push.py push --workflow <file> --print
+                                                           prints that flow as JSON, and pushes nothing
     python engines/windmill/push.py variable <path> --value-file <file> [--secret]
                                                            one variable, with its value read from a file outside the repo
 
@@ -904,6 +906,10 @@ class Api:
             return json.loads(text)
         except ValueError:
             return text
+        except RecursionError:
+            # A 200 body that nests deeper than the parser's limit (a broken or hostile instance) is no answer that the push
+            # can read: stop with one line that holds no part of the body (#123, PR 115).
+            raise ApiError(f"{method} {path} answered with a body that nests too deep to read") from None
 
     def w(self, path):
         return f"/w/{self.workspace}{path}"
@@ -941,7 +947,9 @@ def built_flow(workflow_file):
     verdict = json.loads(out.getvalue())
     if verdict.get("continue") is not True:
         raise ApiError("the workflow file is refused by check_workflow.py: " + "; ".join(verdict.get("reasons") or [verdict.get("status", "?")]))
-    doc = json.loads(Path(workflow_file).read_text(encoding="utf-8"))
+    # The checker reads the file with its decode(), which takes UTF-8 with or without a BOM and UTF-16 (PowerShell 5 writes
+    # that with a redirect). A file that it passed is read the same way here, not as plain UTF-8 (#123, PR 226).
+    doc = json.loads(checker.decode(Path(workflow_file).read_bytes()))
     try:
         return doc["workflow"].replace("-", "_"), load_module("workflow_flow", HERE / "workflow_flow.py").build(doc)
     except ValueError as problem:

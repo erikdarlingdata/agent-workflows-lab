@@ -29,9 +29,9 @@ REQUEST = os.path.join(HERE, "request.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass, so the count
 # is checked too.
-MIN_CASES = 50
+MIN_CASES = 62
 
-PLANTED_DEFECTS = 44
+PLANTED_DEFECTS = 45
 
 LIMIT = 8192  # the default of the contract, written here so that a change of the default fails a check
 
@@ -307,7 +307,8 @@ def all_problems():
 
 # --- Planted defects ---------------------------------------------------------------------------------------------------
 
-ORIGINAL = {name: getattr(request, name) for name in ("pick", "to_finding", "parse_time", "cut_brief", "read_families")}
+ORIGINAL_WINDOW_START_TEXT = request.window_start_text
+ORIGINAL = {name:getattr(request, name) for name in ("pick", "to_finding", "parse_time", "cut_brief", "read_families")}
 
 
 def sorted_by(key, reverse=False):
@@ -400,6 +401,11 @@ def cut_brief_sending_the_request_alone(brief, limit):
         return ORIGINAL["cut_brief"](brief, limit)
     except request.InputProblem:
         return {"request": brief["request"]}, {}
+
+
+def window_start_with_an_unpadded_year(start):
+    text = ORIGINAL_WINDOW_START_TEXT(start)
+    return str(int(text[:4])) + text[4:]
 
 
 def to_finding_with(change):
@@ -497,6 +503,7 @@ DEFECTS = [
     ("the kind is always blocking", "finding_kind", lambda request_: "blocking"),
     ("the kind is deadlock for every metric", "finding_kind", lambda request_: "deadlock"),
     ("the window is 24 hours", "WINDOW_HOURS", 24),
+    ("a year below 1000 is written with no leading zeros", "window_start_text", window_start_with_an_unpadded_year),
     ("the source of the finding is not alert", "to_finding", to_finding_with(set_value("source", "morning-check"))),
     ("the page is the brief before the cut", "to_finding", to_finding_with(page_is_uncut)),
     ("the detail text is the brief before the cut", "to_finding", to_finding_with(detail_is_uncut)),

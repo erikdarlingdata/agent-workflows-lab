@@ -1988,7 +1988,10 @@ def run_sqlcmd_step(script, fails):
             path = root / name
             return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
-        calls = [("update" if "apt-get update" in line else "install" if "apt-get install" in line else "dpkg")
+        # A line that is none of the three is kept as the step wrote it, so `dpkg --configure` without -a, `dpkg --audit` or a dpkg
+        # with another environment in front shows as itself and not as the retry (#123, review of PR 298).
+        calls = [("update" if "apt-get update" in line else "install" if "apt-get install" in line
+                  else "dpkg" if line == "dpkg --configure -a" else line)
                  for line in lines("sudo.log") if not line.startswith("tee")]
         return calls, lines("sleep.log")
 
