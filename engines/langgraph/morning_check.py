@@ -1,15 +1,15 @@
-"""The morning check as a LangGraph graph.
+"""The shared parts of the morning-check engine, which interpreter.py builds on.
 
-Each node calls the step runner (engines/step-runner) over HTTP, with the step names and the bodies of the n8n wiring
-(engines/n8n/workflows/morning-check.json), in the same order. The graph holds no logic of its own: it passes the answer
-of one step to the next, branches on the `continue` of a step, loops over the items a step listed, and stops the run
-where the n8n wiring has a stop step. Every decision is in a step of the runner.
+This module is not a command. It holds what the graph that interpreter.py builds from workflows/morning-check.json (and
+change_review.py) runs on: the step runner and Lite clients, the checkpoint file and its saver, the approval wait and
+the listener, the resume link and its checks, and the command line (`main`), which takes the graph builder, the pick-up
+check and the last line from interpreter.py. Every decision is in a step of the runner (engines/step-runner).
 
-Run it from the root of the repository:
+Run the morning check from the root of the repository, through interpreter.py:
 
-    python engines/langgraph/morning_check.py run --checkpoints <file> --thread <id> --lite-url <Lite's MCP address>
-    python engines/langgraph/morning_check.py resume --checkpoints <file> --thread <id> --approval <file>
-    python engines/langgraph/morning_check.py resume --checkpoints <file> --thread <id> --listen
+    python engines/langgraph/interpreter.py --workflow workflows/morning-check.json run --checkpoints <file> --thread <id> --lite-url <Lite's MCP address>
+    python engines/langgraph/interpreter.py --workflow workflows/morning-check.json resume --checkpoints <file> --thread <id> --approval <file>
+    python engines/langgraph/interpreter.py --workflow workflows/morning-check.json resume --checkpoints <file> --thread <id> --listen
 """
 
 import argparse
@@ -36,11 +36,8 @@ import urllib.parse
 import urllib.request
 from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import Any, TypedDict
-
 from langgraph.checkpoint.base import get_checkpoint_id
 from langgraph.checkpoint.sqlite import SqliteSaver
-from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -113,10 +110,6 @@ class RefuseRedirects(urllib.request.HTTPRedirectHandler):
 # environment or the system. Every address goes direct, with no check of the host, because the lab runs on one computer
 # (#485).
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), RefuseRedirects())
-
-# The text of mc_common.STATUS_NOT_TEXT. This engine does not import mc_common: the runner's steps are the only
-# morning-check code it calls.
-STATUS_NOT_TEXT = "a status that is not text"
 
 JSON_KINDS = {list: "array", str: "string", int: "number", float: "number", bool: "boolean", type(None): "null"}
 
@@ -382,43 +375,6 @@ def step_stop_line(answer):
     if isinstance(error, str) and error.strip():
         return error
     return NO_STOP_LINE
-
-
-# The escapes that one_line writes, as mc_common.ESCAPE finds them.
-ESCAPE = re.compile(r"\\u[0-9a-f]{4}|\\U[0-9a-f]{8}")
-
-
-def cut_whole_escapes(text, limit):
-    """The first `limit` characters of a text whose escapes one_line already wrote, or fewer: an escape that the cut would
-    split is left out whole, so a second cut never ends in a part of one (a port of mc_common.cut_whole_escapes, #378)."""
-    text = str(text)
-    for m in ESCAPE.finditer(text, 0, limit + 10):
-        if m.start() < limit < m.end():
-            return text[:m.start()]
-    return text[:limit]
-
-
-class State(TypedDict, total=False):
-    request: dict
-    window: dict
-    settings: dict
-    start: dict
-    servers: list
-    build: dict
-    investigations: list
-    variants_checks: dict
-    approvals: dict
-    history: dict
-    report: dict
-    finish: dict
-    answer: dict
-    resume_check: dict
-    call_check: dict
-    decide: dict
-    fix_tests: list
-    fixes: dict
-    reopen: bool
-    ran_out: bool
 
 
 class KeyFileUnread(Exception):
@@ -741,13 +697,6 @@ def now_utc():
 def out(answer):
     """The step's own JSON, as n8n's `$json.output ?? $json`."""
     return answer.get("output") if isinstance(answer.get("output"), dict) else answer
-
-
-def without(answer, key):
-    """The answer with one key dropped from its output, as the Set steps "Record, checked" and "Record, not checked"."""
-    if isinstance(answer.get("output"), dict):
-        return {**answer, "output": {k: v for k, v in answer["output"].items() if k != key}}
-    return answer
 
 
 def resume_link(base, thread_id):
@@ -1544,7 +1493,7 @@ def json_object_file(path, flag):
 
 def approval_nodes(step, resume_url, after="approvals", check="approval-check-resume",
                    decide_step="morning-check-approval-decide"):
-    """The approval wait (wait_for_approval, resume_checked and decide), for build_graph and for interpreter.py: `after` is
+    """The approval wait (wait_for_approval, resume_checked and decide), for interpreter.py: `after` is
     the state key of the step whose output holds the requests and wait_until, `check` and `decide_step` the step names."""
     def wait_for_approval(s):
         # LangGraph checks nothing on a resume, so the answer goes to the approval gate's check-resume before any other
@@ -1593,230 +1542,6 @@ def approval_nodes(step, resume_url, after="approvals", check="approval-check-re
         return {"decide": d}
 
     return wait_for_approval, resume_checked, decide
-
-
-def build_graph(step, lite, thread_id, resume_base=None):
-    resume_url = resume_link(resume_base or RESUME_BASE, thread_id)
-
-    def run_window(s):
-        r = s.get("request", {})
-        # A field the request leaves out is left out of the body too, as the n8n webhook does: the step reads a missing
-        # window_hours as the config's and a missing window_end as the latest window, and refuses a null window_hours.
-        w = step("morning-check-run-window", {**{k: r[k] for k in ("window_hours", "window_end", "rerun") if k in r},
-                                              "trigger": r.get("trigger", "webhook"), "execution_id": thread_id,
-                                              "engine": "langgraph"})
-        if not goes_on(w):
-            raise StepStopped(f"Run window failed: {json.dumps(w)[:500]}")
-        o = w["output"]
-        settings = {"window_hours": o.get("window_hours"), "window_end": o.get("window_end"), "run_key": o.get("run_key"),
-                    "run_at": now_utc(), "collectors": o.get("expected_collectors"),
-                    "ledger_run_key": o.get("ledger_run_key")}
-        return {"window": w, "settings": settings}
-
-    def start_run(s):
-        o = s["window"]["output"]
-        a = step("morning-check-run-ledger", {"call": "start_run", "run_key": s["settings"]["ledger_run_key"],
-                                              "scheduled_for": o.get("scheduled_for"), "started_by": o.get("started_by")})
-        if not goes_on(a):
-            raise StepStopped(f"Ledger start failed: {json.dumps(a)[:500]}")
-        return {"start": a}
-
-    def read_servers(s):
-        st = s["settings"]
-        listed = lite("list_servers", {})
-        # Lite answers {"servers": [...]}; n8n splits content[0].text.servers and goes on only when it is a list with a row.
-        rows = listed.get("servers") if isinstance(listed, dict) else None
-        if not isinstance(rows, list) or not rows:
-            word = listed.get("status") if isinstance(listed, dict) else None
-            token = getattr(lite, "token", "")
-            if word is None or word == "":
-                msg = "Lite listed no servers"
-            elif not isinstance(word, str):
-                # A list, an object or a number would go through its repr, whose escapes the cut does not know: the fixed
-                # text of the morning-check steps (mc_common.STATUS_NOT_TEXT), unquoted (#619).
-                msg = f"list_servers has {STATUS_NOT_TEXT}"
-            else:
-                # Lite's own text: the token step, the escapes and the cut, at 40 for the word and 200 for the message. A
-                # message that is not text gives the fixed text of mc_common.message_text, and a missing one gives "".
-                said = listed.get("message")
-                said = said if isinstance(said, str) else ("" if said is None else "the message is not text")
-                # one_line at 300 keeps every text of LiteMCP whole (it cuts at 200 and 300 itself), then the cut at 40 and
-                # 200 leaves out an escape it would split, as mc_common.status_text does (#619).
-                word_text = cut_whole_escapes(one_line(word, 300, token), 40)
-                said_text = cut_whole_escapes(one_line(said, 300, token), 200)
-                msg = f"list_servers answered {word_text}: {said_text}"
-            # The stand-in server of n8n and Windmill, so build-findings reads the gate and keeps Lite's message.
-            return {"servers": [{"server": "(server list)", "gate": {"status": "error", "continue": False,
-                                                                     "messages": [msg]}}]}
-        records = []
-        for row in rows:
-            if not isinstance(row, dict):
-                # A row that is not an object names no server: its record has none, so build-findings refuses the list.
-                records.append({"server": None, "gate": {"status": "error", "continue": False,
-                                                         "messages": ["list_servers gave a row that is not an object"]}})
-                continue
-            server, display = row.get("server_name"), row.get("display_name")
-            entry = {"server": server, "display_name": display, "window_end": st["window_end"],
-                     "window_hours": st["window_hours"], "as_of": now_utc(), "collectors": [], "collection_logs": {},
-                     "schedules": {}}
-            for collector in st["collectors"] or []:
-                # The schedules first, then the log, as n8n's "Read schedules" and "Read collection log".
-                schedule = lite("get_collector_schedules", {"server_name": server, "collector_name": collector})
-                log = step("morning-check-read-collection-log", {"server": server, "collector": collector,
-                                                                 "window_end": st["window_end"],
-                                                                 "window_hours": st["window_hours"]})
-                entry["collectors"].append(collector)
-                entry["collection_logs"][collector] = (log.get("output") or {}).get("collection_log") or {
-                    "status": "error", "message": "the log read gave no answer: " + one_line(step_stop_line(log), 200,
-                                                                   getattr(lite, "token", ""))}
-                entry["schedules"][collector] = schedule
-            mapped = step("morning-check-lite-to-gate", entry)
-            gate = out(step("collection-health-gate", (mapped.get("output") or {}).get("gate_input") or {}))
-            if gate.get("continue") is not True:
-                records.append({"server": server, "display_name": display, "gate": gate})
-                continue
-            window = {"server_name": server, "hours_back": st["window_hours"], "as_of": st["window_end"]}
-            records.append({"server": server, "display_name": display, "gate": gate,
-                            "blocking": lite("get_blocked_process_reports", window),
-                            "deadlocks": lite("get_deadlocks", window),
-                            "query_store": lite("get_query_store_regressions", {**window, "full_text": True}),
-                            "collection_logs": entry["collection_logs"],
-                            "server_config": lite("get_server_config", {"server_name": server}),
-                            "query_store_health": lite("get_query_store_health", {"server_name": server})})
-        return {"servers": records}
-
-    def build_findings(s):
-        st = s["settings"]
-        b = step("morning-check-build-findings", {"servers": s["servers"], "window_end": st["window_end"],
-                                                  "window_hours": st["window_hours"]})
-        return {"build": b, "investigations": []}
-
-    def findings(s):
-        # goes_on: the step's own continue, with the runner's exit-code and status-word checks.
-        return (s["build"]["output"].get("findings") or []) if goes_on(s["build"]) else []
-
-    def after_findings(s):
-        return "investigate" if len(s["investigations"]) < len(findings(s)) else "variants"
-
-    def investigate(s):
-        f = findings(s)[len(s["investigations"])]
-        inv = step("investigation-step", f.get("investigate"))
-        chk = step("morning-check-check-input", {"finding": f, "investigation": inv})
-        # goes_on, as n8n's "Number check possible?" reads output.continue.
-        num = step("number-check", chk["output"]["number_check_input"]) if goes_on(chk) else None
-        record = {"finding_id": f.get("id"), "investigation": without(inv, "tool_data"),
-                  "check_input": without(chk, "number_check_input"), "number_check": num}
-        return {"investigations": s["investigations"] + [record]}
-
-    def variants(s):
-        st = s["settings"]
-        v = step("morning-check-variants-input", {"build": s["build"], "investigations": s["investigations"],
-                                                  "run_key": st["run_key"]})
-        checks = {}
-        # goes_on, as findings(): a night where one investigation answered error and another finding has an input is
-        # `status` error with continue true, and query-variants runs for that input, as in n8n and Windmill.
-        if goes_on(v):
-            for item in v["output"].get("variants_inputs") or []:
-                q = step("query-variants", item)
-                checks[item.get("finding_id")] = out(step("query-variants-check", {"input": item, "output": out(q)}))
-        return {"variants_checks": checks}
-
-    def build_approvals(s):
-        st = s["settings"]
-        a = step("morning-check-build-approvals", {"build": s["build"], "investigations": s["investigations"],
-                                                   "run_key": st["run_key"], "variants_checks": s["variants_checks"],
-                                                   "resume_url": resume_url, "now": now_utc()})
-        return {"approvals": a}
-
-    def finding_history(s):
-        h = step("morning-check-finding-history", {"window_end": s["settings"]["window_end"],
-                                                   "servers": [{"server": r["server"], "gate": r["gate"]} for r in s["servers"]],
-                                                   "build": s["build"], "investigations": s["investigations"]})
-        return {"history": h}
-
-    def write_report(s):
-        st = s["settings"]
-        if s.get("reopen"):
-            # A pick-up at the report write. The failed write finished the ledger run as failed, and the ledger refuses a
-            # step of a run that ended, so start_run opens it again first (decision restarted, or resumed when it never
-            # ended).
-            o = s["window"]["output"]
-            a = step("morning-check-run-ledger", {"call": "start_run", "run_key": st["ledger_run_key"],
-                                                  "scheduled_for": o.get("scheduled_for"), "started_by": o.get("started_by")})
-            if not goes_on(a):
-                raise StepStopped(f"Ledger restart failed: {json.dumps(a)[:500]}")
-        w = step("morning-check-write-report-with-ledger", {
-            "window_end": st["window_end"], "window_hours": st["window_hours"], "run_key": st["run_key"],
-            "run_at": st["run_at"], "servers": [{"server": r["server"], "gate": r["gate"]} for r in s["servers"]],
-            "build": s["build"], "investigations": s["investigations"], "history": s["history"],
-            "approvals": s["approvals"], "ledger_run_key": st["ledger_run_key"],
-            "rerun": s["window"]["output"].get("rerun")}, tries=WRITE_TRIES)
-        if not goes_on(w):
-            step("morning-check-run-ledger", {"call": "finish_run", "run_key": st["ledger_run_key"], "run_status": "failed"})
-            raise StepStopped(f"Report not written: {json.dumps(w)[:500]}")
-        return {"report": w, "reopen": False}
-
-    def finish_run(s):
-        # The run ends succeeded only when the report write's own output says findings_complete the boolean true, and
-        # incomplete otherwise (false, a missing field, null, "true", 1, no output), as n8n's "Finish run" reads
-        # `output?.findings_complete === true` (#418). A write that did not go on ended the run failed in write_report,
-        # before this node, as n8n's "Report written?" goes to "Finish run, failed" first.
-        r = s.get("report")
-        o = r.get("output") if isinstance(r, dict) else None
-        complete = isinstance(o, dict) and o.get("findings_complete") is True
-        f = step("morning-check-run-ledger", {"call": "finish_run", "run_key": s["settings"]["ledger_run_key"],
-                                              "run_status": "succeeded" if complete else "incomplete"})
-        if not goes_on(f):
-            raise StepStopped(f"Run not finished: {json.dumps(f)[:500]}")
-        return {"finish": f}
-
-    def any_approval(s):
-        return "wait_for_approval" if goes_on(s["approvals"]) else END
-
-    wait_for_approval, resume_checked, decide = approval_nodes(step, resume_url)
-
-    def fix_tests(s):
-        tests = []
-        # goes_on, as n8n's "Any approved?" reads output.continue.
-        if goes_on(s["decide"]):
-            for entry in s["decide"]["output"].get("approved") or []:
-                tests.append({"request_id": entry.get("request_id"), "fix_test": step("fix-test", entry)})
-        return {"fix_tests": tests}
-
-    def write_fix_results(s):
-        st = s["settings"]
-        w = step("morning-check-write-report", {"mode": "fixes", "window_end": st["window_end"],
-                                                "window_hours": st["window_hours"], "run_key": st["run_key"],
-                                                "run_at": st["run_at"], "resume_url": resume_url,
-                                                "decide": s["decide"], "fix_tests": s["fix_tests"]}, tries=WRITE_TRIES)
-        if not goes_on(w):
-            raise StepStopped(f"Fixes not written: {json.dumps(w)[:500]}")
-        return {"fixes": w}
-
-    g = StateGraph(State)
-    for name, fn in [("run_window", run_window), ("start_run", start_run), ("read_servers", read_servers),
-                     ("build_findings", build_findings), ("investigate", investigate), ("variants", variants),
-                     ("build_approvals", build_approvals), ("finding_history", finding_history),
-                     ("write_report", write_report), ("finish_run", finish_run),
-                     ("wait_for_approval", wait_for_approval), ("decide", decide), ("fix_tests", fix_tests),
-                     ("write_fix_results", write_fix_results)]:
-        g.add_node(name, fn)
-    g.add_edge(START, "run_window")
-    g.add_edge("run_window", "start_run")
-    g.add_edge("start_run", "read_servers")
-    g.add_edge("read_servers", "build_findings")
-    g.add_conditional_edges("build_findings", after_findings, ["investigate", "variants"])
-    g.add_conditional_edges("investigate", after_findings, ["investigate", "variants"])
-    g.add_edge("variants", "build_approvals")
-    g.add_edge("build_approvals", "finding_history")
-    g.add_edge("finding_history", "write_report")
-    g.add_edge("write_report", "finish_run")
-    g.add_conditional_edges("finish_run", any_approval, ["wait_for_approval", END])
-    g.add_conditional_edges("wait_for_approval", resume_checked, ["decide", "wait_for_approval"])
-    g.add_edge("decide", "fix_tests")
-    g.add_edge("fix_tests", "write_fix_results")
-    g.add_edge("write_fix_results", END)
-    return g
 
 
 class DeadlineReader(io.RawIOBase):
@@ -2113,31 +1838,6 @@ def tracing_off():
 tracing_off()
 
 
-def hand_pick_up(graph, config, a):
-    """The hand graph's pick-up of a thread that stopped: the link check of a run past the wait, and the ledger reopen of a
-    run that stopped at the report write. Returns the stop line, or None."""
-    snap = graph.get_state(config)
-    # A run past the wait ends with the fixes write, which refuses a link that is not the approval file's, the one the
-    # night's requests carry: the link is checked before any step runs.
-    if set(snap.next) & {"decide", "fix_tests", "write_fix_results"}:
-        stop = link_refused(urllib.parse.urlsplit(resume_link(a.resume_url, a.thread)),
-                            [((snap.values or {}).get("approvals") or {}).get("output")], a.thread, "run")
-        if stop:
-            return f"Not picked up: {stop}"
-    # A run that stopped at the report write has its ledger run finished as failed, so write_report is told to open it
-    # again before it writes.
-    if tuple(graph.get_state(config).next) == ("write_report",):
-        graph.update_state(config, {"reopen": True})
-    return None
-
-
-def hand_ended(graph, config):
-    """The hand graph's last line after a run that raised no stop: the next nodes and the interrupts. Returns the exit code."""
-    snap = graph.get_state(config)
-    print(json.dumps({"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}))
-    return 0
-
-
 def inside_repo(path):
     """Whether `path` resolves, after symlinks and `..`, to a place inside the repository (#267)."""
     try:
@@ -2147,15 +1847,14 @@ def inside_repo(path):
         return False
 
 
-# The stopped line of a --checkpoints path inside the repository: morning_check.py, interpreter.py and change_review.py print it (#267, #271).
+# The stopped line of a --checkpoints path inside the repository: interpreter.py (through this module's main) and change_review.py print it (#267, #271).
 IN_REPO_STOP = ("Not run: the checkpoint file holds the claim answer of an on-call night and the approver's token of a "
                 "morning-check night, so it lives outside the repository")
 
 
-def main(argv=None, build=None, pick_up=None, ended=None):
-    """The command line. `build`, `pick_up` and `ended` are the hand graph's build_graph, hand_pick_up and hand_ended when
-    not given (interpreter.py gives its own)."""
-    build, pick_up, ended = build or build_graph, pick_up or hand_pick_up, ended or hand_ended
+def main(argv, build, pick_up, ended):
+    """The command line. interpreter.py gives `build` (the graph builder), `pick_up` (the check of a thread that stopped)
+    and `ended` (the last line after a run that raised no stop)."""
     if not tracing_off():
         print(json.dumps({"stopped": "Not run: LangSmith tracing is still on after the engine turned it off"}))
         return 1
@@ -2193,7 +1892,7 @@ def main(argv=None, build=None, pick_up=None, ended=None):
         p.error("give --lite-url or --lite-replay")
     # #267 (R10 of #126): the file holds the claim answer of an on-call night and the approver's raw token of a morning-check
     # night, so a path inside the repository, where a commit could pick it up, is refused before anything is made. This is
-    # the one check for morning_check.py and for interpreter.py (its main hands the command line to this main).
+    # the one check of interpreter.py (its main hands the command line to this main).
     if inside_repo(a.checkpoints):
         print(json.dumps({"stopped": IN_REPO_STOP}))
         return 1
@@ -2292,6 +1991,3 @@ def main_or_stopped(argv=None, **graph):
         print(json.dumps({"stopped": f"Checkpoint file error: {type(e).__name__}: {e}"}))
         return 1
 
-
-if __name__ == "__main__":
-    sys.exit(main_or_stopped())
