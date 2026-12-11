@@ -861,14 +861,13 @@ def main():
         fixes_file = reports / f"{key_of(NIGHTS['nighta'])}.fixes.json"
         fixes = json.loads(fixes_file.read_text(encoding="utf-8")) if fixes_file.exists() else {}
         approved = [e.get("outcome") for e in fixes.get("entries") or []] == ["approved"]
-        # The hand graph took tool_data out of each investigation before the write, and the interpreter sends the whole record of
-        # the loop item (investigation, check_input and number_check as the steps answered), so tool_data is in the write body.
-        # That is not gated here: the file's flow has no way to drop a field, so a gate would only fail
-        # on the interpreter. It is shown on the line, and the write body is larger by the tool data (#148 part 9 step 6a).
+        # The hand graph took tool_data out of each investigation before the write, and the workflow file does the same with
+        # the trimmed form of `investigations` (drop investigation.output.tool_data, #276), so no record of the write body
+        # holds tool_data: every value is False. A write body that kept tool_data, or one with no record to check, fails.
         tool_data_in_write = [bool((i["investigation"].get("output") or {}).get("tool_data")) for i in inv]
         results["report"] = (bool(window.get("run_key")) and report.get("run_key") == window.get("run_key")
                              and len(found) == 3 and [i["f"]["id"] for i in inv] == found and per_finding
-                             and approved)
+                             and approved and len(tool_data_in_write) == 3 and not any(tool_data_in_write))
         print(f"FLAG report-file {'PASS' if results['report'] else 'FAIL'}: run_key={report.get('run_key')!r} "
               f"tool_data_in_write={tool_data_in_write} "
               f"window_run_key={window.get('run_key')!r} findings={found} investigations={[(i.get('f') or {}).get('id') for i in inv]} "
