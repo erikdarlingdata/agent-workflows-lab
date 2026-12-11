@@ -9,7 +9,9 @@ steps on the body each file sent and requires the same answer, as `json.dumps` t
 
 The nights are the two that the offline tests of this folder run the real steps on: lab-night-1 of engines/lite-replay (the harness of
 test_trimmed_night.py) and the synthetic night of test_offline.py (night a: two servers, one Query Store regression, three findings,
-whose investigations are the stand-ins of stub_step.py). The other synthetic nights of test_offline.py (b to f) are the same data on
+whose investigations are the stand-ins of stub_step.py). The synthetic night runs a second time with investigations that answer
+`unavailable` with a message (partial_investigation_step.py), since no investigation of the first two is partly checked, and the
+report step reads the messages of one that is. The other synthetic nights of test_offline.py (b to f) are the same data on
 other dates with other approval cases, so they add no records.
 
 Each file's steps run on the bodies of its own interpreter run, so the steps are real and the write is write_report.py (the write step
@@ -52,14 +54,18 @@ RUN_FOLDER = re.compile(r"[^\"]*?lg-(?:trim|eq)-[^\\/\"]+(?:\\\\|\\|/)+repo")
 whole_copy = tn.whole_copy
 
 
-def synthetic_night(workflow):
-    """One run of night a of test_offline.py under `workflow`, up to its approval wait: (exit code, calls, stderr tail)."""
+def synthetic_night(workflow, partial=False):
+    """One run of night a of test_offline.py under `workflow`, up to its approval wait: (exit code, calls, stderr tail). With
+    `partial`, every investigation answers `unavailable` with a message (partial_investigation_step.py), the answer whose messages
+    the report step shows and whose `investigation.output.messages` a wrong trim would take out."""
     d = Path(tempfile.mkdtemp(prefix="lg-eq-"))
     repo = off.copy_runner_root(d)
     real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
     steps = [{"name": s["name"], "timeout_seconds": s["timeout_seconds"],
               "command": ([sys.executable, str(HERE / "record_step.py"), s["name"], sys.executable, *s["command"][1:]]
-                          if s["name"] in off.REAL else [sys.executable, str(HERE / "stub_step.py"), s["name"]])}
+                          if s["name"] in off.REAL else
+                          [sys.executable, str(HERE / "partial_investigation_step.py")] if partial and s["name"] == "investigation-step"
+                          else [sys.executable, str(HERE / "stub_step.py"), s["name"]])}
              for s in real]
     (d / "steps.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
     end = off.NIGHTS["nighta"]
@@ -91,7 +97,11 @@ def lab_night(workflow):
     return tn.night(workflow)
 
 
-CASES = {"lab-night-1": lab_night, "night-a": synthetic_night}
+def partial_night(workflow):
+    return synthetic_night(workflow, partial=True)
+
+
+CASES = {"lab-night-1": lab_night, "night-a": synthetic_night, "night-a-partial": partial_night}
 
 
 def one_body(cs, step):
