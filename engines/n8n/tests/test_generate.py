@@ -298,7 +298,11 @@ def unquoted(text, start=0, inside_braces=False):
 def reads_something(leaf):
     """A header or query leaf is a text, and one `={{ }}` expression with a `$` (a credential, a node, the run) outside its quoted texts:
     a number, a text with no {{ }}, a bare `=`, a call over a quoted key (`String('sk-...')`), a quoted key joined to a number and an object
-    literal of keys all fail it. One that reads something and also holds a literal (`$json.x ?? 'sk-...'`) passes (PR 319 L1)."""
+    literal of keys all fail it. One that reads something and also holds a literal (`$json.x ?? 'sk-...'`) passes (PR 319 L1). A boolean
+    is a flag, never a key (the HTTP Request option `lowercaseHeaders`), so it passes: tested before the text check, as a bool is an int
+    in Python (PR 326 L1)."""
+    if isinstance(leaf, bool):
+        return True
     if not isinstance(leaf, str):
         return False
     bare = unquoted(leaf)[0]
@@ -963,8 +967,11 @@ class Generated(unittest.TestCase):
             generate.generate(doc)
 
     def test_a_workflow_name_that_is_not_a_plain_webhook_path_is_refused(self):
-        # the checker takes any name with text in it, so the generator refuses the shapes webhook_path_problems refuses (#123 C37.2)
-        for name in ("morning check", "morning//check", "morning/check/", "/morning-check"):
+        # the checker takes any name with text in it, so the generator refuses the shapes webhook_path_problems refuses (#123 C37.2). The
+        # trailing slash is the one it refuses that the path rule accepts: that rule sees the name plus "-generated" (PR 329 L2)
+        # "-a" and "_a" (the first word starts with a letter or digit), and a first or later letter outside ASCII (\w would let one in) (PR 329 L3)
+        for name in ("morning check", "morning//check", "morning/check/", "/morning-check", "-a", "_a", chr(0xe9) + "a", "a" + chr(0xe9),
+                     "a/" + chr(0xe9)):
             with self.subTest(name=name):
                 doc = copy.deepcopy(DOC)
                 doc["workflow"] = name
@@ -974,8 +981,10 @@ class Generated(unittest.TestCase):
 
     def test_a_workflow_name_of_words_joined_by_single_slashes_is_accepted(self):
         doc = copy.deepcopy(DOC)
-        doc["workflow"] = "morning/check_2-a"
-        self.assertEqual(webhook_path_problems(generate.generate(doc)), [])
+        for name in ("morning/check_2-a", "a_b", "A1/b2", "a/-b"):
+            with self.subTest(name=name):
+                doc["workflow"] = name
+                self.assertEqual(webhook_path_problems(generate.generate(doc)), [])
 
     def test_a_file_id_that_is_the_name_of_a_generated_node_is_refused(self):
         # `Schedule` is made with the triggers, and `Stopped` when a stop of parts after start_run is wired. GW38: the checker
@@ -1081,6 +1090,13 @@ class Rules(unittest.TestCase):
         for text in ("={{ $credentials.key }}", "={{ 'Bearer ' + $json.token }}", "={{ `Bearer ${$json.token}` }}", "={{ $('Run input').first().json.k }}"):
             with self.subTest(text=text):
                 self.assertEqual(literal_header_problems({"headerParameters": {"parameters": [{"name": "Authorization", "value": text}]}}, "n"), [])
+
+    def test_a_boolean_option_flag_passes_the_literal_rule_and_a_number_does_not(self):
+        """PR 326 L1: `lowercaseHeaders` holds "header", so the rule reads it as a header value, but a boolean is a flag and no key."""
+        for flag in (True, False):
+            with self.subTest(flag=flag):
+                self.assertEqual(literal_header_problems({"options": {"lowercaseHeaders": flag}}, "n"), [])
+        self.assertEqual(len(literal_header_problems({"options": {"lowercaseHeaders": 123456789012}}, "n")), 1)
 
     def test_the_gate_gets_an_empty_object_after_a_stop_of_to_gate(self):
         self.assertEqual(go_on_body_problems(EXPORT), [])
