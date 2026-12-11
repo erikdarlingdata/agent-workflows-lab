@@ -485,8 +485,11 @@ GUID_DIGITS = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9
 # the text (dotnet_strip), the no-break space and the line separators among it. Python's uuid.UUID reads more (a `urn:uuid:`
 # prefix, a hyphen anywhere) and not the parentheses, so it is not the rule of Lite's id (#123).
 GUID_TEXT = re.compile(rf"(?:[0-9A-Fa-f]{{32}}|{GUID_DIGITS}|\{{{GUID_DIGITS}\}}|\({GUID_DIGITS}\))", re.ASCII)
-GUID_HEX = r" *0[xX]\+?([0-9A-Fa-f]+) *"  # a field of the X form: any count of digits, and a value that its width holds
-GUID_X = re.compile(r" *\{" + ",".join([GUID_HEX] * 3) + r", *\{" + ",".join([GUID_HEX] * 8) + r"\} *\} *", re.ASCII)
+# Guid.TryParse drops every white space character from the X form before it reads it, so the pattern has no spaces and
+# guid_of removes them (#123). A field of five digits (0x1d9cb) and a group of the hyphen form that starts with 0x or a + are
+# read by Lite, and the replay refuses them (the safe direction).
+GUID_HEX = r"0[xX]\+?([0-9A-Fa-f]+)"  # a field of the X form: any count of digits, and a value that its width holds
+GUID_X = re.compile(r"\{" + ",".join([GUID_HEX] * 3) + r",\{" + ",".join([GUID_HEX] * 8) + r"\}\}", re.ASCII)
 GUID_X_WIDTHS = (0xFFFFFFFF, 0xFFFF, 0xFFFF) + (0xFF,) * 8
 
 
@@ -497,7 +500,7 @@ def guid_of(value):
     text = dotnet_strip(value)
     if GUID_TEXT.fullmatch(text):
         return uuid.UUID(re.sub(r"[{}()-]", "", text))
-    if (m := GUID_X.fullmatch("".join(" " if dotnet_blank(c) else c for c in text))) and all(
+    if (m := GUID_X.fullmatch("".join(c for c in text if not dotnet_blank(c)))) and all(
             int(g, 16) <= top for g, top in zip(m.groups(), GUID_X_WIDTHS)):
         a, b, c, *rest = (int(g, 16) for g in m.groups())
         return uuid.UUID(fields=(a, b, c, rest[0], rest[1], int.from_bytes(bytes(rest[2:]), "big")))
@@ -928,12 +931,12 @@ URL_RULE = ("A link url must be an absolute https URL with no user name or passw
             "(\\\\server\\share or //server/share) links are refused.")
 MAX_QUERIES_RUN, MAX_QUERY_CHARS = 20, 2000
 MAX_FOLLOW_UP_DAYS = 30
-# The forms of follow_up_at that the replay reads: a year, month and day (one or two digits, the day optional), then a time of
+# The forms of follow_up_at that the replay reads: a year, month and day (one or two digits, white space allowed before the minus of the day, the day optional but not before a Z or a minus, #123), then a time of
 # day after a T, a t or white space (and white space around the colons), then Z, z or an offset of hours and minutes (+01:00, +0100, +01, +5:30). White space
 # of any kind is read as a space (dotnet_blank), and null characters at the end are ignored, as DateTimeOffset.TryParse does.
 # Lite's parser reads more (month names, slashes, dots in the date, a time with no date, GMT, AM
 # and PM), which the replay refuses as not a time (#123).
-FOLLOW_UP_TIME = re.compile(r"(\d{4})-(\d{1,2})(?:-(\d{1,2})(?:(?: *[Tt] *| +)(\d\d) *: *(\d\d)(?: *: *(\d\d)(?:[.,](\d+))?)?)?)? *"
+FOLLOW_UP_TIME = re.compile(r"(\d{4})-(\d{1,2})(?: *-(\d{1,2})(?:(?: *[Tt] *| +)(\d\d) *: *(\d\d)(?: *: *(\d\d)(?:[.,](\d+))?)?)?)? *"
                             r"(?:([Zz])|([+-])(?:(\d\d)(\d\d)|(\d{1,2})(?::(\d{1,2}))?))?\x00*", re.ASCII)
 TICKS_PER_SECOND = 10_000_000  # DateTime keeps 100 ns ticks, seven digits of a fraction
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -1000,7 +1003,10 @@ def json_array_problem(text, shape):
     return root, None
 
 
-HOST_TEXT = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?", re.ASCII)
+# A host of labels with one dot between them (and one at the end). Every character past ASCII counts as a letter, and the three
+# full stops that Lite reads as dots (U+3002, U+FF0E, U+FF61) are made dots before the match (#123).
+HOST_TEXT = re.compile(r"[A-Za-z0-9_\-\u0080-\U0010FFFF]+(?:\.[A-Za-z0-9_\-\u0080-\U0010FFFF]+)*\.?")
+HOST_FULL_STOPS = re.compile(r"[。．｡]")
 
 
 def ipv6_text(text):
@@ -1015,8 +1021,9 @@ def ipv6_text(text):
 def url_problem(url):
     """Lite's InvestigationReportLinks.UrlProblem: None for an absolute https URL with a host and no user info. Lite's last
     check is Uri.TryCreate, which the replay reads as a host that is not empty, a port that is digits up to 65535 and only one
-    of them, an ASCII host of labels of letters, digits, hyphens and underscores with one dot between them (and one at the end), and a
-    bracketed host that closes and holds an IPv6 address, which Lite lets anything but a port follow. A host with other characters than ASCII is taken as it is (#123)."""
+    of them, a host of labels of letters (any character past ASCII counts as one), digits, hyphens and underscores with one dot
+    between them (and one at the end), and a bracketed host that closes and holds an IPv6 address, which Lite lets anything but a
+    port follow. A label of 300 characters or more is taken, and Lite refuses it (#123)."""
     if not isinstance(url, str) or dotnet_blank(url):
         return "missing."
     if utf16_len(url) > MAX_URL_CHARS:
@@ -1042,7 +1049,7 @@ def url_problem(url):
             return "not an absolute https URL with a host."
     else:
         host, _, port = authority.partition(":")
-        if ":" in port or not HOST_TEXT.fullmatch(host) and host.isascii():  # at most one port, and an ASCII host of dotted labels
+        if ":" in port or not HOST_TEXT.fullmatch(HOST_FULL_STOPS.sub(".", host)):  # at most one port, and dotted labels
             return "not an absolute https URL with a host."
     if not host or (port and not (port.isascii() and port.isdigit() and int(port) <= 65535)):
         return "not an absolute https URL with a host."
@@ -1123,6 +1130,8 @@ def follow_up_problem(text, now):
     if m is None:
         return not_a_time
     year, month, day, hour, minute, second, fraction, zulu, sign, hhmm_hours, hhmm_minutes, hours, minutes = m.groups()
+    if day is None and (zulu or sign == "-"):  # .NET reads no zone after a month alone, and a minus there is the day (#123)
+        return not_a_time
     offset_minutes = (int(hhmm_hours or hours or 0) * 60 + int(hhmm_minutes or minutes or 0)) if sign else 0
     if sign and (int(hhmm_minutes or minutes or 0) > 59 or offset_minutes > MAX_OFFSET_MINUTES):
         return not_a_time
