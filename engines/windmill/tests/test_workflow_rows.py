@@ -382,6 +382,16 @@ def is_digest(row):
     return isinstance(row.get("body"), dict) and "sha256" in row["body"]
 
 
+def body_is_not_whole(row):
+    """True when a row that carries its whole body (with_whole) holds a body that is not what the run kept of it: P.shrink of the whole
+    body, with each resume link as one word. A row-side plant in the body of a row that a listed difference reads from its whole body
+    (a FLOAT_KEYS or SHAPES entry) would otherwise pass, as n8n's float_field_problems refuses a row digest that is not the digest of its
+    whole body (#276)."""
+    if row.get("whole") is None:
+        return False
+    return row.get("body") != json.loads(RESUME_LINK.sub("<resume-link>", json.dumps(P.shrink(row["whole"]))))
+
+
 def listed_pair(fixture_row, row, differences):
     """The two rows as the comparison reads them. For a listed row (P.listed_form's rule: the body without the listed keys, every
     other key nested ones too) of a PR 201 entry whose body is a digest on either side, only the top-level scalars of the digest are
@@ -407,6 +417,8 @@ def listed_pair(fixture_row, row, differences):
     for r, body in zip((fixture_row, row), bodies):
         body = reduced(body, keys, digest) if keys else body
         out.append(P.canon(plain([r["kind"], step, body, r["status"], r["continue"], r.get("answer")])))
+    if body_is_not_whole(row):
+        out[1] = P.canon(["the row's own body is not its whole body", out[1]])
     return out
 
 
@@ -592,6 +604,19 @@ class RowCases(unittest.TestCase):
         r["body"] = {**r["body"], "planted": True}
         found = order_problems(fixture, rows, DIFFERENCES)
         self.assertTrue(found, "a body with one more field compared equal")
+
+    def test_plant_a_body_changed_in_each_row_fails(self):
+        # #276: every row of the night, one at a time, with its own body changed and its whole body left as it was. Listed rows read the
+        # whole body, so without the check of a row's body against its whole body 60 of the 224 such plants passed.
+        rows, fixture = self.night()
+        passed = []
+        for n, r in enumerate(rows):
+            body = r["body"]
+            changed = {**body, "bytes": body["bytes"] + 1} if is_digest(r) else {"planted": body}
+            planted_rows = [{**x, "body": changed} if i == n else x for i, x in enumerate(rows)]
+            if not order_problems(fixture, planted_rows, DIFFERENCES):
+                passed.append((n, r["step"]))
+        self.assertEqual(passed, [], f"{len(passed)} of {len(rows)} row plants compared equal")
 
     def test_plant_a_ledger_call_dropped_fails(self):
         case = self.ran(P.NIGHT)

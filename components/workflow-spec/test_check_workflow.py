@@ -126,7 +126,8 @@ FIXTURES = {
         "in.equals_dollar: where equals is a path with a dot that is not a $ value, got '$run.window_end'",
         "in.equals_not_text: where equals is a path with a dot that is not a $ value, got 5",
         "in.equals_unreadable: srv.server reads srv, which does not run earlier",
-        "in.equals_unknown: nothing.end reads nothing, which is not an id"]),
+        "in.equals_unknown: nothing.end reads nothing, which is not an id",
+        "in.equals_loop_id: where equals 'servers.server' starts with servers, which is the id of a loop, not one value"]),
     "path-in-trim--whole-body": ("path-in-trim", [
         "path-in-trim: parts[3] (use) in: the trimmed form of a loop is the value of a key of a map in, not the whole body"]),
     "path-in-trim--whole-body-where": ("path-in-trim", [
@@ -559,6 +560,7 @@ PLANTS = [
     ("path-in-trim", "a where equals that is no path with a dot is accepted", "check_trim", dropping("check_trim", "where equals is a path with a dot"), "refused/path-in-trim--where"),
     ("path-in-trim", "a where equals that is unreadable here is accepted", "check_trim", dropping("check_trim", "reads srv"), "refused/path-in-trim--where"),
     ("path-in-trim", "a where equals that names nothing is accepted", "check_trim", dropping("check_trim", "reads nothing"), "refused/path-in-trim--where"),
+    ("path-in-trim", "a where equals that reads a loop is accepted", "check_trim", dropping("check_trim", "which is the id of a loop"), "refused/path-in-trim--where"),
     ("path-when", "when is not checked", "check_when", NO_PROBLEMS, "refused/path-when"),
     ("path-when", "when may name a tool", "check_when", dropping("check_when", "only a step has a continue"), "refused/path-when"),
     ("path-for-each", "the path of for_each is not checked", "check_for_each_path", NO_PROBLEMS, "refused/path-for-each"),

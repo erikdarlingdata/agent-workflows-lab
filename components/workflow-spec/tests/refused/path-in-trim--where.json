@@ -23,7 +23,8 @@
    "equals_dollar": {"path": "servers", "where": {"field": "srv.server", "equals": "$run.window_end"}},
    "equals_not_text": {"path": "servers", "where": {"field": "srv.server", "equals": 5}},
    "equals_unreadable": {"path": "servers", "where": {"field": "srv.server", "equals": "srv.server"}},
-   "equals_unknown": {"path": "servers", "where": {"field": "srv.server", "equals": "nothing.end"}}}}
+   "equals_unknown": {"path": "servers", "where": {"field": "srv.server", "equals": "nothing.end"}},
+   "equals_loop_id": {"path": "servers", "where": {"field": "srv.server", "equals": "servers.server"}}}}
  ],
  "report": []
 }

@@ -787,7 +787,11 @@ def trim_where_problems(found, here, names, scope, ctx):
     if not isinstance(equals, str) or equals.startswith("$") or "." not in equals:
         problems.append(reason(TRIM_RULE, here, f"where equals is a path with a dot that is not a $ value, got {shown(equals)}"))
     else:
-        problems += resolve_path(equals, scope, ctx, here, TRIM_RULE)
+        unread = resolve_path(equals, scope, ctx, here, TRIM_RULE)
+        problems += unread
+        # A loop id reads a list of records, not one value: each server would compare its own field with a list and keep nothing (#276)
+        if not unread and scope.get(equals.split(".")[0]) == "for_each":
+            problems.append(reason(TRIM_RULE, here, f"where equals {shown(equals)} starts with {equals.split('.')[0]}, which is the id of a loop, not one value"))
     return problems
 
 

@@ -49,7 +49,7 @@ step saw. It prints one FLAG line for each point and exits 1 if one fails:
   a step that takes the whole `logs` loop is body_too_large for each server, and the trimmed form with a `where` on row.server
   equal to srv.server is sent with only that server's record (#276);
 - interp-where-rules: a `where` keeps the records whose field equals what `equals` reads, and gives [] for an `equals` that is
-  missing, null, a number or another case, and null for a loop that did not run (#276);
+  missing, null, a number or another case, and null for a loop that did not run, and still does with keep and drop beside it (#276);
 - interp-plant-*: a plant for each point, a copy of interpreter.py with that rule broken, which the point must catch.
 """
 
@@ -736,18 +736,24 @@ def where_rules(module):
     that did not run gives null, with or without `where`."""
     sets = [{"k": "a"}, {"k": "b"}, {"k": "a"}]
     loop = {"id": "l", "for_each": "w.output.sets", "as": "s", "do": [step_entry("a")]}
-    mine = {"mine": {"path": "l", "where": {"field": "s.k", "equals": "w.output.want"}}}
-    got = {}
+    where = {"field": "s.k", "equals": "w.output.want"}
+    mine = {"mine": {"path": "l", "where": where}, "cut": {"path": "l", "keep": ["s", "a"], "drop": ["a.output.status"], "where": where}}
+    got, cut = {}, None
     for name, want in (("text", {"want": "a"}), ("missing", {}), ("null", {"want": None}), ("number", {"want": 5}), ("other", {"want": "A"})):
         steps = Steps({"step-w": {**OK, "output": {**OK["output"], "key": "k1", "sets": sets, **want}}})
         run(module, doc_of([step_entry("w"), loop], [step_entry("r", **{"in": mine})]), steps, max_body_bytes=100000)
-        got[name] = next((c[1] for c in steps.calls if c[0] == "step-r"), {}).get("mine")
+        sent = next((c[1] for c in steps.calls if c[0] == "step-r"), {})
+        got[name] = sent.get("mine")
+        if name == "text":
+            cut = sent.get("cut")  # keep and drop beside where: the where still drops the record of "b" (a plant that skips where gives 3)
     own = [{"s": {"k": "a"}, "a": OK}, {"s": {"k": "a"}, "a": OK}]
     stopped = Steps({"step-s": ERROR})
     run(module, doc_of([step_entry("w"), step_entry("s"), loop], [step_entry("r", **{"in": mine})]), stopped)
     after_stop = next((c[1] for c in stopped.calls if c[0] == "step-r"), {})
-    ok = got == {"text": own, "missing": [], "null": [], "number": [], "other": []} and after_stop == {"mine": None}
-    return ok, f"mine for each equals {json.dumps(got)[:300]}, after a stop {after_stop}"
+    want_cut = module.project_records.project(own, ["s", "a"], ["a.output.status"])
+    ok = (got == {"text": own, "missing": [], "null": [], "number": [], "other": []} and after_stop == {"mine": None, "cut": None}
+          and len(want_cut) == 2 and cut == want_cut and cut != own)
+    return ok, f"mine for each equals {json.dumps(got)[:300]}, with keep and drop {json.dumps(cut)[:300]}, after a stop {after_stop}"
 
 
 POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-tries-not-on-answer", tries_not_on_answer),
@@ -905,6 +911,9 @@ PLANTS = [
     ("interp-plant-where-ignored", "interp-where-rules",
      'value.get("drop"), where)', 'value.get("drop"), None)'),
     # #276: an `equals` that does not resolve keeps every record, where it must keep none
+    # #276: a where beside keep is not read (a trimmed form with keep sends every server all the records)
+    ("interp-plant-where-dropped-with-keep", "interp-where-rules",
+     '                    where = value.get("where")\n', '                    where = None if value.get("keep") else value.get("where")\n'),
     ("interp-plant-where-unresolved-keeps-all", "interp-where-rules",
      'where = (where["field"].split("."), None if equals is MISSING else equals)',
      'where = None if equals is MISSING else (where["field"].split("."), equals)'),
