@@ -66,8 +66,10 @@ def engine_neutral(value, engine):
     """The one place that normalizes the engine prefix of the run key to `<engine>:`, in every string of the row, file names
     included, for one side only: REFERENCE_ENGINE on the fixture's and the driver's row, GRAPH_ENGINE on the file run's. A run key
     with no prefix, or with the other side's, keeps it, so it differs."""
-    rule = re.compile(r"\b" + re.escape(engine) + r"(?::|%3A)(?=<execution_id>|setup-run\b)")
-    return json.loads(rule.sub("<engine>:", json.dumps(value)))
+    # The separator is kept (#123 C70.1): `langgraph%3A<id>` and `langgraph:<id>` are two run keys, so a row that writes the one where
+    # the fixture has the other differs. The ledger step refuses `%` in a run key, so only the plain `:` is a key it takes.
+    rule = re.compile(r"\b" + re.escape(engine) + r"(:|%3A)(?=<execution_id>|setup-run\b)")
+    return json.loads(rule.sub(lambda m: "<engine>" + m.group(1), json.dumps(value)))
 
 
 def ledger_answer(ledger, body, with_continue=False):
@@ -78,10 +80,14 @@ def ledger_answer(ledger, body, with_continue=False):
         return {"status": "error", "continue": False, "output": {"status": "error", "continue": False, "messages": [str(e)]},
                 "exit_code": 1}
     if with_continue:  # the run-ledger step's output carries `continue`, which the interpreter reads (the stub's answer is the row)
-        # continue is false for the decisions that do no work (ledger_step.py: begin_step answers true only for go, start_run false
-        # for already_succeeded)
-        answer = {**answer, "continue": answer.get("status") == "ok" and answer.get("decision") not in (
-            "already_done", "in_progress", "stale", "already_succeeded")}
+        # continue as ledger_step.py gives it (#123 C83.2): start_run true only for started, restarted and resumed, begin_step true only
+        # for `go` with an attempt number (action_of), finish_step and finish_run true when they answer ok. Any other decision, and an
+        # unknown call, is false, so a stub answer that ledger_step would not call a go on does not read as one here.
+        call, decision = body.get("call"), answer.get("decision")
+        goes = {"start_run": decision in ("started", "restarted", "resumed"),
+                "begin_step": decision == "go" and answer.get("attempts") is not None,
+                "finish_step": True, "finish_run": True}.get(call, False)
+        answer = {**answer, "continue": answer.get("status") == "ok" and goes}
     return {"status": answer.get("status"), "continue": answer.get("status") == "ok", "output": answer, "exit_code": 0}
 
 
@@ -338,6 +344,9 @@ DRIVER_CASES = {
     "driver-already-submitted": ("submitted-report", preloaded("finished"), {}),
     "driver-begin-step-fails": ("submitted-report", failing("begin_step"), {}),
     "driver-submit-declines": ("submitted-report", d.LedgerStub, {"declined_submit": "not_served"}),
+    # #123 C83.3: the other two words of release_on (submit_refused, bad_input) free the claim, as submit_not_served does
+    "driver-submit-refused": ("submitted-report", d.LedgerStub, {"refused_submit": True}),
+    "driver-submit-bad-input": ("submitted-report", d.LedgerStub, {"declined_submit": "bad_input"}),
     "driver-submit-dies": ("submitted-report", d.LedgerStub, {"dying_submit": True}),
     "driver-start-run-fails": ("submitted-report", failing("start_run"), {}),
     "driver-already-succeeded": ("submitted-report", succeeded_before, {"execution_id": ALREADY_RUN}),
@@ -363,6 +372,39 @@ THREADS_REFUSED = ["", "poll 1", "poll/1", "a" * 41, "caf" + chr(0xE9), chr(0x17
                    "2026-12-10T06:00:00Z", "a-b", "a:b", "a_b"]
 THREADS_TAKEN = ["abc", "A1b2", "a" * 40]
 THREAD_STOP = "--thread is the execution id"
+# #123 C70.1: engine_neutral keeps the separator of the run key, so `langgraph%3A<id>` never compares equal to `step-runner:<id>`.
+SEPARATOR_CASE = "prefix-separator"
+
+
+def separator_problem():
+    got = {"plain": engine_neutral({"run_key": "langgraph:<execution_id>"}, GRAPH_ENGINE),
+           "encoded": engine_neutral({"run_key": "langgraph%3A<execution_id>"}, GRAPH_ENGINE)}
+    want = {"plain": {"run_key": "<engine>:<execution_id>"}, "encoded": {"run_key": "<engine>%3A<execution_id>"}}
+    return None if got == want else f"the prefix rule gave {got}, not {want}"
+
+
+# #123 C83.2: the `continue` that ledger_answer reads onto a stub answer is the one ledger_step.py gives.
+CONTINUE_CASE = "ledger-continue"
+CONTINUE_ROWS = [("start_run", {"decision": "started"}, True), ("start_run", {"decision": "resumed"}, True),
+                 ("start_run", {"decision": "already_succeeded"}, False), ("start_run", {"decision": "other"}, False),
+                 ("begin_step", {"decision": "go", "attempts": 1}, True), ("begin_step", {"decision": "go"}, False),
+                 ("begin_step", {"decision": "other", "attempts": 1}, False), ("begin_step", {"decision": "stale", "attempts": 1}, False),
+                 ("finish_step", {"changed": 1}, True), ("finish_run", {"run_status": "failed"}, True), ("other_call", {}, False)]
+
+
+def continue_problem():
+    class Answering:
+        def __init__(self, answer):
+            self.answer = answer
+
+        def call(self, body):
+            return self.answer
+
+    for call, more, want in CONTINUE_ROWS:
+        got = ledger_answer(Answering({"status": "ok", **more}), {"call": call}, True)["output"]["continue"]
+        if got is not want:
+            return f"{call} {more} gave continue {got}, ledger_step.py gives {want}"
+    return None
 
 
 def thread_problem(module):
@@ -537,6 +579,13 @@ FILE_PLANTS = {
                                    '"id": "to_gate", "step": "morning-check-lite-to-gate", "on_false": "go_on"')], "to-gate-stops"),
     "file finding with go_on": ([('"id": "finding", "step": "investigation-request-to-finding", "on_false": "end"',
                                    '"id": "finding", "step": "investigation-request-to-finding", "on_false": "go_on"')], "finding-stops"),
+    # #123 C83.3: each release_on word of the submit effect is pinned by a case that ends in it
+    "file release_on without submit_refused": ([('"release_on": ["submit_refused", "submit_not_served", "bad_input"]',
+                                                 '"release_on": ["submit_not_served", "bad_input"]')], "driver-submit-refused"),
+    "file release_on without bad_input": ([('"release_on": ["submit_refused", "submit_not_served", "bad_input"]',
+                                            '"release_on": ["submit_refused", "submit_not_served"]')], "driver-submit-bad-input"),
+    "file release_on without submit_not_served": ([('"release_on": ["submit_refused", "submit_not_served", "bad_input"]',
+                                                    '"release_on": ["submit_refused", "bad_input"]')], "driver-submit-declines"),
 }
 
 
@@ -612,7 +661,7 @@ def planted_interpreter(plant):
 
 def run_checks(argv):
     import interpreter
-    names = list(FIXTURE["cases"]) + list(DRIVER_CASES) + [SUBMIT_504, THREAD_CASE] + list(REPO_CASES)
+    names = list(FIXTURE["cases"]) + list(DRIVER_CASES) + [SUBMIT_504, THREAD_CASE, SEPARATOR_CASE, CONTINUE_CASE] + list(REPO_CASES)
     flags = []
     if "--case" in argv:
         names = [argv[argv.index("--case") + 1]]
@@ -634,7 +683,11 @@ def run_checks(argv):
             flags.append(("fixture cases", False, f"the fixture has {sorted(FIXTURE['cases'])}"))
         flow = FileFlow()  # the file passes the checker, or this raises
         for name in names:
-            if name == THREAD_CASE:
+            if name == SEPARATOR_CASE:
+                problem = separator_problem()
+            elif name == CONTINUE_CASE:
+                problem = continue_problem()
+            elif name == THREAD_CASE:
                 problem = thread_problem(interpreter)
             elif name in REPO_CASES:
                 problem = repo_problem(interpreter, REPO_CASES[name])
