@@ -276,7 +276,7 @@ class Builder:
                     raise ValueError(f"{spec}: a whole body that is an id of parts after the stop is null, which is no body")
                 return "({})"  # a path into an entry that did not run gives nothing, and the interpreter sends {}
             # A whole body read from a step that goes on is {} when that step stopped and left no object (ruling GW20 on #148: the
-            # gate gets {} after a to_gate stop, as the hand export sends), since a body of null is no object for the runner.
+            # gate gets {} after a to_gate stop, as the interpreter sends), since a body of null is no object for the runner.
             return self.path(spec, scope, now_id) + (" ?? {}" if spec.split(".")[0] in self.go_on else "")
         pairs = []
         for key, v in spec.items():

@@ -13,7 +13,6 @@
     "windmill": "engines/windmill/tests/test_body_size.py",
     "langgraph": "engines/langgraph/tests/test_body_size.py"
   },
-  "known_difference": "The hand-built flows (the hand LangGraph graph and the hand n8n exports) send an oversized body to the runner, which answers 413. Only the engines that read a workflow file check the size before the call.",
   "workflow": {
     "schema": 1,
     "workflow": "lab-flow",

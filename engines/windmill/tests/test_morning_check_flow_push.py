@@ -309,7 +309,7 @@ class Push(unittest.TestCase):
     def test_the_builder_refuses_an_input_key_that_is_not_a_plain_name_and_push_says_so_without_a_traceback(self):
         # #223: the checker lets such a key through, so only the name check of the builder stops it. A key such as a-b would
         # reach the flow as a-b: ..., which is no object key in JavaScript.
-        for key in ("a-b", "a b", "é", "1a"):
+        for key in ("a-b", "a b", "\u00e9", "1a"):
             with self.subTest(key=key):
                 base = json.loads((ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8"))
                 next(e for e in base["parts"] if e["id"] == "window")["in"][key] = "$run.rerun"
@@ -335,7 +335,7 @@ class Push(unittest.TestCase):
         self.assertIn(("POST", "/api/w/lab/flows/create"), calls)
 
     def test_the_push_pushes_every_file_of_workflows_and_the_schedule_files_only(self):
-        # #148 part 9: a folder of two files gives two flows, with no hand flow in them, and the schedule of the morning
+        # #148 part 9: a folder of two files gives two flows, and the schedule of the morning
         # check only. The on-call flow is new to Windmill and gets no schedule. The plants are in PUSH_PLANTS.
         self.assertEqual(two_workflow_files_problems(self.push), [])
 
@@ -350,9 +350,10 @@ class Push(unittest.TestCase):
         # A review of PR 268: the second file would send flows/update over the first. The plant is in PUSH_PLANTS.
         self.assertEqual(one_flow_path_problems(self.push), [])
 
-    def push_over_a_schedule(self, get_status, get_body, schedules=None):
-        """Push over a schedule that is already there, the `schedules/get` answering get_status and get_body. Returns the
-        exit code, the calls as (path, body), the printed text and the token."""
+    def push_over_a_schedule(self, get_status, get_body, schedules=None, update_status=200):
+        """Push over a schedule that is already there, the `schedules/get` answering get_status and get_body, and the
+        `schedules/update` answering update_status. Returns the exit code, the calls as (path, body), the printed text and
+        the token."""
         calls = []
         token = "test-token-never-printed"
 
@@ -362,6 +363,8 @@ class Push(unittest.TestCase):
                 return 200, b"true", "application/json"
             if "/schedules/get/" in path:
                 return get_status, get_body, "application/json"
+            if "/schedules/update/" in path:
+                return update_status, b"boom test-token-never-printed" if update_status != 200 else b"\"ok\"", "application/json"
             return 200, b"\"ok\"", "application/json"
         server = FakeServer(answer)
         self.addCleanup(server.close)
@@ -406,6 +409,20 @@ class Push(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertTrue(all("enabled: not read, left as it is" in l for l in lines))
         self.assertIn("/api/w/lab/schedules/update/f/lab/morning_check_later", [p for p, _ in calls])
+
+    def test_a_schedule_update_that_answers_500_ends_the_push_with_exit_1_and_no_read_is_sent(self):
+        # C1.1 of #123: only the get of a schedule was failed by a case, so an except around the update stayed green. The read
+        # comes after the update was applied (the comment in push.py), so a failed update must end the push before it.
+        schedules = [(f"f/lab/{name}", {"schedule": "0 0 6 * * *", "timezone": "UTC", "enabled": False,
+                                        "script_path": "f/lab/morning_check", "is_flow": True, "args": {}})
+                     for name in ("morning_check_daily", "morning_check_later")]
+        code, calls, text, token = self.push_over_a_schedule(200, b"{\"enabled\": true}", schedules, update_status=500)
+        self.assertEqual(code, 1, text[:300])
+        paths = [p for p, _ in calls]
+        self.assertEqual([p for p in paths if "/schedules/get/" in p], [], "a read was sent after a failed update")
+        self.assertEqual(len([p for p in paths if "/schedules/update/" in p]), 1, "the push went on to the next schedule")
+        self.assertNotIn(token, text)
+        self.assertEqual([l for l in text.splitlines() if l.startswith("schedule ")], [])
 
     def test_a_variable_is_read_from_its_file_and_its_value_is_never_printed(self):
         calls = []
@@ -461,7 +478,7 @@ class Push(unittest.TestCase):
         source = "\n".join(path.read_text(encoding="utf-8") for path in flow_test_files())
         self.assertEqual(name_problems(source), [])
         # The plant: the timed check of the stop under the name of another check of the stop of push.py again (the flow rule
-        # stop_problems that this plant used to repeat went with the hand flow, #148 part 9).
+        # stop_problems that this plant used to repeat is gone, #148 part 9).
         planted = source.replace("def timed_stop_problems(push):", "def windows_stop_problems(push):")
         self.assertEqual(name_problems(planted), ["windows_stop_problems is defined 2 times"])
 

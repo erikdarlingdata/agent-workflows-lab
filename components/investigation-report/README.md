@@ -34,7 +34,7 @@ It never sends any of these:
 - `action_proposals`. Lite refuses it at Level 1.
 - `proposed_note`, `links`, `family_of`, `queries_run` and `follow_up_at`.
 - A `proposed_fix`. The step never reads it, so no word of it reaches the output. Writing it to a local file, marked "for a person, not sent", is the job of the step that writes the local report.
-- The agent's text, when the number check did not pass, when the gate did not pass, when the data of the calls was cut, when a cited value is not in the data of its tool, when the write-up cites no evidence, when the write-up says `ok` and the step says another word, or when the text is empty or longer than Lite takes. It also sends no value that the agent cited in those cases, and no part name, tool name or field name that is not a name in the data of the calls (a tool in `tool_data`, a key of that tool's answer). The `input` of a call is what the agent sent, so no argument is sent in those cases either.
+- The agent's text, when the number check did not pass, when the gate did not pass, when the data of the calls was cut, when a cited value is not in the data of its tool, when the write-up cites no evidence, when the write-up says `ok` and the step says another word, when the answer cannot be read (an evidence item that is not a tool, a field and a value, for one), or when the text is empty or longer than Lite takes. It also sends no value that the agent cited in those cases, and no part name, tool name or field name that is not a name in the data of the calls (a tool in `tool_data`, a key of that tool's answer). The `input` of a call is what the agent sent, so no argument is sent in those cases either.
 - A `false_positive` or a `real` verdict when any part was not read or not checked.
 
 ## Input

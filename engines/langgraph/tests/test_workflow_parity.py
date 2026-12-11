@@ -1100,8 +1100,8 @@ def cross_points(fixture_text):
 # ---------------------------------------------------------------- the interpreter against the fixture (GW19)
 
 RUN_LEVEL = "run"
-# The run_status of a case's finish_run when it is not "incomplete" (a failed write: the run failed). The word was the hand graph's
-# at the freeze of #290, and the rule of ledger_step.pick_run_status gives it from the stop and the report.
+# The run_status of a case's finish_run when it is not "incomplete" (a failed write: the run failed). The rule of
+# ledger_step.pick_run_status, which the interpreter's ledger step runs, gives the word from the stop and the report.
 RUN_STATUS = {"stop-write": "failed"}
 
 
