@@ -559,6 +559,20 @@ class CallArguments(unittest.TestCase):
         for limit in (1, 1000, "1000"):
             with self.subTest(limit=limit):
                 self.assertEqual(lite.call(tool, {"server_name": "lab-b", "limit": limit}), plain)
+        # true is no int for the binder: the argument guard refuses it before the tool, with isError true (PR 328 review, L2)
+        text, is_error = lite.call(tool, {"server_name": "lab-b", "limit": True})
+        self.assertTrue(is_error)
+        self.assertIn("Argument 'limit' for tool 'get_object_locking' takes", json.loads(text)["message"])
+        self.assertIn("the call sent true", json.loads(text)["message"])
+
+    def test_get_object_locking_resolves_the_server_before_it_asks_the_limit_as_lite_does(self):
+        """Lite resolves the server, then asks ValidateTop. A server the night does not list gets no limit refusal, so a call
+        with limit 0 is answered as the same call with a good limit is (PR 328 review, L4). A listed server still gets it."""
+        lite = self.lite(MANY)
+        tool = "get_object_locking"
+        self.assertEqual(lite.call(tool, {"server_name": "nope", "limit": 0}), lite.call(tool, {"server_name": "nope", "limit": 1}))
+        self.assertEqual(lite.call(tool, {"server_name": "nope", "limit": 1001}), lite.call(tool, {"server_name": "nope"}))
+        self.assertEqual(lite.call(tool, {"server_name": "lab-b", "limit": 0})[0]["status"], "invalid")
 
     def test_get_object_locking_takes_database_name_and_limit_as_in_lite(self):
         """database_name keeps the rows of that database, a blank is no filter, and a filter with no row is `empty` (#323)."""
@@ -570,6 +584,12 @@ class CallArguments(unittest.TestCase):
         other = lite.call(tool, {"server_name": "lab-b", "database_name": "NoSuchDatabase"})[0]
         self.assertEqual(other["status"], "empty")
         self.assertNotIn("objects", other)
+        # Lite's words for a filter with no row on a server that holds rows in other databases: it names the server, points to
+        # get_database_sizes, and sends no hints (PR 328 review, L3)
+        self.assertEqual(other, {"status": "empty", "message": "No lock/latch contention in database 'NoSuchDatabase' on lab-b at the "
+                                 "latest snapshot, though other databases on the server have some. Check the database name against "
+                                 "get_database_sizes : the filter matches exactly, and an excluded or renamed database looks "
+                                 "identical to one with no contention."})
 
     def test_a_call_with_no_hours_back_or_one_hour_off_is_another_window_and_a_width_next_to_the_hour_is_not_the_hour(self):
         """The duration trend holds one window and one width. A missing hours_back, one hour less or one more, and a width of 59

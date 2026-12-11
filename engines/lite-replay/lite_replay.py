@@ -108,7 +108,7 @@ UNKNOWN_ARGUMENT_TOOLS = ("get_query_store_duration_trend", "get_query_duration_
 ALL_QUERY_TREND_TOOLS = ("get_query_store_duration_trend", "get_query_duration_trend")
 ALL_QUERY_TREND_BUCKET = 60
 MAX_TOP = 1000  # Lite's McpHelpers.MaxTop, the ceiling of ValidateTop for a limit
-MAX_HOURS_BACK = 168 # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
+MAX_HOURS_BACK = 168  # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
 INT_TEXT = re.compile(r"[+-]?[0-9]+", re.ASCII)
 INT_MIN, INT_MAX = -2**31, 2**31 - 1
 # The integer parameters that Lite declares as int? (a null is read as the default): every bucket_minutes, and these. The rest of
@@ -1006,9 +1006,10 @@ def json_array_problem(text, shape):
     return root, None
 
 
-# A host of labels with one dot between them (and one at the end). Every character past ASCII counts as a letter, and the three
-# full stops that Lite reads as dots (U+3002, U+FF0E, U+FF61) are made dots before the match (#123).
-HOST_TEXT = re.compile(r"[A-Za-z0-9_\-\u0080-\U0010FFFF]+(?:\.[A-Za-z0-9_\-\u0080-\U0010FFFF]+)*\.?")
+# A host of labels with one dot between them (and one at the end). Every character past ASCII counts as a letter except U+FFFE,
+# which Lite refuses (the range skips it and keeps U+FFFF), and the three full stops that Lite reads as dots (U+3002, U+FF0E,
+# U+FF61) are made dots before the match (#123).
+HOST_TEXT = re.compile(r"[A-Za-z0-9_\-\u0080-�￿-\U0010FFFF]+(?:\.[A-Za-z0-9_\-\u0080-�￿-\U0010FFFF]+)*\.?")
 HOST_FULL_STOPS = re.compile(r"[。．｡]")
 
 
@@ -1026,7 +1027,8 @@ def url_problem(url):
     check is Uri.TryCreate, which the replay reads as a host that is not empty, a port that is digits up to 65535 and only one
     of them, a host of labels of letters (any character past ASCII counts as one), digits, hyphens and underscores with one dot
     between them (and one at the end), and a bracketed host that closes and holds an IPv6 address, which Lite lets anything but a
-    port follow. A label of 300 characters or more is taken, and Lite refuses it (#123)."""
+    port follow. Lite refuses a host of more than 256 UTF-16 units when one of its labels is over 63 (a trailing dot counts, a
+    port does not), and the replay does too. It takes a host of 256 with a U+3002 in it, which Lite refuses (#123)."""
     if not isinstance(url, str) or dotnet_blank(url):
         return "missing."
     if utf16_len(url) > MAX_URL_CHARS:
@@ -1052,7 +1054,10 @@ def url_problem(url):
             return "not an absolute https URL with a host."
     else:
         host, _, port = authority.partition(":")
-        if ":" in port or not HOST_TEXT.fullmatch(HOST_FULL_STOPS.sub(".", host)):  # at most one port, and dotted labels
+        dotted = HOST_FULL_STOPS.sub(".", host)
+        if ":" in port or not HOST_TEXT.fullmatch(dotted):  # at most one port, and dotted labels
+            return "not an absolute https URL with a host."
+        if utf16_len(dotted) > 256 and any(utf16_len(label) > 63 for label in dotted.split(".")):  # Lite's host length rule (#123)
             return "not an absolute https URL with a host."
     if not host or (port and not (port.isascii() and port.isdigit() and int(port) <= 65535)):
         return "not an absolute https URL with a host."
@@ -1296,14 +1301,14 @@ class Replay:
         value = arguments.get("server_name")
         return value is None or (isinstance(value, str) and not value.strip())
 
-    def enabled_servers(self):
+    def enabled_servers(self, only_enabled=True):
         """The enabled servers of the night, from its list_servers recording: what Lite's ServerResolver picks from when a call
-        names no server (#188)."""
+        names no server (#188). With only_enabled False, every server the recording lists, which a name may still find (#123)."""
         doc = self.recorded.get("list_servers", {}).get("_")
         doc = as_doc(doc) if doc is not None else None
         rows = doc.get("servers") if isinstance(doc, dict) else None
         return [s["server_name"] for s in rows if isinstance(s, dict) and isinstance(s.get("server_name"), str)
-                and s.get("enabled", True)] if isinstance(rows, list) else []
+                and (s.get("enabled", True) or not only_enabled)] if isinstance(rows, list) else []
 
     def tool(self, name):
         return next(t for t in self.tools if t["name"] == name)
@@ -1456,11 +1461,15 @@ class Replay:
                 return refusal("wait_type", "wait_type is required: the exact wait type name, e.g. CXPACKET, PAGEIOLATCH_SH.")
             if not isinstance(wait_type, str):
                 return refusal("wait_type", "wait_type must be text.")
-        if (text := self.pick_server(name, arguments)[1]) is not None:
+        server, text = self.pick_server(name, arguments)
+        if text is not None:
             return text
         limit = arguments.get("limit")
-        if name == "get_object_locking" and isinstance(limit, int) and not isinstance(limit, bool):
-            # Lite asks McpHelpers.ValidateTop after it resolves the server and before it reads (#323): 1 to MaxTop.
+        # A bool never gets here: the argument guard refuses it as a value its parameter cannot read, and `bound` hands on ints only.
+        if name == "get_object_locking" and isinstance(limit, int) and server in self.enabled_servers(only_enabled=False):
+            # Lite asks McpHelpers.ValidateTop after it resolves the server and before it reads (#323): 1 to MaxTop. A server the
+            # night does not list is not resolved, so its call gets no limit refusal and goes on to the lookup, as Lite's order
+            # (resolve, then validate) puts the server first (#123).
             if limit <= 0:
                 return refusal("limit", f"Invalid limit value '{limit}'. Must be a positive integer (1-{MAX_TOP}).")
             if limit > MAX_TOP:
@@ -1511,12 +1520,12 @@ class Replay:
             text = f"no recording of {name} for server {server if server is not None else NO_SERVER} in night {self.night}: {why}"
             result = {"content": [{"type": "text", "text": text}], "isError": True}
         else:
-            result = {"content": [{"type": "text", "text": self.with_read_time(name, self.object_locking_page(name, text, arguments))}],
+            result = {"content": [{"type": "text", "text": self.with_read_time(name, self.object_locking_page(name, text, arguments, server))}],
                       "isError": False}
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
     @staticmethod
-    def object_locking_page(name, text, arguments):
+    def object_locking_page(name, text, arguments, server=None):
         """The recorded get_object_locking answer as Lite filters it (#323): `database_name` keeps the rows of that database (a
         blank is no filter), and a filter that leaves no row answers Lite's `empty` status. `limit` is accepted and not applied: the
         nights hold one object row for a server, so a cap of 1 or more keeps every row (a limit Lite's ValidateTop refuses is
@@ -1534,8 +1543,13 @@ class Replay:
         if isinstance(database, str) and not dotnet_blank(database):
             rows = [r for r in rows if isinstance(r, dict) and r.get("database_name") == database]
             if not rows:
-                return json.dumps({"status": "empty", "message": f"No lock/latch contention in database '{database}' at the latest snapshot.",
-                                   "hints": {}})
+                # Lite's words when the filter leaves no row and the server holds rows in other databases (the recorded answer holds
+                # rows, so the server does): the status word, no `hints` (Lite sends none when it has no optimized-locking note),
+                # and the pointer to get_database_sizes (#123).
+                return json.dumps({"status": "empty", "message": f"No lock/latch contention in database '{database}' on {server} at the "
+                                   "latest snapshot, though other databases on the server have some. Check the database name against "
+                                   "get_database_sizes : the filter matches exactly, and an excluded or renamed database looks "
+                                   "identical to one with no contention."})
         return text if rows == doc["objects"] else json.dumps({**doc, "objects": rows})
 
     def log_in_window(self, name, text, arguments):
