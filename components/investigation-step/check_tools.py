@@ -405,7 +405,7 @@ def _unsupported_keywords(schema, path="$"):
     for key in schema:
         if key not in SUPPORTED_KEYWORDS:
             problems.append(f"{path}: schema keyword '{key}' is not supported, so it would not be checked")
-    for key, sub in schema.get("properties", {}).items():
+    for key, sub in _obj(schema, "properties").items():
         problems.extend(_unsupported_keywords(sub, f"{path}.{key}"))
     if "items" in schema:
         problems.extend(_unsupported_keywords(schema["items"], f"{path}[]"))
