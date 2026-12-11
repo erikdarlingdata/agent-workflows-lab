@@ -164,7 +164,8 @@ class Patched:
         sys.stderr = self.stderr
         for n, v in self.saved.items():
             if v is MISSING:
-                delattr(mc, n)
+                if hasattr(mc, n):
+                    delattr(mc, n)
             else:
                 setattr(mc, n, v)
         self.warned = warned
