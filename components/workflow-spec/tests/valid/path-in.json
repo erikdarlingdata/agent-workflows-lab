@@ -11,7 +11,11 @@
    {"id": "read", "tool": "get_server_config", "in": {"server_name": "srv.server", "flag": {"value": true}}},
    {"id": "gate", "step": "collection-health-gate", "in": "read.output"}
   ]},
-  {"id": "build", "step": "morning-check-build-findings", "in": {"servers": "each", "window_end": "window.output.window_end"}}
+  {"id": "build", "step": "morning-check-build-findings", "in": {"servers": "each", "window_end": "window.output.window_end"}},
+  {"id": "whole_loop", "step": "morning-check-build-findings", "in": "each"},
+  {"id": "item_loop", "for_each": "list.output.servers", "as": "row", "do": [
+   {"id": "whole_item", "step": "number-check", "in": "row"}
+  ]}
  ],
  "report": []
 }

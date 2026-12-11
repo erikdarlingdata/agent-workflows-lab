@@ -735,6 +735,21 @@ class Context:
         self.input_keys = set(k for k in keys if isinstance(k, str)) if isinstance(keys, list) else set()
 
 
+def read_in(path, scope, ctx, where):
+    """Problems of one path of `in`: resolve_path, and no field read after a loop id (#325). A loop's value is a list of the
+    per-item results, so `each.x` names nothing: one engine sent {} and the other threw, and a key of a map in went missing.
+    The whole loop (`each`) and the item name inside the loop's do (`x`, kind as) are still fine."""
+    role = "path-in"
+    found = resolve_path(path, scope, ctx, where, role)
+    if found or not isinstance(path, str) or path.startswith("$") or "." not in path:
+        return found
+    root = path.split(".")[0]
+    if scope.get(root) == "for_each":
+        return [reason(role, where, f"{path} reads a field of {root}, which is a loop: its value is a list of the per-item results, "
+                                    f"so {path} names nothing. Read {root} whole, or read the item name inside the loop's do list")]
+    return found
+
+
 def check_in(entry, where, scope, ctx):
     """in is one path for the whole body, or a map of keys to paths and {"value": ...} constants."""
     role = "path-in"
@@ -742,7 +757,7 @@ def check_in(entry, where, scope, ctx):
         return []
     body = entry["in"]
     if isinstance(body, str):
-        return resolve_path(body, scope, ctx, f"{where} in", role)
+        return read_in(body, scope, ctx, f"{where} in")
     if not isinstance(body, dict):
         return [reason(role, where, f"in must be a path or a map of paths, got {shown(body)}")]
     if "path" in body and (any(isinstance(body.get(name), list) for name in TRIM_LISTS) or isinstance(body.get("where"), dict)):
@@ -759,7 +774,7 @@ def check_in(entry, where, scope, ctx):
             if list(value) != ["value"]:
                 problems.append(reason(role, here, f'a constant is {{"value": ...}}, got {shown(value)}'))
         else:
-            problems += resolve_path(value, scope, ctx, here, role)
+            problems += read_in(value, scope, ctx, here)
     return problems
 
 
