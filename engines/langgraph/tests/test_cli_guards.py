@@ -818,7 +818,9 @@ def posix_folder(d):
                 wide = bool(mode & 0o022)
                 say = ("its mode" in str(e) if wide else "another account owns it" in str(e))
                 has_step = "set the folder to 0700" in str(e)
-                say = say and has_step == (wide and not owner)
+                # #123 (C6.1): not under uid 0, which is the uid that stat reads on Windows (no owner there) and that root has:
+                # a folder of uid 0 never gets the step. posix_folder_root checks the step for a user that is not uid 0.
+                say = say and has_step == (wide and not owner and PosixOs().own_uid() != 0)
                 return (isinstance(e, mc.CheckpointRefused) and "your own profile" in str(e) and "\n" not in str(e)
                         and say)
             if refused:
@@ -1753,9 +1755,11 @@ def in_repo_symlink_loop(d, port):
             got = f"raised {type(e).__name__}"
         if got is not False:
             bad.append(f"inside_repo: {got}")
-        rc, st, out, err = engine(d, port, "state", "--thread", "cpa", checkpoints=path)
-        if "Traceback" in err or rc == 0:
-            bad.append(f"state: rc={rc} err={err[-120:]!r}")
+        for command in ("state", "run", "resume"):
+            rc, st, out, err = engine(d, port, command, "--thread", "cpa", checkpoints=path,
+                                      lite=None if command == "state" else "cpd")
+            if "Traceback" in err or rc != 1 or "cannot be resolved" not in st.get("stopped", "") or len(out.strip().splitlines()) != 1:
+                bad.append(f"{command}: rc={rc} stopped={st.get('stopped', '')[:60]!r} err={err[-120:]!r}")
     finally:
         for link in (one, two):
             if link.is_symlink():
@@ -1769,6 +1773,13 @@ class RootOs(PosixOs):
 
     def own_uid(self):
         return 0
+
+
+class UserOs(PosixOs):
+    """PosixOs for a user that is not root, on every system (uid 1000, which owns the folder too)."""
+
+    def own_uid(self):
+        return 1000
 
 
 def posix_folder_root(d):
@@ -1792,7 +1803,20 @@ def posix_folder_root(d):
         mc.os = real_os
     ok = (isinstance(got, mc.CheckpointRefused) and "its mode" in str(got) and "your own profile" in str(got)
           and "set the folder to 0700" not in str(got) and "\n" not in str(got) and not path.exists())
-    print(f"FLAG checkpoint-folder-root {'PASS' if ok else 'FAIL'}: got={str(got)[:200]!r}")
+    # The control: the same folder (mode 0775) owned by a user that is not root keeps the step, on every system.
+    sub = d / "pf-user"
+    sub.mkdir()
+    mc.os = UserOs(0o775)
+    try:
+        try:
+            mc.checkpoint_file(sub / "c.sqlite", "run").close()
+            kept = None
+        except mc.CheckpointRefused as e:
+            kept = e
+    finally:
+        mc.os = real_os
+    ok = ok and isinstance(kept, mc.CheckpointRefused) and "set the folder to 0700" in str(kept)
+    print(f"FLAG checkpoint-folder-root {'PASS' if ok else 'FAIL'}: got={str(got)[:200]!r} user={str(kept)[-60:]!r}")
     return ok
 
 

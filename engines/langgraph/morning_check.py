@@ -1159,7 +1159,12 @@ def checkpoint_file(path, command):
       line. `state` writes nothing and does not take it.
     Anything that is not a regular file (a folder given by a slip) is left to SQLite, which fails with its own line."""
     mode = "rwc" if command == "run" else "rw"
-    target = Path(path).expanduser().resolve()
+    try:
+        target = Path(path).expanduser().resolve()
+    except (OSError, RuntimeError) as e:
+        # A symlink loop in the path (#123, C92.2): inside_repo lets it through as not in the repository, so the line is here.
+        raise CheckpointRefused(f"Checkpoint file not opened: {path} cannot be resolved ({type(e).__name__}). "
+                                "Give --checkpoints a file in a folder under your own profile")
     folder_refused(target, command)
     # #107: from here to the return, a command that writes holds the lock of the folder (checkpoint_lock), so that the move
     # of another command (new_night_file) cannot fall between this one's connect and its first read. `state` writes nothing,
