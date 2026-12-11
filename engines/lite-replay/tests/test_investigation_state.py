@@ -106,6 +106,62 @@ class IncidentCase(unittest.TestCase):
         return (lite or self.lite).call("list_investigation_requests", arguments)
 
 
+class LiteRules(IncidentCase):
+    """Rules of Lite's investigation tools that the replay copies (#123): the evidence tool, the reserved agent ids, the optional
+    arguments of the submit, and the night named in a state file."""
+
+    def test_a_number_or_a_boolean_is_a_tool_name_of_an_evidence_item_as_lite_reads_it(self):
+        # Lite's ValidateEvidence asks for a JsonValue whose ToString is not blank: 5 and true are, an object, an array, null and blank text are not
+        for tool in (5, 2.5, True, False, "get_wait_stats"):
+            with self.subTest(tool=tool):
+                lite = self.start()
+                self.claim(lite)
+                item = {**EVIDENCE[0], "tool": tool}
+                self.assertEqual(self.submit(lite, evidence=json.dumps([item]))["status"], "reported")
+        for tool in ({"a": 1}, [5], None, "", "  "):
+            with self.subTest(tool=tool):
+                lite = self.start()
+                self.claim(lite)
+                got = self.submit(lite, evidence=json.dumps([{**EVIDENCE[0], "tool": tool}]))
+                self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "evidence"}))
+                self.assertIn("item 0 has no tool", got["message"])
+
+    def test_the_names_the_journal_writes_under_are_not_an_agent_id_in_any_letter_case(self):
+        for name in ("invalid", "unclaimed", "legacy-token", "Unclaimed", "INVALID", "Legacy-Token"):
+            with self.subTest(agent_id=name):
+                got = self.claim(agent_id=name)
+                self.assertEqual(got["status"], "agent_id_is_named_token")
+                self.assertEqual(got["message"], f"agent_id {name} is a reserved name the journal uses when no agent made a call. "
+                                                 "Use a different agent_id on this token.")
+        self.assertEqual(self.claim(agent_id="invalid-2")["status"], "claimed", "only the names themselves are reserved")
+        self.assertEqual(self.claim(agent_id="bad id!")["status"], "invalid", "any other bad id is the agent_id rule's")
+
+    def test_the_submit_lists_the_four_optional_arguments_of_lite(self):
+        listed = {t["name"]: t for t in self.lite.rpc("tools/list")["result"]["tools"]}["submit_investigation_report"]
+        properties = listed["inputSchema"]["properties"]
+        for key in ("links", "family_of", "queries_run", "follow_up_at"):
+            with self.subTest(argument=key):
+                self.assertEqual(properties[key]["type"], "string")
+                self.assertNotIn(key, listed["inputSchema"]["required"])
+        self.assertIn("at most 20 statement strings, each at most 2,000 characters", properties["queries_run"]["description"])
+        self.assertIn("at most 30 days ahead", properties["follow_up_at"]["description"])
+        self.claim()
+        self.assertEqual(self.submit(links="[]", family_of="", queries_run="[]", follow_up_at="")["status"], "reported")
+
+    def test_a_state_file_names_its_night_and_a_file_of_another_night_is_refused(self):
+        state = self.tmp / "state.json"
+        first = self.start(state_file=state)
+        self.assertEqual(self.claim(first)["status"], "claimed")
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["night"], NIGHT)
+        state.write_text(json.dumps({"claim": None, "report": None, "night": "lab-night-1"}), encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            lite_replay.Replay(NIGHT, state_file=state)
+        self.assertIn("holds the state of night lab-night-1, not of night " + NIGHT, str(caught.exception))
+        # a file the night wrote before it named itself has no night key and is read as before
+        state.write_text(json.dumps({"claim": None, "report": None}), encoding="utf-8")
+        self.assertEqual(self.claim(self.start(state_file=state))["status"], "claimed")
+
+
 class TheRequest(IncidentCase):
     def test_list_shows_the_one_open_blocking_request(self):
         answer = self.listed(state="open", family="blocking")

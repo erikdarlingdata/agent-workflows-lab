@@ -213,10 +213,13 @@ class CallArguments(unittest.TestCase):
             # a digit outside ASCII is no digit to .NET's int parse: an Arabic-Indic and a full-width five
             for text in (chr(0x0665), chr(0xFF15), "0" * 22 + chr(0x0665)):
                 with self.subTest(night=night, bucket_minutes=ascii(text)):
+                    # text that is no integer is the binder's refusal in Lite (isError true, #123), not the tool's `invalid`
                     got, is_error = lite.call(TREND, {**call, "bucket_minutes": text})
-                    self.assertFalse(is_error)
+                    self.assertTrue(is_error)
+                    got = json.loads(got)
                     self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
-            for text in ("1441", "0", "-5", str(10 ** 30), "0" * 30 + "1441"):
+                    self.assertIn("takes a whole number with no decimal point, such as 1, and the call sent", got["message"])
+            for text in ("1441", "0", "-5", "0" * 30 + "1441"):
                 with self.subTest(night=night, bucket_minutes=text):
                     got, is_error = lite.call(TREND, {**call, "bucket_minutes": text})
                     self.assertFalse(is_error)
@@ -237,9 +240,10 @@ class CallArguments(unittest.TestCase):
         for bad in (5, True, ["CXPACKET"], {"a": 1}):
             with self.subTest(wait_type=bad):
                 got, is_error = lite.call(TREND, {**call, "hours_back": 12, "wait_type": bad})
-                self.assertFalse(is_error)
-                self.assertEqual((got["status"], got["hints"], got["message"]),
-                                 ("invalid", {"parameter": "wait_type"}, "wait_type must be text."))
+                self.assertTrue(is_error, "Lite's binder refuses a value that is not text for a text parameter (#123)")
+                got = json.loads(got)
+                self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "wait_type"}))
+                self.assertTrue(got["message"].startswith("Argument 'wait_type' for tool 'get_wait_trend' takes text, and the call sent "))
 
     def test_the_query_store_trend_takes_the_parameters_of_lites_tool_and_the_change_night_answers_it(self):
         listed = {t["name"]: t["inputSchema"] for t in self.lite(ONE).tools()}[STORE]
@@ -323,11 +327,18 @@ class CallArguments(unittest.TestCase):
         held = lite.call(DURATION, {**call, "bucket_minutes": 60})
         self.assertFalse(held[1])
         self.assertEqual(lite.call(DURATION, {**call, "bucket_minutes": "060"}), held)
-        for bad in (60.0, 2.5, 0, -1, 1441, True, "five", "60.0"):
+        for bad in (0, -1, 1441):  # whole numbers outside 1 to 1440: the tool's own `invalid`, isError false
             with self.subTest(bucket_minutes=bad):
                 got, is_error = lite.call(DURATION, {**call, "bucket_minutes": bad})
                 self.assertFalse(is_error)
                 self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
+        for bad in (60.0, 2.5, True, "five", "60.0"):  # not a whole number: the binder's refusal, isError true (the guard, #123)
+            with self.subTest(bucket_minutes=bad):
+                got, is_error = lite.call(DURATION, {**call, "bucket_minutes": bad})
+                self.assertTrue(is_error)
+                got = json.loads(got)
+                self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
+                self.assertIn("takes a whole number with no decimal point, such as 1, and the call sent", got["message"])
         # a whole width that is not the hour is still the answer of a night that holds the hour only
         text, is_error = lite.call(DURATION, {**call, "bucket_minutes": 5})
         self.assertTrue(is_error)
@@ -402,6 +413,61 @@ class CallArguments(unittest.TestCase):
         self.assertTrue(got["message"].startswith("Unknown arguments 'Hours_Back', 'limit', 'query_id' for tool "
                                                   "'get_query_duration_trend'. Did you mean 'Hours_Back' -> 'hours_back'? "
                                                   "Argument names must match exactly, including letter case. Accepted "))
+
+
+    def test_a_value_the_binder_cannot_read_is_refused_with_isError_true_and_a_range_is_the_tools_invalid(self):
+        """The refusals that Lite answers with isError true (the binder's guard), and the ones it answers with isError false (#123)."""
+        lite, window = self.lite(MANY), self.window(MANY)
+        call = {**window, "server_name": "lab-a", "wait_type": "SOS_SCHEDULER_YIELD"}
+        # the text of McpUnknownArgumentGuard.ValueEnvelope: the sentence, the accepted parameters, the reason
+        text, is_error = lite.call(TREND, {**call, "hours_back": 0.5})
+        self.assertTrue(is_error)
+        text = json.loads(text)
+        self.assertTrue(text["message"].startswith("Argument 'hours_back' for tool 'get_wait_trend' takes a whole number of hours "
+                                                   "with no decimal point, such as 1, and the call sent 0.5. Accepted parameters: "))
+        self.assertTrue(text["message"].endswith(" The call was refused before it ran, because the tool cannot read this value."))
+        self.assertEqual(text["hints"], {"parameter": "hours_back"})
+        for value, word in ((2 ** 31, "too large"), (-2 ** 31 - 1, "too small"), ("2147483648", "too large"), ("-9999999999", "too small")):
+            with self.subTest(hours_back=value):
+                text, is_error = lite.call(TREND, {**call, "hours_back": value})
+                self.assertTrue(is_error)
+                self.assertIn(f"takes a whole number of hours, and the call sent {json.dumps(value)}, which is {word}.",
+                              json.loads(text)["message"])
+        for value in (True, [1], {"a": 1}, "abc", "1.5"):
+            with self.subTest(hours_back=value):
+                self.assertTrue(lite.call(TREND, {**call, "hours_back": value})[1])
+        # two values are one text, the first parameter in ordinal order is the hint
+        text, is_error = lite.call(TREND, {**call, "hours_back": 0.5, "bucket_minutes": True})
+        self.assertTrue(is_error)
+        text = json.loads(text)
+        self.assertEqual(text["hints"], {"parameter": "bucket_minutes"})
+        self.assertTrue(text["message"].endswith("because the tool cannot read these values."))
+        # a whole number outside the tool's range is the tool's own `invalid`, isError false, as before
+        text, is_error = lite.call(TREND, {**call, "hours_back": 169})
+        self.assertFalse(is_error)
+        self.assertEqual(text["status"], "invalid")
+
+    def test_the_query_duration_trend_asks_hours_back_against_the_168_hour_ceiling_before_the_width(self):
+        lite, window = self.lite(MANY), self.window(MANY)
+        call = {**window, "server_name": "lab-a"}
+        for hours, fragment in ((0, "Invalid hours_back value '0'. Must be a positive integer (1-168)."), (-1, "'-1'"),
+                                (169, "hours_back value '169' exceeds maximum of 168 hours (7 days). Use a smaller value.")):
+            for width in (None, 60, 5000):  # a width that is wrong too does not hide the window: the window is asked first
+                with self.subTest(hours_back=hours, bucket_minutes=width):
+                    got, is_error = lite.call(DURATION, {**call, "hours_back": hours, **({} if width is None else {"bucket_minutes": width})})
+                    self.assertFalse(is_error)
+                    self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "hours_back"}))
+                    self.assertIn(fragment, got["message"])
+
+    def test_the_letter_case_note_compares_as_ordinal_ignore_case_not_as_python_lowers(self):
+        lite, window = self.lite(MANY), self.window(MANY)
+        kelvin = "hours_bac" + chr(0x212A)
+        text, is_error = lite.call(DURATION, {**window, "server_name": "lab-a", kelvin: 3})
+        self.assertTrue(is_error)
+        self.assertIn("Did you mean '" + kelvin + "' -> 'hours_back'?", json.loads(text)["message"])
+        self.assertNotIn("Argument names must match exactly, including letter case.", json.loads(text)["message"])
+        text, is_error = lite.call(DURATION, {**window, "server_name": "lab-a", "HOURS_BACK": 3})
+        self.assertIn("Argument names must match exactly, including letter case.", json.loads(text)["message"])
 
 
 class Plants(unittest.TestCase):

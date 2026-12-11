@@ -176,6 +176,44 @@ def int_from_text(value):
     return value
 
 
+UNIT_WORDS = ("hours", "days", "minutes", "seconds")  # McpUnknownArgumentGuard.s_unitWords
+
+
+def whole_number_of(parameter):
+    """McpUnknownArgumentGuard.WholeNumberOf: "a whole number of hours" for hours_back, "a whole number" for limit."""
+    unit = next((w for w in parameter.split("_") if w.lower() in UNIT_WORDS), None)
+    return "a whole number" if unit is None else f"a whole number of {unit.lower()}"
+
+
+def value_problem(tool, key, value, prop):
+    """The sentence of Lite's argument guard (McpUnknownArgumentGuard.Refuse, then ValueEnvelope) for a value its parameter's
+    declared type cannot read, else None. Lite's binder refuses it before the tool runs, with isError true: 60.0 or 0.5 or
+    true or [1] for an integer, a number past int range, a number or boolean for text. The text of an integer parameter reads
+    as the integer it holds (the SDK reads numbers from strings). A null passes, as for a nullable parameter. Only the
+    schema's `integer` and `string` are judged, and an integer is taken as an int (every integer parameter of this lab's
+    tools is one). The value is quoted as Python writes its JSON, which is Lite's raw text for the values judged here, and
+    Lite's cut of a long value to 40 characters is not applied (#123)."""
+    kind = (prop or {}).get("type")
+    if value is None or kind not in ("integer", "string"):
+        return None
+    prefix = f"Argument '{key}' for tool '{tool}' takes "
+    sent = json.dumps(value, ensure_ascii=False)
+    if kind == "string":
+        return None if isinstance(value, str) else f"{prefix}text, and the call sent {sent}."
+    number = None
+    if isinstance(value, int) and not isinstance(value, bool):
+        number = value
+    elif isinstance(value, str) and INT_TEXT.fullmatch(value):
+        digits = value.lstrip("+-").lstrip("0")
+        number = (int(digits or "0") * (-1 if value.startswith("-") else 1)) if len(digits) <= 11 else (
+            -10 ** 12 if value.startswith("-") else 10 ** 12)
+    if number is not None:
+        if -2**31 <= number < 2**31:
+            return None
+        return f"{prefix}{whole_number_of(key)}, and the call sent {sent}, which is {'too small' if number < 0 else 'too large'}."
+    return f"{prefix}{whole_number_of(key)} with no decimal point, such as 1, and the call sent {sent}."
+
+
 def dotnet_blank(text):
     """True when a text is empty or only white space as .NET's string.IsNullOrWhiteSpace reads it: the Zs, Zl and Zp characters
     and U+0009 to U+000D and U+0085. Python's str.strip also strips U+001C to U+001F, which .NET does not (#204)."""
@@ -211,11 +249,21 @@ def within_one_edit(left, right):
     return True
 
 
+def same_ignoring_case(left, right):
+    """.NET's StringComparison.OrdinalIgnoreCase, which Lite's guard uses to say two names differ by letter case only: each
+    character is compared in its upper-case form. WithinOneEdit lowers (within_one_edit), so the two are not the same rule:
+    the Kelvin sign (U+212A) lowers to k and is its own upper case, so a key that ends in it is one edit from hours_back and
+    is not the same letters (#123)."""
+    def upper(ch):
+        return ch.upper() if len(ch.upper()) == 1 else ch
+    return len(left) == len(right) and all(upper(a) == upper(b) for a, b in zip(left, right))
+
+
 def nearest_parameter(key, accepted):
     """Lite's McpUnknownArgumentGuard.NearestMatch: the accepted parameter that a rejected key most likely meant, or None. A
     key that differs from a parameter by letter case only names it outright. Else, in ordinal order, the first parameter that
     starts with the key (a key of 3 or more letters: hours for hours_back) or is within one edit of it (#204)."""
-    same_letters = next((name for name in accepted if name.lower() == key.lower()), None)
+    same_letters = next((name for name in accepted if same_ignoring_case(name, key)), None)
     if same_letters is not None:
         return same_letters
     for candidate in sorted(accepted):
@@ -363,6 +411,7 @@ FAMILIES = ("blocking", "query_performance", "resources", "availability", "jobs"
 VERDICTS = ("real", "false_positive", "needs_person")
 BASES = ("verified", "inferred")
 AGENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+RESERVED_AGENT_IDS = ("invalid", "unclaimed", "legacy-token")  # InvestigationToolCore.ReservedAgentIds, compared ignoring case
 AGENT_ID_RULE = "agent_id must be 1-64 characters of letters, digits, '.', '_', ':' or '-'."
 BRIEF_FORMAT = REPORT_FORMAT = 1
 MAX_LIMIT, DEFAULT_LIMIT = 100, 20
@@ -634,8 +683,9 @@ class InvestigationState:
     process takes it only after the first has stopped. A write is atomic (a temp file in the same folder, then os.replace), so
     a read beside a write sees the old file or the new one, never a half-written one."""
 
-    def __init__(self, path=None):
+    def __init__(self, path=None, night=None):
         self.path = Path(path) if path is not None else None
+        self.night = night  # the file names the night that wrote it, and a file of another night is refused (#123)
         self._memory = {"claim": None, "report": None}
 
     def read(self):
@@ -649,6 +699,9 @@ class InvestigationState:
             raise ValueError(f"the state file {self.path.name} is not JSON: {e}") from None
         except RecursionError:  # a file of brackets nested past the recursion limit is refused like any other bad file
             raise ValueError(f"the state file {self.path.name} is not JSON: nested too deep") from None
+        if isinstance(doc, dict) and self.night is not None and "night" in doc and doc["night"] != self.night:
+            raise ValueError(f"the state file {self.path.name} holds the state of night {str(doc['night'])[:80]}, not of night "
+                             f"{self.night}. Give this night a state file of its own.")
         claim, report = (doc.get("claim"), doc.get("report")) if isinstance(doc, dict) else (0, 0)
         if (claim is not None and not (isinstance(claim, dict) and isinstance(claim.get("agent_id"), str)
                                        and isinstance(claim.get("claim_id"), str))) or \
@@ -664,7 +717,7 @@ class InvestigationState:
             fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(json.dumps(state))
+                    f.write(json.dumps({**state, "night": self.night} if self.night is not None else state))
                 os.replace(temp, self.path)
             except BaseException:
                 try:
@@ -806,7 +859,9 @@ def evidence_problem(evidence):
         if not isinstance(item, dict):
             missing.append(f"item {i} is not an object")
             continue
-        if not isinstance(item.get("tool"), str) or not item["tool"].strip():
+        # Lite asks for a JsonValue whose ToString is not blank, so a number or a boolean is a tool name (#123); only text can be blank
+        tool = item.get("tool")
+        if tool is None or isinstance(tool, (list, dict)) or (isinstance(tool, str) and dotnet_blank(tool)):
             missing.append(f"item {i} has no tool")
         if item.get("arguments") is None:
             missing.append(f"item {i} has no arguments")
@@ -883,7 +938,7 @@ class Replay:
                 problem = f"{rule.__name__} cannot read the recordings ({type(e).__name__}: {str(e)[:80]})"
             if problem is not None:
                 raise ValueError(f"night {night} does not agree with itself: {problem}")
-        self.state = InvestigationState(state_file)
+        self.state = InvestigationState(state_file, night)
         self.submit_file = Path(submit_file) if submit_file is not None else None
         self._lock = threading.Lock()
         if self.investigation is not None:
@@ -988,12 +1043,18 @@ class Replay:
             near = [f"'{k}' -> '{match}'" for k in unknown if (match := nearest_parameter(k, listed)) is not None]
             if near:
                 sentence += f" Did you mean {', '.join(near)}?"
-            if any(p.lower() == k.lower() for k in unknown for p in listed):
+            if any(same_ignoring_case(p, k) for k in unknown for p in listed):
                 sentence += " Argument names must match exactly, including letter case."
             sentence += f" Accepted parameters: {accepted}." if listed else " This tool accepts no parameters."
             sentence += (" The call was refused rather than run without it, because an argument this tool does not "
                          "declare would have been dropped and the answer would have been to a different question.")
             return refusal(unknown[0], sentence)
+        problems = [(k, s) for k in sorted(arguments) if (s := value_problem(name, k, arguments[k], listed.get(k))) is not None]
+        if problems:
+            # McpUnknownArgumentGuard.ValueEnvelope: isError true, before the tool runs, so the tool's own `invalid` never answers it
+            sentence = (" ".join(s for _, s in problems) + f" Accepted parameters: {accepted}. The call was refused before it ran, "
+                        f"because the tool cannot read {'this value' if len(problems) == 1 else 'these values'}.")
+            return refusal(problems[0][0], sentence)
         if missing := sorted(k for k in schema.get("required", []) if k not in arguments):
             named = ", ".join(f"'{k}'" for k in missing)
             sentence = (f"Missing required argument{'' if len(missing) == 1 else 's'} {named} for tool '{name}'. "
@@ -1071,6 +1132,9 @@ class Replay:
         if (text := self.pick_server(name, arguments)[1]) is not None:
             return text
         if name == "get_query_duration_trend":
+            # This tool asks ValidateWindow with the same 168-hour ceiling first (McpQueryTools), then the width (#123).
+            if (text := hours_back_refusal(arguments.get("hours_back"))) is not None:
+                return text
             # The width of the duration trend is resolved by the same TrendBuckets as get_wait_trend's (#204), so a width that is
             # not a whole number from 1 to 1440 is `invalid` here too: 60.0 was read as 60 and answered (#123). Only the
             # window of the night is used for the point cap, as this tool's hours_back is checked by wrong_window.
@@ -1228,6 +1292,11 @@ class Replay:
         request_id, agent_id, brief_format = arguments.get("request_id"), arguments.get("agent_id"), arguments.get("brief_format")
         if guid_of(request_id) is None:
             return status_text("not_found", f"request_id '{str(request_id)[:80]}' is not a request id.")
+        if isinstance(agent_id, str) and any(same_ignoring_case(agent_id, word) for word in RESERVED_AGENT_IDS):
+            # Lite's InvestigationToolCore.IsReservedAgentId (#8611), asked before the agent_id rule: the journal writes its own
+            # refusals under these names, so a claim under one would read as a refusal's rows (#123).
+            return status_text("agent_id_is_named_token", f"agent_id {agent_id} is a reserved name the journal uses when no agent "
+                                                          "made a call. Use a different agent_id on this token.")
         if not isinstance(agent_id, str) or not AGENT_ID.fullmatch(agent_id):
             return refusal("agent_id", AGENT_ID_RULE)
         if brief_format is not None and (isinstance(brief_format, bool) or brief_format != BRIEF_FORMAT):
