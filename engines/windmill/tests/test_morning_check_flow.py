@@ -510,7 +510,7 @@ def plants_a_part_hands_over(test, path):
     handed = []
     with mock.patch.object(part, "check_push_plants", lambda _test, plants: handed.extend(plants)):
         result = unittest.TestResult()
-        unittest.defaultTestLoader.loadTestsFromModule(part).run(result)
+        unittest.TestLoader().loadTestsFromModule(part).run(result)
     test.assertEqual((result.testsRun, result.errors, result.failures, result.skipped), (1, [], [], []), Path(path).name)
     return handed
 

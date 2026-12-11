@@ -2230,7 +2230,7 @@ def defects_a_part_hands_over(test, path):
     handed = []
     with mock.patch.object(part, "check_planted_defects", lambda _test, defects: handed.extend(defects)):
         result = unittest.TestResult()
-        unittest.defaultTestLoader.loadTestsFromModule(part).run(result)
+        unittest.TestLoader().loadTestsFromModule(part).run(result)
     test.assertEqual((result.testsRun, result.errors, result.failures, result.skipped), (1, [], [], []), Path(path).name)
     return handed
 
