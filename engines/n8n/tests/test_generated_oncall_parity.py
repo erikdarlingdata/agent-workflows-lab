@@ -99,7 +99,10 @@ def make_run_flow(seen_order, timed_out=(), start=START):
                 (env["models"] / f"{body['finding']['id']}.json").write_text(json.dumps(model(body["finding"])), encoding="utf-8")
             step_def = env["steps"][name]
             if name in timed_out:
-                step_def = {**step_def, "command": ["python", "-c", "import threading; threading.Event().wait()"], "timeout_seconds": 1}
+                # reads its body first, as test_oncall_parity's held step does: on Windows a body over the pipe's buffer that is never read
+                # keeps the runner from answering its 504 at the limit
+                step_def = {**step_def, "command": ["python", "-c", "import sys, threading; sys.stdin.buffer.read(); threading.Event().wait()"],
+                            "timeout_seconds": 1}
             # a status other than 200 is no stop of the run: the HTTP Request node has Never Error and reads the body as the answer
             http_status, doc = d.step_runner.run_step(step_def, name, json.dumps(body).encode("utf-8"), d.ROOT,
                                                       config_path=env["step_configs"].get(name, env["runner_config"]))
@@ -267,8 +270,7 @@ class Rows(Folder):
         end_of = lambda row: (row["outcome"], row["run_status"], [c["call"]["call"] for c in row["ledger"]], row["submit_file"] is not None)  # noqa: E731
         for step, want in ends.items():
             with self.subTest(step=step):
-                timed_out = {**TIMED_OUT, "error": f"step {step} timed out after 60 s and was killed"}
-                got, seen = play(lg.case_named("submitted-report"), ledger=d.LedgerStub(), overrides={step: timed_out})
+                got, seen = play(lg.case_named("submitted-report"), ledger=d.LedgerStub(), timed_out={step})
                 graph, _ = lg.play(lg.case_named("submitted-report"), lg.FileFlow(), ledger=d.LedgerStub(), timed_out=(step,))
                 self.assertEqual(end_of(got), want)
                 self.assertEqual(end_of(graph), want)

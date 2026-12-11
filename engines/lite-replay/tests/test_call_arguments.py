@@ -67,6 +67,8 @@ class CallArguments(unittest.TestCase):
 
     @staticmethod
     def arguments(tool, window):
+        if tool == "get_object_locking":
+            return {}  # it takes no window, and Lite refuses one (#323)
         return {**window, "wait_type": "CXPACKET"} if tool == TREND else dict(window)
 
     def test_tools_json_requires_only_what_lite_requires(self):
@@ -518,18 +520,56 @@ class CallArguments(unittest.TestCase):
             call = {**window, "server_name": "lab-a", "wait_type": "SOS_SCHEDULER_YIELD"}
             self.assertEqual(lite.call(TREND, {**call, "bucket_minutes": None}), lite.call(TREND, call))
 
-    def test_get_object_locking_has_no_window_as_in_lite(self):
+    def test_get_object_locking_has_no_window_as_in_lite_and_a_window_sent_to_it_is_refused(self):
         """Lite's get_object_locking reads the latest daily snapshot and declares server_name, limit and database_name, so it has
-        no hours_back or as_of to judge against the window of the night. tools.json listed both, and a call with another
-        hours_back got the window error (PR 303 review, L4)."""
+        no hours_back or as_of: its unknown-argument guard answers a call that sends either with `invalid` before the tool runs
+        (#323). A call with none is answered, and the answer does not repeat an hours_back."""
         lite, window = self.lite(MANY), self.window(MANY)
         tool = "get_object_locking"
         plain = lite.call(tool, {"server_name": "lab-b"})
         self.assertFalse(plain[1])
-        # Not asserted: a call with hours_back. Lite's McpUnknownArgumentGuard refuses that key for this tool (isError true, the key
-        # named as unknown), and the replay answers the recording, since tools.json lists fewer parameters than Lite's tool takes
-        # (see UNKNOWN_ARGUMENT_TOOLS). The recorded calls of the nights and the morning check carry hours_back and as_of on every
-        # call, so refusing it is a change of that check, not of the replay (PR 313 review, L3).
+        self.assertNotIn("hours_back", plain[0])
+        tail = ("The call was refused rather than run without it, because an argument this tool does not declare would have been "
+                "dropped and the answer would have been to a different question.")
+        for key in ("hours_back", "as_of"):
+            with self.subTest(key=key):
+                text, is_error = lite.call(tool, {"server_name": "lab-b", key: window[key]})
+                self.assertTrue(is_error)
+                got = json.loads(text)
+                self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": key}))
+                self.assertEqual(got["message"], f"Unknown argument '{key}' for tool '{tool}'. Accepted parameters: "
+                                                 f"database_name, limit, server_name. {tail}")
+        text, is_error = lite.call(tool, {"server_name": "lab-b", **window})
+        self.assertEqual((is_error, json.loads(text)["message"].split(" for tool ")[0]), (True, "Unknown arguments 'as_of', 'hours_back'"))
+
+    def test_get_object_locking_refuses_a_limit_that_lites_validate_top_refuses_in_its_words(self):
+        """Lite asks McpHelpers.ValidateTop of the limit (1 to MaxTop, 1000) after it resolves the server, and the refusal is an
+        `invalid` answer that names `limit` (isError false). 1 and 1000 are answered, and digits in text read as the number (#323)."""
+        lite = self.lite(MANY)
+        tool = "get_object_locking"
+        plain = lite.call(tool, {"server_name": "lab-b"})
+        for limit, sentence in ((0, "Invalid limit value '0'. Must be a positive integer (1-1000)."),
+                                (-5, "Invalid limit value '-5'. Must be a positive integer (1-1000)."),
+                                (1001, "limit value '1001' exceeds maximum of 1000. Use a smaller value."),
+                                ("0", "Invalid limit value '0'. Must be a positive integer (1-1000).")):
+            with self.subTest(limit=limit):
+                got, is_error = lite.call(tool, {"server_name": "lab-b", "limit": limit})
+                self.assertFalse(is_error)
+                self.assertEqual((got["status"], got["message"], got["hints"]), ("invalid", sentence, {"parameter": "limit"}))
+        for limit in (1, 1000, "1000"):
+            with self.subTest(limit=limit):
+                self.assertEqual(lite.call(tool, {"server_name": "lab-b", "limit": limit}), plain)
+
+    def test_get_object_locking_takes_database_name_and_limit_as_in_lite(self):
+        """database_name keeps the rows of that database, a blank is no filter, and a filter with no row is `empty` (#323)."""
+        lite = self.lite(MANY)
+        tool = "get_object_locking"
+        plain = lite.call(tool, {"server_name": "lab-b"})[0]
+        self.assertEqual(lite.call(tool, {"server_name": "lab-b", "database_name": plain["objects"][0]["database_name"]})[0], plain)
+        self.assertEqual(lite.call(tool, {"server_name": "lab-b", "database_name": "  "})[0], plain)
+        other = lite.call(tool, {"server_name": "lab-b", "database_name": "NoSuchDatabase"})[0]
+        self.assertEqual(other["status"], "empty")
+        self.assertNotIn("objects", other)
 
     def test_a_call_with_no_hours_back_or_one_hour_off_is_another_window_and_a_width_next_to_the_hour_is_not_the_hour(self):
         """The duration trend holds one window and one width. A missing hours_back, one hour less or one more, and a width of 59

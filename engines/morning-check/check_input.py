@@ -281,8 +281,9 @@ def without_echoed_inputs(result, given):
 # The tools of the investigation step that take neither `as_of` nor `hours_back` (engines/lite-replay/tools.json mirrors the
 # input schemas of Lite). Every other tool of the step reads a window, so a call of it is kept as data only for the window of the
 # night. A tool that is not named here and takes no window is left out of the data with a message, which fails closed: the
-# message says which call, and adding the name here is the fix.
-TOOLS_WITHOUT_WINDOW = frozenset({"list_servers", "get_collection_health"})
+# message says which call, and adding the name here is the fix. get_object_locking reads the latest daily snapshot and Lite
+# refuses a call that sends a window to it, so its call is data with no window (#323).
+TOOLS_WITHOUT_WINDOW = frozenset({"list_servers", "get_collection_health", "get_object_locking"})
 # A time of a call that has no seconds (`2026-01-15T06:00Z`) gets `:00`, so it is compared as the time it stands for.
 MINUTE_TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d)(?=Z|[+-]\d\d:\d\d|\Z)")
 

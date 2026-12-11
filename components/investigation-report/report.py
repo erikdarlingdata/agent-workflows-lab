@@ -67,7 +67,7 @@ MAX_SHOWN_DIGITS = 20
 # The tools that take no window: a call of them is for this run when it names the server. Every other tool of the step reads
 # a window, so its call is for this run only when it read the window of the finding. This mirrors TOOLS_WITHOUT_WINDOW of
 # check_input (engines/morning-check/check_input.py), which leaves every other call out of the data of the number check.
-TOOLS_WITHOUT_WINDOW = frozenset(("list_servers", "get_collection_health"))
+TOOLS_WITHOUT_WINDOW = frozenset(("list_servers", "get_collection_health", "get_object_locking"))
 WHOLE_NUMBER = re.compile(r"[0-9]+")
 # The shapes of as_of that count, those that check_input reads (mc_common.parse_time with MINUTE_TIME): the extended form with
 # a capital T, seconds or none, a fraction, and Z or an offset. A space, a lower-case t or z and the basic form (`20260115T...`,

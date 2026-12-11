@@ -270,6 +270,11 @@ class WindowOfTheNight(unittest.TestCase):
         out = self.run_calls(("get_collection_health", {}, {"n": 1}))
         self.assertEqual((out["messages"], self.kept(out)), ([], [1]))
 
+    def test_get_object_locking_is_kept_with_no_window_because_lite_takes_none(self):
+        """Lite's get_object_locking reads the latest snapshot and refuses a window, so the call that Lite accepts has none (#323)."""
+        out = self.run_calls(("get_object_locking", {}, {"n": 1}))
+        self.assertEqual((out["messages"], self.kept(out)), ([], [1]))
+
     def test_only_the_wrong_call_is_left_out_and_the_right_one_stays(self):
         out = self.run_calls(("get_blocking_stats", {"as_of": NIGHT["as_of"], "hours_back": 72}, {"n": 1}),
                              ("get_blocking_stats", NIGHT, {"n": 2}))

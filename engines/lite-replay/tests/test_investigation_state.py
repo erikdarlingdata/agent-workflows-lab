@@ -196,14 +196,30 @@ class LiteRules(IncidentCase):
                 self.assertEqual(lite_replay.follow_up_problem("2026-12-11T09:00:00" + offset, now), not_a_time)
         for text in ("2026-12-11T09:00:00+14:00", "2026-12-11T09:00:00-14:00", "2026-12-11T09:00:00+0100", "2026-12-11T09:00:00+01",
                      "2026-12-11T09:00:00+5:00", "2026-12-11T09:00:00z", "2026-12-11T09:00:00 Z", "2026-12-11t09:00:00Z",
-                     "2026-12-11T09:00:00,5Z", "2026-12-11 09:00:00 +01:00", "2026-12-11" + chr(0xA0) + "09:00:00Z"):
-            with self.subTest(accepted=text):
+                     "2026-12-11T09:00:00,5Z", "2026-12-11 09:00:00 +01:00", "2026-12-11" + chr(0xA0) + "09:00:00Z",
+                     "2026-12-11T09:00:00Z" + chr(0), "2026-12-11T09:00:00+01:00" + chr(0) * 2):  # null characters at the end are ignored
+            with self.subTest(accepted=ascii(text)):
                 self.assertIsNone(lite_replay.follow_up_problem(text, now))
         too_far = "is more than 30 days ahead."
         for text, expected in (("2027-01-09T12:00:00Z", None), ("2027-01-09T12:00:00.0000000Z", None),
                                ("2027-01-09T12:00:00.0000001Z", too_far), ("2027-01-09T12:00:00.00000009Z", too_far),
-                               ("2027-01-09T12:00:00.00000001Z", None), ("2026-12-10T12:00:00.0000001Z", None)):
+                               ("2027-01-09T12:00:00.00000001Z", None), ("2026-12-10T12:00:00.0000001Z", None),
+                               # the eighth digit rounds up from 5, not from 2 (PR 322 review, L4)
+                               ("2027-01-09T12:00:00.00000004Z", None), ("2027-01-09T12:00:00.00000005Z", too_far)):
             with self.subTest(ticks=text):
+                self.assertEqual(lite_replay.follow_up_problem(text, now), expected)
+
+    def test_a_month_with_no_day_takes_no_zone_and_a_minus_after_it_is_the_day(self):
+        """.NET reads no Z and no offset after a month alone, and reads a minus and digits there as the day. The clock is
+        2026-12-10 at 12:00 UTC, as in the probe of the PR 322 review (M1)."""
+        now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)
+        not_a_time = "not a time; give an ISO 8601 time such as 2026-11-01T09:00:00Z."
+        too_far = "is more than 30 days ahead."
+        for text, expected in (("2027-01Z", not_a_time), ("2027-01 Z", not_a_time), ("2027-01 -09:30", not_a_time),
+                               ("2027-01 -14", too_far), ("2027-01 -11", too_far), ("2027-01-14", too_far),
+                               ("2026-12 -11", None), ("2026-12 -13", None), ("2026-12-11", None), ("2027-01", None),
+                               ("2026-12", "must be after now.")):
+            with self.subTest(text=text):
                 self.assertEqual(lite_replay.follow_up_problem(text, now), expected)
 
     def test_a_link_host_that_uri_trycreate_refuses_is_refused(self):
@@ -213,6 +229,17 @@ class LiteRules(IncidentCase):
                     "https://a~b/", "https://[::1/", "https://[]/", "https://[g::1]/", "https://host:80:90/", "https://[::1]:80:90/"):
             with self.subTest(refused=url):
                 self.assertEqual(lite_replay.url_problem(url), "not an absolute https URL with a host.")
+        # The same rule holds for a host with a character past ASCII, which counts as a letter, and the full stops U+3002, U+FF0E
+        # and U+FF61 are dots (PR 322 review, L1).
+        u = chr(0xFC)
+        for url in ("https://" + u + "..de/", "https://." + u + "/", "https://" + u + "|x/", "https://" + u + "%41/",
+                    "https://a<" + u + "/", "https://" + u + "'/", "https://" + u + "~/", "https://" + chr(0xFF0E) + ".com/",
+                    "https://" + chr(0x3002) + "a/", "https://a" + chr(0xFF61) + chr(0x3002) + "b/"):
+            with self.subTest(refused=ascii(url)):
+                self.assertEqual(lite_replay.url_problem(url), "not an absolute https URL with a host.")
+        for url in ("https://a" + chr(0x3002) + "b/", "https://" + u + chr(0xFF0E) + "de/"):
+            with self.subTest(accepted=ascii(url)):
+                self.assertIsNone(lite_replay.url_problem(url))
         for url in ("https://a.b/", "https://a.b./", "https://a_b-c.example.org:8443/x", "https://[::1]/", "https://[::1]:8080/",
                     "https://[::1]x/", "https://b" + chr(0xFC) + "cher.de/", "https://1.2.3.4/"):
             with self.subTest(accepted=url):
@@ -224,7 +251,8 @@ class LiteRules(IncidentCase):
         for what, links, expected in (("none", "[]", None), ("no value", None, None),
                                       ("one", json.dumps([link("https://example.org/a")]), 1),
                                       ("two of one url", json.dumps([link("https://example.org/a")] * 2), 1),
-                                      ("two urls", json.dumps([link("https://example.org/a"), link("https://example.org/b")]), 2)):
+                                      ("two urls", json.dumps([link("https://example.org/a"), link("https://example.org/b")]), 2),
+                                      ("two urls that differ only in case", json.dumps([link("https://example.org/a"), link("https://example.org/A")]), 2)):
             with self.subTest(links=what):
                 fresh = self.start()
                 self.claim(fresh)
@@ -237,7 +265,12 @@ class LiteRules(IncidentCase):
         wanted = uuid.UUID("0f8fad5b-d9cb-469f-a165-70867728950e")
         x_form = "{0x0f8fad5b,0xd9cb,0x469f,{0xa1,0x65,0x70,0x86,0x77,0x28,0x95,0x0e}}"
         for text in (chr(0xA0) + str(wanted) + chr(0x2028), chr(0x3000) + str(wanted), "{" + str(wanted) + "}" + chr(0x85),
-                     x_form, " " + x_form + chr(0xA0), x_form.replace(",", ", "), x_form.upper().replace("0X", "0x")):
+                     x_form, " " + x_form + chr(0xA0), x_form.replace(",", ", "), x_form.upper().replace("0X", "0x"),
+                     # a plus before the digits, an upper case 0X, and white space of any kind inside a field, which Guid.TryParse
+                     # drops from the X form before it reads it (PR 322 review, L2 and L4)
+                     x_form.replace("0x0f8fad5b", "0x+0f8fad5b"), x_form.replace("0x", "0X"), x_form.replace(",", chr(0xA0) + ","),
+                     x_form.replace(",", "," + chr(0xA0)), x_form.replace("0x0f8f", "0x0f8f "), x_form.replace("0x0f8f", "0 x0f8f"),
+                     x_form.replace("0xd9cb", "0xd9\tcb"), x_form.replace("0xd9cb", "0xd9" + chr(0x3000) + "cb")):
             with self.subTest(accepted=ascii(text)):
                 self.assertEqual(lite_replay.guid_of(text), wanted)
         for text in ("{0x0f8fad5b,0xd9cb,0x469f,{0xa165,0x65,0x70,0x86,0x77,0x28,0x95,0x0e}}", x_form[:-1], "{0x1,0x2,0x3,0x4}",
@@ -255,11 +288,19 @@ class LiteRules(IncidentCase):
                                      ("level 65", "[" * 65 + "]" * 65, "not valid JSON (line 1, byte 65)."),
                                      ("level 65 in an object", '{"a":' + "[" * 64 + "]" * 64 + "}", "not valid JSON (line 1, byte 69)."),
                                      ("level 65 before a NaN", "[" * 65 + "NaN" + "]" * 65, "not valid JSON (line 1, byte 65)."),
-                                     ("NaN before level 65", "[NaN," + "[" * 70 + "]" * 70 + "]", "not valid JSON (line 1, byte 2).")):
+                                     ("NaN before level 65", "[NaN," + "[" * 70 + "]" * 70 + "]", "not valid JSON (line 1, byte 2)."),
+                                     # the stop is at the first error in the text, counted in bytes (PR 322 review, L4)
+                                     ("an error before a NaN", "[1 2, NaN]", "not valid JSON (line 1, byte 4)."),
+                                     ("bytes, not characters, before a NaN", "[\"" + chr(0xFC) + "\", NaN]", "not valid JSON (line 1, byte 8).")):
             for field, call in (("links", lite_replay.links_problem), ("queries_run", lambda t: lite_replay.queries_run_items(t)[1])):
                 with self.subTest(what=what, field=field):
                     self.assertEqual(call(text), expected)
         self.assertEqual(lite_replay.links_problem("[" * 64 + "]" * 64), "item 0 is not an object.")
+        # a NaN, a run of brackets or an escaped quote inside a string is no token, so the text is a valid array of one string
+        for text in ('["NaN"]', '["[[[[[["]', '["\\"NaN"]'):
+            with self.subTest(string=text):
+                self.assertEqual(lite_replay.links_problem(text), "item 0 is not an object.")
+                self.assertIsNone(lite_replay.queries_run_items(text)[1])
 
     def test_links_are_https_only_with_a_cap_of_ten_as_lite_reads_them(self):
         """Lite's InvestigationReportLinks.Validate: a JSON array of at most 10 {kind, url, key}, each url an absolute https URL with
@@ -788,7 +829,7 @@ class TheReads(IncidentCase):
     def test_the_blocked_process_reports_the_stats_and_the_object_locking_agree(self):
         reports = self.lite.call("get_blocked_process_reports", WINDOW)
         stats = self.lite.call("get_blocking_stats", WINDOW)
-        objects = self.lite.call("get_object_locking", WINDOW)
+        objects = self.lite.call("get_object_locking", {"server_name": WINDOW["server_name"]})
         waits = [r["wait_time_ms"] for r in reports["reports"]]
         self.assertEqual((reports["reports_returned"], stats["report_count"], objects["objects"][0]["lock_waits"]), (4, 4, 4))
         self.assertEqual((stats["max_wait_ms"], objects["objects"][0]["wait_time_ms"]), (max(waits), sum(waits)))
@@ -834,7 +875,9 @@ class TheReads(IncidentCase):
         self.assertEqual((brief["composed_at"], night["hours_back"]), (night["as_of"], 1))
         self.assertEqual(lite_replay.parse_instant(brief["composed_at"]), self.lite.replay.window["as_of"])
         for call in brief["next_calls"]:
-            self.assertEqual(call["arguments"], {**WINDOW, "as_of": brief["composed_at"]})
+            # get_object_locking reads the latest snapshot and takes no window: Lite refuses one (#323).
+            expected = {"server_name": SERVER} if call["tool"] == "get_object_locking" else {**WINDOW, "as_of": brief["composed_at"]}
+            self.assertEqual(call["arguments"], expected)
         alert = brief["alerts"][0]
         self.assertEqual((alert["metric"], brief["request"]["family"], brief["request"]["alert_count"]), ("Blocking Detected", "blocking", 1))
 

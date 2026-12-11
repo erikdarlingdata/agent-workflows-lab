@@ -186,6 +186,36 @@ class TheNote(unittest.TestCase):
                 self.assertEqual(len(out["reasons"]), 2)
                 self.assertIn(f"{cc.KEY}.{kept}, the only file of the note that was there, was removed", out["reasons"][1])
 
+    def test_a_lone_file_that_another_writer_removes_after_the_check_is_not_an_index_error(self):
+        # Review of PR 321 (#123): the lone file is gone between lone_file_reason and the listing of what is there. The listing is
+        # empty, with no real race: the patched lone_file_reason removes the file the way a second writer would.
+        real_reason = cr_write_note.lone_file_reason
+
+        def reason_then_gone(paths):
+            reason = real_reason(paths)
+            (self.folder / f"{cc.KEY}.json").unlink()
+            return reason
+        for fails in (False, True):
+            with self.subTest(write_fails=fails):
+                self.write()
+                (self.folder / f"{cc.KEY}.md").unlink()
+                with mock.patch.object(cr_write_note, "lone_file_reason", reason_then_gone):
+                    if fails:
+                        with mock.patch.object(cr_write_note.os, "replace", side_effect=OSError("disk gone")):
+                            out = self.write()
+                    else:
+                        out = self.write()
+                if fails:
+                    self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("error", False, "write_failed", []))
+                    self.assertEqual(len(out["reasons"]), 1)
+                    self.assertEqual(list(self.folder.iterdir()), [])
+                else:
+                    self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, "noted"))
+                    self.assertEqual(sorted(out["written"]), [f"{cc.KEY}.json", f"{cc.KEY}.md"])
+                    self.assertEqual(sorted(p.name for p in self.folder.iterdir()), [f"{cc.KEY}.json", f"{cc.KEY}.md"])
+                    for p in self.folder.iterdir():
+                        p.unlink()
+
     def test_a_write_that_fails_with_no_lone_file_has_no_line_about_a_removed_file(self):
         with mock.patch.object(cr_write_note.os, "replace", side_effect=OSError("disk gone")):
             out = self.write()
