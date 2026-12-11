@@ -710,7 +710,8 @@ class RowCases(unittest.TestCase):
         self.assertTrue(key_problems(case), "a ledger call with another run key was one word with the flow's own")
 
     # One test method for each other run key: each runs the whole night through a changed flow (14 s), and the five in one method were
-    # a case of 70 s on an idle box and near the 150 s limit of a case in tools/ci_case_runner.py on a busy one (#320).
+    # a case of 70 s on an idle box. CI has no limit for one method: tools/ci_select.py cuts a whole file at FILE_TIMEOUT_SECONDS
+    # (600 s), so what the split buys is a failure that names its run key (#320).
     def test_plant_a_ledger_call_with_another_run_id_fails(self):
         self.plant_run_key('"windmill-other-run-id"')
 

@@ -464,6 +464,17 @@ def case_build_findings_neither_shape():
     return problems
 
 
+def case_non_list_values_stay():
+    """L3 of field-2's review of PR 315: a servers, investigations or fix_tests that is not a list is left as it is, so the step
+    that reads it refuses it with its own text. (build_findings_neither_shape cannot tell: a servers that became [] is refused too.)"""
+    problems = []
+    for key in ("servers", "investigations", "fix_tests"):
+        for value in ("lab-a", 7, True, {"srv": {"server": "lab-a"}}):
+            got = step_records.normalize({key: copy.deepcopy(value)})
+            problems += differences(f"{key} that is {json.dumps(value)[:30]}", {key: value}, got)
+    return problems
+
+
 def case_today_shape_kept():
     """Today's shape reaches each step as it was: normalize gives an equal document, and the steps answer as before."""
     doc = {"servers": entries(), "investigations": investigations_today(), "fix_tests": [{"request_id": "r", "fix_test": None}],
@@ -651,6 +662,15 @@ def case_logs_empty_value_is_a_read():
         said = [e["message"] for e in out["gate_input"]["read_errors"]]
         if len(said) != 1 or step_records.NO_LOG in said[0] or not said[0].startswith("get_collector_schedules answered "):
             problems.append(f"an empty schedule {empty!r} read as {said}")
+    # And for an empty log (L1 of field-2's review of PR 315): the read error of the log is the one of its own reader, never NO_LOG.
+    for empty in ({}, [], "", 0, False):
+        schedule = {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": True}}
+        out = lite_to_gate.run({"server": "lab-a", "window_end": WINDOW_END, "window_hours": HOURS, "as_of": NOW,
+                                "collectors": ["x"], "logs": [{"row": {"server": "lab-a", "collector": "x"}, "schedule": schedule,
+                                                               "log": envelope({"collection_log": empty})}]}, CONFIG)
+        said = [e["message"] for e in out.get("gate_input", {}).get("read_errors", []) if "get_collection_log" in e["message"]]
+        if len(said) != 1 or step_records.NO_LOG in said[0] or not said[0].startswith("the answer of get_collection_log "):
+            problems.append(f"an empty collection_log {empty!r} read as {said}")
     return problems
 
 
@@ -856,6 +876,14 @@ def plant_servers_all_records(doc):
     return ORIGINAL["servers_of"](doc)
 
 
+def plant_servers_non_list_is_empty(doc):
+    """L3 of PR 315: a servers value that is not a list is turned into an empty list."""
+    servers = doc.get("servers")
+    if servers is not None and servers != {} and not isinstance(servers, list):
+        return []
+    return ORIGINAL["servers_of"](doc)
+
+
 def plant_investigation_without_id(doc):
     return [{**r, "finding_id": None} if "finding_id" in r else r for r in ORIGINAL["investigations_of"](doc)]
 
@@ -983,6 +1011,8 @@ PLANTS = [
      "build_findings_neither_shape"),
     ("neither-shape-refused", "a record of a list is read whatever its item", "servers_of", plant_servers_all_records,
      "build_findings_neither_shape"),
+    ("non-list-kept", "a servers value that is not a list is turned into an empty list", "servers_of",
+     plant_servers_non_list_is_empty, "non_list_values_stay"),
     ("investigation-id", "the finding id of a record is not read", "investigations_of", plant_investigation_without_id,
      "write_report_night"),
     ("fix-test-id", "the request id of a record is not read", "fix_tests_of", plant_fix_test_without_id, "fix_tests"),
@@ -1032,7 +1062,7 @@ class Cases(unittest.TestCase):
             "server-name", "null-read-is-missing", "display-name", "logs-read", "logs-run-level", "logs-server-filter", "logs-no-record-no-logs", "logs-own-wins", "logs-collector-key",
             "logs-duplicate-is-a-precondition", "logs-cross-test", "null-log-is-an-error", "failed-log-says-why", "failed-log-no-message",
             "failed-log-word", "failed-log-no-cut", "no-servers-key-added",
-            "stand-in-without-key", "stand-in-server", "stand-in-only-when-stopped", "neither-shape-refused", "investigation-id", "fix-test-id",
+            "stand-in-without-key", "stand-in-server", "stand-in-only-when-stopped", "neither-shape-refused", "non-list-kept", "investigation-id", "fix-test-id",
             "fix-test-null", "today-shape-kept", "empty-read-is-a-read", "today-shape-wins", "stand-in-messages", "normalize-copies"}))
 
     def test_a_step_that_reads_no_records_is_left_alone(self):
