@@ -401,10 +401,26 @@ def _unsupported_keywords(schema, path="$"):
     """Returns a problem for each keyword of schema that validate() does not apply, so that none is ignored."""
     problems = []
     if not isinstance(schema, dict):
-        return problems
+        # #123: validate() reads every node it meets with .get, so a null, a number or a list at a node that no check above names
+        # made validate() raise on the first output that holds that key, after the agent ran.
+        return [f"{path}: a schema node must be an object, not {type(schema).__name__}"]
     for key in schema:
         if key not in SUPPORTED_KEYWORDS:
             problems.append(f"{path}: schema keyword '{key}' is not supported, so it would not be checked")
+    # The shape of each keyword validate() reads, so that a wrong one is a problem here and not a crash there.
+    type_word = schema.get("type")
+    if "type" in schema and not (isinstance(type_word, str) or (isinstance(type_word, list) and type_word and all(isinstance(t, str) for t in type_word))):
+        problems.append(f"{path}: type must be a word or a non-empty list of words")
+    if "enum" in schema and not isinstance(schema["enum"], list):
+        problems.append(f"{path}: enum must be a list")
+    if "minLength" in schema and (isinstance(schema["minLength"], bool) or not isinstance(schema["minLength"], int)):
+        problems.append(f"{path}: minLength must be a whole number")
+    if "required" in schema and not (isinstance(schema["required"], list) and all(isinstance(k, str) for k in schema["required"])):
+        problems.append(f"{path}: required must be a list of keys")
+    if "properties" in schema and not isinstance(schema["properties"], dict):
+        problems.append(f"{path}: properties must be an object")
+    if "additionalProperties" in schema and not isinstance(schema["additionalProperties"], bool):
+        problems.append(f"{path}: additionalProperties must be true or false")
     for key, sub in _obj(schema, "properties").items():
         problems.extend(_unsupported_keywords(sub, f"{path}.{key}"))
     if "items" in schema:

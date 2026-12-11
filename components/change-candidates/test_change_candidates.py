@@ -28,7 +28,7 @@ CASES_DIR = os.path.join(HERE, "cases")
 STEP = os.path.join(HERE, "change_candidates.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass.
-MIN_CASES = 57
+MIN_CASES = 63
 
 
 def load_cases():
@@ -207,7 +207,7 @@ def all_problems():
 
 ORIGINAL = {name: getattr(cc, name) for name in (
     "read_answer", "read_notice", "read_row", "read_run", "read_gate", "read_one", "parse_time", "state_of", "group_rows",
-    "placement_problem", "truncation_of", "change_key", "canonical", "stop_document", "outcome_of")}
+    "placement_problem", "truncation_of", "change_key", "canonical", "stop_document", "outcome_of", "utc_text")}
 GOOD_NOTICE = {"truncated": False, "effective_start": None}
 
 
@@ -327,6 +327,35 @@ def hints_path_for_every_message(where, holder, problems):
     return ORIGINAL["read_notice"](where if where.endswith(".hints") else where + ".hints", holder, problems)
 
 
+def tail_with_zeros(value):
+    moment = ORIGINAL["parse_time"](value, False)
+    return moment, (cc.TIME_PATTERN.match(value).group(7) or "")[6:]
+
+
+def late_by_reversed_tail(notice, window_start):
+    """truncation_of that reads the digits past the 6th the wrong way round: at one moment a smaller tail is the late one."""
+    start = notice["effective_start"]
+    if start is not None and not notice["truncated"] and start[0] == window_start[0] and start[1] < window_start[1]:
+        return "late"
+    return ORIGINAL["truncation_of"](notice, window_start)
+
+
+def year_one_window_accepted(doc, problems):
+    """read_run without the check of the window start: the one problem about year 1 is dropped and the hours are kept."""
+    own = []
+    server, as_of, hours = ORIGINAL["read_run"](doc, own)
+    for problem in own:
+        if "before year 1" in problem:
+            hours = doc.get("window_hours")
+        else:
+            problems.append(problem)
+    return server, as_of, hours
+
+
+def utc_text_of(moment):
+    return ORIGINAL["utc_text"](moment)
+
+
 def fraction_unscaled(value, require_offset):
     """A fraction read as a count of microseconds: '.5' is 5 microseconds and not 500000."""
     match = cc.TIME_PATTERN.match(value) if isinstance(value, str) else None
@@ -432,7 +461,8 @@ DEFECTS = [
     ("an effective_start equal to the window start is a truncated answer", "truncation_of",
      lambda notice, window_start: "x" if notice["truncated"] or (notice["effective_start"] is not None and notice["effective_start"] >= window_start) else None),
     ("an effective_start one second after the window start is allowed", "truncation_of",
-     lambda notice, window_start: "x" if notice["truncated"] or (notice["effective_start"] is not None and notice["effective_start"] > window_start + timedelta(seconds=1)) else None),
+     lambda notice, window_start: "x" if notice["truncated"] or (notice["effective_start"] is not None
+                                                                 and notice["effective_start"][0] > window_start[0] + timedelta(seconds=1)) else None),
     ("the window floor of a data answer is not read", "read_answer",
      answer_wrapper(lambda status, rows, notice, answer: (status, rows, notice if status == "empty" else None))),
     ("a missing window_truncated reads as false", "read_notice", flag_optional),
@@ -459,7 +489,7 @@ DEFECTS = [
     ("a data answer whose changes is not an array reads as no row", "read_answer", changes_not_an_array_is_no_row),
     ("an unknown read status reads as empty", "read_answer", unknown_status_is_empty),
     ("a bad effective_start is ignored", "read_notice", bad_effective_start_ignored),
-    ("the fraction of effective_start is cut, not rounded up", "parse_floor", lambda value: ORIGINAL["parse_time"](value, False)),
+    ("the digits past the 6th of a floor time are cut", "exact_time", lambda value: (ORIGINAL["parse_time"](value, False), "")),
     ("the message path of a data answer with status ok says hints", "read_notice", hints_path_for_every_message),
     ("sets and skipped rows are sorted by the text of change_time", "instant_of", lambda text: text),
     ("NaN and Infinity in the input are read", "refuse_constant", lambda name: float(name)),
@@ -471,7 +501,10 @@ DEFECTS = [
     ("a skipped entry loses its value_in_use", "group_rows", skipped_without_value),
     ("a number that overflows a float is read", "refuse_overflow", float),
     ("a row with a null on one side is skipped", "is_unchanged", skip_null_on_either_side),
-    ("parse_floor cuts the fraction instead of rounding it up", "parse_floor", lambda value: cc.parse_time(value, require_offset=False)),
+    ("the digits past the 6th of a floor time keep their trailing zeros", "exact_time", tail_with_zeros),
+    ("a store that starts before the window start in the 7th digit is a late store", "truncation_of", late_by_reversed_tail),
+    ("an as_of whose window starts before year 1 is not refused", "read_run", year_one_window_accepted),
+    ("a stop names a floor time cut to 6 digits", "exact_text", lambda exact: utc_text_of(exact[0])),
     ("MAX_MESSAGES is one short", "MAX_MESSAGES", 49),
     ("MAX_MESSAGES is one over", "MAX_MESSAGES", 51),
     ("a previous capture equal to the change time is refused", "previous_is_after",
@@ -506,7 +539,7 @@ class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defects_are_all_named_once(self):
         names = [description for description, _, _ in DEFECTS]
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(len(DEFECTS), 81)
+        self.assertEqual(len(DEFECTS), 85)
 
     def test_every_planted_defect_names_a_rule_of_the_module(self):
         for description, target, _ in DEFECTS:

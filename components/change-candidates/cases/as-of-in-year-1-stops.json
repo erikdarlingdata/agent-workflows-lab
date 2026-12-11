@@ -1,0 +1,12 @@
+{
+  "description": "as_of is in year 1 (#123). The window start, as_of minus 48 hours, is before year 1 and has no datetime. The step stops with precondition and one reason, not with error (OverflowError).",
+  "input": {
+    "server": "lab-f", "as_of": "0001-01-01T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": null, "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": null, "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": null, "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "precondition", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1, "reasons_contain": ["before year 1"]}
+}

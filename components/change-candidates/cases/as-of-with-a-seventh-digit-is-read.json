@@ -1,5 +1,5 @@
 {
-  "description": "as_of has a seventh fraction digit that is not 0 (#123), and the store starts exactly at as_of minus the window, written with the same seven digits. The store covers the window, so the run reads it. The window start is cut to 6 digits on the other side of the compare and effective_start is rounded up, so cutting both ways made the store look 1 microsecond short and stopped the run with unavailable.",
+  "description": "as_of has a seventh fraction digit that is not 0 (#123), and the store starts exactly at as_of minus the window, written with the same seven digits. The store covers the window, so the run reads it. The window start was cut to 6 digits while effective_start was rounded up, so the store looked 1 microsecond short and stopped the run with unavailable. Both times compare at the full precision of their text now.",
   "input": {
     "server": "lab-f", "as_of": "2026-03-10T12:00:00.0000001Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
     "answers": {
