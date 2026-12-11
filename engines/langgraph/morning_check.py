@@ -1,7 +1,7 @@
 """The shared parts of the morning-check engine, which interpreter.py builds on.
 
-This module is not a command. It holds what the graph that interpreter.py builds from workflows/morning-check.json (and
-change_review.py) runs on: the step runner and Lite clients, the checkpoint file and its saver, the approval wait and
+This module is not a command. It holds what the graph that interpreter.py builds from a workflow file (workflows/morning-check.json,
+oncall.json, change-review.json) runs on: the step runner and Lite clients, the checkpoint file and its saver, the approval wait and
 the listener, the resume link and its checks, and the command line (`main`), which takes the graph builder, the pick-up
 check and the last line from interpreter.py. Every decision is in a step of the runner (engines/step-runner).
 
