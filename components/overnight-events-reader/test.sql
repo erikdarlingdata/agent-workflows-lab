@@ -1221,8 +1221,30 @@ BEGIN TRY
             @output = 'none',
             @result_json = @r OUTPUT;
 
+        /*
+        The window is covered from the later of the oldest event and the start of the session (#123). The start
+        is the oldest event or earlier on a session that has run since before it, so this is the oldest event
+        there. Where the start reads later than the oldest event, covered_from is the start, which the test
+        reads by the rule of the reader and accepts within the second that #oer_test_fix_start allows.
+        */
+        EXECUTE #oer_test_expected_start
+            @session = N'system_health',
+            @create_utc = @dr_create OUTPUT,
+            @gain_ms = @dr_gain OUTPUT,
+            @c_utc = @dr_cand OUTPUT,
+            @file_utc = @dr_name_utc OUTPUT,
+            @start_utc = @dr_start OUTPUT;
+
         IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
-        OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> REPLACE(CONVERT(varchar(23), @sh_oldest, 121), ' ', 'T') + '+00:00'
+        OR NOT
+        (
+            ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') = REPLACE(CONVERT(varchar(23), @sh_oldest, 121), ' ', 'T') + '+00:00'
+            OR
+            (
+                @dr_start > @sh_oldest
+                AND ABS(DATEDIFF_BIG(MILLISECOND, TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23), 126), @dr_start)) <= 1000
+            )
+        )
         OR ISNULL(JSON_VALUE(@r, '$.status'), '') IN ('ok', 'empty')
         BEGIN
             THROW 51061, N'case 6: a window that starts before the oldest system_health event was not not_collected with that time.', 1;
@@ -5515,7 +5537,7 @@ WITH
       1. 02:30 on 2023-10-29 in W. Europe Standard Time, the first pass of the hour that
          daylight saving repeats: 120 minutes at the start, 60 an hour later. Catches a reader
          that takes only the offset at the start (plant 83).
-      2. 01:30 on 2023-03-26 in W. Europe Standard Time, an hour before daylight saving
+      2. 01:30 on 2023-03-26 in W. Europe Standard Time, half an hour before daylight saving
          starts: 60 minutes at the start, 120 an hour later. Catches a reader that takes only
          the offset an hour later (plant 84), which copy 1 cannot, since there the offset an
          hour later is the smaller one.
