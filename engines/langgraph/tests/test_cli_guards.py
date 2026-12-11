@@ -1656,7 +1656,8 @@ def checkpoint_in_repo(d, port):
     def engine_at(cwd, home, args, text, lite):
         """The command of `engine`, run in `cwd` and with HOME and USERPROFILE at `home` when it is given."""
         env = t.home_env(home) if home is not None else dict(os.environ)  # the FLAG home-env-everywhere (#383)
-        cmd = [sys.executable, str(t.ENGINE / "morning_check.py"), *args, "--checkpoints", text, "--runner",
+        cmd = [sys.executable, str(t.ENGINE / "interpreter.py"), "--workflow", str(t.ROOT / "workflows" / "morning-check.json"),
+               *args, "--checkpoints", text, "--runner",
                f"http://127.0.0.1:{port}", "--key-file", str(d / "key"), "--steps", str(d / "steps.json")]
         if lite:
             cmd += ["--lite-replay", str(d / f"lite-{lite}.json")]

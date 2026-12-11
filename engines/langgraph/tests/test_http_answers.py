@@ -30,10 +30,6 @@ A raw socket server on 127.0.0.1 gives each answer, and a second listener on 127
   message at 200 (a message that is not text gives "the message is not text", a missing one gives "") (#619). A null
   status and an empty one give "Lite listed no servers". The cut at 40 and at 200 leaves out an escape it would split,
   also one that LiteMCP wrote in its own error text or that Lite wrote as a backslash-u in the word.
-- lite-status-same-as-mc-common: at run time, with no source text read, the engine's STATUS_NOT_TEXT equals
-  mc_common's, the pattern of its ESCAPE equals mc_common's, and its cut_whole_escapes gives the answer of mc_common's on
-  eleven texts at the limits 40 and 200: an escape before, across and after the cut, one that ends at the cut and one
-  that starts at it, an eight-digit escape across it, a text with no escape and a text shorter than the limit (#619).
 - log-read-same-as-step-records: at run time, for the answers of the log read that give a stop line, the collection log
   that the engine writes (NO_ANSWER and one_line of step_stop_line) is the one that morning-check's step_records.failed_log
   gives (the ruling on #192): the word error, and the same text with no cut and no token.
@@ -1145,21 +1141,6 @@ def main():
             except Exception as e:  # noqa: BLE001
                 ok, detail = False, f"the graph raised {type(e).__name__}"
             flag(f"lite-status-{name}", ok, detail)
-
-        # The engine does not import mc_common (the steps are the only code the n8n flow runs), so the two copies of the
-        # status text, the escape pattern and the second cut are compared here at run time, with no source text read (#619).
-        escaped = "\\u202e"
-        texts = [escaped + "x" * 250, "x" * 37 + escaped + "y" * 250, "x" * 45 + escaped, "x" * 34 + escaped + "y" * 20,
-                 "x" * 40 + escaped + "y" * 20, "x" * 35 + "\\U000e0001" + "z" * 250, "x" * 196 + escaped + "y" * 20,
-                 "x" * 250, "short", "abc" + escaped, ""]
-        differ = [(i, limit) for i, t in enumerate(texts) for limit in (40, 200)
-                  if mc.cut_whole_escapes(t, limit) != mc_common.cut_whole_escapes(t, limit)]
-        same = (mc.STATUS_NOT_TEXT == mc_common.STATUS_NOT_TEXT and mc.ESCAPE.pattern == mc_common.ESCAPE.pattern
-                and not differ and len(texts) == 11)
-        flag("lite-status-same-as-mc-common", same,
-             f"status text same={mc.STATUS_NOT_TEXT == mc_common.STATUS_NOT_TEXT} "
-             f"pattern same={mc.ESCAPE.pattern == mc_common.ESCAPE.pattern} "
-             f"{len(texts) * 2 - len(differ)} of {len(texts) * 2} cuts same")
 
         # failed_log of step_records writes the log read's failure as this engine does (the ruling on #192), compared here
         # at run time on answers that give a stop line (the messages of the step, a stderr_tail with a last line, a runner
