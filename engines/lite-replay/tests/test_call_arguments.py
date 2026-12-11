@@ -218,7 +218,7 @@ class CallArguments(unittest.TestCase):
                     self.assertTrue(is_error)
                     got = json.loads(got)
                     self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
-                    self.assertIn("takes a whole number with no decimal point, such as 1, and the call sent", got["message"])
+                    self.assertIn("takes a whole number of minutes with no decimal point, such as 1, and the call sent", got["message"])
             for text in ("1441", "0", "-5", "0" * 30 + "1441"):
                 with self.subTest(night=night, bucket_minutes=text):
                     got, is_error = lite.call(TREND, {**call, "bucket_minutes": text})
@@ -338,7 +338,7 @@ class CallArguments(unittest.TestCase):
                 self.assertTrue(is_error)
                 got = json.loads(got)
                 self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
-                self.assertIn("takes a whole number with no decimal point, such as 1, and the call sent", got["message"])
+                self.assertIn("takes a whole number of minutes with no decimal point, such as 1, and the call sent", got["message"])
         # a whole width that is not the hour is still the answer of a night that holds the hour only
         text, is_error = lite.call(DURATION, {**call, "bucket_minutes": 5})
         self.assertTrue(is_error)
