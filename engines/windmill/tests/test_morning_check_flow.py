@@ -118,8 +118,12 @@ def token_edges(line):
     """The line with each token form cut to its first and last TOKEN_EDGE characters and a space between them. A key that
     shares 1 to 5 characters with the token where they meet (it starts with the last k characters of the token, or ends with its
     first k) loses those characters when the whole form is taken out, falls under the 32 floor, and is not found by token_free
-    (#137). The edges keep them, and the space keeps the token itself from joining the text on either side into one run."""
-    return TOKEN_FORMS.sub(lambda m: m.group()[:TOKEN_EDGE] + " " + m.group()[-TOKEN_EDGE:], line)
+    (#137). The edges keep the length of those characters, as dashes: a dash is a key character with no case and no digit, so
+    the token adds nothing to the case and digit check of the text beside it (a run of x after the token in the fixture is no
+    key). The space keeps the token itself from joining the text on either side into one run."""
+    def edge(piece):
+        return re.sub(r"[A-Za-z0-9+_=-]", "-", piece)
+    return TOKEN_FORMS.sub(lambda m: edge(m.group()[:TOKEN_EDGE]) + " " + edge(m.group()[-TOKEN_EDGE:]), line)
 
 
 LONG_TOKEN = re.compile(r"[A-Za-z0-9+_=-]{32,}")
