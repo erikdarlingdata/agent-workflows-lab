@@ -74,7 +74,7 @@ def outcome_of(offline, finished, started):
     return None
 
 
-def make_run_flow(seen_order, overrides=None):
+def make_run_flow(seen_order, overrides=None, start=START):
     """flow_driver.run_flow's place: one run of the generated export. `overrides` gives the whole answer of a step by name (a runner
     timeout). seen_order gets the order of the last run: each step and each ledger call by name, as test_oncall_parity's order check reads."""
     def run_flow(env, ledger, execution_id, plants=()):
@@ -117,19 +117,21 @@ def make_run_flow(seen_order, overrides=None):
             return answer if isinstance(answer, str) else json.dumps(answer)  # the MCP result holds the answer as text, as n8n gives it
 
         offline = n8n_offline.Run(EXPORT, step, lite, execution_id)
-        offline.run(start=START, item={"body": {"families": CONFIG["families"], "max_brief_bytes": CONFIG["max_brief_bytes"]}})
+        # a webhook run carries its inputs in the body. A poll run (GW39) starts with no body at all: the export holds the values of config.json
+        item = {"body": {"families": CONFIG["families"], "max_brief_bytes": CONFIG["max_brief_bytes"]}} if start == START else None
+        offline.run(start=start, item=item)
         run["outcome"] = outcome_of(offline, ends["finished"], ends["started"])
         seen_order[:] = order
         return run
     return run_flow
 
 
-def play(case, ledger=None, overrides=None, **options):
+def play(case, ledger=None, overrides=None, start=START, **options):
     """One run of the case through the driver's play() with the export in place of run_flow (play() and second_run_setup() call the
     module's run_flow, so the export takes its place for this run only)."""
     seen = []
     reference = d.run_flow
-    d.run_flow = make_run_flow(seen, overrides)
+    d.run_flow = make_run_flow(seen, overrides, start)
     try:
         return d.play(case, ledger=ledger, **options), seen
     finally:
@@ -212,6 +214,19 @@ class Rows(Folder):
         for name in DRIVER_CASES:
             with self.subTest(case=name):
                 self.assertEqual(row_problems(name), [])
+
+    def test_a_poll_run_with_no_body_picks_with_the_families_of_config_json_and_claims_a_request(self):
+        """GW39 (#148): the poll trigger sends no body, so the export holds the inputs of engines/oncall/config.json. Before, `families`
+        was undefined there: the lists step looped over nothing and pick found no request, so the export did nothing on its own trigger.
+        The run is the fixture's row of the same case, and the pick body carries the configured families."""
+        got, seen = play(lg.case_named("submitted-report"), start="Schedule")
+        pick = next((c for c in got["calls"] if c["step"] == "investigation-request-pick"), None)
+        self.assertIsNotNone(pick, f"the poll run never reached pick: steps {[c['step'] for c in got['calls']]}")
+        self.assertEqual(pick["body"]["families"], CONFIG["families"])
+        self.assertTrue(pick["answer"].get("request"), f"pick found no request: {pick['answer']}")
+        self.assertEqual(n8n_cases.differences("poll run", lg.for_file(lg.engine_neutral(got, ENGINE)),
+                                               lg.for_file(lg.engine_neutral(lg.FIXTURE["cases"]["submitted-report"], REFERENCE_ENGINE))), [])
+        self.assertIsNone(lg.order_problem(seen))
 
     def test_a_run_that_was_already_succeeded_ends_at_start_run_with_no_later_call_and_no_finish_run(self):
         """GW35: start_run's decision already_succeeded ends the run right there, with the outcome already_succeeded."""
