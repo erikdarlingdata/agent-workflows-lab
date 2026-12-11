@@ -6,6 +6,13 @@ step, label = sys.argv[1], sys.argv[2]
 sys.argv = ["x"]
 import test_generated_oncall_parity as t
 lg, d = t.lg, t.d
+_real = d.step_runner.run_step
+def _patched(step_def, *a, **k):
+    cmd = step_def.get("command")
+    if cmd and cmd[-1] == "import threading; threading.Event().wait()":
+        step_def = {**step_def, "command": ["python", "-c", "import sys, threading; sys.stdin.buffer.read(); threading.Event().wait()"]}
+    return _real(step_def, *a, **k)
+d.step_runner.run_step = _patched
 doc = {"exit_code": None, "output": None, "stderr_tail": "", "error": f"step {step} timed out after 60 s and was killed"}
 try:
     if label == "graph":
