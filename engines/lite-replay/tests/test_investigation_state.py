@@ -712,7 +712,7 @@ class TheReads(IncidentCase):
     def test_the_blocked_process_reports_the_stats_and_the_object_locking_agree(self):
         reports = self.lite.call("get_blocked_process_reports", WINDOW)
         stats = self.lite.call("get_blocking_stats", WINDOW)
-        objects = self.lite.call("get_object_locking", WINDOW)
+        objects = self.lite.call("get_object_locking", {"server_name": WINDOW["server_name"]})
         waits = [r["wait_time_ms"] for r in reports["reports"]]
         self.assertEqual((reports["reports_returned"], stats["report_count"], objects["objects"][0]["lock_waits"]), (4, 4, 4))
         self.assertEqual((stats["max_wait_ms"], objects["objects"][0]["wait_time_ms"]), (max(waits), sum(waits)))
@@ -758,7 +758,9 @@ class TheReads(IncidentCase):
         self.assertEqual((brief["composed_at"], night["hours_back"]), (night["as_of"], 1))
         self.assertEqual(lite_replay.parse_instant(brief["composed_at"]), self.lite.replay.window["as_of"])
         for call in brief["next_calls"]:
-            self.assertEqual(call["arguments"], {**WINDOW, "as_of": brief["composed_at"]})
+            # get_object_locking reads the latest snapshot and takes no window: Lite refuses one (#323).
+            expected = {"server_name": SERVER} if call["tool"] == "get_object_locking" else {**WINDOW, "as_of": brief["composed_at"]}
+            self.assertEqual(call["arguments"], expected)
         alert = brief["alerts"][0]
         self.assertEqual((alert["metric"], brief["request"]["family"], brief["request"]["alert_count"]), ("Blocking Detected", "blocking", 1))
 

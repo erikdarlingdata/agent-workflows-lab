@@ -518,15 +518,38 @@ class CallArguments(unittest.TestCase):
             call = {**window, "server_name": "lab-a", "wait_type": "SOS_SCHEDULER_YIELD"}
             self.assertEqual(lite.call(TREND, {**call, "bucket_minutes": None}), lite.call(TREND, call))
 
-    def test_get_object_locking_has_no_window_as_in_lite(self):
+    def test_get_object_locking_has_no_window_as_in_lite_and_a_window_sent_to_it_is_refused(self):
         """Lite's get_object_locking reads the latest daily snapshot and declares server_name, limit and database_name, so it has
-        no hours_back or as_of to judge against the window of the night. tools.json listed both, and a call with another
-        hours_back got the window error (PR 303 review, L4)."""
+        no hours_back or as_of: its unknown-argument guard answers a call that sends either with `invalid` before the tool runs
+        (#323). A call with none is answered, and the answer does not repeat an hours_back."""
         lite, window = self.lite(MANY), self.window(MANY)
         tool = "get_object_locking"
         plain = lite.call(tool, {"server_name": "lab-b"})
         self.assertFalse(plain[1])
-        self.assertEqual(lite.call(tool, {"server_name": "lab-b", "hours_back": window["hours_back"] + 1}), plain)
+        self.assertNotIn("hours_back", json.loads(plain[0]))
+        tail = ("The call was refused rather than run without it, because an argument this tool does not declare would have been "
+                "dropped and the answer would have been to a different question.")
+        for key in ("hours_back", "as_of"):
+            with self.subTest(key=key):
+                text, is_error = lite.call(tool, {"server_name": "lab-b", key: window[key]})
+                self.assertTrue(is_error)
+                got = json.loads(text)
+                self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": key}))
+                self.assertEqual(got["message"], f"Unknown argument '{key}' for tool '{tool}'. Accepted parameters: "
+                                                 f"database_name, limit, server_name. {tail}")
+        text, is_error = lite.call(tool, {"server_name": "lab-b", **window})
+        self.assertEqual((is_error, json.loads(text)["message"].split(" for tool ")[0]), (True, "Unknown arguments 'as_of', 'hours_back'"))
+
+    def test_get_object_locking_takes_database_name_and_limit_as_in_lite(self):
+        """database_name keeps the rows of that database, a blank is no filter, and a filter with no row is `empty` (#323)."""
+        lite = self.lite(MANY)
+        tool = "get_object_locking"
+        plain = json.loads(lite.call(tool, {"server_name": "lab-b"})[0])
+        self.assertEqual(json.loads(lite.call(tool, {"server_name": "lab-b", "database_name": plain["objects"][0]["database_name"]})[0]), plain)
+        self.assertEqual(json.loads(lite.call(tool, {"server_name": "lab-b", "database_name": "  "})[0]), plain)
+        other = json.loads(lite.call(tool, {"server_name": "lab-b", "database_name": "NoSuchDatabase"})[0])
+        self.assertEqual(other["status"], "empty")
+        self.assertNotIn("objects", other)
 
     def test_a_call_with_no_hours_back_or_one_hour_off_is_another_window_and_a_width_next_to_the_hour_is_not_the_hour(self):
         """The duration trend holds one window and one width. A missing hours_back, one hour less or one more, and a width of 59

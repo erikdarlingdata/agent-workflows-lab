@@ -1,7 +1,6 @@
 {
  "lab-b": {
   "server": "lab-b",
-  "hours_back": 12,
   "objects": [
    {"database_name": "StackOverflow2013", "object_name": "dbo.Users", "lock_waits": 2, "wait_time_ms": 104700}
   ]
