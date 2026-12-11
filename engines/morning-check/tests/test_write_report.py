@@ -2938,7 +2938,7 @@ class TokenInTheGatesOfTheReport(unittest.TestCase):
                                   (f"2026-01-15T03:00:00.{digits}-05:00", "2026-01-15T03:00:00.[hidden]-05:00"),
                                   (f"2026-01-15T03:00:00.{digits}", "2026-01-15T03:00:00.[hidden]"),
                                   (f"2026-01-15T03:00:00.0{digits}35Z", "2026-01-15T03:00:00.0[hidden]35Z"),
-                                  ("2026-01-15T03:00:00.1234567Z","2026-01-15T03:00:00.1234567Z"),
+                                  ("2026-01-15T03:00:00.1234567Z", "2026-01-15T03:00:00.1234567Z"),
                                   ("2026-01-15T03:00:00Z", "2026-01-15T03:00:00Z")):
                 _, _, js = self.report({"status": "error", "continue": False, field: given}, lambda: digits)
                 got = json.loads(js)["collection_health"][0][field] if js else None

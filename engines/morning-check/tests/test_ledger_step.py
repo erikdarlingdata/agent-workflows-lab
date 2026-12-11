@@ -1346,6 +1346,11 @@ def step_name_is_not_checked(name, value):
     return value if name == "step_name" and isinstance(value, str) else REAL_CHECK_VALUE(name, value)
 
 
+def run_key_is_not_checked_by_effect_call(name, value):
+    """C61.2 on #123: effect_call takes the run key it was given, as it did before the check of #191 (run_ledger checks its own)."""
+    return value if name == "run_key" and sys._getframe(1).f_code.co_name == "effect_call" else REAL_CHECK_VALUE(name, value)
+
+
 def whole_number_takes_a_bool(name, value, low, high):
     return value if isinstance(value, bool) and low <= value <= high else REAL_WHOLE_NUMBER(name, value, low, high)
 
@@ -2149,6 +2154,8 @@ DEFECTS = [
      "check_finish_run_old_form_still_takes_the_word_of_the_caller_as_given"),
     ("the step name is not checked against the character rule", "check_value", step_name_is_not_checked,
      "check_the_effect_key_calls_of_an_engine"),
+    ("effect_call does not check the run key", "check_value", run_key_is_not_checked_by_effect_call,
+     "check_a_run_key_that_fails_the_character_rule_never_reaches_the_tsql_of_an_effect_call"),
     ("a bool is a whole number", "whole_number", whole_number_takes_a_bool, "check_the_effect_key_calls_of_an_engine"),
     ("the step name goes into the T-SQL without its quotes", "n", n_that_leaves_the_step_name_bare, "check_the_effect_key_calls_of_an_engine"),
 ]
@@ -2170,7 +2177,7 @@ class Checks(unittest.TestCase):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 123)  # 107 on main before this branch, 6 of change review, 3 of the n8n on-call part, 2 of GW33, 5 of report_outcomes
+        self.assertEqual(len(DEFECTS), 124)  # 107 on main before this branch, 6 of change review, 3 of the n8n on-call part, 2 of GW33, 5 of report_outcomes, 1 of #123
 
     def test_each_planted_defect_fails_the_check_it_names(self):
         for description, target, replacement, check in DEFECTS:

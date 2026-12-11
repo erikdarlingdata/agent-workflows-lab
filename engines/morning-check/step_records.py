@@ -83,7 +83,9 @@ def collection_logs_of(logs, server):
         answer = record.get("log")
         log = step_output(answer)
         given = log.get("collection_log") if isinstance(log, dict) else None
-        found[collector] = given or failed_log(answer)
+        # An empty value that the step did give ({}, [], empty text, 0, false) was read: its own reader names what is wrong with
+        # it (an empty schedule is "nothing usable", not "the log read gave no answer"). Only None is no answer (#123, C31.1).
+        found[collector] = given if given is not None else failed_log(answer)
     return found
 
 
