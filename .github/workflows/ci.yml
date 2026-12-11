@@ -31,7 +31,7 @@ on:
         options: [changed, full]
         default: changed
       windows:
-        description: "yes: the whole Windows set among the selected files. auto and no: none (Windows runs on the merge run, and here only with yes)."
+        description: "yes: the whole Windows set among the selected files. auto and no: none (Windows runs on a ready pull request, a push to main and the daily run, and on a manual run only with yes)."
         type: choice
         # Quoted: unquoted yes and no read as booleans, and a run started with windows=yes is refused.
         options: ["auto", "yes", "no"]
@@ -236,9 +236,11 @@ jobs:
           curl -sSL https://packages.microsoft.com/keys/microsoft.asc | sudo tee /etc/apt/trusted.gpg.d/microsoft.asc > /dev/null
           curl -sSL https://packages.microsoft.com/config/ubuntu/24.04/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
           # One apt call to packages.microsoft.com can fail; a rerun passed with no change (#216).
+          # A try that stops after dpkg started (a package script error) leaves dpkg interrupted, and the next tries fail on that,
+          # so each retry first runs dpkg --configure -a, allowed to fail (#123).
           for i in 1 2 3; do
             if sudo apt-get update -qq && sudo ACCEPT_EULA=Y apt-get install -y -qq mssql-tools18; then break; fi
-            if [ "$i" -lt 3 ]; then sleep 20; fi
+            if [ "$i" -lt 3 ]; then sudo dpkg --configure -a || true; sleep 20; fi
           done
           if [ ! -x /opt/mssql-tools18/bin/sqlcmd ]; then echo "::error::the mssql-tools18 install failed after three tries"; exit 1; fi
           echo "/opt/mssql-tools18/bin" >> "$GITHUB_PATH"
@@ -337,9 +339,8 @@ jobs:
       # attempt, and ci_select.py takes each name's entry from its highest run_attempt (#667).
       # It reads again, every 10 seconds and up to 19 reads in all (18 waits, 3 minutes), while a job other than ci-ok has no conclusion
       # in its latest attempt: every other job is a need of ci-ok, so a missing conclusion there is the API lagging the results of the
-      # jobs ci-ok needs (#667). 6 reads (50 seconds) was not enough: a run had every leg green and the API still gave one leg no
-      # conclusion after 50 seconds, so ci-ok failed a green run. ci-ok starts only after every leg has finished, so the longer
-      # wait costs nothing on a run that is done (#264).
+      # jobs ci-ok needs (#667). The jobs API can leave a finished leg with no conclusion for more than 50 seconds, so the step
+      # waits up to 3 minutes (#264). ci-ok starts only after every leg has finished, so the wait costs nothing on a run that is done.
       # The file keeps the format of one read, so ci_select.py stays strict: a job with no result after the last read still fails ci-ok.
       - name: List the jobs of the run
         shell: bash
