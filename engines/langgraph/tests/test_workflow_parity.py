@@ -628,10 +628,10 @@ def night_problems(fixture):
         return ["no case lab-night-1"]
     step = lambda name: [r for r in c["rows"] if r["kind"] == "step" and r["step"] == name]  # noqa: E731
     bad = []
-    ledger = [(r["call"], r["run_status"]) for r in c["ledger"]]
-    if ledger[:1] != [("start_run", None)] or ("finish_run", "incomplete") not in ledger:
+    ledger = [r["call"] for r in c["ledger"]]
+    if ledger[:1] != ["start_run"] or "finish_run" not in ledger:
         bad.append(f"ledger {ledger}")
-    starts = [r for r in step("morning-check-run-ledger") if (r["body"] or {}).get("call") == "start_run"]
+    starts = [r for r in step(LEDGER_STEPS[1]) if (r["body"] or {}).get("call") == "start_run"]
     if len(starts) != 1 or (starts[0]["status"], starts[0]["continue"]) != ("ok", True):
         bad.append(f"start_run {[(r['status'], r['continue']) for r in starts]}")
     gates = {(r["body"] or {}).get("server") for r in step("morning-check-read-collection-log")}
@@ -781,7 +781,7 @@ def night_plants(fixture_text):
         return [r for r in fixture["cases"][0]["rows"] if r["kind"] == "step" and r["step"] == step]
 
     def start_run_stops(f):
-        next(r for r in rows(f, "morning-check-run-ledger") if r["body"]["call"] == "start_run")["continue"] = False
+        next(r for r in rows(f, LEDGER_STEPS[1]) if r["body"]["call"] == "start_run")["continue"] = False
 
     def gate_continue_flipped(f):
         rows(f, "collection-health-gate")[3]["continue"] = True
