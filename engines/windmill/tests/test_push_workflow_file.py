@@ -9,7 +9,7 @@ Cases:
 - credential_problems finds a host that is named like a read of a step result (results plus .internal) in a static input, and in an
   expression when it stands directly after a single quote, a double quote, a backtick or a slash. It does not find it after a
   space or other character (the read of a step result, such as the step named local of the on-call flow, is left alone);
-- a body that nests too deep gives an ApiError with no context of the RecursionError (as the `from None` in push.py makes it).
+- a body that nests too deep gives an ApiError that hides the RecursionError from a traceback (the `from None` in push.py).
 Windmill is not started. Standard library only.
 """
 import copy
@@ -73,8 +73,8 @@ class DeepBody(unittest.TestCase):
         self.assertNotIn("[[[[", printed)
         self.assertEqual(len(server.seen), 1)
 
-    def test_the_error_of_a_body_that_nests_too_deep_has_no_context(self):
-        # The traceback of an ApiError that has the RecursionError as its context would print the frames of the parse.
+    def test_the_error_of_a_body_that_nests_too_deep_hides_the_recursion_error_from_a_traceback(self):
+        # A traceback prints the RecursionError and its frames of the parse, unless the ApiError suppresses its context.
         server = FakeServer(lambda h, path, body: (200, b"[" * 100000 + b"]" * 100000, "application/json"))
         self.addCleanup(server.close)
         env = {"WINDMILL_URL": server.url, "WINDMILL_WORKSPACE": "lab", "WINDMILL_TOKEN": "test-token-never-printed"}
@@ -82,7 +82,7 @@ class DeepBody(unittest.TestCase):
             with self.assertRaises(PUSH.ApiError) as raised:
                 PUSH.Api(server.url, "lab", "test-token-never-printed").call("GET", "/x")
         self.assertIn("nests too deep", str(raised.exception))
-        self.assertIsNone(raised.exception.__context__)
+        self.assertTrue(raised.exception.__suppress_context__)
         self.assertIsNone(raised.exception.__cause__)
 
 
