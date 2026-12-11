@@ -33,7 +33,7 @@ CHECKER = os.path.join(HERE, "check_workflow.py")
 
 RULES = (
     "file-shape", "trigger", "entry-kind", "unique-id", "step-name", "tool-name", "on-false-word", "tries-only-on-step",
-    "for-each-shape", "nested-for-each", "path-in", "path-when", "path-for-each", "path-key", "path-collect",
+    "for-each-shape", "nested-for-each", "path-in", "path-in-trim", "path-when", "path-for-each", "path-key", "path-collect",
     "path-run-key", "path-report", "path-effect", "dollar-values", "section-order", "ledger-start-after", "approval-after",
     "engine-id",
 )
@@ -81,6 +81,39 @@ FIXTURES = {
     "path-in--inside-loop": ("path-in", [
         "path-in: parts[2] (build) in.gate: gate.output reads gate, which does not run earlier",
         "path-in: parts[2] (build) in.server: srv.server reads srv, which does not run earlier"]),
+    # #276: the trimmed form of a loop, a value of a map in. Each reason names its key of in, so the text is found once.
+    "path-in-trim": ("path-in-trim", [
+        "path-in-trim: parts[5] (use) in.step: path window is not a loop",
+        "path-in-trim: parts[5] (use) in.tool: path list is not a loop",
+        "path-in-trim: parts[5] (use) in.keyed: path keyed is a loop with key",
+        "path-in-trim: parts[5] (use) in.collected: path collected is a loop with collect",
+        "path-in-trim: parts[5] (use) in.as_name: srv reads srv, which does not run earlier",
+        "path-in-trim: parts[5] (use) in.dotted: path must be the id of a loop, got 'servers.output'",
+        "path-in-trim: parts[5] (use) in.unknown: nothing reads nothing, which is not an id",
+        "path-in-trim: parts[5] (use) in.number: path must be the id of a loop, got 5",
+        "path-in-trim: parts[5] (use) in.dollar: path must be the id of a loop, got '$now'"]),
+    "path-in-trim--names": ("path-in-trim", [
+        "in.keep_unknown: keep 'nothing' starts with nothing, which is not the as name or an id of the do list",
+        "in.keep_loop_id: keep 'servers' starts with servers, which is not the as name or an id of the do list",
+        "in.keep_dotted: keep holds the name of one part of a record, got the dotted path 'srv.server'",
+        "in.keep_empty: keep must be a non-empty list, got []",
+        "in.keep_twice: keep names 'srv' twice",
+        "in.keep_not_text: keep holds a name, got 5",
+        "in.keep_not_list: keep must be a non-empty list, got 'srv'",
+        "in.drop_unknown: drop 'nothing.output' starts with nothing, which is not the as name or an id of the do list",
+        "in.drop_outside_keep: drop 'gate.output.detail' starts with gate, which keep leaves out",
+        "in.drop_empty: drop must be a non-empty list, got []",
+        "in.drop_twice: drop names 'gate.output' twice",
+        "in.drop_bad_part: drop holds a dotted path of names, got 'gate..output'",
+        "in.drop_bad_part: drop holds a dotted path of names, got 'gate.output.'",
+        "in.drop_not_text: drop holds a dotted path of names, got ['gate']",
+        "in.drop_not_list: drop must be a non-empty list, got 'gate.output'"]),
+    "path-in-trim--shape": ("path-in-trim", [
+        "in.neither: the trimmed form needs keep, drop or both",
+        "in.extra_key: 'colour' is not a key of the trimmed form",
+        "in.extra_only: 'colour' is not a key of the trimmed form", "in.extra_only: the trimmed form needs keep, drop or both"]),
+    "path-in-trim--whole-body": ("path-in-trim", [
+        "path-in-trim: parts[3] (use) in: the trimmed form of a loop is the value of a key of a map in, not the whole body"]),
     "path-when": ("path-when", [
         "path-when: parts[2] (first): when list is a tool", "path-when: parts[3] (second): when third does not run earlier",
         "path-when: parts[4] (third): when nothing is not an id of this file"]),
@@ -487,6 +520,21 @@ PLANTS = [
     ("path-in", "a constant with other keys is accepted", "check_in", dropping("check_in", "a constant is"), "refused/path-in"),
     ("path-in", "an entry reads one that runs after it", "readable_in_list", every_sibling_readable, "refused/path-in--forward"),
     ("path-in", "an entry reads the ids inside a loop", "exports_of", loop_ids_exported, "refused/path-in--inside-loop"),
+    # #276: the trimmed form of a loop in a map in
+    ("path-in-trim", "the trimmed form is not checked", "check_trim", NO_PROBLEMS, "refused/path-in-trim"),
+    ("path-in-trim", "the trimmed form is refused as a constant", "check_trim", lambda *args, **kwargs: ["path-in-trim: x: refused"], "valid/path-in-trim"),
+    ("path-in-trim", "a step is taken for a loop", "check_trim", dropping("check_trim", "is not a loop"), "refused/path-in-trim"),
+    ("path-in-trim", "a loop with key is accepted", "check_trim", dropping("check_trim", "with key"), "refused/path-in-trim"),
+    ("path-in-trim", "a loop with collect is accepted", "check_trim", dropping("check_trim", "with collect"), "refused/path-in-trim"),
+    ("path-in-trim", "a path with a dot is accepted", "check_trim", dropping("check_trim", "must be the id of a loop"), "refused/path-in-trim"),
+    ("path-in-trim", "a keep name that is neither as nor a do id is accepted", "trim_list_problems", dropping("trim_list_problems", "not the as name"), "refused/path-in-trim--names"),
+    ("path-in-trim", "a dotted keep name is accepted", "trim_list_problems", dropping("trim_list_problems", "holds the name of one part"), "refused/path-in-trim--names"),
+    ("path-in-trim", "an empty list is accepted", "trim_list_problems", dropping("trim_list_problems", "non-empty list"), "refused/path-in-trim--names"),
+    ("path-in-trim", "a repeated name is accepted", "trim_list_problems", dropping("trim_list_problems", "twice"), "refused/path-in-trim--names"),
+    ("path-in-trim", "a drop outside keep is accepted", "trim_list_problems", dropping("trim_list_problems", "keep leaves out"), "refused/path-in-trim--names"),
+    ("path-in-trim", "a key besides path, keep and drop is accepted", "check_trim", dropping("check_trim", "is not a key of the trimmed form"), "refused/path-in-trim--shape"),
+    ("path-in-trim", "a form with neither keep nor drop is accepted", "check_trim", dropping("check_trim", "needs keep, drop or both"), "refused/path-in-trim--shape"),
+    ("path-in-trim", "the form as the whole body is accepted", "check_in", dropping("check_in", "not the whole body"), "refused/path-in-trim--whole-body"),
     ("path-when", "when is not checked", "check_when", NO_PROBLEMS, "refused/path-when"),
     ("path-when", "when may name a tool", "check_when", dropping("check_when", "only a step has a continue"), "refused/path-when"),
     ("path-for-each", "the path of for_each is not checked", "check_for_each_path", NO_PROBLEMS, "refused/path-for-each"),

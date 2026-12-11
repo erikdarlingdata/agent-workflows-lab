@@ -17,7 +17,9 @@ import casebase as cb
 sys.path.insert(0, str(cb.MC))
 import build_findings  # noqa: E402
 import controls  # noqa: E402
+import lite_to_gate  # noqa: E402
 import mc_common  # noqa: E402
+import step_records  # noqa: E402
 
 CONFIG = mc_common.load_config()
 WINDOW = {"window_end": "2026-01-15T06:00:00Z", "window_hours": 6}
@@ -127,7 +129,7 @@ PLANTS = {
     "query store state is not read": ("states_match", lambda databases: True),
     "a stale snapshot is accepted": ("snapshot_is_fresh", lambda captured, window, lag: True),
     "one max lag for every category": ("lag_of", lambda kind, config: config["max_lag_minutes"]["deadlock"]),
-    "the quiet stretch is not measured": ("longest_quiet_minutes", lambda times, window: 0),
+    "the quiet stretch is not measured": ("longest_quiet_microseconds", lambda times, window: 0),
     "oldest kept is the window start": ("effective_start", lambda raw_read: "2026-01-15T00:00:00Z"),
     "newest kept is the window end": ("newest_kept", lambda times: "2026-01-15T06:00:00Z" if times else None),
     "the collector need not have run": ("is_collecting", lambda kind, ran, entry, window, max_lag, config, as_of, token="": True),
@@ -169,6 +171,120 @@ class ControlPlants(unittest.TestCase):
                 with self.subTest(case=stem, defect=plant), mock.patch.object(controls, target, replacement):
                     self.assertIsNotNone(cb.mismatch(case["expect"], run_case(case)),
                                          f"the planted defect {plant!r} passed the case {stem!r}")
+
+
+ORIGINAL_STORED = controls.stored_summary
+
+
+def records_without_logs(doc):
+    """The input `doc` (servers as entries, each with its collection_logs) as the input of the workflow file after #276: one record
+    for each server, `{srv, to_gate, gate, <reads>}`, no `logs` anywhere, and the to_gate answer is what lite_to_gate gives for the
+    same logs, window and names, after the round trip through JSON that an engine makes."""
+    doc = copy.deepcopy(doc)
+    if not isinstance(doc.get("servers"), list):
+        return doc
+    records = []
+    for entry in doc["servers"]:
+        if not (isinstance(entry, dict) and isinstance(entry.get("server"), str)):
+            records.append(entry)
+            continue
+        logs = entry.get("collection_logs")
+        asked = {"server": entry["server"], "window_end": doc.get("window_end"), "window_hours": doc.get("window_hours"),
+                 "collectors": ["x"], "schedules": {"x": {"code_default": {"frequency_minutes": 5}}},
+                 "collection_logs": logs if isinstance(logs, dict) else {}}
+        srv = {"server": entry["server"]}
+        if "display_name" in entry:
+            srv["display_name"] = asked["display_name"] = entry["display_name"]
+        answer = json.loads(json.dumps(lite_to_gate.run(asked, CONFIG)))
+        record = {"srv": srv, "to_gate": {"exit_code": 0, "status": "ok", "continue": True, "output": answer}}
+        record.update({k: v for k, v in entry.items() if k not in ("server", "display_name", "collection_logs")})
+        records.append(record)
+    return {**doc, "servers": records}
+
+
+def run_input(case, doc):
+    with mock.patch.object(controls, "now", lambda: clock_of(case)):
+        return build_findings.run(doc, {**CONFIG, **case.get("config", {})})
+
+
+class LogSummaries(unittest.TestCase):
+    """build_findings reads the summary of lite_to_gate in the place of the whole logs (#276)."""
+
+    def test_every_case_gives_the_same_output_from_the_summaries_as_from_the_logs(self):
+        # The ruled edge of #276 (two log records for one server and collector) is a case of logs, and no case here has it:
+        # every case holds its logs as collection_logs, which cannot hold two. test_two_records_... below shows it.
+        compared = 0
+        for path in cb.cases("build_findings"):
+            case = cb.load(path)
+            with self.subTest(case=path.stem):
+                from_logs = run_input(case, copy.deepcopy(case["input"]))
+                from_summaries = run_input(case, records_without_logs(case["input"]))
+                self.assertEqual(json.dumps(from_summaries), json.dumps(from_logs))
+                compared += 1
+        self.assertGreaterEqual(compared, 60)
+
+    def healthy(self):
+        case = cb.load(cb.MC / "cases" / "build_findings" / "empty-everywhere-on-a-healthy-server-is-empty.json")
+        return case, records_without_logs(case["input"])
+
+    def test_a_summary_for_another_window_is_could_not_check_for_that_server(self):
+        case, doc = self.healthy()
+        doc["servers"][0]["to_gate"]["output"]["log_controls"]["window"]["end"] = "2026-01-15T05:00:00Z"
+        out = run_input(case, doc)
+        self.assertEqual(out["nothing_found"], [])
+        self.assertEqual({c["status"] for c in out["could_not_check"]}, {"precondition"})
+        self.assertTrue(all("another window" in c["reason"] for c in out["could_not_check"]), out["could_not_check"])
+
+    def test_a_server_whose_gate_passed_with_no_summary_reads_as_a_missing_log(self):
+        case, doc = self.healthy()
+        del doc["servers"][0]["to_gate"]["output"]["log_controls"]
+        out = run_input(case, doc)
+        wanted = run_input(case, {**copy.deepcopy(case["input"]), "servers": [
+            {k: v for k, v in case["input"]["servers"][0].items() if k != "collection_logs"}]})
+        self.assertEqual(out["could_not_check"], wanted["could_not_check"])
+        self.assertTrue(out["could_not_check"])
+        self.assertTrue(all("no get_collection_log answer was given" in c["reason"] for c in out["could_not_check"]))
+
+    def test_two_records_for_one_server_and_collector_stop_only_that_server(self):
+        # The ruled edge of #276. Two log records for one server and collector: with `logs`, build refuses the whole step (as
+        # before). With summaries, lite_to_gate refuses that server's records (no summary), so only that server is could-not-check
+        # and the other server keeps its results.
+        case, doc = self.healthy()
+        first = doc["servers"][0]
+        record = {"row": {"server": "test-server-2", "display_name": None, "collector": "wait_stats"},
+                  "log": {"output": {"collection_log": {"runs": []}}}}
+        refused = lite_to_gate.run({"server": "test-server-2", "window_end": doc["window_end"], "window_hours": 6,
+                                    "collectors": ["x"], "schedules": {"x": {}}, "logs": [record, copy.deepcopy(record)]}, CONFIG)
+        self.assertEqual(refused["status"], "precondition")
+        second = {**copy.deepcopy(first), "srv": {"server": "test-server-2"}, "to_gate": {"output": refused}}
+        doc["servers"] = [first, second]
+        out = run_input(case, doc)
+        self.assertEqual([n["server"] for n in out["nothing_found"]], ["test-server-1"] * 3)
+        self.assertEqual({c["server"] for c in out["could_not_check"]}, {"test-server-2"})
+        self.assertTrue(all("no get_collection_log answer was given" in c["reason"] for c in out["could_not_check"]))
+        both = {**doc, "logs": [record, copy.deepcopy(record)]}
+        self.assertEqual(run_input(case, both)["status"], "precondition")
+
+    def test_each_planted_defect_of_the_reading_fails_a_case(self):
+        def no_window_check(stored, collector, window):
+            return ORIGINAL_STORED(dict(stored, window={"start": mc_common.iso_z(window[0]), "end": mc_common.iso_z(window[1])}),
+                                   collector, window)
+        plants = [(controls, "stored_summary", no_window_check, "test_a_summary_for_another_window_is_could_not_check_for_that_server"),
+                  (step_records, "with_log_controls", lambda entry, record: entry,
+                   "test_every_case_gives_the_same_output_from_the_summaries_as_from_the_logs")]
+        for module, target, replacement, name in plants:
+            with self.subTest(defect=target), mock.patch.object(module, target, replacement):
+                result = unittest.TestResult()
+                LogSummaries(name).run(result)
+                self.assertFalse(result.wasSuccessful(), f"the planted defect in {target} passed {name}")
+
+    def test_a_present_logs_input_is_read_as_before(self):
+        # `logs` given: the summaries of a record are not read, and the whole logs are (today's path).
+        case, doc = self.healthy()
+        doc["logs"] = []
+        out = run_input(case, doc)
+        self.assertTrue(all("no get_collection_log answer was given" in c["reason"] for c in out["could_not_check"]), out)
+        self.assertTrue(out["could_not_check"])
 
 
 class Rules(unittest.TestCase):
@@ -941,8 +1057,8 @@ class TokenInTheControlReads(unittest.TestCase):
         ("judge passes no token to build", "build(kind, tool, word, raw_read, window, entry, config, as_of, token)",
          "build(kind, tool, word, raw_read, window, entry, config, as_of)"),
         ("build passes no token to is_collecting",
-         "is_collecting(kind, bool(times), entry, window, max_lag, config, as_of, token)",
-         "is_collecting(kind, bool(times), entry, window, max_lag, config, as_of)"),
+         "is_collecting(kind, summary[\"successes\"] > 0, entry, window, max_lag, config, as_of, token)",
+         "is_collecting(kind, summary[\"successes\"] > 0, entry, window, max_lag, config, as_of)"),
         ("is_collecting passes no token to threshold_read_at", "threshold_read_at(entry, window, as_of, token)",
          "threshold_read_at(entry, window, as_of)"),
         ("is_collecting passes no token to query_store_is_on", "query_store_is_on(entry, window, max_lag, config, token)",
