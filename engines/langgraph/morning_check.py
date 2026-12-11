@@ -1,7 +1,7 @@
 """The shared parts of the morning-check engine, which interpreter.py builds on.
 
-This module is not a command. It holds what the graph that interpreter.py builds from workflows/morning-check.json (and
-change_review.py) runs on: the step runner and Lite clients, the checkpoint file and its saver, the approval wait and
+This module is not a command. It holds what the graph that interpreter.py builds from a workflow file (workflows/morning-check.json,
+oncall.json, change-review.json) runs on: the step runner and Lite clients, the checkpoint file and its saver, the approval wait and
 the listener, the resume link and its checks, and the command line (`main`), which takes the graph builder, the pick-up
 check and the last line from interpreter.py. Every decision is in a step of the runner (engines/step-runner).
 
@@ -1847,7 +1847,7 @@ def inside_repo(path):
         return False
 
 
-# The stopped line of a --checkpoints path inside the repository: interpreter.py (through this module's main) and change_review.py print it (#267, #271).
+# The stopped line of a --checkpoints path inside the repository: interpreter.py prints it, through this module's main (#267, #271).
 IN_REPO_STOP = ("Not run: the checkpoint file holds the claim answer of an on-call night and the approver's token of a "
                 "morning-check night, so it lives outside the repository")
 
