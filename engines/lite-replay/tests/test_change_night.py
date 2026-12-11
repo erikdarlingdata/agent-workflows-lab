@@ -500,8 +500,11 @@ RULES = {
          "not one span apart"),
         ("a Query Store series that runs past as_of", lambda d: edit(d, "get_query_store_duration_trend", lambda doc: doc[SERVER][
             "trend"].append({"time": "2026-03-10T12:00:00.0000000", "elapsed_ms_per_second": 120})), "inside the run window"),
-        ("a hole in a wait series", lambda d: edit(d, "get_wait_trend", lambda doc: doc[SERVER + "/CXPACKET"]["trend"].pop(10)),
-         "not one span apart"),
+        # the total of the stats is kept equal to the sum of the points that are left, so that only the hole is wrong
+        ("a hole in a wait series", lambda d: (
+            edit(d, "get_wait_trend", lambda doc: doc[SERVER + "/CXPACKET"]["trend"].pop(10)),
+            stats_total_of_cxpacket(cxpacket_total() - recording("get_wait_trend")[SERVER + "/CXPACKET"]["trend"][10][
+                "wait_time_ms_per_second"] * 15 * 60)(d)), "not one span apart"),
         ("a wait series that runs past as_of", shift_cxpacket(1440), "inside the run window"),
         ("a Query Store series that starts before the window", shift_qs(-1440), "inside the run window"),
         ("a Query Store series with one point", lambda d: edit(d, "get_query_store_duration_trend", lambda doc: doc[SERVER].update(

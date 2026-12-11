@@ -315,6 +315,24 @@ class CallArguments(unittest.TestCase):
         self.assertIn("at bucket_minutes 60 only, so ask again with that width or with none",
                       replay.wrong_window(DURATION, {**long_window, "server_name": "lab-a", "bucket_minutes": 5}))
 
+    def test_a_query_duration_trend_width_that_is_not_a_whole_number_is_invalid_as_for_the_wait_trend(self):
+        """get_query_duration_trend resolves its width with the same TrendBuckets as get_wait_trend (#204): 60.0 was read as 60
+        and answered, where a width that is not a whole number from 1 to 1440 is `invalid` (#123)."""
+        lite, window = self.lite(MANY), self.window(MANY)
+        call = {**window, "server_name": "lab-a"}
+        held = lite.call(DURATION, {**call, "bucket_minutes": 60})
+        self.assertFalse(held[1])
+        self.assertEqual(lite.call(DURATION, {**call, "bucket_minutes": "060"}), held)
+        for bad in (60.0, 2.5, 0, -1, 1441, True, "five", "60.0"):
+            with self.subTest(bucket_minutes=bad):
+                got, is_error = lite.call(DURATION, {**call, "bucket_minutes": bad})
+                self.assertFalse(is_error)
+                self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
+        # a whole width that is not the hour is still the answer of a night that holds the hour only
+        text, is_error = lite.call(DURATION, {**call, "bucket_minutes": 5})
+        self.assertTrue(is_error)
+        self.assertIn("holds get_query_duration_trend at bucket_minutes 60 only", text)
+
     def test_a_database_name_is_blank_as_dotnet_reads_blank_not_as_python_strips(self):
         # .NET's IsNullOrWhiteSpace does not count U+001C to U+001F as white space, so Lite filters the trend to such a name (#204).
         # U+000B, U+000C, U+000D and U+2029 are white space to .NET too: each one left out of dotnet_blank answers an error (#123)
