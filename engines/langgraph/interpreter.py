@@ -531,7 +531,7 @@ def pick_up_of(doc):
     return pick_up
 
 
-def hand_ended(graph, config):
+def print_next_and_interrupts(graph, config):
     """The last line after a run that raised no stop: the next nodes and the interrupts. Returns the exit code."""
     snap = graph.get_state(config)
     print(json.dumps({"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}))
@@ -544,7 +544,7 @@ def ended(graph, config):
     if stop is not None and stop.get("status") in CLEAN:
         print(f"STOPPED {stop.get('outcome') if isinstance(stop.get('outcome'), str) else json.dumps(stop.get('outcome'))}")
         return 0
-    return hand_ended(graph, config)
+    return print_next_and_interrupts(graph, config)
 
 
 def main(argv=None):

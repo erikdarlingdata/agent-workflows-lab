@@ -880,7 +880,7 @@ PLANTS = [
         GAIN_READ_ROW_2 + "\n" + GAIN_READ_TAIL,
         1,
         "sql",
-        # Case 25 runs a copy at a fixed instance start an hour before daylight saving starts, where the offset
+        # Case 25 runs a copy at a fixed instance start half an hour before daylight saving starts, where the offset
         # at the start is the smaller one. The other two copies start where the offset an hour later is the
         # smaller one, so this reader reads the right gain there and cannot be caught by them.
         (25, 51277),
@@ -952,6 +952,31 @@ PLANTS = [
         # As plant 88, the real reader reads create_time on a build with no gain, so only the copy of restart 1d
         # shows this reader, on every build (error 51214). test.sql case 25 catches it too (error 51271).
         51214,
+    ),
+    (
+        90,
+        "the deadlock part compares @since with the start of the session plus 100 ms, so a window 50 ms after the start of a restarted session reads not_collected instead of covered from @since (#123)",
+        "IF @sh_started_utc > @since_utc\n",
+        "IF DATEADD(MILLISECOND, 100, @sh_started_utc) > @since_utc\n",
+        1,
+        "restart",
+        # Restart 1b puts its window 400 ms after the start (1650 ms on the branch of 1500 ms) and restart 1c puts
+        # its window exactly 100 ms after the start the reader states, which is not before the start plus 100 ms,
+        # so this reader passes both. Restart 1c2 puts a window 50 ms after the start, which is the case that
+        # catches it (error 51216).
+        51216,
+    ),
+    (
+        91,
+        "the deadlock part states the oldest event of the files as the start of its coverage when a window starts before that event, though the session restarted after it: covered_from is the oldest event, from before the restart (#123)",
+        "                                WHEN @sh_started_utc > @sh_oldest\n                                THEN @sh_started_utc\n",
+        "                                WHEN 1 = 0\n                                THEN @sh_started_utc\n",
+        1,
+        "restart",
+        # The windows of restart 1 start after the oldest event of the files, so they take the other branch and
+        # this reader answers them as it should. Restart 1e puts a window before the oldest event, which is the
+        # case that catches it (error 51217).
+        51217,
     ),
 ]
 
@@ -1204,6 +1229,9 @@ def self_test():
         ("plant 88 is not caught by restart 1c", 88, (1, "Msg 51213, Level 16, State 1, Server x, Line 700\nrestart: x"), (0, ""), [], "NOT CAUGHT "),
         ("plant 89 is caught by the copy of restart 1d", 89, (1, "Msg 51214, Level 16, State 1, Server x, Line 800\nrestart: x"), (0, ""), [], "CAUGHT "),
         ("plant 89 whose test passes is not caught", 89, (0, "RESTART TEST PASSED"), (0, ""), [], "NOT CAUGHT "),
+        ("plant 90 is caught by restart 1c2", 90, (1, "Msg 51216, Level 16, State 1, Server x, Line 700\nrestart: x"), (0, ""), [], "CAUGHT "),
+        ("plant 90 is not caught by restart 1c, which the reader passes", 90, (1, "Msg 51213, Level 16, State 1, Server x, Line 700\nrestart: x"), (0, ""), [], "NOT CAUGHT "),
+        ("plant 91 is caught by restart 1e", 91, (1, "Msg 51217, Level 16, State 1, Server x, Line 800\nrestart: x"), (0, ""), [], "CAUGHT "),
     ]
     folder = tempfile.mkdtemp(prefix="oer-self-test-")
     failures = 0

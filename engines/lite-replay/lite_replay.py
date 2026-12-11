@@ -106,6 +106,10 @@ ALL_QUERY_TREND_TOOLS = UNKNOWN_ARGUMENT_TOOLS
 ALL_QUERY_TREND_BUCKET = 60
 MAX_HOURS_BACK = 168  # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
 INT_TEXT = re.compile(r"[+-]?[0-9]+", re.ASCII)
+INT_MIN, INT_MAX = -2**31, 2**31 - 1
+# The integer parameters that Lite declares as int? (a null is read as the default): every bucket_minutes, and these. The rest of
+# the integer parameters are int, which refuses a null (McpToolParameterTypes records the type of each parameter).
+NULLABLE_INTEGERS = (("get_collection_health", "hours_back"), ("get_collection_log", "limit"), ("claim_investigation_request", "brief_format"))
 # Lite's TrendBuckets (PerformanceMonitor.Common/Mcp) for get_wait_trend: a width of 1 to 1440 minutes, at most 1500 points
 # when the caller names it, and when the caller leaves it out the narrowest width of the ladder that gives 200 points or fewer.
 BUCKET_LADDER = (1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440)
@@ -165,10 +169,81 @@ def hours_back_refusal(hours):
 def int_from_text(value):
     """A whole number given as digits in text, as the binder of Lite's MCP server reads it: `"5"` is 5, with an optional sign
     and leading zeros, no blanks, and within an int. Any other value comes back as it was (#197)."""
-    # The length bound keeps int() off a text of thousands of digits, which Python refuses with a ValueError.
-    if isinstance(value, str) and len(value) <= 20 and INT_TEXT.fullmatch(value) and -2**31 <= int(value) < 2**31:
-        return int(value)
+    if isinstance(value, str) and INT_TEXT.fullmatch(value):
+        # The zeros in front are cut before the length is counted, as .NET's int parse reads them, so "0000000000000000000005"
+        # is 5. The length bound keeps int() off a text of thousands of digits, which Python refuses with a ValueError (#123).
+        digits = value.lstrip("+-").lstrip("0")
+        if len(digits) <= 10:
+            number = int(digits or "0") * (-1 if value.startswith("-") else 1)
+            if -2**31 <= number < 2**31:
+                return number
     return value
+
+
+def binder_int(value):
+    """The int that Lite's binder reads from an argument sent for an `int` parameter, or None when it cannot read one: a JSON
+    integer within an int, or digits in text (`"5"`). A number with a fraction or an exponent (0.5, 60.0), a boolean, a list and
+    a number past int range are not read (#123)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if INT_MIN <= value <= INT_MAX else None
+    number = int_from_text(value)
+    return number if isinstance(value, str) and isinstance(number, int) else None
+
+
+def out_of_range_word(value):
+    """"too large" or "too small" for a whole number outside an int (a JSON integer, or text of an optional sign and digits),
+    else None: McpArgumentValueCheck.OutOfRange. A value that is not a whole number is not out of range, it has no decimal point
+    to give (#123)."""
+    text = str(value) if isinstance(value, int) and not isinstance(value, bool) else value if isinstance(value, str) else None
+    if text is None:
+        return None
+    negative = text.startswith("-")
+    digits = text[1:] if negative or text.startswith("+") else text
+    if not digits or not re.fullmatch(r"[0-9]+", digits, re.ASCII):
+        return None
+    digits = digits.lstrip("0")
+    if len(digits) > 20:
+        return "too small" if negative else "too large"
+    whole = int(digits or "0") * (-1 if negative else 1)
+    return "too large" if whole > INT_MAX else "too small" if whole < INT_MIN else None
+
+
+def whole_number_of(parameter):
+    """"a whole number of hours" for hours_back, from the unit word in the name of the parameter, or "a whole number" when the
+    name has none (McpUnknownArgumentGuard.WholeNumberOf)."""
+    unit = next((s for s in parameter.split("_") if s.lower() in ("hours", "days", "minutes", "seconds")), None)
+    return "a whole number" if unit is None else f"a whole number of {unit.lower()}"
+
+
+def shorten(raw):
+    """The value as sent, cut at 40 UTF-16 units with Lite's suffix (McpHelpers.Truncate), so a long text cannot flood the answer."""
+    if utf16_len(raw) <= 40:
+        return raw
+    return raw.encode("utf-16-le", "surrogatepass")[:80].decode("utf-16-le", "ignore") + "... (truncated)"
+
+
+def value_problem(tool, key, value, kind, nullable):
+    """The sentence of Lite's McpArgumentValueCheck.Problem for an argument its parameter cannot read, else None. `kind` is the
+    type that tools.json gives the parameter: an integer is an int, a string is text, a boolean is a bool. A null is read by text
+    and by a nullable parameter, and is refused for the others (#123)."""
+    prefix = f"Argument '{key}' for tool '{tool}' takes "
+    takes = {"integer": whole_number_of(key), "boolean": "true or false", "string": "text"}.get(kind)
+    if takes is None:
+        return None
+    if value is None:
+        return None if kind == "string" or nullable else f"{prefix}{takes}, and cannot be null, and the call sent null."
+    sent = shorten(json.dumps(value, ensure_ascii=False))
+    if kind == "string":
+        return None if isinstance(value, str) else f"{prefix}{takes}, and the call sent {sent}."
+    if kind == "boolean":
+        return None if isinstance(value, bool) else f"{prefix}{takes}, and the call sent {sent}."
+    if binder_int(value) is not None:
+        return None
+    if (direction := out_of_range_word(value)) is not None:
+        return f"{prefix}{takes}, and the call sent {sent}, which is {direction}."
+    return f"{prefix}{takes} with no decimal point, such as 1, and the call sent {sent}."
 
 
 def dotnet_blank(text):
@@ -206,11 +281,21 @@ def within_one_edit(left, right):
     return True
 
 
+def same_ignoring_case(left, right):
+    """.NET's StringComparison.OrdinalIgnoreCase, which Lite's guard uses to say two names differ by letter case only: each
+    character is compared in its upper-case form. WithinOneEdit lowers (within_one_edit), so the two are not the same rule:
+    the Kelvin sign (U+212A) lowers to k and is its own upper case, so a key that ends in it is one edit from hours_back and
+    is not the same letters (#123)."""
+    def upper(ch):
+        return ch.upper() if len(ch.upper()) == 1 else ch
+    return len(left) == len(right) and all(upper(a) == upper(b) for a, b in zip(left, right))
+
+
 def nearest_parameter(key, accepted):
     """Lite's McpUnknownArgumentGuard.NearestMatch: the accepted parameter that a rejected key most likely meant, or None. A
     key that differs from a parameter by letter case only names it outright. Else, in ordinal order, the first parameter that
     starts with the key (a key of 3 or more letters: hours for hours_back) or is within one edit of it (#204)."""
-    same_letters = next((name for name in accepted if name.lower() == key.lower()), None)
+    same_letters = next((name for name in accepted if same_ignoring_case(name, key)), None)
     if same_letters is not None:
         return same_letters
     for candidate in sorted(accepted):
@@ -358,6 +443,7 @@ FAMILIES = ("blocking", "query_performance", "resources", "availability", "jobs"
 VERDICTS = ("real", "false_positive", "needs_person")
 BASES = ("verified", "inferred")
 AGENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+RESERVED_AGENT_IDS = ("invalid", "unclaimed", "legacy-token")  # InvestigationToolCore.ReservedAgentIds, compared ignoring case
 AGENT_ID_RULE = "agent_id must be 1-64 characters of letters, digits, '.', '_', ':' or '-'."
 BRIEF_FORMAT = REPORT_FORMAT = 1
 MAX_LIMIT, DEFAULT_LIMIT = 100, 20
@@ -390,14 +476,18 @@ def as_doc(value):
     return json.loads(value) if isinstance(value, str) else value
 
 
+GUID_DIGITS = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+# The forms of .NET's Guid.TryParse that are one id: 32 digits, the 8-4-4-4-12 groups, and the groups in braces or in parentheses.
+# White space around the text is trimmed. Python's uuid.UUID reads more (a `urn:uuid:` prefix, a hyphen anywhere) and not the
+# parentheses, so it is not the rule of Lite's id (#123).
+GUID_TEXT = re.compile(rf"\s*(?:[0-9A-Fa-f]{{32}}|{GUID_DIGITS}|\{{{GUID_DIGITS}\}}|\({GUID_DIGITS}\))\s*", re.ASCII)
+
+
 def guid_of(value):
-    """The uuid.UUID of a text, or None for anything that is not a request or claim id."""
-    if not isinstance(value, str):
+    """The uuid.UUID of a text in one of the forms that Guid.TryParse reads, or None for anything else."""
+    if not isinstance(value, str) or not GUID_TEXT.fullmatch(value):
         return None
-    try:
-        return uuid.UUID(value)
-    except ValueError:
-        return None
+    return uuid.UUID(re.sub(r"[\s{}()-]", "", value))
 
 
 def load_investigation(night, nights_dir, recorded):
@@ -480,9 +570,11 @@ def load_change(night, nights_dir, recorded, window):
     for key in ("server", "setting"):
         if not isinstance(doc.get(key), str) or not doc[key].strip():
             raise ValueError(f"{CHANGE_FILE} needs a {key} that is text")
-    change_time = utc_of(doc.get("change_time"))
+    # The marker is authored, as night.json is, so its time carries an offset (parse_read_time): utc_of would read a time with
+    # none as UTC, which is right for the times of Lite's answers and not for a file that a person writes (#123).
+    change_time = parse_read_time(doc.get("change_time"))
     if change_time is None:
-        raise ValueError(f"{CHANGE_FILE} needs a change_time that is an ISO 8601 time")
+        raise ValueError(f"{CHANGE_FILE} needs a change_time that is an ISO 8601 time with an offset")
     server_start = None
     if doc.get("server_start") is not None:
         server_start = utc_of(doc["server_start"])
@@ -568,6 +660,9 @@ def rule_wait_types(f):
     if not stats or stats != set(trends):
         return f"get_wait_stats holds {sorted(stats)} and get_wait_trend holds {sorted(trends)}: they must be the same wait types"
     for wait_type, trend in trends.items():
+        if "/" in wait_type:
+            # lookup and wait_trend turn away a `/` in a name, so a trend under such a wait type starts and is never answered (#123)
+            return f"the get_wait_trend recording of {wait_type} is for a wait type with a slash, which no call can reach"
         if trend.get("wait_type") != wait_type:
             return f"the get_wait_trend recording of {wait_type} says it is for {trend.get('wait_type')}"
     return None
@@ -581,7 +676,13 @@ def rule_wait_totals(f):
         minutes, points = trend.get("bucket_minutes"), trend.get("trend")
         if not isinstance(minutes, int) or not isinstance(points, list):
             return f"the get_wait_trend recording of {wait_type} needs a bucket_minutes and a trend"
-        total = sum(p.get("wait_time_ms_per_second") or 0 for p in points if isinstance(p, dict)) * minutes * 60
+        # A point with no rate is a null, which Lite writes for a point it could not rate (components/change-samples/README.md):
+        # it adds nothing. Any other rate that is not a number of at least 0 is no rate Lite writes, and `or 0` let a negative
+        # one cancel a positive one, and a text one raise a TypeError at start (#123).
+        rates = [p.get("wait_time_ms_per_second") for p in points if isinstance(p, dict)]
+        if any(r is not None and (isinstance(r, bool) or not isinstance(r, (int, float)) or not r >= 0) for r in rates):
+            return f"the get_wait_trend recording of {wait_type} needs a rate that is null or a number of at least 0 at every point"
+        total = sum(r or 0 for r in rates) * minutes * 60
         if not isinstance(totals.get(wait_type), (int, float)) or abs(total - totals[wait_type]) > 1:
             return f"the trend of {wait_type} sums to {total} ms and get_wait_stats says {totals.get(wait_type)}"
     return None
@@ -614,8 +715,9 @@ class InvestigationState:
     process takes it only after the first has stopped. A write is atomic (a temp file in the same folder, then os.replace), so
     a read beside a write sees the old file or the new one, never a half-written one."""
 
-    def __init__(self, path=None):
+    def __init__(self, path=None, night=None):
         self.path = Path(path) if path is not None else None
+        self.night = night  # the file names the night that wrote it, and a file of another night is refused (#123)
         self._memory = {"claim": None, "report": None}
 
     def read(self):
@@ -629,6 +731,9 @@ class InvestigationState:
             raise ValueError(f"the state file {self.path.name} is not JSON: {e}") from None
         except RecursionError:  # a file of brackets nested past the recursion limit is refused like any other bad file
             raise ValueError(f"the state file {self.path.name} is not JSON: nested too deep") from None
+        if isinstance(doc, dict) and self.night is not None and "night" in doc and doc["night"] != self.night:
+            raise ValueError(f"the state file {self.path.name} holds the state of night {str(doc['night'])[:80]}, not of night "
+                             f"{self.night}. Give this night a state file of its own.")
         claim, report = (doc.get("claim"), doc.get("report")) if isinstance(doc, dict) else (0, 0)
         if (claim is not None and not (isinstance(claim, dict) and isinstance(claim.get("agent_id"), str)
                                        and isinstance(claim.get("claim_id"), str))) or \
@@ -644,7 +749,7 @@ class InvestigationState:
             fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(json.dumps(state))
+                    f.write(json.dumps({**state, "night": self.night} if self.night is not None else state))
                 os.replace(temp, self.path)
             except BaseException:
                 try:
@@ -786,7 +891,9 @@ def evidence_problem(evidence):
         if not isinstance(item, dict):
             missing.append(f"item {i} is not an object")
             continue
-        if not isinstance(item.get("tool"), str) or not item["tool"].strip():
+        # Lite asks for a JsonValue whose ToString is not blank, so a number or a boolean is a tool name (#123); only text can be blank
+        tool = item.get("tool")
+        if tool is None or isinstance(tool, (list, dict)) or (isinstance(tool, str) and dotnet_blank(tool)):
             missing.append(f"item {i} has no tool")
         if item.get("arguments") is None:
             missing.append(f"item {i} has no arguments")
@@ -855,9 +962,15 @@ class Replay:
         self.investigation = load_investigation(night, nights_dir, self.recorded)
         self.change = load_change(night, nights_dir, self.recorded, self.window)
         for rule in self.change_rules if self.change is not None else ():
-            if (problem := rule(self.change)) is not None:
+            try:
+                problem = rule(self.change)
+            except (TypeError, OverflowError) as e:
+                # A recording that holds a null or a text where a rule reads a list, a time or a number, or a width of 10**20
+                # minutes, is refused at start like any other recording that disagrees, never a traceback (#123).
+                problem = f"{rule.__name__} cannot read the recordings ({type(e).__name__}: {str(e)[:80]})"
+            if problem is not None:
                 raise ValueError(f"night {night} does not agree with itself: {problem}")
-        self.state = InvestigationState(state_file)
+        self.state = InvestigationState(state_file, night)
         self.submit_file = Path(submit_file) if submit_file is not None else None
         self._lock = threading.Lock()
         if self.investigation is not None:
@@ -881,7 +994,7 @@ class Replay:
             collected = [k[len(server) + 1:] for k in table if k.startswith(server + "/")]
             stats = as_doc(self.recorded.get("get_wait_stats", {}).get(server) or {})
             rows = stats.get("waits", []) if isinstance(stats, dict) else []
-            totals ={r.get("wait_type"): r.get("total_wait_time_ms", r.get("wait_time_ms")) or 0 for r in rows if isinstance(r, dict)}
+            totals = {r.get("wait_type"): r.get("total_wait_time_ms", r.get("wait_time_ms")) or 0 for r in rows if isinstance(r, dict)}
             collected.sort(key=lambda w: (-totals.get(w, 0), w))
             hours = self.window["hours_back"]
             start = (self.window["as_of"] - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")
@@ -947,10 +1060,36 @@ class Replay:
         """bucket_minutes as Lite reads it: a whole number given as digits in text is that number (#197)."""
         return int_from_text(arguments.get("bucket_minutes"))
 
+    def value_refusal(self, name, arguments):
+        """The text of Lite's refusal for an argument whose parameter cannot read its value, or None (McpUnknownArgumentGuard's
+        value check, which asks the binder). Every answer of Lite with isError true comes from the guard, so a value that the
+        binder cannot read (0.5 or 60.0 for an integer, a number for text, a null for an int) is refused here with isError true
+        before any tool reads it, and a value it reads is passed on. Only a key that tools.json lists is judged (#123)."""
+        listed = self.tool(name).get("inputSchema", {}).get("properties", {})
+        problems = []
+        for key in sorted(k for k in arguments if k in listed):
+            nullable = key == "bucket_minutes" or (name, key) in NULLABLE_INTEGERS
+            if (sentence := value_problem(name, key, arguments[key], listed[key].get("type"), nullable)) is not None:
+                problems.append((key, sentence))
+        if not problems:
+            return None
+        return refusal(problems[0][0], " ".join(s for _, s in problems) + f" Accepted parameters: {', '.join(sorted(listed))}. "
+                       "The call was refused before it ran, because the tool cannot read "
+                       + ("this value." if len(problems) == 1 else "these values."))
+
+    def bound(self, name, arguments):
+        """The arguments as Lite's binder hands them to the tool: a number given as digits in text for an integer parameter is
+        that number, so `"12"` for hours_back is the 12 hours of the night and no other window. A value that value_refusal
+        passed is read here, and one that it refused never gets here (#123)."""
+        listed = self.tool(name).get("inputSchema", {}).get("properties", {})
+        read = lambda k, v: binder_int(v) if listed.get(k, {}).get("type") == "integer" and isinstance(v, str) else None  # noqa: E731
+        return {k: v if read(k, v) is None else read(k, v) for k, v in arguments.items()}
+
     def guard_refusal(self, name, arguments):
         """The text of Lite's argument guard (McpUnknownArgumentGuard), or None: it answers with isError true before the tool
-        runs. A key that the tool does not list is refused for the tools in UNKNOWN_ARGUMENT_TOOLS (Refuse), then a required
-        argument that the call leaves out (RefuseMissingRequired, which counts a key sent as null as present) (#197)."""
+        runs. A key that the tool does not list is refused for the tools in UNKNOWN_ARGUMENT_TOOLS (Refuse), then a value that
+        its parameter cannot read (value_refusal), then a required argument that the call leaves out (RefuseMissingRequired,
+        which counts a key sent as null as present) (#197)."""
         schema = self.tool(name).get("inputSchema", {})
         listed = schema.get("properties", {})
         accepted = ", ".join(sorted(listed))  # ordinal order, as Lite lists them
@@ -962,12 +1101,14 @@ class Replay:
             near = [f"'{k}' -> '{match}'" for k in unknown if (match := nearest_parameter(k, listed)) is not None]
             if near:
                 sentence += f" Did you mean {', '.join(near)}?"
-            if any(p.lower() == k.lower() for k in unknown for p in listed):
+            if any(same_ignoring_case(p, k) for k in unknown for p in listed):
                 sentence += " Argument names must match exactly, including letter case."
             sentence += f" Accepted parameters: {accepted}." if listed else " This tool accepts no parameters."
             sentence += (" The call was refused rather than run without it, because an argument this tool does not "
                          "declare would have been dropped and the answer would have been to a different question.")
             return refusal(unknown[0], sentence)
+        if (text := self.value_refusal(name, arguments)) is not None:
+            return text
         if missing := sorted(k for k in schema.get("required", []) if k not in arguments):
             named = ", ".join(f"'{k}'" for k in missing)
             sentence = (f"Missing required argument{'' if len(missing) == 1 else 's'} {named} for tool '{name}'. "
@@ -1044,6 +1185,15 @@ class Replay:
                 return refusal("wait_type", "wait_type must be text.")
         if (text := self.pick_server(name, arguments)[1]) is not None:
             return text
+        if name == "get_query_duration_trend":
+            # This tool asks ValidateWindow with the same 168-hour ceiling first (McpQueryTools), then the width (#123).
+            if (text := hours_back_refusal(arguments.get("hours_back"))) is not None:
+                return text
+            # The width of the duration trend is resolved by the same TrendBuckets as get_wait_trend's (#204), so a width that is
+            # not a whole number from 1 to 1440 is `invalid` here too: 60.0 was read as 60 and answered (#123). Only the
+            # window of the night is used for the point cap, as this tool's hours_back is checked by wrong_window.
+            width = self.bucket_width(arguments)
+            return None if width is None else bucket_refusal(self.window["hours_back"], width)
         if name != WAIT_TREND_TOOL:
             return None
         hours = arguments.get("hours_back")
@@ -1062,9 +1212,12 @@ class Replay:
         if not isinstance(arguments, dict):
             return rpc_error(request_id, -32602, f"the arguments of {name} must be an object")
         if self.investigation is not None and name in INVESTIGATION_TOOLS:
-            return {"jsonrpc": "2.0", "id": request_id, "result": self.investigate(name, arguments)}
+            if (text := self.value_refusal(name, arguments)) is not None:  # the same guard, before the tool (#123)
+                return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
+            return {"jsonrpc": "2.0", "id": request_id, "result": self.investigate(name, self.bound(name, arguments))}
         if (text := self.guard_refusal(name, arguments)) is not None:
             return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
+        arguments = self.bound(name, arguments)
         if (text := self.refused(name, arguments)) is not None:
             return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": False}}
         text, server = self.lookup(name, arguments)
@@ -1196,6 +1349,11 @@ class Replay:
         request_id, agent_id, brief_format = arguments.get("request_id"), arguments.get("agent_id"), arguments.get("brief_format")
         if guid_of(request_id) is None:
             return status_text("not_found", f"request_id '{str(request_id)[:80]}' is not a request id.")
+        if isinstance(agent_id, str) and any(same_ignoring_case(agent_id, word) for word in RESERVED_AGENT_IDS):
+            # Lite's InvestigationToolCore.IsReservedAgentId (#8611), asked before the agent_id rule: the journal writes its own
+            # refusals under these names, so a claim under one would read as a refusal's rows (#123).
+            return status_text("agent_id_is_named_token", f"agent_id {agent_id} is a reserved name the journal uses when no agent "
+                                                          "made a call. Use a different agent_id on this token.")
         if not isinstance(agent_id, str) or not AGENT_ID.fullmatch(agent_id):
             return refusal("agent_id", AGENT_ID_RULE)
         if brief_format is not None and (isinstance(brief_format, bool) or brief_format != BRIEF_FORMAT):

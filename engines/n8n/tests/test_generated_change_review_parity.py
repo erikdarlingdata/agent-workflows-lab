@@ -25,7 +25,7 @@ Schedule) with the webhook path and key, the switched off hourly schedule, the L
 the CR5 start at the schedule trigger, which sends the trigger `schedule` and the start of the hour to the run window and start_run
 (a schedule start has no body, so the walk gives the run window the replay's window_end, and the gate input step gets the collectors of config.json from the export); the attempts of a takeover that the note step
 sends to finish_step; and a claim that answers bad_input. The export has one start_run node, so the three cases of SCHEDULED reach it
-by different stops, where the hand export had three. The refusals of the ledger are not cases here: they are rows of parity.json (#147), so every engine runs them.
+by different stops. The refusals of the ledger are not cases here: they are rows of parity.json (#147), so every engine runs them.
 
 What the offline run does not show: the export reads the nodes of a loop body as `$("X").item` inside a try and catch, with no check of
 the run index, so it relies on n8n pairing `.item` with the current pass of the loop. The offline harness models that pairing only in

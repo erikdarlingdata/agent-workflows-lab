@@ -114,6 +114,18 @@ class WaitTrendOnEveryNight(unittest.TestCase):
         self.assertEqual(got["hints"]["collected_wait_types"], [w["wait_type"] for w in sorted(stats, key=lambda w: -w["wait_time_ms"])])
         self.assertIn(f"lists the {len(stats)} that do have data", got["message"])
 
+    def test_the_empty_answer_orders_by_wait_time_ms_when_a_night_records_no_total_wait_time_ms(self):
+        """The standard night's rows carry wait_time_ms. With the heaviest wait type the last one by name, the order of the list
+        is the totals' and not the names' (a list that read no total at all would be in name order) (#123)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            nights = Plants.edited_nights(tmp, "lab-night-1", "get_wait_stats", lambda doc: [
+                w.update(wait_time_ms=1000 * (i + 1)) for i, w in enumerate(sorted(doc["lab-b"]["waits"], key=lambda w: w["wait_type"]))])
+            lite = Running(self.replay_class("lab-night-1", nights))
+            self.addCleanup(lite.close)
+            names = sorted(w["wait_type"] for w in read(Path(nights) / "lab-night-1", "get_wait_stats")["lab-b"]["waits"])
+            got, _ = lite.call(TOOL, {"server_name": "lab-b", "wait_type": "NO_SUCH_WAIT", **self.window("lab-night-1")})
+            self.assertEqual(got["hints"]["collected_wait_types"], names[::-1])
+
     def test_a_wait_type_with_a_slash_has_no_recording_and_a_long_one_is_cut_in_the_empty_answer(self):
         lite = self.lite("lab-change-1")
         window = self.window("lab-change-1")
@@ -180,12 +192,22 @@ class WaitTrendOnEveryNight(unittest.TestCase):
                 self.assertEqual(got["bucket_minutes"], width)
             with self.subTest(night=night, case="that width named gives the same answer"):
                 self.assertEqual(lite.call(TOOL, {**call, "bucket_minutes": width}), lite.call(TOOL, call))
-            for bad in (0, -5, 1441, 2.5, "five", "5 ", "5.0", "", "1441", True):
+            for bad in (0, -5, 1441, "1441"):
                 with self.subTest(night=night, bucket_minutes=bad):
                     got, is_error = lite.call(TOOL, {**call, "bucket_minutes": bad})
                     self.assertFalse(is_error)
                     self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
                     self.assertIn("Must be between 1 and 1440", got["message"])
+            # A width that the binder cannot read (a fraction, a word, text with a blank or a decimal point, a flag) never reaches
+            # the tool: Lite's argument guard refuses it with isError true, and says what the parameter takes (#123).
+            for bad in (2.5, "five", "5 ", "5.0", "", True):
+                with self.subTest(night=night, bucket_minutes=bad, case="the argument guard"):
+                    got, is_error = lite.call(TOOL, {**call, "bucket_minutes": bad})
+                    self.assertTrue(is_error)
+                    got = json.loads(got)
+                    self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
+                    self.assertIn("Argument 'bucket_minutes' for tool 'get_wait_trend' takes a whole number of minutes with no decimal point",
+                                  got["message"])
             with self.subTest(night=night, case="a width that is not the one the night holds"):
                 text, is_error = lite.call(TOOL, {**call, "bucket_minutes": width * 2})
                 self.assertTrue(is_error)

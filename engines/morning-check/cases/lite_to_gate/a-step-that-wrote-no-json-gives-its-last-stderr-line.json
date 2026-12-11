@@ -1,5 +1,5 @@
 {
- "description": "A step that wrote no JSON object leaves its reason on stderr, which the runner gives back as stderr_tail. The failed read carries the last line of it that is not blank, as the hand graph does (#702, #192).",
+ "description": "A step that wrote no JSON object leaves its reason on stderr, which the runner gives back as stderr_tail. The failed read carries the last line of it that is not blank, as step_records.failed_log does (#702, #192).",
  "input": {
   "server": "test-server-1",
   "window_end": "2026-01-15T06:00:00Z",

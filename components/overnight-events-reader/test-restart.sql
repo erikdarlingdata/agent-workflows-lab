@@ -3,7 +3,7 @@ Restart test for overnight-events-reader. Run it after install.sql, in the
 database named AgentWorkflowsLab, as a sysadmin of a throwaway test instance,
 and run it last: it stops and starts system_health, so the deadlocks from
 before the restart are no longer covered for any window that starts before it.
-It refuses any other database name. plant_defects.py runs it only for a plant of its restart kind (plants 86 to 89), last in a full run.
+It refuses any other database name. plant_defects.py runs it only for a plant of its restart kind (plants 86 to 91), last in a full run.
 
 A restart of system_health keeps its old event files, so the oldest event they
 hold is from before the restart, and only the start of the session shows the
@@ -554,9 +554,9 @@ SELECT
         answers not_collected for it when that @since is before the start (the session did not
         run then). So the clock has to be at least 1 second plus the bound past the start
         read here (the reader's start can differ from this one by the bound), with 100 ms to
-        spare, before that call. The wait here was a 2 second WAITFOR, a timer wait that can
-        end early by the clock where the tick count gains on it (#17): with it at 0 a correct
-        reader failed restart 2 with 51207, not_collected. The loop reads SYSUTCDATETIME(), the
+        spare, before that call. A single 2 second WAITFOR here would be a timer wait that can
+        end early by the clock where the tick count gains on it (#17), and a correct reader then
+        fails restart 2 with 51207, not_collected. The loop reads SYSUTCDATETIME(), the
         clock the reader takes its now from, so a wait that ends early only goes round again.
         The calls of restart 1 and 1b after it only add time.
         */
@@ -694,11 +694,11 @@ SELECT
         future"), and this @since is 400 ms (1650 ms where the bound is 1500) after the
         start, so the clock has to be past it before the call. The wait before restart 1 (1100 ms
         plus the bound past the start) already covers it, and this loop is the guard that stays if
-        either offset changes. Before that wait existed, the only time spent was the 2 second
-        WAITFOR, a timer wait, and the three calls of restart 1. On the Linux build of the CI
-        container the tick count can run ahead of the clock (the gain of the INFO line), and in
-        a CI run with a gain of about 55 s the window started 1650 ms after the start and this call
-        read precondition, so it came before the clock was past @since_case (run 48332404806).
+        either offset changes. Without that wait the only time spent would be the three calls of
+        restart 1. On the Linux build of the CI container the tick count can run ahead of the
+        clock (the gain of the INFO line), and with a gain of about 55 s the window starts
+        1650 ms after the start and this call reads precondition, because it comes before the
+        clock is past @since_case (run 48332404806).
         The window is placed from @window_base (#17), so where the start read here is late
         (900 ms or more late in the second pass, and in a repro of #17), the window is still no later than
         the first file of the new run plus 1600 ms, which is past the start the reader reads and
@@ -806,6 +806,98 @@ SELECT
             END;
 
             RAISERROR(N'PASS restart 1c: a window that starts 100 ms after the start the reader states is covered from @since', 0, 1) WITH NOWAIT;
+
+            /*
+            Restart 1c2 (#123): a window between the start and the start plus 100 ms. Restart 1c puts
+            its window exactly 100 ms after the start, so a reader that compares @since with the
+            start plus 100 ms reads it covered, as the right reader does (plant 90). A window 50 ms
+            after the start is before the start plus 100 ms, and after the start, so it is covered
+            from @since by the right reader and not_collected by that one. The start is read twice by
+            the reader a few milliseconds apart and does not move later in that time (as for 1c).
+            */
+            SELECT
+                @since_case = DATEADD(MILLISECOND, 50, @covered_from);
+
+            SELECT
+                @s = CONVERT(nvarchar(30), @since_case, 126) + N'Z';
+
+            EXECUTE dbo.overnight_events_reader
+                @since = @s,
+                @output = 'none',
+                @result_json = @r OUTPUT;
+
+            IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') NOT IN ('ok', 'empty')
+            OR TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23)) <> @since_case
+            BEGIN
+                SELECT
+                    @fail_message =
+                        N'restart: a window that starts 50 ms after the start the reader states (' +
+                        REPLACE(CONVERT(varchar(23), @covered_from, 121), ' ', 'T') +
+                        N'+00:00) was not ok or empty from @since. status ' +
+                        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
+                        N', covered_from ' +
+                        ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
+                        N'.';
+
+                THROW 51216, @fail_message, 1;
+            END;
+
+            RAISERROR(N'PASS restart 1c2: a window that starts 50 ms after the start the reader states is covered from @since', 0, 1) WITH NOWAIT;
+
+            /*
+            Restart 1e (#123): a window that starts before the oldest event of the files, which is
+            from the run before the restart. The reader answers not_collected from the oldest event
+            there, and the restart leaves a hole after it, so the answer is covered from the start of
+            the restarted session, as for the windows of restart 1 and never from the old event
+            (plant 91). The window is 1 second before the oldest event, which is more than 1 second
+            before the start since the restart is issued after the oldest event.
+            */
+            IF @sh_oldest < DATEADD(DAY, -30, SYSUTCDATETIME())
+            BEGIN
+                RAISERROR(N'SKIP restart 1e: system_health on this server reaches back more than 30 days, so no valid @since starts before its oldest event', 0, 1) WITH NOWAIT;
+            END;
+            ELSE
+            BEGIN
+                SELECT
+                    @since_case = DATEADD(SECOND, -1, @sh_oldest);
+
+                SELECT
+                    @s = CONVERT(nvarchar(30), @since_case, 126) + N'Z';
+
+                EXECUTE dbo.overnight_events_reader
+                    @since = @s,
+                    @output = 'none',
+                    @result_json = @r OUTPUT;
+
+                SELECT
+                    @covered_from = TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23));
+
+                IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
+                OR @covered_from IS NULL
+                OR ABS(DATEDIFF_BIG(MILLISECOND, @covered_from, @started_utc)) > @bound_ms
+                OR @covered_from < DATEADD(MILLISECOND, -50, @issued_utc)
+                OR @covered_from < DATEADD(MILLISECOND, -50, @first_utc)
+                OR ISNULL(JSON_VALUE(@r, '$.status'), '') IN ('ok', 'empty')
+                BEGIN
+                    SELECT
+                        @fail_message =
+                            N'restart: a window that starts before the oldest event of the files, from the run before the restart, was not not_collected from the restart. status ' +
+                            ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), N'(none)') +
+                            N', covered_from ' +
+                            ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), N'(none)') +
+                            N', oldest event ' +
+                            REPLACE(CONVERT(varchar(23), @sh_oldest, 121), ' ', 'T') +
+                            N'+00:00, restart ' +
+                            REPLACE(CONVERT(varchar(23), @started_utc, 121), ' ', 'T') +
+                            N'+00:00, issued ' +
+                            REPLACE(CONVERT(varchar(23), @issued_utc, 121), ' ', 'T') +
+                            N'+00:00.';
+
+                    THROW 51217, @fail_message, 1;
+                END;
+
+                RAISERROR(N'PASS restart 1e: a window that starts before the oldest event of the files, from the run before the restart, is not_collected from the restart', 0, 1) WITH NOWAIT;
+            END;
         END;
 
         SELECT

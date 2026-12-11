@@ -87,7 +87,7 @@ def never_error_problems(export):
 
 
 def call_problems(export):
-    """The runner call and the Lite read, as the hand export has them: URL, credential, and the key header."""
+    """The runner call and the Lite read: URL, credential, and the key header."""
     problems = []
     for node in export["nodes"]:
         if node["type"] == "n8n-nodes-base.httpRequest":
@@ -236,7 +236,7 @@ def gate_problems(export):
     if len(rows) != 1 or c["combinator"] != "and":
         problems.append(f"{RESUME} is not one condition")
     elif rows[0]["leftValue"] != RESUME_CONDITION["leftValue"] or rows[0]["operator"] != RESUME_CONDITION["operator"]:
-        problems.append(f"{RESUME} does not read what the Resume? of the hand export reads")
+        problems.append(f"{RESUME} does not read what RESUME_CONDITION reads")
     ways = [[t["node"] for t in way] for way in export["connections"].get(RESUME, {}).get("main", [])]
     if ways != [[ACCEPTED], [REFUSED]]:
         problems.append(f"{RESUME} does not lead true to the accepted answer and false to the refused answer, and nowhere else")
@@ -244,7 +244,7 @@ def gate_problems(export):
 
 
 def refused_loop_problems(export):
-    """The 403 answer goes back to the wait and nowhere else, so a refused claim leaves the run waiting (as the hand export does)."""
+    """The 403 answer goes back to the wait and nowhere else, so a refused claim leaves the run waiting."""
     names = nodes_of(export)
     problems = []
     if names[REFUSED]["type"] != "n8n-nodes-base.respondToWebhook" or names[REFUSED]["parameters"].get("options") != {"responseCode": 403}:
@@ -404,7 +404,8 @@ APPROVAL_NODES = {"Approval wanted?", "Wait state", "Wait for approval", "decide
 
 
 def stop_ends_problems(export, start):
-    """A stop that goes through Finish run (`start` is its Set) ends the run there, as the hand export ends at "Report not written".
+    """A stop that goes through Finish run (`start` is its Set) ends the run there, with no check, decide or fix after it (the
+    parity row stop-write).
     The ledger answers continue true for a finish_run that records failed, so "Run stopped?" ends the run, and no node of the
     approval runs. A run that had no stop still goes on to the approval."""
     names, problems = nodes_of(export), []
@@ -446,7 +447,7 @@ SIGNED_ROWS = {
     "requests": ("={{ " + AFTER + "?.output?.requests }}", "array"),
     "jwt_payload": ("={{ $('Check resume').last().json.output?.jwt_payload }}", "object"),
     "authorization": (f"={{{{ {LAST}.headers.authorization ?? ('Bearer ' + (typeof {LAST}.body === 'string' ? JSON.parse({LAST}.body) : {LAST}.body).token) }}}}", "string"),
-    # GW26: all five keys of decide on every path (the hand graph and the Windmill decide input send them)
+    # GW26: all five keys of decide on every path (the interpreter and the Windmill decide input send them)
     "resume_check": ("={{ $('Check resume').last().json.output ?? null }}", "object"),
     "wait_ran_out": ("={{ false }}", "boolean"),
 }
@@ -469,7 +470,7 @@ APPROVAL_WIRES = {"Approval wanted?": [["Wait state"], ["No approval to wait for
 
 
 def approval_problems(export):
-    """The wait, the check of an answer and the two inputs of decide, as the hand export wires and fills them: the check is fed by
+    """The wait, the check of an answer and the two inputs of decide, as the generator wires and fills them: the check is fed by
     Answer came? (true) alone, the signed input only by the accepted answer, the input with no answer only by Answer came? (false),
     and decide by those two inputs and nothing else. The rows of each node are written out whole (#521, #576)."""
     names, problems = nodes_of(export), []
@@ -901,7 +902,7 @@ class Rules(unittest.TestCase):
     def test_every_connection_names_a_node_and_every_node_is_fed(self):
         self.assertEqual(wired_problems(EXPORT), [])
 
-    def test_the_approval_gate_reads_what_the_hand_export_reads_and_a_refusal_loops_back_to_the_wait(self):
+    def test_the_approval_gate_reads_the_resume_condition_and_a_refusal_loops_back_to_the_wait(self):
         self.assertEqual(gate_problems(EXPORT), [])
         self.assertEqual(refused_loop_problems(EXPORT), [])
         self.assertEqual(RESUME_CONDITION["leftValue"], "={{ $json.output?.continue === true }}")
@@ -935,8 +936,8 @@ class Rules(unittest.TestCase):
         self.assertEqual((names["write"]["maxTries"], names["write"]["waitBetweenTries"]), (3, 2000))
 
     def test_a_failed_report_write_ends_the_run_after_finish_run_and_no_node_of_the_approval_runs(self):
-        # the ledger answers continue true for a finish_run that records failed, so only Run stopped? ends the run there (the hand export
-        # ends at "Report not written", and the parity row stop-write has no check, decide or fix after finish_run)
+        # the ledger answers continue true for a finish_run that records failed, so only Run stopped? ends the run there (the
+        # parity row stop-write has no check, decide or fix after finish_run)
         self.assertEqual(report_stop_problems(EXPORT), [])
         reached = walk(EXPORT, "write, stop", choosing({"Finish run, continued?": 0, "Run stopped?": 0}))
         self.assertIn("Finish run", reached)
@@ -964,7 +965,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(item_read_problems(EXPORT), [])
         self.assertGreaterEqual(sum(1 for e, _, _ in entries_of(DOC) if "for_each" in e), 5)
 
-    def test_the_check_of_an_answer_and_the_two_inputs_of_decide_are_wired_and_filled_as_the_hand_export_has_them(self):
+    def test_the_check_of_an_answer_and_the_two_inputs_of_decide_are_wired_and_filled_by_the_generator(self):
         self.assertEqual(approval_problems(EXPORT), [])
         self.assertEqual(fed_by(EXPORT, "decide"), [NO_ANSWER, SIGNED])
 
@@ -1778,7 +1779,7 @@ class Plants(unittest.TestCase):
                      size_refusal_problems):
             self.assertIn(rule, rules, rule.__name__)
 
-    def test_the_webhook_list_of_the_hand_test_names_the_generated_export(self):
+    def test_the_webhook_list_of_n8n_rules_names_the_generated_export(self):
         self.assertIn(FILE, n8n_rules.EXPORTS)
 
 

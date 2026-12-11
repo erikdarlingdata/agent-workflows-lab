@@ -1,0 +1,12 @@
+{
+  "description": "window_hours is 1000000000000, a whole number above 24 that reaches back past year 1 from any as_of (#123). timedelta cannot hold it, and the step stopped with error (OverflowError). It stops with precondition and one reason.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 1000000000000, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": null, "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": null, "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": null, "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "precondition", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1, "reasons_contain": ["before year 1"]}
+}

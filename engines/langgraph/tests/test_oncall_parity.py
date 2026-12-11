@@ -1,5 +1,5 @@
 """The parity test of the LangGraph on-call run, case by case: workflows/oncall.json through engines/langgraph/interpreter.py.
-The hand graph of #126 part 7 (engines/langgraph/oncall.py) is gone (#148 part 9); the reference is the driver.
+The reference is the driver.
 
     python engines/langgraph/tests/test_oncall_parity.py [--case <name>] [--plants | --plant <name>]
 
@@ -357,9 +357,10 @@ THREAD_CASE = "thread-check"
 # --thread values that interpreter.main refuses (not 1 to 40 letters and digits: run_window.py's rule for the execution id of
 # $run_key) and that it takes. U+017F and U+212A fold to s and k under re.IGNORECASE, so they must stay refused. An ISO
 # timestamp, "a-b" and "a:b" are ids that the run key rule of the ledger step takes and the execution id rule refuses (PR 262
-# round 1): a rule widened to `[A-Za-z0-9._:-]` takes them.
+# round 1): a rule widened to `[A-Za-z0-9._:-]` takes them. "a_b" is letters, digits and an underscore only: a rule widened to
+# `[A-Za-z0-9_]` takes it, and run_window.py's rule for the execution id refuses it (C92.1 of #123).
 THREADS_REFUSED = ["", "poll 1", "poll/1", "a" * 41, "caf" + chr(0xE9), chr(0x17F), chr(0x212A), "poll\n1",
-                   "2026-12-10T06:00:00Z", "a-b", "a:b"]
+                   "2026-12-10T06:00:00Z", "a-b", "a:b", "a_b"]
 THREADS_TAKEN = ["abc", "A1b2", "a" * 40]
 THREAD_STOP = "--thread is the execution id"
 
@@ -569,6 +570,8 @@ CODE_PLANTS = {
     "the thread rule removed": ("interpreter.py", EXECUTION_RULE, 'EXECUTION_ID = re.compile(r".*")', [THREAD_CASE]),
     "the thread rule widened": ("interpreter.py", EXECUTION_RULE, 'EXECUTION_ID = re.compile(r"[A-Za-z0-9._:-]{1,40}")',
                                 [THREAD_CASE]),
+    "the thread rule widened by the underscore": ("interpreter.py", EXECUTION_RULE, 'EXECUTION_ID = re.compile(r"[A-Za-z0-9_]{1,40}")',
+                                                  [THREAD_CASE]),
     "the checkpoint check removed": ("morning_check.py", "    if inside_repo(a.checkpoints):", "    if False:", list(REPO_CASES)),
     # #271: the compare after one of the two steps only, or of the path as written. No expanduser leaves `~` as a folder
     # name of the working folder (caught by `tilde`). No resolve leaves the relative path and the link as written, not under
