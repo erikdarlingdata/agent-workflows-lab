@@ -1,11 +1,18 @@
-"""The reference of the trimmed form of a loop in `in` (#276): project(records, keep, drop).
+"""The reference of the trimmed form of a loop in `in` (#276): project(records, keep, drop, where).
 
 A workflow file may give a step the records of a loop with each record cut down:
-`{"path": <loop id>, "keep": [<name>, ...], "drop": [<dotted path>, ...]}` (check_workflow.py, rule path-in-trim). Every engine
-trims its records its own way (a Python function, the JavaScript of a Windmill flow, an n8n expression), and each engine's test
-compares what it gives with this function on the same records. The rules, which every engine matches byte for byte:
+`{"path": <loop id>, "keep": [<name>, ...], "drop": [<dotted path>, ...], "where": {"field": <dotted path>, "equals": <path>}}`
+(check_workflow.py, rule path-in-trim). Every engine trims its records its own way (a Python function, the JavaScript of a Windmill
+flow, an n8n expression), and each engine's test compares what it gives with this function on the same records. The rules, which
+every engine matches byte for byte:
 
-- `records` that is not a list (null, when the loop did not run) comes back as it is. A record that is not a dict is kept as it is.
+- `records` that is not a list (null, when the loop did not run) comes back as it is, whatever keep, drop and where hold. Without
+  `where`, a record that is not a dict is kept as it is.
+- `where` runs first, and keep and drop cut the records that are left. `where` is `(field_parts, value)`: `field_parts` is the dotted
+  field split into its names, and `value` is what `equals` read in the file (None when it did not resolve). A record stays when it is
+  a dict, the field reaches a string through dicts, and `value` is a string equal to it. The test is exact string equality: no case
+  folding and no trimming. A record that is not a dict stays out, and so does one whose field is missing, is not a string, or is
+  reached through something that is not a dict. When `value` is not a string no record stays and the result is [].
 - `keep` filters the keys of a record, in the record's own order and not keep's, and never adds a key that the record lacks.
 - `drop` removes the last part of each dotted path. A part that is missing, or that is not a dict, changes nothing, and the
   siblings of the removed key stay.
@@ -15,11 +22,30 @@ The input is never changed: each dict along a drop path is copied, and nothing i
 """
 
 
-def project(records, keep=None, drop=None):
-    """The records of a loop cut to the names of keep, then without the paths of drop. See the module text for the rules."""
+def project(records, keep=None, drop=None, where=None):
+    """The records of a loop with those that fail where left out, then cut to the names of keep and without the paths of drop.
+    See the module text for the rules."""
     if not isinstance(records, list):
         return records
+    if where is not None:
+        records = records_where(records, where[0], where[1])
     return [project_record(record, keep, drop) for record in records]
+
+
+def records_where(records, field_parts, value):
+    """The records whose field (the names of field_parts, one inside the other) is a string equal to value. A value that is not a string gives []."""
+    if not isinstance(value, str):
+        return []
+    return [record for record in records if field_equals(record, field_parts, value)]
+
+
+def field_equals(record, field_parts, value):
+    """True when the field is reached through dicts and is a string equal to value, by exact string equality."""
+    for part in field_parts:
+        if not isinstance(record, dict) or part not in record:
+            return False
+        record = record[part]
+    return isinstance(record, str) and record == value
 
 
 def project_record(record, keep, drop):

@@ -55,15 +55,45 @@ INVESTIGATIONS = [
 # What the loop answers when it did not run, or something that is not a list of records: as it is.
 NOT_LISTS = [None, "text", 5, {"a": {"b": 1}}, True]
 LEAVE_OUT = object()
-LOOPS = {"servers": SERVERS, "investigations": INVESTIGATIONS}
+# Records of the loop `logs` (the to_gate of a server keeps those whose row.server is its own): the name as it is, in another case,
+# with a space after it, twice, empty, a number, null, missing, a row that is a string, a list, null, a record that is not an object.
+LOGS = [
+    {"row": {"server": "a", "collector": "x"}, "schedule": {"n": 1}, "log": {"status": "ok"}},
+    {"row": {"server": "b"}, "log": None},
+    {"row": {"server": "A"}, "log": {"status": "ok"}},
+    {"row": {"server": "a "}, "log": "x"},
+    {"row": {"server": "a", "collector": "y"}, "extra": 1},
+    {"row": {"server": ""}},
+    {"row": {"server": 5}},
+    {"row": {"server": None}},
+    {"row": {"collector": "x"}},
+    {"row": "a", "log": 1},
+    {"row": ["a"], "log": 2},
+    {"row": None},
+    {"log": {"status": "stopped"}},
+    "a",
+    None,
+    ["a"],
+    7,
+    {},
+]
+# What `equals` reads: a name that some records have, another case of it, one with a space, empty, a number, null, and nothing at all.
+EQUALS = ["a", "A", "a ", "", "b", "zz", 5, None, LEAVE_OUT]
+LOOPS = {"servers": SERVERS, "investigations": INVESTIGATIONS, "logs": LOGS}
+# Fields the cases of the rules read besides row.server: through a string, a list and null that are not objects, and one name.
+FIELDS = [["row", "server"], ["row", "0"], ["row", "collector"], ["log", "status"], ["row"], ["row", "server", "x"]]
+# keep and drop beside a where: where runs first, so a keep that leaves out the field still gets the records that matched.
+CUTS = [(None, None), (["log"], None), (["row", "log"], ["row.collector"]), (None, ["row.server"])]
 
 
 def trimmed_entries(doc):
-    """(step id, key of the body, the trimmed form) for each key of an `in` of the file that is the trimmed form of a loop."""
+    """(step id, key of the body, the trimmed form) for each key of an `in` of the file that is the trimmed form of a loop, in the
+    list of a part or of the report and in the `do` list of a loop (lite-to-gate's `logs` has a `where`)."""
     found = []
     for e in doc["parts"] + doc["report"]:
-        if isinstance(e.get("in"), dict):
-            found += [(e["id"], key, v) for key, v in e["in"].items() if isinstance(v, dict) and "path" in v]
+        for entry in [e, *e.get("do", ())]:
+            if isinstance(entry.get("in"), dict):
+                found += [(entry["id"], key, v) for key, v in entry["in"].items() if isinstance(v, dict) and "path" in v]
     return found
 
 
@@ -102,9 +132,10 @@ class TrimmedLoopCases(unittest.TestCase):
         cls.node.wait(timeout=10)
         cls.node.stdout.close()
 
-    def evaluate(self, expr, results):
+    def evaluate(self, expr, results, flow_input=None):
         """The body expression and the state afterwards: the body is read first, then the state, so a body that changed the state shows."""
-        self.node.stdin.write(json.dumps({"expr": "({ out: " + expr + ", state: results })", "results": results, "flow_input": {}}) + "\n")
+        self.node.stdin.write(json.dumps({"expr": "({ out: " + expr + ", state: results })", "results": results,
+                                          "flow_input": flow_input or {}}) + "\n")
         self.node.stdin.flush()
         answer = json.loads(self.node.stdout.readline())
         if "threw" in answer:
@@ -131,33 +162,81 @@ class TrimmedLoopCases(unittest.TestCase):
         return results
 
     def problems(self, head=None):
-        """The cases that the trim of the built bodies fails, as texts. `head` is the JavaScript of the trim in its place (a plant)."""
+        """The cases that the trim of the built bodies fails, as texts. `head` is the JavaScript of the trim in its place (a plant).
+        A form with a `where` runs once for each value that `equals` can read (EQUALS: srv.server of the file's loop item)."""
         problems = []
         sets = record_sets()
         for mid, key, form in trimmed_entries(DOC):
             expr = body_of(self.flow, mid)
             if head is not None:
                 expr = expr.replace(BUILDER.TRIM_HEAD, head)
-            for name, records in sets[form["path"]]:
-                label = f"{mid}.{key}: {name}"
-                try:
-                    answer = self.evaluate(expr, self.state(mid, {key: records}))
-                except RuntimeError as threw:
-                    problems.append(f"{label}: threw {str(threw)[:80]}")
-                    continue
-                want = PROJECT(copy.deepcopy(records), form.get("keep"), form.get("drop"))
-                if json.dumps(answer["out"].get(key)) != json.dumps(want):
-                    problems.append(f"{label}: gave {json.dumps(answer['out'].get(key))[:120]}, project gives {json.dumps(want)[:120]}")
-                kept = answer["state"]
-                for part in self.where(mid, key):
-                    kept = kept[part]
-                if json.dumps(kept) != json.dumps(records):
-                    problems.append(f"{label}: the state's records were changed")
+            for equals in (EQUALS if "where" in form else [LEAVE_OUT]):
+                item = {} if equals is LEAVE_OUT else {"server": equals}
+                given = None if equals is LEAVE_OUT else equals
+                where = (form["where"]["field"].split("."), given) if "where" in form else None
+                for name, records in sets[form["path"]]:
+                    label = f"{mid}.{key}: {name}" + (f", equals {equals!r}" if where else "")
+                    try:
+                        answer = self.evaluate(expr, self.state(mid, {key: records}), {"iter": {"value": item}})
+                    except RuntimeError as threw:
+                        problems.append(f"{label}: threw {str(threw)[:80]}")
+                        continue
+                    want = PROJECT(copy.deepcopy(records), form.get("keep"), form.get("drop"), where)
+                    if json.dumps(answer["out"].get(key)) != json.dumps(want):
+                        problems.append(f"{label}: gave {json.dumps(answer['out'].get(key))[:120]}, project gives {json.dumps(want)[:120]}")
+                    kept = answer["state"]
+                    for part in self.where(mid, key):
+                        kept = kept[part]
+                    if json.dumps(kept) != json.dumps(records):
+                        problems.append(f"{label}: the state's records were changed")
+        return problems
+
+    def where_problems(self, head=None):
+        """The rules of `where` beside keep and drop, with fields that the file does not use: TRIM_HEAD (or the plant `head`) called
+        on the records of LOGS and on a value that is not a list, for each field, each value of `equals` and each cut."""
+        problems = []
+        trim = BUILDER.TRIM_HEAD if head is None else head
+        for field in FIELDS:
+            for equals in EQUALS:
+                given = None if equals is LEAVE_OUT else equals
+                for keep, drop in CUTS:
+                    expr = f"{trim}(results.r, {json.dumps(keep)}, {json.dumps([p.split('.') for p in drop or []])}, [{json.dumps(field)}, flow_input.v])"
+                    for name, records in [("logs", LOGS), ("reversed", LOGS[::-1])] + [(f"not a list {i}", v) for i, v in enumerate(NOT_LISTS)]:
+                        label = f"where {'.'.join(field)} equals {equals!r} keep {keep} drop {drop} on {name}"
+                        try:
+                            answer = self.evaluate(expr, {"r": copy.deepcopy(records)}, {} if equals is LEAVE_OUT else {"v": equals})
+                        except RuntimeError as threw:
+                            problems.append(f"{label}: threw {str(threw)[:80]}")
+                            continue
+                        want = PROJECT(copy.deepcopy(records), keep, drop, (field, given))
+                        if json.dumps(answer["out"]) != json.dumps(want):
+                            problems.append(f"{label}: gave {json.dumps(answer['out'])[:120]}, project gives {json.dumps(want)[:120]}")
+                        if json.dumps(answer["state"]["r"]) != json.dumps(records):
+                            problems.append(f"{label}: the state's records were changed")
         return problems
 
     def test_the_trim_of_each_step_of_the_file_equals_project_on_every_set_of_records(self):
-        self.assertEqual(len(trimmed_entries(DOC)), 4)
+        self.assertEqual(len(trimmed_entries(DOC)), 5)
         self.assertEqual(self.problems(), [])
+
+    def test_where_equals_project_on_every_field_value_and_cut(self):
+        self.assertEqual(self.where_problems(), [])
+
+    def test_a_server_with_no_records_gets_an_empty_list_and_the_same_name_twice_keeps_both(self):
+        """Two of the edge cases of the brief: no record of the server gives [], and two for one exact name stay, in their order."""
+        expr = body_of(self.flow, "to_gate")
+        state = {"logs": [{"row": {"server": "a", "collector": "x"}}, {"row": {"server": "b"}}, {"row": {"server": "a", "collector": "y"}}]}
+        got = self.evaluate(expr, state, {"iter": {"value": {"server": "c"}}})
+        self.assertEqual(got["out"]["logs"], [])
+        got = self.evaluate(expr, state, {"iter": {"value": {"server": "a"}}})
+        self.assertEqual([r["row"]["collector"] for r in got["out"]["logs"]], ["x", "y"])
+
+    def test_names_that_differ_only_by_case_each_read_their_own_records(self):
+        expr = body_of(self.flow, "to_gate")
+        state = {"logs": [{"row": {"server": "LAB-A", "n": 1}}, {"row": {"server": "lab-a", "n": 2}}]}
+        for name, n in (("LAB-A", 1), ("lab-a", 2)):
+            got = self.evaluate(expr, state, {"iter": {"value": {"server": name}}})
+            self.assertEqual([r["row"]["n"] for r in got["out"]["logs"]], [n], name)
 
     def test_a_nested_drop_keeps_the_other_keys_of_investigation_output(self):
         want = {"answer": "x", "more": {"tool_data": 1}}
@@ -174,15 +253,29 @@ class TrimmedLoopCases(unittest.TestCase):
     def test_every_expression_of_the_built_flow_is_a_plain_path_or_the_fixed_trim(self):
         exprs = [(m["id"], t["expr"]) for m in walk(self.flow["value"]["modules"]) for t in transforms(m).values() if t["type"] == "javascript"]
         self.assertEqual([(mid, p) for mid, expr in exprs for p in BUILDER.plain_problems(expr)], [])
-        self.assertEqual(sorted(mid for mid, expr in exprs if BUILDER.TRIM_HEAD in expr), ["approvals", "history", "write"])
+        self.assertEqual(sorted(mid for mid, expr in exprs if BUILDER.TRIM_HEAD in expr), ["approvals", "history", "to_gate", "write"])
+
+    def test_the_trim_expression_is_one_expression_with_no_return_or_semicolon(self):
+        for mid in ("approvals", "history", "to_gate", "write"):
+            expr = body_of(self.flow, mid)
+            self.assertNotIn(";", expr, mid)
+            self.assertIsNone(re.search(r"\breturn\b", expr), mid)
 
     def test_the_path_rule_refuses_code_where_the_trim_takes_constants(self):
         head = BUILDER.TRIM_HEAD
-        for expr in [f"({{ a: {head}(results.x, null, []) }})", f"({{ a: {head}(results.x, [\"k\"], [[\"a\", \"b\"]]) }})"]:
+        for expr in [f"({{ a: {head}(results.x, null, [], null) }})", f"({{ a: {head}(results.x, [\"k\"], [[\"a\", \"b\"]], null) }})",
+                     f"({{ a: {head}(results.x, null, [], [[\"row\", \"server\"], flow_input.iter.value?.server]) }})",
+                     f"({{ a: {head}(results.x, [\"k\"], [], [[\"row\", \"server\"], results.y?.z]) }})"]:
             self.assertEqual(BUILDER.plain_problems(expr), [], expr[-80:])
-        for expr in [f"({{ a: {head}(results.x, (() => 1)(), []) }})", f"({{ a: {head}(results.x, null, [(() => 1)()]) }})",
-                     f"({{ a: {head}(results.x.y, null, []) }})", f"({{ a: {head}(results.x, null, [[\"a\", 1]]) }})",
-                     f"({{ a: {head.replace('Array.isArray(r)', 'true')}(results.x, null, []) }})"]:
+        for expr in [f"({{ a: {head}(results.x, (() => 1)(), [], null) }})", f"({{ a: {head}(results.x, null, [(() => 1)()], null) }})",
+                     f"({{ a: {head}(results.x.y, null, [], null) }})", f"({{ a: {head}(results.x, null, [[\"a\", 1]], null) }})",
+                     f"({{ a: {head}(results.x, null, []) }})",
+                     f"({{ a: {head}(results.x, null, [], (() => 1)()) }})",
+                     f"({{ a: {head}(results.x, null, [], [[\"row\", 1], results.y]) }})",
+                     f"({{ a: {head}(results.x, null, [], [[\"row\", \"server\"], (() => 1)()]) }})",
+                     f"({{ a: {head}(results.x, null, [], [[\"row\", \"server\"], \"text\"]) }})",
+                     f"({{ a: {head}(results.x, null, [], [[\"row\", \"server\"], results.y.z]) }})",
+                     f"({{ a: {head.replace('Array.isArray(r)', 'true')}(results.x, null, [], null) }})"]:
             self.assertNotEqual(BUILDER.plain_problems(expr), [], expr[-80:])
 
     def test_a_map_value_that_is_neither_a_constant_nor_a_path_nor_a_trim_still_raises(self):
@@ -202,9 +295,23 @@ class TrimmedLoopCases(unittest.TestCase):
 
     # Each plant breaks one rule in the JavaScript of the trim (old text, new text, the rule). Every plant must fail a case.
     PLANTS = [
-        ("a value that is not a list is as it is", "Array.isArray(r) ? r.map(", "r !== null ? r.map("),
+        ("a value that is not a list is as it is", "Array.isArray(r) ? (", "r !== null ? ("),
         ("a record that is not an object is as it is", "!obj(o) ? o :", "o === null ? o :"),
-        ("the order of the records is kept", "Array.isArray(r) ? r.map(", "Array.isArray(r) ? [...r].reverse().map("),
+        ("the order of the records is kept", ").map((o) => !obj(o) ? o :", ").reverse().map((o) => !obj(o) ? o :"),
+        # where (#276). A tuple of old and new texts is replaced piece by piece.
+        ("where is applied", "(w === null ? r : r.filter(", "(true ? r : r.filter("),
+        ("where runs before keep and drop", "(w === null ? r : r.filter(",
+         "(w === null ? r : r.map((o) => !obj(o) || k === null ? o : Object.fromEntries(Object.entries(o).filter(([x]) => k.includes(x)))).filter("),
+        ("a value of equals that is not a string keeps no record", "typeof w[1] === 'string' && ", ""),
+        ("the test is exact: no case folding", ("w[0].reduce(", " === w[1])).map("),
+         ("String(w[0].reduce(", ").toLowerCase() === w[1].toLowerCase())).map(")),
+        ("the test is exact: no trimming", ("w[0].reduce(", " === w[1])).map("),
+         ("String(w[0].reduce(", ").trim() === w[1].trim())).map(")),
+        ("a field reached through something that is not an object leaves the record out", "obj(c) && ", ""),
+        ("a record whose field is missing is left out", "Object.prototype.hasOwnProperty.call(c, f) ? c[f] : undefined",
+         "Object.prototype.hasOwnProperty.call(c, f) ? c[f] : \"\""),
+        ("the field is read inside the record", "w[0].reduce((c, f) =>", "w[0].slice(1).reduce((c, f) =>"),
+        ("a record whose field is a string equal to equals stays", "=== w[1])).map(", "!== w[1])).map("),
         ("keep filters the keys of the record in its order", "Object.entries(o).filter(([x]) => k.includes(x))",
          "k.filter((x) => Object.prototype.hasOwnProperty.call(o, x)).map((x) => [x, o[x]])"),
         ("keep never adds a key", "Object.entries(o).filter(([x]) => k.includes(x))", "k.map((x) => [x, o[x]])"),
@@ -225,8 +332,11 @@ class TrimmedLoopCases(unittest.TestCase):
 
     def test_each_rule_broken_in_the_trim_fails_a_case(self):
         for rule, old, new in self.PLANTS:
-            self.assertEqual(BUILDER.TRIM_HEAD.count(old), 1, rule)
-            self.assertNotEqual(self.problems(BUILDER.TRIM_HEAD.replace(old, new)), [], rule)
+            planted = BUILDER.TRIM_HEAD
+            for was, now in zip(old, new) if isinstance(old, tuple) else [(old, new)]:
+                self.assertEqual(planted.count(was), 1, rule)
+                planted = planted.replace(was, now)
+            self.assertNotEqual(self.problems(planted) + self.where_problems(planted), [], rule)
 
 
 if __name__ == "__main__":

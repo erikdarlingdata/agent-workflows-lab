@@ -56,14 +56,14 @@ START = "Run by webhook"
 # keys left out of both sides, the reason). The fixture is the interpreter's own run of the same file, so the export differs from
 # it only by what n8n is.
 _FLOAT_RECORDS = ("JS writes a whole number that python wrote as 3.0 as 3, and the body is over twp.LIMIT, so it is kept as its "
-                  "digest, which differs by that form alone: the key that holds the records of the check input and the fix test "
-                  "answers (cost_usd of 0.0) is set aside (its answers are compared as they are)")
+                  "digest, whose sha256 differs by that form alone: the sha256 and the size are read by float_field_problems, on the "
+                  "export's whole body with the fields of FLOAT_FIELDS read back as floats (the scalars of the digest are compared as they are)")
 N8N_DIFFERENCES = {
-    "variants-input-floats": ("morning-check-variants-input", None, ("investigations",), _FLOAT_RECORDS),
-    "approvals-floats": ("morning-check-build-approvals", None, ("investigations",), _FLOAT_RECORDS),
-    "history-floats": ("morning-check-finding-history", None, ("investigations",), _FLOAT_RECORDS),
-    "write-floats": ("morning-check-write-report-with-ledger", None, ("investigations",), _FLOAT_RECORDS),
-    "fixes-records": ("morning-check-write-report", None, ("fix_tests",), _FLOAT_RECORDS),
+    "variants-input-floats": ("morning-check-variants-input", None, (), _FLOAT_RECORDS),
+    "approvals-floats": ("morning-check-build-approvals", None, (), _FLOAT_RECORDS),
+    "history-floats": ("morning-check-finding-history", None, (), _FLOAT_RECORDS),
+    "write-floats": ("morning-check-write-report-with-ledger", None, (), _FLOAT_RECORDS),
+    "fixes-records": ("morning-check-write-report", None, (), _FLOAT_RECORDS),
     "check-input-numbers": ("morning-check-check-input", None, (),
                             "JS writes a whole number that python wrote as 3.0 as 3, so the body of the export is 2 bytes shorter than "
                             "the fixture's and its digest differs: its answer is compared as it is, and its body by check_input_problems "
@@ -71,6 +71,18 @@ N8N_DIFFERENCES = {
     "window-trigger": ("morning-check-run-window", None, ("trigger", "engine"),
                        "the run is by webhook, so trigger is webhook where the fixture's run gives none, and the body names the "
                        "engine (n8n here, langgraph in the fixture)"),
+}
+
+
+# The fields that python wrote as a float and JS writes as an int when the value is whole (cost_usd of 0.0, duration_vs_original of
+# 1.0), by the name of the difference above. Nothing else of the body of these steps is let through: float_field_problems reads each
+# of the five bodies of the night as a whole, and its sha256 must be the fixture's with these fields back as floats (#276, M1).
+FLOAT_FIELDS = {
+    "variants-input-floats": ("cost_usd",),
+    "approvals-floats": ("cost_usd",),
+    "history-floats": ("cost_usd",),
+    "write-floats": ("cost_usd",),
+    "fixes-records": ("duration_vs_original",),
 }
 
 
@@ -372,6 +384,41 @@ def check_input_problems(want_rows, got):
     return problems
 
 
+def floats_back(value, names):
+    """A copy of `value` with each whole number under a key of `names` (at any depth) read back as a float (0 as 0.0)."""
+    if isinstance(value, dict):
+        return {k: (float(v) if k in names and isinstance(v, int) and not isinstance(v, bool) else floats_back(v, names)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [floats_back(v, names) for v in value]
+    return value
+
+
+def float_field_problems(want_rows, got, fields=None):
+    """The bodies of the steps of FLOAT_FIELDS that are a digest in the fixture. The digest's own scalars are compared with the rows, and
+    the sha256 here: the export's whole body with the float fields read back as floats must have the fixture's sha256, so a value that
+    changed, a key added or dropped, or a row digest that is not the digest of its whole body is a problem. A row with no whole body
+    to read is a problem too."""
+    fields = FLOAT_FIELDS if fields is None else fields
+    names = {N8N_DIFFERENCES[n][0]: set(f) for n, f in fields.items()}
+    seen, fixture = {}, {}
+    for r in want_rows:
+        fixture[row_key(r, seen)] = r
+    seen, problems = {}, []
+    for row in twp.with_whole(got["rows"], got):
+        key = row_key(row, seen)
+        want = fixture.get(key)
+        if row["step"] not in names or want is None or not is_digest(want.get("body")):
+            continue
+        whole = row.get("whole")
+        if whole is None:
+            problems.append(f"{key[0]}: {row['step']} body (row {key[2]}) has no whole body to read against the fixture's sha256")
+        elif is_digest(row.get("body")) and row["body"] != twp.shrink(whole):
+            problems.append(f"{key[0]}: {row['step']} body (row {key[2]}) is not the digest of its whole body")
+        elif hashlib.sha256(twp.canon(floats_back(whole, names[row["step"]])).encode("ascii")).hexdigest() != want["body"]["sha256"]:
+            problems.append(f"{key[0]}: {row['step']} body (row {key[2]}) is not the fixture's body with {sorted(names[row['step']])} read as floats")
+    return problems
+
+
 def case_problems(want, got, differences=None, wait_refuses=None, wake_unchecked=None):
     """What differs between a fixture case and a run of the export (GW19 for the rows, the night's own compare for files and ledger).
     `wait_refuses` is the tuple of case names that GW27's difference applies to (WAIT_REFUSES_LATE_CALL by default), and
@@ -386,6 +433,7 @@ def case_problems(want, got, differences=None, wait_refuses=None, wake_unchecked
         want_rows = without_wake_check(want_rows, got_rows)
     problems = twp.order_problems(number_form(want_rows), number_form(got_rows), differences)
     problems += check_input_problems(want["rows"], got)
+    problems += float_field_problems(want["rows"], got)
     problems += twp.run_status_problems(want["rows"], twp.with_whole(got["rows"], got))
     problems += twp.report_problems(got["_whole"])
     # the ledger calls and their answers; the run_status of a finish_run is compared above, by what the ledger step picks from the body
@@ -711,6 +759,34 @@ class Plants(unittest.TestCase):
             self.replant(got, "morning-check-check-input", change)
             with self.subTest(what=what):
                 self.assertTrue([p for p in self.added(want, got) if "check-input" in p])
+
+    def test_a_digested_body_of_a_float_step_that_changed_fails(self):
+        # the five steps of FLOAT_FIELDS are all digests on the night (#276, M1): a value planted in the whole body, a key added, a sha256 of
+        # the fixture flipped, and a row that is no longer the body of its call must each be a problem, as with the old wide keys put back
+        want0, got0 = self.night()
+        steps = {N8N_DIFFERENCES[n][0] for n in FLOAT_FIELDS}
+        for step in sorted(steps):
+            for what in ("a nested value", "an added key", "the fixture's sha256", "the row's sha256"):
+                want, got = copy.deepcopy(want0), copy.deepcopy(got0)
+                if what == "the fixture's sha256":
+                    i = next(n for n, r in enumerate(want["rows"]) if r["step"] == step and is_digest(r["body"]))
+                    sha = want["rows"][i]["body"]["sha256"]
+                    want["rows"][i]["body"]["sha256"] = ("0" if sha[0] != "0" else "1") + sha[1:]
+                elif what == "the row's sha256":
+                    i = next(n for n, r in enumerate(got["rows"]) if r["step"] == step and is_digest(r["body"]))
+                    sha = got["rows"][i]["body"]["sha256"]
+                    got["rows"][i]["body"]["sha256"] = ("0" if sha[0] != "0" else "1") + sha[1:]
+                else:
+                    change = (lambda body: self.first_string_changed(body)[0]) if what == "a nested value" else (lambda body: {**body, "planted": 1})
+                    self.replant(got, step, change)
+                with self.subTest(step=step, what=what):
+                    self.assertTrue([p for p in self.added(want, got) if step in p], "no problem")
+
+    def test_the_float_fields_alone_are_let_through_for_the_five_steps(self):
+        # the whole-valued float is the one difference: the night passes, and the same bodies with the fields left as ints do not
+        want, got = self.night()
+        self.assertEqual(float_field_problems(want["rows"], got), [])
+        self.assertTrue(float_field_problems(want["rows"], got, {n: ("nothing",) for n in FLOAT_FIELDS}))
 
     def test_a_listed_difference_taken_out_of_the_table_fails(self):
         want, got = self.night()
