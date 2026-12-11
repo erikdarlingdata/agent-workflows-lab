@@ -79,7 +79,7 @@ class WaitTrendOnEveryNight(unittest.TestCase):
         self.assertFalse(is_error)
         self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "wait_type"}))
 
-    def test_a_wait_type_the_night_lacks_is_empty_and_a_server_it_lacks_has_no_recording(self):
+    def test_a_wait_type_the_night_lacks_is_empty_and_a_server_it_does_not_list_is_lites_miss(self):
         held = self.trend_nights()
         self.assertEqual(sorted(held), ["lab-change-1", "lab-night-1"], "the nights that hold a wait trend")
         for night, keys in held.items():
@@ -91,9 +91,11 @@ class WaitTrendOnEveryNight(unittest.TestCase):
                     self.assertEqual(got["status"], "empty")
                     self.assertIn("NO_SUCH_WAIT", got["message"])
             with self.subTest(night=night, server="lab-z"):
-                text, is_error = lite.call(TOOL, {"server_name": "lab-z", "wait_type": keys[0][1], **self.window(night)})
-                self.assertTrue(is_error)
-                self.assertIn("no recording of get_wait_trend for server lab-z", text)
+                # a server that list_servers does not list is Lite's server miss, no recording is for a listed one (#123)
+                got, is_error = lite.call(TOOL, {"server_name": "lab-z", "wait_type": keys[0][1], **self.window(night)})
+                self.assertFalse(is_error)
+                self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "server_name"}))
+                self.assertIn("No monitored server matches 'lab-z'", got["message"])
 
     def test_the_empty_answer_is_lites_and_lists_the_wait_types_that_have_data(self):
         """Lite's TrendPayloads.WaitTrendMiss for a wait type the collector stores: its words, and collected_wait_types, the wait
@@ -157,10 +159,10 @@ class WaitTrendOnEveryNight(unittest.TestCase):
                 self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "server_name"}))
                 self.assertEqual(got["message"], "Could not resolve server. server_name is required because 5 servers are "
                                  "monitored. Available servers:\nlab-a\nlab-b\nlab-c\nlab-d\nlab-e")
-        # a server that is named but the night lacks is still a call with no recording
-        text, is_error = many.call("get_wait_stats", {**self.window("lab-night-1"), "server_name": "lab-z"})
-        self.assertTrue(is_error)
-        self.assertIn("no recording of get_wait_stats for server lab-z", text)
+        # a server that is named but the night does not list is Lite's server miss (#123)
+        got, is_error = many.call("get_wait_stats", {**self.window("lab-night-1"), "server_name": "lab-z"})
+        self.assertFalse(is_error)
+        self.assertIn("No monitored server matches 'lab-z'", got["message"])
 
     def test_the_rows_of_each_wait_type_sum_to_its_get_wait_stats_total(self):
         checked = 0
@@ -273,7 +275,7 @@ class Plants(unittest.TestCase):
 
     def test_each_plant_fails_its_case(self):
         invalid_no_type = "test_a_call_with_no_wait_type_is_invalid_on_every_night"
-        empty = "test_a_wait_type_the_night_lacks_is_empty_and_a_server_it_lacks_has_no_recording"
+        empty = "test_a_wait_type_the_night_lacks_is_empty_and_a_server_it_does_not_list_is_lites_miss"
         sums = "test_the_rows_of_each_wait_type_sum_to_its_get_wait_stats_total"
         buckets = "test_bucket_minutes_is_honoured_as_lite_honours_it"
 

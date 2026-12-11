@@ -245,6 +245,32 @@ class LiteRules(IncidentCase):
             with self.subTest(accepted=url):
                 self.assertIsNone(lite_replay.url_problem(url))
 
+    def test_a_long_host_with_a_long_label_and_a_host_with_u_fffe_are_refused_as_lite_refuses_them(self):
+        """Lite refuses a host of more than 256 UTF-16 units when one of its labels is over 63 (a trailing dot counts and a port
+        does not), and a host with U+FFFE in it, alone, inside a label or as a label (PR 330 review, L2 and L3)."""
+        refused = "not an absolute https URL with a host."
+        label = lambda n: "a" * n  # noqa: E731
+        long_label = "https://" + label(255) + ".com/"
+        four_labels = "https://" + ".".join((label(64), label(63), label(63), label(64))) + "/"
+        for what, url in (("a label of 255 and .com", long_label), ("four labels of 257", four_labels),
+                          ("a trailing dot makes 257", "https://" + ".".join((label(64), label(63), label(63), label(63))) + "./"),
+                          ("astral letters of 258 units", "https://" + chr(0x1F600) * 129 + "/")):
+            with self.subTest(refused=what):
+                self.assertEqual(lite_replay.url_problem(url), refused)
+        host_256 = ".".join((label(64), label(63), label(63), label(63)))
+        self.assertEqual(len(host_256), 256)
+        for what, url in (("256 with a label of 64", "https://" + host_256 + "/"), ("256 and a port", "https://" + host_256 + ":8080/"),
+                          ("labels of 63 in 895", "https://" + ".".join([label(63)] * 14) + "/"),
+                          ("astral letters of 256 units", "https://" + chr(0x1F600) * 128 + "/")):
+            with self.subTest(accepted=what):
+                self.assertIsNone(lite_replay.url_problem(url))
+        for url in ("https://a" + chr(0xFFFE) + "b/", "https://" + chr(0xFFFE) + "/", "https://a." + chr(0xFFFE) + "/"):
+            with self.subTest(refused=ascii(url)):
+                self.assertEqual(lite_replay.url_problem(url), refused)
+        for url in ("https://a" + chr(0xFFFF) + "b/", "https://a" + chr(0xFFFD) + "b/", "https://a" + chr(0xE000) + "b/"):
+            with self.subTest(accepted=ascii(url)):
+                self.assertIsNone(lite_replay.url_problem(url))
+
     def test_a_report_with_links_answers_links_recorded_as_lite_does(self):
         """Lite's ReportedAnswer adds links_recorded, the count of distinct urls, only when a link was kept (PR 313 review, L4)."""
         link = lambda url: {"kind": "jira", "url": url, "key": "OPS-1"}  # noqa: E731

@@ -108,7 +108,7 @@ UNKNOWN_ARGUMENT_TOOLS = ("get_query_store_duration_trend", "get_query_duration_
 ALL_QUERY_TREND_TOOLS = ("get_query_store_duration_trend", "get_query_duration_trend")
 ALL_QUERY_TREND_BUCKET = 60
 MAX_TOP = 1000  # Lite's McpHelpers.MaxTop, the ceiling of ValidateTop for a limit
-MAX_HOURS_BACK = 168 # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
+MAX_HOURS_BACK = 168  # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
 INT_TEXT = re.compile(r"[+-]?[0-9]+", re.ASCII)
 INT_MIN, INT_MAX = -2**31, 2**31 - 1
 # The integer parameters that Lite declares as int? (a null is read as the default): every bucket_minutes, and these. The rest of
@@ -292,9 +292,22 @@ def same_ignoring_case(left, right):
     character is compared in its upper-case form. WithinOneEdit lowers (within_one_edit), so the two are not the same rule:
     the Kelvin sign (U+212A) lowers to k and is its own upper case, so a key that ends in it is one edit from hours_back and
     is not the same letters (#123)."""
-    def upper(ch):
-        return ch.upper() if len(ch.upper()) == 1 else ch
-    return len(left) == len(right) and all(upper(a) == upper(b) for a, b in zip(left, right))
+    return len(left) == len(right) and ordinal_upper(left) == ordinal_upper(right)
+
+
+def ordinal_upper(text):
+    """The key .NET's OrdinalIgnoreCase compares each character by (ToUpperInvariant), as the review of PR 335 measured it: the
+    dotless i (U+0131) and the long s (U+017F) stay as they are, where Python's upper() gives I and S. Else the upper case when it
+    is one character, else the title case when it is one character (the Greek letters with an iota subscript, whose upper() is
+    two characters), else the character. Zero differences from the .NET table (#123)."""
+    def key(ch):
+        if ch in (chr(0x131), chr(0x17F)):  # U+0131 and U+017F
+            return ch
+        for form in (ch.upper(), ch.title()):
+            if len(form) == 1:
+                return form
+        return ch
+    return "".join(key(ch) for ch in text)
 
 
 def nearest_parameter(key, accepted):
@@ -1006,10 +1019,11 @@ def json_array_problem(text, shape):
     return root, None
 
 
-# A host of labels with one dot between them (and one at the end). Every character past ASCII counts as a letter, and the three
-# full stops that Lite reads as dots (U+3002, U+FF0E, U+FF61) are made dots before the match (#123).
-HOST_TEXT = re.compile(r"[A-Za-z0-9_\-\u0080-\U0010FFFF]+(?:\.[A-Za-z0-9_\-\u0080-\U0010FFFF]+)*\.?")
-HOST_FULL_STOPS = re.compile(r"[。．｡]")
+# A host of labels with one dot between them (and one at the end). Every character past ASCII counts as a letter except U+FFFE,
+# which Lite refuses (the range skips it and keeps U+FFFF), and the three full stops that Lite reads as dots (U+3002, U+FF0E,
+# U+FF61) are made dots before the match (#123).
+HOST_TEXT = re.compile(r"[A-Za-z0-9_\-\u0080-\ufffd\uffff-\U0010FFFF]+(?:\.[A-Za-z0-9_\-\u0080-\ufffd\uffff-\U0010FFFF]+)*\.?")
+HOST_FULL_STOPS = re.compile(r"[\u3002\uff0e\uff61]")
 
 
 def ipv6_text(text):
@@ -1026,7 +1040,8 @@ def url_problem(url):
     check is Uri.TryCreate, which the replay reads as a host that is not empty, a port that is digits up to 65535 and only one
     of them, a host of labels of letters (any character past ASCII counts as one), digits, hyphens and underscores with one dot
     between them (and one at the end), and a bracketed host that closes and holds an IPv6 address, which Lite lets anything but a
-    port follow. A label of 300 characters or more is taken, and Lite refuses it (#123)."""
+    port follow. Lite refuses a host of more than 256 UTF-16 units when one of its labels is over 63 (a trailing dot counts, a
+    port does not), and the replay does too. It takes a host of 256 with a U+3002 in it, which Lite refuses (#123)."""
     if not isinstance(url, str) or dotnet_blank(url):
         return "missing."
     if utf16_len(url) > MAX_URL_CHARS:
@@ -1052,7 +1067,10 @@ def url_problem(url):
             return "not an absolute https URL with a host."
     else:
         host, _, port = authority.partition(":")
-        if ":" in port or not HOST_TEXT.fullmatch(HOST_FULL_STOPS.sub(".", host)):  # at most one port, and dotted labels
+        dotted = HOST_FULL_STOPS.sub(".", host)
+        if ":" in port or not HOST_TEXT.fullmatch(dotted):  # at most one port, and dotted labels
+            return "not an absolute https URL with a host."
+        if utf16_len(dotted) > 256 and any(utf16_len(label) > 63 for label in dotted.split(".")):  # Lite's host length rule (#123)
             return "not an absolute https URL with a host."
     if not host or (port and not (port.isascii() and port.isdigit() and int(port) <= 65535)):
         return "not an absolute https URL with a host."
@@ -1296,14 +1314,65 @@ class Replay:
         value = arguments.get("server_name")
         return value is None or (isinstance(value, str) and not value.strip())
 
-    def enabled_servers(self):
-        """The enabled servers of the night, from its list_servers recording: what Lite's ServerResolver picks from when a call
-        names no server (#188)."""
+    def server_rows(self, only_enabled=True):
+        """The rows of the night's list_servers recording that Lite's ServerResolver picks from (#188): the enabled servers, which
+        every read tool resolves over (ServerManager.GetEnabledServers), or with only_enabled False every server the recording
+        lists, which get_collector_schedules resolves over (GetAllServers). None when the night holds no list_servers recording,
+        so a night without one keeps answering a named server from its other recordings alone (#123)."""
         doc = self.recorded.get("list_servers", {}).get("_")
         doc = as_doc(doc) if doc is not None else None
         rows = doc.get("servers") if isinstance(doc, dict) else None
-        return [s["server_name"] for s in rows if isinstance(s, dict) and isinstance(s.get("server_name"), str)
-                and s.get("enabled", True)] if isinstance(rows, list) else []
+        if not isinstance(rows, list):
+            return None if doc is None else []
+        return [s for s in rows if isinstance(s, dict) and isinstance(s.get("server_name"), str)
+                and (s.get("enabled", True) or not only_enabled)]
+
+    def enabled_servers(self, only_enabled=True):
+        """The names of the enabled servers of the night, from its list_servers recording: what Lite's ServerResolver picks from
+        when a call names no server (#188). With only_enabled False, every server the recording lists."""
+        return [s["server_name"] for s in self.server_rows(only_enabled) or []]
+
+    @staticmethod
+    def available_servers(rows):
+        """Lite's ServerResolver.ListAvailableServers: one line for each server, `display (name)` when it has a display name that
+        is not its name, else the name, or the words for none. A server's read-only tag is not in the recording."""
+        if not rows:
+            return "No servers are configured."
+        return "\n".join(r["server_name"] if not r.get("display_name") or r["display_name"] == r["server_name"]
+                         else f"{r['display_name']} ({r['server_name']})" for r in rows)
+
+    @staticmethod
+    def resolve_name(rows, value):
+        """(server, refusal text) for a name sent to a tool, as ServerResolver.ResolveIn answers it over `rows`: the name is
+        trimmed, and the server_name that equals it exactly picks that server (case first, then case ignored) when it is the one.
+        Else every server whose name or display name equals it with the case ignored, else every server one of which contains it
+        (OrdinalIgnoreCase). One server is the answer, none is Lite's miss with its list, and several are Lite's ambiguity
+        refusal (McpHelpers.ServerMissOpening, then ListAvailableServers or ListCandidates). The recording holds one registration
+        for each host, so its storage name is its server_name and its kind is `plain`."""
+        name = dotnet_strip(value)
+        upper = ordinal_upper
+        seen, distinct = set(), []
+        for row in rows:
+            if row["server_name"] not in seen:
+                seen.add(row["server_name"])
+                distinct.append(row)
+        for same in (lambda r: r["server_name"] == name, lambda r: same_ignoring_case(r["server_name"], name)):
+            if len(by_storage := [r for r in distinct if same(r)]) == 1:
+                return by_storage[0]["server_name"], None
+        shown = lambda r: r.get("display_name") if isinstance(r.get("display_name"), str) else ""  # noqa: E731
+        found, how = [r for r in distinct if same_ignoring_case(r["server_name"], name) or same_ignoring_case(shown(r), name)], "exact"
+        if not found:
+            found, how = [r for r in distinct if upper(name) in upper(r["server_name"]) or upper(name) in upper(shown(r))], "partial"
+        if len(found) == 1:
+            return found[0]["server_name"], None
+        if not found:
+            opening = f"Could not resolve server. No monitored server matches '{name}'."
+            return None, refusal("server_name", f"{opening} Available servers:\n{Replay.available_servers(rows)}")
+        listed = "\n".join(f"{r['server_name']} [plain]" if not shown(r) or shown(r) == r["server_name"]
+                           else f"{r['server_name']} [plain] ({shown(r)})" for r in found)
+        return None, refusal("server_name", f"'{name}' matches {len(found)} monitored servers"
+                             + (" (several registrations share that name)" if how == "exact" else " (as part of their names)")
+                             + f". Pass one server's full name from this list:\n{listed}")
 
     def tool(self, name):
         return next(t for t in self.tools if t["name"] == name)
@@ -1312,22 +1381,29 @@ class Replay:
         """(server, refusal text) for a call, the one place that reads server_name (#188, #197). A tool that takes a server_name
         which is not required answers a call with no name as Lite's ServerResolver.ResolveIn does: the night's one enabled
         server when it holds one, else Lite's `invalid` refusal, which says that a name is needed when the night holds several
-        servers and that none is configured when it holds none. A named server, and a tool that has no server_name or only
-        filters by it, is returned as it was sent, a text or None."""
+        servers and that none is configured when it holds none. A name that a tool takes is resolved over the night's list_servers
+        recording as Lite resolves it, exact then partial (resolve_name): the server it picks is the server_name of the
+        recording, and one that picks none or several is Lite's `invalid` refusal, for every tool that lists server_name
+        (get_collector_schedules resolves over every server the recording lists, the others over the enabled ones). A night
+        with no list_servers recording, a tool that has no server_name, and a call with no name for a tool that only filters by
+        it, are returned as they were sent, a text or None."""
         schema = self.tool(name).get("inputSchema", {})
         value = arguments.get("server_name")
-        takes_name = "server_name" in schema.get("properties", {}) and "server_name" not in schema.get("required", [])
+        listed = "server_name" in schema.get("properties", {})
+        takes_name = listed and "server_name" not in schema.get("required", [])
+        if listed and isinstance(value, str) and not self.no_server_named(arguments):
+            rows = self.server_rows(only_enabled=name not in SERVER_FILTER_TOOLS)
+            return (value, None) if rows is None else self.resolve_name(rows, value)
         if not (takes_name and name not in SERVER_FILTER_TOOLS and self.no_server_named(arguments)):
             return (value if isinstance(value, str) else None), None
-        servers = self.enabled_servers()
-        if len(servers) == 1:
-            return servers[0], None  # Lite's one-server default
+        servers = self.server_rows()
+        if servers is not None and len(servers) == 1:
+            return servers[0]["server_name"], None  # Lite's one-server default
         # Lite's McpHelpers.ServerMissOpening, then ServerResolver.ListAvailableServers.
         opening = "Could not resolve server."
-        if len(servers) > 1:
+        if servers and len(servers) > 1:
             opening += f" server_name is required because {len(servers)} servers are monitored."
-        listing = "\n".join(servers) if servers else "No servers are configured."
-        return None, refusal("server_name", f"{opening} Available servers:\n{listing}")
+        return None, refusal("server_name", f"{opening} Available servers:\n{self.available_servers(servers)}")
 
     def bucket_width(self, arguments):
         """bucket_minutes as Lite reads it: a whole number given as digits in text is that number (#197)."""
@@ -1456,11 +1532,16 @@ class Replay:
                 return refusal("wait_type", "wait_type is required: the exact wait type name, e.g. CXPACKET, PAGEIOLATCH_SH.")
             if not isinstance(wait_type, str):
                 return refusal("wait_type", "wait_type must be text.")
-        if (text := self.pick_server(name, arguments)[1]) is not None:
+        _, text = self.pick_server(name, arguments)
+        if text is not None:
             return text
         limit = arguments.get("limit")
-        if name == "get_object_locking" and isinstance(limit, int) and not isinstance(limit, bool):
-            # Lite asks McpHelpers.ValidateTop after it resolves the server and before it reads (#323): 1 to MaxTop.
+        # A bool never gets here: the argument guard refuses it as a value its parameter cannot read, and `bound` hands on ints only.
+        if name == "get_object_locking" and isinstance(limit, int):
+            # Lite asks McpHelpers.ValidateTop after it resolves the server and before it reads (#323): 1 to MaxTop, every int
+            # outside it is refused, on a night with no list_servers recording too. A server the night does not list never gets
+            # here: pick_server has already answered Lite's miss, so its call gets no limit refusal, as Lite's order (resolve,
+            # then validate) puts the server first (#123).
             if limit <= 0:
                 return refusal("limit", f"Invalid limit value '{limit}'. Must be a positive integer (1-{MAX_TOP}).")
             if limit > MAX_TOP:
@@ -1511,12 +1592,25 @@ class Replay:
             text = f"no recording of {name} for server {server if server is not None else NO_SERVER} in night {self.night}: {why}"
             result = {"content": [{"type": "text", "text": text}], "isError": True}
         else:
-            result = {"content": [{"type": "text", "text": self.with_read_time(name, self.object_locking_page(name, text, arguments))}],
+            result = {"content": [{"type": "text", "text": self.with_read_time(name, self.object_locking_page(name, text, arguments, self.answer_name(server)))}],
                       "isError": False}
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
+    def answer_name(self, server):
+        """The name Lite's answers give a server, ServerResolver.AnswerNameOf: its display name when exactly one enabled server
+        carries that name (trimmed, case ignored), else its storage name. A night with no list_servers recording, or a server it
+        does not list, has no display name to give, so the name is the storage name (#123)."""
+        rows = self.server_rows() or []
+        row = next((r for r in rows if r["server_name"] == server), None)
+        display = row.get("display_name") if row is not None else None
+        if not isinstance(display, str) or dotnet_blank(display):
+            return server
+        holders = [r for r in rows if isinstance(r.get("display_name"), str)
+                   and same_ignoring_case(dotnet_strip(r["display_name"]), dotnet_strip(display))]
+        return display if len(holders) == 1 else server
+
     @staticmethod
-    def object_locking_page(name, text, arguments):
+    def object_locking_page(name, text, arguments, server=None):
         """The recorded get_object_locking answer as Lite filters it (#323): `database_name` keeps the rows of that database (a
         blank is no filter), and a filter that leaves no row answers Lite's `empty` status. `limit` is accepted and not applied: the
         nights hold one object row for a server, so a cap of 1 or more keeps every row (a limit Lite's ValidateTop refuses is
@@ -1534,8 +1628,13 @@ class Replay:
         if isinstance(database, str) and not dotnet_blank(database):
             rows = [r for r in rows if isinstance(r, dict) and r.get("database_name") == database]
             if not rows:
-                return json.dumps({"status": "empty", "message": f"No lock/latch contention in database '{database}' at the latest snapshot.",
-                                   "hints": {}})
+                # Lite's words when the filter leaves no row and the server holds rows in other databases (the recorded answer holds
+                # rows, so the server does): the status word, no `hints` (Lite sends none when it has no optimized-locking note),
+                # and the pointer to get_database_sizes (#123).
+                return json.dumps({"status": "empty", "message": f"No lock/latch contention in database '{database}' on {server} at the "
+                                   "latest snapshot, though other databases on the server have some. Check the database name against "
+                                   "get_database_sizes : the filter matches exactly, and an excluded or renamed database looks "
+                                   "identical to one with no contention."})
         return text if rows == doc["objects"] else json.dumps({**doc, "objects": rows})
 
     def log_in_window(self, name, text, arguments):

@@ -36,7 +36,7 @@ REPORT = os.path.join(HERE, "report.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 122
+MIN_CASES = 123
 
 # Lite's submit_investigation_report: the arguments this step sends, the verdicts and the limits
 # (PerformanceMonitor.Common/Investigations/InvestigationToolCore.cs).
@@ -679,6 +679,7 @@ DEFECTS = [
     ("a call for another server or window is data", "call_is_for_run", lambda call, run: True),
     ("a call for another window is data", "call_is_for_run", server_but_not_window),
     ("a call for another end of the window is data", "call_is_for_run", call_of_any_time),
+    ("get_object_locking is a tool that needs a window", "TOOLS_WITHOUT_WINDOW", frozenset(("list_servers", "get_collection_health"))),
     ("a call made with the display name is not for the server", "run_of", run_of_the_server_name_alone),
     ("a write-up that says ok beside another step word keeps its text", "write_up_agrees", lambda inv, agent: True),
     ("the agent's text goes out when the write-up is overruled", "agent_text_allowed", text_without("agrees")),
@@ -811,8 +812,8 @@ class CaseTests(unittest.TestCase):
 
 
 class PlantedDefectTests(unittest.TestCase):
-    def test_there_are_ninety_seven_planted_defects(self):
-        self.assertEqual(len(DEFECTS), 97)
+    def test_there_are_ninety_eight_planted_defects(self):
+        self.assertEqual(len(DEFECTS), 98)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
