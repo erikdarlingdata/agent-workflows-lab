@@ -1326,7 +1326,7 @@
         "url": "http://host.docker.internal:5199/steps/change-review-plan",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"servers\": (() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"servers\": ((() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers ?? null) }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -1366,7 +1366,7 @@
           "conditions": [
             {
               "id": "d4b590da-540e-5d77-b4da-f6141ab4c7bb",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"servers\": (() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"servers\": ((() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers ?? null) }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -1533,7 +1533,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-run-ledger",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"change-review\", scheduled_for: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.scheduled_for ?? null, started_by: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.started_by ?? null }) }}",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key ?? null, workflow_name: \"change-review\", scheduled_for: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.scheduled_for ?? null, started_by: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.started_by ?? null }) }}",
         "options": {
           "timeout": 120000,
           "response": {
@@ -1573,7 +1573,7 @@
           "conditions": [
             {
               "id": "b8698411-1085-500a-90aa-3166f4c06d25",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"change-review\", scheduled_for: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.scheduled_for ?? null, started_by: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.started_by ?? null }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key ?? null, workflow_name: \"change-review\", scheduled_for: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.scheduled_for ?? null, started_by: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.started_by ?? null }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -3936,7 +3936,7 @@
         "url": "http://host.docker.internal:5199/steps/change-review-write-run-report",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": (() => { try { return $('sets').first().json; } catch (e) { return null; } })()?.sets }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": ((() => { try { return $('sets').first().json; } catch (e) { return null; } })()?.sets ?? null) }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -3976,7 +3976,7 @@
           "conditions": [
             {
               "id": "dc561fed-c7a6-563e-a8a0-5f4a7fb58f76",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": (() => { try { return $('sets').first().json; } catch (e) { return null; } })()?.sets }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": ((() => { try { return $('sets').first().json; } catch (e) { return null; } })()?.sets ?? null) }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -4361,7 +4361,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-run-ledger",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ call: 'finish_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"change-review\", stop: (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null, report: (() => { try { return $('run_report').first().json; } catch (e) { return null; } })() }) }}",
+        "jsonBody": "={{ JSON.stringify({ call: 'finish_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key ?? null, workflow_name: \"change-review\", stop: (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null, report: (() => { try { return $('run_report').first().json; } catch (e) { return null; } })() }) }}",
         "options": {
           "timeout": 120000,
           "response": {
@@ -4401,7 +4401,7 @@
           "conditions": [
             {
               "id": "dd27c9fe-eeb8-5d6e-8c8b-4b5834de73a5",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ call: 'finish_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"change-review\", stop: (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null, report: (() => { try { return $('run_report').first().json; } catch (e) { return null; } })() }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ call: 'finish_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key ?? null, workflow_name: \"change-review\", stop: (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null, report: (() => { try { return $('run_report').first().json; } catch (e) { return null; } })() }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",

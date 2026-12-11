@@ -399,7 +399,7 @@
         "url": "http://host.docker.internal:5199/steps/investigation-request-pick",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"lists\": (() => { try { return $('lists').first().json; } catch (e) { return null; } })()?.lists, \"families\": $('Run input').first().json.run?.families }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"lists\": ((() => { try { return $('lists').first().json; } catch (e) { return null; } })()?.lists ?? null), \"families\": $('Run input').first().json.run?.families }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -439,7 +439,7 @@
           "conditions": [
             {
               "id": "1276fb09-cd5f-5fa0-9d80-31868c866c2e",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"lists\": (() => { try { return $('lists').first().json; } catch (e) { return null; } })()?.lists, \"families\": $('Run input').first().json.run?.families }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"lists\": ((() => { try { return $('lists').first().json; } catch (e) { return null; } })()?.lists ?? null), \"families\": $('Run input').first().json.run?.families }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -1565,7 +1565,7 @@
         "url": "http://host.docker.internal:5199/steps/morning-check-lite-to-gate",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"server\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.server, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.as_of, \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.collectors, \"schedules\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.schedules, \"logs\": (() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"server\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.server, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.as_of, \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.collectors, \"schedules\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.schedules, \"logs\": ((() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs ?? null) }) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -1605,7 +1605,7 @@
           "conditions": [
             {
               "id": "0f9daa15-a514-501f-839f-289dc9ff5458",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.server, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.as_of, \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.collectors, \"schedules\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.schedules, \"logs\": (() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.server, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.window_end, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.window_hours, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.as_of, \"collectors\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.collectors, \"schedules\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.entry?.schedules, \"logs\": ((() => { try { return $('logs').first().json; } catch (e) { return null; } })()?.logs ?? null) }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
