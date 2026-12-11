@@ -52,7 +52,7 @@ WEBHOOK_PLANTS = [
 
 class WebhookKeys(unittest.TestCase):
     def test_every_webhook_of_every_export_takes_the_key_of_the_morning_check_or_is_named_for_unpublishing(self):
-        self.assertEqual(sorted(EXPORTS), ["change-review.generated.json", "change-review.json", "lite-mcp-check.json", "morning-check.generated.json", "oncall.generated.json", "spike-approval.json", "spike-crash-step.json", "spike-timed-wait.json"])
+        self.assertEqual(sorted(EXPORTS), ["change-review.generated.json", "lite-mcp-check.json", "morning-check.generated.json", "oncall.generated.json", "spike-approval.json", "spike-crash-step.json", "spike-timed-wait.json"])
         readme = (ROOT / "engines" / "n8n" / "README.md").read_text(encoding="utf-8")
         self.assertEqual(webhook_key_problems(EXPORTS, unpublished_in(readme)), [])
 
