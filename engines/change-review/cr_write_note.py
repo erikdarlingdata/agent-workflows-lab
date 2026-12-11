@@ -124,7 +124,8 @@ def remove_lone_file(paths):
     removal that failed left the new .md beside the old .json: two verdicts, and the next call answered already_noted. A removal that
     fails here is write_failed, and nothing was placed."""
     for p in paths.values():
-        p.unlink(missing_ok=True)
+        if p.exists():
+            p.unlink()
 
 
 def already_done_reasons(paths):
