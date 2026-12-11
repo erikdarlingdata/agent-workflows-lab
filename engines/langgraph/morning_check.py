@@ -1976,9 +1976,10 @@ def inside_repo(path):
         return True
     except (ValueError, OSError, RuntimeError):
         # A symlink loop is a RuntimeError (3.10 to 3.12) or an OSError (Windows 3.13), and on POSIX 3.13 resolve() raises nothing
-        # for it. A loop whose target is outside the repository then fails relative_to with ValueError, so it lands here too.
-        # A loop inside the repository raises nothing at all on 3.13 (the path stays under ROOT), so inside_repo answers True
-        # for it and the in-repo refusal that follows is printed, with no traceback. A path that cannot be read is an
+        # for it: it gives back the path as given, with the loop left in it, so the answer follows where the given path is.
+        # A path outside the repository then fails relative_to with ValueError, so it lands here too.
+        # A path inside the repository stays under ROOT, so inside_repo answers True for it
+        # and the in-repo refusal that follows is printed, with no traceback. A path that cannot be read is an
         # OSError: none of these may end in a traceback here (#123, C92.2). The path is then not known to be in the
         # repository, and the checkpoint open that follows decides what it can use.
         return False
