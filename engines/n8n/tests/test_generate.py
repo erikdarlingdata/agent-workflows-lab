@@ -586,9 +586,12 @@ def resume_link_problems(export, doc=DOC):
     problems = []
     if wanted == 0:
         problems.append("the file reads no $resume_url, so there is no link to check")
-    if text.count("$execution.resumeUrl") != wanted:
-        # exactly as many: a count that may be larger lets a body build its own link and keep the count with a read elsewhere (#123, PR 237)
-        problems.append(f"the export reads $execution.resumeUrl {text.count('$execution.resumeUrl')} times for {wanted} $resume_url of the file")
+    # A call reads its link in its body and again in the size check before it (`<call>, body fits?`), so the reads are counted by call.
+    # The count of reads is not enough (a body could build its own link and keep the count with a read in another node), so the calls
+    # that read the link are as many as the $resume_url of the file, and no other node reads it (#123 polish, PR 237 L3).
+    reading = {re.sub(r", body fits\?$", "", n["name"]) for n in export["nodes"] if "$execution.resumeUrl" in json.dumps(n["parameters"])}
+    if len(reading) != wanted:
+        problems.append(f"{len(reading)} nodes read $execution.resumeUrl ({sorted(reading)}) for {wanted} $resume_url of the file")
     if "/resume/" in text:
         problems.append("the export holds a /resume/ link of its own")
     return problems
