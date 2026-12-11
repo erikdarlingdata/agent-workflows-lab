@@ -1,0 +1,6711 @@
+{
+  "id": "changeReviewGen001",
+  "name": "lab: change review (generated)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC"
+  },
+  "nodes": [
+    {
+      "id": "415041af-5e42-56c9-84e9-bb8c1e30606d",
+      "name": "Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 * * * *"
+            }
+          ]
+        }
+      },
+      "disabled": true
+    },
+    {
+      "id": "102478da-011d-5bc5-9787-733b81d3b82e",
+      "name": "Trigger, schedule",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "452712db-9e8c-58cf-8432-a2d9b765fb48",
+              "name": "trigger",
+              "value": "schedule",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "7fa2acf8-b456-5850-8499-5579fad7132a",
+      "name": "Run by webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "change-review-generated",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "morningCheckHook001",
+          "name": "Morning check webhook key"
+        }
+      },
+      "webhookId": "6e64fd76-612b-5d76-8bd7-f2711034e61b"
+    },
+    {
+      "id": "e71cfe08-664a-5030-8598-57b409ddc8bc",
+      "name": "Trigger, webhook",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7b89e220-3f2a-5c9f-973f-719de2fd99f3",
+              "name": "trigger",
+              "value": "webhook",
+              "type": "string"
+            },
+            {
+              "id": "9218362e-137f-5fd6-af90-4221bbb04f17",
+              "name": "body",
+              "value": "={{ $json.body ?? {} }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "f04fccb1-17db-5f13-84a1-83b6095146cb",
+      "name": "Run input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2bebc004-febf-5062-b861-c36ac327170c",
+              "name": "run",
+              "value": "={{ { \"window_end\": $json.body?.window_end, \"trigger\": $json.trigger, \"change_log_collectors\": $json.body?.change_log_collectors } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "85184b2a-966e-5b97-86ad-589ca60509b0",
+      "name": "Run clock",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "45983b4d-abd6-5f9c-b6a4-1c1228bc0cfb",
+              "name": "run_at",
+              "value": "={{ $now.toUTC().toFormat(\"yyyy-MM-dd'T'HH:mm:ss'Z'\") }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "93131361-6569-5bcd-a9e0-0da31e5a4ef8",
+      "name": "Report section",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "92b16cfd-f84a-5ac4-b3dc-8807e5a76d3a",
+      "name": "window",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-run-window",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"window_end\": $('Run input').first().json.run?.window_end, \"trigger\": $('Run input').first().json.run?.trigger, \"execution_id\": String($execution.id), \"engine\": 'n8n' }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "cfed7b98-89dd-53a9-b0e5-6a01eb3c87af",
+      "name": "window, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "85472541-26f1-5091-b373-0b4b4a8922e3",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"window_end\": $('Run input').first().json.run?.window_end, \"trigger\": $('Run input').first().json.run?.trigger, \"execution_id\": String($execution.id), \"engine\": 'n8n' }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7f4a47ad-b002-5a50-8b31-50b135d70bb3",
+      "name": "window, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2160,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "71c8553c-1b55-5451-8259-99ff8b513a77",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "2ef5ea7e-69c2-56fc-97d1-d483e8b13c39",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "2ecd10a2-9678-5707-a4da-b8e6ef1a69b9",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "4c7ade03-f67c-55df-af10-c8a05c0084a8",
+      "name": "window, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "b9f03ecb-7471-56f9-9d36-7d4cf6e7dc04",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1c5c27c8-5284-5c11-8d75-24eba35eb8a9",
+      "name": "window, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c69308c9-2d71-5f65-9059-97bb13a6e809",
+              "name": "stop",
+              "value": "={{ { step: \"window\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "ef02de2a-eb1a-5198-8ffd-7878850af48e",
+      "name": "window, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2880,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ad4a1230-a1d9-51f1-923d-1eec5448c88c",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "99b07521-ef37-5077-ba10-30e1b78ff850",
+      "name": "window, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3120,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "606f28ae-954c-5cbc-9154-24a9f25c618b",
+      "name": "window, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3360,
+        0
+      ],
+      "parameters": {
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() }}"
+      }
+    },
+    {
+      "id": "3a9e6984-193c-50c2-8e38-a235acb1a4f0",
+      "name": "list",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        3600,
+        0
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://127.0.0.1:5151/",
+        "authentication": "bearerAuth",
+        "tool": {
+          "__rl": true,
+          "mode": "id",
+          "value": "list_servers"
+        },
+        "inputMode": "json",
+        "jsonInput": "{}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "liteMcpToken0001",
+          "name": "Lite MCP token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c33be065-3f74-5894-9d49-dc57f61c24fd",
+      "name": "listed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3840,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-list-servers",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"list\": ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"list_servers\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"list_servers\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"list_servers\" + ' is not JSON' }; } })((() => { try { return $('list').first().json; } catch (e) { return null; } })()) }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "67dccb8b-8bf1-584c-a19c-6333b09d5d6a",
+      "name": "listed, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4080,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "aeee97a2-94e3-5518-9404-e7ff8811d757",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"list\": ((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the result of ' + \"list_servers\" + ' is not a list' }; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') return { status: 'error', message: (typeof t === 'string' ? t : \"list_servers\" + ' gave no text').slice(0, 300) }; try { return JSON.parse(t); } catch (e) { return { status: 'error', message: 'the text of ' + \"list_servers\" + ' is not JSON' }; } })((() => { try { return $('list').first().json; } catch (e) { return null; } })()) }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "53e814fc-2527-5664-9847-78c1e64dc978",
+      "name": "listed, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4320,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6acc63e7-c094-5e8e-8367-0c006d0d4d92",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "3888068b-5076-520e-a678-8f68bb8c7087",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "a0cc4625-d4d9-5645-af56-977a4fdb52ba",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "5e859ae5-852b-515c-b4d1-27aa45eb0363",
+      "name": "servers, list",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4560,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d5cd9f42-8d84-5b65-b7e8-1457a3529452",
+              "name": "items",
+              "value": "={{ ((() => { try { return $('listed').first().json; } catch (e) { return null; } })()?.output?.servers ?? []).map((element) => ({ value: element })) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "f12b2928-2e55-5e7f-9354-3a91dcbb92d7",
+      "name": "servers, any?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4800,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6b29e8ea-d816-5ae5-b78e-fc75adb875a9",
+              "leftValue": "={{ Array.isArray($json.items) && $json.items.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c01885c3-43ae-5949-afe7-e842b6a6b527",
+      "name": "servers, items",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        5040,
+        0
+      ],
+      "parameters": {
+        "fieldToSplitOut": "items",
+        "include": "noOtherFields",
+        "options": {}
+      }
+    },
+    {
+      "id": "ebfa29e8-bb23-5cc2-9015-98e72e22ab07",
+      "name": "servers, loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        5280,
+        0
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "59701f7f-b298-5f41-b6d6-8bfc16a62d33",
+      "name": "changes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5520,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-read-changes",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('servers, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours }) }}",
+        "options": {
+          "timeout": 330000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "2d308a93-561d-595b-a504-2d2d30ce47da",
+      "name": "changes, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5760,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "d6af13bb-a82e-590b-9906-219fac6912eb",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('servers, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "54234af3-9946-51f0-8979-b6fd776b0f18",
+      "name": "changes, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6000,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "458b7b52-1551-5339-bf19-7fb1c3a4b3c0",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "efb2790f-223b-53eb-acd2-155886ca9543",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "cd4d6f41-d964-59e3-bef0-41e12e412d91",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "85059232-1c2c-5073-9ffa-c81d1582ceda",
+      "name": "changes, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6240,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "3d1e1288-9231-587d-a4b4-8a022760155b",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1cec482e-e00d-5414-992b-53041a0fe29d",
+      "name": "changes, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6480,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "08b13dab-a71d-5c13-8f55-b0c9174d0477",
+              "name": "stop",
+              "value": "={{ { step: \"changes\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "b07ce7a5-379e-5a40-8de3-74c875410e33",
+      "name": "to_gate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6720,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-lite-to-gate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('servers, loop').item.json.value?.server, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"collectors\": $('Run input').first().json.run?.change_log_collectors, \"collection_logs\": (() => { try { return $('changes').item.json; } catch (e) { return null; } })()?.output?.collection_logs, \"schedules\": (() => { try { return $('changes').item.json; } catch (e) { return null; } })()?.output?.schedules }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "dc7dc6fd-0b16-5284-8cca-d9bb63c65a85",
+      "name": "to_gate, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6960,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "2e90800b-414c-5cef-a4af-128e9ec6570f",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('servers, loop').item.json.value?.server, \"window_end\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"collectors\": $('Run input').first().json.run?.change_log_collectors, \"collection_logs\": (() => { try { return $('changes').item.json; } catch (e) { return null; } })()?.output?.collection_logs, \"schedules\": (() => { try { return $('changes').item.json; } catch (e) { return null; } })()?.output?.schedules }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "cf3662c8-9b05-5af3-a3ac-1bdd8955b309",
+      "name": "to_gate, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7200,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "aa2ce57d-d8bf-57e0-9227-a085cf98a618",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "2f0e24f7-5d0d-5bb3-ab1f-c2ca9c6a4323",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "88a8cab2-4fe5-5700-8d5c-54bf9e660d59",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "ffea16b6-ecdf-551e-8324-3e8a4ac643f3",
+      "name": "to_gate, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "0d63fb7a-8061-5eed-8e4b-59b38121b742",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "44a0581c-cfbe-580a-8bf6-f0469422986c",
+      "name": "to_gate, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7680,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "56ee8c9e-01b3-565d-b286-e12c9fbb29b9",
+              "name": "stop",
+              "value": "={{ { step: \"to_gate\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "0b3c6998-8da5-5696-91cc-94f52d685fdb",
+      "name": "gate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7920,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/collection-health-gate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => { try { return $('to_gate').item.json; } catch (e) { return null; } })()?.output?.gate_input) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "27356cd3-f9a3-5cd4-904d-cc61a7b9a4f7",
+      "name": "gate, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        8160,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "45515a79-0e18-53b3-b281-bdbf3bc7a547",
+              "leftValue": "={{ (() => { const text = JSON.stringify((() => { try { return $('to_gate').item.json; } catch (e) { return null; } })()?.output?.gate_input); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4d8d7fb5-08c0-5909-9b36-bd5a42cd85bb",
+      "name": "gate, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8400,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "46e57aa2-87b2-56b0-88ef-dae5e0518a48",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "d5f6e01e-00f2-5a4b-8ec3-1b23cb6c0da7",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "dd4e541a-bef0-58be-af7b-5f9c160b59b7",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "e86c4756-1c85-590d-93f9-44af924ebc70",
+      "name": "candidates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8640,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-candidates",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('servers, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"gate\": (() => { try { return $('gate').item.json; } catch (e) { return null; } })()?.output, \"answers\": (() => { try { return $('changes').item.json; } catch (e) { return null; } })()?.output?.answers }) }}",
+        "options": {
+          "timeout": 90000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "3ee83be6-a9e7-518b-bb79-c9f99228c674",
+      "name": "candidates, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        8880,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "770dfd86-01cf-536d-b1c4-9d35e2c78dea",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('servers, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"gate\": (() => { try { return $('gate').item.json; } catch (e) { return null; } })()?.output, \"answers\": (() => { try { return $('changes').item.json; } catch (e) { return null; } })()?.output?.answers }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "db0c4a1b-ffda-57dd-9757-17e6810c3a13",
+      "name": "candidates, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        9120,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "18d2b58f-3ef6-59a3-a3cd-04eed9d2434a",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "23adf77c-b591-5131-acae-33eefcdf295c",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "90dfc6d2-4edc-59ee-b2b0-c15209156fa7",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "8babb2f0-878f-573b-878c-00aec0d12a77",
+      "name": "candidates, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9360,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "8d704c66-4232-5fc3-ae03-75e9b6fc7bf0",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4a955c32-8bea-5ef6-b806-6ad5b25e2971",
+      "name": "candidates, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "00300d61-7a0e-5ce3-967a-3a1ea824785e",
+              "name": "stop",
+              "value": "={{ { step: \"candidates\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "deba38ca-1635-583e-8e5b-a722d7dde1a0",
+      "name": "servers, record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9b704526-574b-58e0-98e7-72126e89c72a",
+              "name": "srv",
+              "value": "={{ $('servers, loop').item.json }}",
+              "type": "object"
+            },
+            {
+              "id": "7021c318-8012-56dc-b232-febfb4202904",
+              "name": "changes",
+              "value": "={{ (() => { try { return $('changes').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "d2147255-59ea-5d1c-ab6e-b26daeca6c4d",
+              "name": "to_gate",
+              "value": "={{ (() => { try { return $('to_gate').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "f81969f9-92f7-52f9-8bc0-a834756f6996",
+              "name": "gate",
+              "value": "={{ (() => { try { return $('gate').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "135c2855-7c0f-5e56-b7e0-bc9bd0fa96f3",
+              "name": "candidates",
+              "value": "={{ (() => { try { return $('candidates').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "e0707dfa-ab72-5ff6-9fb5-d3533ae438dc",
+      "name": "servers, collected",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        480,
+        240
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "records",
+        "options": {}
+      }
+    },
+    {
+      "id": "c9333051-81b9-58e2-a8cd-bfb4b587bca5",
+      "name": "servers",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "989da880-2c69-5666-b334-9fa360ff051b",
+              "name": "servers",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"srv\": r.srv.value })) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "5f948b9e-9c07-5c09-95b3-9eb22ae4b082",
+      "name": "servers, none",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "8df216c2-f064-58fe-bab6-7b272d74026a",
+              "name": "records",
+              "value": "={{ [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "af3750ac-e14d-530a-a2e7-3935db518c76",
+      "name": "plan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-plan",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"servers\": (() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c5ddd100-809c-5361-b3b9-b3047dbf5970",
+      "name": "plan, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "d4b590da-540e-5d77-b4da-f6141ab4c7bb",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"listed\": (() => { try { return $('listed').first().json; } catch (e) { return null; } })(), \"servers\": (() => { try { return $('servers').first().json; } catch (e) { return null; } })()?.servers }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f9a84db0-5d30-5a01-b31e-ea15d92c9149",
+      "name": "plan, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1680,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "5e41f253-f416-5a1e-920b-28d3de69eec1",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "ac0a1fd4-d6f8-5249-a86d-a4faea4be041",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "14a0ccfe-330a-5d42-8a21-37d01c217eb2",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "7c6353b7-7a1f-56c5-a267-2bae88a580a8",
+      "name": "plan, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "208452a9-0f24-5f1c-a8c9-20768c44a4c6",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2b0770cd-d612-50dc-9159-9f042d440a89",
+      "name": "plan, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2160,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ca40de4a-6fbe-5fb2-8587-7723db22117d",
+              "name": "stop",
+              "value": "={{ { step: \"plan\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "1dbd321a-1386-5100-91dd-7b0d72c227e5",
+      "name": "plan, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "631a52d1-3abb-50bb-a569-0d9991313931",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "386827f1-5148-558a-81ca-3741a61a286e",
+      "name": "plan, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        240
+      ],
+      "parameters": {
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() }}"
+      }
+    },
+    {
+      "id": "b0be6163-6225-588f-b1c1-fa5cd6327de4",
+      "name": "Start run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2880,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-run-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"change-review\", scheduled_for: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.scheduled_for ?? null, started_by: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.started_by ?? null }) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "7502189a-2179-5018-a18c-f8b09050920b",
+      "name": "Start run, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3120,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "b8698411-1085-500a-90aa-3166f4c06d25",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ call: 'start_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"change-review\", scheduled_for: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.scheduled_for ?? null, started_by: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.started_by ?? null }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7c63db4b-bbe1-5802-ab91-eccc6deed511",
+      "name": "Start run, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3360,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4101aec6-77b9-5352-a22b-dd9471e4ea9c",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "41d17c63-6eb1-5681-ae7e-be9e652bdf66",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "852d295c-8320-5fde-b200-bd958b809cc5",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "3f07fcab-8f8d-58d4-8180-b8caf5abdd58",
+      "name": "Start run, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3600,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "704539a5-40bb-5e54-8c26-0659685b516b",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d9cf74f3-f9e7-5983-8a22-6af60b0e5d58",
+      "name": "Start run, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3840,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "61b84fd0-3514-5b42-b5f4-b9e9bd6dd8fe",
+              "name": "stop",
+              "value": "={{ { step: \"Start run\", status: $json.output?.decision === \"already_succeeded\" ? 'ok' : (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.decision === \"already_succeeded\" ? \"already_succeeded\" : $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "b5bc5e5d-9dab-5fb7-9c38-74b112d51a3a",
+      "name": "Start run, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4080,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "d3590fa9-c9c6-5641-bb05-494d8535f927",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a5dbd4ed-f914-5486-b8a4-f7b3f81b9e36",
+      "name": "Start run, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        4320,
+        240
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "49000c7a-c676-5861-9211-ff1878346b73",
+      "name": "Start run, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        4560,
+        240
+      ],
+      "parameters": {
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() }}"
+      }
+    },
+    {
+      "id": "95d706ca-4c1e-5f51-8d4f-ab289b038207",
+      "name": "sets, list",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4800,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ad8681c2-3070-5aac-b855-00d89e439029",
+              "name": "items",
+              "value": "={{ ((() => { try { return $('plan').first().json; } catch (e) { return null; } })()?.output?.sets ?? []).map((element) => ({ value: element })) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "a4d94609-2d77-5363-849d-efa27718fa86",
+      "name": "sets, any?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5040,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "4f38bedb-4d4e-52fd-b9c9-6bd9153f3c9e",
+              "leftValue": "={{ Array.isArray($json.items) && $json.items.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "56263aa2-6fae-5321-b0e2-f0d586d4c92c",
+      "name": "sets, items",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        5280,
+        240
+      ],
+      "parameters": {
+        "fieldToSplitOut": "items",
+        "include": "noOtherFields",
+        "options": {}
+      }
+    },
+    {
+      "id": "e5e6363b-2235-5615-ba9a-98fc49017ebf",
+      "name": "sets, loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        5520,
+        240
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "14f0bcce-4c2f-5ebf-8b49-204c56affa5a",
+      "name": "claim",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5760,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-claim",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"change_key\": $('sets, loop').item.json.value?.set?.change_key, \"ledger_run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key }) }}",
+        "options": {
+          "timeout": 210000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "75510d0e-6d8a-5a66-9bc9-58b9ff0d7e58",
+      "name": "claim, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6000,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "2273b54f-60d1-584c-afec-44fcd4955c24",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"change_key\": $('sets, loop').item.json.value?.set?.change_key, \"ledger_run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7a621817-7c63-57a2-b286-70acd9eeebea",
+      "name": "claim, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6240,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c485f27d-4e83-56c0-9ad0-c58a9ce65d3f",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "b3392c91-c3f7-5429-9168-1fa0a8da5c72",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "1b377c18-0f5c-535f-96f6-1271fd522ee2",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "6daa3881-8eca-57a0-9e3d-8f66f1c5a2b2",
+      "name": "claim, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6480,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "8d2795d7-3c85-5a02-9abd-344e1ce08d01",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "33b6f9f7-b332-5408-9b07-9b13a8630a2c",
+      "name": "claim, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6720,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "20a7840f-21ad-5b06-a790-d9b351bf1c64",
+              "name": "stop",
+              "value": "={{ { step: \"claim\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "59bb655d-cc27-52da-9319-83ef81624695",
+      "name": "ready",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6960,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-ready",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"set\": $('sets, loop').item.json.value?.set }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "91ef694e-0ca8-5e31-bfa8-6e94a0ef3f75",
+      "name": "ready, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7200,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "b208eb56-276e-5461-82e4-d808052ad04c",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"set\": $('sets, loop').item.json.value?.set }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a4611a6d-7dbc-518c-95d4-6cd333c23fa0",
+      "name": "ready, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7440,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c51ca995-4d04-5063-88fd-28db27a3569f",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "156e2116-479e-5e15-a69d-bffa7808fb63",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "1e9aec3b-aeb2-5405-9b0f-422d69c6c62a",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "6456f4ad-bb47-5da4-bb7f-44971fa52047",
+      "name": "reads, when",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7680,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "0705f532-d882-54d8-a89c-e66ee4fe4d57",
+              "leftValue": "={{ (() => { try { return $('ready').item.json; } catch (e) { return null; } })()?.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a8f4c91a-4821-509a-9605-4fc651bc9252",
+      "name": "reads, skipped",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7920,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": []
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "c811b900-9dde-5847-965b-c88b6d7b7a9e",
+      "name": "reads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8160,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-read-samples",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"windows\": $('sets, loop').item.json.value?.set?.windows }) }}",
+        "options": {
+          "timeout": 630000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "d97fb15a-765b-5a75-96e9-2cc10cc226db",
+      "name": "reads, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        8400,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "30f8fbf7-8fbd-5ed4-98f0-e864f655fa31",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"windows\": $('sets, loop').item.json.value?.set?.windows }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4a9df1ed-e93f-514d-9b71-1fd17fd4b2cc",
+      "name": "reads, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8640,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "96bdc968-431f-5f46-992a-288ff23a55e2",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "1ea331b7-18df-5808-956a-d92fd826a36a",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "af1697cd-1954-532b-9ea7-6ed6f8ce71d3",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "872321a8-909f-56e2-8e1f-b2871e7c71ab",
+      "name": "reads, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        8880,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "f3e3a4e5-8b48-5cda-a6e5-28a7e56e92fc",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "33cf8b61-d1db-5b77-b75c-fffb1c39858a",
+      "name": "reads, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        9120,
+        240
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "64aaea75-d903-544d-be14-4dfc46e1d4d6",
+              "name": "stop",
+              "value": "={{ { step: \"reads\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "6c9ccd71-b5b9-5485-8625-10dc8884cedf",
+      "name": "gates, when",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9360,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "56010012-5170-5d13-8f4b-39cf18022e83",
+              "leftValue": "={{ (() => { try { return $('reads').item.json; } catch (e) { return null; } })()?.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "73af1d37-292b-5ed0-ac9c-82f44ab9b1de",
+      "name": "gates, skipped",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": []
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "f7d19ba0-342d-53d8-8dd6-87ec1ba1d3b5",
+      "name": "gates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-gates",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"gate_entries\": (() => { try { return $('reads').item.json; } catch (e) { return null; } })()?.output?.gate_entries }) }}",
+        "options": {
+          "timeout": 90000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "3511860a-8728-5b90-ad34-a6de19141700",
+      "name": "gates, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "2cce0877-e2df-5eee-ae00-36fbbea794f1",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"gate_entries\": (() => { try { return $('reads').item.json; } catch (e) { return null; } })()?.output?.gate_entries }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "107695de-6ec5-5d38-94b3-e400e0e72056",
+      "name": "gates, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a9c22859-38d6-56f3-a5c0-0859b1ad169a",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "151903bd-f9a4-5024-b394-1339a5b61769",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "aa4ff619-6f27-5025-b387-a7569215b179",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "98ef0113-20da-580f-94bd-0e13db0aa93b",
+      "name": "samples, when",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "421056d1-8760-56e9-b62e-c3b2d6f00527",
+              "leftValue": "={{ (() => { try { return $('gates').item.json; } catch (e) { return null; } })()?.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e62912cb-bc0e-5d98-9836-c632b8b9b4ea",
+      "name": "samples, skipped",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": []
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "26ab437d-cfee-5ee8-835e-f953a8a3c469",
+      "name": "samples",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-samples",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"windows\": $('sets, loop').item.json.value?.set?.windows, \"answers\": (() => { try { return $('reads').item.json; } catch (e) { return null; } })()?.output?.answers }) }}",
+        "options": {
+          "timeout": 90000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "fed1c53c-27a7-5567-b7cf-e302d5c375ba",
+      "name": "samples, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1680,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "92bef955-6367-5d97-87a2-58bd17036ee7",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"windows\": $('sets, loop').item.json.value?.set?.windows, \"answers\": (() => { try { return $('reads').item.json; } catch (e) { return null; } })()?.output?.answers }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "bab50a61-bc93-5409-b3ff-736f4c743c65",
+      "name": "samples, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1920,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "75aa65bf-ccbf-5c02-82c4-9defa89928cf",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "dded871f-f7e7-5b51-8bd8-944cc6418d9d",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "feb48263-09b8-5461-8d79-db3ea8f76f38",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "0c975ee1-11c2-5d0c-b831-9b35059ba788",
+      "name": "samples, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2160,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "10c0b606-00f7-58e8-adc8-6c0f9d4271e5",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c9b8bdeb-cade-5ee2-924a-e00666645bcf",
+      "name": "samples, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2400,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9b1ea7f3-bbb8-59f4-81dd-100dd2eb96a7",
+              "name": "stop",
+              "value": "={{ { step: \"samples\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "572afe5a-35e5-5512-aad5-2870707e1ec0",
+      "name": "significance, when",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "a12e4def-14c6-5925-81cc-e93363237fd8",
+              "leftValue": "={{ (() => { try { return $('samples').item.json; } catch (e) { return null; } })()?.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "dda56ea8-f17a-5b7e-b21f-afaba5104842",
+      "name": "significance, skipped",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2880,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": []
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "04f95df6-d2d2-574b-8597-285bf860f9ae",
+      "name": "significance",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3120,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-significance",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"metrics\": (() => { try { return $('samples').item.json; } catch (e) { return null; } })()?.output?.metrics }) }}",
+        "options": {
+          "timeout": 210000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "1133919e-348b-50da-b119-94f63f80f811",
+      "name": "significance, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3360,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "d55a920c-9226-5bfe-8fde-208a77ec4cfe",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"metrics\": (() => { try { return $('samples').item.json; } catch (e) { return null; } })()?.output?.metrics }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "54f8acfc-f007-5821-a732-1daf4e936fec",
+      "name": "significance, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3600,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cd46b4eb-c7c2-5e7b-9f56-c51a784a3199",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "60675cac-6c20-5fcc-9634-430a07079e3b",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "0ad38ba0-3ae4-5d6b-bb5b-144d4f8085eb",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "af88ccf5-f332-5b39-8a6c-ea59d88acb1f",
+      "name": "significance, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3840,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6914403b-2a60-5bc6-91f6-7ee9463207e7",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "66be552e-ce88-58d3-895c-c4b639830515",
+      "name": "significance, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4080,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e5f54b47-00ad-5f17-8df1-0b34f692bfef",
+              "name": "stop",
+              "value": "={{ { step: \"significance\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "68df9044-efda-50b7-a464-eca3959f4564",
+      "name": "verdict",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4320,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-verdict",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"set\": $('sets, loop').item.json.value?.set, \"gates\": (() => { try { return $('gates').item.json; } catch (e) { return null; } })()?.output?.gates, \"server_start\": (() => { try { return $('reads').item.json; } catch (e) { return null; } })()?.output?.server_start, \"samples\": (() => { try { return $('samples').item.json; } catch (e) { return null; } })()?.output, \"results\": (() => { try { return $('significance').item.json; } catch (e) { return null; } })()?.output?.results }) }}",
+        "options": {
+          "timeout": 90000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bb90008e-74e2-53c9-8621-c2fb5001ae51",
+      "name": "verdict, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4560,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6d891ac1-2a34-55ea-8454-078699fe94f6",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"set\": $('sets, loop').item.json.value?.set, \"gates\": (() => { try { return $('gates').item.json; } catch (e) { return null; } })()?.output?.gates, \"server_start\": (() => { try { return $('reads').item.json; } catch (e) { return null; } })()?.output?.server_start, \"samples\": (() => { try { return $('samples').item.json; } catch (e) { return null; } })()?.output, \"results\": (() => { try { return $('significance').item.json; } catch (e) { return null; } })()?.output?.results }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7ce7085a-43c8-5792-a2d1-fad5dd2f930b",
+      "name": "verdict, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4800,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "962e8eed-0c7f-5f16-89f0-277dc427a0f1",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "4614ce0a-939a-5a05-93a9-bc4d4dcb6c78",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "03f3709c-848e-565b-82ef-bcd49b9d7ebc",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "f5abcd1d-c8e6-596d-91c1-88cc670fd2b1",
+      "name": "investigation, when",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5040,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "00bb8be5-bb72-59f7-a8f2-d2b7f45de968",
+              "leftValue": "={{ (() => { try { return $('verdict').item.json; } catch (e) { return null; } })()?.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "abcdf7a0-4e3e-55a6-b672-681948cd7114",
+      "name": "investigation, skipped",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5280,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": []
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "9c62c2d0-221e-5d80-8559-bf38075e1520",
+      "name": "investigation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5520,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/investigation-step",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"finding\": (() => { try { return $('verdict').item.json; } catch (e) { return null; } })()?.output?.finding }) }}",
+        "options": {
+          "timeout": 430000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e4ea02d9-11bb-5c99-ac53-28d1152e72e5",
+      "name": "investigation, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5760,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "42d6d4af-ab01-54a1-9e39-c87a6015fcf8",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"finding\": (() => { try { return $('verdict').item.json; } catch (e) { return null; } })()?.output?.finding }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6569e575-a400-55f1-88a2-b4003a0bd557",
+      "name": "investigation, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6000,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1d895ff9-5de6-52d3-a9e7-f8189753a408",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "48207650-1197-5335-affc-8a4d5a73ecf3",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "c8d4bca6-7290-54d9-8552-dc43ded0243a",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "16d9e1b8-588b-5b6c-8014-25e16258f53b",
+      "name": "check_input, when",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6240,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "32271d49-77c9-53b0-8fb1-6cf03caaa890",
+              "leftValue": "={{ (() => { try { return $('investigation').item.json; } catch (e) { return null; } })()?.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a8ce8565-176f-5f0b-9c01-dad0e3c0dc48",
+      "name": "check_input, skipped",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6480,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": []
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "b9e27f1d-77a6-573f-8d56-dbf6ce0e36a3",
+      "name": "check_input",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6720,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-check-input",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"finding\": (() => { try { return $('verdict').item.json; } catch (e) { return null; } })()?.output?.check_finding, \"investigation\": (() => { try { return $('investigation').item.json; } catch (e) { return null; } })()?.output }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "7336af53-9325-5a27-9cd4-c4089a4ab07e",
+      "name": "check_input, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6960,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "b0c7dc5e-6264-53f9-b6a9-55d5ff66f114",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"finding\": (() => { try { return $('verdict').item.json; } catch (e) { return null; } })()?.output?.check_finding, \"investigation\": (() => { try { return $('investigation').item.json; } catch (e) { return null; } })()?.output }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1d345334-f693-5b11-a41f-ed8c209f675d",
+      "name": "check_input, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7200,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2f8384ca-bb8c-5b04-9580-419ec8530011",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "4768d800-adc8-51e1-bb2f-51cf6078366a",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "eae2d796-b37d-5ff1-bcf1-a6a5f74872d1",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "3441da39-8916-51df-b01e-373435d8ad2b",
+      "name": "number_check, when",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7440,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c5434011-949b-59f0-bf37-7652a015abb3",
+              "leftValue": "={{ (() => { try { return $('check_input').item.json; } catch (e) { return null; } })()?.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "39590111-353f-5aaa-ba03-a58518223ce8",
+      "name": "number_check, skipped",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7680,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": []
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "40373aa2-049a-5c50-8176-d4399ef0660f",
+      "name": "number_check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7920,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/number-check",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => { try { return $('check_input').item.json; } catch (e) { return null; } })()?.output?.number_check_input ?? {}) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "50d49d11-716f-56fa-b855-8eef0ff5c243",
+      "name": "number_check, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        8160,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "7ef5e661-dbb6-51bf-9f17-3cd5a9416beb",
+              "leftValue": "={{ (() => { const text = JSON.stringify((() => { try { return $('check_input').item.json; } catch (e) { return null; } })()?.output?.number_check_input ?? {}); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ddc569a1-b3c2-52e9-b798-5c19aaf935ec",
+      "name": "number_check, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8400,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "77967482-535d-5cf5-83b6-cf934d32b8e3",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "62f64796-759a-5afa-af56-bb51b7295e5b",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "c079b7bf-d883-54f6-843c-9b7b98107172",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "ecdd9947-beb0-5d37-afb4-6d6e4caeb669",
+      "name": "note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8640,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-note",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"set\": $('sets, loop').item.json.value?.set, \"gates\": (() => { try { return $('gates').item.json; } catch (e) { return null; } })()?.output?.gates, \"verdict\": (() => { try { return $('verdict').item.json; } catch (e) { return null; } })()?.output, \"investigation\": (() => { try { return $('investigation').item.json; } catch (e) { return null; } })()?.output, \"number_check\": (() => { try { return $('number_check').item.json; } catch (e) { return null; } })()?.output }) }}",
+        "options": {
+          "timeout": 90000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e283532d-9c53-5590-afce-0b28d5731061",
+      "name": "note, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        8880,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "7547a113-2bcf-5471-ad2c-08dc3939f903",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"set\": $('sets, loop').item.json.value?.set, \"gates\": (() => { try { return $('gates').item.json; } catch (e) { return null; } })()?.output?.gates, \"verdict\": (() => { try { return $('verdict').item.json; } catch (e) { return null; } })()?.output, \"investigation\": (() => { try { return $('investigation').item.json; } catch (e) { return null; } })()?.output, \"number_check\": (() => { try { return $('number_check').item.json; } catch (e) { return null; } })()?.output }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f92dbaa9-31e4-5a06-8797-65a5e65de8b1",
+      "name": "note, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        9120,
+        480
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "957c9b5b-9285-5ee2-8748-8c53ee4d93d6",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "98beb616-a963-5d4d-a896-88c753fa7fc8",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "5e23a6e8-10c9-5d3f-9e8a-005793ea9ee2",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "c6c26585-953f-52e9-8889-39e2e422018b",
+      "name": "note, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9360,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "70b205a9-ee59-5286-92df-c2db77b11b76",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "df0fa03a-73d7-5154-a13f-d5eca4a5e610",
+      "name": "note, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "caf5fce4-de26-5c68-b914-95accc90982a",
+              "name": "stop",
+              "value": "={{ { step: \"note\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "b764cc30-fe6a-5c04-acb4-692443643ae4",
+      "name": "write_note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        720
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-write-note",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"change_key\": $('sets, loop').item.json.value?.set?.change_key, \"note\": (() => { try { return $('note').item.json; } catch (e) { return null; } })()?.output?.note, \"markdown\": (() => { try { return $('note').item.json; } catch (e) { return null; } })()?.output?.markdown, \"ledger_run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"attempts\": (() => { try { return $('claim').item.json; } catch (e) { return null; } })()?.output?.attempts }) }}",
+        "options": {
+          "timeout": 150000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4a72eb5b-2526-570c-af16-0f259bbbac0c",
+      "name": "write_note, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "fa6011ce-c8ea-5e69-ad8a-736a677d7751",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"change_key\": $('sets, loop').item.json.value?.set?.change_key, \"note\": (() => { try { return $('note').item.json; } catch (e) { return null; } })()?.output?.note, \"markdown\": (() => { try { return $('note').item.json; } catch (e) { return null; } })()?.output?.markdown, \"ledger_run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"attempts\": (() => { try { return $('claim').item.json; } catch (e) { return null; } })()?.output?.attempts }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "be170daf-241f-5076-ba6b-c6f2dbdfbc81",
+      "name": "write_note, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "42864ffe-5c63-519c-8943-1bbc5de43f81",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "19cbdfd5-6e87-55b8-84b4-0235e7858ed5",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "1a8bb61c-0d94-5e42-bdff-35e7ab26f06d",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "a02ac68e-395f-5443-8a84-5c75a256f1e2",
+      "name": "write_note, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "20301ac6-84a6-5c15-bf20-1a2de1edb99a",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00b36c88-959d-5553-8d47-fae2450066ac",
+      "name": "write_note, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3502220f-8505-5b1d-ac24-281e2ee52ed4",
+              "name": "stop",
+              "value": "={{ { step: \"write_note\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "aa784f68-b202-5a35-9e42-1014e3803ca5",
+      "name": "sets, record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1440,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6b634416-c0ea-5b2f-a883-3ddaa336a3b4",
+              "name": "set",
+              "value": "={{ $('sets, loop').item.json }}",
+              "type": "object"
+            },
+            {
+              "id": "96146908-a051-59c1-813f-6822511b503d",
+              "name": "claim",
+              "value": "={{ (() => { try { return $('claim').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "f7b1cbe6-bb00-52e5-8468-59e4d17eb8f2",
+              "name": "ready",
+              "value": "={{ (() => { try { return $('ready').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "57687619-d401-52b0-8dff-4b43f54fce5a",
+              "name": "reads",
+              "value": "={{ (() => { try { return $('reads').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "00a7a575-73c3-588c-ab75-f77dbacea357",
+              "name": "gates",
+              "value": "={{ (() => { try { return $('gates').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "938e6530-4f76-5e63-b4b9-5dffce2e7174",
+              "name": "samples",
+              "value": "={{ (() => { try { return $('samples').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "0868e13b-5f04-584d-8e77-b88d369bbbf9",
+              "name": "significance",
+              "value": "={{ (() => { try { return $('significance').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "27153a3e-32e1-5554-adfb-0005e88d751a",
+              "name": "verdict",
+              "value": "={{ (() => { try { return $('verdict').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "8926d202-8e85-5167-942d-81f95d9f68d2",
+              "name": "investigation",
+              "value": "={{ (() => { try { return $('investigation').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "47f2eb63-f525-5260-9a9d-a39f6615dcfd",
+              "name": "check_input",
+              "value": "={{ (() => { try { return $('check_input').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "8f2d0286-fd4c-557d-8b1c-8f9479dd1877",
+              "name": "number_check",
+              "value": "={{ (() => { try { return $('number_check').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "bcc1d4ab-22cc-5359-a413-b8876f6c887f",
+              "name": "note",
+              "value": "={{ (() => { try { return $('note').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            },
+            {
+              "id": "e3627b41-f980-569f-84bb-ad9f9bc9436c",
+              "name": "write_note",
+              "value": "={{ (() => { try { return $('write_note').item.json; } catch (e) { return null; } })() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "0cf6daff-77cb-5f85-9986-372cb936b4e3",
+      "name": "sets, collected",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        720
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "records",
+        "options": {}
+      }
+    },
+    {
+      "id": "36a98e47-507a-5462-89bf-f7efc3d93dd8",
+      "name": "sets",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1920,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "98697a97-f8a7-5720-b346-df90bfe8e892",
+              "name": "sets",
+              "value": "={{ ($json.records ?? []).map((r) => ({ ...r, \"set\": r.set.value })) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "c8bdea78-a14a-53d4-84ce-b6de75fa3f02",
+      "name": "sets, none",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2160,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4f9b5081-5798-57df-804d-d4758fb5f893",
+              "name": "records",
+              "value": "={{ [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "c32db031-18f1-5e74-9ef0-6a28f354b6d4",
+      "name": "run_report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        720
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-write-run-report",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": (() => { try { return $('sets').first().json; } catch (e) { return null; } })()?.sets }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "fbcb7d1e-1b49-5b1d-9277-b6bcf76a5f1e",
+      "name": "run_report, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "dc561fed-c7a6-563e-a8a0-5f4a7fb58f76",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": (() => { try { return $('sets').first().json; } catch (e) { return null; } })()?.sets }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f11fd532-c3a7-5877-a330-d2ccf0cc190f",
+      "name": "run_report, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2880,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ae136fae-baf2-586f-9ae5-d859f23eafa4",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "e81cfb08-da08-5443-92a9-72f40795520d",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "6e90b2e8-1edd-50bc-ba06-5fcd62736ef8",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "7c6ee3eb-6c27-59e9-aee6-8646e824882a",
+      "name": "run_report, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3120,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "0ffc5e81-4dfe-5add-906e-b5c05a2922cd",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5bb321c2-27ea-515a-b98a-8229e9e0bd26",
+      "name": "run_report, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3360,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c005ae3f-3f57-5cce-a7b2-ebd9b3227f76",
+              "name": "stop",
+              "value": "={{ { step: \"run_report\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "bf350110-99fc-5028-b311-9763140fd0e0",
+      "name": "Report stopped",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3600,
+        720
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "cb7be89b-e1e8-58ef-a14e-b57e77b89872",
+      "name": "run_report_at_plan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3840,
+        720
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/change-review-write-run-report",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": null }) }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b489492a-caba-5fd6-adcf-727a01631bca",
+      "name": "run_report_at_plan, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4080,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "bc34f8f3-bde7-5268-90f5-1d978ca20ef7",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"plan\": (() => { try { return $('plan').first().json; } catch (e) { return null; } })(), \"sets\": null }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2c71f2d4-6111-5aa6-a883-23e62f0075d2",
+      "name": "run_report_at_plan, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4320,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7a0836bf-c76a-5ef4-b961-0a2718a6d1c7",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "19ebf481-e8ca-5bae-8537-e7072a165366",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "9f4a96c5-1899-51f0-8951-89307040559a",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "d76f3aec-4fa0-567e-b68a-c6c9d9132024",
+      "name": "run_report_at_plan, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4560,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "e8dc3a86-d0ea-59c2-b406-842ef4b1a4f4",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8d08d876-4b7b-5b47-b3f8-036aa3fdf861",
+      "name": "run_report_at_plan, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4800,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3ad9c34b-bd20-5efa-af09-8d7098a41005",
+              "name": "stop",
+              "value": "={{ { step: \"run_report\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "71859fdd-70a3-5246-a46b-4c211807d944",
+      "name": "Report stopped at plan",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        5040,
+        720
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b32722a7-36d3-5c4c-a508-4b3a192be858",
+      "name": "Run at plan, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5280,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0c5aa0ea-8242-572a-9e7a-a4604f5716eb",
+              "name": "stop",
+              "value": "={{ (() => { const first = (() => { try { return $('plan, stop').first().json; } catch (e) { return null; } })()?.stop ?? null; const second = (() => { try { return $('Report stopped at plan').first().json; } catch (e) { return null; } })()?.stop ?? null; const failed = (stop) => stop != null && !['ok', 'empty'].includes(stop.status); return (() => { try { return $('Report stopped at plan').first().json; } catch (e) { return null; } })()?.replaces === true && second != null ? second : failed(first) ? first : failed(second) ? second : first ?? second; })() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "29367b4a-45df-5cc8-922e-899b1c4916fa",
+      "name": "Run at plan, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5520,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ea09ca09-1de9-5f17-8818-c57fbed28727",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f44343b7-e102-5b6b-b921-43061932fc63",
+      "name": "Run at plan, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        5760,
+        720
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "68f3d450-447f-5916-8931-c70f0e3aebac",
+      "name": "Run at plan, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        6000,
+        720
+      ],
+      "parameters": {
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() }}"
+      }
+    },
+    {
+      "id": "7bf3bc57-c160-57ee-ae5b-8df69c2c5b2d",
+      "name": "Finish run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6240,
+        720
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5199/steps/morning-check-run-ledger",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ call: 'finish_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"change-review\", stop: (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null, report: (() => { try { return $('run_report').first().json; } catch (e) { return null; } })() }) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "stepRunnerKey0001",
+          "name": "Step runner key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e9700f50-c3b6-5518-a791-11e2fcc8feb4",
+      "name": "Finish run, body fits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6480,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "dd27c9fe-eeb8-5d6e-8c8b-4b5834de73a5",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ call: 'finish_run', run_key: (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, workflow_name: \"change-review\", stop: (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null, report: (() => { try { return $('run_report').first().json; } catch (e) { return null; } })() }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f17b10fa-9dbd-5f2d-bbfb-684efa243692",
+      "name": "Finish run, body too large",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        6720,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4abf27bb-99d0-5e19-99ba-3731dc7d39af",
+              "name": "status",
+              "value": "={{ 'error' }}",
+              "type": "string"
+            },
+            {
+              "id": "39f56a4b-0ea7-5912-9453-39aa5f6e2a4c",
+              "name": "continue",
+              "value": "={{ false }}",
+              "type": "boolean"
+            },
+            {
+              "id": "5010b78e-f21e-57ae-b1f2-6a3cf0a9ee4a",
+              "name": "output",
+              "value": "={{ { outcome: \"body_too_large\" } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "7ab91418-834b-5e92-816b-be1583332740",
+      "name": "Finish run, continued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6960,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "f9868c51-a27a-534d-b9c6-132386c6c23f",
+              "leftValue": "={{ $json.output?.continue === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3c4bc79b-8a74-5014-83c9-9db4a4c3307c",
+      "name": "Finish run, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        7200,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f7aebce3-9cf8-5752-9603-53f07e0d966f",
+              "name": "stop",
+              "value": "={{ { step: \"Finish run\", status: (['ok', 'empty', 'unavailable', 'not_collected', 'precondition', 'error'].includes($json.status) ? $json.status : 'error'), outcome: $json.output?.outcome ?? null } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "aaa110c6-27d2-5648-9282-39bce6974ac9",
+      "name": "Finish run, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7440,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "4ac55783-47f2-5bb5-87d2-df7ae0888d16",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8f222945-ddbd-5eee-a71f-a5fe4f14868e",
+      "name": "Finish run, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        7680,
+        720
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d8cccc86-15f7-590d-b099-ba8e65924b74",
+      "name": "Finish run, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        7920,
+        720
+      ],
+      "parameters": {
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() + ((s) => s != null && !['ok', 'empty'].includes(s.status) ? '. The run had stopped before that at ' + (s.step + ': ' + s.status + ' ' + (s.outcome ?? '')).trimEnd() : '')((() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null) }}"
+      }
+    },
+    {
+      "id": "8abdd0fe-421c-5e8d-8391-69a29d64b2ae",
+      "name": "Run stopped?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        8160,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "bf689260-25aa-5d35-b43e-43292f018ac6",
+              "leftValue": "={{ ((() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null) != null }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8ef97624-2423-5708-9d6d-333cbc9b616b",
+      "name": "Run, stop",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        8400,
+        720
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "29d7e7b8-fc8b-5b86-b71e-80f1310f1db3",
+              "name": "stop",
+              "value": "={{ (() => { try { return $('Report stopped').first().json; } catch (e) { return null; } })()?.stop ?? null }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "4d0c8200-2923-5a4c-8e7b-42645518c1cf",
+      "name": "Run, clean stop?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        8640,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "744ec381-da1f-5995-a8d9-5dcc30f7b72e",
+              "leftValue": "={{ ['ok', 'empty'].includes($json.stop.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "866b545f-4e61-5066-ab2a-39489d9dd99f",
+      "name": "Run, ended",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        8880,
+        720
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "de84525d-e876-52b4-bd36-150e27400bbc",
+      "name": "Run, failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        9120,
+        720
+      ],
+      "parameters": {
+        "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() }}"
+      }
+    },
+    {
+      "id": "95fffab7-cb21-53c5-a51c-a76740f7e0fa",
+      "name": "Run finished",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        9360,
+        720
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Schedule": {
+      "main": [
+        [
+          {
+            "node": "Trigger, schedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run by webhook": {
+      "main": [
+        [
+          {
+            "node": "Trigger, webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger, schedule": {
+      "main": [
+        [
+          {
+            "node": "Run input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger, webhook": {
+      "main": [
+        [
+          {
+            "node": "Run input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run input": {
+      "main": [
+        [
+          {
+            "node": "Run clock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "window, body fits?": {
+      "main": [
+        [
+          {
+            "node": "window",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "window, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run clock": {
+      "main": [
+        [
+          {
+            "node": "window, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "window": {
+      "main": [
+        [
+          {
+            "node": "window, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "window, body too large": {
+      "main": [
+        [
+          {
+            "node": "window, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "window, continued?": {
+      "main": [
+        [
+          {
+            "node": "list",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "window, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "window, stop": {
+      "main": [
+        [
+          {
+            "node": "window, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "window, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "window, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "window, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "listed, body fits?": {
+      "main": [
+        [
+          {
+            "node": "listed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "listed, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "list": {
+      "main": [
+        [
+          {
+            "node": "listed, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "listed": {
+      "main": [
+        [
+          {
+            "node": "servers, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "listed, body too large": {
+      "main": [
+        [
+          {
+            "node": "servers, list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, list": {
+      "main": [
+        [
+          {
+            "node": "servers, any?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, any?": {
+      "main": [
+        [
+          {
+            "node": "servers, items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "servers, none",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, items": {
+      "main": [
+        [
+          {
+            "node": "servers, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "changes, body fits?": {
+      "main": [
+        [
+          {
+            "node": "changes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "changes, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, loop": {
+      "main": [
+        [
+          {
+            "node": "servers, collected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "changes, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "changes": {
+      "main": [
+        [
+          {
+            "node": "changes, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "changes, body too large": {
+      "main": [
+        [
+          {
+            "node": "changes, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "changes, continued?": {
+      "main": [
+        [
+          {
+            "node": "to_gate, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "changes, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "changes, stop": {
+      "main": [
+        [
+          {
+            "node": "servers, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "to_gate, body fits?": {
+      "main": [
+        [
+          {
+            "node": "to_gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "to_gate, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "to_gate": {
+      "main": [
+        [
+          {
+            "node": "to_gate, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "to_gate, body too large": {
+      "main": [
+        [
+          {
+            "node": "to_gate, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "to_gate, continued?": {
+      "main": [
+        [
+          {
+            "node": "gate, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "to_gate, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "to_gate, stop": {
+      "main": [
+        [
+          {
+            "node": "servers, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gate, body fits?": {
+      "main": [
+        [
+          {
+            "node": "gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "gate, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "candidates, body fits?": {
+      "main": [
+        [
+          {
+            "node": "candidates",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "candidates, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gate": {
+      "main": [
+        [
+          {
+            "node": "candidates, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gate, body too large": {
+      "main": [
+        [
+          {
+            "node": "candidates, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "candidates": {
+      "main": [
+        [
+          {
+            "node": "candidates, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "candidates, body too large": {
+      "main": [
+        [
+          {
+            "node": "candidates, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "candidates, continued?": {
+      "main": [
+        [
+          {
+            "node": "servers, record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "candidates, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "candidates, stop": {
+      "main": [
+        [
+          {
+            "node": "servers, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, record": {
+      "main": [
+        [
+          {
+            "node": "servers, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, collected": {
+      "main": [
+        [
+          {
+            "node": "servers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers, none": {
+      "main": [
+        [
+          {
+            "node": "servers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "plan, body fits?": {
+      "main": [
+        [
+          {
+            "node": "plan",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "plan, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servers": {
+      "main": [
+        [
+          {
+            "node": "plan, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "plan": {
+      "main": [
+        [
+          {
+            "node": "plan, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "plan, body too large": {
+      "main": [
+        [
+          {
+            "node": "plan, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "plan, continued?": {
+      "main": [
+        [
+          {
+            "node": "Start run, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "plan, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "plan, stop": {
+      "main": [
+        [
+          {
+            "node": "plan, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "plan, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "run_report_at_plan, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "plan, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run, body fits?": {
+      "main": [
+        [
+          {
+            "node": "Start run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Start run, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run": {
+      "main": [
+        [
+          {
+            "node": "Start run, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run, body too large": {
+      "main": [
+        [
+          {
+            "node": "Start run, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run, continued?": {
+      "main": [
+        [
+          {
+            "node": "sets, list",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Start run, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run, stop": {
+      "main": [
+        [
+          {
+            "node": "Start run, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start run, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "Start run, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Start run, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "sets, list": {
+      "main": [
+        [
+          {
+            "node": "sets, any?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "sets, any?": {
+      "main": [
+        [
+          {
+            "node": "sets, items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "sets, none",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "sets, items": {
+      "main": [
+        [
+          {
+            "node": "sets, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "claim, body fits?": {
+      "main": [
+        [
+          {
+            "node": "claim",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "claim, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "sets, loop": {
+      "main": [
+        [
+          {
+            "node": "sets, collected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "claim, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "claim": {
+      "main": [
+        [
+          {
+            "node": "claim, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "claim, body too large": {
+      "main": [
+        [
+          {
+            "node": "claim, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "claim, continued?": {
+      "main": [
+        [
+          {
+            "node": "ready, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "claim, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "claim, stop": {
+      "main": [
+        [
+          {
+            "node": "sets, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ready, body fits?": {
+      "main": [
+        [
+          {
+            "node": "ready",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ready, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ready": {
+      "main": [
+        [
+          {
+            "node": "reads, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ready, body too large": {
+      "main": [
+        [
+          {
+            "node": "reads, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "reads, when": {
+      "main": [
+        [
+          {
+            "node": "reads, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "reads, skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "reads, body fits?": {
+      "main": [
+        [
+          {
+            "node": "reads",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "reads, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "reads": {
+      "main": [
+        [
+          {
+            "node": "reads, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "reads, body too large": {
+      "main": [
+        [
+          {
+            "node": "reads, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "reads, continued?": {
+      "main": [
+        [
+          {
+            "node": "gates, when",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "reads, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "reads, stop": {
+      "main": [
+        [
+          {
+            "node": "sets, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "reads, skipped": {
+      "main": [
+        [
+          {
+            "node": "gates, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gates, when": {
+      "main": [
+        [
+          {
+            "node": "gates, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "gates, skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gates, body fits?": {
+      "main": [
+        [
+          {
+            "node": "gates",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "gates, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gates": {
+      "main": [
+        [
+          {
+            "node": "samples, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gates, skipped": {
+      "main": [
+        [
+          {
+            "node": "samples, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "gates, body too large": {
+      "main": [
+        [
+          {
+            "node": "samples, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "samples, when": {
+      "main": [
+        [
+          {
+            "node": "samples, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "samples, skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "samples, body fits?": {
+      "main": [
+        [
+          {
+            "node": "samples",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "samples, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "samples": {
+      "main": [
+        [
+          {
+            "node": "samples, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "samples, body too large": {
+      "main": [
+        [
+          {
+            "node": "samples, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "samples, continued?": {
+      "main": [
+        [
+          {
+            "node": "significance, when",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "samples, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "samples, stop": {
+      "main": [
+        [
+          {
+            "node": "sets, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "samples, skipped": {
+      "main": [
+        [
+          {
+            "node": "significance, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "significance, when": {
+      "main": [
+        [
+          {
+            "node": "significance, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "significance, skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "significance, body fits?": {
+      "main": [
+        [
+          {
+            "node": "significance",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "significance, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "significance": {
+      "main": [
+        [
+          {
+            "node": "significance, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "significance, body too large": {
+      "main": [
+        [
+          {
+            "node": "significance, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "significance, continued?": {
+      "main": [
+        [
+          {
+            "node": "verdict, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "significance, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "significance, stop": {
+      "main": [
+        [
+          {
+            "node": "sets, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "verdict, body fits?": {
+      "main": [
+        [
+          {
+            "node": "verdict",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "verdict, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "significance, skipped": {
+      "main": [
+        [
+          {
+            "node": "verdict, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "verdict": {
+      "main": [
+        [
+          {
+            "node": "investigation, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "verdict, body too large": {
+      "main": [
+        [
+          {
+            "node": "investigation, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigation, when": {
+      "main": [
+        [
+          {
+            "node": "investigation, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "investigation, skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigation, body fits?": {
+      "main": [
+        [
+          {
+            "node": "investigation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "investigation, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigation": {
+      "main": [
+        [
+          {
+            "node": "check_input, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigation, skipped": {
+      "main": [
+        [
+          {
+            "node": "check_input, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "investigation, body too large": {
+      "main": [
+        [
+          {
+            "node": "check_input, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_input, when": {
+      "main": [
+        [
+          {
+            "node": "check_input, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "check_input, skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_input, body fits?": {
+      "main": [
+        [
+          {
+            "node": "check_input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "check_input, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_input": {
+      "main": [
+        [
+          {
+            "node": "number_check, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_input, skipped": {
+      "main": [
+        [
+          {
+            "node": "number_check, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_input, body too large": {
+      "main": [
+        [
+          {
+            "node": "number_check, when",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "number_check, when": {
+      "main": [
+        [
+          {
+            "node": "number_check, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "number_check, skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "number_check, body fits?": {
+      "main": [
+        [
+          {
+            "node": "number_check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "number_check, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "note, body fits?": {
+      "main": [
+        [
+          {
+            "node": "note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "note, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "number_check": {
+      "main": [
+        [
+          {
+            "node": "note, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "number_check, skipped": {
+      "main": [
+        [
+          {
+            "node": "note, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "number_check, body too large": {
+      "main": [
+        [
+          {
+            "node": "note, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "note": {
+      "main": [
+        [
+          {
+            "node": "note, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "note, body too large": {
+      "main": [
+        [
+          {
+            "node": "note, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "note, continued?": {
+      "main": [
+        [
+          {
+            "node": "write_note, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "note, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "note, stop": {
+      "main": [
+        [
+          {
+            "node": "sets, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "write_note, body fits?": {
+      "main": [
+        [
+          {
+            "node": "write_note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "write_note, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "write_note": {
+      "main": [
+        [
+          {
+            "node": "write_note, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "write_note, body too large": {
+      "main": [
+        [
+          {
+            "node": "write_note, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "write_note, continued?": {
+      "main": [
+        [
+          {
+            "node": "sets, record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "write_note, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "write_note, stop": {
+      "main": [
+        [
+          {
+            "node": "sets, record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "sets, record": {
+      "main": [
+        [
+          {
+            "node": "sets, loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "sets, collected": {
+      "main": [
+        [
+          {
+            "node": "sets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "sets, none": {
+      "main": [
+        [
+          {
+            "node": "sets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "sets": {
+      "main": [
+        [
+          {
+            "node": "Report section",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_report, body fits?": {
+      "main": [
+        [
+          {
+            "node": "run_report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "run_report, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report section": {
+      "main": [
+        [
+          {
+            "node": "run_report, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_report": {
+      "main": [
+        [
+          {
+            "node": "run_report, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_report, body too large": {
+      "main": [
+        [
+          {
+            "node": "run_report, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report stopped": {
+      "main": [
+        [
+          {
+            "node": "Finish run, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_report, continued?": {
+      "main": [
+        [
+          {
+            "node": "Finish run, body fits?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "run_report, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_report, stop": {
+      "main": [
+        [
+          {
+            "node": "Report stopped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_report_at_plan, body fits?": {
+      "main": [
+        [
+          {
+            "node": "run_report_at_plan",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "run_report_at_plan, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_report_at_plan": {
+      "main": [
+        [
+          {
+            "node": "run_report_at_plan, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_report_at_plan, body too large": {
+      "main": [
+        [
+          {
+            "node": "run_report_at_plan, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report stopped at plan": {
+      "main": [
+        [
+          {
+            "node": "Run at plan, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_report_at_plan, continued?": {
+      "main": [
+        [
+          {
+            "node": "Run at plan, stop",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "run_report_at_plan, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_report_at_plan, stop": {
+      "main": [
+        [
+          {
+            "node": "Report stopped at plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run at plan, stop": {
+      "main": [
+        [
+          {
+            "node": "Run at plan, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run at plan, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "Run at plan, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run at plan, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run, body fits?": {
+      "main": [
+        [
+          {
+            "node": "Finish run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish run, body too large",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run": {
+      "main": [
+        [
+          {
+            "node": "Finish run, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run, body too large": {
+      "main": [
+        [
+          {
+            "node": "Finish run, continued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run, continued?": {
+      "main": [
+        [
+          {
+            "node": "Run stopped?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish run, stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run, stop": {
+      "main": [
+        [
+          {
+            "node": "Finish run, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish run, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "Finish run, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish run, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run stopped?": {
+      "main": [
+        [
+          {
+            "node": "Run, stop",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run finished",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run, stop": {
+      "main": [
+        [
+          {
+            "node": "Run, clean stop?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run, clean stop?": {
+      "main": [
+        [
+          {
+            "node": "Run, ended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run, failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}

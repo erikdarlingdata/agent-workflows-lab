@@ -759,30 +759,64 @@ class Generated(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate.generate(doc)
 
-    def test_ledger_report_before_start_true_is_refused_until_part_9_generates_it(self):
-        # GW37 (#148): only the LangGraph interpreter reads the key. A file with it true must not generate a flow that runs as if it were false.
-        def refuses(module):
-            doc = copy.deepcopy(DOC)
-            doc["ledger"]["report_before_start"] = True
-            try:
-                module.generate(doc)
-            except ValueError as e:
-                return "report_before_start true is not generated yet" in str(e)
-            return False
-
-        self.assertTrue(refuses(generate))
+    def test_ledger_report_before_start_false_is_the_default_and_makes_the_same_export(self):
+        # GW37: the key false or left out builds no copy of report (the morning check and on-call exports are the same bytes as before)
         doc = copy.deepcopy(DOC)
         doc["ledger"]["report_before_start"] = False
-        self.assertEqual(generate.render(generate.generate(doc)), generate.render(EXPORT))  # false is the default: the same export
-        # the plant: the refusal taken out (the copy keeps its real path, which the checker's path is found from)
-        path = ROOT / "engines" / "n8n" / "generate.py"
-        text = path.read_text(encoding="utf-8")
-        old = 'if doc["ledger"].get("report_before_start") is True:'
-        self.assertEqual(text.count(old), 1)
-        module = types.ModuleType("generate_planted")
-        module.__file__ = str(path)
-        exec(compile(text.replace(old, "if False:"), str(path), "exec"), module.__dict__)
-        self.assertFalse(refuses(module))
+        self.assertEqual(generate.render(generate.generate(doc)), generate.render(EXPORT))
+        off = copy.deepcopy(FIRST_DOC)
+        off["ledger"]["report_before_start"] = False
+        self.assertNotIn("rep_at_w", {n["name"] for n in generate.generate(off)["nodes"]})
+        self.assertEqual(generate.render(generate.generate(off)), generate.render(generate.generate({**off, "ledger": {
+            k: v for k, v in off["ledger"].items() if k != "report_before_start"}})))
+
+    def test_a_clean_stop_before_start_run_sends_the_copy_of_report_and_ends_with_no_ledger_call(self):
+        # GW37 (#147 part 9c): a stop of w (ok) runs rep with the entry after the stop read as null, and no start_run or finish_run
+        calls, offline = run_first({"oncall-window": stop_answer("ok")})
+        self.assertEqual([(name, body) for name, body in calls],
+                         [("oncall-window", {}), ("investigation-report", {"w": stop_answer("ok"), "later": None})])
+        self.assertTrue(offline.seen["Run at w, ended"]["executed"])
+        self.assertFalse(offline.seen["Run at w, failed"]["executed"])
+        self.assertEqual(offline.seen["Run at w, stop"]["items"][0]["stop"], {"step": "w", "status": "ok", "outcome": "ok outcome"})
+
+    def test_a_failure_stop_before_start_run_sends_no_copy_and_fails_the_run(self):
+        for status in ("error", "unavailable", "precondition", "not_collected"):
+            with self.subTest(status=status):
+                calls, offline = run_first({"oncall-window": stop_answer(status)})
+                self.assertEqual([name for name, _ in calls], ["oncall-window"])
+                self.assertTrue(offline.seen["w, failed"]["executed"])
+                self.assertFalse(offline.seen["rep_at_w"]["executed"])
+
+    def test_a_failure_in_the_copy_of_report_fails_the_run_and_a_clean_stop_there_keeps_the_stop_before_start_run(self):
+        calls, offline = run_first({"oncall-window": stop_answer("empty"), "investigation-report": stop_answer("error")})
+        self.assertEqual([name for name, _ in calls], ["oncall-window", "investigation-report"])
+        self.assertEqual(offline.seen["Run at w, stop"]["items"][0]["stop"]["status"], "error")
+        self.assertTrue(offline.seen["Run at w, failed"]["executed"])
+        calls, offline = run_first({"oncall-window": stop_answer("empty"), "investigation-report": stop_answer("ok")})
+        self.assertEqual(offline.seen["Run at w, stop"]["items"][0]["stop"]["status"], "empty")
+        self.assertTrue(offline.seen["Run at w, ended"]["executed"])
+
+    def test_an_end_stop_before_start_run_and_a_file_with_no_report_make_no_copy(self):
+        end = copy.deepcopy(FIRST_DOC)
+        end["parts"][0]["on_false"] = "end"
+        bare = copy.deepcopy(FIRST_DOC)
+        bare["report"] = []
+        for what, doc in (("on_false end", end), ("no report", bare)):
+            with self.subTest(what):
+                self.assertFalse([n for n in generate.generate(doc)["nodes"] if "_at_" in n["name"] or n["name"].startswith("Run at ")])
+        calls, _ = run_first({"oncall-window": stop_answer("ok")}, end)
+        self.assertEqual([name for name, _ in calls], ["oncall-window"])
+
+    def test_every_node_of_a_copy_of_report_ends_in_the_suffix_of_its_stop_and_no_two_copies_share_a_name(self):
+        doc = copy.deepcopy(FIRST_DOC)
+        doc["ledger"]["start_after"] = "w2"
+        doc["parts"].insert(1, {"id": "w2", "step": "oncall-window"})
+        names = [n["name"] for n in generate.generate(doc)["nodes"]]
+        self.assertEqual(len(names), len(set(names)))
+        for stop in ("w", "w2"):
+            copy_names = [n for n in names if re.match(r"rep_at_" + stop + r"\b", n)]
+            self.assertTrue(copy_names)
+            self.assertIn(f"Run at {stop}, stop", names)
 
     def test_a_workflow_name_that_starts_with_an_equals_sign_is_refused(self):
         doc = copy.deepcopy(DOC)
@@ -993,6 +1027,27 @@ def run_offline(doc, answers=None):
 def stop_answer(status):
     # the runner's answer carries the status at the top level and in the output of the step
     return {"status": status, "output": {"continue": False, "status": status, "outcome": status + " outcome"}, "continue": False}
+
+
+# GW37 (#147 part 9c): a file with report_before_start true, a stop of `w` before start_run, and an entry after it that the report reads
+FIRST_DOC = {"schema": 1, "workflow": "report-first", "trigger": {"poll_minutes": 5, "manual": True}, "input": [],
+             "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key", "report_before_start": True},
+             "parts": [{"id": "w", "step": "oncall-window"}, {"id": "later", "step": "oncall-submit"}],
+             "report": [{"id": "rep", "step": "investigation-report", "in": {"w": "w", "later": "later"}}]}
+
+
+def run_first(answers, doc=FIRST_DOC):
+    """The export of doc run offline with the runner answering `answers` (step name -> whole answer, default continue true). Returns the
+    steps called, in order, with their bodies, and the run."""
+    calls = []
+
+    def step(name, body):
+        calls.append((name, copy.deepcopy(body)))
+        return copy.deepcopy(answers.get(name, {"output": {"continue": True}, "continue": True}))
+
+    offline = n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42")
+    offline.run(start="Schedule")
+    return calls, offline
 
 
 class LedgerKeys(unittest.TestCase):
