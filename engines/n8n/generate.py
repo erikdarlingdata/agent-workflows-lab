@@ -272,6 +272,10 @@ class Builder:
             base = self.parsed(base, self.tool_names[node])
         if self.kinds.get(node) == "for_each":
             base = f"{base}?.{node}"
+            if not tail:
+                # a bare read of a loop that did not run (a clean stop before it, or a skipped loop) is null, as the interpreter's state has
+                # it, and not undefined, which JSON.stringify leaves out of a body and which is no body at all as a whole body (#123 C106.1)
+                base = f"({base} ?? null)"
         return base + tail
 
     def body(self, entry, scope):
@@ -538,9 +542,16 @@ class Builder:
             state["gates"][ended] = gate
         return state["gates"][ended]
 
+    def run_key_of(self, scope):
+        """The run_key of start_run and finish_run: the path of ledger.run_key, and JSON null when it gives nothing, as the interpreter sends
+        (None for a MISSING path). The `$` names other than $run.<key> always have a value, so they keep the text they had (#123 C63.2)."""
+        text = self.doc["ledger"]["run_key"]
+        path = self.path(text, scope)
+        return path + " ?? null" if not text.startswith("$") or text.startswith("$run.") else path
+
     def start_run(self, frontier, scope, context):
         ledger = self.doc["ledger"]
-        run_key = self.path(ledger["run_key"], scope)
+        run_key = self.run_key_of(scope)
         # scheduled_for and started_by are paths read like run_key when the file states them (GW21), and null when it leaves one out or the path
         # gives nothing, as the interpreter sends (at_start in interpreter.py)
         schedule = ", ".join(f"{key}: " + (self.path(ledger[key], scope) + " ?? null" if key in ledger else "null") for key in ("scheduled_for", "started_by"))
@@ -713,7 +724,7 @@ class Builder:
         # when the file has no ledger.report: the ledger step refuses a body that leaves the key out (pick_run_status wants stop and
         # report both, null when there is none)
         report = ", report: " + (self.path(ledger["report"], scope) if "report" in ledger else "null")
-        body = ("{ call: 'finish_run', run_key: " + self.path(ledger["run_key"], scope) + ", workflow_name: " + js(self.name)
+        body = ("{ call: 'finish_run', run_key: " + self.run_key_of(scope) + ", workflow_name: " + js(self.name)
                 + ", stop: " + stop + report + " }")
         return self.step_call("Finish run", ledger["step"], body)
 

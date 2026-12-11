@@ -520,6 +520,24 @@ def windmill_suffix_reasons(entries, copy_stops=()):
     return found_reasons
 
 
+def n8n_copy_reasons(entries, copy_stops):
+    """(where, name, text) for each entry whose id is the name of a node of the n8n copy of `report` that runs at a clean stop before
+    start_run (GW37): the id of an entry of `report`, at any depth, plus `_at_` and the id of the stop. n8n holds one node of each name,
+    so the generator refused such a file with a traceback after this checker passed it (#123 C106.2, ids `plan` and `x_at_plan`).
+    copy_stops: report_copy_stops of the file."""
+    found = [(where, entry["id"]) for where, entry in entries if isinstance(entry, dict) and isinstance(entry.get("id"), str)]
+    reasons = []
+    for where, name in found:
+        for base_where, base_id in found:
+            if base_where.startswith("report") and base_where != where:
+                for stop in sorted(copy_stops):
+                    if name == f"{base_id}_at_{stop}":
+                        reasons.append((where, name, f"id {name}: the n8n engine builds a node named {base_id}_at_{stop} for the entry {base_id} "
+                                                     f"({base_id} is at {base_where}) in the copy of report that runs at the clean stop {stop} "
+                                                     f"before start_run, which is this id, so the two ids build as one node name"))
+    return reasons
+
+
 def check_engine_ids(doc):
     """No id of any entry, at any depth, is one that an engine keeps for itself (GW38), or the id of another entry plus a suffix
     that the Windmill builder adds to that entry's id (#277). `decide` stays as unique-id has it."""
@@ -533,6 +551,8 @@ def check_engine_ids(doc):
             if why:
                 problems.append(reason(rule, where, f"id {name}: {why}"))
     for where, _, text in windmill_suffix_reasons(entries, report_copy_stops(doc)):
+        problems.append(reason(rule, where, text))
+    for where, _, text in n8n_copy_reasons(entries, report_copy_stops(doc)):
         problems.append(reason(rule, where, text))
     return problems
 
