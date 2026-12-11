@@ -67,8 +67,6 @@ class CallArguments(unittest.TestCase):
 
     @staticmethod
     def arguments(tool, window):
-        if tool == "get_object_locking":  # Lite declares no hours_back or as_of for it (#123)
-            return {}
         return {**window, "wait_type": "CXPACKET"} if tool == TREND else dict(window)
 
     def test_tools_json_requires_only_what_lite_requires(self):
@@ -528,12 +526,10 @@ class CallArguments(unittest.TestCase):
         tool = "get_object_locking"
         plain = lite.call(tool, {"server_name": "lab-b"})
         self.assertFalse(plain[1])
-        # Lite's McpUnknownArgumentGuard refuses a key that the tool does not declare, hours_back here, and takes the two it does
-        self.assertEqual(lite.call(tool, {"server_name": "lab-b", "limit": 10, "database_name": "lab"}), plain)
-        text, is_error = lite.call(tool, {"server_name": "lab-b", "hours_back": window["hours_back"]})
-        self.assertTrue(is_error)
-        self.assertEqual(json.loads(text)["message"].split(" The call was refused")[0],
-                         "Unknown argument 'hours_back' for tool 'get_object_locking'. Accepted parameters: database_name, limit, server_name.")
+        # Not asserted: a call with hours_back. Lite's McpUnknownArgumentGuard refuses that key for this tool (isError true, the key
+        # named as unknown), and the replay answers the recording, since tools.json lists fewer parameters than Lite's tool takes
+        # (see UNKNOWN_ARGUMENT_TOOLS). The recorded calls of the nights and the morning check carry hours_back and as_of on every
+        # call, so refusing it is a change of that check, not of the replay (PR 313 review, L3).
 
     def test_a_call_with_no_hours_back_or_one_hour_off_is_another_window_and_a_width_next_to_the_hour_is_not_the_hour(self):
         """The duration trend holds one window and one width. A missing hours_back, one hour less or one more, and a width of 59

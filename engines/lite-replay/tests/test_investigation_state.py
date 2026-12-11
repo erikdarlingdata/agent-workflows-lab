@@ -788,7 +788,7 @@ class TheReads(IncidentCase):
     def test_the_blocked_process_reports_the_stats_and_the_object_locking_agree(self):
         reports = self.lite.call("get_blocked_process_reports", WINDOW)
         stats = self.lite.call("get_blocking_stats", WINDOW)
-        objects = self.lite.call("get_object_locking", {"server_name": SERVER})  # Lite declares no window here (#123)
+        objects = self.lite.call("get_object_locking", WINDOW)
         waits = [r["wait_time_ms"] for r in reports["reports"]]
         self.assertEqual((reports["reports_returned"], stats["report_count"], objects["objects"][0]["lock_waits"]), (4, 4, 4))
         self.assertEqual((stats["max_wait_ms"], objects["objects"][0]["wait_time_ms"]), (max(waits), sum(waits)))

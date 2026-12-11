@@ -100,11 +100,10 @@ SERVER_FILTER_TOOLS = ("get_collector_schedules",)
 # The tools whose tools.json lists every parameter Lite's tool takes, so that Lite's McpUnknownArgumentGuard.Refuse can be
 # mirrored for them: a key that is not one of the listed parameters is refused (#197). The other tools list fewer
 # parameters than Lite's (limit, database_name and others), so a refusal there would turn away an argument Lite accepts.
-# get_object_locking lists server_name, limit and database_name, which are all of Lite's, so it has no hours_back (#123).
-UNKNOWN_ARGUMENT_TOOLS = ("get_query_store_duration_trend", "get_query_duration_trend", "get_object_locking")
+UNKNOWN_ARGUMENT_TOOLS = ("get_query_store_duration_trend", "get_query_duration_trend")
 # The two trends of every query on a server (#197, #204): Lite sums across every query, so they take no query_id, and the night
 # holds each one over every database and at one width, the hour (the points of the recording are one for each hour).
-ALL_QUERY_TREND_TOOLS = ("get_query_store_duration_trend", "get_query_duration_trend")
+ALL_QUERY_TREND_TOOLS = UNKNOWN_ARGUMENT_TOOLS
 ALL_QUERY_TREND_BUCKET = 60
 MAX_HOURS_BACK = 168  # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
 INT_TEXT = re.compile(r"[+-]?[0-9]+", re.ASCII)

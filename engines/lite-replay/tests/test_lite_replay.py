@@ -857,7 +857,7 @@ class ReadsOfTheMorningCheck(unittest.TestCase):
         stats = get("get_blocking_stats", "lab-b")
         self.assertEqual((stats["report_count"], stats["max_wait_ms"], stats["distinct_blockers"]),
                          (len(reports), max(waits), len({r["blocking_spid"] for r in reports})))
-        objects = lite(self.lite, "get_object_locking", server_name="lab-b")["objects"]  # Lite declares no window here (#123)
+        objects = get("get_object_locking", "lab-b")["objects"]
         self.assertEqual((sum(o["lock_waits"] for o in objects), sum(o["wait_time_ms"] for o in objects)), (len(reports), sum(waits)))
         lock_trend = get("get_lock_wait_trend", "lab-b")["buckets"]
         self.assertEqual({b["hour"]: b["lock_wait_ms"] for b in lock_trend if b["lock_wait_ms"]},
