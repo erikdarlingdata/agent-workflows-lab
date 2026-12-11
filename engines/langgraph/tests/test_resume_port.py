@@ -43,7 +43,7 @@ answer as root and on every system. The real bind as an account that is not root
 - free-port (control): a --resume-url with a free port above 1023 binds 127.0.0.1 at that port, the printed `listening`
   link is the night's link, a POST with no Content-Length at its path gets 411 (so the listener is on that link), and
   the wait ends as expired at wait_until with the call that carries no token.
-Plants, each caught by the cases named:
+Plants, each a text change of `morning_check.py` unless the line says `interpreter.py` (its `pick_up_of`), each caught by the cases named:
 - the default put back (`RESUME_BASE` with no port): default-port.
 - the early check removed (the `except OSError` around `AnswerServer` in `listen()` taken out): no-port, port-80.
 - the bind line put back (`cannot listen on 127.0.0.1:{port}: {type(e).__name__}`): no-port, port-80.
@@ -58,16 +58,19 @@ Plants, each caught by the cases named:
 - the parser's default for --resume-url set back to the old link, RESUME_BASE kept: default-port.
 - the hint's advice of resume --approval put back: no-port, port-80, perm-1024.
 - the hint without --key-file as a full path: no-port, port-80, perm-1024.
-- the link check of the pick-up past the wait taken out (its `if` false): pickup-link.
-- decide taken out of the nodes past the wait: pickup-link.
-- the pick-up's refusal not returned (its `if stop` false): pickup-link.
-- the pick-up's link read from the interrupts (none past the wait) in place of the state's requests: pickup-link.
+- the link check of the pick-up past the wait taken out (`interpreter.py`, its `if` false): pickup-link.
+- decide taken out of the nodes past the wait (`interpreter.py`, `then_ids`): pickup-link.
+- the pick-up's refusal not returned (`interpreter.py`, its `if stop` false): pickup-link.
+- the pick-up's link read from the interrupts (`interpreter.py`, none past the wait) in place of the state's requests: pickup-link.
 - the `except KeyFileUnread` in `main()` taken out: key-file.
 - the key read catching OSError only (a file that is not UTF-8 is a traceback): key-file.
 - the error's own text in the line in place of its type: key-file.
 - the path with ~ put in (expanduser) in the line: key-file.
 - RuntimeError out of the key read's except (a ~name path with no such account is a traceback): key-file.
-- the "run" argument dropped from the pick-up's link_refused call (the line names resume): pickup-link.
+- the "run" argument dropped from the pick-up's link_refused call (`interpreter.py`, the line names resume): pickup-link.
+- the `_pickup` update (`interpreter.py`, `graph.update_state(config, {"_pickup": True})`) not made, or made for a run that waits at a
+  node and not at `stopped`: pickup-link, which checks the updates of every shape (one for a run at `stopped`, a stop at the report
+  write included, and none for a run at decide, fix_tests or fixes).
 - the refusal in resume_link of a link that a split does not give back as it is taken out: pickup-link.
 - the refusal of a tab, CR or LF only in resume_link, in place of the split check: pickup-link.
 - urlsplit's own ValueError let out of resume_link (its line names no --resume-url): pickup-link.
