@@ -366,7 +366,8 @@ def float_at(value, path):
 def check_input_problems(want_rows, got):
     """The body of the check-input row, which is a digest in the fixture with no scalars to compare (its listed difference leaves the
     scalars out). The export's whole body is read instead: it must give the fixture's sha256 when one of its whole-number leaves is
-    read back as a float (python wrote 3.0 where JS wrote 3), so a nested value that changed, a key added or one dropped is a difference."""
+    read back as a float (python wrote 3.0 where JS wrote 3), so a nested value that changed, a key added or one dropped is a difference.
+    A body that already equals the fixture's (an export that sends 3.0 where it sends 3 today) is no difference either (#123 polish, PR 237 L4)."""
     step = N8N_DIFFERENCES["check-input-numbers"][0]
     seen, fixture = {}, {}
     for r in want_rows:
@@ -378,8 +379,8 @@ def check_input_problems(want_rows, got):
         if row["step"] != step or want is None or not is_digest(want.get("body")) or whole is None:
             continue
         sha = want["body"]["sha256"]
-        if not any(hashlib.sha256(twp.canon(float_at(whole, p)).encode("ascii")).hexdigest() == sha
-                   for p in whole_leaf_paths(whole)):
+        if not any(hashlib.sha256(twp.canon(whole if p is None else float_at(whole, p)).encode("ascii")).hexdigest() == sha
+                   for p in [None, *whole_leaf_paths(whole)]):
             problems.append(f"{key[0]}: {step} body (row {key[2]}) is not the fixture's body with one whole number read as a float")
     return problems
 
@@ -759,6 +760,21 @@ class Plants(unittest.TestCase):
             self.replant(got, "morning-check-check-input", change)
             with self.subTest(what=what):
                 self.assertTrue([p for p in self.added(want, got) if "check-input" in p])
+
+    def test_a_check_input_body_that_equals_the_fixtures_exactly_is_not_a_difference(self):
+        # #123 polish (PR 237 L4): the rule wanted one whole number read back as a float, so an export that sent 3.0 where it sends 3 today
+        # (the fixture's own body) failed the case. The body with the one number read as a float is the fixture's, as the case planted here.
+        step = "morning-check-check-input"
+        want, got = self.night()
+        sha = next(r["body"]["sha256"] for r in want["rows"] if r["step"] == step and is_digest(r["body"]))
+        i = next(n for n, r in enumerate(got["rows"]) if r["step"] == step)
+        whole = got["_whole"][i]["body"]
+        path = next(p for p in whole_leaf_paths(whole) if hashlib.sha256(twp.canon(float_at(whole, p)).encode("ascii")).hexdigest() == sha)
+        self.assertEqual([p for p in self.added(want, got) if "check-input" in p], [])
+        self.replant(got, step, lambda body: float_at(body, path))
+        self.assertEqual([p for p in self.added(want, got) if "check-input" in p], [])
+        self.replant(got, step, lambda body: {**body, "planted": 1})
+        self.assertTrue([p for p in self.added(want, got) if "check-input" in p])
 
     def test_a_digested_body_of_a_float_step_that_changed_fails(self):
         # the five steps of FLOAT_FIELDS are all digests on the night (#276, M1): a value planted in the whole body, a key added, a sha256 of

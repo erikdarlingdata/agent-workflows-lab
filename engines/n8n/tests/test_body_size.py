@@ -125,6 +125,19 @@ class BodySize(unittest.TestCase):
         # the default is the runner's own default
         self.assertEqual(generate.MAX_BODY_BYTES, 6000000)
 
+    def test_the_answer_of_a_body_that_is_too_large_says_continue_false_and_a_plant_that_says_true_is_caught(self):
+        # #123 polish (PR 230 L1): no case read the `continue` of the body_too_large answer. The Set of each call has it false, and a run
+        # whose answer had it true would go on past the step.
+        export = generate.generate(FIXTURE["workflow"])
+        sets = [n for n in export["nodes"] if n["name"].endswith(", body too large")]
+        self.assertTrue(sets)
+        for node in sets:
+            row = next(r for r in node["parameters"]["assignments"]["assignments"] if r["name"] == "continue")
+            self.assertEqual((row["value"], row["type"]), ("={{ false }}", "boolean"), node["name"])
+        old = '("continue", expression("false"), "boolean")'
+        module = planted(old, '("continue", expression("true"), "boolean")')
+        self.assertTrue(parity_problems(module), "a run goes on past a step that answered body_too_large with continue true")
+
     def test_plant_each_defect_is_caught_by_its_cases(self):
         for plant, (old, new) in PLANTS.items():
             module = planted(old, new)
