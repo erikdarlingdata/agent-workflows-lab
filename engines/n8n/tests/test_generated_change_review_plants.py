@@ -17,7 +17,9 @@ true gets before start_run (GW37, PR 292): the copy dropped (a clean stop at pla
 (a failure at plan sends the run report too). generate.py is read as text, changed in memory, run as a module of its own, and applied to
 the file as it is. The named rows must fail through that export.
 
-The export of the file as it is passes every row (the control). A plant whose text no longer occurs once in its source fails the test.
+The export of the file as it is passes each row that a plant names (the control). That it passes all 31 rows is the check of
+test_generated_change_review_parity.py, which runs the same harness: it is not run twice here. A plant whose text no longer occurs
+once in its source fails the test.
 """
 import json
 import sys
@@ -131,8 +133,8 @@ def passing(export, cases):
 class Plants(unittest.TestCase):
     maxDiff = None
 
-    def test_the_file_as_it_is_passes_every_row(self):
-        for name in parity.FIXTURE["cases"]:
+    def test_the_file_as_it_is_passes_every_row_that_a_plant_names(self):
+        for name in sorted({case for _, cases in {**FILE_PLANTS, **GENERATOR_PLANTS}.values() for case in cases}):
             with self.subTest(case=name):
                 self.assertIsNone(parity.row_problem(name))
 
