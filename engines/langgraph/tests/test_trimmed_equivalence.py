@@ -21,6 +21,7 @@ nothing else is copied over. Any other difference between the two bodies, outsid
 """
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,8 @@ TRIMMED_INPUTS = ("servers", "investigations", "logs")
 # Read from the clock when the step runs: the only two values taken from the whole body into the new one.
 CLOCK = {"approvals": ("now",), "write": ("run_at",)}
 LEDGER_KEYS = ("ledger_run_key", "rerun")
+# A path up to the folder of one run's copy of the runner root (the temp folders that this file and test_trimmed_night.py make).
+RUN_FOLDER = re.compile(r"[^\"]*?lg-(?:trim|eq)-[^\\/\"]+(?:\\\\|\\|/)+repo")
 
 
 def whole_copy(path):
@@ -117,10 +120,13 @@ def normalized(new, whole, name):
     for key in CLOCK.get(name, ()):
         if key in whole:
             out[key] = whole[key]
-    # The two ledger keys are not read by the report step (answer_of takes them out, as ledger_step.py does).
-    differ = {k: first_difference(json.dumps(whole.get(k), sort_keys=True), json.dumps(out.get(k), sort_keys=True))
-              for k in sorted(set(out) | set(whole))
-              if k not in TRIMMED_INPUTS + LEDGER_KEYS and json.dumps(out.get(k), sort_keys=True) != json.dumps(whole.get(k), sort_keys=True)}
+    # The two ledger keys are not read by the report step (answer_of takes them out, as ledger_step.py does). The folder of a run's
+    # runner copy is in the paths that the approvals answer holds (approval_file), and it is a new folder for each run.
+    def text(value):
+        return RUN_FOLDER.sub("<run>", json.dumps(value, sort_keys=True))
+
+    differ = {k: first_difference(text(whole.get(k)), text(out.get(k))) for k in sorted(set(out) | set(whole))
+              if k not in TRIMMED_INPUTS + LEDGER_KEYS and text(out.get(k)) != text(whole.get(k))}
     return out, differ
 
 
