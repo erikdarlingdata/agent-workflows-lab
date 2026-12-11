@@ -178,8 +178,8 @@ def credential_problems(flow):
                 problems.append(f"{mid} reads a variable in {key}")
             # A read of a step result is no address, even when the step is named like a host name (the on-call flow has a
             # step named local, and ADDRESS takes a read of its result for a name under that top-level domain). That holds
-            # for a read in a JavaScript expression only: a static value or a string in an expression that holds a host named
-            # results.internal is an address, and is found (#123, PR 279).
+            # for a read in a JavaScript expression only: a static value, or a string in an expression, that holds a host
+            # named like such a read (results plus a top-level domain) is an address, and is found (#123, PR 279).
             if isinstance(value, dict) and value.get("type") == "javascript":
                 text = READ_OF_RESULT.sub("", value.get("expr", ""))
             if ADDRESS.search(text):

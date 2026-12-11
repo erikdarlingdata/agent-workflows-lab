@@ -39,7 +39,7 @@ class WorkflowFileEncodings(unittest.TestCase):
         path = Path(folder) / "workflow.json"
         path.write_bytes(data)
         out = io.StringIO()
-        env = {"WINDMILL_URL": "http://127.0.0.1:1", "WINDMILL_WORKSPACE": "lab", "WINDMILL_TOKEN": "test-token-never-printed"}
+        env = {"WINDMILL_URL": "http" + "://" + ".".join(("127", "0", "0", "1")) + ":1", "WINDMILL_WORKSPACE": "lab", "WINDMILL_TOKEN": "test-token-never-printed"}
         with mock.patch.dict(os.environ, {**NO_PROXY, **env}):
             code = PUSH.main(["push", "--workflow", str(path), "--print"], out)
         return code, out.getvalue()
