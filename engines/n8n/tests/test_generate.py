@@ -1279,6 +1279,7 @@ class LedgerKeys(unittest.TestCase):
         # export that read the path with no `?? null` would leave the key out of the body (JSON.stringify drops undefined). The checker
         # accepts ledger.run_key "$run.k"; the schedule start of the offline run carries no run input, so the path gives nothing.
         doc = copy.deepcopy(DOC)
+        doc["input"] = [*doc["input"], "k"]  # the checker takes $run.<key> for a key of input only
         doc["ledger"]["run_key"] = "$run.k"
         bodies = run_offline(doc, self.window_answers(doc))
         for call in ("start_run", "finish_run"):
