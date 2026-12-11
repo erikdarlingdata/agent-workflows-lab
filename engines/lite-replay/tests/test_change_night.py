@@ -118,15 +118,17 @@ class TheNight(unittest.TestCase):
         for name in ("get_database_config_changes", "get_trace_flag_changes"):
             self.assertEqual(self.lite.call(name, WINDOW)[0]["status"], "empty")
 
-    def test_a_wait_type_the_night_lacks_answers_empty_and_a_server_it_lacks_has_no_recording(self):
+    def test_a_wait_type_the_night_lacks_answers_empty_and_a_server_it_does_not_list_is_lites_miss(self):
         got, is_error = self.lite.call("get_wait_trend", {**WINDOW, "wait_type": "WRITELOG"})
         self.assertFalse(is_error)
         self.assertEqual(got["status"], "empty")
         self.assertIn("WRITELOG", got["message"])
         self.assertEqual(got["hints"]["window_truncated"], False)
-        text, is_error = self.lite.call("get_wait_trend", {**WINDOW, "wait_type": "CXPACKET", "server_name": "lab-z"})
-        self.assertTrue(is_error)
-        self.assertIn("no recording of get_wait_trend for server lab-z", text)
+        # a server the night does not list is Lite's server miss, with isError false (#123)
+        got, is_error = self.lite.call("get_wait_trend", {**WINDOW, "wait_type": "CXPACKET", "server_name": "lab-z"})
+        self.assertFalse(is_error)
+        self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "server_name"}))
+        self.assertEqual(got["message"], f"Could not resolve server. No monitored server matches 'lab-z'. Available servers:\n{SERVER}")
         text, is_error = self.lite.call("get_wait_trend", WINDOW)  # Lite's argument filter, isError true (#197)
         self.assertTrue(is_error)
         got = json.loads(text)
@@ -207,9 +209,11 @@ class TheStartTime(unittest.TestCase):
     def test_another_server_has_no_recording_and_a_call_with_no_name_takes_the_one_server(self):
         lite = Running(self.replay_class(NIGHT))
         self.addCleanup(lite.close)
+        # a server that list_servers does not list is Lite's server miss (#123)
         got, is_error = lite.call("get_server_properties", {"server_name": "lab-g"})
-        self.assertTrue(is_error)
-        self.assertIn("no recording of get_server_properties for server lab-g", got)
+        self.assertFalse(is_error)
+        self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "server_name"}))
+        self.assertIn("No monitored server matches 'lab-g'", got["message"])
         # Lite's server_name here is optional, the one monitored server is the default (#188, #197, as PR 203 did for the others).
         tool = {t["name"]: t for t in lite.tools()}["get_server_properties"]
         self.assertEqual(tool["inputSchema"]["required"], [])
@@ -714,7 +718,7 @@ class Plants(unittest.TestCase):
         plants += [
             ("the wait trend is keyed by the server only", self.KeyedByServerOnly, TheNight, "test_each_recording_answers_its_call"),
             ("a wait type the night lacks has no recording", self.NoEmptyForAnotherWaitType, TheNight,
-             "test_a_wait_type_the_night_lacks_answers_empty_and_a_server_it_lacks_has_no_recording"),
+             "test_a_wait_type_the_night_lacks_answers_empty_and_a_server_it_does_not_list_is_lites_miss"),
             ("every wait type gets the first trend", self.AnyWaitTypeGetsTheFirstTrend, TheNight,
              "test_each_wait_type_of_the_night_answers_its_own_trend"),
             ("the start time is always null", self.StartAlwaysNull, TheStartTime,
