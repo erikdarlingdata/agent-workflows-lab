@@ -1,0 +1,32 @@
+{
+  "description": "An offset of +24:00 is not a UTC offset. It is a precondition, not a crash of the step (#123, PR 138).",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 1,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "a1000000-0000-0000-0000-000000000001",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00+24:00"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
+  },
+  "expect": {
+    "status": "precondition",
+    "outcome": "bad_input",
+    "request_id": null,
+    "reasons_contain": [
+      "lists[0].requests[0].opened_at"
+    ]
+  }
+}

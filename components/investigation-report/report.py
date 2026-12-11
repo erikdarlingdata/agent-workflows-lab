@@ -69,6 +69,11 @@ MAX_SHOWN_DIGITS = 20
 # check_input (engines/morning-check/check_input.py), which leaves every other call out of the data of the number check.
 TOOLS_WITHOUT_WINDOW = frozenset(("list_servers", "get_collection_health"))
 WHOLE_NUMBER = re.compile(r"[0-9]+")
+# The shapes of as_of that count, those that check_input reads (mc_common.parse_time with MINUTE_TIME): the extended form with
+# a capital T, seconds or none, a fraction, and Z or an offset. A space, a lower-case t or z and the basic form (`20260115T...`,
+# which Python 3.11 reads and 3.10 does not) are left out, so the same input counts on every Python of the matrix and is the
+# same call that the number check keeps. A time with no zone is refused by parse_time.
+AS_OF_SHAPE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:[0-9]{2})")
 # The hours of the window of a finding: it ends at brief.composed_at and starts this many hours earlier (WINDOW_HOURS of
 # components/investigation-request/request.py).
 WINDOW_HOURS = 1
@@ -359,11 +364,19 @@ def field_in_calls(field, calls):
 
 def pair_in_calls(field, value, calls):
     """The cited field is a key in the answer of one of the calls, and the value under that key is, exactly, the cited
-    number, text or flag. A value that is under another field does not count."""
+    number, text or flag. A value that is under another field does not count. A list held directly under the field counts
+    when one of its plain items is that value (`"ids": [4, 7]` holds 7): answer_pairs yields the list as the child of the key,
+    and the items of a list under a list are not read (#123, PR 139)."""
     wanted = leaf_key(value)
     if wanted is None:
         return False
-    return any(key == field and leaf_key(child) == wanted for call in calls for key, child in answer_pairs(call.get("result")))
+
+    def holds(child):
+        if isinstance(child, list):
+            return any(leaf_key(item) == wanted for item in child)
+        return leaf_key(child) == wanted
+
+    return any(key == field and holds(child) for call in calls for key, child in answer_pairs(call.get("result")))
 
 
 def argument_value_ok(value):
@@ -475,8 +488,13 @@ def call_is_for_run(call, run):
         return False
     if call["tool"] in TOOLS_WITHOUT_WINDOW:
         return True
+    # as_of and hours_back are read as check_input reads them (hours_of and window_mismatch in engines/morning-check/
+    # check_input.py), so a call counts here only when the number check keeps it as data too: an integral float (`1.0`) is the
+    # hours, and as_of has the shape of AS_OF_SHAPE. A flag is not hours, and text is read as digits (#123, PR 139).
     hours_back = given.get("hours_back")
     whole = hours_back if isinstance(hours_back, int) and not isinstance(hours_back, bool) else None
+    if isinstance(hours_back, float) and hours_back.is_integer():
+        whole = int(hours_back)
     if isinstance(hours_back, str) and WHOLE_NUMBER.fullmatch(hours_back.strip()):
         try:
             whole = int(hours_back)
@@ -484,7 +502,8 @@ def call_is_for_run(call, run):
             # Python refuses to convert a string of more than 4300 digits. That is not the hours of the window, so the call
             # does not count (check_input reads such a string as unreadable in the same way), and the step does not stop.
             whole = None
-    return parse_time(given.get("as_of")) == end and whole == hours
+    as_of = given.get("as_of")
+    return isinstance(as_of, str) and AS_OF_SHAPE.fullmatch(as_of.strip()) is not None and parse_time(as_of) == end and whole == hours
 
 
 def cited_evidence(agent, tool_data, claim):
