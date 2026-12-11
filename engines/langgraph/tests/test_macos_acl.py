@@ -30,6 +30,12 @@ parser is checked against them only. It prints one FLAG line for each case and e
   are a reason ("change its ACL or owner") for a user and for everyone. The folder rows also hold writedata, append and
   add_subdirectory, and the file-private rows hold an entry with file_inherit and no read or write right (a file check is
   not an inheritable one), the owner's security rights and a deny entry for them.
+- round2 (#108, review of PR 296, round 2): an entry that `ls` prints with a bare UUID in place of `user:<name>`, as it does
+  for an account it cannot resolve, is another account on allow (readable on the file, a write right and a file_inherit
+  entry on the folder, kind "account") and skipped on deny; a numbered line that is no entry gives the unreadable answer
+  (acl_entries None, ACL_UNREADABLE on the file and the folder) beside a good entry too, and a line with no number is still
+  skipped; an allow entry for another account that holds `delete` is a reason on the file and on the folder, and a deny
+  entry for it is not.
 - split: an account name with U+2028, U+0085 or U+000C in it parses as one entry (acl_entries splits at a newline only).
 - link: the ACL is read for the resolved path (the target of a symlink), as `chmod -N` follows the link and `ls -led` does
   not: a fake ls answers differently for the link and its target.
@@ -406,6 +412,58 @@ def case_rights(results, d):
     flag(results, "rights", not bad, f"failed={bad}")
 
 
+def case_round2(results, d):
+    """#108, review of PR 296, round 2: a bare UUID in place of the account, an unknown numbered line and `delete`."""
+    f = d / "night.sqlite"
+    f.write_bytes(b"x")
+    folder = d / "nights"
+    folder.mkdir(exist_ok=True)
+    uuid = "0A1B2C3D-4E5F-6789-ABCD-EF0123456789"
+    bad = []
+    got = mc.acl_entries(listing(f"{uuid} allow read", f"{uuid} inherited deny write", f"user:{uuid} allow list"))
+    want = [("account", uuid, True, {"read"}), ("account", uuid, False, {"write"}), ("user", uuid, True, {"list"})]
+    if got != want:
+        bad.append(f"parse: {got!r}")
+    file_rows = [("uuid read", f"{uuid} allow read", True), ("uuid deny", f"{uuid} deny read,write", False),
+                 ("uuid inherited read", f"{uuid} inherited allow read", True),
+                 ("delete", "user:bob allow delete", True), ("group delete", "group:staff allow delete", True),
+                 ("delete deny", "user:bob deny delete", False)]
+    for label, entry, want_readable in file_rows:
+        for keep in (True, False):
+            text = listing(entry)
+            got = readable(f, text, keep_wide=keep)[0] if keep else readable_narrow(f, text)[0]
+            if got is not want_readable:
+                bad.append(f"file {label} keep_wide={keep}: {got!r}")
+    folder_rows = [("uuid write", f"{uuid} allow add_file", True), ("uuid file_inherit", f"{uuid} allow list,file_inherit", True),
+                   ("uuid deny", f"{uuid} deny add_file,delete_child,writesecurity", False),
+                   ("uuid deny file_inherit", f"{uuid} deny list,file_inherit", False),
+                   ("delete", "user:bob allow delete", True), ("delete deny", "user:bob deny delete", False)]
+    for label, entry, reason in folder_rows:
+        with Patched(sys=FakeSys("darwin"), os=FakeOs(), macos_acl_text=Reader(listing(entry, folder=True))):
+            got = mc.posix_folder_reason(folder)
+        if bool(got) != reason or (reason and "ACL entry" not in got):
+            bad.append(f"folder {label}: {got!r}")
+    unknown = [("no kind", " 0: bob allow read"), ("odd word", " 0: user:bob permit read"), ("no rights", " 0: user:bob allow"),
+               ("short uuid", " 0: 0A1B2C3D-4E5F-6789-ABCD allow read"), ("junk", " 0: ???")]
+    for label, line in unknown:
+        for text in (FILE_LINE + "\n" + line + "\n", listing("user:alice allow read") + line + "\n"):
+            if mc.acl_entries(text) is not None:
+                bad.append(f"parse {label}: {mc.acl_entries(text)!r}")
+            if readable(f, text, keep_wide=True)[0] is not True:
+                bad.append(f"file {label}: not readable")
+            with Patched(sys=FakeSys("darwin"), os=FakeOs(), macos_acl_text=Reader(text.replace(FILE_LINE, FOLDER_LINE))):
+                got = mc.posix_folder_reason(folder)
+            if got != mc.ACL_UNREADABLE:
+                bad.append(f"folder {label}: {got!r}")
+    got, _ = readable(f, FILE_LINE + "\nthis line is no entry\n", keep_wide=True)
+    if got is not False:
+        bad.append(f"unnumbered line: {got!r}")
+    got, _ = readable(f, listing(f"{uuid} allow read"), platform="linux", keep_wide=True)
+    if got is not False:
+        bad.append(f"linux uuid: {got!r}")
+    flag(results, "round2", not bad, f"failed={bad}")
+
+
 def case_split(results, d):
     """#108: an account name can hold U+2028, U+0085 or U+000C, where str.splitlines splits: the entry still parses, and
     the file with such an entry reads as readable."""
@@ -498,7 +556,8 @@ def main():
              ("file-private", lambda: case_file_private(results, d)),
              ("file-unreadable", lambda: case_file_unreadable(results, d)), ("file-narrow", lambda: case_file_narrow(results, d)),
              ("folder", lambda: case_folder(results, d)), ("inherit", lambda: case_inherit(results, d)),
-             ("rights", lambda: case_rights(results, d)), ("split", lambda: case_split(results, d)),
+             ("rights", lambda: case_rights(results, d)), ("round2", lambda: case_round2(results, d)),
+             ("split", lambda: case_split(results, d)),
              ("link", lambda: case_link(results, d)), ("reader", lambda: case_reader(results, d))]
     for name, run in cases:
         try:

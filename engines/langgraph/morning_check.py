@@ -1275,17 +1275,22 @@ def open_checkpoint(target, command, mode):
 
 
 # `ls -le` prints the word `inherited` between the name and allow/deny for an entry that came from the folder (#108): it is a
-# flag, not part of the name, so it is matched and dropped here.
-ACL_ENTRY = re.compile(r"^\s*\d+:\s+(user|group):(\S.*?)\s+(?:inherited\s+)?(allow|deny)\s+(\S+)\s*$")
+# flag, not part of the name, so it is matched and dropped here. An account that macOS cannot resolve (a directory account
+# while the directory is out of reach) is printed as a bare UUID in place of `user:<name>` or `group:<name>` (review of PR
+# 296, round 2), so that shape is matched too, as kind "account". Any other numbered line is no entry this check knows: see
+# acl_entries.
+ACL_UUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+ACL_ENTRY = re.compile(r"^\s*\d+:\s+(?:(user|group):(\S.*?)|(" + ACL_UUID + r"))\s+(?:inherited\s+)?(allow|deny)\s+(\S+)\s*$")
+ACL_NUMBERED = re.compile(r"^\s*\d+:")
 # The rights that `ls -le` names for an allow entry (#108). A file's read is `read`. A folder's write is what lets an account
 # make a name in it (`add_file`, `add_subdirectory`) or take one away (`delete_child`), and `write` and `append` are the
 # names of the same rights on a file.
 ACL_READ = frozenset(("read", "readdata"))
-ACL_WRITE = frozenset(("write", "writedata", "append", "add_file", "add_subdirectory", "delete_child"))
+ACL_WRITE = frozenset(("write", "writedata", "append", "add_file", "add_subdirectory", "delete_child", "delete"))
 # A file's write rights (the mode check refuses a group or other write bit on the file, so the ACL check does too), and the
 # two rights that let an account change the ACL or the owner and so grant itself any other right, on a file and on a folder
 # alike (#108, review of PR 296).
-ACL_FILE_WRITE = frozenset(("write", "writedata", "append"))
+ACL_FILE_WRITE = frozenset(("write", "writedata", "append", "delete"))
 ACL_FILE = ACL_READ | ACL_FILE_WRITE
 ACL_SECURITY = frozenset(("writesecurity", "chown"))
 ACL_UNREADABLE = "its ACL could not be read"
@@ -1312,14 +1317,19 @@ def macos_acl_text(path):
 
 def acl_entries(text):
     """The entries of the ACL lines of `ls -led` output (the first line is the file itself): (kind, name, allowed, rights)
-    for each, with the rights as a set. A line that is not an entry is skipped."""
+    for each, with the rights as a set. A bare UUID in place of the account is kind "account" with the UUID as its name. A
+    line with no number is skipped, and a numbered line that is not an entry this check knows gives None: an unknown shape
+    must never read as private, so the caller treats it as an ACL that could not be read (#108, review of PR 296)."""
     found = []
     # Split at "\n" only: splitlines also splits at U+2028, U+0085 and U+000C, which an account name can hold, and the entry
     # for that account would not parse (the icacls output is split the same way, in windows_folder_reason).
     for line in text.split("\n")[1:]:
         m = ACL_ENTRY.match(line)
         if m:
-            found.append((m.group(1), m.group(2), m.group(3) == "allow", set(m.group(4).split(","))))
+            kind, name = (m.group(1), m.group(2)) if m.group(1) else ("account", m.group(3))
+            found.append((kind, name, m.group(4) == "allow", set(m.group(5).split(","))))
+        elif ACL_NUMBERED.match(line):
+            return None
     return found
 
 
@@ -1327,11 +1337,13 @@ def acl_reason(path, rights, verb, inheritable=False):
     """macOS only (#108): why the ACL of a path gives another account a right in `rights`, or None. An ACL entry is not in
     the mode bits, so a 0600 file with an entry that lets another account read it reads as private by the mode alone (Linux
     shows such an entry in the group bits, through the mask). An allow entry for any account but this one that holds a right
-    of `rights` counts. A deny entry never does, and nor does one for this account. With `inheritable` an allow entry for
+    of `rights` counts, and so does one for an account that `ls` prints as a bare UUID, as it cannot be told from this one. A
+    deny entry never does, and nor does one for this account. With `inheritable` an allow entry for
     another account that carries `file_inherit` counts too, whatever its rights: the files made in the folder get it, and
     on a folder `read` is printed as `list`, so a read entry that files inherit is not a write right (#108). An ACL that
-    cannot be read is a reason too (ACL_UNREADABLE), as rights that could not be read are on Windows: the safe side is that
-    it is open. An allow entry for another account that holds `writesecurity` or `chown` counts whatever `rights` is: that
+    cannot be read, or has a numbered line of a shape this check does not know, is a reason too (ACL_UNREADABLE), as rights
+    that could not be read are on Windows: the safe side is that it is open. An allow entry for another account that holds
+    `writesecurity` or `chown` counts whatever `rights` is: that
     account can grant itself any right. None on every other system. The ACL read is the one of the path that `chmod -N`
     acts on: `ls -led` lists a symlink itself and `chmod -N` follows it, so the path is resolved first."""
     if sys.platform != "darwin":
@@ -1339,8 +1351,11 @@ def acl_reason(path, rights, verb, inheritable=False):
     text = macos_acl_text(os.path.realpath(path))
     if text is None:
         return ACL_UNREADABLE
+    entries = acl_entries(text)
+    if entries is None:
+        return ACL_UNREADABLE
     me = own_account_name()
-    for kind, name, allowed, held in acl_entries(text):
+    for kind, name, allowed, held in entries:
         if not allowed or (kind == "user" and name == me):
             continue
         if held & ACL_SECURITY:
