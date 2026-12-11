@@ -321,7 +321,7 @@ class Builder:
         pick = "(r, f) => f.reduce((o, k) => plain(o) && Object.keys(o).includes(k) ? o[k] : undefined, r)"
         return (f"((records, keep, drop, where) => {{ if (!Array.isArray(records)) return records; const plain = {plain}; const without = {without}; "
                 f"const pick = {pick}; "
-                "const rows = where === null ? records : records.filter((r) => typeof where[1] === 'string' && plain(r) && pick(r, where[0]) === where[1]); "
+                "const rows = where === null ? records : records.filter((r) => typeof where[1] === 'string' && pick(r, where[0]) === where[1]); "
                 f"return rows.map({cut}); }})({read}, {js(keep)}, {js(parts)}, {where})")
 
     def continued(self, text, scope):
