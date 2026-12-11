@@ -2577,14 +2577,14 @@ def case_a_script_file_that_ran_no_case_fails_and_one_that_ran_a_case_passes(m):
     return problems
 
 
-SLOW_PAIR = ("engines/step-runner/tests/test_claude_cli.py", "engines/langgraph/tests/test_wiring.py")
+SLOW_PAIR = ("engines/change-review/tests/test_change_review_flow.py", "engines/langgraph/tests/test_wiring.py")
 
 
 def case_the_two_slowest_files_are_not_packed_into_one_linux_shard_by_the_weights_of_the_tree(m):
     """#725: weights of 15 s and 190 s for two files that took 301 s and 485 s put both in one shard, and that shard was the critical
     path of every ready run. The 485 s file was the Windmill flow test, which #720 split into files of at most 88 s on Linux. The two
-    slowest files of the tree on Linux are now test_claude_cli.py (301 s) and test_wiring.py (217 s) by tools/ci_weights.json, and no
-    other file has a weight above 206 s. The plan of the whole tree, with the weights file of the tree, keeps them apart."""
+    slowest files of the tree on Linux are now test_change_review_flow.py (348 s) and test_wiring.py (334 s) by tools/ci_weights.json,
+    and no other file has a weight above 262 s. The plan of the whole tree, with the weights file of the tree, keeps them apart."""
     plan = m.build_plan([], m.find_test_files(), "full", "no", m.load_weights())
     together = [shard for shard in plan["linux"] if all(f in shard for f in SLOW_PAIR)]
     problems = [] if all(any(f in shard for shard in plan["linux"]) for f in SLOW_PAIR) else ["a slow file is in no Linux shard"]

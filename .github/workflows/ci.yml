@@ -139,7 +139,11 @@ jobs:
     needs: plan
     if: needs.plan.outputs.linux_run == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # A full run packs the Linux files into five shards. In run 48891799125 (#352) a leg ran its shard in 582 s to 1178 s, and the same
+    # shard took up to 1.55 times longer on one Python than on another. 30 minutes holds the slowest leg of an even shard with room for
+    # a slow runner, and a shard with one file that hangs to FILE_TIMEOUT_SECONDS (600 s) still writes its FAIL line and table before
+    # the job is stopped.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.linux) }}
