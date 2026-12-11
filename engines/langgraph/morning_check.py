@@ -1129,7 +1129,7 @@ def checkpoint_file(path, command):
       file in place: one owned by this account that gives its group or others any right is read as readable (the sign
       below) and left as it is, as a handle that another account opened while it was readable stays on it. SQLite gives
       the journal and wal files the mode of the database file, so a file made by this engine is private and so are they.
-      On macOS an ACL entry that lets another account read the file (or write the folder) counts too (#108, acl_reason),
+      On macOS an ACL entry that lets another account read or write the file (or write the folder) counts too (#108, acl_reason),
       and an ACL that cannot be read counts as open.
     - Windows, `run` and `resume` (the commands that write): the folder, and the file when it is there. SQLite makes the
       -wal, -shm and -journal files with the rights of the folder, so a folder that gives read, write or the change of rights to an account other than
@@ -1282,6 +1282,12 @@ ACL_ENTRY = re.compile(r"^\s*\d+:\s+(user|group):(\S.*?)\s+(?:inherited\s+)?(all
 # names of the same rights on a file.
 ACL_READ = frozenset(("read", "readdata"))
 ACL_WRITE = frozenset(("write", "writedata", "append", "add_file", "add_subdirectory", "delete_child"))
+# A file's write rights (the mode check refuses a group or other write bit on the file, so the ACL check does too), and the
+# two rights that let an account change the ACL or the owner and so grant itself any other right, on a file and on a folder
+# alike (#108, review of PR 296).
+ACL_FILE_WRITE = frozenset(("write", "writedata", "append"))
+ACL_FILE = ACL_READ | ACL_FILE_WRITE
+ACL_SECURITY = frozenset(("writesecurity", "chown"))
 ACL_UNREADABLE = "its ACL could not be read"
 
 
@@ -1308,7 +1314,9 @@ def acl_entries(text):
     """The entries of the ACL lines of `ls -led` output (the first line is the file itself): (kind, name, allowed, rights)
     for each, with the rights as a set. A line that is not an entry is skipped."""
     found = []
-    for line in text.splitlines()[1:]:
+    # Split at "\n" only: splitlines also splits at U+2028, U+0085 and U+000C, which an account name can hold, and the entry
+    # for that account would not parse (the icacls output is split the same way, in windows_folder_reason).
+    for line in text.split("\n")[1:]:
         m = ACL_ENTRY.match(line)
         if m:
             found.append((m.group(1), m.group(2), m.group(3) == "allow", set(m.group(4).split(","))))
@@ -1323,16 +1331,20 @@ def acl_reason(path, rights, verb, inheritable=False):
     another account that carries `file_inherit` counts too, whatever its rights: the files made in the folder get it, and
     on a folder `read` is printed as `list`, so a read entry that files inherit is not a write right (#108). An ACL that
     cannot be read is a reason too (ACL_UNREADABLE), as rights that could not be read are on Windows: the safe side is that
-    it is open. None on every other system."""
+    it is open. An allow entry for another account that holds `writesecurity` or `chown` counts whatever `rights` is: that
+    account can grant itself any right. None on every other system. The ACL read is the one of the path that `chmod -N`
+    acts on: `ls -led` lists a symlink itself and `chmod -N` follows it, so the path is resolved first."""
     if sys.platform != "darwin":
         return None
-    text = macos_acl_text(path)
+    text = macos_acl_text(os.path.realpath(path))
     if text is None:
         return ACL_UNREADABLE
     me = own_account_name()
     for kind, name, allowed, held in acl_entries(text):
         if not allowed or (kind == "user" and name == me):
             continue
+        if held & ACL_SECURITY:
+            return f"an ACL entry lets {kind} {name} change its ACL or owner"
         if held & rights:
             return f"an ACL entry lets {kind} {name} {verb}"
         if inheritable and "file_inherit" in held:
@@ -1390,8 +1402,9 @@ def narrow_existing_file(path, keep_wide=False):
         return False
     if info.st_uid != os.geteuid():
         raise CheckpointRefused(f"Checkpoint file not opened: {path} is owned by another account")
-    # #108: on macOS an ACL entry that lets another account read the file is not in the mode bits (acl_reason, None elsewhere).
-    acl = acl_reason(path, ACL_READ, "read it")
+    # #108: on macOS an ACL entry that lets another account read or write the file, or change its ACL or owner, is not in the
+    # mode bits (acl_reason, None elsewhere). The mode check above refuses a group or other write bit, so this one counts write.
+    acl = acl_reason(path, ACL_FILE, "read or write it")
     if info.st_mode & 0o077 or acl:
         if keep_wide:
             return True

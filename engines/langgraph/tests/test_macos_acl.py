@@ -12,7 +12,7 @@ parser is checked against them only. It prints one FLAG line for each case and e
 - file-read-entry: a 0600 file with an allow entry that holds `read` for another user, for a group, or for `everyone` reads
   as readable (True) with keep_wide on and off, and a `readdata` entry too.
 - file-private: a file with no entry, an entry for the owner only, a deny entry for another account, an allow entry that
-  holds no read (write, readattr) and a non-darwin platform with the same output reads as private (False), and on a
+  holds no read or write (readattr, with file_inherit too) and a non-darwin platform with the same output reads as private (False), and on a
   non-darwin platform the reader is not called.
 - file-unreadable: a reader that fails (None) reads as readable, never as private.
 - file-narrow: a readable-by-ACL file is set to 0600 and its ACL entries are removed (remove_acl) with a warning that says
@@ -25,6 +25,14 @@ parser is checked against them only. It prints one FLAG line for each case and e
   for everyone), one for this account, a deny entry and a directory_inherit-only entry are not, and an entry printed with
   `inherited` before allow/deny parses with the right name (on a file it reads as private for this account, readable for
   another).
+- rights (#108, review of PR 296): on the file, an allow entry for another account that holds write, writedata, append,
+  writesecurity or chown reads as readable (keep_wide on and off), and on the file and the folder writesecurity and chown
+  are a reason ("change its ACL or owner") for a user and for everyone. The folder rows also hold writedata, append and
+  add_subdirectory, and the file-private rows hold an entry with file_inherit and no read or write right (a file check is
+  not an inheritable one), the owner's security rights and a deny entry for them.
+- split: an account name with U+2028, U+0085 or U+000C in it parses as one entry (acl_entries splits at a newline only).
+- link: the ACL is read for the resolved path (the target of a symlink), as `chmod -N` follows the link and `ls -led` does
+  not: a fake ls answers differently for the link and its target.
 - reader: macos_acl_text runs `/bin/ls -led -- <path>`, and gives None for a non-zero exit, a timeout and a missing ls;
   remove_acl runs `/bin/chmod -N -- <path>` and raises OSError for a non-zero exit and a timeout.
 """
@@ -68,8 +76,9 @@ class FakeOs:
 
     name = "posix"
 
-    def __init__(self, file_mode=0o600):
+    def __init__(self, file_mode=0o600, links=None):
         self.file_mode, self.chmods = file_mode, []
+        self.path = FakePath(links or {})
 
     def geteuid(self):
         return os.geteuid() if hasattr(os, "geteuid") else 0
@@ -86,6 +95,20 @@ class FakeOs:
 
     def __getattr__(self, attr):
         return getattr(os, attr)
+
+
+class FakePath:
+    """os.path of the fake os: realpath follows the `links` (path -> target) and leaves any other path as it is, so the
+    paths that the cases compare are the ones they gave, and a symlink needs no privilege on the runner."""
+
+    def __init__(self, links):
+        self.links = links
+
+    def realpath(self, path, *args, **kwargs):
+        return self.links.get(str(path), str(path))
+
+    def __getattr__(self, attr):
+        return getattr(os.path, attr)
 
 
 class FakeSys:
@@ -230,7 +253,9 @@ def case_file_private(results, d):
     bad = []
     rows = [("no entry", listing(), "darwin"), ("owner only", listing("user:alice allow read,write"), "darwin"),
             ("deny", listing("user:bob deny read"), "darwin"), ("group deny", listing("group:staff deny read"), "darwin"),
-            ("write only", listing("user:bob allow write,append"), "darwin"),
+            ("file_inherit only", listing("user:bob allow readattr,file_inherit"), "darwin"),
+            ("owner security", listing("user:alice allow writesecurity,chown"), "darwin"),
+            ("deny security", listing("user:bob deny writesecurity,chown"), "darwin"),
             ("readattr only", listing("user:bob allow readattr,readextattr,readsecurity"), "darwin"),
             ("owner and deny", listing("user:alice allow read", "user:bob deny read"), "darwin")]
     for label, text, platform in rows:
@@ -287,9 +312,14 @@ def case_folder(results, d):
     rows = [("add_file", listing("user:bob allow list,add_file", folder=True), True),
             ("delete_child", listing("group:staff allow delete_child", folder=True), True),
             ("everyone write", listing("group:everyone allow write", folder=True), True),
+            ("writedata", listing("user:bob allow writedata", folder=True), True),
+            ("append", listing("user:bob allow append", folder=True), True),
+            ("add_subdirectory", listing("user:bob allow add_subdirectory", folder=True), True),
             ("owner only", listing("user:alice allow list,add_file,delete_child", folder=True), False),
             ("deny", listing("user:bob deny add_file,delete_child", folder=True), False),
             ("list only", listing("user:bob allow list,search,readattr", folder=True), False),
+            ("owner security", listing("user:alice allow writesecurity,chown", folder=True), False),
+            ("deny security", listing("group:staff deny writesecurity,chown", folder=True), False),
             ("no entry", listing(folder=True), False)]
     for label, text, reason in rows:
         reader = Reader(text)
@@ -349,6 +379,89 @@ def case_inherit(results, d):
     flag(results, "inherit", not bad, f"failed={bad}")
 
 
+def case_rights(results, d):
+    """#108, review of PR 296: the file check counts every right that lets another account write the file (the mode check
+    refuses a group or other write bit) and, on the file and the folder, the two rights that let it change the ACL or the
+    owner (writesecurity, chown) and so grant itself any right."""
+    f = d / "night.sqlite"
+    f.write_bytes(b"x")
+    folder = d / "nights"
+    folder.mkdir(exist_ok=True)
+    bad = []
+    for right in ("write", "writedata", "append", "writesecurity", "chown"):
+        for keep in (True, False):
+            text = listing(f"user:bob allow {right}")
+            got = readable(f, text, keep_wide=keep)[0] if keep else readable_narrow(f, text)[0]
+            if got is not True:
+                bad.append(f"file {right} keep_wide={keep}: {got!r}")
+    for right in ("writesecurity", "chown"):
+        for who in ("user:bob", "group:everyone"):
+            with Patched(sys=FakeSys("darwin"), os=FakeOs(), macos_acl_text=Reader(listing(f"{who} allow {right}"))):
+                on_file = mc.acl_reason(f, mc.ACL_FILE, "read or write it")
+            with Patched(sys=FakeSys("darwin"), os=FakeOs(), macos_acl_text=Reader(listing(f"{who} allow {right}", folder=True))):
+                on_folder = mc.posix_folder_reason(folder)
+            for label, got in (("file", on_file), ("folder", on_folder)):
+                if not got or f"lets {who.replace(':', ' ')} change its ACL or owner" not in got:
+                    bad.append(f"{label} {who} {right}: {got!r}")
+    flag(results, "rights", not bad, f"failed={bad}")
+
+
+def case_split(results, d):
+    """#108: an account name can hold U+2028, U+0085 or U+000C, where str.splitlines splits: the entry still parses, and
+    the file with such an entry reads as readable."""
+    f = d / "night.sqlite"
+    f.write_bytes(b"x")
+    bad = []
+    for code in (0x2028, 0x0085, 0x000C):
+        name = "bo" + chr(code) + "b"
+        got = mc.acl_entries(listing(f"user:{name} allow read"))
+        if got != [("user", name, True, {"read"})]:
+            bad.append(f"parse U+{code:04X}: {got!r}")
+        got, _ = readable(f, listing(f"user:{name} allow read"), keep_wide=True)
+        if got is not True:
+            bad.append(f"file U+{code:04X}: {got!r}")
+    flag(results, "split", not bad, f"failed={bad}")
+
+
+class ByPath:
+    """A stand-in for macos_acl_text that answers by path: the listing of a link or of its target."""
+
+    def __init__(self, answers):
+        self.answers, self.asked = answers, []
+
+    def __call__(self, path):
+        self.asked.append(str(path))
+        return self.answers[str(path)]
+
+
+def case_link(results, d):
+    """#108: `ls -led` lists a symlink itself and `chmod -N` follows it, so the ACL is read for the path that the chmod
+    acts on. The fake ls answers a private listing for the link and an open one for its target (and the other way round
+    for the second row), and the file and the folder checks must go by the target."""
+    target = d / "night-target.sqlite"
+    target.write_bytes(b"x")
+    link = d / "night-link.sqlite"
+    link.write_bytes(b"x")
+    folder_target = d / "nights-target"
+    folder_target.mkdir(exist_ok=True)
+    folder_link = d / "nights-link"
+    folder_link.mkdir(exist_ok=True)
+    bad = []
+    for label, link_text, target_text, want in (("link private, target open", listing(), listing("user:bob allow read"), True),
+                                                ("link open, target private", listing("user:bob allow read"), listing(), False)):
+        ls = ByPath({str(link): link_text, str(target): target_text})
+        with Patched(sys=FakeSys("darwin"), os=FakeOs(links={str(link): str(target)}), macos_acl_text=ls):
+            got = mc.narrow_existing_file(link, keep_wide=True)
+        if got is not want or ls.asked != [str(target)]:
+            bad.append(f"file {label}: {got!r} asked={ls.asked}")
+    ls = ByPath({str(folder_link): listing(folder=True), str(folder_target): listing("user:bob allow add_file", folder=True)})
+    with Patched(sys=FakeSys("darwin"), os=FakeOs(links={str(folder_link): str(folder_target)}), macos_acl_text=ls):
+        got = mc.posix_folder_reason(folder_link)
+    if not got or ls.asked != [str(folder_target)]:
+        bad.append(f"folder: {got!r} asked={ls.asked}")
+    flag(results, "link", not bad, f"failed={bad}")
+
+
 def case_reader(results, d):
     f = d / "night.sqlite"
     bad = []
@@ -384,7 +497,9 @@ def main():
     cases = [("parse", lambda: case_parse(results)), ("file-read-entry", lambda: case_file_read_entry(results, d)),
              ("file-private", lambda: case_file_private(results, d)),
              ("file-unreadable", lambda: case_file_unreadable(results, d)), ("file-narrow", lambda: case_file_narrow(results, d)),
-             ("folder", lambda: case_folder(results, d)), ("inherit", lambda: case_inherit(results, d)), ("reader", lambda: case_reader(results, d))]
+             ("folder", lambda: case_folder(results, d)), ("inherit", lambda: case_inherit(results, d)),
+             ("rights", lambda: case_rights(results, d)), ("split", lambda: case_split(results, d)),
+             ("link", lambda: case_link(results, d)), ("reader", lambda: case_reader(results, d))]
     for name, run in cases:
         try:
             run()
