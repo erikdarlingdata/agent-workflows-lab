@@ -115,7 +115,10 @@ class ThePlan(unittest.TestCase):
         for label, rec, word in (("read-changes bad_input", record(changes=answer(out("precondition", False, "bad_input"))), "bad_input"),
                                  ("read-changes no output", record(changes=answer(None)), "step_failed"),
                                  ("candidates no output", record(found=answer(None)), "step_failed"),
-                                 ("candidates error", record(found=answer(out("error", False))), "step_failed")):
+                                 ("candidates error", record(found=answer(out("error", False))), "step_failed"),
+                                 # C66.1 of #123: a status word that no step says is a failure too, not only the known failure words.
+                                 ("read-changes unknown status", record(changes=answer(out("surprised", False))), "step_failed"),
+                                 ("candidates unknown status", record(found=answer(out("surprised", False))), "step_failed")):
             with self.subTest(case=label):
                 doc = plan(rec)
                 self.assertEqual(end(doc), ("ok", True, None))
@@ -125,6 +128,8 @@ class ThePlan(unittest.TestCase):
         self.assertEqual((doc["outcomes"], doc["list_outcome"]), (["step_failed"], "step_failed"))
         doc = plan(listed=answer(None))
         self.assertEqual((doc["continue"], doc["outcomes"]), (True, ["step_failed"]))
+        doc = plan(listed=answer(out("surprised", False, servers=[])))
+        self.assertEqual((doc["continue"], doc["outcomes"], doc["list_outcome"]), (True, ["step_failed"], "step_failed"))
 
     def test_a_clean_stop_of_a_step_needs_no_row(self):
         """Only a failure status starts the run: a step that stops with ok or empty and a word of its own is a clean stop."""
@@ -179,6 +184,9 @@ class Plants(unittest.TestCase):
             ("the skipped rows are dropped", lambda: mock.patch.object(cr_plan, "run", lambda doc, config: dict(
                 PLAN_RUN(doc, config), skipped=[])), "test_a_reviewed_server_gives_its_sets_its_too_recent_sets_and_its_skipped_rows"),
             ("a failure status is never a failure", lambda: mock.patch.object(cr_plan, "failed", lambda answer: False),
+             "test_a_failure_before_the_first_set_needs_a_row"),
+            ("only the known failure words are a failure", lambda: mock.patch.object(
+                cr_plan, "failed", lambda answer: cr_plan.cr.output_of(answer).get("status") in ("error", "precondition", "unavailable", None)),
              "test_a_failure_before_the_first_set_needs_a_row"),
             ("every stop is a failure", lambda: mock.patch.object(cr_plan, "failed", lambda answer: True),
              "test_a_clean_stop_of_a_step_needs_no_row"),
