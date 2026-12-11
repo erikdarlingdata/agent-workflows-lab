@@ -57,10 +57,17 @@ WORKFLOW = t.ROOT / "workflows" / "morning-check.json"
 
 def ledger_status(body):
     """The run_status the real ledger step picks for a finish_run body: the interpreter sends the stop and the report and
-    leaves the word to ledger_step.pick_run_status."""
+    leaves the word to ledger_step.pick_run_status. The step gets the whole body, as the real one does (C95.1 of #123): a body
+    with no `stop` or no `report` key, or with a `run_status` beside them, is refused there, and is here as a text that no case
+    expects, so a flow that sent either fails the case that reads it."""
     sys.path.insert(0, str(t.ROOT / "engines" / "morning-check"))
     import ledger_step
-    return ledger_step.pick_run_status({"stop": body.get("stop"), "report": body.get("report")}, "morning-check")[0]
+    if "run_status" in body:
+        return "refused: give run_status, or stop, report and outcomes, not both"
+    try:
+        return ledger_step.pick_run_status(body, "morning-check")[0]
+    except ValueError as refusal:
+        return f"refused: {refusal}"
 
 
 def engine(argv):

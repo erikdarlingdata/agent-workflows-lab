@@ -828,8 +828,8 @@ def main():
         failed_run = calls(d)[n2:]
         (d / "fail-morning-check-write-report-with-ledger").unlink()
         _, snap, _ = graph(d, port, "state", "--thread", "nightc")
-        # The interpreter stops at its `stopped` node with "Stopped at write: ..." and the step's own line. The ledger call that follows the write carries the stop of the
-        # write, and ledger_step picks `failed` from it (ledger_calls).
+        # The interpreter stops at its `stopped` node with "Stopped at write: ..." and the step's own line. The ledger call that follows
+        # the write carries the stop of the write, and ledger_step picks `failed` from it (ledger_calls).
         recorded = (rc5 == 1 and "Stopped at write:" in st5.get("stopped", "") and "planted crash" in st5.get("stopped", "")
                     and snap.get("next") == ["stopped"]
                     and steps_of(failed_run)[-2:] == ["morning-check-write-report-with-ledger", LEDGER]
@@ -868,9 +868,8 @@ def main():
         fixes = json.loads(fixes_file.read_text(encoding="utf-8")) if fixes_file.exists() else {}
         approved = [e.get("outcome") for e in fixes.get("entries") or []] == ["approved"]
         # The workflow file's flow drops investigation.output.tool_data from the trimmed form of `investigations` before the
-        # write (#276), and the interpreter sends the record of the loop item as the steps answered it, so no record of the
-        # write body holds tool_data: every value is False. A write body that kept tool_data, or one with no record to
-        # check, fails (#148 part 9 step 6a).
+        # write (#276), so no record of the write body holds tool_data: every value is False. A write body that kept
+        # tool_data, or one with no record to check, fails.
         tool_data_in_write = [bool((i["investigation"].get("output") or {}).get("tool_data")) for i in inv]
         results["report"] = (bool(window.get("run_key")) and report.get("run_key") == window.get("run_key")
                              and len(found) == 3 and [i["f"]["id"] for i in inv] == found and per_finding
