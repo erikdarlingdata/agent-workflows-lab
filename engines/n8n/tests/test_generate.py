@@ -255,30 +255,69 @@ def refused_loop_problems(export):
 
 
 def header_values(value):
-    """The text leaves of a header or query field: the `value` of each row of a list, each value of an object, or the text itself.
-    A row's `name` is a name, not a value."""
-    if isinstance(value, str):
-        return [value]
+    """The leaves of a header or query field: the `value` of each row of a list, each value of an object, or the leaf itself, of any type
+    (a number is a literal too). A row's `name` is a name, not a value."""
     if isinstance(value, list):
         return [leaf for item in value for leaf in header_values(item)]
     if isinstance(value, dict):
         return [leaf for key, item in value.items() if key != "name" for leaf in header_values(item)]
-    return []
+    return [value]
+
+
+def unquoted(text, start=0, inside_braces=False):
+    """`text` with its quoted parts taken out: '..' and ".." whole, and the literal parts of a backtick text, but not the `${ }` parts of
+    one, which are code. Returns (what is left, the position after what was read)."""
+    kept, i, depth = [], start, 0
+    while i < len(text):
+        c = text[i]
+        if c in "'\"":
+            i += 1
+            while i < len(text) and text[i] != c:
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+        elif c == "`":
+            i += 1
+            while i < len(text) and text[i] != "`":
+                if text[i] == "\\":
+                    i += 2
+                elif text.startswith("${", i):
+                    code, i = unquoted(text, i + 2, True)
+                    kept.append(code)
+                else:
+                    i += 1
+            i += 1
+        elif inside_braces and c == "}" and depth == 0:
+            return "".join(kept), i + 1
+        else:
+            depth += (c == "{") - (c == "}")
+            kept.append(c)
+            i += 1
+    return "".join(kept), i
+
+
+def reads_something(leaf):
+    """A header or query leaf is a text, and one `={{ }}` expression with a `$` (a credential, a node, the run) outside its quoted texts:
+    a number, a text with no {{ }}, a bare `=`, a call over a quoted key (`String('sk-...')`), a quoted key joined to a number and an object
+    literal of keys all fail it. One that reads something and also holds a literal (`$json.x ?? 'sk-...'`) passes (PR 319 L1)."""
+    if not isinstance(leaf, str):
+        return False
+    bare = unquoted(leaf)[0]
+    inner = re.fullmatch(r"=\s*\{\{(.*)\}\}\s*", bare, re.DOTALL)
+    return inner is not None and bare.count("{{") == 1 and "$" in inner.group(1)
 
 
 def literal_header_problems(value, where):
     """Every field of `value`, at any depth, that is a header or a query (a key with header or query in it, but not the flags and modes
-    `sendHeaders` or `specifyQuery`) holds only expressions that read something: a text with no {{ }}, or one that is only a quoted
-    text or a number inside {{ }}, is a literal (#123 polish, PR 205 round 2)."""
+    `sendHeaders` or `specifyQuery`) holds only expressions that read something (reads_something): anything else is a literal (#123
+    polish, PR 205 round 2, PR 319 L1)."""
     problems = []
     if isinstance(value, dict):
         for key, item in value.items():
             low = key.lower()
             if ("header" in low or "query" in low) and not low.startswith(("send", "specify")):
-                for text in header_values(item):
-                    inner = re.fullmatch(r"=\s*\{\{(.*)\}\}\s*", text, re.DOTALL)
-                    if inner is None or re.fullmatch(r"\s*(?:(['\"`]).*\1|-?[\d.]+)\s*", inner.group(1), re.DOTALL):
-                        problems.append(f"{where} sends a literal in {key}: {text[:30]!r}")
+                for leaf in header_values(item):
+                    if not reads_something(leaf):
+                        problems.append(f"{where} sends a literal in {key}: {str(leaf)[:30]!r}")
             else:
                 problems += literal_header_problems(item, where)
     elif isinstance(value, list):
@@ -581,17 +620,18 @@ def resume_link_problems(export, doc=DOC):
     `$execution.resumeUrl` in the export, and the export holds no link of its own (a path with /resume/ in it is the LangGraph form,
     which does not resume a Wait of n8n). The offline run hands the export the fixture's link, so a link built by hand from the
     execution id gives the same row there: this rule is what tells them apart."""
-    wanted = json.dumps(doc).count("$resume_url")
+    wanted = {entry["id"] for entry, _, _ in entries_of(doc) if "$resume_url" in json.dumps(entry)}
     text = json.dumps([n["parameters"] for n in export["nodes"]])
     problems = []
-    if wanted == 0:
+    if not wanted:
         problems.append("the file reads no $resume_url, so there is no link to check")
-    # A call reads its link in its body and again in the size check before it (`<call>, body fits?`), so the reads are counted by call.
-    # The count of reads is not enough (a body could build its own link and keep the count with a read in another node), so the calls
-    # that read the link are as many as the $resume_url of the file, and no other node reads it (#123 polish, PR 237 L3).
-    reading = {re.sub(r", body fits\?$", "", n["name"]) for n in export["nodes"] if "$execution.resumeUrl" in json.dumps(n["parameters"])}
-    if len(reading) != wanted:
-        problems.append(f"{len(reading)} nodes read $execution.resumeUrl ({sorted(reading)}) for {wanted} $resume_url of the file")
+    # A call reads its link in its body, and its size check (`<call>, body fits?`) reads the same body again, so the size checks are left
+    # out. The nodes that read the link are then the ids of the entries that hold $resume_url, as a set and not a count: a count stays
+    # right when a body builds its own link and another node reads the link, or when the size check alone still reads it (#123 polish,
+    # PR 237 L3, PR 319 M1).
+    reading = {n["name"] for n in export["nodes"] if not n["name"].endswith(", body fits?") and "$execution.resumeUrl" in json.dumps(n["parameters"])}
+    if reading != wanted:
+        problems.append(f"{sorted(reading)} read $execution.resumeUrl, the file's {sorted(wanted)} hold $resume_url")
     if "/resume/" in text:
         problems.append("the export holds a /resume/ link of its own")
     return problems
@@ -603,12 +643,27 @@ def hand_built_link(names, export):
     export["nodes"][:] = json.loads(text)
 
 
+OWN_LINK = "'http://127.0.0.1:5678/webhook-waiting/' + String($execution.id)"  # no /resume/ in it, so the other rule does not see it
+
+
 def own_link_with_count_kept(names, export):
     """#123 polish (PR 237 L3): the first `$execution.resumeUrl` becomes a link built from the execution id with no /resume/ in it (the
     other rule of resume_link_problems does not see it), and another node reads `$execution.resumeUrl` so that the count stays."""
-    text = json.dumps(export["nodes"]).replace("$execution.resumeUrl", "'http://127.0.0.1:5678/webhook-waiting/' + String($execution.id)", 1)
+    text = json.dumps(export["nodes"]).replace("$execution.resumeUrl", OWN_LINK, 1)
     export["nodes"][:] = json.loads(text)
     nodes_of(export)["Run clock"]["parameters"]["unused"] = "={{ $execution.resumeUrl }}"
+
+
+def own_link_in(*node_names, read_in=None):
+    """PR 319 M1: each node named builds its own link (every `$execution.resumeUrl` of it becomes OWN_LINK), and `read_in`, when given, is a
+    node outside the file's entries that reads `$execution.resumeUrl` in its place."""
+    def change(names, export):
+        for name in node_names:
+            parameters = names[name]["parameters"]
+            parameters.update(json.loads(json.dumps(parameters).replace("$execution.resumeUrl", OWN_LINK)))
+        if read_in:
+            names[read_in]["parameters"]["unused"] = "={{ $execution.resumeUrl }}"
+    return change
 
 
 ONE_DOC = copy.deepcopy(DOC)
@@ -694,6 +749,17 @@ PLANTS = [
      edited(lambda n, e: n["gate"]["parameters"].update(sendQuery=True, queryParameters={"parameters": [{"name": "api_key", "value": "sk-live-0123456789"}]}))),
     ("a literal key in a header of an MCP option", header_problems,
      edited(lambda n, e: n["deadlocks"]["parameters"]["options"].update(headers={"Authorization": "Bearer sk-live-0123456789"}))),
+    # PR 319 L1: a literal under a call, joined to a number, in an object, as a number, or next to a second expression
+    ("a literal key under String()", header_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(sendHeaders=True, headerParameters={"parameters": [{"name": "x-api-key", "value": "={{ String('sk-live-0123456789') }}"}]}))),
+    ("a literal key joined to a number", header_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(sendHeaders=True, headerParameters={"parameters": [{"name": "x-api-key", "value": "={{ 'sk-live-' + 0 }}"}]}))),
+    ("a literal key in an object in jsonHeaders", header_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(sendHeaders=True, specifyHeaders="json", jsonHeaders='={{ { "x-api-key": "sk-live-0123456789" } }}'))),
+    ("a header value that is a number", header_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(sendHeaders=True, headerParameters={"parameters": [{"name": "x-api-key", "value": 123456789012}]}))),
+    ("a literal key beside a second expression", header_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(sendHeaders=True, headerParameters={"parameters": [{"name": "x-api-key", "value": "={{ 'sk-live-0123456789' }}{{ $json.x }}"}]}))),
     ("a webhook with no path", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].pop("path"))),
     ("a webhook path with an empty part", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].update(path="morning//check"))),
     ("a webhook path that ends in a slash", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].update(path="morning-check/"))),
@@ -754,6 +820,12 @@ PLANTS = [
     ("Decide fed by the signed input alone", approval_problems, edited(cut(NO_ANSWER, "decide"))),
     ("a resume link built by hand, not $execution.resumeUrl", resume_link_problems, edited(hand_built_link)),
     ("a resume link built by hand, with another read of $execution.resumeUrl that keeps the count", resume_link_problems, edited(own_link_with_count_kept)),
+    # PR 319 M1: a body that builds its own link, with a read elsewhere that a count of nodes takes for the call's own
+    ("the body and the size check of a call build their own link, and Run clock reads the link", resume_link_problems,
+     edited(own_link_in("approvals", "approvals, body fits?", read_in="Run clock"))),
+    ("the body of a call alone builds its own link", resume_link_problems, edited(own_link_in("approvals"))),
+    ("both calls build their own link whole, and Run clock reads the link", resume_link_problems,
+     edited(own_link_in("approvals", "approvals, body fits?", "fixes", "fixes, body fits?", read_in="Run clock"))),
     ("a retry that was dropped", tries_problems, edited(lambda n, e: [n["write"].pop("retryOnFail"), n["write"].pop("maxTries")])),
     ("a tries of 6 written as it stands", tries_problems, edited(lambda n, e: n["write"].update(maxTries=6))),
     ("a tries of 1 written as a retry", tries_of_one_problems, edited(lambda n, e: n["write"].update(retryOnFail=True, maxTries=1, waitBetweenTries=2000)), ONE_EXPORT),
@@ -988,6 +1060,13 @@ class Rules(unittest.TestCase):
         self.assertEqual(webhook_path_problems(EXPORT), [])
         self.assertEqual(sum(n["type"] == "n8n-nodes-base.webhook" for n in EXPORT["nodes"]), 1)
 
+    def test_a_header_that_reads_a_credential_or_the_run_passes_the_literal_rule(self):
+        """PR 319 L1: the rule that refuses a call over a quoted key must not refuse a header that reads something, with a quoted text in it
+        or a backtick text with a `${ }` part."""
+        for text in ("={{ $credentials.key }}", "={{ 'Bearer ' + $json.token }}", "={{ `Bearer ${$json.token}` }}", "={{ $('Run input').first().json.k }}"):
+            with self.subTest(text=text):
+                self.assertEqual(literal_header_problems({"headerParameters": {"parameters": [{"name": "Authorization", "value": text}]}}, "n"), [])
+
     def test_the_gate_gets_an_empty_object_after_a_stop_of_to_gate(self):
         self.assertEqual(go_on_body_problems(EXPORT), [])
         self.assertTrue(nodes_of(EXPORT)["gate"]["parameters"]["jsonBody"].endswith("?.output?.gate_input ?? {}) }}"))
@@ -1194,6 +1273,18 @@ class LedgerKeys(unittest.TestCase):
             with self.subTest(call=call):
                 self.assertIn("run_key", sent[call])
                 self.assertIsNone(sent[call]["run_key"])
+
+    def test_a_run_key_read_from_the_run_input_is_null_when_the_run_input_has_no_such_key(self):
+        # #123 (PR 318 round 1): `$run.<key>` is the one `$` name that can give nothing. The interpreter sends run_key null for it, and an
+        # export that read the path with no `?? null` would leave the key out of the body (JSON.stringify drops undefined). The checker
+        # accepts ledger.run_key "$run.k"; the schedule start of the offline run carries no run input, so the path gives nothing.
+        doc = copy.deepcopy(DOC)
+        doc["ledger"]["run_key"] = "$run.k"
+        bodies = run_offline(doc, self.window_answers(doc))
+        for call in ("start_run", "finish_run"):
+            with self.subTest(call=call):
+                self.assertIn("run_key", bodies[call])
+                self.assertIsNone(bodies[call]["run_key"])
 
     def test_finish_run_sends_report_null_when_the_file_has_no_ledger_report(self):
         doc = copy.deepcopy(DOC)

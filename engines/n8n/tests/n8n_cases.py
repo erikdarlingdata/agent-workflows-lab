@@ -5,7 +5,6 @@ file imports them from here.
     the comparison of two runs: where, canon, differences
     the rules of an export that no run shows: STEP_LIMITS, KNOWN_TYPE_VERSIONS, SANDBOX_NAME, INDEX_THEN_OPTIONAL, static_problems
     the plant helper: node
-    the 504 of a timed out submit: TIMED_OUT
 
 Importing this module loads engines/oncall/tests/flow_driver under the name flow_driver, unless a test file has loaded another
 flow_driver under that name first (the change review test does, and imports this module after it). Nothing here imports LangGraph code.
@@ -116,9 +115,6 @@ def canon(value):
 def differences(label, got, want):
     got, want = canon(got), canon(want)
     return [] if got == want else [f"{label}: " + where(got, want)]
-
-
-TIMED_OUT = {"exit_code": None, "output": None, "stderr_tail": "", "error": "step oncall-submit timed out after 60 s and was killed"}
 
 
 KNOWN_TYPE_VERSIONS = {"@n8n/n8n-nodes-langchain.mcpClient": 1.1, "n8n-nodes-base.aggregate": 1, "n8n-nodes-base.httpRequest": 4.2,
