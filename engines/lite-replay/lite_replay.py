@@ -487,7 +487,7 @@ GUID_DIGITS = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9
 # prefix, a hyphen anywhere) and not the parentheses, so it is not the rule of Lite's id (#123).
 GUID_TEXT = re.compile(rf"(?:[0-9A-Fa-f]{{32}}|{GUID_DIGITS}|\{{{GUID_DIGITS}\}}|\({GUID_DIGITS}\))", re.ASCII)
 GUID_HEX = r" *0[xX]\+?([0-9A-Fa-f]+) *"  # a field of the X form: any count of digits, and a value that its width holds
-GUID_X = re.compile(r" *\{" + ",".join([GUID_HEX] * 3) + r",\{" + ",".join([GUID_HEX] * 8) + r"\} *\} *", re.ASCII)
+GUID_X = re.compile(r" *\{" + ",".join([GUID_HEX] * 3) + r", *\{" + ",".join([GUID_HEX] * 8) + r"\} *\} *", re.ASCII)
 GUID_X_WIDTHS = (0xFFFFFFFF, 0xFFFF, 0xFFFF) + (0xFF,) * 8
 
 

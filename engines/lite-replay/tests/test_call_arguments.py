@@ -526,7 +526,12 @@ class CallArguments(unittest.TestCase):
         tool = "get_object_locking"
         plain = lite.call(tool, {"server_name": "lab-b"})
         self.assertFalse(plain[1])
-        self.assertEqual(lite.call(tool, {"server_name": "lab-b", "hours_back": window["hours_back"] + 1}), plain)
+        # Lite's McpUnknownArgumentGuard refuses a key that the tool does not declare, hours_back here, and takes the two it does
+        self.assertEqual(lite.call(tool, {"server_name": "lab-b", "limit": 10, "database_name": "lab"}), plain)
+        text, is_error = lite.call(tool, {"server_name": "lab-b", "hours_back": window["hours_back"]})
+        self.assertTrue(is_error)
+        self.assertEqual(json.loads(text)["message"].split(" The call was refused")[0],
+                         "Unknown argument 'hours_back' for tool 'get_object_locking'. Accepted parameters: database_name, limit, server_name.")
 
     def test_a_call_with_no_hours_back_or_one_hour_off_is_another_window_and_a_width_next_to_the_hour_is_not_the_hour(self):
         """The duration trend holds one window and one width. A missing hours_back, one hour less or one more, and a width of 59
