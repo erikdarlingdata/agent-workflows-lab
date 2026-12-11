@@ -1189,8 +1189,11 @@ def folder_refused(target, command):
                 # The 0700 hint only for a folder that this user owns (#103, N2 of the review of #97): the mode of a folder
                 # that another account owns (/tmp, or a 0775 folder of someone else) is not the user's to change, so the
                 # hint there would name a step that cannot be done, and the mode reason is checked before the owner.
+                # Under root a root-owned /tmp matches the uid of the user, and the hint would tell root to chmod /tmp, so
+                # a folder of uid 0 never gets the hint (#123, C6.1).
                 try:
-                    mine = os.stat(target.parent).st_uid == os.geteuid()
+                    owner = os.stat(target.parent).st_uid
+                    mine = owner == os.geteuid() and owner != 0
                 except OSError:
                     mine = False
                 fix = ", or set the folder to 0700" if reason.startswith("its mode") and mine else ""
@@ -1964,7 +1967,10 @@ def inside_repo(path):
     try:
         Path(path).expanduser().resolve().relative_to(ROOT)
         return True
-    except ValueError:
+    except (ValueError, OSError, RuntimeError):
+        # A symlink loop is a RuntimeError or an OSError, by Python version and system, and a path that cannot be read is an
+        # OSError: none of these may end in a traceback here (#123, C92.2). The path is then not known to be in the
+        # repository, and the checkpoint open that follows decides what it can use.
         return False
 
 

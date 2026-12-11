@@ -64,6 +64,12 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
 - checkpoint-in-repo (#267): `run`, `resume` and `state` with a --checkpoints path that resolves inside the repository (also
   one that reaches it through `..`) print one `stopped` line that says the file lives outside the repository, exit 1, run no
   step and make no file; a path outside it still runs.
+- in-repo-before-token (#123, C98.1): a path inside the repository with a Lite token that the shape rule refuses gives the
+  repository's line, not the token's; the same token with a path outside the repository gives the token's line.
+- in-repo-symlink-loop (#123, C92.2): a --checkpoints path through a symlink loop is not a traceback (inside_repo answers
+  False and `state` prints none). SKIP, and a pass, where no symlink can be made.
+- checkpoint-folder-root (#123, C6.1): run as root, a root-owned folder that others can write (1777) is refused by its mode
+  and the line does not say "set the folder to 0700".
 - json-file-limits: a file of exactly 65536 bytes (LISTEN_BODY_MAX) is read, one byte more is refused, and UTF-8 with a
   byte order mark is read.
 - answer-cap: Lite's answer of exactly LITE_ANSWER_MAX_BYTES bytes is read, and one byte more, or twice the cap, is an
@@ -1692,6 +1698,104 @@ def checkpoint_in_repo(d, port):
     return ok
 
 
+def in_repo_before_token(d):
+    """#123 (C98.1): a --checkpoints path inside the repository is refused before the Lite token is checked. A path inside
+    the repository with a token that the shape rule refuses gives the line of the repository, not the line of the token, and
+    the same token with a path outside the repository gives the line of the token (so the token check is on, and the repository
+    line is not the token line under another name). main runs in this process, with os.environ holding the token for the call."""
+    sys.path.insert(0, str(t.ENGINE))
+    import contextlib
+    import io
+    import morning_check as mc
+    token = "two words"  # a space is outside the shape rule
+    bad = []
+    saved = os.environ.get("LITE_MCP_TOKEN")
+    os.environ["LITE_MCP_TOKEN"] = token
+    try:
+        for label, path in (("inside", t.ENGINE / "in-repo-token-order.sqlite"), ("outside", d / "token-order.sqlite")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = mc.main(["state", "--checkpoints", str(path), "--thread", "tk", "--lite-url", "http://127.0.0.1:9/mcp"],
+                             None, None, None)
+            lines = out.getvalue().strip().splitlines()
+            stopped = json.loads(lines[-1]).get("stopped", "") if lines else ""
+            want = mc.IN_REPO_STOP if label == "inside" else mc.LITE_TOKEN_REFUSED
+            if rc != 1 or len(lines) != 1 or stopped != want or Path(str(path) + "-wal").exists() or path.exists():
+                bad.append(f"{label}: rc={rc} lines={len(lines)} stopped={stopped[:70]!r}")
+    finally:
+        if saved is None:
+            os.environ.pop("LITE_MCP_TOKEN", None)
+        else:
+            os.environ["LITE_MCP_TOKEN"] = saved
+    print(f"FLAG in-repo-before-token {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:400]}")
+    return not bad
+
+
+def in_repo_symlink_loop(d, port):
+    """#123 (C92.2): a --checkpoints path through a symlink loop is not a traceback. inside_repo answers False for it (the
+    path does not resolve to a place in the repository), and `state` through the engine prints no traceback. Where no symlink
+    can be made (a Windows runner without the right) the case prints a SKIP line and passes."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    one, two = d / "loop-one", d / "loop-two"
+    try:
+        os.symlink(two, one)
+        os.symlink(one, two)
+    except (OSError, NotImplementedError, AttributeError) as e:
+        print(f"SKIP in-repo-symlink-loop: no symlink here ({type(e).__name__})")
+        return True
+    bad = []
+    try:
+        path = one / "c.sqlite"
+        try:
+            got = mc.inside_repo(path)
+        except Exception as e:
+            got = f"raised {type(e).__name__}"
+        if got is not False:
+            bad.append(f"inside_repo: {got}")
+        rc, st, out, err = engine(d, port, "state", "--thread", "cpa", checkpoints=path)
+        if "Traceback" in err or rc == 0:
+            bad.append(f"state: rc={rc} err={err[-120:]!r}")
+    finally:
+        for link in (one, two):
+            if link.is_symlink():
+                link.unlink()
+    print(f"FLAG in-repo-symlink-loop {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:500]}")
+    return not bad
+
+
+class RootOs(PosixOs):
+    """PosixOs for a process that runs as root: geteuid is 0, and so is the owner of a folder that no case gives an owner."""
+
+    def own_uid(self):
+        return 0
+
+
+def posix_folder_root(d):
+    """#123 (C6.1): run as root, a folder that root owns and that others can write (a /tmp, 1777) is refused by its mode, and the
+    line does not say "set the folder to 0700": the owner is uid 0, which is the user's uid under root, but not a folder to
+    chmod. Its line is one line that names the mode and a folder under your own profile."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    sub = d / "pf-root"
+    sub.mkdir()
+    path = sub / "c.sqlite"
+    real_os = mc.os
+    mc.os = RootOs(0o1777)
+    try:
+        try:
+            mc.checkpoint_file(path, "run").close()
+            got = None
+        except mc.CheckpointRefused as e:
+            got = e
+    finally:
+        mc.os = real_os
+    ok = (isinstance(got, mc.CheckpointRefused) and "its mode" in str(got) and "your own profile" in str(got)
+          and "set the folder to 0700" not in str(got) and "\n" not in str(got) and not path.exists())
+    print(f"FLAG checkpoint-folder-root {'PASS' if ok else 'FAIL'}: got={str(got)[:200]!r}")
+    return ok
+
+
 def json_file_limits(d):
     """L4: json_object_file reads a file of exactly the listener's cap, refuses one byte more, and reads a UTF-8 file with
     a byte order mark, which Windows PowerShell 5.1 writes."""
@@ -2626,12 +2730,15 @@ def main():
         case("approval-file-refused", lambda: approval_file_refused(d, port))
         case("request-file-refused", lambda: request_file_refused(d, port))
         case("checkpoint-in-repo", lambda: checkpoint_in_repo(d, port))
+        case("in-repo-before-token", lambda: in_repo_before_token(d))
+        case("in-repo-symlink-loop", lambda: in_repo_symlink_loop(d, port))
+        case("checkpoint-folder-root", lambda: posix_folder_root(d))
         case("json-file-limits", lambda: json_file_limits(d))
         case("answer-cap", answer_cap)
     finally:
         runner.terminate()
         runner.wait(timeout=15)
-    return 0 if all(results.values()) and len(results) == 18 else 1
+    return 0 if all(results.values()) and len(results) == 21 else 1
 
 
 if __name__ == "__main__":
