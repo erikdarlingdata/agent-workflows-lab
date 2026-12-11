@@ -111,7 +111,30 @@ def token_free(line):
     return TOKEN_FORMS.sub("", line)
 
 
+TOKEN_EDGE = 5  # how many characters of a token form stay beside it in the second scan (#137)
+
+
+def token_edges(line):
+    """The line with each token form cut to its first and last TOKEN_EDGE characters and a space between them. A key that
+    shares 1 to 5 characters with the token where they meet (it starts with the last k characters of the token, or ends with its
+    first k) loses those characters when the whole form is taken out, falls under the 32 floor, and is not found by token_free
+    (#137). The edges keep them, and the space keeps the token itself from joining the text on either side into one run."""
+    return TOKEN_FORMS.sub(lambda m: m.group()[:TOKEN_EDGE] + " " + m.group()[-TOKEN_EDGE:], line)
+
+
 LONG_TOKEN = re.compile(r"[A-Za-z0-9+_=-]{32,}")
+
+
+def key_like_texts(text):
+    """The runs of 32 or more key characters in the text that have both cases and a digit."""
+    return [t for t in LONG_TOKEN.findall(text) if re.search(r"[a-z]", t) and re.search(r"[A-Z]", t) and re.search(r"\d", t)]
+
+
+def key_like_texts_beside_token(line):
+    """The key-like texts of a line of a token-form file, found by either scan: the line with the token forms taken out, and
+    the line with each form cut to its edges. A hit of the second scan that holds a hit of the first is the same text."""
+    first = key_like_texts(token_free(line))
+    return first + [t for t in key_like_texts(token_edges(line)) if not any(f in t for f in first)]
 
 
 HEX_RUN = re.compile(r"\b[0-9A-Fa-f]{32,}\b")
@@ -133,9 +156,8 @@ def file_problems(paths):
             where = f"{path.relative_to(ROOT)}:{number}"
             if ADDRESS.search(seen):
                 problems.append(f"{where} names an address: {line.strip()[:100]}")
-            for token in LONG_TOKEN.findall(token_free(seen) if path.name in TOKEN_FORM_FILES else seen):
-                if re.search(r"[a-z]", token) and re.search(r"[A-Z]", token) and re.search(r"\d", token):
-                    problems.append(f"{where} holds a key-like text: {token[:6]}...")
+            for token in key_like_texts_beside_token(seen) if path.name in TOKEN_FORM_FILES else key_like_texts(seen):
+                problems.append(f"{where} holds a key-like text: {token[:6]}...")
             if HEX_RUN.search(seen):
                 problems.append(f"{where} holds a run of hex digits like a key")
     return problems
@@ -362,6 +384,31 @@ class Plants(unittest.TestCase):
                     found = file_problems([copy])
                 self.assertEqual(len(found), 1, found)
                 self.assertIn("key-like", found[0])
+
+    def test_the_key_scan_finds_a_key_that_shares_characters_with_the_token_where_they_meet(self):
+        # #137: a 32-character key that starts with the last k characters of the token (right after the token's other
+        # characters), or ends with its first k, loses those k characters when the whole token is taken out, and 32 - k are left.
+        fixture = HERE / "list_servers_parity.json"
+        for k in range(1, 6):
+            rest = ("Zq9" * 12)[:32 - k]
+            planted = {
+                f"starts with the last {k}": LIST_TOKEN + rest,
+                f"ends with the first {k}": rest + LIST_TOKEN,
+                f"starts with the last {k}, token in capitals": LIST_TOKEN.upper() + rest,
+            }
+            for name, text in planted.items():
+                with self.subTest(planted=name), tempfile.TemporaryDirectory() as folder:
+                    copy = Path(folder) / fixture.name
+                    copy.write_text('{"text":"' + text + '"}\n', encoding="utf-8")
+                    with mock.patch.object(sys.modules[__name__], "ROOT", Path(folder)):
+                        found = file_problems([copy])
+                    self.assertEqual(len(found), 1, found)
+                    self.assertIn("key-like", found[0])
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / fixture.name
+            alone.write_text('{"text":"' + LIST_TOKEN + '"}\n{"text":"' + LIST_TOKEN.upper() + '"}\n', encoding="utf-8")
+            with mock.patch.object(sys.modules[__name__], "ROOT", Path(folder)):
+                self.assertEqual(file_problems([alone]), [])
 
 
 # (what is wrong with the plants files, the numbers in their names, the count of parts): each must be named by plant_part_problems.
