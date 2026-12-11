@@ -328,6 +328,54 @@ class TheSubmit(ReplayCase):
         self.assertEqual([r for r in out["reasons"] if "kept" in r], [r for r in out["reasons"] if temporary["json"].name in r])
         self.assertEqual(len([r for r in out["reasons"] if "kept" in r]), 1, out["reasons"])
 
+    def test_an_already_reported_answer_with_a_temporary_file_that_cannot_be_removed_gives_one_reason_and_goes_on(self):
+        # #123, C29.1: Lite holds the report, the final pair is there, and removing this claim's .json temporary raises
+        # PermissionError. The md temporary is gone, the json one stays, the answer still goes on, and one reason line says why.
+        self.claimed()
+        self.submit()  # the report that Lite holds
+        final, temporary = self.write_local()
+        for path in final.values():
+            path.write_text("the files of the first run", encoding="utf-8")
+        real_unlink = Path.unlink
+
+        def unlink(path, missing_ok=False):
+            if path.name == temporary["json"].name:
+                raise PermissionError("denied (test)")
+            return real_unlink(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", unlink):
+            out = self.submit()
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["promoted"]), ("ok", True, "already_submitted", []))
+        self.assertEqual([p.read_text(encoding="utf-8") for p in final.values()], ["the files of the first run"] * 2)
+        self.assertFalse(temporary["md"].exists())
+        self.assertTrue(temporary["json"].exists())
+        self.assertEqual([r for r in out["reasons"] if temporary["json"].name in r],
+                         [f"the local file {temporary['json'].name} could not be removed: PermissionError"])
+
+    def test_a_reported_answer_with_a_temporary_file_that_cannot_be_moved_gives_one_reason_and_goes_on(self):
+        # #123, C29.1: the md temporary replaces its final file, the json temporary cannot be moved, so it stays and the old json final
+        # stays. promoted lists only the file that moved.
+        self.claimed()
+        final, temporary = self.write_local()
+        for path in final.values():
+            path.write_text("an earlier run", encoding="utf-8")
+        real_replace = oncall_submit.os.replace
+
+        def replace(source, target, *args, **kwargs):
+            if Path(source).name == temporary["json"].name:
+                raise PermissionError("denied (test)")
+            return real_replace(source, target, *args, **kwargs)
+
+        with mock.patch.object(oncall_submit.os, "replace", replace):
+            out = self.submit()
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["promoted"]), ("ok", True, "submitted", [final["md"].name]))
+        self.assertIn(REQUEST_ID, final["md"].read_text(encoding="utf-8"))
+        self.assertEqual(final["json"].read_text(encoding="utf-8"), "an earlier run")
+        self.assertFalse(temporary["md"].exists())
+        self.assertTrue(temporary["json"].exists())
+        self.assertEqual([r for r in out["reasons"] if temporary["json"].name in r],
+                         [f"the local file {temporary['json'].name} could not be moved: PermissionError"])
+
     def test_an_answer_that_is_not_a_report_leaves_every_local_file_as_it_is(self):
         final, temporary = self.write_local()  # no claim: Lite answers lease_lost
         out = self.submit()

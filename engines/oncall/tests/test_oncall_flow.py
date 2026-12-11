@@ -1,6 +1,7 @@
 """Test of the reference flow of the on-call flow (#126 R2, R5, R8, #131): flow_driver.py runs the real steps through the step runner's
 run_step against a fresh replay of lab-incident-1, with a recorded model answer and a recording ledger stub, and the rows it
-makes are the shared fixture parity.json.
+makes are the shared fixture parity.json. The steps are the real ones except in the case to-gate-stops, which runs the stand-in
+gate_stops.py for morning-check-lite-to-gate.
 
     python -B engines/oncall/tests/test_oncall_flow.py
 
@@ -10,6 +11,7 @@ the file in review. The behaviour tests say each rule in words, and the plants a
 row. No case calls a model, a SQL Server or a service outside 127.0.0.1.
 """
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -284,6 +286,19 @@ def key_freed_after(test, declined, outcome, plants=()):
     second = d.play(d.CASES[0], plants, ledger)
     test.assertEqual((second["outcome"], second["run_status"]), ("submitted", "succeeded"))
     test.assertEqual([c["answer"]["decision"] for c in ledger.calls if c["call"]["call"] == "begin_step"], ["go", "go"])
+
+
+class TheGateStandIn(unittest.TestCase):
+    def test_the_stand_in_that_stops_the_gate_exits_as_the_real_step_does_on_a_stop(self):
+        # #123, C86.1: every step exits 1 when continue is false. The stand-in of the case to-gate-stops must too, so a runner that reads
+        # the exit code (step_runner.top_level) sees the stop it would see from the real morning-check-lite-to-gate.
+        exits = {}
+        for name, script in (("real", "engines/morning-check/lite_to_gate.py"), ("stand-in", "engines/oncall/tests/gate_stops.py")):
+            done = subprocess.run([sys.executable, "-B", script], input="{}", capture_output=True, text=True, cwd=d.ROOT, timeout=60)
+            out = json.loads(done.stdout)
+            self.assertIs(out["continue"], False, (name, out))
+            exits[name] = done.returncode
+        self.assertEqual(exits, {"real": 1, "stand-in": 1})
 
 
 class TheLedger(unittest.TestCase):
