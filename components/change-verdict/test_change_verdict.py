@@ -470,6 +470,17 @@ class PlantedDefectTests(unittest.TestCase):
                 self.assertTrue(problems, f"the planted defect '{description}' passed its case {name}")
 
 
+class TimeTextTests(unittest.TestCase):
+    def test_the_year_is_written_with_four_digits_whatever_strftime_does_for_a_short_year(self):
+        # 300-L1: glibc writes %Y of year 5 as "5". The stand-in below does that on every system, so the case fails on code that trusts %Y.
+        class Glibc:
+            year, month, microsecond = 5, 1, 0
+
+            def strftime(self, fmt):
+                return fmt.replace("%Y", "5").replace("%m", "01").replace("%d", "02").replace("%H", "03").replace("%M", "04").replace("%S", "05")
+        self.assertEqual(change_verdict.utc_text(Glibc()), "0005-01-02T03:04:05Z")
+
+
 class CommandLineTests(unittest.TestCase):
     def run_step(self, *args, stdin=b""):
         run = subprocess.run([sys.executable, SCRIPT, *args], input=stdin, capture_output=True)

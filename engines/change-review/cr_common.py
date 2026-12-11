@@ -130,7 +130,7 @@ def folder_of(server):
         raise ValueError("server must be a server name")
     if not server.strip("."):
         raise ValueError("server must not be only dots")
-    folder = quote(server, safe="")
+    folder = quote(server, safe="").replace("~", "%7E")  # quote keeps "~", and the docstring says every such character is %XX (302-L2)
     if folder.endswith("."):
         folder = folder[:-1] + "%2E"
     if DEVICE_NAME.fullmatch(folder.split(".")[0]):

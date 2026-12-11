@@ -4376,8 +4376,30 @@ WITH
 
         DROP PROCEDURE dbo.oer_test_reader_rolled_between;
 
+        /*
+        The shifted oldest time is 7 minutes after the real one. When system_health restarted more than 7 minutes
+        after its oldest kept event, the start is later than that, and the reader answers the start, which is right
+        (#123). So the test accepts the shifted time exactly, or the start read by the rule of the reader within the
+        second of case 6 when that start is later.
+        */
+        EXECUTE #oer_test_expected_start
+            @session = N'system_health',
+            @create_utc = @dr_create OUTPUT,
+            @gain_ms = @dr_gain OUTPUT,
+            @c_utc = @dr_cand OUTPUT,
+            @file_utc = @dr_name_utc OUTPUT,
+            @start_utc = @dr_start OUTPUT;
+
         IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
-        OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> REPLACE(CONVERT(varchar(23), DATEADD(MINUTE, 7, @xr_oldest), 121), ' ', 'T') + '+00:00'
+        OR NOT
+        (
+            ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') = REPLACE(CONVERT(varchar(23), DATEADD(MINUTE, 7, @xr_oldest), 121), ' ', 'T') + '+00:00'
+            OR
+            (
+                @dr_start > DATEADD(MINUTE, 7, @xr_oldest)
+                AND ABS(DATEDIFF_BIG(MILLISECOND, TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23), 126), @dr_start)) <= 1000
+            )
+        )
         BEGIN
             SELECT
                 @fail_message =
@@ -6248,8 +6270,17 @@ WITH
         DROP PROCEDURE dbo.oer_test_reader_gone;
         DROP PROCEDURE dbo.oer_test_reader_gone_rolled;
 
+        /* the start read above still holds: when it is later than the shifted time, the start is the answer (#123) */
         IF ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.status'), '') <> 'not_collected'
-        OR ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') <> @xf_expected
+        OR NOT
+        (
+            ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), '') = @xf_expected
+            OR
+            (
+                @dr_start > DATEADD(MINUTE, 7, @xr_oldest)
+                AND ABS(DATEDIFF_BIG(MILLISECOND, TRY_CONVERT(datetime2(3), LEFT(ISNULL(JSON_VALUE(@r, '$.parts.deadlocks.covered_from'), ''), 23), 126), @dr_start)) <= 1000
+            )
+        )
         BEGIN
             SELECT
                 @fail_message =
