@@ -346,6 +346,11 @@
     "edit": {"investigation.status": 5, "investigation.result.summary": " ", "number_check": null},
     "expect": {"status": "ok", "kept": false, "contains": ["No explanation was written: the agent step gave no answer."], "absent": ["did not finish", "Proposed fix"], "explanation_text": "No explanation was written: the agent step gave no answer."}
   },
+  "a-summary-that-is-a-number-with-status-error-is-no-answer": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": "error", "investigation.result.summary": 5, "number_check": null},
+    "expect": {"status": "ok", "kept": false, "contains": ["No explanation was written: the agent step gave no answer."], "absent": ["did not finish", "Proposed fix"], "explanation_text": "No explanation was written: the agent step gave no answer."}
+  },
   "a-negative-zero-median-is-shown-as-0": {
     "base": "regression-note-keeps-the-agent-text",
     "edit": {"verdict.per_metric.0.medians.baseline": -0.0},

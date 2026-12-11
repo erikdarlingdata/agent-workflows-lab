@@ -58,7 +58,7 @@ class TheNote(unittest.TestCase):
         self.assertEqual((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8"), MARKDOWN)
         self.assertEqual(json.loads((self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8"))["verdict"], "regression")
 
-    def test_a_call_that_finds_exactly_one_final_file_writes_the_pair_again_and_replaces_the_one_that_is_there(self):
+    def test_a_call_that_finds_exactly_one_final_file_removes_it_and_writes_the_pair_again_from_its_own_text(self):
         # C51.2 of #123 (L7 of the review of PR 195): a call that stopped between its two moves leaves one file. The claim step lets
         # one call through for the key, so that call writes its own pair, and the change is not stuck for good.
         other = {**DOC, "markdown": "# Another text\n", "note": {**NOTE, "verdict": "no effect"}}
@@ -172,6 +172,25 @@ class TheNote(unittest.TestCase):
             out = self.write({**DOC, "note": {**NOTE, "verdict": "no effect"}})
         self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("error", False, "write_failed", []))
         self.assertEqual([p.name for p in self.folder.iterdir()], [f"{cc.KEY}.json"])
+
+    def test_a_write_that_fails_after_a_lone_file_was_removed_says_in_a_reason_that_the_lone_file_is_gone(self):
+        # L1 of the review of PR 308: the removal worked and the write failed, so the answer is write_failed and no file is there.
+        for gone, kept in (("md", "json"), ("json", "md")):
+            with self.subTest(missing=gone):
+                self.write()
+                (self.folder / f"{cc.KEY}.{gone}").unlink()
+                with mock.patch.object(cr_write_note.os, "replace", side_effect=OSError("disk gone")):
+                    out = self.write()
+                self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("error", False, "write_failed", []))
+                self.assertEqual(list(self.folder.iterdir()), [])
+                self.assertEqual(len(out["reasons"]), 2)
+                self.assertIn(f"{cc.KEY}.{kept}, the only file of the note that was there, was removed", out["reasons"][1])
+
+    def test_a_write_that_fails_with_no_lone_file_has_no_line_about_a_removed_file(self):
+        with mock.patch.object(cr_write_note.os, "replace", side_effect=OSError("disk gone")):
+            out = self.write()
+        self.assertEqual(out["outcome"], "write_failed")
+        self.assertEqual(len(out["reasons"]), 1)
 
     def test_a_crash_before_the_move_leaves_no_file_under_the_final_name(self):
         with mock.patch.object(cr_write_note.os, "replace", side_effect=OSError("disk gone")):
@@ -541,9 +560,9 @@ class Plants(unittest.TestCase):
             ("the files are written to the final names (crash)", mock.patch.object(cr_write_note, "settle", final_names_written_directly),
              "test_a_crash_before_the_move_leaves_no_file_under_the_final_name"),
             ("a call that finds one final file refuses, as before C51.2", mock.patch.object(cr_write_note, "lone_file_reason", lone_reason_that_refuses_one_file),
-             "test_a_call_that_finds_exactly_one_final_file_writes_the_pair_again_and_replaces_the_one_that_is_there"),
+             "test_a_call_that_finds_exactly_one_final_file_removes_it_and_writes_the_pair_again_from_its_own_text"),
             ("a call that finds one final file writes only the other kind", fills_the_gap_over_a_kept_file(),
-             "test_a_call_that_finds_exactly_one_final_file_writes_the_pair_again_and_replaces_the_one_that_is_there"),
+             "test_a_call_that_finds_exactly_one_final_file_removes_it_and_writes_the_pair_again_from_its_own_text"),
             ("the lone file is not removed before settle (M1 of the review of PR 308)", mock.patch.object(cr_write_note, "remove_lone_file", keeps_the_lone_file),
              "test_a_lone_json_then_a_failed_json_move_and_a_failed_md_removal_leaves_no_note_of_two_verdicts"),
             ("the .md is placed before the .json is written (json write fails)", mock.patch.object(cr_write_note, "settle", settle_one_kind_after_the_other),
