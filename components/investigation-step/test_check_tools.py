@@ -270,6 +270,96 @@ class PlantedSchemaDefects(unittest.TestCase):
                 self.assertTrue(check_tools.check_schema(schema), f"{plant.__name__} passed")
 
 
+class SchemaWithTheWrongShape(unittest.TestCase):
+    """#123: a null, a number or a list where the schema needs an object or a list is a problem, not a crash."""
+
+    def test_a_wrong_shape_returns_problems_and_does_not_raise(self):
+        paths = (
+            ("properties", "verdict"), ("properties", "verdict", "enum"),
+            ("properties", "status"), ("properties", "status", "enum"),
+            ("properties", "could_not_check", "items", "properties", "tool_status"),
+            ("properties", "could_not_check", "items", "properties", "tool_status", "enum"),
+            ("properties", "could_not_check", "items", "properties"), ("properties", "could_not_check", "items", "required"),
+            ("properties", "proposed_fix"), ("properties", "proposed_fix", "properties"), ("properties", "proposed_fix", "required"),
+            ("properties", "evidence"), ("properties", "evidence", "items"), ("properties", "evidence", "items", "required"),
+            ("properties",), ("required",),
+        )
+        for path in paths:
+            for bad in (None, 7, "text", [None, 3, {}]):
+                with self.subTest(path=".".join(path), bad=repr(bad)):
+                    schema = load("schema.json")
+                    node = schema
+                    for key in path[:-1]:
+                        node = node[key]
+                    node[path[-1]] = bad
+                    self.assertTrue(check_tools.check_schema(schema))
+
+    # Nodes that no check names, and the keywords validate() reads at every node (#123 review of PR 301). Before the fix every
+    # wrong value here passed check_schema, so check_all let the run start, and validate() raised after the agent ran.
+    UNNAMED_NODES = (
+        ("properties", "summary"), ("properties", "server"), ("properties", "finding_id"), ("properties", "window_start"),
+        ("properties", "evidence", "items", "properties", "tool"), ("properties", "evidence", "items", "properties", "value"),
+        ("properties", "could_not_check", "items", "properties", "part"), ("properties", "proposed_fix", "properties", "what"),
+    )
+    WRONG_NODES = (None, 7, "text", [], True)
+    WRONG_KEYWORDS = (
+        ("type", (None, 7, [], [3], {}, True)), ("minLength", (None, "7", 1.5, [1], {}, True)),
+        ("enum", (None, 7, "text", {}, True)), ("required", (None, 7, "text", [3], {}, True)),
+        ("properties", (None, 7, "text", [], True)), ("additionalProperties", (None, 7, "text", [], {})),
+    )
+
+    def schema_with(self, path, bad):
+        schema = load("schema.json")
+        node = schema
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = bad
+        return schema
+
+    def test_a_wrong_value_at_a_node_no_check_names_is_a_problem(self):
+        for path in self.UNNAMED_NODES:
+            for bad in self.WRONG_NODES:
+                with self.subTest(path=".".join(path), bad=repr(bad)):
+                    schema = self.schema_with(path, bad)
+                    self.assertTrue(check_tools.check_schema(schema), "check_schema passed it")
+
+    def test_a_wrong_keyword_in_the_summary_node_is_a_problem(self):
+        for keyword, wrongs in self.WRONG_KEYWORDS:
+            for bad in wrongs:
+                with self.subTest(keyword=keyword, bad=repr(bad)):
+                    schema = self.schema_with(("properties", "summary", keyword), bad)
+                    problems = check_tools.check_schema(schema)
+                    self.assertTrue(any(f".summary: {keyword} must" in p for p in problems), problems)
+
+    def test_a_schema_that_check_schema_passes_never_makes_validate_raise(self):
+        # The rule behind the two tests above: a wrong shape is refused before the agent runs, so validate() has none to meet.
+        for path in self.UNNAMED_NODES:
+            for bad in self.WRONG_NODES:
+                schema = self.schema_with(path, bad)
+                if not check_tools.check_schema(schema):
+                    check_tools.validate(GOOD_OUTPUT, schema)
+        for keyword, wrongs in self.WRONG_KEYWORDS:
+            for bad in wrongs:
+                schema = self.schema_with(("properties", "summary", keyword), bad)
+                if not check_tools.check_schema(schema):
+                    check_tools.validate(GOOD_OUTPUT, schema)
+
+    def test_a_right_minlength_and_an_unknown_type_word_stay_accepted(self):
+        # A whole minLength is valid, here one that the summary of GOOD_OUTPUT does not reach. A type word that no value has
+        # gives a validate() problem, not a crash.
+        schema = self.schema_with(("properties", "summary", "minLength"), 100000)
+        self.assertEqual(check_tools.check_schema(schema), [])
+        self.assertTrue(check_tools.validate(GOOD_OUTPUT, schema))
+        schema = self.schema_with(("properties", "summary", "type"), "text")
+        self.assertEqual(check_tools.check_schema(schema), [])
+        self.assertTrue(check_tools.validate(GOOD_OUTPUT, schema))
+
+    def test_a_null_inside_an_enum_is_a_problem(self):
+        schema = load("schema.json")
+        schema["properties"]["verdict"]["enum"].append(None)
+        self.assertTrue(check_tools.check_schema(schema))
+
+
 class PlantedLimitsDefects(unittest.TestCase):
     GOOD = {"max_cost_usd": 0.5, "max_minutes": 5, "max_tool_calls": 6}
 
@@ -669,6 +759,13 @@ class CheckAllOnACopy(unittest.TestCase):
         schema["required"].remove("evidence")
         self.write_json("schema.json", schema)
         self.assertTrue(any(p.startswith("schema.json:") for p in check_tools.check_all(self.dir)))
+
+    def test_a_null_at_a_schema_node_no_check_names_stops_the_run(self):
+        # #123: the node properties.summary is read by no check of check_schema. The run must stop before the agent starts.
+        schema = load("schema.json")
+        schema["properties"]["summary"] = None
+        self.write_json("schema.json", schema)
+        self.assertTrue(any(p.startswith("schema.json:") and "summary" in p for p in check_tools.check_all(self.dir)))
 
     def test_bad_limits(self):
         for key, value in (("max_minutes", 61), ("max_cost_usd", 3), ("max_tool_calls", 21)):

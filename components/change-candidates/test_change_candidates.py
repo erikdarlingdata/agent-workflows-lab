@@ -28,7 +28,7 @@ CASES_DIR = os.path.join(HERE, "cases")
 STEP = os.path.join(HERE, "change_candidates.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass.
-MIN_CASES = 54
+MIN_CASES = 63
 
 
 def load_cases():
@@ -163,7 +163,8 @@ def constant_problems():
     """NaN, Infinity and -Infinity in the input stop the work with precondition: they are not JSON, and a row that held one would
     be written back as text that no JSON parser reads."""
     problems = []
-    for constant in ("NaN", "Infinity", "-Infinity"):
+    # #123: a number that overflows a float is read as Infinity by json, and is no more JSON than the constant.
+    for constant in ("NaN", "Infinity", "-Infinity", "1e999", "-1e999", "1E400"):
         doc = json.loads(json.dumps(CASE_INPUTS["ready-server-change.json"]))
         doc["answers"]["server_config"]["changes"][0]["note"] = "@@"
         stdout = io.StringIO()
@@ -171,19 +172,42 @@ def constant_problems():
         output = json.loads(stdout.getvalue())
         if (code, output.get("status"), output.get("continue")) != (1, "precondition", False):
             problems.append(f"a row holding {constant} gives exit {code}, status {output.get('status')!r}, continue {output.get('continue')!r}")
+    # A number that fits a float still reads, so the refusal is of the overflow only.
+    doc = json.loads(json.dumps(CASE_INPUTS["ready-server-change.json"]))
+    doc["answers"]["server_config"]["changes"][0]["note"] = "@@"
+    stdout = io.StringIO()
+    code = cc.main(["change_candidates.py"], io.StringIO(json.dumps(doc).replace('"@@"', "1.5e300")), stdout)
+    if (code, json.loads(stdout.getvalue()).get("status")) != (0, "ok"):
+        problems.append(f"a row holding 1.5e300 gives exit {code}, status {json.loads(stdout.getvalue()).get('status')!r}")
+    return problems
+
+
+def capped_problems():
+    """#123: a stop lists at most MAX_MESSAGES problems and then one line that counts the rest. Exactly 50 problems have no
+    trailer, 51 have 50 and a trailer that says 1 more, 60 say 10 more."""
+    problems = []
+    for count, shown_count, trailer in ((50, 50, None), (51, 50, "1 more problem(s) not shown"), (60, 50, "10 more problem(s) not shown")):
+        doc = json.loads(json.dumps(CASE_INPUTS["ready-server-change.json"]))
+        doc["answers"]["trace_flags"] = {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z",
+                                         "window_truncated": False, "truncation_note": None,
+                                         "changes": [{"change_time": "2026-03-09T20:00:00.0000000", "trace_flag": "x"} for _ in range(count)]}
+        reasons = cc.evaluate(doc)["reasons"]
+        expected = shown_count + (1 if trailer else 0)
+        if len(reasons) != expected or (trailer and reasons[-1] != trailer) or (not trailer and "more problem" in reasons[-1]):
+            problems.append(f"{count} problems give {len(reasons)} reason(s) ending {reasons[-1:]!r}, expected {expected} ending {trailer!r}")
     return problems
 
 
 def all_problems():
     return (run_cases(cc) + [("crash", p) for p in crash_problems()] + [("depth", p) for p in depth_problems()]
-            + [("constants", p) for p in constant_problems()])
+            + [("constants", p) for p in constant_problems()] + [("capped", p) for p in capped_problems()])
 
 
 # ---- the planted defects. Each replaces one rule of the module, for the length of one check.
 
 ORIGINAL = {name: getattr(cc, name) for name in (
     "read_answer", "read_notice", "read_row", "read_run", "read_gate", "read_one", "parse_time", "state_of", "group_rows",
-    "placement_problem", "truncation_of", "change_key", "canonical", "stop_document", "outcome_of")}
+    "placement_problem", "truncation_of", "change_key", "canonical", "stop_document", "outcome_of", "utc_text")}
 GOOD_NOTICE = {"truncated": False, "effective_start": None}
 
 
@@ -303,6 +327,35 @@ def hints_path_for_every_message(where, holder, problems):
     return ORIGINAL["read_notice"](where if where.endswith(".hints") else where + ".hints", holder, problems)
 
 
+def tail_with_zeros(value):
+    moment = ORIGINAL["parse_time"](value, False)
+    return moment, (cc.TIME_PATTERN.match(value).group(7) or "")[6:]
+
+
+def late_by_reversed_tail(notice, window_start):
+    """truncation_of that reads the digits past the 6th the wrong way round: at one moment a smaller tail is the late one."""
+    start = notice["effective_start"]
+    if start is not None and not notice["truncated"] and start[0] == window_start[0] and start[1] < window_start[1]:
+        return "late"
+    return ORIGINAL["truncation_of"](notice, window_start)
+
+
+def year_one_window_accepted(doc, problems):
+    """read_run without the check of the window start: the one problem about year 1 is dropped and the hours are kept."""
+    own = []
+    server, as_of, hours = ORIGINAL["read_run"](doc, own)
+    for problem in own:
+        if "before year 1" in problem:
+            hours = doc.get("window_hours")
+        else:
+            problems.append(problem)
+    return server, as_of, hours
+
+
+def utc_text_of(moment):
+    return ORIGINAL["utc_text"](moment)
+
+
 def fraction_unscaled(value, require_offset):
     """A fraction read as a count of microseconds: '.5' is 5 microseconds and not 500000."""
     match = cc.TIME_PATTERN.match(value) if isinstance(value, str) else None
@@ -329,6 +382,11 @@ def gate_word_believed(doc, problems):
             and gate["status"] not in ("ok",) + cc.FAILED_WORDS and gate.get("continue") is False):
         return gate["status"]
     return ORIGINAL["read_gate"](doc, problems)
+
+
+def skip_null_on_either_side(source, row):
+    old, new = row["raw"].get("old_value_in_use"), row["raw"].get("new_value_in_use")
+    return source == "server_config" and (old is None or new is None or old == new)
 
 
 def skipped_without_value(source, rows, skipped):
@@ -403,7 +461,8 @@ DEFECTS = [
     ("an effective_start equal to the window start is a truncated answer", "truncation_of",
      lambda notice, window_start: "x" if notice["truncated"] or (notice["effective_start"] is not None and notice["effective_start"] >= window_start) else None),
     ("an effective_start one second after the window start is allowed", "truncation_of",
-     lambda notice, window_start: "x" if notice["truncated"] or (notice["effective_start"] is not None and notice["effective_start"] > window_start + timedelta(seconds=1)) else None),
+     lambda notice, window_start: "x" if notice["truncated"] or (notice["effective_start"] is not None
+                                                                 and notice["effective_start"][0] > window_start[0] + timedelta(seconds=1)) else None),
     ("the window floor of a data answer is not read", "read_answer",
      answer_wrapper(lambda status, rows, notice, answer: (status, rows, notice if status == "empty" else None))),
     ("a missing window_truncated reads as false", "read_notice", flag_optional),
@@ -430,7 +489,7 @@ DEFECTS = [
     ("a data answer whose changes is not an array reads as no row", "read_answer", changes_not_an_array_is_no_row),
     ("an unknown read status reads as empty", "read_answer", unknown_status_is_empty),
     ("a bad effective_start is ignored", "read_notice", bad_effective_start_ignored),
-    ("the fraction of effective_start is cut, not rounded up", "parse_floor", lambda value: ORIGINAL["parse_time"](value, False)),
+    ("the digits past the 6th of a floor time are cut", "exact_time", lambda value: (ORIGINAL["parse_time"](value, False), "")),
     ("the message path of a data answer with status ok says hints", "read_notice", hints_path_for_every_message),
     ("sets and skipped rows are sorted by the text of change_time", "instant_of", lambda text: text),
     ("NaN and Infinity in the input are read", "refuse_constant", lambda name: float(name)),
@@ -440,6 +499,14 @@ DEFECTS = [
     ("window_hours 0 is accepted", "read_run", zero_hours_accepted),
     ("a gate status that is not a status word is believed", "read_gate", gate_word_believed),
     ("a skipped entry loses its value_in_use", "group_rows", skipped_without_value),
+    ("a number that overflows a float is read", "refuse_overflow", float),
+    ("a row with a null on one side is skipped", "is_unchanged", skip_null_on_either_side),
+    ("the digits past the 6th of a floor time keep their trailing zeros", "exact_time", tail_with_zeros),
+    ("a store that starts before the window start in the 7th digit is a late store", "truncation_of", late_by_reversed_tail),
+    ("an as_of whose window starts before year 1 is not refused", "read_run", year_one_window_accepted),
+    ("a stop names a floor time cut to 6 digits", "exact_text", lambda exact: utc_text_of(exact[0])),
+    ("MAX_MESSAGES is one short", "MAX_MESSAGES", 49),
+    ("MAX_MESSAGES is one over", "MAX_MESSAGES", 51),
     ("a previous capture equal to the change time is refused", "previous_is_after",
      lambda previous, change_time: previous is not None and previous >= change_time),
 ]
@@ -472,7 +539,7 @@ class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defects_are_all_named_once(self):
         names = [description for description, _, _ in DEFECTS]
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(len(DEFECTS), 76)
+        self.assertEqual(len(DEFECTS), 84)
 
     def test_every_planted_defect_names_a_rule_of_the_module(self):
         for description, target, _ in DEFECTS:

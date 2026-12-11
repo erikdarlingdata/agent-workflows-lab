@@ -133,46 +133,64 @@ def check_tools(doc):
     return problems
 
 
+def _obj(parent, key):
+    """parent[key] when it is an object, else {}: a null or number there is a problem the checks below name, not a crash (#123)."""
+    value = parent.get(key) if isinstance(parent, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _list(parent, key):
+    """parent[key] when it is a list, else []."""
+    value = parent.get(key) if isinstance(parent, dict) else None
+    return value if isinstance(value, list) else []
+
+
+def _sorted_enum(parent):
+    """The enum of a schema node, sorted by text so a null or number inside it cannot break the sort (#123)."""
+    return sorted(map(repr, _list(parent, "enum")))
+
+
 def check_schema(schema):
     """Returns a list of problems with a parsed schema.json."""
     problems = []
     if not isinstance(schema, dict) or schema.get("type") != "object":
         return ["schema.json must describe an object"]
-    props = schema.get("properties", {})
-    required = schema.get("required", [])
+    props = _obj(schema, "properties")
+    required = _list(schema, "required")
     for key in SCHEMA_REQUIRED:
         if key not in props:
             problems.append(f"schema has no property '{key}'")
         if key not in required:
             problems.append(f"schema does not require '{key}'")
-    status = props.get("status", {})
-    if sorted(status.get("enum", [])) != sorted(STATUS_WORDS):
+    status = _obj(props, "status")
+    if _sorted_enum(status) != sorted(map(repr, STATUS_WORDS)):
         problems.append(f"status must allow exactly {STATUS_WORDS}, not {status.get('enum')}")
-    cnc = props.get("could_not_check", {}).get("items", {})
+    cnc = _obj(_obj(props, "could_not_check"), "items")
     for key in ("part", "tool_status"):
-        if key not in cnc.get("properties", {}) or key not in cnc.get("required", []):
+        if key not in _obj(cnc, "properties") or key not in _list(cnc, "required"):
             problems.append(f"a could_not_check item must have and require '{key}'")
     if cnc.get("additionalProperties") is not False:
         problems.append("a could_not_check item must not allow other properties")
-    tool_status = cnc.get("properties", {}).get("tool_status", {})
-    if sorted(tool_status.get("enum", [])) != sorted(TOOL_STATUS_WORDS):
+    tool_status = _obj(_obj(cnc, "properties"), "tool_status")
+    if _sorted_enum(tool_status) != sorted(map(repr, TOOL_STATUS_WORDS)):
         problems.append(f"could_not_check tool_status must allow exactly {TOOL_STATUS_WORDS}, not {tool_status.get('enum')}")
     if "proposed_fix" not in props:
         problems.append("schema has no property 'proposed_fix'")
     if "proposed_fix" in required:
         problems.append("proposed_fix must be optional")
-    fix = props.get("proposed_fix", {})
+    fix = _obj(props, "proposed_fix")
     for key in FIX_REQUIRED:
-        if key not in fix.get("properties", {}) or key not in fix.get("required", []):
+        if key not in _obj(fix, "properties") or key not in _list(fix, "required"):
             problems.append(f"proposed_fix must have and require '{key}'")
     # #128: the verdict of an alert finding. Optional, so the output of the morning check (no source) is unchanged.
-    if sorted(props.get("verdict", {}).get("enum", [])) != sorted(VERDICT_WORDS):
-        problems.append(f"verdict must allow exactly {VERDICT_WORDS}, not {props.get('verdict', {}).get('enum')}")
+    verdict = _obj(props, "verdict")
+    if _sorted_enum(verdict) != sorted(map(repr, VERDICT_WORDS)):
+        problems.append(f"verdict must allow exactly {VERDICT_WORDS}, not {verdict.get('enum')}")
     if "verdict" in required:
         problems.append("verdict must be optional")
-    item = props.get("evidence", {}).get("items", {})
+    item = _obj(_obj(props, "evidence"), "items")
     for key in ("tool", "field", "value"):
-        if key not in item.get("properties", {}) or key not in item.get("required", []):
+        if key not in _obj(item, "properties") or key not in _list(item, "required"):
             problems.append(f"an evidence item must have and require '{key}'")
     if item.get("additionalProperties") is not False:
         problems.append("an evidence item must not allow other properties")
@@ -383,11 +401,27 @@ def _unsupported_keywords(schema, path="$"):
     """Returns a problem for each keyword of schema that validate() does not apply, so that none is ignored."""
     problems = []
     if not isinstance(schema, dict):
-        return problems
+        # #123: validate() reads every node it meets with .get, so a null, a number or a list at a node that no check above names
+        # made validate() raise on the first output that holds that key, after the agent ran.
+        return [f"{path}: a schema node must be an object, not {type(schema).__name__}"]
     for key in schema:
         if key not in SUPPORTED_KEYWORDS:
             problems.append(f"{path}: schema keyword '{key}' is not supported, so it would not be checked")
-    for key, sub in schema.get("properties", {}).items():
+    # The shape of each keyword validate() reads, so that a wrong one is a problem here and not a crash there.
+    type_word = schema.get("type")
+    if "type" in schema and not (isinstance(type_word, str) or (isinstance(type_word, list) and type_word and all(isinstance(t, str) for t in type_word))):
+        problems.append(f"{path}: type must be a word or a non-empty list of words")
+    if "enum" in schema and not isinstance(schema["enum"], list):
+        problems.append(f"{path}: enum must be a list")
+    if "minLength" in schema and (isinstance(schema["minLength"], bool) or not isinstance(schema["minLength"], int)):
+        problems.append(f"{path}: minLength must be a whole number")
+    if "required" in schema and not (isinstance(schema["required"], list) and all(isinstance(k, str) for k in schema["required"])):
+        problems.append(f"{path}: required must be a list of keys")
+    if "properties" in schema and not isinstance(schema["properties"], dict):
+        problems.append(f"{path}: properties must be an object")
+    if "additionalProperties" in schema and not isinstance(schema["additionalProperties"], bool):
+        problems.append(f"{path}: additionalProperties must be true or false")
+    for key, sub in _obj(schema, "properties").items():
         problems.extend(_unsupported_keywords(sub, f"{path}.{key}"))
     if "items" in schema:
         problems.extend(_unsupported_keywords(schema["items"], f"{path}[]"))
