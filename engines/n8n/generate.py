@@ -5,7 +5,8 @@
 generate(doc) returns the export as a dict, and refuses a file that components/workflow-spec/check_workflow.py refuses. The
 wiring holds no logic: every call is an HTTP Request node to the step runner (the credential
 `Step runner key`, Never Error, On Error continue) or an MCP Client node for a Lite read, every branch is an If node on the
-`continue` of the step before, and every mapping is a field expression.
+`continue` of the step before (or on a stop, a loop's list or an answer of the ledger, as the sections below say), and every mapping is a
+field expression (#123 C40.1: a Set, Split Out, Aggregate, Loop Over Items, Wait and Respond node are in the export too).
 
 How the file's parts become nodes (the names are the ids of the file, and every other node has a comma or a space in its name):
 - a runner call has an If `<id>, body fits?` before it (the bytes of its JSON body against MAX_BODY_BYTES, #212). A body over the limit goes to a
@@ -272,6 +273,10 @@ class Builder:
             base = self.parsed(base, self.tool_names[node])
         if self.kinds.get(node) == "for_each":
             base = f"{base}?.{node}"
+            if not tail:
+                # a bare read of a loop that did not run (a clean stop before it, or a skipped loop) is null, as the interpreter's state has
+                # it, and not undefined, which JSON.stringify leaves out of a body and which is no body at all as a whole body (#123 C106.1)
+                base = f"({base} ?? null)"
         return base + tail
 
     def body(self, entry, scope):
@@ -538,9 +543,16 @@ class Builder:
             state["gates"][ended] = gate
         return state["gates"][ended]
 
+    def run_key_of(self, scope):
+        """The run_key of start_run and finish_run: the path of ledger.run_key, and JSON null when it gives nothing, as the interpreter sends
+        (None for a MISSING path). The `$` names other than $run.<key> always have a value, so they keep the text they had (#123 C63.2)."""
+        text = self.doc["ledger"]["run_key"]
+        path = self.path(text, scope)
+        return path + " ?? null" if not text.startswith("$") or text.startswith("$run.") else path
+
     def start_run(self, frontier, scope, context):
         ledger = self.doc["ledger"]
-        run_key = self.path(ledger["run_key"], scope)
+        run_key = self.run_key_of(scope)
         # scheduled_for and started_by are paths read like run_key when the file states them (GW21), and null when it leaves one out or the path
         # gives nothing, as the interpreter sends (at_start in interpreter.py)
         schedule = ", ".join(f"{key}: " + (self.path(ledger[key], scope) + " ?? null" if key in ledger else "null") for key in ("scheduled_for", "started_by"))
@@ -713,7 +725,7 @@ class Builder:
         # when the file has no ledger.report: the ledger step refuses a body that leaves the key out (pick_run_status wants stop and
         # report both, null when there is none)
         report = ", report: " + (self.path(ledger["report"], scope) if "report" in ledger else "null")
-        body = ("{ call: 'finish_run', run_key: " + self.path(ledger["run_key"], scope) + ", workflow_name: " + js(self.name)
+        body = ("{ call: 'finish_run', run_key: " + self.run_key_of(scope) + ", workflow_name: " + js(self.name)
                 + ", stop: " + stop + report + " }")
         return self.step_call("Finish run", ledger["step"], body)
 
