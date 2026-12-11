@@ -396,7 +396,7 @@ def floats_back(value, names):
 def float_field_problems(want_rows, got, fields=None):
     """The bodies of the steps of FLOAT_FIELDS that are a digest in the fixture. The digest's own scalars are compared with the rows, and
     the sha256 here: the export's whole body with the float fields read back as floats must have the fixture's sha256, so a value that
-    changed, a key added or dropped, or a sha256 that does not match the whole body of the call is a problem. A row with no whole body
+    changed, a key added or dropped, or a row digest that is not the digest of its whole body is a problem. A row with no whole body
     to read is a problem too."""
     fields = FLOAT_FIELDS if fields is None else fields
     names = {N8N_DIFFERENCES[n][0]: set(f) for n, f in fields.items()}
@@ -412,6 +412,8 @@ def float_field_problems(want_rows, got, fields=None):
         whole = row.get("whole")
         if whole is None:
             problems.append(f"{key[0]}: {row['step']} body (row {key[2]}) has no whole body to read against the fixture's sha256")
+        elif is_digest(row.get("body")) and row["body"] != twp.shrink(whole):
+            problems.append(f"{key[0]}: {row['step']} body (row {key[2]}) is not the digest of its whole body")
         elif hashlib.sha256(twp.canon(floats_back(whole, names[row["step"]])).encode("ascii")).hexdigest() != want["body"]["sha256"]:
             problems.append(f"{key[0]}: {row['step']} body (row {key[2]}) is not the fixture's body with {sorted(names[row['step']])} read as floats")
     return problems
