@@ -61,7 +61,7 @@ class TrimmedNightCases(unittest.TestCase):
         saved = P.WORKFLOW_FILE
         P.WORKFLOW_FILE = copy  # graph_args runs interpreter.py on this file
         try:
-            cls.interpreter = P.run_case(NIGHT, None, "signed", interpreted=True)
+            cls.interpreter = P.run_case(NIGHT, None, "signed")
         finally:
             P.WORKFLOW_FILE = saved
         cls.windmill = R.case_of(NIGHT, cls.node, flow=R.BUILDER.build(doc))
