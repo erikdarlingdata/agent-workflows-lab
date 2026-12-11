@@ -16,6 +16,11 @@ left as it is, and a value that holds a record of another shape reaches the step
                     function. A `log` with no `collection_log` reads as a failed read that says why (#192: "the log read gave no answer: " and the
                     stop line of the answer, as the hand graph writes it, with the word error; NO_STOP_LINE when the answer gives none). Two records for one server and
                     one collector are a precondition: the records are left as they are, so the step refuses them.
+                    With no `logs` input at all (#276), and no `logs` in the record, each entry gets `log_controls`, the same name
+                    in the `to_gate` answer of its record (the summary of its collection logs that lite_to_gate computed, read by
+                    controls.summary_of in the place of the logs). A server whose `to_gate` gave none reads as a missing log.
+                    Two records for one server and collector then stop only that server (its lite_to_gate step refuses them),
+                    not the whole step.
                     An answer that is null (the item was skipped or stopped, rule 4) is left out, so it reads as a missing
                     answer, as an entry with no such key does today. With no records at all (null, [] or {}) and a `listed`
                     answer that did not go on, the list has the stand-in server `(server list)` whose gate says what the
@@ -167,6 +172,18 @@ def entry_of(record, run_logs=None):
     return entry
 
 
+def with_log_controls(entry, record):
+    """The entry with the `log_controls` of the record's own `to_gate` output, for a step that has no `logs` at all (#276): the
+    summary that lite_to_gate computed for this server, which controls.summary_of reads in the place of the collection logs. The
+    entry is left as it is when it has collection_logs, when the record has `logs` of its own, or when the record has no `to_gate`
+    answer or one that gave no `log_controls`: the control then says that no collection log was given, as it does today."""
+    if "collection_logs" in entry or "logs" in record:
+        return entry
+    answer = step_output(record.get("to_gate"))
+    stored = answer.get("log_controls") if isinstance(answer, dict) else None
+    return entry if stored is None else {**entry, "log_controls": stored}
+
+
 def stand_in_of(listed):
     """The one entry for a list that holds no server, or None when `listed` is not an answer that stopped. It says what the
     list-servers step said, and a message that is not text is not copied."""
@@ -187,7 +204,11 @@ def servers_of(doc):
         return servers
     try:
         run_logs = doc.get("logs")
-        return [entry_of(r, run_logs) if is_record(r, "srv") and "server" not in r else r for r in servers]
+        entries = [entry_of(r, run_logs) if is_record(r, "srv") and "server" not in r else r for r in servers]
+        if "logs" in doc:
+            return entries
+        # No `logs` at all: each server's own summary of its logs stands in for them (#276).
+        return [with_log_controls(e, r) if e is not r else e for e, r in zip(entries, servers)]
     except DuplicateRecord:
         # The records stay as they are, so the step refuses them as a precondition, as it refuses a record of another shape.
         return servers

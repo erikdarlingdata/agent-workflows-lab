@@ -48,6 +48,12 @@
               "name": "trigger",
               "value": "schedule",
               "type": "string"
+            },
+            {
+              "id": "08631044-0ff8-5145-ba63-351ce762c54b",
+              "name": "body",
+              "value": "={{ {\"change_log_collectors\": [\"server_config\"]} }}",
+              "type": "object"
             }
           ]
         },

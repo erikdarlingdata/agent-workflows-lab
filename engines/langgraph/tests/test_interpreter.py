@@ -40,6 +40,11 @@ step saw. It prints one FLAG line for each point and exits 1 if one fails:
 - interp-stopped-line-says-why: the stopped line of a failure ends with mc.step_stop_line of the step's answer;
 - interp-finish-refused-after-stop: a run of workflows/morning-check.json whose write step crashes and whose ledger refuses
   finish_run exits 1 with one stopped line that holds the ledger's refusal and the write's cause (#148 part 9);
+- interp-trimmed-loop-body: a map `in` value {"path": <loop id>, "keep", "drop"} gives project() of the loop's records (keep only,
+  drop only, both), leaves the state's records as they were, leaves the key out for a path that does not resolve, and gives null for
+  a loop that did not run (#276); a {"value": ...} is still a constant;
+- interp-trimmed-loop-limit: under one max_body_bytes, a step that takes a loop whole is body_too_large and the same step with the
+  trimmed form of the loop is sent (#276);
 - interp-plant-*: a plant for each point, a copy of interpreter.py with that rule broken, which the point must catch.
 """
 
@@ -651,6 +656,54 @@ def finish_refused_after_stop(module):
     return ok, f"stopped {stopped}, plain {plain}, ledger calls {calls}"
 
 
+def trimmed_loop_body(module):
+    """#276: a map `in` value {"path": <loop id>, "keep": ..., "drop": ...} gives project() of the loop's records, for keep only,
+    drop only and both; the state's records are the same after the call; the key is left out when the path does not resolve; a
+    {"value": ...} is a constant still; and a loop that did not run (a stop before it) gives null, as a plain path does."""
+    project = module.project_records.project
+    sets = [{"n": 1}, {"n": 2}]
+    loop = {"id": "l", "for_each": "w.output.sets", "as": "s", "do": [step_entry("a"), step_entry("b")]}
+    trims = {"keep": {"path": "l", "keep": ["s", "a"]}, "drop": {"path": "l", "drop": ["b.output.status", "a.exit_code"]},
+             "both": {"path": "l", "keep": ["s", "a"], "drop": ["a.output.status"]}, "plain": "l", "const": {"value": [1]},
+             "gone": {"path": "w.nope", "keep": ["s"]}}
+    doc = doc_of([step_entry("w"), loop], [step_entry("r", **{"in": trims})])
+    steps = Steps({"step-w": {**OK, "output": {**OK["output"], "key": "k1", "sets": sets}}})
+    graph, config, _ = run(module, doc, steps, max_body_bytes=100000)
+    state = (graph.get_state(config).values or {}).get("l")
+    untrimmed = [{"s": s, "a": OK, "b": OK} for s in sets]
+    body = next((c[1] for c in steps.calls if c[0] == "step-r"), {})
+    want = {"keep": project(state, ["s", "a"], None), "drop": project(state, None, ["b.output.status", "a.exit_code"]),
+            "both": project(state, ["s", "a"], ["a.output.status"]), "plain": state, "const": [1]}
+    changed = (body.get("keep") != untrimmed and body.get("drop") != untrimmed and body.get("both") != untrimmed
+               and all(set(r) == {"s", "a"} for r in body.get("keep") or []))
+    # a loop that did not run: a stop before it, so there is no state for `l` and every trimmed form of it is null
+    stopped = Steps({"step-s": ERROR})
+    run(module, doc_of([step_entry("w"), step_entry("s"), loop], [step_entry("r", **{"in": trims})]), stopped)
+    after_stop = next((c[1] for c in stopped.calls if c[0] == "step-r"), {})
+    ok = (body == want and state == untrimmed and changed and "gone" not in body
+          and after_stop.get("keep") is None and after_stop.get("both") is None and after_stop.get("plain") is None
+          and "keep" in after_stop)
+    return ok, f"body {json.dumps(body)[:300]}, state kept {state == untrimmed}, after a stop {json.dumps(after_stop)[:200]}"
+
+
+def trimmed_loop_limit(module):
+    """#276: the whole records of a loop in a step's `in` put its body over max_body_bytes (the step is not sent, body_too_large),
+    and the trimmed form of the same loop, under the same limit, is sent. (On a recorded night the build's whole `servers` and
+    `logs` are larger than the whole write, so no limit separates the two files there: test_trimmed_night.py.)"""
+    loop = {"id": "l", "for_each": "w.output.sets", "as": "s", "do": [step_entry("a")]}
+    answers = {"step-w": {**OK, "output": {**OK["output"], "key": "k1", "sets": [{"n": 1}, {"n": 2}, {"n": 3}]}},
+               "step-a": {**OK, "output": {**OK["output"], "text": "x" * 500}}}
+    got = {}
+    for name, given in (("whole", "l"), ("trimmed", {"path": "l", "keep": ["s"]})):
+        steps = Steps(answers)
+        graph, config, _ = run(module, doc_of([step_entry("w"), loop], [step_entry("r", **{"in": {"records": given}})]), steps,
+                               max_body_bytes=1000)
+        stop = module.stop_of("r", (graph.get_state(config).values or {}).get("r"))
+        got[name] = ("step-r" in steps.names(), stop["outcome"])
+    ok = got == {"whole": (False, "body_too_large"), "trimmed": (True, None)}
+    return ok, f"sent and outcome of r: {got}"
+
+
 POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-tries-not-on-answer", tries_not_on_answer),
           ("interp-now-per-step-run", now_per_step_run), ("interp-pickup-other-file-refused", pickup_other_file_refused),
           ("interp-body-too-large", body_too_large), ("interp-report-named-by-ledger", report_named_by_ledger),
@@ -661,7 +714,8 @@ POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-trie
           ("interp-finish-refused-after-stop", finish_refused_after_stop),
           ("interp-effect-runs", effect_runs), ("interp-effect-when-skips", effect_when_skips),
           ("interp-effect-picked-up", effect_picked_up), ("interp-end-skips-report", end_skips_report),
-          ("interp-start-run-decision", start_run_decision), ("interp-report-before-start", report_before_start)]
+          ("interp-start-run-decision", start_run_decision), ("interp-report-before-start", report_before_start),
+          ("interp-trimmed-loop-body", trimmed_loop_body), ("interp-trimmed-loop-limit", trimmed_loop_limit)]
 
 # One plant for each point: the text of interpreter.py that the plant replaces (once), and what it puts there.
 PLANTS = [
@@ -785,6 +839,19 @@ PLANTS = [
      "                                     \"\")\n"),
     ("interp-plant-finish-refusal-drops-stop", "interp-finish-refused-after-stop",
      "                raise mc.StepStopped(refused + why)\n", "                raise mc.StepStopped(refused)\n"),
+    # #276: the trimmed form gives the whole records, no keep and no drop
+    ("interp-plant-trim-gives-whole-records", "interp-trimmed-loop-body",
+     'project_records.project(records, value.get("keep"), value.get("drop"))', "records"),
+    # #276: the drop paths are not read
+    ("interp-plant-trim-ignores-drop", "interp-trimmed-loop-body",
+     'project_records.project(records, value.get("keep"), value.get("drop"))',
+     'project_records.project(records, value.get("keep"), None)'),
+    # #276: an unresolved path keeps its key, with null
+    ("interp-plant-trim-unresolved-null", "interp-trimmed-loop-body",
+     "                    if records is not MISSING:\n                        body[key] = project_records",
+     "                    if True:\n                        body[key] = None if records is MISSING else project_records"),
+    ("interp-plant-trim-limit-whole-records", "interp-trimmed-loop-limit",
+     'project_records.project(records, value.get("keep"), value.get("drop"))', "records"),
 ]
 
 

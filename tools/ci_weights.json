@@ -50,6 +50,8 @@
     "engines/morning-check/tests/test_write_report.py": 4,
     "engines/morning-check/tests/test_write_report_fixes.py": 1,
     "engines/n8n/tests/test_generate.py": 2,
+    "engines/n8n/tests/test_generated_change_review_parity.py": 272,
+    "engines/n8n/tests/test_generated_change_review_plants.py": 152,
     "engines/oncall/tests/test_oncall_flow.py": 40,
     "engines/oncall/tests/test_oncall_steps.py": 18,
     "engines/sql-agent/tests/test_run_alarm.py": 53,
