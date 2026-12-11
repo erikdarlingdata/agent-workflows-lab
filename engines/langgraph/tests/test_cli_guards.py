@@ -1777,8 +1777,8 @@ def resolve_oserror(d):
 
 
 def in_repo_symlink_loop(d, port):
-    """#123 (C92.2): a --checkpoints path through a symlink loop is not a traceback. This loop points outside the repository, so
-    inside_repo answers False for it (the path does not resolve to a place in the repository). A loop inside the repository
+    """#123 (C92.2): a --checkpoints path through a symlink loop is not a traceback. Both links of this loop are outside the
+    repository, so inside_repo answers False for it (the path does not resolve to a place in the repository). A path inside the repository
     would answer True on 3.13, where resolve() raises nothing, and get the in-repo refusal instead, still with no traceback.
     `state` through the engine prints no traceback. Where no symlink
     can be made (a Windows runner without the right) the case prints a SKIP line and passes."""
