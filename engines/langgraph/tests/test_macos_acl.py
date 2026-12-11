@@ -21,6 +21,10 @@ parser is checked against them only. It prints one FLAG line for each case and e
   delete_child) for another account, and none for the owner's entry, a deny entry, a list-only entry or a non-darwin
   platform, and a reader that fails is a reason (ACL_UNREADABLE). The folder check reads through the same reader as the
   file check, and with the folder's path.
+- inherit: a folder entry for another account that carries file_inherit is a reason whatever its rights (`list,file_inherit`
+  for everyone), one for this account, a deny entry and a directory_inherit-only entry are not, and an entry printed with
+  `inherited` before allow/deny parses with the right name (on a file it reads as private for this account, readable for
+  another).
 - reader: macos_acl_text runs `/bin/ls -led -- <path>`, and gives None for a non-zero exit, a timeout and a missing ls;
   remove_acl runs `/bin/chmod -N -- <path>` and raises OSError for a non-zero exit and a timeout.
 """
@@ -313,6 +317,38 @@ def case_folder(results, d):
     flag(results, "folder", not bad, f"failed={bad}")
 
 
+def case_inherit(results, d):
+    """#108: a folder entry that files made in it inherit counts whatever its rights (on a folder `read` prints as `list`),
+    and an entry printed with `inherited` before allow/deny parses with the right name."""
+    folder = d / "nights"
+    folder.mkdir(exist_ok=True)
+    f = d / "night.sqlite"
+    f.write_bytes(b"x")
+    bad = []
+    rows = [("everyone list,file_inherit", "group:everyone allow list,file_inherit", True),
+            ("user read,file_inherit", "user:bob allow list,file_inherit", True),
+            ("file_inherit with directory_inherit", "group:staff allow list,search,file_inherit,directory_inherit", True),
+            ("this account", "user:alice allow list,file_inherit", False),
+            ("deny", "group:everyone deny list,file_inherit", False),
+            ("directory_inherit only", "group:everyone allow list,directory_inherit", False)]
+    for label, entry, reason in rows:
+        with Patched(sys=FakeSys("darwin"), os=FakeOs(), macos_acl_text=Reader(listing(entry, folder=True))):
+            got = mc.posix_folder_reason(folder)
+        if bool(got) != reason or (reason and "inherited by the files made in it" not in got):
+            bad.append(f"folder {label}: {got!r}")
+    got = mc.acl_entries(listing("group:staff inherited allow read", "user:alice inherited allow read,write"))
+    want = [("group", "staff", True, {"read"}), ("user", "alice", True, {"read", "write"})]
+    if got != want:
+        bad.append(f"parse inherited: {got!r}")
+    got, _ = readable(f, listing("user:alice inherited allow read"), keep_wide=True)
+    if got is not False:
+        bad.append(f"file, this account inherited: {got!r}")
+    got, _ = readable(f, listing("group:staff inherited allow read"), keep_wide=True)
+    if got is not True:
+        bad.append(f"file, another account inherited: {got!r}")
+    flag(results, "inherit", not bad, f"failed={bad}")
+
+
 def case_reader(results, d):
     f = d / "night.sqlite"
     bad = []
@@ -348,7 +384,7 @@ def main():
     cases = [("parse", lambda: case_parse(results)), ("file-read-entry", lambda: case_file_read_entry(results, d)),
              ("file-private", lambda: case_file_private(results, d)),
              ("file-unreadable", lambda: case_file_unreadable(results, d)), ("file-narrow", lambda: case_file_narrow(results, d)),
-             ("folder", lambda: case_folder(results, d)), ("reader", lambda: case_reader(results, d))]
+             ("folder", lambda: case_folder(results, d)), ("inherit", lambda: case_inherit(results, d)), ("reader", lambda: case_reader(results, d))]
     for name, run in cases:
         try:
             run()

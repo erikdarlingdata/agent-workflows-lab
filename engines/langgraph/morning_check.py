@@ -1274,7 +1274,9 @@ def open_checkpoint(target, command, mode):
     return conn
 
 
-ACL_ENTRY = re.compile(r"^\s*\d+:\s+(user|group):(\S.*?)\s+(allow|deny)\s+(\S+)\s*$")
+# `ls -le` prints the word `inherited` between the name and allow/deny for an entry that came from the folder (#108): it is a
+# flag, not part of the name, so it is matched and dropped here.
+ACL_ENTRY = re.compile(r"^\s*\d+:\s+(user|group):(\S.*?)\s+(?:inherited\s+)?(allow|deny)\s+(\S+)\s*$")
 # The rights that `ls -le` names for an allow entry (#108). A file's read is `read`. A folder's write is what lets an account
 # make a name in it (`add_file`, `add_subdirectory`) or take one away (`delete_child`), and `write` and `append` are the
 # names of the same rights on a file.
@@ -1313,13 +1315,15 @@ def acl_entries(text):
     return found
 
 
-def acl_reason(path, rights, verb):
+def acl_reason(path, rights, verb, inheritable=False):
     """macOS only (#108): why the ACL of a path gives another account a right in `rights`, or None. An ACL entry is not in
     the mode bits, so a 0600 file with an entry that lets another account read it reads as private by the mode alone (Linux
     shows such an entry in the group bits, through the mask). An allow entry for any account but this one that holds a right
-    of `rights` counts. A deny entry never does, and nor does one for this account. An ACL that cannot be read is a reason
-    too (ACL_UNREADABLE), as rights that could not be read are on Windows: the safe side is that it is open. None on every
-    other system."""
+    of `rights` counts. A deny entry never does, and nor does one for this account. With `inheritable` an allow entry for
+    another account that carries `file_inherit` counts too, whatever its rights: the files made in the folder get it, and
+    on a folder `read` is printed as `list`, so a read entry that files inherit is not a write right (#108). An ACL that
+    cannot be read is a reason too (ACL_UNREADABLE), as rights that could not be read are on Windows: the safe side is that
+    it is open. None on every other system."""
     if sys.platform != "darwin":
         return None
     text = macos_acl_text(path)
@@ -1327,8 +1331,12 @@ def acl_reason(path, rights, verb):
         return ACL_UNREADABLE
     me = own_account_name()
     for kind, name, allowed, held in acl_entries(text):
-        if allowed and held & rights and not (kind == "user" and name == me):
+        if not allowed or (kind == "user" and name == me):
+            continue
+        if held & rights:
             return f"an ACL entry lets {kind} {name} {verb}"
+        if inheritable and "file_inherit" in held:
+            return f"an ACL entry for {kind} {name} is inherited by the files made in it"
     return None
 
 
@@ -1359,7 +1367,9 @@ def posix_folder_reason(folder):
     if info.st_uid not in (os.geteuid(), 0):
         return "another account owns it"
     # #108: on macOS an ACL entry that lets another account write is not in the mode bits (acl_reason, None elsewhere).
-    return acl_reason(folder, ACL_WRITE, "write in it")
+    # Files made in the folder (the database, -wal and -shm) inherit an entry that carries file_inherit, so one for another
+    # account counts whatever its rights.
+    return acl_reason(folder, ACL_WRITE, "write in it", inheritable=True)
 
 
 def narrow_existing_file(path, keep_wide=False):
