@@ -396,7 +396,8 @@ def listed_pair(fixture_row, row, differences):
     bodies = [fixture_row.get("body"), row.get("body")]
     for name in listed:
         if name in FLOAT_KEYS and "whole" in row:
-            bodies[1] = P.shrink(as_float(row["whole"], FLOAT_KEYS[name]))
+            # the digest's own scalars read the resume link as one word, as the rows do (its sha256 is of the fixture's form of the link)
+            bodies[1] = json.loads(RESUME_LINK.sub("<resume-link>", json.dumps(P.shrink(as_float(row["whole"], FLOAT_KEYS[name])))))
         if name in SHAPES and is_digest(row) and "whole" in row:
             # The flow's body was kept as its digest (an answer padded for its size): its whole body in the fixture's form, as a digest.
             bodies[1] = P.shrink(SHAPES[name](row["whole"]))
