@@ -216,12 +216,14 @@ class CallArguments(unittest.TestCase):
                 with self.subTest(night=night, bucket_minutes=ascii(text)):
                     got, is_error = lite.call(TREND, {**call, "bucket_minutes": text})
                     self.assertTrue(is_error)
+                    got = json.loads(got)
                     self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
                     self.assertIn("takes a whole number of minutes with no decimal point", got["message"])
             # a whole number past int range is too large for the binder, and says so
             with self.subTest(night=night, bucket_minutes="past int range"):
                 got, is_error = lite.call(TREND, {**call, "bucket_minutes": str(10 ** 30)})
                 self.assertTrue(is_error)
+                got = json.loads(got)
                 self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
                 self.assertIn("takes a whole number of minutes, and the call sent \"1000000000000000000000000000000\", which is too large.",
                               got["message"])
@@ -249,6 +251,7 @@ class CallArguments(unittest.TestCase):
             with self.subTest(wait_type=bad):
                 got, is_error = lite.call(TREND, {**call, "hours_back": 12, "wait_type": bad})
                 self.assertTrue(is_error)
+                got = json.loads(got)
                 self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "wait_type"}))
                 self.assertIn(f"Argument 'wait_type' for tool 'get_wait_trend' takes text, and the call sent {sent}. Accepted parameters: ",
                               got["message"])
@@ -345,6 +348,7 @@ class CallArguments(unittest.TestCase):
             with self.subTest(bucket_minutes=bad, case="the argument guard"):
                 got, is_error = lite.call(DURATION, {**call, "bucket_minutes": bad})
                 self.assertTrue(is_error)
+                got = json.loads(got)
                 self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
                 self.assertIn("Argument 'bucket_minutes' for tool 'get_query_duration_trend' takes a whole number of minutes with no decimal point",
                               got["message"])
@@ -473,15 +477,18 @@ class CallArguments(unittest.TestCase):
             with self.subTest(key=key, value=bad):
                 got, is_error = lite.call(tool, {**call, key: bad})
                 self.assertTrue(is_error)
+                got = json.loads(got)
                 self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": key}))
                 self.assertEqual(got["message"], f"Argument '{key}' for tool '{tool}' {says}{end}")
         with self.subTest(case="a long value is cut at 40 characters, as Lite cuts it"):
             got, is_error = lite.call(tool, {**call, "server_name": ["x" * 60]})
             self.assertTrue(is_error)
+            got = json.loads(got)
             self.assertIn('the call sent ["' + "x" * 38 + "... (truncated). Accepted parameters", got["message"])
         with self.subTest(case="two bad values are one text, in the order of the names, and the first one is the parameter"):
             got, is_error = lite.call(tool, {**call, "server_name": 5, "hours_back": 0.5})
             self.assertTrue(is_error)
+            got = json.loads(got)
             self.assertEqual(got["hints"], {"parameter": "hours_back"})
             self.assertTrue(got["message"].startswith("Argument 'hours_back' for tool 'get_blocked_process_reports' takes "), got["message"])
             self.assertIn(" Argument 'server_name' for tool 'get_blocked_process_reports' takes text, and the call sent 5. Accepted", got["message"])
@@ -489,6 +496,7 @@ class CallArguments(unittest.TestCase):
         with self.subTest(case="the value is judged before a missing required argument"):
             got, is_error = lite.call(TREND, {**window, "server_name": "lab-a", "hours_back": 0.5})
             self.assertTrue(is_error)
+            got = json.loads(got)
             self.assertIn("Argument 'hours_back' for tool 'get_wait_trend' takes", got["message"])
             self.assertNotIn("Missing required", got["message"])
         with self.subTest(case="a value that the binder reads is passed on: text of digits is the number"):

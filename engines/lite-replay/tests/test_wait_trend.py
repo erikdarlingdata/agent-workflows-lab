@@ -204,6 +204,7 @@ class WaitTrendOnEveryNight(unittest.TestCase):
                 with self.subTest(night=night, bucket_minutes=bad, case="the argument guard"):
                     got, is_error = lite.call(TOOL, {**call, "bucket_minutes": bad})
                     self.assertTrue(is_error)
+                    got = json.loads(got)
                     self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
                     self.assertIn("Argument 'bucket_minutes' for tool 'get_wait_trend' takes a whole number of minutes with no decimal point",
                                   got["message"])
