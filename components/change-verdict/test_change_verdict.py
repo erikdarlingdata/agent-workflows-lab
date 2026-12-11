@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,7 +36,7 @@ CASES_PATH = os.path.join(HERE, "cases.json")
 VERDICTS = ("regression", "watch", "no effect", "could not check")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 47
+CASE_COUNT = 56
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -115,6 +116,8 @@ def rule_problems(got):
     if got["status"] != "ok":
         if got.get("continue") is not False or got.get("verdict") is not None or got.get("finding") or got.get("check_finding") or got.get("page"):
             found.append("a step that did not run says something")
+        if "check_finding" not in got:
+            found.append("a step that did not run has no check_finding key: its answer has the shape of every other answer, with null")
         return found
     if got["verdict"] not in VERDICTS:
         found.append(f"verdict {got['verdict']!r} is not one of the four")
@@ -158,7 +161,7 @@ def all_problems():
 REAL = {name: getattr(change_verdict, name) for name in (
     "rule_not_placed", "rule_gate_failed", "rule_restarted", "rule_regression", "rule_undecided", "rule_watch", "started_inside", "restart_facts",
     "per_metric", "named", "read_gate", "read_results", "read_result", "row_asks_for_restart", "restart_flag_problems", "earliest_previous_capture",
-    "build_page")}
+    "build_page", "previous_capture_problems", "failure")}
 
 
 def gates_without(skipped):
@@ -209,6 +212,47 @@ def first_row_previous_capture(change):
 def latest_previous_capture(change):
     times = [change_verdict.parse_utc(row["previous_capture_time"], "", [], row_time=True) for row in change["rows"]]
     return max(times)
+
+
+def span_from_a_microsecond_early(start, first, windows):
+    return first - timedelta(microseconds=1) <= start < windows["confirm"][1]
+
+
+def span_to_a_microsecond_early(start, first, windows):
+    return first <= start < windows["confirm"][1] - timedelta(microseconds=1)
+
+
+def span_to_a_second_early(start, first, windows):
+    return first <= start < windows["confirm"][1] - timedelta(seconds=1)
+
+
+def first_row_previous_capture_checked(change):
+    return REAL["previous_capture_problems"](dict(change, rows=change["rows"][:1]))
+
+
+def earliest_previous_capture_without_the_floor(change):
+    times = [change_verdict.parse_utc(row.get("previous_capture_time"), "", [], row_time=True) for row in change["rows"]]
+    return min(found for found in times if found)
+
+
+def missing_flag_is_no(key):
+    def problems(change):
+        return REAL["restart_flag_problems"](dict(change, rows=[dict({key: "No"}, **row) for row in change["rows"]]))
+    return problems
+
+
+def flags_read_without_case(change):
+    flags = ("requires_restart", "is_dynamic")
+    return REAL["restart_flag_problems"](dict(change, rows=[{k: (v.title() if k in flags and isinstance(v, str) else v) for k, v in row.items()} for row in change["rows"]]))
+
+
+def second_row_restart_flag_ignored(change, server_start):
+    rows = [change["rows"][0]] + [dict(row, requires_restart="No") for row in change["rows"][1:]]
+    return REAL["restart_facts"](dict(change, rows=rows), server_start)
+
+
+def failure_without_check_finding(status, reasons):
+    return {key: value for key, value in REAL["failure"](status, reasons).items() if key != "check_finding"}
 
 
 def only_requires_restart_checked(change):
@@ -377,6 +421,21 @@ DEFECTS = [
      lambda server, page, finding: {"server": server, "data": None, "investigate": {"finding": finding}}, "regression-in-both-windows"),
     ("the record for check-input has no finding to investigate", "check_finding_of",
      lambda server, page, finding: {"server": server, "data": page, "investigate": None}, "regression-in-both-windows"),
+    ("the span of a restart starts a microsecond early", "started_inside", span_from_a_microsecond_early,
+     "the-server-started-a-microsecond-before-the-previous-capture-is-not-counted"),
+    ("the span of a restart ends a microsecond early", "started_inside", span_to_a_microsecond_early,
+     "the-server-started-a-microsecond-before-the-end-of-the-confirm-window"),
+    ("the span of a restart ends a second early", "started_inside", span_to_a_second_early, "the-server-started-a-second-before-the-end-of-the-confirm-window"),
+    ("only the first row's previous capture time is checked", "previous_capture_problems", first_row_previous_capture_checked,
+     "a-second-row-without-a-previous-capture-time-is-refused"),
+    ("a previous capture after the start of the current window moves the span", "earliest_previous_capture", earliest_previous_capture_without_the_floor,
+     "a-previous-capture-after-the-window-start-does-not-move-the-start-of-the-span"),
+    ("a missing is_dynamic reads as No", "restart_flag_problems", missing_flag_is_no("is_dynamic"), "a-dynamic-flag-that-is-missing-is-refused"),
+    ("a missing requires_restart reads as No", "restart_flag_problems", missing_flag_is_no("requires_restart"), "a-restart-flag-that-is-missing-is-refused"),
+    ("a lower-case yes is read as Yes", "restart_flag_problems", flags_read_without_case, "a-lower-case-yes-is-refused"),
+    ("the requires_restart of a second row is not read", "restart_facts", second_row_restart_flag_ignored, "a-second-row-that-needs-a-restart-is-seen-by-its-requires-restart"),
+    ("a failed answer has no check_finding", "failure", failure_without_check_finding, "a-set-too-recent-is-refused"),
+    ("the scope line of a set not placed drifts from the one of change-note", "SCOPE", change_verdict.SCOPE.replace("on a schedule", "daily"), "a-database-change-is-not-judged"),
 ]
 
 
@@ -395,7 +454,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 58)
+        self.assertEqual(len(DEFECTS), 69)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
