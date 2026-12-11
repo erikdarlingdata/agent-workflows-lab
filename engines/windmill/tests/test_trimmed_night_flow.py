@@ -11,7 +11,8 @@ must equal the body that the interpreter sent for the same step, in the JSON tex
 with its volatile values written as one word on both sides, and a number of a zero fraction read as a whole number: the flow's
 JavaScript has one number type, as test_workflow_rows.py says of its own rows). The bodies must also hold the trim (no tool_data in any record, only
 srv and gate in the records of `servers` in history and write), so that two untrimmed runs would not pass. The cases are skipped
-without node.
+without node. They are not skipped without LangGraph: a Python that cannot import it fails the class in setUpClass with the stderr of
+the interpreter run (failed_runs), before Node starts. (test_workflow_flow.py is the file that skips a case without LangGraph.)
 """
 
 import json
@@ -75,6 +76,34 @@ class InterpreterExitCases(unittest.TestCase):
 
     def test_runs_that_exited_0_are_not_named(self):
         self.assertEqual(failed_runs({"runs": [{"process": "run", "exit": 0}], "_stderr": [("run", "a warning")]}), "")
+
+    # Review of PR 324 (#123): the exit code decides, not the stderr text. A text-only check ("Traceback" in the stderr) passed both
+    # cases above.
+    def test_a_run_that_exited_non_zero_is_named_with_no_traceback_text_in_its_stderr(self):
+        said = failed_runs({"runs": [{"process": "run", "exit": 3}], "_stderr": [("run", "killed")]})
+        self.assertIn("'run' exited 3", said)
+        self.assertEqual(failed_runs({"runs": [{"process": "run", "exit": -9}], "_stderr": [("run", "")]}).count("exited -9"), 1)
+
+    def test_a_run_that_exited_0_is_not_named_when_its_stderr_holds_a_traceback_it_handled(self):
+        handled = "Traceback (most recent call last):\nValueError: logged and handled"
+        self.assertEqual(failed_runs({"runs": [{"process": "run", "exit": 0}], "_stderr": [("run", handled)]}), "")
+
+    def test_the_class_names_the_failed_run_before_it_starts_node(self):
+        # Review of PR 324 (#123): with the check after the Node start, setUpClass still named langgraph and passed every case, and a
+        # failed class then left no Node behind only by luck of the order. Node is a recorder here, so no process starts.
+        crashed = {"runs": [{"process": "run", "exit": 1}],
+                   "_stderr": [("run", "Traceback (most recent call last):\nModuleNotFoundError: No module named 'langgraph'")]}
+        started = []
+        real_popen, real_run_case = subprocess.Popen, P.run_case
+        subprocess.Popen = lambda *args, **kwargs: started.append(args) or object()
+        P.run_case = lambda *args, **kwargs: crashed
+        try:
+            with self.assertRaises(AssertionError) as caught:
+                TrimmedNightCases.setUpClass()
+        finally:
+            subprocess.Popen, P.run_case = real_popen, real_run_case
+        self.assertIn("No module named 'langgraph'", str(caught.exception))
+        self.assertEqual(started, [], "Node was started before the interpreter runs were checked")
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow in these tests, and it is not on PATH")
