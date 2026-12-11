@@ -176,44 +176,6 @@ def int_from_text(value):
     return value
 
 
-UNIT_WORDS = ("hours", "days", "minutes", "seconds")  # McpUnknownArgumentGuard.s_unitWords
-
-
-def whole_number_of(parameter):
-    """McpUnknownArgumentGuard.WholeNumberOf: "a whole number of hours" for hours_back, "a whole number" for limit."""
-    unit = next((w for w in parameter.split("_") if w.lower() in UNIT_WORDS), None)
-    return "a whole number" if unit is None else f"a whole number of {unit.lower()}"
-
-
-def value_problem(tool, key, value, prop):
-    """The sentence of Lite's argument guard (McpUnknownArgumentGuard.Refuse, then ValueEnvelope) for a value its parameter's
-    declared type cannot read, else None. Lite's binder refuses it before the tool runs, with isError true: 60.0 or 0.5 or
-    true or [1] for an integer, a number past int range, a number or boolean for text. The text of an integer parameter reads
-    as the integer it holds (the SDK reads numbers from strings). A null passes, as for a nullable parameter. Only the
-    schema's `integer` and `string` are judged, and an integer is taken as an int (every integer parameter of this lab's
-    tools is one). The value is quoted as Python writes its JSON, which is Lite's raw text for the values judged here, and
-    Lite's cut of a long value to 40 characters is not applied (#123)."""
-    kind = (prop or {}).get("type")
-    if value is None or kind not in ("integer", "string"):
-        return None
-    prefix = f"Argument '{key}' for tool '{tool}' takes "
-    sent = json.dumps(value, ensure_ascii=False)
-    if kind == "string":
-        return None if isinstance(value, str) else f"{prefix}text, and the call sent {sent}."
-    number = None
-    if isinstance(value, int) and not isinstance(value, bool):
-        number = value
-    elif isinstance(value, str) and INT_TEXT.fullmatch(value):
-        digits = value.lstrip("+-").lstrip("0")
-        number = (int(digits or "0") * (-1 if value.startswith("-") else 1)) if len(digits) <= 11 else (
-            -10 ** 12 if value.startswith("-") else 10 ** 12)
-    if number is not None:
-        if -2**31 <= number < 2**31:
-            return None
-        return f"{prefix}{whole_number_of(key)}, and the call sent {sent}, which is {'too small' if number < 0 else 'too large'}."
-    return f"{prefix}{whole_number_of(key)} with no decimal point, such as 1, and the call sent {sent}."
-
-
 def dotnet_blank(text):
     """True when a text is empty or only white space as .NET's string.IsNullOrWhiteSpace reads it: the Zs, Zl and Zp characters
     and U+0009 to U+000D and U+0085. Python's str.strip also strips U+001C to U+001F, which .NET does not (#204)."""
@@ -1049,12 +1011,6 @@ class Replay:
             sentence += (" The call was refused rather than run without it, because an argument this tool does not "
                          "declare would have been dropped and the answer would have been to a different question.")
             return refusal(unknown[0], sentence)
-        problems = [(k, s) for k in sorted(arguments) if (s := value_problem(name, k, arguments[k], listed.get(k))) is not None]
-        if problems:
-            # McpUnknownArgumentGuard.ValueEnvelope: isError true, before the tool runs, so the tool's own `invalid` never answers it
-            sentence = (" ".join(s for _, s in problems) + f" Accepted parameters: {accepted}. The call was refused before it ran, "
-                        f"because the tool cannot read {'this value' if len(problems) == 1 else 'these values'}.")
-            return refusal(problems[0][0], sentence)
         if missing := sorted(k for k in schema.get("required", []) if k not in arguments):
             named = ", ".join(f"'{k}'" for k in missing)
             sentence = (f"Missing required argument{'' if len(missing) == 1 else 's'} {named} for tool '{name}'. "
