@@ -229,7 +229,12 @@ def timed_cases(source, siblings=()):
     or with an annotation that is a string or a subscript, the `__enter__` of a with over a name that holds an instance (`with h:`), an
     instance made by `h := Helper()`, `Helper()()`, a method named by
     `getattr` with a string no tuple of the class lists, a clock kept in a dict or listed in a tuple (`(now, tick)`), and an event
-    loop that a with binds from a value that does not say loop (`with make_runner() as r`, then `r.time()`). A file that has such a
+    loop that a with binds from a value that does not say loop (`with make_runner() as r`, then `r.time()`), a list of instances
+    kept on `self` and walked with a for, an alias of a held instance, a subclass whose base `__init__` reads a clock, a dataclass
+    `__post_init__`, an instance called with `__call__`, a class alias, and a property that returns an instance. The loop rule
+    goes by the name alone: a name that is assigned any value that says loop and then has `.time()` called on it counts as a clock,
+    even when the value is no event loop, so it can add a case that a reading of the code would not call timed (none occurs today).
+    A file that has such a
     clock and no case at all still fails tools/test_timed_files.py, and a file that has other cases does not (#9, #114)."""
     tree = ast.parse(source)
     trees = [tree] + [ast.parse(text) for text in siblings]

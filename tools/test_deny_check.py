@@ -238,6 +238,15 @@ class DenyCheckTests(unittest.TestCase):
             ("odd", head + b"runs on FabrikamSQL01\r\nx", 3),
         ])
 
+    def test_latin1_name_after_utf16_text_is_found_only_by_the_cp1252_reading(self):
+        # UTF-16 text with a BOM, then Latin-1 text. The head's pick is UTF-16, the UTF-8 reading turns the e-acute byte into a
+        # replacement character, and the UTF-16 readings pair the bytes up wrong, so only the cp1252 reading finds the name (#123).
+        head = b"\xff\xfe" + "one\r\n".encode("utf-16-le")
+        self.check_shapes("café", [
+            ("even", head + b"runs on caf\xe9\r\n", 2),
+            ("odd", head + b"runs on caf\xe9\r\nx", 2),
+        ])
+
     def test_greek_name_in_utf16_text_with_a_greek_letter_early_is_found(self):
         # No BOM, and a character above U+00FF in the first hundred characters: the head is no longer
         # UTF-16 by the NUL test, and dropping the NULs leaves the high byte of each Greek letter (#112).
