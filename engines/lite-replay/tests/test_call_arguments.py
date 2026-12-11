@@ -585,10 +585,17 @@ class Plants(unittest.TestCase):
             return super().refused(name, arguments)
 
     class DigitsRefused(lite_replay.Replay):
+        # text of digits is not read as a number: neither where the binder hands over the arguments nor where the width is read
+        def bound(self, name, arguments):
+            return arguments
+
         def bucket_width(self, arguments):
             return arguments.get("bucket_minutes")
 
     class DigitsSigned(lite_replay.Replay):
+        def bound(self, name, arguments):
+            return {k: int(v) if isinstance(v, str) and v.isdigit() else v for k, v in arguments.items()}
+
         def bucket_width(self, arguments):
             value = arguments.get("bucket_minutes")
             return int(value) if isinstance(value, str) and value.isdigit() else value
