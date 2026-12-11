@@ -486,8 +486,9 @@ GUID_DIGITS = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9
 # the text (dotnet_strip), the no-break space and the line separators among it. Python's uuid.UUID reads more (a `urn:uuid:`
 # prefix, a hyphen anywhere) and not the parentheses, so it is not the rule of Lite's id (#123).
 GUID_TEXT = re.compile(rf"(?:[0-9A-Fa-f]{{32}}|{GUID_DIGITS}|\{{{GUID_DIGITS}\}}|\({GUID_DIGITS}\))", re.ASCII)
-GUID_X = re.compile(r"\{0[xX]([0-9A-Fa-f]{1,8}),0[xX]([0-9A-Fa-f]{1,4}),0[xX]([0-9A-Fa-f]{1,4}),\{"
-                    + ",".join(["0[xX]([0-9A-Fa-f]{1,2})"] * 8) + r"\}\}", re.ASCII)
+GUID_HEX = r" *0[xX]\+?([0-9A-Fa-f]+) *"  # a field of the X form: any count of digits, and a value that its width holds
+GUID_X = re.compile(r" *\{" + ",".join([GUID_HEX] * 3) + r",\{" + ",".join([GUID_HEX] * 8) + r"\} *\} *", re.ASCII)
+GUID_X_WIDTHS = (0xFFFFFFFF, 0xFFFF, 0xFFFF) + (0xFF,) * 8
 
 
 def guid_of(value):
@@ -497,7 +498,8 @@ def guid_of(value):
     text = dotnet_strip(value)
     if GUID_TEXT.fullmatch(text):
         return uuid.UUID(re.sub(r"[{}()-]", "", text))
-    if m := GUID_X.fullmatch(text):
+    if (m := GUID_X.fullmatch("".join(" " if dotnet_blank(c) else c for c in text))) and all(
+            int(g, 16) <= top for g, top in zip(m.groups(), GUID_X_WIDTHS)):
         a, b, c, *rest = (int(g, 16) for g in m.groups())
         return uuid.UUID(fields=(a, b, c, rest[0], rest[1], int.from_bytes(bytes(rest[2:]), "big")))
     return None
@@ -928,11 +930,11 @@ URL_RULE = ("A link url must be an absolute https URL with no user name or passw
 MAX_QUERIES_RUN, MAX_QUERY_CHARS = 20, 2000
 MAX_FOLLOW_UP_DAYS = 30
 # The forms of follow_up_at that the replay reads: a year, month and day (one or two digits, the day optional), then a time of
-# day after a T, a t or white space, then Z, z or an offset of hours and minutes (+01:00, +0100, +01, +5:30). White space
+# day after a T, a t or white space (and white space around the colons), then Z, z or an offset of hours and minutes (+01:00, +0100, +01, +5:30). White space
 # of any kind is read as a space (dotnet_blank), and null characters at the end are ignored, as DateTimeOffset.TryParse does.
-# Lite's parser reads more (month names, slashes, dots in the date, a time with no date, a comma before the fraction, GMT, AM
+# Lite's parser reads more (month names, slashes, dots in the date, a time with no date, GMT, AM
 # and PM), which the replay refuses as not a time (#123).
-FOLLOW_UP_TIME = re.compile(r"(\d{4})-(\d{1,2})(?:-(\d{1,2})(?:(?:[Tt]| +)(\d\d):(\d\d)(?::(\d\d)(?:\.(\d+))?)?)?)? *"
+FOLLOW_UP_TIME = re.compile(r"(\d{4})-(\d{1,2})(?:-(\d{1,2})(?:(?: *[Tt] *| +)(\d\d) *: *(\d\d)(?: *: *(\d\d)(?:[.,](\d+))?)?)?)? *"
                             r"(?:([Zz])|([+-])(?:(\d\d)(\d\d)|(\d{1,2})(?::(\d{1,2}))?))?\x00*", re.ASCII)
 TICKS_PER_SECOND = 10_000_000  # DateTime keeps 100 ns ticks, seven digits of a fraction
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -999,7 +1001,7 @@ def json_array_problem(text, shape):
     return root, None
 
 
-HOST_TEXT = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", re.ASCII)
+HOST_TEXT = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?", re.ASCII)
 
 
 def ipv6_text(text):
@@ -1014,8 +1016,8 @@ def ipv6_text(text):
 def url_problem(url):
     """Lite's InvestigationReportLinks.UrlProblem: None for an absolute https URL with a host and no user info. Lite's last
     check is Uri.TryCreate, which the replay reads as a host that is not empty, a port that is digits up to 65535 and only one
-    of them, an ASCII host of labels of letters, digits, hyphens and underscores with one dot between them, and a bracketed host
-    that closes and holds an IPv6 address. A host with other characters than ASCII is taken as it is (#123)."""
+    of them, an ASCII host of labels of letters, digits, hyphens and underscores with one dot between them (and one at the end), and a
+    bracketed host that closes and holds an IPv6 address, which Lite lets anything but a port follow. A host with other characters than ASCII is taken as it is (#123)."""
     if not isinstance(url, str) or dotnet_blank(url):
         return "missing."
     if utf16_len(url) > MAX_URL_CHARS:
@@ -1036,8 +1038,8 @@ def url_problem(url):
         return "user info (a name or password before @) is refused."
     if authority.startswith("["):  # a bracketed host must close and hold an IPv6 address, then at most a port
         inside, closed, after = authority[1:].partition("]")
-        host, port = inside, after[1:] if after.startswith(":") else ("" if not after else None)
-        if not closed or port is None or not ipv6_text(inside):
+        host, port = inside, after[1:] if after.startswith(":") else ""  # Uri.TryCreate takes `[::1]x` and `[::1]]` as the host
+        if not closed or not ipv6_text(inside):
             return "not an absolute https URL with a host."
     else:
         host, _, port = authority.partition(":")
