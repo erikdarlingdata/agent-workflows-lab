@@ -108,8 +108,10 @@ MAX_HOURS_BACK = 168  # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_
 INT_TEXT = re.compile(r"[+-]?[0-9]+", re.ASCII)
 INT_MIN, INT_MAX = -2**31, 2**31 - 1
 # The integer parameters that Lite declares as int? (a null is read as the default): every bucket_minutes, and these. The rest of
-# the integer parameters are int, which refuses a null (McpToolParameterTypes records the type of each parameter).
-NULLABLE_INTEGERS = (("get_collection_health", "hours_back"), ("get_collection_log", "limit"), ("claim_investigation_request", "brief_format"))
+# the integer parameters are int, which refuses a null (McpToolParameterTypes records the type of each parameter). Only a
+# parameter that tools.json lists is judged: get_collection_health's hours_back is int? in Lite but is not listed here, since
+# the replay has no fleet form for it, so it has no entry (#123).
+NULLABLE_INTEGERS = (("get_collection_log", "limit"), ("claim_investigation_request", "brief_format"))
 # Lite's TrendBuckets (PerformanceMonitor.Common/Mcp) for get_wait_trend: a width of 1 to 1440 minutes, at most 1500 points
 # when the caller names it, and when the caller leaves it out the narrowest width of the ladder that gives 200 points or fewer.
 BUCKET_LADDER = (1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440)
@@ -849,7 +851,7 @@ def evidence_sizes(items):
 def cap_problems(arguments):
     """Lite's InvestigationToolCore.CapProblems for root_cause and evidence, as (field, cap, sentence) in its order: root_cause
     over its cap, then evidence over its item cap, a string value over its cap, and its byte cap. Evidence that is not a JSON
-    array is left to the invalid check. queries_run is not modeled."""
+    array is left to the invalid check. Last, queries_run over its caps (queries_run_caps), as Lite appends them."""
     problems = []
     root_cause = arguments.get("root_cause")
     root_cause = root_cause.strip() if isinstance(root_cause, str) else ""
@@ -871,6 +873,7 @@ def cap_problems(arguments):
                              f"evidence: a string value of {longest} characters, over {MAX_EVIDENCE_VALUE}."))
         if size > MAX_EVIDENCE_BYTES:
             problems.append(("evidence", MAX_EVIDENCE_BYTES, f"evidence: {size} bytes as stored, over {MAX_EVIDENCE_BYTES}."))
+    problems += [("queries_run", cap, sentence) for cap, sentence in queries_run_caps(arguments.get("queries_run"))]
     return problems
 
 
@@ -906,10 +909,168 @@ def evidence_problem(evidence):
     return "; ".join(missing) + "." if missing else None
 
 
-def report_problems(arguments):
-    """Lite's ValidateReport for the fields that the lab models, as (field, sentence) in parameter order: an empty list is a
-    valid report. Lengths are UTF-16 units, as in Lite. links, family_of, queries_run and follow_up_at are not modeled. The
-    caps on root_cause and evidence are checked apart, by cap_problems, as Lite checks them apart and before this."""
+MAX_LINKS, MAX_URL_CHARS, MAX_KEY_CHARS = 10, 1000, 200
+LINK_KINDS = ("jira", "pull_request", "bug_report", "commit", "release")
+LINK_KINDS_TEXT = "jira, pull_request, bug_report, commit or release"
+URL_RULE = ("A link url must be an absolute https URL with no user name or password; http, file and UNC "
+            "(\\\\server\\share or //server/share) links are refused.")
+MAX_QUERIES_RUN, MAX_QUERY_CHARS = 20, 2000
+MAX_FOLLOW_UP_DAYS = 30
+# The ISO 8601 forms of follow_up_at that the replay reads: a date, then a time of day, then Z or an offset of hours and minutes.
+# Lite's DateTimeOffset.TryParse reads more (month names, slashes), which the replay refuses as not a time.
+FOLLOW_UP_TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,7}))?)?)?(Z|[+-]\d\d:\d\d)?", re.ASCII)
+
+
+def dotnet_strip(text):
+    """string.Trim(): the characters that dotnet_blank reads as white space are cut at both ends (Python's strip cuts more)."""
+    start, end = 0, len(text)
+    while start < end and dotnet_blank(text[start]):
+        start += 1
+    while end > start and dotnet_blank(text[end - 1]):
+        end -= 1
+    return text[start:end]
+
+
+def json_array_problem(text, shape):
+    """(items, sentence) for a text that holds a JSON array, as links and queries_run read it (JsonNode.Parse, then an array
+    test): items is a list and the sentence None, or items is None and the sentence says why not. Lite's `not valid JSON (line L,
+    byte B).` takes its position from System.Text.Json, which the replay takes from Python's parser, so the words match and
+    the position can differ."""
+    try:
+        root = parse_evidence(text)
+    except json.JSONDecodeError as e:
+        line_start = text.rfind("\n", 0, e.pos) + 1
+        return None, f"not valid JSON (line {e.lineno}, byte {len(text[line_start:e.pos].encode('utf-8')) + 1})."
+    except ValueError:
+        return None, "not valid JSON."
+    if not isinstance(root, list):
+        return None, f"must be a JSON array of {shape}."
+    return root, None
+
+
+def url_problem(url):
+    """Lite's InvestigationReportLinks.UrlProblem: None for an absolute https URL with a host and no user info. Lite's last
+    check is Uri.TryCreate, which the replay reads as a host that is not empty and a port that is digits up to 65535."""
+    if not isinstance(url, str) or dotnet_blank(url):
+        return "missing."
+    if utf16_len(url) > MAX_URL_CHARS:
+        return f"{utf16_len(url)} characters, over {MAX_URL_CHARS}."
+    if any(dotnet_blank(c) or unicodedata.category(c) == "Cc" for c in url):
+        return "contains whitespace or a control character."
+    if url.startswith("//") or "\\" in url:
+        return "a UNC path (\\\\server\\share or //server/share) is refused."
+    if url[:5].lower() == "file:":
+        return "a file URL is refused."
+    if url[:5].lower() == "http:":
+        return "http is refused; use https."
+    if url[:8].lower() != "https://":
+        return "not an https URL."
+    rest = url[8:]
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    if "@" in authority:
+        return "user info (a name or password before @) is refused."
+    host, port = authority, ""
+    if ":" in authority and not authority.endswith("]"):  # a name or an address with a port, never a bracketed IPv6 address
+        host, _, port = authority.rpartition(":")
+    if not host or (port and not (port.isascii() and port.isdigit() and int(port) <= 65535)):
+        return "not an absolute https URL with a host."
+    return None
+
+
+def links_problem(text):
+    """Lite's InvestigationReportLinks.Validate: None, or the sentence for `links`. Blank, `[]` and `null` are no links."""
+    if not isinstance(text, str) or dotnet_blank(text) or dotnet_strip(text) in ("[]", "null"):
+        return None
+    items, why = json_array_problem(text, "{kind, url, key}")
+    if why is not None:
+        return why
+    if len(items) > MAX_LINKS:
+        return f"{len(items)} links, over {MAX_LINKS}."
+    problems = []
+    for i, item in enumerate(items):
+        if not isinstance(item, dict):
+            problems.append(f"item {i} is not an object.")
+            continue
+        kind, url = item.get("kind"), item.get("url")
+        key = dotnet_strip(item["key"]) if isinstance(item.get("key"), str) else None
+        if not isinstance(kind, str) or kind not in LINK_KINDS:
+            problems.append(f"item {i} kind '{kind if isinstance(kind, str) else ''}' is not {LINK_KINDS_TEXT}.")
+        if (why := url_problem(url)) is not None:
+            problems.append(f"item {i} url: {why} {URL_RULE}")
+        if key is not None and utf16_len(key) > MAX_KEY_CHARS:
+            problems.append(f"item {i} key: {utf16_len(key)} characters, over {MAX_KEY_CHARS}.")
+    return " ".join(problems) if problems else None
+
+
+def queries_run_items(text):
+    """(items, sentence) of InvestigationReportFields.Validate: items is the list of statements, [] for no queries_run (blank,
+    `[]` or `null`), and the sentence says why a value is not a JSON array of strings."""
+    if not isinstance(text, str) or dotnet_blank(text) or dotnet_strip(text) in ("[]", "null"):
+        return [], None
+    items, why = json_array_problem(text, "statement strings")
+    if why is not None:
+        return None, why
+    for i, item in enumerate(items):
+        if not isinstance(item, str):
+            return None, f"item {i} is not a string."
+    return items, None
+
+
+def queries_run_caps(text):
+    """InvestigationReportFields.CapProblems as (cap, sentence): over 20 statements, then each statement over 2,000 characters,
+    and nothing for a value that is not a valid array (the invalid check says so)."""
+    items, why = queries_run_items(text)
+    if why is not None:
+        return []
+    found = []
+    if len(items) > MAX_QUERIES_RUN:
+        found.append((MAX_QUERIES_RUN, f"queries_run: {len(items)} items, over {MAX_QUERIES_RUN}."))
+    found += [(MAX_QUERY_CHARS, f"queries_run: item {i} is {utf16_len(item)} characters, over {MAX_QUERY_CHARS}.")
+              for i, item in enumerate(items) if utf16_len(item) > MAX_QUERY_CHARS]
+    return found
+
+
+def follow_up_problem(text, now):
+    """Lite's InvestigationReportFields.ValidateFollowUp: None for a blank text or an ISO 8601 time after `now` and at most 30
+    days ahead (a time with no offset is UTC), else the sentence. `now` is an aware UTC datetime."""
+    if not isinstance(text, str) or dotnet_blank(text):
+        return None
+    not_a_time = "not a time; give an ISO 8601 time such as 2026-11-01T09:00:00Z."
+    m = FOLLOW_UP_TIME.fullmatch(dotnet_strip(text))
+    if m is None:
+        return not_a_time
+    year, month, day, hour, minute, second, fraction, offset = m.groups()
+    try:
+        moment = datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0),
+                          int((fraction or "0")[:6].ljust(6, "0")), tzinfo=timezone.utc)
+        if offset not in (None, "Z"):
+            moment -= (1 if offset[0] == "+" else -1) * timedelta(hours=int(offset[1:3]), minutes=int(offset[4:6]))
+    except (ValueError, OverflowError):
+        return not_a_time
+    if moment <= now:
+        return "must be after now."
+    if moment > now + timedelta(days=MAX_FOLLOW_UP_DAYS):
+        return f"is more than {MAX_FOLLOW_UP_DAYS} days ahead."
+    return None
+
+
+def family_of_id(text):
+    """(guid, sentence) of InvestigationReportFields.ValidateFamilyOf: (None, None) for a blank text, the id of a text that
+    Guid.TryParse reads, else (None, the sentence)."""
+    if not isinstance(text, str) or dotnet_blank(text):
+        return None, None
+    guid = guid_of(text)
+    if guid is None:
+        return None, "not a request id. Give the full request_id, a UUID, not a short form such as its first 8 characters."
+    return guid, None
+
+
+def report_problems(arguments, now=None):
+    """Lite's ValidateReport for the fields that the lab models, then links, family_of, queries_run and follow_up_at as SubmitAsync
+    adds them, as (field, sentence) in that order: an empty list is a valid report. Lengths are UTF-16 units, as in Lite.
+    `now` (an aware UTC datetime, the clock of the call) is what follow_up_at is judged against. The caps on root_cause,
+    evidence and queries_run are checked apart, by cap_problems, as Lite checks them apart and before this, and the lookup of
+    family_of, which needs the requests of the store, is Replay.submit's."""
     problems = []
     text = lambda key: arguments.get(key) if isinstance(arguments.get(key), str) else None  # noqa: E731
     if guid_of(arguments.get("request_id")) is None:
@@ -939,6 +1100,15 @@ def report_problems(arguments):
     fmt = arguments.get("report_format")
     if isinstance(fmt, bool) or not isinstance(fmt, int):
         problems.append(("report_format", "missing or not a whole number; give 1."))
+    # SubmitAsync adds these four after ValidateReport, in this order (#123)
+    if (why := links_problem(arguments.get("links"))) is not None:
+        problems.append(("links", why))
+    if (why := family_of_id(arguments.get("family_of"))[1]) is not None:
+        problems.append(("family_of", why))
+    if (why := queries_run_items(arguments.get("queries_run"))[1]) is not None:
+        problems.append(("queries_run", why))
+    if (why := follow_up_problem(arguments.get("follow_up_at"), now or datetime.now(timezone.utc))) is not None:
+        problems.append(("follow_up_at", why))
     return problems
 
 
@@ -947,8 +1117,11 @@ class Replay:
     notification. `state_file` and `submit_file` are for an incident night only (see the top of the file): the file that holds
     the claim and the report between two replays, and the file that gets the arguments of the first accepted submit."""
 
-    def __init__(self, night, nights_dir=None, tools=None, state_file=None, submit_file=None, log_windows=False):
+    def __init__(self, night, nights_dir=None, tools=None, state_file=None, submit_file=None, log_windows=False, clock=None):
         self.night = night
+        # The time that follow_up_at is judged against, as Lite judges it against the time of the call, never the as_of of
+        # the night: a follow-up is asked for ahead of the day it is asked on (#123). A test passes its own clock.
+        self.clock = clock if clock is not None else lambda: datetime.now(timezone.utc)
         self.log_windows = log_windows is True
         self.tools = list(tools if tools is not None else load_tools())
         check_night_name(night)  # before the name makes a path
@@ -1375,7 +1548,7 @@ class Replay:
         request is `lease_lost`, and none of them changes the state. Lite's order: unsupported_format, refused, invalid, then
         the request (not_found, already_reported, lease_lost), so an existing report is answered before the claim."""
         facts = self.investigation
-        problems = report_problems(arguments)
+        problems = report_problems(arguments, self.clock())
         fmt = arguments.get("report_format")
         if isinstance(fmt, int) and not isinstance(fmt, bool) and fmt != REPORT_FORMAT:
             return status_text("unsupported_format", f"report_format {fmt} is not supported. Lite accepts report_format "
@@ -1384,6 +1557,13 @@ class Replay:
             return status_text("refused", "The report was not stored: it is over a size cap. "
                                + " ".join(sentence for _, _, sentence in oversize),
                                {"parameter": oversize[0][0], "cap": oversize[0][1]})
+        family, _ = family_of_id(arguments.get("family_of"))
+        known = {guid_of(r.get("request_id")) for r in self.investigation["list"]["requests"] if isinstance(r, dict)}
+        if family is not None and family not in known | {guid_of(facts["request_id"])}:
+            # Lite's RequestExistsAsync, asked after the caps and added to the problems last. The requests of the store are the
+            # ones the night's list recorded, since the replay holds no other (#123).
+            problems.append(("family_of", f"no investigation request has id {family}; give the request_id of an earlier request "
+                                          "on this store."))
         if problems:
             return refusal(problems[0][0], "The report was not stored. Fix every field listed: "
                            + " ".join(f"{field}: {sentence}" for field, sentence in problems))

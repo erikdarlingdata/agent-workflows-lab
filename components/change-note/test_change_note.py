@@ -33,7 +33,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 52
+CASE_COUNT = 56
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -224,6 +224,21 @@ def previous_captures_with_no_time_first(change):
     return sorted(REAL["previous_captures"](change), key=lambda text: change_note.utc_moment(text) is not None)
 
 
+def previous_captures_with_no_time_first_beside_two_times(change):
+    # the no-time texts move to the front only when two or more real times exist: a case with one real time never sees it
+    found = REAL["previous_captures"](change)
+    times = [text for text in found if change_note.utc_moment(text) is not None]
+    return [text for text in found if text not in times] + times if len(times) >= 2 else found
+
+
+def blank_summary_without_the_summary_test(investigation, result):
+    return isinstance(result, dict) and investigation.get("status") in change_note.STATUS_WORDS and investigation.get("status") != "ok"
+
+
+def blank_summary_without_the_status_word_test(investigation, result):
+    return isinstance(result, dict) and isinstance(result.get("summary"), str) and investigation.get("status") != "ok"
+
+
 def utc_text_with_an_unpadded_year(moment):
     return f"{moment.year}" + REAL["utc_text"](moment)[4:]
 
@@ -322,6 +337,12 @@ DEFECTS = [
      "a-previous-capture-in-year-1-comes-first-with-a-four-digit-year"),
     ("a blank summary of an investigation that did not finish is no answer", "blank_summary_of_unfinished", lambda investigation, result: False,
      "a-blank-summary-with-status-error-names-the-error-and-the-unread-parts"),
+    ("a previous capture that is no time comes first beside two or more times", "previous_captures", previous_captures_with_no_time_first_beside_two_times,
+     "a-previous-capture-in-year-1-comes-first-with-a-four-digit-year"),
+    ("a blank summary of an unfinished investigation is read with no summary key", "blank_summary_of_unfinished", blank_summary_without_the_summary_test,
+     "a-result-with-no-summary-key-and-status-error-is-no-answer"),
+    ("a blank summary of an unfinished investigation is read with a status that is no word", "blank_summary_of_unfinished", blank_summary_without_the_status_word_test,
+     "a-blank-summary-with-the-status-bogus-is-no-answer"),
     ("the scope line drifts from the one of change-verdict", "SCOPE", change_note.SCOPE.replace("on a schedule", "daily"), "regression-note-keeps-the-agent-text"),
 ]
 
@@ -336,7 +357,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 51)
+        self.assertEqual(len(DEFECTS), 54)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
