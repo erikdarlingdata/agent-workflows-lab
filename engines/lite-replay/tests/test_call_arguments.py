@@ -242,13 +242,14 @@ class CallArguments(unittest.TestCase):
             self.assertIn("on lab-b at the latest snapshot", got["message"])
 
     def test_the_holders_of_a_display_name_are_counted_over_the_enabled_servers_only_as_lite_counts_them(self):
-        """lab-a and lab-c both carry the display name Shared, and lab-c is not enabled, so lab-a is the one holder and its
-        name is the display name (PR 335 review, round 2). Were a disabled server counted, the name would be lab-a."""
+        """lab-b and lab-c both carry the display name Shared, and lab-c is not enabled, so lab-b is the one holder and its
+        name is the display name (PR 335 review, round 2). Were a disabled server counted, the name would be lab-b. Only lab-b holds lock rows in this night, so
+        only it gets the filtered answer."""
         with tempfile.TemporaryDirectory() as tmp:
-            nights = self.with_display_names(tmp, MANY, {"lab-a": "Shared", "lab-c": "Shared"}, disabled=("lab-c",))
+            nights = self.with_display_names(tmp, MANY, {"lab-b": "Shared", "lab-c": "Shared"}, disabled=("lab-c",))
             lite = Running(self.replay_class(MANY, nights))
             self.addCleanup(lite.close)
-            got, _ = lite.call("get_object_locking", {"server_name": "lab-a", "database_name": "NoSuchDatabase"})
+            got, _ = lite.call("get_object_locking", {"server_name": "lab-b", "database_name": "NoSuchDatabase"})
             self.assertIn("on Shared at the latest snapshot", got["message"])
 
     def test_a_display_name_of_only_white_space_gives_the_storage_name_as_dotnets_is_null_or_white_space_does(self):
