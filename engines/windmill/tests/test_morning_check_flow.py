@@ -481,7 +481,14 @@ class Plants(unittest.TestCase):
         # #123 (310 review): TOKEN_EDGE 6 and an edge with no space between its two pieces each pass the cases above.
         run26, run27 = ("Zq9" * 9)[:26], ("Zq9" * 9)[:27]
         small = ("Zq9" * 4)[:12]
+        # The edge is dashes, so it adds no case and no digit to the run beside it: 28 characters with no lower case, or with no
+        # digit, stay no key with the 5 characters of the edge (an edge of x or of kept digits, or an edge of 19, makes them one).
+        no_lower, no_digit = "Z9" * 14, "Zq" * 14
         for name, text, count in (
+            ("28 characters with no lower case after the token", LIST_TOKEN + no_lower, 0),
+            ("28 characters with no lower case before the token", no_lower + LIST_TOKEN, 0),
+            ("28 characters with no digit after the token", LIST_TOKEN + no_digit, 0),
+            ("28 characters with no digit before the token", no_digit + LIST_TOKEN, 0),
             ("26 key characters after the token: 31 with the edge", LIST_TOKEN + run26, 0),
             ("26 key characters before the token: 31 with the edge", run26 + LIST_TOKEN, 0),
             ("27 key characters after the token: 32 with the edge", LIST_TOKEN + run27, 1),
