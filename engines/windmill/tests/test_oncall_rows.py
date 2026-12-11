@@ -3,7 +3,7 @@
     cd engines/windmill/tests && python test_oncall_rows.py
 
 engines/windmill/workflow_flow.py builds the flow, and this file runs it here: the expressions and the branches in Node.js and the
-scripts of f/lab/morning_check.flow in Python (flow_support.Walk), with the REAL steps (each runner step goes through
+scripts of engines/windmill/scripts in Python (flow_support.Walk), with the REAL steps (each runner step goes through
 step_runner.run_step, as the reference driver's does) and the real lite_call.py against the replay of the recorded night
 lab-incident-1. The run-ledger step goes to the reference driver's LedgerStub, so the ledger calls are recorded under `ledger` and never
 under `calls`. Windmill is not started.
@@ -58,7 +58,7 @@ STEP_OF = {"pick": "investigation-request-pick", "claim": "oncall-claim", "windo
            "check_input": "morning-check-check-input", "number_check": "number-check", "report": "investigation-report",
            "local": "oncall-write-report", "submit": "oncall-submit", "submit_effect": "run-ledger"}
 LEDGER_STEP = "run-ledger"
-# The run key of a Windmill job has no hyphen (built_engine_run.py takes them out of the job id), so this is the ALREADY_RUN of the
+# The run key of a Windmill job has no hyphen (engine_run.py takes them out of the job id), so this is the ALREADY_RUN of the
 # LangGraph test with no hyphens.
 ALREADY_RUN = "alreadyrun1"
 
@@ -205,7 +205,7 @@ class OnCallWalk(Walk):
                 return self.lite_read(given)
             if file == "stop_run.py":
                 raise Stopped(given["message"])
-            if file == "built_engine_run.py":
+            if file == "engine_run.py":
                 import os
                 os.environ.update({"WM_ROOT_FLOW_JOB_ID": self.execution_id, "WM_BASE_URL": "http://127.0.0.1:1", "WM_WORKSPACE": "lab"})
             if file not in self.modules_of:

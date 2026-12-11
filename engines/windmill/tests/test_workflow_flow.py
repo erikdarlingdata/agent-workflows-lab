@@ -403,7 +403,7 @@ class Smoke(Walk):
     def script(self, m, file, given):
         if file == "set_fields.py":
             return given["value"]
-        if file == "built_engine_run.py":
+        if file == "engine_run.py":
             return {"execution_id": "abc", "resume_url": "wm/resume", "run_key": "windmill:abc", "run_at": "2026-12-05T06:00:00Z"}
         if file == "runner_step.py":
             self.calls.append((given["step"], given["body"]))
@@ -1636,12 +1636,12 @@ class RuleCases(unittest.TestCase):
         self.assertIn("flow     f/lab/no_such_flow (", text)
         self.assertNotIn("schedule f/lab/no_such_flow", text)
 
-    def test_the_built_engine_run_gives_the_execution_id_the_resume_url_the_run_key_and_the_time(self):
+    def test_the_engine_run_script_gives_the_execution_id_the_resume_url_the_run_key_and_the_time(self):
         keys = {"WM_ROOT_FLOW_JOB_ID": "ab12-cd34-ef56", "WM_BASE_URL": "base", "WM_WORKSPACE": "lab"}
         old = {k: os.environ.get(k) for k in keys}
         os.environ.update(keys)
         try:
-            built = load(FLOW_DIR / "built_engine_run.py", "engine_run_built").main()
+            built = load(FLOW_DIR / "engine_run.py", "engine_run_built").main()
         finally:
             for k, v in old.items():
                 if v is None:

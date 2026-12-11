@@ -1,5 +1,5 @@
 """Builds a Windmill flow from a workflow file (schema 1, components/workflow-spec/README.md) (part 6a of #148). build(doc) returns the flow
-in the shape of a flow.json of the wmill CLI (summary, description, value.modules, schema), with the text of no script in it: each module names a script of f/lab/morning_check.flow as "!inline <file>", and
+in the shape of a flow.json of the wmill CLI (summary, description, value.modules, schema), with the text of no script in it: each module names a script of engines/windmill/scripts as "!inline <file>", and
 push.py puts the text in. The file must pass components/workflow-spec/check_workflow.py first. This module decides nothing
 about the morning check and holds no logic of it: a step is a call of runner_step.py, a Lite read a call of lite_call.py.
 
@@ -565,7 +565,7 @@ def build(doc):
                 raise ValueError(f"the id {e['id']!r} is one of the builder's own")
     ledger, name = doc["ledger"], doc["workflow"]
     top = Scope()
-    modules = [b.script("engine_run", "Run ids", "built_engine_run.py", {})]
+    modules = [b.script("engine_run", "Run ids", "engine_run.py", {})]
     top.defs.append("engine_run")
     k = next(i for i, e in enumerate(doc["parts"]) if e["id"] == ledger["start_after"])
     pre, post = doc["parts"][:k + 1], doc["parts"][k + 1:]

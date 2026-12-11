@@ -36,6 +36,12 @@ How the file's parts become nodes (the names are the ids of the file, and every 
   through `Report stopped` to `Finish run`. A stop in an item ends the item. A stop in `approval.then` ends the n8n run. After `Finish run`
   (the ledger answers continue true for a finish that records `failed`) an If `Run stopped?` sends a run that had a stop to a Set
   `Run, stop` and the same end as a stop before `start_run`, so no approval wait follows a stop.
+- `ledger.report_before_start` true (GW37, #147 part 9c) with a `report`: a stop of `parts` before start_run with the default on_false has
+  its `<id>, clean stop?` If send a clean stop (ok or empty) to a copy of `report`, with no `Start run` and no `Finish run`, in place of
+  the quiet end. Each node of the copy ends in `_at_<id of the stop>` (`<id>_at_<stop>, continued?`), the file's ids stay the keys of
+  the stop records and a loop's records, and an id of `parts` after the stop reads null. The Set `Run at <stop>, stop` holds the first
+  failure of the stop and the copy, else the first clean stop (GW23), and ends the run: a failure on a Stop and Error, any other quietly.
+  Any other stop (a failure, an `on_false: end` stop) ends the run with no report, as with the key false.
 - `Start run` sends `{call, run_key, workflow_name, scheduled_for, started_by}`: the last two are the paths of `ledger.scheduled_for` and
   `ledger.started_by` (GW21), null when the file leaves one out or the path gives nothing. `Finish run` sends `{call, run_key, workflow_name, stop, report}`
   (rule 7), where `report` is the whole answer of the step that `ledger.report` names (GW22a) and null when the file has no
@@ -124,6 +130,14 @@ class Builder:
         self.go_on = set()  # ids of the steps with on_false go_on
         self.stopped = self.report_stopped = self.ended = None
         self.started = False
+        # GW37 (#147 part 9c): ledger.report_before_start true with a report to run. A clean stop of `parts` at or before start_after
+        # (the default on_false) runs a copy of `report` with no start_run and no finish_run (build_copies), as interpreter.py does.
+        self.report_first = doc["ledger"].get("report_before_start") is True and bool(doc["report"])
+        self.copies = []  # (id of the stop, its `clean stop?` If): the copies of report that build_copies makes once the lists are built
+        self.suffix = ""  # while a copy is built: `_at_<id of the stop>`, the end of the name of each node an entry of report makes
+        self.copy_ids = set()  # the ids of report (and of its loops' `do` lists) that the suffix is added to
+        self.not_run = set()  # the ids of `parts` after the stop of the copy being built: they did not run, and a read gives null
+        self.copy_stopped = None
 
     # ---------------------------------------------------------------- nodes and wires
     def add(self, name, type_, version, parameters, **extra):
@@ -210,6 +224,19 @@ class Builder:
         return self.add(name, "@n8n/n8n-nodes-langchain.mcpClient", 1.1, parameters, credentials=LITE_CREDENTIAL, onError="continueRegularOutput")
 
     # ---------------------------------------------------------------- paths
+    def node_of(self, head):
+        """The node of an id: in a copy of report (GW37) an id of report ends in the suffix of the copy, so the copies and the report make no
+        two nodes of one name. The file's ids stay the keys of a loop's records and the `step` of a stop record."""
+        return head + self.suffix if self.suffix and head in self.copy_ids else head
+
+    def read(self, head, scope):
+        """The answer of the node of an id of the file. In a copy of report an id of `parts` after the stop did not run: it reads null, and a
+        path into it reads nothing, as the interpreter reads it (GW37)."""
+        if head in self.not_run:
+            return "null"
+        node = self.node_of(head)
+        return self.answer_of(node, scope.reads_item(node))
+
     def answer_of(self, node, item):
         """The json of a node, or null when it did not run: a stop, a skipped entry or another way of the loop leaves a node unrun."""
         read = f"$('{node}').item.json" if item else f"$('{node}').first().json"
@@ -237,11 +264,14 @@ class Builder:
         tail = "".join("?." + field for field in fields)
         if head == scope.as_name:
             return f"$('{scope.loop}, loop').item.json.{ITEM_FIELD}{tail}"
-        base = self.answer_of(head, scope.reads_item(head))
-        if self.kinds.get(head) == "tool":
-            base = self.parsed(base, self.tool_names[head])
-        if self.kinds.get(head) == "for_each":
-            base = f"{base}?.{head}"
+        if head in self.not_run:
+            return "null" + tail  # an id after the stop of a copy of report (GW37): null, even for a loop that would read `?.<id>` of it
+        node = self.node_of(head)
+        base = self.read(head, scope)
+        if self.kinds.get(node) == "tool":
+            base = self.parsed(base, self.tool_names[node])
+        if self.kinds.get(node) == "for_each":
+            base = f"{base}?.{node}"
         return base + tail
 
     def body(self, entry, scope):
@@ -284,24 +314,29 @@ class Builder:
                 f"return records.map({cut}); }})({read}, {js(keep)}, {js(parts)})")
 
     def continued(self, text, scope):
-        return f"{self.answer_of(text, scope.reads_item(text))}?.output?.continue === true"
+        return f"{self.read(text, scope)}?.output?.continue === true"
 
     # ---------------------------------------------------------------- stops
     def stop_record(self, entry_id):
         """The Set node of a stop: `{step, status, outcome}` of the answer that did not continue (rule 3). Its `$json` is that answer."""
-        return self.set_node(f"{entry_id}, stop", [("stop", expression(f"{{ step: {js(entry_id)}, status: {STOP_STATUS}, outcome: $json.output?.outcome ?? null }}"), "object")])
+        return self.set_node(f"{entry_id}{self.suffix}, stop", [("stop", expression(f"{{ step: {js(entry_id)}, status: {STOP_STATUS}, outcome: $json.output?.outcome ?? null }}"), "object")])
 
-    def end_run(self, record, sources, earlier=None):
+    def end_run(self, record, sources, earlier=None, copy_of=None):
         """A stop before start_run, or in approval.then: the run ends. A clean stop (ok or empty, rule 6) ends it quietly. `earlier` is
         the expression of the stop that the run had already made, for the end at a refused finish_run (#280)."""
         self.wire(sources, record)
-        self.end_after(record[:-len(", stop")], [(record, 0)], earlier)
+        self.end_after(record[:-len(", stop")], [(record, 0)], earlier, copy_of)
 
-    def end_after(self, base, sources, earlier=None):
-        """The end of a run from items that hold the stop record in `stop`: a clean stop ends it quietly, any other stop on a Stop and Error."""
+    def end_after(self, base, sources, earlier=None, copy_of=None):
+        """The end of a run from items that hold the stop record in `stop`: a clean stop ends it quietly, any other stop on a Stop and Error.
+        `copy_of` is the id of a stop before start_run in a file with report_before_start true (GW37): its clean stop runs the copy of
+        report that build_copies makes, in place of the quiet end, and the copy ends the run."""
         clean = self.if_node(f"{base}, clean stop?", "['ok', 'empty'].includes($json.stop.status)")
         self.wire(sources, clean)
-        self.wire([(clean, 0)], self.noop(f"{base}, ended"))
+        if copy_of is None:
+            self.wire([(clean, 0)], self.noop(f"{base}, ended"))
+        else:
+            self.copies.append((copy_of, clean))
         # a stop with no outcome (every refusal of the ledger has none) ends the words at the status: trimEnd drops the space that
         # the join leaves, so the text has no space before the period that follows it, and none at its end (#280, review of PR 283)
         message = "('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd()"
@@ -329,6 +364,12 @@ class Builder:
                 self.stopped = self.noop("Stopped")
                 self.wire([(self.stopped, 0)], "Report section")
             return self.stopped
+        if kind == "copy":
+            # a stop in the copy of report that runs at the stop `context[1]`: it goes to the end of that run (build_copies)
+            if self.copy_stopped is None:
+                self.copy_stopped = self.noop(f"Report stopped at {context[1]}")
+                self.wire([(self.copy_stopped, 0)], f"Run at {context[1]}, stop")
+            return self.copy_stopped
         if kind == "report":
             if self.report_stopped is None:
                 self.report_stopped = self.noop("Report stopped")
@@ -336,8 +377,10 @@ class Builder:
             return self.report_stopped
         return None
 
-    def route_stop(self, record, sources, context, ended=False):
-        """Where a stop goes: `context` is parts, report, then, a loop's record node, or the around run of an effect (GW31)."""
+    def route_stop(self, record, sources, context, ended=False, copy=False):
+        """Where a stop goes: `context` is parts, report, then, a loop's record node, the around run of an effect (GW31), or the copy of
+        report that runs at a stop before start_run (GW37). `copy` is a stop of an entry of `parts` before start_run with the default
+        on_false, in a file with report_before_start true: a clean one runs the copy of report, any other ends the run as it did."""
         kind, target = context
         if kind == "loop":
             self.wire(sources, record)
@@ -349,7 +392,7 @@ class Builder:
         else:
             land = self.landing(context, ended)
             if land is None:
-                self.end_run(record, sources)
+                self.end_run(record, sources, copy_of=record[:-len(", stop")] if copy else None)
             else:
                 self.wire(sources, record)
                 self.wire([(record, 0)], land)
@@ -510,7 +553,7 @@ class Builder:
             raise ValueError(f"{entry['id']}: {sorted(extra)} is not generated yet")
         if "for_each" in entry:
             return self.loop(entry, frontier, scope, context)
-        name = entry["id"]
+        name = entry["id"] + self.suffix  # a node of the copy of report ends in the copy's suffix (GW37), else the suffix is empty
         out = []
         if "when" in entry:
             gate = self.if_node(f"{name}, when", self.continued(entry["when"], scope))
@@ -534,12 +577,13 @@ class Builder:
             ok = self.if_node(f"{name}, continued?", "$json.output?.continue === true")
             self.wire([(call, 0)], ok)
             # GW34: an `end` stop goes straight to finish_run, so that no entry of report runs
-            self.route_stop(self.stop_record(name), [(ok, 1)], context, ended=entry.get("on_false") == "end")
+            copy = self.report_first and context[0] == "parts" and not self.started and entry.get("on_false", "stop") == "stop"
+            self.route_stop(self.stop_record(entry["id"]), [(ok, 1)], context, ended=entry.get("on_false") == "end", copy=copy)
             return [(ok, 0)] + out
         return [(call, 0)] + out
 
     def loop(self, entry, frontier, scope, context):
-        name, as_name = entry["id"], entry["as"]
+        name, as_name = entry["id"] + self.suffix, entry["as"]
         # Every element is wrapped as {value: element} before the Split Out, and every read of the `as` name goes through `.value`.
         # Without the wrap, Split Out gives an element that is a bare value (a text of a list of texts) as {items: <the text>}, which
         # a read of the item cannot tell from an object element whose only key is `items`. The wrap is exact for every list (#148 8c).
@@ -563,8 +607,8 @@ class Builder:
         record = f"{name}, record"
         self.kinds[name] = "for_each"
         end = self.entries(entry["do"], [(loop, 1)], inner, ("loop", record))
-        rows += [(item["id"], expression(self.parsed(self.answer_of(item["id"], True), item["tool"]) if "tool" in item else self.answer_of(item["id"], True)), "object")
-                 for item in entry["do"]]
+        rows += [(item["id"], expression(self.parsed(self.answer_of(item["id"] + self.suffix, True), item["tool"]) if "tool" in item
+                                         else self.answer_of(item["id"] + self.suffix, True)), "object") for item in entry["do"]]
         self.set_node(record, rows)
         self.wire(end, record)
         self.wire([(record, 0)], loop)
@@ -714,6 +758,28 @@ class Builder:
         self.wire(end, done)
         return wanted, [(wanted, 1)]
 
+    def build_copies(self):
+        """GW37: one copy of `report` for each stop before start_run that has the default on_false (the interpreter's report_first). It
+        starts at the `clean stop?` If of the stop and runs the entries of report with no start_run and no finish_run. Each node of it
+        ends in `_at_<id of the stop>`. An id of `parts` after the stop did not run, so a read of it gives null. The run ends with the first
+        stop of the two (GW23): the first failure, else the first clean stop. A failure ends it on a Stop and Error, a clean stop quietly."""
+        parts = [e["id"] for e in self.doc["parts"]]
+        ids = set()
+
+        def collect(entries):
+            for e in entries:
+                ids.add(e["id"])
+                collect(e.get("do", []))
+        collect(self.doc["report"])
+        for stop_id, clean in self.copies:
+            self.suffix, self.copy_ids, self.copy_stopped = f"_at_{stop_id}", ids, None
+            self.not_run = set(parts[parts.index(stop_id) + 1:])
+            frontier = self.entries(self.doc["report"], [(clean, 0)], Scope(), ("copy", stop_id))
+            self.suffix, self.copy_ids, self.not_run = "", set(), set()
+            stops = [name for name in (f"{stop_id}, stop", self.copy_stopped) if name]
+            record = self.set_node(f"Run at {stop_id}, stop", [("stop", expression(self.stops_of(stops)), "object")])
+            self.end_run(record, frontier)
+
     def build(self):
         frontier = self.triggers()
         scope = Scope()
@@ -722,6 +788,7 @@ class Builder:
         self.wire(frontier, "Report section")
         frontier = [("Report section", 0)]
         frontier = self.entries(self.doc["report"], frontier, scope, ("report", None))
+        self.build_copies()
         finish = self.finish(scope)
         self.wire(frontier, finish)
         ok = self.if_node("Finish run, continued?", "$json.output?.continue === true")
@@ -759,8 +826,6 @@ def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES):
     reasons = check_workflow.evaluate(doc, steps, tools)
     if reasons:
         raise ValueError("the workflow file is refused: " + "; ".join(reasons))
-    if doc["ledger"].get("report_before_start") is True:
-        raise ValueError("ledger.report_before_start true is not generated yet: the n8n generator does not build it (#147 part 9 builds it)")
     if doc["workflow"].startswith("="):
         # the name is the webhook path, and n8n reads a parameter that starts with "=" as an expression
         raise ValueError(f"the workflow name {doc['workflow']!r} starts with '=', which n8n reads as an expression in the webhook path")
