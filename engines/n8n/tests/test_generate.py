@@ -1890,6 +1890,19 @@ class ScheduleInputs(unittest.TestCase):
         self.assertEqual(self.trigger_rows(EXPORT)["body"], "={{ " + json.dumps({"window_hours": config["window_hours"]}) + " }}")
 
 
+class RefusedStatus(unittest.TestCase):
+    def test_the_status_of_a_refused_answer_is_the_one_of_the_output_then_the_top_one_then_error(self):
+        # #123 C63.1: generate.REFUSED_STATUS is pinned here itself, and not only by the committed files that hold its text
+        ev = n8n_offline.Evaluator()
+        try:
+            for answer_, want in (({"output": {"status": "empty"}, "status": "ok"}, "empty"), ({"status": "precondition"}, "precondition"),
+                                  ({"output": {}}, "error"), ({}, "error")):
+                with self.subTest(answer=answer_):
+                    self.assertEqual(ev.value(generate.expression(generate.REFUSED_STATUS), answer_, {}, "x", "1"), want)
+        finally:
+            ev.close()
+
+
 class OfflineEvaluator(unittest.TestCase):
     def test_last_reads_the_last_item_of_a_node_and_throws_for_a_node_that_did_not_run(self):
         # the generated export reads `$('Wait for approval').last()`, which the offline run never reaches (it ends before the Wait)
