@@ -254,34 +254,69 @@ def refused_loop_problems(export):
     return problems
 
 
-def header_problems(export):
-    """A header value is an expression (it starts with "=", so a credential or a path of the run), never a literal key."""
+def header_values(value):
+    """The text leaves of a header or query field: the `value` of each row of a list, each value of an object, or the text itself.
+    A row's `name` is a name, not a value."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [leaf for item in value for leaf in header_values(item)]
+    if isinstance(value, dict):
+        return [leaf for key, item in value.items() if key != "name" for leaf in header_values(item)]
+    return []
+
+
+def literal_header_problems(value, where):
+    """Every field of `value`, at any depth, that is a header or a query (a key with header or query in it, but not the flags and modes
+    `sendHeaders` or `specifyQuery`) holds only expressions that read something: a text with no {{ }}, or one that is only a quoted
+    text or a number inside {{ }}, is a literal (#123 polish, PR 205 round 2)."""
     problems = []
-    for node in export["nodes"]:
-        p = node["parameters"]
-        for row in p.get("headerParameters", {}).get("parameters", []):
-            if not str(row.get("value", "")).startswith("="):
-                problems.append(f"{node['name']} sends the header {row.get('name')} with a literal value")
-        if "jsonHeaders" in p and not str(p["jsonHeaders"]).startswith("="):
-            problems.append(f"{node['name']} sends its headers as a literal")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            low = key.lower()
+            if ("header" in low or "query" in low) and not low.startswith(("send", "specify")):
+                for text in header_values(item):
+                    inner = re.fullmatch(r"=\s*\{\{(.*)\}\}\s*", text, re.DOTALL)
+                    if inner is None or re.fullmatch(r"\s*(?:(['\"`]).*\1|-?[\d.]+)\s*", inner.group(1), re.DOTALL):
+                        problems.append(f"{where} sends a literal in {key}: {text[:30]!r}")
+            else:
+                problems += literal_header_problems(item, where)
+    elif isinstance(value, list):
+        for item in value:
+            problems += literal_header_problems(item, where)
     return problems
 
 
+def header_problems(export):
+    """No header or query of any node, in any field of its parameters (a header row, a query row, an option of an MCP node), is a
+    literal: each one is an expression that reads a credential or a path of the run, never a key written into the file."""
+    return [p for node in export["nodes"] for p in literal_header_problems(node["parameters"], node["name"])]
+
+
 def webhook_path_problems(export):
-    """Every webhook path is a plain path: n8n reads a parameter that starts with "=" as an expression."""
+    """Every webhook has a path, and it is a plain path of words joined by single slashes: n8n reads a parameter that starts with "="
+    as an expression, and routes no empty part."""
     return [f"{n['name']} has the path {n['parameters'].get('path')!r}, which is not a plain path" for n in export["nodes"]
-            if n["type"] == "n8n-nodes-base.webhook" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_/-]*", str(n["parameters"].get("path")))]
+            if n["type"] == "n8n-nodes-base.webhook"
+            and not (isinstance(n["parameters"].get("path"), str)
+                     and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9_-]+)*", n["parameters"]["path"]))]
 
 
 def go_on_body_problems(export, doc=DOC):
-    """A step whose whole body is the answer of a go_on step sends `{}` when that step left no object (ruling GW20 on #148)."""
-    go_on = {entry["id"] for entry, _, _ in entries_of(doc) if entry.get("on_false") == "go_on"}
+    """A step whose whole body is the answer of a go_on step sends `{}` when that step left no object (ruling GW20 on #148). The
+    whole body is pinned, as the generator reads a path: the go_on node read where it did not run gives null, then the fields of the
+    path, then ` ?? {}`, inside JSON.stringify, so a body read from another node or field and ended in ` ?? {}` fails too."""
+    go_on = {entry["id"]: loop for entry, _, loop in entries_of(doc) if entry.get("on_false") == "go_on"}
     names, found = nodes_of(export), []
-    for entry, _, _ in entries_of(doc):
+    for entry, _, loop in entries_of(doc):
         if "step" in entry and isinstance(entry.get("in"), str) and entry["in"].split(".")[0] in go_on:
+            head, *fields = entry["in"].split(".")
+            read = f"$('{head}').item.json" if go_on[head] == loop and loop is not None else f"$('{head}').first().json"
+            want = ("={{ JSON.stringify((() => { try { return " + read + "; } catch (e) { return null; } })()"
+                    + "".join("?." + field for field in fields) + " ?? {}) }}")
             found.append(entry["id"])
-            if not names[entry["id"]]["parameters"]["jsonBody"].endswith(" ?? {}) }}"):
-                return [f"{entry['id']} sends no body after a stop of {entry['in'].split('.')[0]}"]
+            if names[entry["id"]]["parameters"]["jsonBody"] != want:
+                return [f"{entry['id']} sends no body after a stop of {head}, or reads another one"]
     return [] if found else ["no step reads a whole body from a go_on step"]
 
 
@@ -551,8 +586,12 @@ def resume_link_problems(export, doc=DOC):
     problems = []
     if wanted == 0:
         problems.append("the file reads no $resume_url, so there is no link to check")
-    if text.count("$execution.resumeUrl") < wanted:
-        problems.append(f"the export reads $execution.resumeUrl {text.count('$execution.resumeUrl')} times for {wanted} $resume_url of the file")
+    # A call reads its link in its body and again in the size check before it (`<call>, body fits?`), so the reads are counted by call.
+    # The count of reads is not enough (a body could build its own link and keep the count with a read in another node), so the calls
+    # that read the link are as many as the $resume_url of the file, and no other node reads it (#123 polish, PR 237 L3).
+    reading = {re.sub(r", body fits\?$", "", n["name"]) for n in export["nodes"] if "$execution.resumeUrl" in json.dumps(n["parameters"])}
+    if len(reading) != wanted:
+        problems.append(f"{len(reading)} nodes read $execution.resumeUrl ({sorted(reading)}) for {wanted} $resume_url of the file")
     if "/resume/" in text:
         problems.append("the export holds a /resume/ link of its own")
     return problems
@@ -562,6 +601,14 @@ def hand_built_link(names, export):
     """P5 of the review: `$resume_url` as the LangGraph form built from the execution id, in place of `$execution.resumeUrl`."""
     text = json.dumps(export["nodes"]).replace("$execution.resumeUrl", "'http://127.0.0.1:5678/langgraph/morning-check/resume/' + String($execution.id)")
     export["nodes"][:] = json.loads(text)
+
+
+def own_link_with_count_kept(names, export):
+    """#123 polish (PR 237 L3): the first `$execution.resumeUrl` becomes a link built from the execution id with no /resume/ in it (the
+    other rule of resume_link_problems does not see it), and another node reads `$execution.resumeUrl` so that the count stays."""
+    text = json.dumps(export["nodes"]).replace("$execution.resumeUrl", "'http://127.0.0.1:5678/webhook-waiting/' + String($execution.id)", 1)
+    export["nodes"][:] = json.loads(text)
+    nodes_of(export)["Run clock"]["parameters"]["unused"] = "={{ $execution.resumeUrl }}"
 
 
 ONE_DOC = copy.deepcopy(DOC)
@@ -638,6 +685,23 @@ PLANTS = [
     ("a webhook path with a space", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].update(path="morning check"))),
     ("a gate body that is no object after a stop of to_gate", go_on_body_problems,
      edited(lambda n, e: n["gate"]["parameters"].update(jsonBody=n["gate"]["parameters"]["jsonBody"].replace(" ?? {}", "")))),
+    # #123 polish (PR 195 and PR 205 round 2, PR 237): the plants these rules let through before they were widened
+    ("a literal key wrapped in an expression", header_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(sendHeaders=True, headerParameters={"parameters": [{"name": "x-api-key", "value": "={{ 'sk-live-0123456789' }}"}]}))),
+    ("a literal key after a bare =", header_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(sendHeaders=True, headerParameters={"parameters": [{"name": "x-api-key", "value": "=sk-live-0123456789"}]}))),
+    ("a literal key in a query parameter", header_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(sendQuery=True, queryParameters={"parameters": [{"name": "api_key", "value": "sk-live-0123456789"}]}))),
+    ("a literal key in a header of an MCP option", header_problems,
+     edited(lambda n, e: n["deadlocks"]["parameters"]["options"].update(headers={"Authorization": "Bearer sk-live-0123456789"}))),
+    ("a webhook with no path", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].pop("path"))),
+    ("a webhook path with an empty part", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].update(path="morning//check"))),
+    ("a webhook path that ends in a slash", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].update(path="morning-check/"))),
+    ("a webhook path that is a number", webhook_path_problems, edited(lambda n, e: n["Run by webhook"]["parameters"].update(path=5))),
+    ("a gate body read from another node, ended in ?? {}", go_on_body_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(jsonBody=n["gate"]["parameters"]["jsonBody"].replace("$('to_gate')", "$('window')")))),
+    ("a gate body read from another field of to_gate, ended in ?? {}", go_on_body_problems,
+     edited(lambda n, e: n["gate"]["parameters"].update(jsonBody=n["gate"]["parameters"]["jsonBody"].replace("?.gate_input", "?.window_end")))),
     # the plants of a generator change that is regenerated into the export (the second seat's list on PR 205), each by a rule on the wiring
     ("an empty list that never reaches the Set of its loop", for_each_problems, edited(cut("servers, none", "servers"))),
     ("the last entry of an item that never reaches the record", for_each_problems, edited(cut("query_store_health", "servers, record"))),
@@ -689,6 +753,7 @@ PLANTS = [
      edited(lambda n, e: [row.update(value="={{ $('Wait for approval').isExecuted }}") for row in n[SIGNED]["parameters"]["assignments"]["assignments"] if row["name"] == "wait_ran_out"])),
     ("Decide fed by the signed input alone", approval_problems, edited(cut(NO_ANSWER, "decide"))),
     ("a resume link built by hand, not $execution.resumeUrl", resume_link_problems, edited(hand_built_link)),
+    ("a resume link built by hand, with another read of $execution.resumeUrl that keeps the count", resume_link_problems, edited(own_link_with_count_kept)),
     ("a retry that was dropped", tries_problems, edited(lambda n, e: [n["write"].pop("retryOnFail"), n["write"].pop("maxTries")])),
     ("a tries of 6 written as it stands", tries_problems, edited(lambda n, e: n["write"].update(maxTries=6))),
     ("a tries of 1 written as a retry", tries_of_one_problems, edited(lambda n, e: n["write"].update(retryOnFail=True, maxTries=1, waitBetweenTries=2000)), ONE_EXPORT),
@@ -862,6 +927,16 @@ class Generated(unittest.TestCase):
             change(planted)
             with self.subTest(plant=what):
                 self.assertNotEqual(schedule_time_problems(planted, CONFIG), [], what)
+
+    def test_a_schedule_that_is_not_daily_is_caught_even_at_the_right_time_of_day(self):
+        # #123 polish (PR 288): the "not daily" branch of schedule_time_problems had no plant. The hour and minute are the config's.
+        committed = json.loads(COMMITTED.read_bytes().decode("utf-8"))
+        hour, minute = (int(part) for part in CONFIG["schedule_at_utc"].split(":"))
+        for what, tail in (("Mondays only", "* * 1"), ("the first of the month", "1 * *"), ("one month", "* 6 *"), ("a sixth field", "* * * 2026")):
+            planted = copy.deepcopy(committed)
+            nodes_of(planted)["Schedule"]["parameters"]["rule"]["interval"][0]["expression"] = f"{minute} {hour} {tail}"
+            with self.subTest(plant=what):
+                self.assertTrue([p for p in schedule_time_problems(planted, CONFIG) if p.startswith("the schedule is not daily")])
 
     def test_each_trigger_and_the_saved_state_are_as_the_file_says(self):
         names = nodes_of(EXPORT)
@@ -1140,6 +1215,20 @@ class LedgerKeys(unittest.TestCase):
             got = run_offline(STOP_DOC, answers)["finish_run"]["stop"]
             with self.subTest(build=built, write=written):
                 self.assertEqual(None if got is None else (got["step"], got["status"]), want)
+
+    def test_each_status_word_but_ok_and_empty_is_a_failure_stop_in_either_place(self):
+        # #123 polish (PR 224 L1): the table above names ok, empty, error, unavailable and precondition, so a generator that counted
+        # not_collected (or any one word) as a clean stop stayed green. Every word of STATUS_WORDS is tried, as the earlier and as the later stop.
+        build, write = step_of(STOP_DOC, "build"), step_of(STOP_DOC, "write")
+        clean = ("ok", "empty")
+        for status in generate.STATUS_WORDS:
+            with self.subTest(status=status, place="first"):
+                # the later stop is a failure that replaces a clean one only
+                got = run_offline(STOP_DOC, {build: stop_answer(status), write: stop_answer("error")})["finish_run"]["stop"]
+                self.assertEqual((got["step"], got["status"]), ("write", "error") if status in clean else ("build", status))
+            with self.subTest(status=status, place="later"):
+                got = run_offline(STOP_DOC, {build: stop_answer("empty"), write: stop_answer(status)})["finish_run"]["stop"]
+                self.assertEqual((got["step"], got["status"]), ("build", "empty") if status in clean else ("write", status))
 
     def test_the_status_of_a_stop_is_the_top_level_status_of_the_runner_answer_as_the_interpreter_reads_it(self):
         build, write = step_of(STOP_DOC, "build"), step_of(STOP_DOC, "write")

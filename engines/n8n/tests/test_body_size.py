@@ -97,6 +97,20 @@ def boundary_problems(module):
     return problems
 
 
+def too_large_problems(module):
+    """The Set of each call that answers a body over the limit holds the runner's answer: status error, continue false, and the outcome
+    body_too_large in its output (#212)."""
+    export = module.generate(FIXTURE["workflow"])
+    sets = [n for n in export["nodes"] if n["name"].endswith(", body too large")]
+    problems = [] if sets else ["no call has a body too large answer"]
+    want = {"status": ("={{ 'error' }}", "string"), "continue": ("={{ false }}", "boolean"),
+            "output": ("={{ { outcome: \"body_too_large\" } }}", "object")}
+    for node in sets:
+        rows = {r["name"]: (r["value"], r["type"]) for r in node["parameters"]["assignments"]["assignments"]}
+        problems += [f"{node['name']} answers {name} {rows.get(name)}, not {value}" for name, value in want.items() if rows.get(name) != value]
+    return problems
+
+
 class BodySize(unittest.TestCase):
     def test_the_oversized_body_of_the_parity_point_stops_the_step_and_no_call_is_made(self):
         self.assertEqual(parity_problems(generate), [])
@@ -124,6 +138,14 @@ class BodySize(unittest.TestCase):
             self.assertEqual(into, [fits["name"]])
         # the default is the runner's own default
         self.assertEqual(generate.MAX_BODY_BYTES, 6000000)
+
+    def test_the_answer_of_a_body_that_is_too_large_is_the_runners_refusal_with_continue_false_and_a_plant_that_says_true_is_caught(self):
+        # #123 polish (PR 230 L1): no case read the `continue` of the body_too_large answer. The runner answers a body over its limit with
+        # status error and continue false, and the Set of each call must answer the same. A plant with continue true gave the same stop in
+        # the parity point (the stop is read from the status), so the answer itself is read here.
+        self.assertEqual(too_large_problems(generate), [])
+        module = planted('("continue", expression("false"), "boolean")', '("continue", expression("true"), "boolean")')
+        self.assertTrue([p for p in too_large_problems(module) if "continue" in p])
 
     def test_plant_each_defect_is_caught_by_its_cases(self):
         for plant, (old, new) in PLANTS.items():
