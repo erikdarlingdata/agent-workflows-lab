@@ -224,6 +224,7 @@ class LedgerStub:
         self.failing = set()  # the names of calls that raise an error, for a test of a ledger that is down
         self.steps = {}
         self.answering = {}  # call name -> the answer that the ledger gives instead, with no error raised (a refusal that is an answer)
+        self.held_by = None  # the run key of another run that already holds every step that begins (a claim that answers in_progress)
 
     def advance(self, seconds):
         self.now += seconds
@@ -251,6 +252,9 @@ class LedgerStub:
     def do_begin_step(self, body):
         key = body["effect_key"]
         step = self.steps.get(key)
+        if step is None and self.held_by:
+            step = self.steps[key] = {"status": "started", "run_key": self.held_by, "attempts": 1, "began": self.now,
+                                      "stale_after": body["stale_after_seconds"]}
         if step is None or step["status"] == "failed":
             decision = "go"
         elif step["status"] == "finished":
@@ -459,10 +463,13 @@ class Case:
     (the token command, for a client of Lite that cannot start). `body_edit` is (step name, function of the body): the body that the
     driver sends to that step is changed first, so the real step answers the input it was given. `step_edit` is (step name, function of
     the step's entry in the step runner's list): a step whose process ends with no output. `model` is the recorded answer of the agent
-    step (a function of the finding, see agent_answer), the one that keeps its text when it is left out."""
+    step (a function of the finding, see agent_answer), the one that keeps its text when it is left out. `ledger` is a function of the
+    LedgerStub of the run (play applies it to the stub of any engine's run): a ledger that refuses a call, answers another word or
+    holds the claim, set up as a step answer is, with no state of an engine's own."""
 
-    def __init__(self, name, mutate=None, runner=None, body_edit=None, step_edit=None, model=None):
+    def __init__(self, name, mutate=None, runner=None, body_edit=None, step_edit=None, model=None, ledger=None):
         self.name, self.mutate, self.runner, self.body_edit, self.step_edit, self.model = name, mutate, runner, body_edit, step_edit, model
+        self.ledger = ledger
 
 
 def agent_answer(summary):
@@ -545,6 +552,47 @@ def with_a_cut_investigation(body):
     return body
 
 
+def with_a_bad_window_end(body):
+    """The run window body with a window_end that is not a time: the step answers bad_input and the run ends before any ledger call."""
+    return {**body, "window_end": "not a time"}
+
+
+def with_a_skipped_row(night_dir):
+    """Beside the change, at its time, a server_config row whose value in use did not change: change-candidates skips it, so the run
+    report lists it under `skipped`. The night has no change.json, whose agreement checks allow one change only."""
+    without_marker(night_dir)
+
+    def change(doc):
+        server = doc["lab-f"]
+        server["changes"].append({**server["changes"][0], "configuration_name": "max degree of parallelism",
+                                  "old_value_configured": 8, "new_value_configured": 4, "old_value_in_use": 8, "new_value_in_use": 8,
+                                  "change_description": "max degree of parallelism changed from 8 to 4"})
+        server["change_count"] = len(server["changes"])
+    edit_json(night_dir / "get_server_config_changes.json", change)
+
+
+def ledger_down(call):
+    """A ledger that is down for one call: the call raises, and the step that made it answers an error."""
+    def setup(ledger):
+        ledger.failing = {call}
+    return setup
+
+
+def ledger_answers(call, answer):
+    """A ledger that answers one call with `answer` and raises nothing (a refusal that is an answer)."""
+    def setup(ledger):
+        ledger.answering = {call: answer}
+    return setup
+
+
+def ledger_held(ledger):
+    """A ledger in which another run holds the claim of every step that begins, so begin_step answers in_progress."""
+    ledger.held_by = "an-earlier-run"
+
+
+ALREADY_SUCCEEDED = {"status": "ok", "decision": "already_succeeded"}
+
+
 CASES = [
     Case("noted"),
     Case("restart-inside-the-span", mutate=with_server_start("2026-03-09T20:30:00Z")),
@@ -592,6 +640,25 @@ CASES = [
     # #147 part 9a, GW37a on #148: a plan step that gives no output stops with a failure before start_run, so the run writes no run
     # report and sends no ledger call.
     Case("plan-dies", step_edit=("change-review-plan", with_no_output)),
+    # #147 last part, Decision 1: the refusals of the ledger and of the run window, which every engine's rows test now runs. Each
+    # differs from the case it names in one thing only. A start_run that is refused or answers already_succeeded ends the run at each of
+    # the three places the first start_run can fall: after the plan ("noted"), after a stop (changes-not-watched-read) and after a failed
+    # server list (server-list-failed).
+    Case("run-window-bad-window-end", body_edit=("change-review-run-window", with_a_bad_window_end)),
+    Case("start-run-down-at-sets", ledger=ledger_down("start_run")),
+    Case("start-run-down-at-stop", mutate=with_no_trace_flag_read, ledger=ledger_down("start_run")),
+    Case("start-run-down-at-list-stop", body_edit=("morning-check-list-servers", with_a_failed_list), ledger=ledger_down("start_run")),
+    Case("already-succeeded-at-sets", ledger=ledger_answers("start_run", ALREADY_SUCCEEDED)),
+    Case("already-succeeded-at-stop", mutate=with_no_trace_flag_read, ledger=ledger_answers("start_run", ALREADY_SUCCEEDED)),
+    Case("already-succeeded-at-list-stop", body_edit=("morning-check-list-servers", with_a_failed_list),
+         ledger=ledger_answers("start_run", ALREADY_SUCCEEDED)),
+    Case("begin-step-down", ledger=ledger_down("begin_step")),
+    Case("finish-step-down", ledger=ledger_down("finish_step")),
+    Case("finish-run-down", ledger=ledger_down("finish_run")),
+    Case("finish-run-error-answer", ledger=ledger_answers("finish_run", {"status": "error", "message": "50022 the run has a started step"})),
+    Case("claim-held", ledger=ledger_held),
+    Case("skipped-row", mutate=with_a_skipped_row),
+    Case("run-report-no-output", step_edit=("change-review-write-run-report", with_no_output)),
 ]
 
 
@@ -909,6 +976,8 @@ def play(case, plants=(), ledger=None, execution_id=None, after=None, reports=No
     runs the note step through write_to.py note-dies: it places the files and its process ends with code 9 before it prints."""
     execution_id = execution_id or uuid.uuid4().hex
     ledger = ledger or LedgerStub()
+    if case.ledger:
+        case.ledger(ledger)
     with tempfile.TemporaryDirectory() as folder, environment(case, Path(folder), "note-dies" if dying_note else "note", reports) as env:
         if after:
             after(env, ledger)

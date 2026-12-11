@@ -49,7 +49,6 @@
     "engines/morning-check/tests/test_run_window.py": 1,
     "engines/morning-check/tests/test_write_report.py": 4,
     "engines/morning-check/tests/test_write_report_fixes.py": 1,
-    "engines/n8n/tests/test_change_review_workflow.py": 120,
     "engines/n8n/tests/test_generate.py": 2,
     "engines/oncall/tests/test_oncall_flow.py": 40,
     "engines/oncall/tests/test_oncall_steps.py": 18,
