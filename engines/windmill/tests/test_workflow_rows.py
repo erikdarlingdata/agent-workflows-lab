@@ -734,7 +734,8 @@ class RowCases(unittest.TestCase):
         woke = {**want, "body": {**want["body"], "authorization": None, "body": None}}
 
         def pair(fixture_body, body, whole=None):
-            flow_row = {**row, "body": body, **({"whole": whole} if whole is not None else {})}
+            # the night's row has its own whole body: a planted body is paired with the whole body given here, or with none
+            flow_row = {**{k: v for k, v in row.items() if k != "whole"}, "body": body, **({"whole": whole} if whole is not None else {})}
             return len(set(listed_pair({**want, "body": fixture_body}, flow_row, DIFFERENCES))) == 1
 
         self.assertTrue(pair(woke["body"], {**row["body"], "body": CANCEL}), "the cancel object is not the wake's null body")
