@@ -184,6 +184,9 @@ def run(doc, config, token_reader=None):
                 # text gives "a status that is not text", never its repr (mc_common.status_text, #425).
                 status = mc.status_text(sched["status"], token) if "status" in sched else "nothing usable"
                 message = mc.cut_whole_escapes(mc.shown(mc.hidden_token(mc.message_text(sched), token)), 200)
+                if "status" not in sched and not message:
+                    # An empty schedule ({}) has no status and no message, so say what is missing instead of ending in a colon (#123, L2 of PR 315).
+                    message = "the answer has no status, message, overrides or code_default"
                 read_error(name, word_of(sched.get("status")), f"get_collector_schedules answered {status}: {message}")
             else:
                 freq, enabled = effective_frequency(sched, server)
