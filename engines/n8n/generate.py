@@ -288,16 +288,23 @@ class Builder:
         rows = []
         for key, value in given.items():
             if isinstance(value, dict) and "path" in value:
-                rows.append(f"{js(key)}: " + self.trimmed(self.path(value["path"], scope), value.get("keep"), value.get("drop")))
+                rows.append(f"{js(key)}: " + self.trimmed(self.path(value["path"], scope), value.get("keep"), value.get("drop"), self.where_of(value.get("where"), scope)))
             elif isinstance(value, dict):
                 rows.append(f"{js(key)}: " + js(value["value"]))
             else:
                 rows.append(f"{js(key)}: " + self.path(value, scope))
         return "{ " + ", ".join(rows) + " }"
 
-    def trimmed(self, read, keep, drop):
+    def where_of(self, where, scope):
+        """The JavaScript of the fourth argument of `trimmed`: null, or `[[the names of field], the expression of equals]`."""
+        if where is None:
+            return "null"
+        return f"[{js(where['field'].split('.'))}, {self.path(where['equals'], scope)}]"
+
+    def trimmed(self, read, keep, drop, where="null"):
         """The records of a loop that `read` gives, cut by the rules of components/workflow-spec/project_records.py (#276): what is not a list
-        as it is, a record that is not an object as it is, `keep` filters the record's keys in the record's own order and adds none, each
+        as it is, `where` (null, or the names of a field and the value of `equals`) first keeps only the records that are objects whose field
+        reaches a string through objects that is exactly equal to the value (and gives [] when the value is no string), a record that is not an object as it is, `keep` filters the record's keys in the record's own order and adds none, each
         path of `drop` removes its last part from a copy of each object on the way and changes nothing where a part is missing or is not
         an object, and the order of the records is kept. Nothing is deleted in place, so the stored records stay whole. A key is looked
         up with Object.keys and not Object.prototype.hasOwnProperty, since n8n's expression sandbox refuses a `.prototype` access."""
@@ -310,8 +317,12 @@ class Builder:
                "const kept = keep === null ? r : Object.fromEntries(Object.entries(r).filter(([k]) => keep.includes(k))); "
                "return drop.reduce((o, p) => without(o, p), kept); }")
         parts = [path.split(".") for path in drop or ()]
-        return (f"((records, keep, drop) => {{ if (!Array.isArray(records)) return records; const plain = {plain}; const without = {without}; "
-                f"return records.map({cut}); }})({read}, {js(keep)}, {js(parts)})")
+        # the field is read through objects by Object.keys, as `drop` is, and must be a string: exact equality, no case folding, no trimming
+        pick = "(r, f) => f.reduce((o, k) => plain(o) && Object.keys(o).includes(k) ? o[k] : undefined, r)"
+        return (f"((records, keep, drop, where) => {{ if (!Array.isArray(records)) return records; const plain = {plain}; const without = {without}; "
+                f"const pick = {pick}; "
+                "const rows = where === null ? records : records.filter((r) => typeof where[1] === 'string' && pick(r, where[0]) === where[1]); "
+                f"return rows.map({cut}); }})({read}, {js(keep)}, {js(parts)}, {where})")
 
     def continued(self, text, scope):
         return f"{self.read(text, scope)}?.output?.continue === true"
