@@ -449,6 +449,17 @@ class OutputValidator(unittest.TestCase):
             with self.subTest(verdict=word):
                 self.assertTrue(self.check(with_changes(GOOD_OUTPUT, verdict=word)), f"{word!r} passed")
 
+    def test_a_list_or_object_tool_status_gives_a_problem_and_does_not_raise(self):
+        # #123: the status rule used tool_status as a dict key, so a list or object raised TypeError, and the step
+        # answered "the step crashed" with no schema reason and no cost_usd.
+        for word in ([], [3], [None], {}, {"a": 1}):
+            for status in ("unavailable", "ok"):
+                with self.subTest(tool_status=word, status=status):
+                    doc = with_changes(GOOD_OUTPUT, status=status,
+                                       could_not_check=[{"part": "deadlocks", "tool_status": word}])
+                    problems = self.check(doc)
+                    self.assertTrue(any("tool_status" in p and "expected string" in p for p in problems), problems)
+
     def test_bad_outputs_fail(self):
         def mutate(f):
             doc = copy.deepcopy(GOOD_OUTPUT)

@@ -1117,10 +1117,27 @@ SELECT
                     IF @sh_started_utc > @sh_oldest
                     BEGIN
                         SELECT
+                            @dl_before_start = COUNT_BIG(*)
+                        FROM #deadlocks AS d
+                        WHERE d.event_time_utc < @sh_started_utc;
+
+                        SELECT
                             @dl_reason +=
                                 N' system_health started at ' +
                                 REPLACE(CONVERT(varchar(23), @sh_started_utc, 121), ' ', 'T') +
                                 N'+00:00, after that, so the window is covered only from then.';
+
+                        /* As the branch below does: say how many of the deadlocks are from before the start (#123) */
+                        IF @dl_before_start > 0
+                        BEGIN
+                            SELECT
+                                @dl_reason +=
+                                    N' ' +
+                                    CONVERT(nvarchar(20), @dl_before_start) +
+                                    N' of them are from before ' +
+                                    REPLACE(CONVERT(varchar(23), @sh_started_utc, 121), ' ', 'T') +
+                                    N'+00:00: they come from an earlier run of system_health, or the start reads late (see What it cannot catch).';
+                        END;
                     END;
                 END;
                 ELSE
