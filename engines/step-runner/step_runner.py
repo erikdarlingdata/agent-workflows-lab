@@ -344,8 +344,9 @@ def run_step(step, name, body, root, live=None, config_path=None):
     writer = None
     to_send = body
     if os.name == "nt":
-        # #338: on Windows communicate() writes the whole body with a blocking write before it applies the timeout, so a step
-        # that never reads a body over the pipe's buffer was never killed at its limit. A thread writes the body and closes
+        # #338: on Windows before 3.13 communicate() writes the whole body with a blocking write before it applies the timeout,
+        # so a step that never reads a body over the pipe's buffer was never killed at its limit. (3.13 writes the input in its
+        # own thread, so this thread keeps the limit on every version.) A thread here writes the body and closes
         # the pipe. proc.stdin is cleared so that communicate neither writes nor closes the pipe that the thread owns, and its
         # readers and its timeout work as they do elsewhere. The kill breaks the pipe, which ends the thread.
         writer = threading.Thread(target=_write_body, args=(proc.stdin, body), daemon=True)

@@ -1691,8 +1691,9 @@ class ApprovalCheckResumeStep(unittest.TestCase):
 
 
 class StepThatDoesNotReadItsBody(unittest.TestCase):
-    """#338: on Windows the runner's write of a body over the pipe's buffer blocked before the limit was applied, so a step that
-    never reads its input was never killed. Each case runs in a thread with a join time, so the old code fails the case and
+    """#338: on Windows before 3.13 the runner's write of a body over the pipe's buffer blocked before the limit was applied, so
+    a step that never reads its input was never killed. (3.13 writes the input in its own thread, and the runner's writer thread
+    keeps the limit on every version.) Each case runs in a thread with a join time, so the old code fails the case and
     does not hang the file. A held step ends by itself after 30 s, so a failed case leaves no process behind."""
 
     BODY_LIMIT = 70 * 1024

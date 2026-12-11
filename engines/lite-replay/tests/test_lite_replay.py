@@ -129,6 +129,8 @@ def body_counting(handler):
 
 
 class Protocol(unittest.TestCase):
+    replay_class = lite_replay.Replay  # a plant of the slash rule puts its own replay here
+
     @classmethod
     def setUpClass(cls):
         cls.lite = Running()
@@ -183,10 +185,14 @@ class Protocol(unittest.TestCase):
         self.assertEqual(doc["result"], {"content": [{"type": "text", "text": NO_RECORDING.format(
             tool="get_query_store_health", server="lab-d")}], "isError": True})
 
-    def test_a_call_for_a_server_the_night_does_not_hold_is_an_error_result_too(self):
+    def test_a_call_for_a_server_the_night_does_not_list_is_lites_server_miss(self):
+        # A name that the night's list_servers does not list is Lite's `invalid` refusal with the list, as ServerResolver answers it
+        # (#123). It is no longer the no-recording error, which stays for a server the night lists and holds no recording for.
         doc = self.lite.call("get_deadlocks", {"server_name": "lab-z", "hours_back": 12})
-        self.assertEqual(doc["result"]["isError"], True)
-        self.assertEqual(doc["result"]["content"][0]["text"], NO_RECORDING.format(tool="get_deadlocks", server="lab-z"))
+        self.assertEqual(doc["result"]["isError"], False)
+        self.assertEqual(json.loads(doc["result"]["content"][0]["text"]), {
+            "status": "invalid", "hints": {"parameter": "server_name"},
+            "message": "Could not resolve server. No monitored server matches 'lab-z'. Available servers:\nlab-a\nlab-b\nlab-c\nlab-d\nlab-e"})
 
     def test_a_tool_that_needs_a_server_and_gets_none_names_that_in_its_error_result(self):
         # Lite's server_name is optional on get_deadlocks (#197): this night holds five servers, so a call with none is refused as
@@ -447,8 +453,16 @@ class Protocol(unittest.TestCase):
 
     def test_a_name_that_holds_a_slash_has_no_recording(self):
         # The keys are `<server>/<collector>` and `<server>`. A server_name of `lab-a/deadlocks` with no collector must not
-        # be read as the deadlocks log of lab-a (field-1, #227).
+        # be read as the deadlocks log of lab-a (field-1, #227). A night that lists its servers refuses such a name as Lite's miss
+        # before the lookup (#123), so this case runs on a copy of the night with no list_servers recording, where a name is looked
+        # up as it was sent and the slash rule is the only guard.
         window = {"as_of": "2026-01-15T06:00:00Z", "hours_back": 12}
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        shutil.copytree(REPLAY / "nights" / "lab-night-1", Path(tmp.name) / "lab-night-1")
+        (Path(tmp.name) / "lab-night-1" / "list_servers.json").unlink()
+        running = Running(self.replay_class("lab-night-1", tmp.name))
+        self.addCleanup(running.close)
         calls = [("get_collection_log", {"server_name": "lab-a/deadlocks"}),
                  ("get_collection_log", {"server_name": "lab-a/deadlocks", "collector_name": None}),
                  ("get_collection_log", {"server_name": "lab-a", "collector_name": "../../tools.json"}),
@@ -457,11 +471,14 @@ class Protocol(unittest.TestCase):
                  ("get_deadlocks", {"server_name": "lab-b/x"})]
         for name, arguments in calls:
             with self.subTest(tool=name, arguments=arguments):
-                doc = self.lite.call(name, {**arguments, **window})
+                doc = running.call(name, {**arguments, **window})
                 self.assertEqual(doc["result"], {"content": [{"type": "text", "text": NO_RECORDING.format(
                     tool=name, server=arguments["server_name"])}], "isError": True})
-        doc = self.lite.call("get_collection_log", {"server_name": "lab-a", "collector_name": "deadlocks", **window})
+        doc = running.call("get_collection_log", {"server_name": "lab-a", "collector_name": "deadlocks", **window})
         self.assertFalse(doc["result"]["isError"])
+        # on the night as it is, such a name is Lite's miss
+        result = lite_replay.Replay("lab-night-1").call(1, {"name": "get_collection_log", "arguments": {"server_name": "lab-a/deadlocks", **window}})["result"]
+        self.assertEqual(json.loads(result["content"][0]["text"])["status"], "invalid")
 
     def test_the_reads_of_the_stale_server_have_no_recording(self):
         # Every collector of lab-d stopped at 01:20, and a correct run never reads these after the gate. A wiring that
@@ -1172,11 +1189,7 @@ class Plants(unittest.TestCase):
                         return (value if isinstance(value, str) else json.dumps(value)), server
                 return None, server
 
-        lite_plant = Running(SlashAllowed("lab-night-1"))
-        try:
-            self.assertTrue(self.caught(Protocol, "test_a_name_that_holds_a_slash_has_no_recording", lite=lite_plant))
-        finally:
-            lite_plant.close()
+        self.assertTrue(self.caught(Protocol, "test_a_name_that_holds_a_slash_has_no_recording", replay_class=SlashAllowed))
 
     def test_a_plant_of_the_night_name_rule_fails_its_case(self):
         with unittest.mock.patch.object(lite_replay, "check_night_name", lambda night: None):

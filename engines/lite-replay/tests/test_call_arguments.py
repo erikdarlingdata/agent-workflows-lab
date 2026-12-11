@@ -129,8 +129,11 @@ class CallArguments(unittest.TestCase):
                     self.assertFalse(is_error)
                     self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "server_name"}))
                     self.assertEqual(got["message"], "Could not resolve server. Available servers:\nNo servers are configured.")
-            # a name that the night holds still answers, enabled or not: Lite's miss is for no name
-            self.assertFalse(lite.call("get_wait_stats", {**window, "server_name": "lab-a"})[1])
+            # a name of a server that is not enabled is no server for a read tool: Lite resolves over the enabled servers only
+            got, is_error = lite.call("get_wait_stats", {**window, "server_name": "lab-a"})
+            self.assertFalse(is_error)
+            self.assertEqual(got["message"], "Could not resolve server. No monitored server matches 'lab-a'. "
+                             "Available servers:\nNo servers are configured.")
 
     def test_a_disabled_server_is_not_the_default(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -149,6 +152,153 @@ class CallArguments(unittest.TestCase):
                 text, is_error = lite.call(FILTER_TOOL, {**window, "collector_name": "server_config"})
                 self.assertTrue(is_error)
                 self.assertIn("no recording of get_collector_schedules for server (no server_name)", text)
+
+    def test_a_name_the_night_does_not_list_is_refused_with_lites_server_miss_for_every_tool(self):
+        """A typo'd name (`lab-aa`) is no server of the night's list_servers recording. Lite answers `invalid` with its miss words
+        and the list of servers for every tool that takes a server_name, where the replay used to say there was no recording."""
+        for night, listing in ((MANY, "lab-a\nlab-b\nlab-c\nlab-d\nlab-e"), (ONE, "lab-f")):
+            lite, window = self.lite(night), self.window(night)
+            for tool in self.optional_server_tools() + [FILTER_TOOL]:
+                with self.subTest(night=night, tool=tool):
+                    got, is_error = lite.call(tool, {**self.arguments(tool, window), "server_name": "lab-aa"})
+                    self.assertFalse(is_error)
+                    self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "server_name"}))
+                    self.assertEqual(got["message"], f"Could not resolve server. No monitored server matches 'lab-aa'. Available servers:\n{listing}")
+
+    def test_a_partial_name_is_resolved_as_lite_resolves_it(self):
+        """Lite takes a name that is part of one server's name (case ignored, white space trimmed) for that server, and refuses
+        one that is part of several with the candidates listed. Both used to be looked up as typed, and found nothing."""
+        lite, window = self.lite(MANY), self.window(MANY)
+        for tool in ("get_wait_stats", "get_blocking_stats", "get_object_locking"):
+            plain = lite.call(tool, {**self.arguments(tool, window), "server_name": "lab-b"})
+            self.assertFalse(plain[1])
+            for typed in ("-b", "-B", "LAB-B", " lab-b "):
+                with self.subTest(tool=tool, server_name=typed):
+                    self.assertEqual(lite.call(tool, {**self.arguments(tool, window), "server_name": typed}), plain)
+        got, is_error = lite.call("get_wait_stats", {**window, "server_name": "lab-"})
+        self.assertFalse(is_error)
+        self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "server_name"}))
+        self.assertEqual(got["message"], "'lab-' matches 5 monitored servers (as part of their names). Pass one server's full name "
+                         "from this list:\nlab-a [plain]\nlab-b [plain]\nlab-c [plain]\nlab-d [plain]\nlab-e [plain]")
+        # the name of the one server of a night, in part, is that server
+        one, window = self.lite(ONE), self.window(ONE)
+        self.assertEqual(one.call("get_wait_stats", {**window, "server_name": "ab-f"}), one.call("get_wait_stats", {**window, "server_name": "lab-f"}))
+
+    def test_a_display_name_picks_its_server_and_the_miss_lists_it_as_lite_lists_it(self):
+        lite = self.lite("lab-incident-1")
+        tool = "get_object_locking"
+        by_name = lite.call(tool, {"server_name": "lab-f"})
+        self.assertFalse(by_name[1])
+        for typed in ("Lab F", "LAB F", "lab f"):
+            with self.subTest(server_name=typed):
+                self.assertEqual(lite.call(tool, {"server_name": typed}), by_name)
+        self.assertIn("Available servers:\nLab F (lab-f)", lite.call(tool, {"server_name": "lab-g"})[0]["message"])
+
+    def test_a_night_with_no_list_servers_recording_answers_a_named_server_from_its_other_recordings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(Path(lite_replay.NIGHTS) / MANY, Path(tmp) / "nights" / MANY)
+            (Path(tmp) / "nights" / MANY / "list_servers.json").unlink()
+            lite, window = Running(self.replay_class(MANY, str(Path(tmp) / "nights"))), self.window(MANY)
+            self.addCleanup(lite.close)
+            self.assertFalse(lite.call("get_wait_stats", {**window, "server_name": "lab-a"})[1])
+            text, is_error = lite.call("get_wait_stats", {**window, "server_name": "lab-aa"})
+            self.assertTrue(is_error)
+            self.assertIn("no recording of get_wait_stats for server lab-aa in night lab-night-1", text)
+
+    def test_a_night_with_no_list_servers_recording_still_refuses_a_limit_get_object_locking_refuses(self):
+        """The limit check does not depend on the night's server list: on a night with no list_servers recording, 0, -5 and 1001 are
+        refused in Lite's words as on a night that lists its servers (PR 335 review, M1)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(Path(lite_replay.NIGHTS) / MANY, Path(tmp) / "nights" / MANY)
+            (Path(tmp) / "nights" / MANY / "list_servers.json").unlink()
+            lite = Running(self.replay_class(MANY, str(Path(tmp) / "nights")))
+            self.addCleanup(lite.close)
+            for limit, sentence in ((0, "Invalid limit value '0'. Must be a positive integer (1-1000)."),
+                                    (-5, "Invalid limit value '-5'. Must be a positive integer (1-1000)."),
+                                    (1001, "limit value '1001' exceeds maximum of 1000. Use a smaller value.")):
+                with self.subTest(limit=limit):
+                    got, is_error = lite.call("get_object_locking", {"server_name": "lab-b", "limit": limit})
+                    self.assertFalse(is_error)
+                    self.assertEqual((got["status"], got["message"], got["hints"]), ("invalid", sentence, {"parameter": "limit"}))
+            self.assertFalse(lite.call("get_object_locking", {"server_name": "lab-b", "limit": 1})[1])
+
+    def test_the_filtered_empty_locking_answer_names_the_server_by_its_display_name_as_lite_does(self):
+        """Lite writes `on {AnswerNameOf}` : the display name when exactly one enabled server carries it, else the storage name
+        (PR 335 review, L1). lab-f has the display name Lab F, however the server is named in the call, or not named."""
+        lite = self.lite("lab-incident-1")
+        for call in ({"server_name": "lab-f"}, {"server_name": "Lab F"}, {}):
+            with self.subTest(call=call):
+                got, is_error = lite.call("get_object_locking", {**call, "database_name": "NoSuchDatabase"})
+                self.assertFalse(is_error)
+                self.assertEqual(got["status"], "empty")
+                self.assertIn("in database 'NoSuchDatabase' on Lab F at the latest snapshot", got["message"])
+
+    def test_a_display_name_two_servers_carry_is_not_the_name_the_locking_answer_uses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            nights = self.with_display_names(tmp, MANY, {"lab-a": "Shared", "lab-b": " shared "})
+            lite = Running(self.replay_class(MANY, nights))
+            self.addCleanup(lite.close)
+            got, _ = lite.call("get_object_locking", {"server_name": "lab-b", "database_name": "NoSuchDatabase"})
+            self.assertIn("on lab-b at the latest snapshot", got["message"])
+
+    @staticmethod
+    def with_display_names(tmp, night, names):
+        """A nights folder under tmp holding a copy of `night` whose list_servers gives the servers of `names` that display name."""
+        shutil.copytree(Path(lite_replay.NIGHTS) / night, Path(tmp) / "nights" / night)
+        path = Path(tmp) / "nights" / night / "list_servers.json"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        for row in doc["_"]["servers"]:
+            if row["server_name"] in names:
+                row["display_name"] = names[row["server_name"]]
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        return str(Path(tmp) / "nights")
+
+    def test_a_name_is_trimmed_in_the_miss_and_a_display_name_alone_matches_by_part_and_a_candidate_shows_its_display_name(self):
+        """The three rules of the resolver that had no case (PR 335 review, L5)."""
+        lite = self.lite("lab-incident-1")
+        with self.subTest(rule="the miss quotes the name trimmed, as Lite quotes serverName.Trim()"):
+            got, _ = lite.call("get_object_locking", {"server_name": " lab-zz "})
+            self.assertIn("No monitored server matches 'lab-zz'. Available", got["message"])
+        with self.subTest(rule="a part of a display name that is no part of the server name picks the server"):
+            self.assertEqual(lite.call("get_object_locking", {"server_name": "b F"}), lite.call("get_object_locking", {"server_name": "lab-f"}))
+        with tempfile.TemporaryDirectory() as tmp:
+            nights = self.with_display_names(tmp, MANY, {"lab-a": "Alpha", "lab-c": "Gamma"})
+            many = Running(self.replay_class(MANY, nights))
+            self.addCleanup(many.close)
+            got, _ = many.call("get_wait_stats", {**self.window(MANY), "server_name": "lab-"})
+            with self.subTest(rule="a candidate line shows its display name"):
+                self.assertIn("Pass one server's full name from this list:\nlab-a [plain] (Alpha)\nlab-b [plain]\nlab-c [plain] (Gamma)\nlab-d [plain]", got["message"])
+
+    def test_the_letter_case_rule_is_dotnets_ordinal_ignore_case_for_the_characters_python_upper_gets_wrong(self):
+        """The dotless i and the long s are not the letters I and S for OrdinalIgnoreCase, and a Greek letter with an iota subscript
+        is its title case, where Python's upper() gives two characters (PR 335 review, L3). Server names use the rule."""
+        dotless, long_s, iota, iota_title = chr(0x131), chr(0x17F), chr(0x1F80), chr(0x1F88)
+        self.assertFalse(lite_replay.same_ignoring_case(dotless, "I"))
+        self.assertFalse(lite_replay.same_ignoring_case(long_s, "s"))
+        self.assertTrue(lite_replay.same_ignoring_case(iota, iota_title))
+        self.assertTrue(lite_replay.same_ignoring_case("lab-A", "LAB-a"))
+        rows = [{"server_name": dotless + "x"}]
+        for typed in ("IX", "ix"):
+            with self.subTest(server_name=typed):
+                server, text = lite_replay.Replay.resolve_name(rows, typed)
+                self.assertIsNone(server)
+                self.assertIn(f"No monitored server matches '{typed}'", json.loads(text)["message"])
+        self.assertEqual(lite_replay.Replay.resolve_name([{"server_name": iota + "x"}], iota_title + "X")[0], iota + "x")
+
+    def test_get_collector_schedules_resolves_a_name_over_every_server_the_night_lists(self):
+        """Lite reads the schedules over GetAllServers, so a server that is not enabled is still a name there, and a name that no
+        server has is the miss, which lists them all."""
+        with tempfile.TemporaryDirectory() as tmp:
+            nights = self.edited_list(tmp, MANY, ["lab-c"])
+            lite = Running(self.replay_class(MANY, nights))
+            self.addCleanup(lite.close)
+            named = lite.call(FILTER_TOOL, {"server_name": "lab-a", "collector_name": "deadlocks"})
+            self.assertFalse(named[1])
+            self.assertEqual(named[0]["server_name"], "lab-a")
+            got, is_error = lite.call(FILTER_TOOL, {"server_name": "lab-z", "collector_name": "deadlocks"})
+            self.assertFalse(is_error)
+            self.assertEqual(got["message"], "Could not resolve server. No monitored server matches 'lab-z'. "
+                             "Available servers:\nlab-a\nlab-b\nlab-c\nlab-d\nlab-e")
 
     @staticmethod
     def edited_list(tmp, night, enabled):
@@ -559,6 +709,22 @@ class CallArguments(unittest.TestCase):
         for limit in (1, 1000, "1000"):
             with self.subTest(limit=limit):
                 self.assertEqual(lite.call(tool, {"server_name": "lab-b", "limit": limit}), plain)
+        # true is no int for the binder: the argument guard refuses it before the tool, with isError true (PR 328 review, L2)
+        text, is_error = lite.call(tool, {"server_name": "lab-b", "limit": True})
+        self.assertTrue(is_error)
+        self.assertIn("Argument 'limit' for tool 'get_object_locking' takes", json.loads(text)["message"])
+        self.assertIn("the call sent true", json.loads(text)["message"])
+
+    def test_get_object_locking_resolves_the_server_before_it_asks_the_limit_as_lite_does(self):
+        """Lite resolves the server, then asks ValidateTop. A server the night does not list gets the server miss and no limit
+        refusal, so a call with limit 0 is answered as the same call with a good limit is (PR 328 review, L4). A listed server
+        still gets the limit refusal."""
+        lite = self.lite(MANY)
+        tool = "get_object_locking"
+        self.assertEqual(lite.call(tool, {"server_name": "nope", "limit": 0}), lite.call(tool, {"server_name": "nope", "limit": 1}))
+        self.assertEqual(lite.call(tool, {"server_name": "nope", "limit": 1001}), lite.call(tool, {"server_name": "nope"}))
+        self.assertIn("No monitored server matches 'nope'", lite.call(tool, {"server_name": "nope", "limit": 0})[0]["message"])
+        self.assertIn("Invalid limit value '0'", lite.call(tool, {"server_name": "lab-b", "limit": 0})[0]["message"])
 
     def test_get_object_locking_takes_database_name_and_limit_as_in_lite(self):
         """database_name keeps the rows of that database, a blank is no filter, and a filter with no row is `empty` (#323)."""
@@ -570,6 +736,12 @@ class CallArguments(unittest.TestCase):
         other = lite.call(tool, {"server_name": "lab-b", "database_name": "NoSuchDatabase"})[0]
         self.assertEqual(other["status"], "empty")
         self.assertNotIn("objects", other)
+        # Lite's words for a filter with no row on a server that holds rows in other databases: it names the server, points to
+        # get_database_sizes, and sends no hints (PR 328 review, L3)
+        self.assertEqual(other, {"status": "empty", "message": "No lock/latch contention in database 'NoSuchDatabase' on lab-b at the "
+                                 "latest snapshot, though other databases on the server have some. Check the database name against "
+                                 "get_database_sizes : the filter matches exactly, and an excluded or renamed database looks "
+                                 "identical to one with no contention."})
 
     def test_a_call_with_no_hours_back_or_one_hour_off_is_another_window_and_a_width_next_to_the_hour_is_not_the_hour(self):
         """The duration trend holds one window and one width. A missing hours_back, one hour less or one more, and a width of 59
@@ -628,9 +800,23 @@ class Plants(unittest.TestCase):
             return server, (None if text is not None and not self.enabled_servers() else text)
 
     class DisabledServerCounts(lite_replay.Replay):
-        def enabled_servers(self):
-            doc = lite_replay.as_doc(self.recorded.get("list_servers", {}).get("_"))
-            return [s["server_name"] for s in doc["servers"]]
+        def server_rows(self, only_enabled=True):
+            return super().server_rows(only_enabled=False)
+
+    class NamedServerIsAsSent(lite_replay.Replay):
+        # the replay before the name was resolved: a name is looked up as it was typed
+        def pick_server(self, name, arguments):
+            value = arguments.get("server_name")
+            if isinstance(value, str) and not self.no_server_named(arguments):
+                return value, None
+            return super().pick_server(name, arguments)
+
+    class NameIsMatchedExactlyOnly(lite_replay.Replay):
+        # Lite's miss for a name that is not a server's name as typed, with no partial match and no display name
+        def resolve_name(self, rows, value):
+            if value in [r["server_name"] for r in rows]:
+                return value, None
+            return super().resolve_name([], value)
 
     class FilterToolIsResolved(lite_replay.Replay):
         def pick_server(self, name, arguments):
@@ -765,6 +951,9 @@ class Plants(unittest.TestCase):
         none = "test_a_night_with_no_enabled_server_refuses_a_call_with_no_name_as_lite_does"
         disabled = "test_a_disabled_server_is_not_the_default"
         filtered = "test_get_collector_schedules_with_no_name_is_not_resolved_to_a_server"
+        typo = "test_a_name_the_night_does_not_list_is_refused_with_lites_server_miss_for_every_tool"
+        partial = "test_a_partial_name_is_resolved_as_lite_resolves_it"
+        display = "test_a_display_name_picks_its_server_and_the_miss_lists_it_as_lite_lists_it"
         hours = "test_hours_back_is_checked_against_lites_range_before_the_width"
         digits = "test_bucket_minutes_in_text_is_read_as_lite_reads_it"
         store = "test_the_query_store_trend_takes_the_parameters_of_lites_tool_and_the_change_night_answers_it"
@@ -786,6 +975,10 @@ class Plants(unittest.TestCase):
             ("no name on a night with no enabled server is answered", none, self.NoServerIsAnswered),
             ("a disabled server is counted", disabled, self.DisabledServerCounts),
             ("get_collector_schedules is resolved to the one server", filtered, self.FilterToolIsResolved),
+            ("a name is looked up as typed", typo, self.NamedServerIsAsSent),
+            ("a name is looked up as typed, so a part of a name finds nothing", partial, self.NamedServerIsAsSent),
+            ("a name that is a part of one name is a miss", partial, self.NameIsMatchedExactlyOnly),
+            ("a display name is not a name", display, self.NameIsMatchedExactlyOnly),
             ("hours_back is not checked", hours, self.HoursBackNotChecked),
             ("169 hours is read as 168", hours, self.HoursBackCheckedAt169),
             ("a bucket_minutes of digits in text is refused", digits, self.DigitsRefused),
