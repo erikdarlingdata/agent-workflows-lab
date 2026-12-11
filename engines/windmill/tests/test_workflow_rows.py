@@ -64,7 +64,15 @@ RESUME_LINK = re.compile(re.escape("http://127.0.0.1") + r":<port>/(?:api/w/[\w-
 # The row bodies that differ from the fixture because of what Windmill is, by name:
 # (step, ledger call or None, the body keys left out of both sides, the reason).
 FIXTURE_LINK = "http://127.0.0.1:<port>/langgraph/morning-check/resume/"  # and the thread of the case
+_FLOAT_RECORDS = ("Windmill: the JavaScript of the flow has one number type, so a whole number that python wrote as 3.0 is 3, and a body "
+                  "over P.LIMIT is kept as its digest, which differs by that form alone: the key that holds the records of the check "
+                  "input and the fix test answers (cost_usd of 0.0) is set aside (its answers are compared as they are)")
 WINDMILL_DIFFERENCES = {
+    "variants-input-floats": ("morning-check-variants-input", None, ("investigations",), _FLOAT_RECORDS),
+    "approvals-floats": ("morning-check-build-approvals", None, ("investigations",), _FLOAT_RECORDS),
+    "history-floats": ("morning-check-finding-history", None, ("investigations",), _FLOAT_RECORDS),
+    "write-floats": ("morning-check-write-report-with-ledger", None, ("investigations",), _FLOAT_RECORDS),
+    "fixes-records": ("morning-check-write-report", None, ("fix_tests",), _FLOAT_RECORDS),
     "window-engine": ("morning-check-run-window", None, ("engine", "execution_id"),
                       "Windmill: engine is windmill and execution_id the id of the flow job (engine_run.py), where the hand "
                       "graph sends langgraph and the id of its thread"),
