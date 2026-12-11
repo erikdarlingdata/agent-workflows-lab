@@ -52,7 +52,7 @@ ROOT = HERE.parents[2]
 WINDMILL = ROOT / "engines" / "windmill"
 
 
-FLOW_DIR = WINDMILL / "f" / "lab" / "morning_check.flow"
+FLOW_DIR = WINDMILL / "scripts"
 
 
 STEPS = {s["name"]: s for s in json.loads((ROOT / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]}
@@ -2958,7 +2958,7 @@ def push_of_a_workflows_folder(push, files):
             out = io.StringIO()
             env = dict(NO_PROXY, WINDMILL_URL=server.url, WINDMILL_WORKSPACE="lab", WINDMILL_TOKEN="test-token-never-printed")
             # A planted copy of push.py lives in a folder of its own, so the places that it reads are set to the real ones.
-            places = {"HERE": WINDMILL, "TREE": FLOW_DIR.parent, "SCRIPTS": FLOW_DIR, "WORKFLOWS": Path(folder)}
+            places = {"HERE": WINDMILL, "TREE": WINDMILL / "f" / "lab", "SCRIPTS": FLOW_DIR, "WORKFLOWS": Path(folder)}
             with mock.patch.dict(os.environ, env), mock.patch.multiple(push, **places), mock.patch.object(push.time, "sleep"):
                 code = push.main(["push"], out)
     finally:
