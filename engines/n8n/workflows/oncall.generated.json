@@ -48,6 +48,12 @@
               "name": "trigger",
               "value": "schedule",
               "type": "string"
+            },
+            {
+              "id": "30a48ec1-e751-52ac-8c48-58eb9d1b4cd2",
+              "name": "body",
+              "value": "={{ {\"families\": [\"blocking\"], \"max_brief_bytes\": 8192} }}",
+              "type": "object"
             }
           ]
         },

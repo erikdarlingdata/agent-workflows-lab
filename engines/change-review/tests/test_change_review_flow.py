@@ -23,10 +23,45 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import flow_driver as d  # noqa: E402
 
-(NOTED, RESTART, BEFORE, NO_SERVER, READ_FAILS, GATE_FAILS, NO_CHANGE, TOO_RECENT, TOO_OLD, CANNOT_PLACE, BESIDE_RECENT,
- CURRENT_GATE, WINDOW_CUT, NO_CLIENT, NO_GATE_INPUT, READ_BAD_INPUT, READ_NO_OUTPUT, CANDIDATES_NO_OUTPUT,
- LIST_FAILED, THREE_SERVERS, AGENT_INVENTED, AGENT_CONTRADICTS, AGENT_NO_WRITE_UP, AGENT_STOPPED, AGENT_CHECK_STOPS, AGENT_TIMES_OUT, AGENT_NUMBER_CHECK_ERRORS,
- AGENT_UNAVAILABLE, AGENT_NOT_COLLECTED, PLAN_DIES) = d.CASES[:30]  # the ledger refusal cases that follow are rows for the engines (#147)
+def case_named(name):
+    """The case of the driver by its name. Each name below is looked up, so a case put in before another binds no name to the wrong one
+    (a position would, with no error). The ledger refusal cases of the driver are not bound here: they are rows for the engines (#147)."""
+    found = [c for c in d.CASES if c.name == name]
+    if len(found) != 1:
+        raise LookupError(f"the driver has {len(found)} cases named {name!r}")
+    return found[0]
+
+
+NOTED = case_named("noted")
+RESTART = case_named("restart-inside-the-span")
+BEFORE = case_named("start-before-the-span")
+NO_SERVER = case_named("no-server")
+READ_FAILS = case_named("changes-not-watched-read")
+GATE_FAILS = case_named("changes-not-watched-gate")
+NO_CHANGE = case_named("no-change")
+TOO_RECENT = case_named("too-recent")
+TOO_OLD = case_named("too-old")
+CANNOT_PLACE = case_named("cannot-place")
+BESIDE_RECENT = case_named("ready-beside-too-recent")
+CURRENT_GATE = case_named("current-gate-fails")
+WINDOW_CUT = case_named("changes-not-watched-window")
+NO_CLIENT = case_named("changes-not-watched-no-client")
+NO_GATE_INPUT = case_named("changes-not-watched-no-gate-input")
+READ_BAD_INPUT = case_named("read-changes-bad-input")
+READ_NO_OUTPUT = case_named("read-changes-no-output")
+CANDIDATES_NO_OUTPUT = case_named("candidates-no-output")
+LIST_FAILED = case_named("server-list-failed")
+THREE_SERVERS = case_named("three-servers-the-middle-has-a-set")
+AGENT_INVENTED = case_named("agent-invented-number")
+AGENT_CONTRADICTS = case_named("agent-contradicts-the-verdict")
+AGENT_NO_WRITE_UP = case_named("agent-no-write-up")
+AGENT_STOPPED = case_named("agent-stopped-with-a-summary")
+AGENT_CHECK_STOPS = case_named("agent-check-input-stops")
+AGENT_TIMES_OUT = case_named("agent-step-times-out")
+AGENT_NUMBER_CHECK_ERRORS = case_named("agent-number-check-errors")
+AGENT_UNAVAILABLE = case_named("agent-investigation-unavailable")
+AGENT_NOT_COLLECTED = case_named("agent-investigation-not-collected")
+PLAN_DIES = case_named("plan-dies")
 AGENT_STEPS = ["investigation-step", "morning-check-check-input", "number-check"]
 STALE = 1801  # seconds: past the 1800 of config.json effect_stale_after_seconds
 
@@ -975,6 +1010,35 @@ class TheFixture(unittest.TestCase):
                 self.assertEqual([a is not None for a in notes], [v and name != "agent-step-times-out" for v in verdicts])
                 seen += len(steps)
         self.assertGreater(seen, 0)
+
+    # The 14 rows of the ledger refusals and the run window (#147): name -> (outcome, run status, the ledger calls in order). The values are
+    # written here, read once from the committed parity.json. Eleven of them (those with a ledger set-up) differ from the row of `noted` (noted,
+    # succeeded, start_run, begin_step, finish_step, finish_run) only in what the ledger did, so a Case whose `ledger` set-up is left out
+    # prints the row of `noted` and, once parity.json is printed again, the fixture still equals its committed copy: only these values
+    # catch it (a finding on PR 293).
+    REFUSAL_ROWS = {
+        "run-window-bad-window-end": ("bad_input", None, []),
+        "start-run-down-at-sets": ("ledger_failed", None, ["start_run"]),
+        "start-run-down-at-stop": ("ledger_failed", None, ["start_run"]),
+        "start-run-down-at-list-stop": ("ledger_failed", None, ["start_run"]),
+        "already-succeeded-at-sets": ("already_succeeded", None, ["start_run"]),
+        "already-succeeded-at-stop": ("already_succeeded", None, ["start_run"]),
+        "already-succeeded-at-list-stop": ("already_succeeded", None, ["start_run"]),
+        "begin-step-down": ("ledger_failed", "failed", ["start_run", "begin_step", "finish_run"]),
+        "finish-step-down": ("ledger_failed", "failed", ["start_run", "begin_step", "finish_step", "finish_run"]),
+        "finish-run-down": ("ledger_failed", None, ["start_run", "begin_step", "finish_step", "finish_run"]),
+        "finish-run-error-answer": ("ledger_failed", None, ["start_run", "begin_step", "finish_step", "finish_run"]),
+        "claim-held": ("held", "failed", ["start_run", "begin_step", "finish_run"]),
+        "skipped-row": ("noted", "succeeded", ["start_run", "begin_step", "finish_step", "finish_run"]),
+        "run-report-no-output": (None, "failed", ["start_run", "begin_step", "finish_step", "finish_run"]),
+    }
+
+    def test_each_refusal_row_holds_its_outcome_its_run_status_and_the_names_of_its_ledger_calls_in_order(self):
+        self.assertEqual(len(self.REFUSAL_ROWS), 14)
+        for name, (outcome, run_status, calls) in self.REFUSAL_ROWS.items():
+            with self.subTest(case=name):
+                row = self.doc["cases"][name]
+                self.assertEqual((row["outcome"], row["run_status"], ledger_calls(row)), (outcome, run_status, calls))
 
     def test_the_fixture_prints_the_same_bytes_twice(self):
         self.assertEqual(d.dump(d.generate()), d.dump(self.doc))
