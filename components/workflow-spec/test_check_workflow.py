@@ -46,6 +46,18 @@ def loop_field(path):
             f"so {path} names nothing. Read each whole instead")
 
 
+def ledger_loop(path, role):
+    """The refusal of a loop id, bare or with a field, in a ledger start path or an effect key (#334): one value is needed there,
+    and the advice names what fits in that role."""
+    what = "reads each, which is a loop" if path == "each" else "reads a field of each, which is a loop"
+    fits = {
+        "path-run-key": "Read a field of a step's output that ran up to start_after (name.output.field), $run.<key> or a $ value instead",
+        "path-effect": "Read a field of a step's output (name.output.field), an item name inside the loop, $run.<key> or a $ value instead",
+    }[role]
+    return (f"{path} {what}: its value is a list of the per-item results, and here one value is needed, "
+            f"which ledger_step refuses as a list. {fits}")
+
+
 FIXTURES = {
     "file-shape": ("file-shape", [
         "file-shape: colour: is not a key of schema 1", "file-shape: report: is required and missing", "file-shape: schema: must be 1"]),
@@ -215,12 +227,20 @@ FIXTURES = {
         "path-key: parts[3] (keyed) key: " + loop_field("each.x")]),
     # #325 follow-up: the same refusal in the three ledger start paths and in an effect key
     "path-run-key--loop-field": ("path-run-key", [
-        "path-run-key: ledger.run_key: " + loop_field("each.x"),
-        "path-run-key: ledger.scheduled_for: " + loop_field("each.x.y"),
-        "path-run-key: ledger.started_by: " + loop_field("each.x")]),
+        "path-run-key: ledger.run_key: " + ledger_loop("each.x", "path-run-key"),
+        "path-run-key: ledger.scheduled_for: " + ledger_loop("each.x.y", "path-run-key"),
+        "path-run-key: ledger.started_by: " + ledger_loop("each.x", "path-run-key")]),
     "path-effect--loop-field": ("path-effect", [
-        "path-effect: parts[3] (claim_effect) effect.key: " + loop_field("each.x"),
-        "path-effect: parts[5] (more_effect) effect.key: " + loop_field("each.x.y")]),
+        "path-effect: parts[3] (claim_effect) effect.key: " + ledger_loop("each.x", "path-effect"),
+        "path-effect: parts[5] (more_effect) effect.key: " + ledger_loop("each.x.y", "path-effect")]),
+    # #334: the whole loop is one list too, so a ledger start path and an effect key refuse it (in, for_each and key accept it)
+    "path-run-key--loop-bare": ("path-run-key", [
+        "path-run-key: ledger.run_key: " + ledger_loop("each", "path-run-key"),
+        "path-run-key: ledger.scheduled_for: " + ledger_loop("each", "path-run-key"),
+        "path-run-key: ledger.started_by: " + ledger_loop("each", "path-run-key")]),
+    "path-effect--loop-bare": ("path-effect", [
+        "path-effect: parts[3] (claim_effect) effect.key: " + ledger_loop("each", "path-effect"),
+        "path-effect: parts[4] (more).do[1] (second_effect) effect.key: " + ledger_loop("each", "path-effect")]),
     "path-in--empty-key": ("path-in", ["path-in: parts[1] (a): in has an empty key"]),
     "path-in--newline": ("path-in", ["path-in: parts[1] (a) in: 'window.output\\n' is not a path"]),
     "path-when--not-id": ("path-when", ["path-when: parts[1] (a): when must be an id, got 5", "path-when: parts[2] (b): when must be an id, got 'window\\n'"]),
@@ -425,6 +445,17 @@ def dropping_in_loops(target, text):
         return [r for r in real(*args, **kwargs) if text not in r or ".do[" not in where]
 
     return planted
+
+
+def read_path_lets_loop_through(path, scope, ctx, where, role):
+    """read_path of #333: a field after a loop id is refused in every role, the whole loop is let through in every role."""
+    found = cw.resolve_path(path, scope, ctx, where, role)
+    if found or not isinstance(path, str) or path.startswith("$") or "." not in path:
+        return found
+    root = path.split(".")[0]
+    if scope.get(root) == "for_each":
+        return [cw.reason(role, where, loop_field(path))]
+    return found
 
 
 def engine_ids_outside_loops(doc):
@@ -671,6 +702,10 @@ PLANTS = [
      lambda path, scope, ctx, where, role: cw.resolve_path(path, scope, ctx, where, role), "refused/path-run-key--loop-field"),
     ("path-effect", "a field of a loop is read like any readable path in an effect key (#325)", "read_path",
      lambda path, scope, ctx, where, role: cw.resolve_path(path, scope, ctx, where, role), "refused/path-effect--loop-field"),
+    ("path-run-key", "the whole loop is let through as a ledger start path (#334)", "read_path",
+     read_path_lets_loop_through, "refused/path-run-key--loop-bare"),
+    ("path-effect", "the whole loop is let through as an effect key (#334)", "read_path",
+     read_path_lets_loop_through, "refused/path-effect--loop-bare"),
     ("path-in", "an empty key of in is accepted", "check_in", dropping("check_in", "empty key"), "refused/path-in--empty-key"),
     ("path-in", "a path with a trailing newline is accepted", "IDENT", OLD_IDENT, "refused/path-in--newline"),
     ("path-when", "a when that is not text is accepted", "check_when", dropping("check_when", "must be an id"), "refused/path-when--not-id"),
