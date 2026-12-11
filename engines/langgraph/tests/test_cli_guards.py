@@ -67,7 +67,12 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
 - in-repo-before-token (#123, C98.1): a path inside the repository with a Lite token that the shape rule refuses gives the
   repository's line, not the token's; the same token with a path outside the repository gives the token's line.
 - in-repo-symlink-loop (#123, C92.2): a --checkpoints path through a symlink loop is not a traceback (inside_repo answers
-  False and `state` prints none). SKIP, and a pass, where no symlink can be made.
+  False, and `state`, `run` and `resume` print one `stopped` line and no traceback). The line depends on the Python: where
+  resolve() raises for a loop (3.10 to 3.12, and Windows 3.13) it says "cannot be resolved" with the error type, and where it
+  raises nothing (3.13 on POSIX) it is SQLite's "Checkpoint file not opened: OperationalError". The case tries resolve() itself
+  and wants the line of the branch it took. SKIP, and a pass, where no symlink can be made.
+- resolve-oserror (#123, C92.2): with Path.resolve made to raise OSError, inside_repo answers False and checkpoint_file raises
+  CheckpointRefused whose line says "cannot be resolved (OSError)".
 - checkpoint-folder-root (#123, C6.1): run as root, a root-owned folder that others can write (1777) is refused by its mode
   and the line does not say "set the folder to 0700".
 - json-file-limits: a file of exactly 65536 bytes (LISTEN_BODY_MAX) is read, one byte more is refused, and UTF-8 with a
@@ -1733,6 +1738,43 @@ def in_repo_before_token(d):
     return not bad
 
 
+def resolve_oserror(d):
+    """#123 (C92.2): Path.resolve() raising OSError (a loop on Windows 3.13, a path that cannot be read) is handled in both places
+    that resolve a --checkpoints path. inside_repo answers False and does not raise, and checkpoint_file raises CheckpointRefused
+    whose one line says the path cannot be resolved and names the error type. Path.resolve is replaced for the two calls only and
+    put back in the finally (a file that imports unittest is failed by tools/ci_select.py, so unittest.mock is not used)."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    path = d / "never-made" / "c.sqlite"
+    saved = Path.resolve
+    bad = []
+
+    def refuses(self, *args, **kw):
+        raise OSError(errno.ELOOP, "fake resolve failure")
+    Path.resolve = refuses
+    try:
+        try:
+            got = mc.inside_repo(path)
+        except Exception as e:
+            got = f"raised {type(e).__name__}"
+        if got is not False:
+            bad.append(f"inside_repo: {got}")
+        for command in ("state", "run", "resume"):
+            try:
+                mc.checkpoint_file(path, command).close()
+                got = "opened"
+            except mc.CheckpointRefused as e:
+                got = str(e)
+            except Exception as e:
+                got = f"raised {type(e).__name__}"
+            if "cannot be resolved" not in got or "(OSError)" not in got:
+                bad.append(f"checkpoint_file {command}: {got[:120]!r}")
+    finally:
+        Path.resolve = saved
+    print(f"FLAG resolve-oserror {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:500]}")
+    return not bad
+
+
 def in_repo_symlink_loop(d, port):
     """#123 (C92.2): a --checkpoints path through a symlink loop is not a traceback. inside_repo answers False for it (the
     path does not resolve to a place in the repository), and `state` through the engine prints no traceback. Where no symlink
@@ -1755,11 +1797,24 @@ def in_repo_symlink_loop(d, port):
             got = f"raised {type(e).__name__}"
         if got is not False:
             bad.append(f"inside_repo: {got}")
+        # Which line is right depends on the Python: 3.10 to 3.12 resolve() raises RuntimeError for a loop, 3.13 on POSIX raises
+        # nothing and hands back a path, which SQLite then cannot open, and Windows 3.13 raises OSError. So ask resolve() here, in
+        # the same interpreter the engine runs under, and want the line of the branch it takes. The type name must be in it.
+        try:
+            path.expanduser().resolve()
+            raised = None
+        except (OSError, RuntimeError) as e:
+            raised = type(e).__name__
         for command in ("state", "run", "resume"):
             rc, st, out, err = engine(d, port, command, "--thread", "cpa", checkpoints=path,
                                       lite=None if command == "state" else "cpd")
-            if "Traceback" in err or rc != 1 or "cannot be resolved" not in st.get("stopped", "") or len(out.strip().splitlines()) != 1:
-                bad.append(f"{command}: rc={rc} stopped={st.get('stopped', '')[:60]!r} err={err[-120:]!r}")
+            line = st.get("stopped", "")
+            if raised:
+                right = "cannot be resolved" in line and f"({raised})" in line
+            else:
+                right = line.startswith("Checkpoint file not opened: ") and "cannot be resolved" not in line and "Error" in line
+            if "Traceback" in err or rc != 1 or not right or len(out.strip().splitlines()) != 1:
+                bad.append(f"{command}: raised={raised} rc={rc} stopped={line[:90]!r} err={err[-120:]!r}")
     finally:
         for link in (one, two):
             if link.is_symlink():
@@ -2756,13 +2811,14 @@ def main():
         case("checkpoint-in-repo", lambda: checkpoint_in_repo(d, port))
         case("in-repo-before-token", lambda: in_repo_before_token(d))
         case("in-repo-symlink-loop", lambda: in_repo_symlink_loop(d, port))
+        case("resolve-oserror", lambda: resolve_oserror(d))
         case("checkpoint-folder-root", lambda: posix_folder_root(d))
         case("json-file-limits", lambda: json_file_limits(d))
         case("answer-cap", answer_cap)
     finally:
         runner.terminate()
         runner.wait(timeout=15)
-    return 0 if all(results.values()) and len(results) == 21 else 1
+    return 0 if all(results.values()) and len(results) == 22 else 1
 
 
 if __name__ == "__main__":

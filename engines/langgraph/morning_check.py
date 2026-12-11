@@ -1163,6 +1163,8 @@ def checkpoint_file(path, command):
         target = Path(path).expanduser().resolve()
     except (OSError, RuntimeError) as e:
         # A symlink loop in the path (#123, C92.2): inside_repo lets it through as not in the repository, so the line is here.
+        # Python 3.10 to 3.12 raise RuntimeError for a loop, and Windows 3.13 raises OSError. On POSIX 3.13 resolve() raises
+        # nothing for a loop: it hands back a path, and the sqlite3.Error branch of main prints the one stopped line instead.
         raise CheckpointRefused(f"Checkpoint file not opened: {path} cannot be resolved ({type(e).__name__}). "
                                 "Give --checkpoints a file in a folder under your own profile")
     folder_refused(target, command)
@@ -1973,7 +1975,8 @@ def inside_repo(path):
         Path(path).expanduser().resolve().relative_to(ROOT)
         return True
     except (ValueError, OSError, RuntimeError):
-        # A symlink loop is a RuntimeError or an OSError, by Python version and system, and a path that cannot be read is an
+        # A symlink loop is a RuntimeError (3.10 to 3.12) or an OSError (Windows 3.13), and on POSIX 3.13 resolve() raises nothing
+        # for it (relative_to then raises ValueError). A path that cannot be read is an
         # OSError: none of these may end in a traceback here (#123, C92.2). The path is then not known to be in the
         # repository, and the checkpoint open that follows decides what it can use.
         return False
