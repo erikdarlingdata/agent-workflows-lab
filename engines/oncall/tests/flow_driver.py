@@ -195,8 +195,9 @@ def model_text(wait):
     """The model's answer for a finding, from its summary and the wait it cites."""
     def answer(finding):
         window = {"server_name": finding["server"], "hours_back": 1, "as_of": finding["window_end"]}
-        return {"tool_calls": [{"tool": t, "arguments": window} for t in
-                               ("get_blocked_process_reports", "get_blocking_stats", "get_object_locking")],
+        # get_object_locking reads the latest snapshot and Lite refuses a window for it (#323).
+        return {"tool_calls": [{"tool": t, "arguments": window if t != "get_object_locking" else {"server_name": finding["server"]}}
+                               for t in ("get_blocked_process_reports", "get_blocking_stats", "get_object_locking")],
                 "answer": {"finding_id": finding["id"], "server": finding["server"], "window_start": finding["window_start"],
                            "window_end": finding["window_end"], "status": "ok", "verdict": "real",
                            "summary": GOOD_SUMMARY.format(wait=wait),

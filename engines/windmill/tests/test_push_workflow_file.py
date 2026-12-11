@@ -7,8 +7,9 @@ Cases:
   so push.py reads a file that it passed the same way: `push --workflow <file> --print` gives the flow, with no traceback;
 - a 200 answer that nests deeper than the JSON parser allows ends the push with one line, as a traceback would show the body;
 - credential_problems finds a host that is named like a read of a step result (results plus .internal) in a static input, and in an
-  expression when it stands directly after a single quote, a double quote, a backtick or a slash. It does not find it after a
-  space or other character (the read of a step result, such as the step named local of the on-call flow, is left alone);
+  expression when it stands directly after a single quote, a double quote, a backtick, a slash, a dot, a hyphen or a word
+  character (a letter of any script, a digit or an underscore). It does not find it after a space or any other character (the
+  read of a step result, such as the step named local of the on-call flow, is left alone);
 - a body that nests too deep gives an ApiError that hides the RecursionError from a traceback (the `from None` in push.py).
 Windmill is not started. Standard library only.
 """

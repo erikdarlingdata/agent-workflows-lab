@@ -103,9 +103,7 @@
     {
      "tool": "get_object_locking",
      "arguments": {
-      "server_name": "lab-f",
-      "hours_back": 1,
-      "as_of": "2026-02-03T14:21:00.000000Z"
+      "server_name": "lab-f"
      },
      "why": "Which objects the lock waits were on."
     }

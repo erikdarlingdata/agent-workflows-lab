@@ -67,7 +67,8 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
 - in-repo-before-token (#123, C98.1): a path inside the repository with a Lite token that the shape rule refuses gives the
   repository's line, not the token's; the same token with a path outside the repository gives the token's line.
 - in-repo-symlink-loop (#123, C92.2): a --checkpoints path through a symlink loop is not a traceback (inside_repo answers
-  False, and `state`, `run` and `resume` print one `stopped` line and no traceback). The line depends on the Python: where
+  False for a loop outside the repository, which the case makes, and `state`, `run` and `resume` print one `stopped` line and no
+  traceback). The line depends on the Python: where
   resolve() raises for a loop (3.10 to 3.12, and Windows 3.13) it says "cannot be resolved" with the error type, and where it
   raises nothing (3.13 on POSIX) it is SQLite's "Checkpoint file not opened: OperationalError". The case tries resolve() itself
   and wants the line of the branch it took. SKIP, and a pass, where no symlink can be made.
@@ -1776,8 +1777,10 @@ def resolve_oserror(d):
 
 
 def in_repo_symlink_loop(d, port):
-    """#123 (C92.2): a --checkpoints path through a symlink loop is not a traceback. inside_repo answers False for it (the
-    path does not resolve to a place in the repository), and `state` through the engine prints no traceback. Where no symlink
+    """#123 (C92.2): a --checkpoints path through a symlink loop is not a traceback. This loop points outside the repository, so
+    inside_repo answers False for it (the path does not resolve to a place in the repository). A loop inside the repository
+    would answer True on 3.13, where resolve() raises nothing, and get the in-repo refusal instead, still with no traceback.
+    `state` through the engine prints no traceback. Where no symlink
     can be made (a Windows runner without the right) the case prints a SKIP line and passes."""
     sys.path.insert(0, str(t.ENGINE))
     import morning_check as mc

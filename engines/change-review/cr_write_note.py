@@ -196,7 +196,9 @@ def write_note(doc, note_dir=None):
         if lone is not None:
             there = [p.name for p in paths.values() if p.exists()]
             remove_lone_file(paths)
-            removed = there[0]
+            # Review of PR 321 (#123): a second writer can remove the lone file between lone_file_reason and this listing, and
+            # there[0] then raised IndexError, which write_note does not catch. Nothing is left to remove, so the pair is written.
+            removed = there[0] if there else None
         placed = settle(paths, texts)
     except FileLeft as e:
         return cr.result("error", False, "write_left_file", server=server, change_key=key, written=[e.name], paths=shown,
