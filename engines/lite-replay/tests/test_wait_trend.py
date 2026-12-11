@@ -192,12 +192,21 @@ class WaitTrendOnEveryNight(unittest.TestCase):
                 self.assertEqual(got["bucket_minutes"], width)
             with self.subTest(night=night, case="that width named gives the same answer"):
                 self.assertEqual(lite.call(TOOL, {**call, "bucket_minutes": width}), lite.call(TOOL, call))
-            for bad in (0, -5, 1441, 2.5, "five", "5 ", "5.0", "", "1441", True):
+            for bad in (0, -5, 1441, "1441"):
                 with self.subTest(night=night, bucket_minutes=bad):
                     got, is_error = lite.call(TOOL, {**call, "bucket_minutes": bad})
                     self.assertFalse(is_error)
                     self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
                     self.assertIn("Must be between 1 and 1440", got["message"])
+            # A width that the binder cannot read (a fraction, a word, text with a blank or a decimal point, a flag) never reaches
+            # the tool: Lite's argument guard refuses it with isError true, and says what the parameter takes (#123).
+            for bad in (2.5, "five", "5 ", "5.0", "", True):
+                with self.subTest(night=night, bucket_minutes=bad, case="the argument guard"):
+                    got, is_error = lite.call(TOOL, {**call, "bucket_minutes": bad})
+                    self.assertTrue(is_error)
+                    self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
+                    self.assertIn("Argument 'bucket_minutes' for tool 'get_wait_trend' takes a whole number of minutes with no decimal point",
+                                  got["message"])
             with self.subTest(night=night, case="a width that is not the one the night holds"):
                 text, is_error = lite.call(TOOL, {**call, "bucket_minutes": width * 2})
                 self.assertTrue(is_error)

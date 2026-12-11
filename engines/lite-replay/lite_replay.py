@@ -1077,6 +1077,14 @@ class Replay:
                        "The call was refused before it ran, because the tool cannot read "
                        + ("this value." if len(problems) == 1 else "these values."))
 
+    def bound(self, name, arguments):
+        """The arguments as Lite's binder hands them to the tool: a number given as digits in text for an integer parameter is
+        that number, so `"12"` for hours_back is the 12 hours of the night and no other window. A value that value_refusal
+        passed is read here, and one that it refused never gets here (#123)."""
+        listed = self.tool(name).get("inputSchema", {}).get("properties", {})
+        read = lambda k, v: binder_int(v) if listed.get(k, {}).get("type") == "integer" and isinstance(v, str) else None  # noqa: E731
+        return {k: v if read(k, v) is None else read(k, v) for k, v in arguments.items()}
+
     def guard_refusal(self, name, arguments):
         """The text of Lite's argument guard (McpUnknownArgumentGuard), or None: it answers with isError true before the tool
         runs. A key that the tool does not list is refused for the tools in UNKNOWN_ARGUMENT_TOOLS (Refuse), then a value that
@@ -1206,9 +1214,10 @@ class Replay:
         if self.investigation is not None and name in INVESTIGATION_TOOLS:
             if (text := self.value_refusal(name, arguments)) is not None:  # the same guard, before the tool (#123)
                 return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
-            return {"jsonrpc": "2.0", "id": request_id, "result": self.investigate(name, arguments)}
+            return {"jsonrpc": "2.0", "id": request_id, "result": self.investigate(name, self.bound(name, arguments))}
         if (text := self.guard_refusal(name, arguments)) is not None:
             return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
+        arguments = self.bound(name, arguments)
         if (text := self.refused(name, arguments)) is not None:
             return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": False}}
         text, server = self.lookup(name, arguments)

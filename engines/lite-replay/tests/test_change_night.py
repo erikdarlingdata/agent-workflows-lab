@@ -318,7 +318,7 @@ class TheLogWindows(unittest.TestCase):
         lite = self.lite(NIGHT, log_windows=True)
         for label, arguments in (("after the end", log_call("2026-03-10T13:00:00Z", 2)), ("before the start", log_call("2026-03-09T12:00:00Z", 25)),
                                  ("no as_of", {k: v for k, v in log_call("2026-03-09T12:00:00Z", 6).items() if k != "as_of"}),
-                                 ("hours_back true", log_call("2026-03-09T12:00:00Z", True)), ("hours_back 0", log_call("2026-03-09T12:00:00Z", 0))):
+                                 ("hours_back in text, before the start", log_call("2026-03-09T12:00:00Z", "25")), ("hours_back 0", log_call("2026-03-09T12:00:00Z", 0))):
             with self.subTest(window=label):
                 got, is_error = lite.call("get_collection_log", arguments)
                 self.assertTrue(is_error)

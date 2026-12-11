@@ -372,13 +372,12 @@ class Protocol(unittest.TestCase):
                  ("one minute late", {**right, "as_of": "2026-01-15T06:01:00Z"}),
                  ("one hour back", {**right, "hours_back": 1}),
                  ("24 hours back", {**right, "hours_back": 24}),
-                 ("hours as text", {**right, "hours_back": "12"}),
-                 ("hours as a flag", {**right, "hours_back": True}),
+                 ("hours as other text", {**right, "hours_back": "13"}),
                  ("as_of missing", {"hours_back": 12}),
                  ("hours_back missing", {"as_of": "2026-01-15T06:00:00Z"}),
                  ("as_of that does not parse", {**right, "as_of": "yesterday morning"}),
                  ("as_of with no offset", {**right, "as_of": "2026-01-15T06:00:00"}),
-                 ("as_of that is a number", {**right, "as_of": 5})]
+                 ("as_of that is a number in text", {**right, "as_of": "5"})]
         for what, window in wrong:
             with self.subTest(window=what):
                 doc = self.lite.call("get_blocked_process_reports", {"server_name": "lab-b", **window})
@@ -451,7 +450,7 @@ class Protocol(unittest.TestCase):
         # be read as the deadlocks log of lab-a (field-1, #227).
         window = {"as_of": "2026-01-15T06:00:00Z", "hours_back": 12}
         calls = [("get_collection_log", {"server_name": "lab-a/deadlocks"}),
-                 ("get_collection_log", {"server_name": "lab-a/deadlocks", "collector_name": 5}),
+                 ("get_collection_log", {"server_name": "lab-a/deadlocks", "collector_name": None}),
                  ("get_collection_log", {"server_name": "lab-a", "collector_name": "../../tools.json"}),
                  ("get_collection_log", {"server_name": "lab-a/", "collector_name": "deadlocks"}),
                  ("get_collector_schedules", {"server_name": "lab-a/query_store"}),
