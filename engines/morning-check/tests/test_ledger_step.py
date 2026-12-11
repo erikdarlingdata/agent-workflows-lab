@@ -8,6 +8,7 @@ planted defects replace one rule of ledger_step.py each, and each names the chec
 """
 import contextlib
 import copy
+import importlib.util
 import json
 import locale
 import os
@@ -2217,6 +2218,23 @@ def check_planted_defects(test, defects):
             test.assertTrue(found, f"the planted defect '{description}' passed {check}")
 
 
+def defects_a_part_hands_over(test, path):
+    """The defects that the part file at the path hands to check_planted_defects when its test runs (#347), with the check swapped for
+    one that keeps them and runs none. defects_of_part reads the number in the file name, so a body that hands over [], another
+    part's defects or [:-1] is seen only here. The part imports this file by name: that name is this module, or a run as a script
+    would load a second copy of DEFECTS and the ids would differ."""
+    spec = importlib.util.spec_from_file_location(Path(path).stem, path)
+    part = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(sys.modules, {Path(__file__).stem: sys.modules[__name__]}):
+        spec.loader.exec_module(part)
+    handed = []
+    with mock.patch.object(part, "check_planted_defects", lambda _test, defects: handed.extend(defects)):
+        result = unittest.TestResult()
+        unittest.defaultTestLoader.loadTestsFromModule(part).run(result)
+    test.assertEqual((result.testsRun, result.errors, result.failures, result.skipped), (1, [], [], []), Path(path).name)
+    return handed
+
+
 class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
         self.assertEqual(len(DEFECTS), 124)  # 107 on main before this branch, 6 of change review, 3 of the n8n on-call part, 2 of GW33, 5 of report_outcomes, 1 of #123
@@ -2224,7 +2242,9 @@ class PlantedDefects(unittest.TestCase):
     def test_the_plants_files_are_the_parts_one_to_the_last_once_each_and_run_every_planted_defect_once(self):
         numbers = sorted(int(found.group(1)) for found in (DEFECT_FILE.fullmatch(p.name) for p in HERE.iterdir()) if found)
         self.assertEqual(numbers, list(range(1, DEFECT_PARTS + 1)))
-        ran = [defect for k in range(1, DEFECT_PARTS + 1) for defect in defects_of_part(HERE / f"test_ledger_step_plants_{k}.py")]
+        # What each part's test hands over, not what its name selects (#347): a body that hands over [], another part's defects
+        # or all but the last runs a defect in no part or in two.
+        ran = [defect for k in range(1, DEFECT_PARTS + 1) for defect in defects_a_part_hands_over(self, HERE / f"test_ledger_step_plants_{k}.py")]
         self.assertEqual(len(ran), len(DEFECTS))
         self.assertEqual(sorted(map(id, ran)), sorted(map(id, DEFECTS)))
         self.assertEqual(defects_of_part(HERE / "test_ledger_step_plants_x.py"), [])

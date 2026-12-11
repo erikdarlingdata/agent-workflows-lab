@@ -4774,6 +4774,23 @@ def check_runner_plants(test, plants):
             test.assertTrue(result.failures or result.errors, f"the planted defect '{description}' passed {name}")
 
 
+def plants_a_part_hands_over(test, path):
+    """The plants that the part file at the path hands to check_runner_plants when its test runs (#347), with the check swapped for one
+    that keeps them and runs none. plants_of_part reads the number in the file name, so a body that hands over [], another part's
+    plants or [:-1] is seen only here. The part imports this file by name: that name is this module, or a run as a script would
+    load a second copy of RUNNER_PLANTS and the ids would differ."""
+    spec = importlib.util.spec_from_file_location(Path(path).stem, path)
+    part = importlib.util.module_from_spec(spec)
+    with unittest.mock.patch.dict(sys.modules, {Path(__file__).stem: sys.modules[__name__]}):
+        spec.loader.exec_module(part)
+    handed = []
+    with unittest.mock.patch.object(part, "check_runner_plants", lambda _test, plants: handed.extend(plants)):
+        result = unittest.TestResult()
+        unittest.defaultTestLoader.loadTestsFromModule(part).run(result)
+    test.assertEqual((result.testsRun, result.errors, result.failures, result.skipped), (1, [], [], []), Path(path).name)
+    return handed
+
+
 class PlantedRunnerDefects(unittest.TestCase):
     """Each plant puts one defect in a copy of claude_cli.py and runs the test that must catch it against the copy."""
 
@@ -4792,7 +4809,9 @@ class PlantedRunnerDefects(unittest.TestCase):
     def test_the_plants_files_are_the_parts_one_to_the_last_once_each_and_run_every_runner_plant_once(self):
         numbers = sorted(int(found.group(1)) for found in (PLANT_FILE.fullmatch(p.name) for p in HERE.iterdir()) if found)
         self.assertEqual(numbers, list(range(1, PLANT_PARTS + 1)))
-        ran = [plant for k in range(1, PLANT_PARTS + 1) for plant in plants_of_part(HERE / f"test_claude_cli_plants_{k}.py")]
+        # What each part's test hands over, not what its name selects (#347): a body that hands over [], another part's plants
+        # or all but the last runs a plant in no part or in two.
+        ran = [plant for k in range(1, PLANT_PARTS + 1) for plant in plants_a_part_hands_over(self, HERE / f"test_claude_cli_plants_{k}.py")]
         self.assertEqual(len(ran), len(RUNNER_PLANTS))
         self.assertEqual(sorted(map(id, ran)), sorted(map(id, RUNNER_PLANTS)))
         self.assertEqual(plants_of_part(HERE / "test_claude_cli_plants_x.py"), [])

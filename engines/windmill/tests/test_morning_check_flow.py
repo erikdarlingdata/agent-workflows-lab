@@ -502,6 +502,19 @@ PLANT_PART_PLANTS = [
 ]
 
 
+def plants_a_part_hands_over(test, path):
+    """The plants that the part file at the path hands to check_push_plants when its test runs (#347), with the check swapped for one
+    that keeps them and runs none. plants_of_part reads the number in the file name, so a body that hands over [], another part's
+    plants or [:-1] is seen only here."""
+    part = load(path, Path(path).stem)
+    handed = []
+    with mock.patch.object(part, "check_push_plants", lambda _test, plants: handed.extend(plants)):
+        result = unittest.TestResult()
+        unittest.defaultTestLoader.loadTestsFromModule(part).run(result)
+    test.assertEqual((result.testsRun, result.errors, result.failures, result.skipped), (1, [], [], []), Path(path).name)
+    return handed
+
+
 class PlantParts(unittest.TestCase):
     """#720: the plants of push.py run in the files test_morning_check_flow_push_plants_<k>.py, each from the k in its name. A file
     left out, or two with one number, drops plants or runs them twice and every other case stays green."""
@@ -517,8 +530,10 @@ class PlantParts(unittest.TestCase):
                 self.assertNotEqual(plant_part_problems(numbers, parts), [], name)
 
     def test_the_parts_run_every_push_plant_once_and_a_file_that_is_no_part_runs_none(self):
+        # What each part's test hands over, not what its name selects (#347): a body that hands over [], another part's plants
+        # or all but the last runs a plant in no part or in two.
         ran = [plant for k in range(1, PLANT_PARTS + 1)
-               for plant in plants_of_part(HERE / f"test_morning_check_flow_push_plants_{k}.py")]
+               for plant in plants_a_part_hands_over(self, HERE / f"test_morning_check_flow_push_plants_{k}.py")]
         self.assertEqual(len(ran), len(PUSH_PLANTS))
         self.assertEqual(sorted(map(id, ran)), sorted(map(id, PUSH_PLANTS)))
         self.assertEqual(plants_of_part(HERE / "test_morning_check_flow_push_plants_x.py"), [])
