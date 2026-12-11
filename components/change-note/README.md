@@ -12,7 +12,7 @@ Writes the note of one change from the output of `change-verdict`, and decides n
 | Changes | Nothing. |
 | Permissions | None. |
 | Time limit | None of its own. It does no I/O apart from its input. The engine must treat a timeout, a crash or any exit code other than `0` as a stop. |
-| Test | `python components/change-note/test_change_note.py`. Each case in `cases.json` holds an input (or a base case with edits) and what the note must say. It plants 41 defects, one at a time, and fails when the case that names a defect does not catch it. |
+| Test | `python components/change-note/test_change_note.py`. Each case in `cases.json` holds an input (or a base case with edits) and what the note must say. It plants 51 defects, one at a time, and fails when the case that names a defect does not catch it. |
 
 ## Lesson
 
