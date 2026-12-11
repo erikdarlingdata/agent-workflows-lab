@@ -4745,6 +4745,35 @@ SPLIT_TIME_ONLY.update({
 })
 
 
+# The plants run in PLANT_PARTS files, each every PLANT_PARTS-th one by its index (#343), so that no file runs long on Windows (the same
+# split as the plants of the Windmill push check, #720). If the parts grow long, raise PLANT_PARTS and add one
+# test_claude_cli_plants_<k>.py of 20 lines like the others: PlantedRunnerDefects fails when the files are not the parts 1 to PLANT_PARTS.
+PLANT_PARTS = 3
+PLANT_FILE = re.compile(r"test_claude_cli_plants_(\d+)\.py")
+
+
+def plants_of_part(path):
+    """The plants of RUNNER_PLANTS that the plants file at the path runs: part k, from the k in the file's name, is every PLANT_PARTS-th
+    plant from the index k - 1. A file that is not named for a part has none, which makes its case fail."""
+    found = PLANT_FILE.fullmatch(Path(path).name)
+    return RUNNER_PLANTS[int(found.group(1)) - 1::PLANT_PARTS] if found else []
+
+
+def check_runner_plants(test, plants):
+    """Each plant of the list (RUNNER_PLANTS, or one part of it) must fail the test it names, run against the copy of claude_cli.py."""
+    for description, old, new, name in plants:
+        if os.name == "nt" and name.startswith("StopSignalOfAnAgentStep."):
+            continue  # that case is skipped on Windows, and its skip reason says why
+        with test.subTest(defect=description), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            planted = planted_module(old, new, tmp)
+            result = unittest.TestResult()
+            with unittest.mock.patch.object(THIS, "claude_cli", planted), \
+                    unittest.mock.patch.object(THIS, "TIME_ONLY", SPLIT_TIME_ONLY.get(description, "")):
+                unittest.defaultTestLoader.loadTestsFromName(name, THIS).run(result)
+            test.assertEqual(result.testsRun, 1, name)
+            test.assertTrue(result.failures or result.errors, f"the planted defect '{description}' passed {name}")
+
+
 class PlantedRunnerDefects(unittest.TestCase):
     """Each plant puts one defect in a copy of claude_cli.py and runs the test that must catch it against the copy."""
 
@@ -4760,18 +4789,13 @@ class PlantedRunnerDefects(unittest.TestCase):
         names = [p[0] for p in RUNNER_PLANTS]
         self.assertEqual(len(names), len(set(names)))
 
-    def test_each_plant_fails_the_test_it_names(self):
-        for description, old, new, test in RUNNER_PLANTS:
-            if os.name == "nt" and test.startswith("StopSignalOfAnAgentStep."):
-                continue  # that case is skipped on Windows, and its skip reason says why
-            with self.subTest(defect=description), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-                planted = planted_module(old, new, tmp)
-                result = unittest.TestResult()
-                with unittest.mock.patch.object(THIS, "claude_cli", planted), \
-                        unittest.mock.patch.object(THIS, "TIME_ONLY", SPLIT_TIME_ONLY.get(description, "")):
-                    unittest.defaultTestLoader.loadTestsFromName(test, THIS).run(result)
-                self.assertEqual(result.testsRun, 1, test)
-                self.assertTrue(result.failures or result.errors, f"the planted defect '{description}' passed {test}")
+    def test_the_plants_files_are_the_parts_one_to_the_last_once_each_and_run_every_runner_plant_once(self):
+        numbers = sorted(int(found.group(1)) for found in (PLANT_FILE.fullmatch(p.name) for p in HERE.iterdir()) if found)
+        self.assertEqual(numbers, list(range(1, PLANT_PARTS + 1)))
+        ran = [plant for k in range(1, PLANT_PARTS + 1) for plant in plants_of_part(HERE / f"test_claude_cli_plants_{k}.py")]
+        self.assertEqual(len(ran), len(RUNNER_PLANTS))
+        self.assertEqual(sorted(map(id, ran)), sorted(map(id, RUNNER_PLANTS)))
+        self.assertEqual(plants_of_part(HERE / "test_claude_cli_plants_x.py"), [])
 
 
 if __name__ == "__main__":

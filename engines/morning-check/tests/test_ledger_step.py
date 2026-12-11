@@ -2207,11 +2207,9 @@ class PlantedDefects(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
         self.assertEqual(len(DEFECTS), 124)  # 107 on main before this branch, 6 of change review, 3 of the n8n on-call part, 2 of GW33, 5 of report_outcomes, 1 of #123
 
-    def test_the_plants_files_beside_this_one_are_the_parts_one_to_the_last_once_each(self):
+    def test_the_plants_files_are_the_parts_one_to_the_last_once_each_and_run_every_planted_defect_once(self):
         numbers = sorted(int(found.group(1)) for found in (DEFECT_FILE.fullmatch(p.name) for p in HERE.iterdir()) if found)
         self.assertEqual(numbers, list(range(1, DEFECT_PARTS + 1)))
-
-    def test_the_parts_run_every_planted_defect_once_and_a_file_that_is_no_part_runs_none(self):
         ran = [defect for k in range(1, DEFECT_PARTS + 1) for defect in defects_of_part(HERE / f"test_ledger_step_plants_{k}.py")]
         self.assertEqual(len(ran), len(DEFECTS))
         self.assertEqual(sorted(map(id, ran)), sorted(map(id, DEFECTS)))
