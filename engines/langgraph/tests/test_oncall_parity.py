@@ -99,8 +99,10 @@ def run_graph(env, ledger, execution_id, module, seen, timed_out=()):
 
     def step(name, body, tries=1):
         if name in timed_out:
-            # the held step reads its whole body from stdin before it waits, as a step that takes its input does. The runner's limit
-            # (proc.communicate with a timeout) holds either way: a step that never reads stdin is killed at the limit too (PR 329 L1)
+            # the held step reads its whole body from stdin before it waits, as a step that takes its input does. On Linux the runner's
+            # limit (proc.communicate with a timeout) kills a step that never reads its body too, whatever the size. On Windows a body
+            # over the pipe's buffer (check-input's) that is never read leaves the runner's write blocked and no 504 comes, so the read
+            # keeps this case the same on both (PR 329 L1; the Windows hang seen on the lab runner with a 70 KB body)
             held = {**env["steps"][name], "command": ["python", "-c", "import sys, threading; sys.stdin.buffer.read(); threading.Event().wait()"],
                     "timeout_seconds": 1}
             http_status, doc = d.step_runner.run_step(held, name, json.dumps(body).encode("utf-8"), d.ROOT,
