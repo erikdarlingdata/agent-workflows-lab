@@ -1,0 +1,18 @@
+{
+  "description": "A brief composed at half past midnight local time of year 1 with an offset of -05:00 is 05:30 in UTC, so the hour before it is a time. The hour is taken off the UTC time and not the local time (#123, PR 297).",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c3200000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "0001-01-01T00:30:00-05:00",
+        "request": {"id": "c3200000-0000-0000-0000-000000000001", "server": "test-server-1", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 1},
+        "alerts": [],
+        "findings": []
+      }
+    }
+  },
+  "expect": {"status": "ok", "finding": {"window_start": "0001-01-01T04:30:00Z", "window_end": "0001-01-01T00:30:00-05:00"}}
+}

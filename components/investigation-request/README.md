@@ -11,7 +11,7 @@ Two fixed steps for the on-call flow: `pick` takes the oldest open investigation
 | Changes | Nothing. The step reads its input and writes its output. The claim itself is a call of the workflow (`claim_investigation_request`, made by a fixed step and never by the agent), not of this step. |
 | Permissions | None. The step holds no token and makes no call. |
 | Time limit | None. The step is a pure function of its input and reads no clock: the window of the finding comes from the time that the brief was composed. |
-| Test | `python components/investigation-request/test_request.py`. It runs every case in `cases/`, checks the cut with briefs built in code, and plants 44 defects one at a time. Each planted defect must fail a check. |
+| Test | `python components/investigation-request/test_request.py`. It runs every case in `cases/`, checks the cut with briefs built in code, and plants 45 defects one at a time. Each planted defect must fail a check. |
 
 ## Lesson
 

@@ -244,7 +244,8 @@ def cut_brief(brief, limit):
 def window_start_text(start):
     """The start of the window in UTC, with the fraction of a second when there is one."""
     start = start.astimezone(timezone.utc)
-    return start.strftime("%Y-%m-%dT%H:%M:%S") + (f".{start.microsecond:06d}" if start.microsecond else "") + "Z"
+    # strftime("%Y") writes a year below 1000 with no leading zeros on Linux, so the year is written by hand (#123, PR 297).
+    return f"{start.year:04d}" + start.strftime("-%m-%dT%H:%M:%S") + (f".{start.microsecond:06d}" if start.microsecond else "") + "Z"
 
 
 def finding_kind(request):
@@ -284,9 +285,11 @@ def to_finding(doc):
     window_end = parse_time(brief.get("composed_at"), "claim.brief.composed_at")
     window_end_text = brief["composed_at"]
     try:
-        window_start = window_start_text(window_end - timedelta(hours=WINDOW_HOURS))
+        # The hour is taken off the UTC time. Taken off the local time, an offset of -05:00 near the start of year 1 would
+        # overflow though the hour before it in UTC is a time (#123, PR 297).
+        window_start = window_start_text(window_end.astimezone(timezone.utc) - timedelta(hours=WINDOW_HOURS))
     except OverflowError:
-        # composed_at in the first hour of year 1: parse_time accepts it, and the hour before it is not a time (#123, PR 138).
+        # composed_at in the first hour of year 1 in UTC: parse_time accepts it, and the hour before it is not a time (#123, PR 138).
         raise InputProblem("claim.brief.composed_at is too early: the hour before it is not a time") from None
 
     kept, omitted = cut_brief(brief, limit)
