@@ -94,6 +94,9 @@ def case_problems(case, output):
             got = picked.get("request_id") if isinstance(picked, dict) else None
             if got != expect["request_id"]:
                 problems.append(f"request_id is {got!r}, expected {expect['request_id']!r}")
+        # The picked row is passed through as Lite wrote it, whatever fields it has.
+        if "request" in expect and picked != expect["request"]:
+            problems.append(f"request is {picked!r}, expected {expect['request']!r}")
         return problems
 
     finding, page = output.get("finding"), output.get("page")

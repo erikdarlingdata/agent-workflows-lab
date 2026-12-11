@@ -35,7 +35,8 @@ DEFAULT_MAX_BRIEF_BYTES = 8192
 WINDOW_HOURS = 1
 DEADLOCK_METRIC = "Deadlocks Detected"
 
-TIME_PATTERN = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:[0-5]\d)$")
+# \Z and re.ASCII: `$` also matches before a trailing newline, and `\d` matches the digits of other scripts (#123, PR 138).
+TIME_PATTERN = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:[0-5]\d)\Z", re.ASCII)
 
 
 class InputProblem(Exception):
@@ -53,12 +54,13 @@ def parse_time(value, where):
     if not match:
         raise InputProblem(f"{where} is not an ISO 8601 time with a UTC offset")
     year, month, day, hour, minute, second, fraction, offset = match.groups()
-    if offset == "Z":
-        zone = timezone.utc
-    else:
-        sign = 1 if offset[0] == "+" else -1
-        zone = timezone(sign * timedelta(hours=int(offset[1:3]), minutes=int(offset[4:6])))
     try:
+        # The zone is built inside the try: an offset of +24:00 or more raises ValueError here (#123, PR 138).
+        if offset == "Z":
+            zone = timezone.utc
+        else:
+            sign = 1 if offset[0] == "+" else -1
+            zone = timezone(sign * timedelta(hours=int(offset[1:3]), minutes=int(offset[4:6])))
         parsed = datetime(
             int(year), int(month), int(day), int(hour), int(minute), int(second),
             int((fraction or "0")[:6].ljust(6, "0")), tzinfo=zone,
@@ -67,6 +69,14 @@ def parse_time(value, where):
     except (ValueError, OverflowError):
         raise InputProblem(f"{where} is not a time") from None
     return parsed
+
+
+def finer_than_microseconds(value):
+    """The digits of the fraction past the sixth, without trailing zeros. Lite writes seven digits, and parse_time cuts to six,
+    so two times that differ in the seventh would tie. Compared as text these digits order as the fraction does (#123, PR 138).
+    `value` has been read by parse_time already."""
+    fraction = TIME_PATTERN.match(value).group(7) or ""
+    return fraction[6:].rstrip("0")
 
 
 def is_name(value):
@@ -168,21 +178,25 @@ def pick(doc):
             if not is_name(row.get("request_id")):
                 raise InputProblem(f"{where}.request_id is missing or not a name")
             opened_at = parse_time(row.get("opened_at"), f"{where}.opened_at")
-            candidates.append((opened_at.astimezone(timezone.utc), row["request_id"], row))
+            candidates.append(((opened_at.astimezone(timezone.utc), finer_than_microseconds(row["opened_at"])), row["request_id"], row))
 
     reasons = []
     if skipped_state:
         reasons.append(f"{skipped_state} request(s) skipped because their state is not open")
     if skipped_family:
         reasons.append(f"{skipped_family} request(s) skipped because their family is not one of {', '.join(families)}")
+    if any(answer.get("truncated") is True for answer in answers):
+        # Lite lists the newest first and drops the oldest past its limit, so an older open request may be missing here. This
+        # holds for an empty pick too (#123, PR 138): the open request may be the one that the limit cut off.
+        truncated = ["a list was truncated, so an older open request may exist that the answers do not show"]
+    else:
+        truncated = []
     if not candidates:
-        return result("empty", ["no open request of " + ", ".join(families)] + reasons, False, "no_request", lite_status, request=None)
+        return result("empty", ["no open request of " + ", ".join(families)] + reasons + truncated, False, "no_request", lite_status, request=None)
 
     opened_at, request_id, row = oldest_first(candidates)[0]
     reasons.insert(0, f"picked {request_id}, opened at {row['opened_at']}, the oldest of {len(candidates)} open request(s)")
-    if any(answer.get("truncated") is True for answer in answers):
-        # Lite lists the newest first and drops the oldest past its limit, so an older open request may be missing here.
-        reasons.append("a list was truncated, so an older open request may exist that the answers do not show")
+    reasons += truncated
     return result("ok", reasons, True, None, lite_status, request=row)
 
 
@@ -269,7 +283,11 @@ def to_finding(doc):
     # the claim time: lease_until is the claim time plus the lease. The step reads no clock.
     window_end = parse_time(brief.get("composed_at"), "claim.brief.composed_at")
     window_end_text = brief["composed_at"]
-    window_start = window_start_text(window_end - timedelta(hours=WINDOW_HOURS))
+    try:
+        window_start = window_start_text(window_end - timedelta(hours=WINDOW_HOURS))
+    except OverflowError:
+        # composed_at in the first hour of year 1: parse_time accepts it, and the hour before it is not a time (#123, PR 138).
+        raise InputProblem("claim.brief.composed_at is too early: the hour before it is not a time") from None
 
     kept, omitted = cut_brief(brief, limit)
     display_name = request.get("display_name")

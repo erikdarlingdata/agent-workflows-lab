@@ -1,0 +1,32 @@
+{
+  "description": "A truncated list with no open request still says that an older open request may be missing, because the limit cut the oldest first (#123, PR 138).",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 1,
+        "truncated": true,
+        "requests": [
+          {
+            "request_id": "a1000000-0000-0000-0000-000000000001",
+            "family": "blocking",
+            "state": "claimed",
+            "opened_at": "2026-01-15T10:00:00Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
+  },
+  "expect": {
+    "status": "empty",
+    "outcome": "no_request",
+    "request_id": null,
+    "reasons_contain": [
+      "was truncated"
+    ]
+  }
+}
