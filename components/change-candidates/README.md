@@ -67,7 +67,7 @@ A set is the rows of one source with one `change_time` (the same instant, howeve
 
 The time of a set decides before its placement: a trace flag set from 6 hours ago is `too_recent` and waits, and one from 40 hours ago is `too_old`. The design lists `ready` as T from `as_of` minus 24 hours to `as_of` minus 12 hours, and `too_recent` as T plus 12 hours 15 minutes after `as_of`. The two overlap for T from 12 hours 15 minutes to 12 hours before `as_of`, and the step gives that range to `too_recent`, because a set never passes before its settle time.
 
-A server row whose `old_value_in_use` equals its `new_value_in_use`, both known numbers, is skipped: only its configured value changed, and a value that is not in use has not changed anything. A `null` on either side is not a known value, so a row with `null` before and after is a change and joins its set. It is listed in `skipped` (`source`, `change_time`, `configuration_name`, `value_in_use`, `reason`) and joins no set, so it is not part of the key of the set it shares a time with.
+A server row whose `old_value_in_use` equals its `new_value_in_use`, both known numbers, is skipped: only its configured value changed, and a value that is not in use has not changed anything. A `null` on either side is not a known value, so a row with `null` before and after is a change and joins its set. A skipped row is listed in `skipped` (`source`, `change_time`, `configuration_name`, `value_in_use`, `reason`) and joins no set, so it is not part of the key of the set it shares a time with.
 
 The windows of a set, as ISO 8601 UTC times with a `Z`:
 

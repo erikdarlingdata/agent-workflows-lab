@@ -133,46 +133,64 @@ def check_tools(doc):
     return problems
 
 
+def _obj(parent, key):
+    """parent[key] when it is an object, else {}: a null or number there is a problem the checks below name, not a crash (#123)."""
+    value = parent.get(key) if isinstance(parent, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _list(parent, key):
+    """parent[key] when it is a list, else []."""
+    value = parent.get(key) if isinstance(parent, dict) else None
+    return value if isinstance(value, list) else []
+
+
+def _sorted_enum(parent):
+    """The enum of a schema node, sorted by text so a null or number inside it cannot break the sort (#123)."""
+    return sorted(map(repr, _list(parent, "enum")))
+
+
 def check_schema(schema):
     """Returns a list of problems with a parsed schema.json."""
     problems = []
     if not isinstance(schema, dict) or schema.get("type") != "object":
         return ["schema.json must describe an object"]
-    props = schema.get("properties", {})
-    required = schema.get("required", [])
+    props = _obj(schema, "properties")
+    required = _list(schema, "required")
     for key in SCHEMA_REQUIRED:
         if key not in props:
             problems.append(f"schema has no property '{key}'")
         if key not in required:
             problems.append(f"schema does not require '{key}'")
-    status = props.get("status", {})
-    if sorted(status.get("enum", [])) != sorted(STATUS_WORDS):
+    status = _obj(props, "status")
+    if _sorted_enum(status) != sorted(map(repr, STATUS_WORDS)):
         problems.append(f"status must allow exactly {STATUS_WORDS}, not {status.get('enum')}")
-    cnc = props.get("could_not_check", {}).get("items", {})
+    cnc = _obj(_obj(props, "could_not_check"), "items")
     for key in ("part", "tool_status"):
-        if key not in cnc.get("properties", {}) or key not in cnc.get("required", []):
+        if key not in _obj(cnc, "properties") or key not in _list(cnc, "required"):
             problems.append(f"a could_not_check item must have and require '{key}'")
     if cnc.get("additionalProperties") is not False:
         problems.append("a could_not_check item must not allow other properties")
-    tool_status = cnc.get("properties", {}).get("tool_status", {})
-    if sorted(tool_status.get("enum", [])) != sorted(TOOL_STATUS_WORDS):
+    tool_status = _obj(_obj(cnc, "properties"), "tool_status")
+    if _sorted_enum(tool_status) != sorted(map(repr, TOOL_STATUS_WORDS)):
         problems.append(f"could_not_check tool_status must allow exactly {TOOL_STATUS_WORDS}, not {tool_status.get('enum')}")
     if "proposed_fix" not in props:
         problems.append("schema has no property 'proposed_fix'")
     if "proposed_fix" in required:
         problems.append("proposed_fix must be optional")
-    fix = props.get("proposed_fix", {})
+    fix = _obj(props, "proposed_fix")
     for key in FIX_REQUIRED:
-        if key not in fix.get("properties", {}) or key not in fix.get("required", []):
+        if key not in _obj(fix, "properties") or key not in _list(fix, "required"):
             problems.append(f"proposed_fix must have and require '{key}'")
     # #128: the verdict of an alert finding. Optional, so the output of the morning check (no source) is unchanged.
-    if sorted(props.get("verdict", {}).get("enum", [])) != sorted(VERDICT_WORDS):
-        problems.append(f"verdict must allow exactly {VERDICT_WORDS}, not {props.get('verdict', {}).get('enum')}")
+    verdict = _obj(props, "verdict")
+    if _sorted_enum(verdict) != sorted(map(repr, VERDICT_WORDS)):
+        problems.append(f"verdict must allow exactly {VERDICT_WORDS}, not {verdict.get('enum')}")
     if "verdict" in required:
         problems.append("verdict must be optional")
-    item = props.get("evidence", {}).get("items", {})
+    item = _obj(_obj(props, "evidence"), "items")
     for key in ("tool", "field", "value"):
-        if key not in item.get("properties", {}) or key not in item.get("required", []):
+        if key not in _obj(item, "properties") or key not in _list(item, "required"):
             problems.append(f"an evidence item must have and require '{key}'")
     if item.get("additionalProperties") is not False:
         problems.append("an evidence item must not allow other properties")

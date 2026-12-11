@@ -28,7 +28,7 @@ CASES_DIR = os.path.join(HERE, "cases")
 STEP = os.path.join(HERE, "change_candidates.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass.
-MIN_CASES = 54
+MIN_CASES = 57
 
 
 def load_cases():
@@ -163,7 +163,8 @@ def constant_problems():
     """NaN, Infinity and -Infinity in the input stop the work with precondition: they are not JSON, and a row that held one would
     be written back as text that no JSON parser reads."""
     problems = []
-    for constant in ("NaN", "Infinity", "-Infinity"):
+    # #123: a number that overflows a float is read as Infinity by json, and is no more JSON than the constant.
+    for constant in ("NaN", "Infinity", "-Infinity", "1e999", "-1e999", "1E400"):
         doc = json.loads(json.dumps(CASE_INPUTS["ready-server-change.json"]))
         doc["answers"]["server_config"]["changes"][0]["note"] = "@@"
         stdout = io.StringIO()
@@ -171,12 +172,35 @@ def constant_problems():
         output = json.loads(stdout.getvalue())
         if (code, output.get("status"), output.get("continue")) != (1, "precondition", False):
             problems.append(f"a row holding {constant} gives exit {code}, status {output.get('status')!r}, continue {output.get('continue')!r}")
+    # A number that fits a float still reads, so the refusal is of the overflow only.
+    doc = json.loads(json.dumps(CASE_INPUTS["ready-server-change.json"]))
+    doc["answers"]["server_config"]["changes"][0]["note"] = "@@"
+    stdout = io.StringIO()
+    code = cc.main(["change_candidates.py"], io.StringIO(json.dumps(doc).replace('"@@"', "1.5e300")), stdout)
+    if (code, json.loads(stdout.getvalue()).get("status")) != (0, "ok"):
+        problems.append(f"a row holding 1.5e300 gives exit {code}, status {json.loads(stdout.getvalue()).get('status')!r}")
+    return problems
+
+
+def capped_problems():
+    """#123: a stop lists at most MAX_MESSAGES problems and then one line that counts the rest. Exactly 50 problems have no
+    trailer, 51 have 50 and a trailer that says 1 more, 60 say 10 more."""
+    problems = []
+    for count, shown_count, trailer in ((50, 50, None), (51, 50, "1 more problem(s) not shown"), (60, 50, "10 more problem(s) not shown")):
+        doc = json.loads(json.dumps(CASE_INPUTS["ready-server-change.json"]))
+        doc["answers"]["trace_flags"] = {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z",
+                                         "window_truncated": False, "truncation_note": None,
+                                         "changes": [{"change_time": "2026-03-09T20:00:00.0000000", "trace_flag": "x"} for _ in range(count)]}
+        reasons = cc.evaluate(doc)["reasons"]
+        expected = shown_count + (1 if trailer else 0)
+        if len(reasons) != expected or (trailer and reasons[-1] != trailer) or (not trailer and "more problem" in reasons[-1]):
+            problems.append(f"{count} problems give {len(reasons)} reason(s) ending {reasons[-1:]!r}, expected {expected} ending {trailer!r}")
     return problems
 
 
 def all_problems():
     return (run_cases(cc) + [("crash", p) for p in crash_problems()] + [("depth", p) for p in depth_problems()]
-            + [("constants", p) for p in constant_problems()])
+            + [("constants", p) for p in constant_problems()] + [("capped", p) for p in capped_problems()])
 
 
 # ---- the planted defects. Each replaces one rule of the module, for the length of one check.
@@ -331,6 +355,11 @@ def gate_word_believed(doc, problems):
     return ORIGINAL["read_gate"](doc, problems)
 
 
+def skip_null_on_either_side(source, row):
+    old, new = row["raw"].get("old_value_in_use"), row["raw"].get("new_value_in_use")
+    return source == "server_config" and (old is None or new is None or old == new)
+
+
 def skipped_without_value(source, rows, skipped):
     groups = ORIGINAL["group_rows"](source, rows, skipped)
     for entry in skipped:
@@ -440,6 +469,11 @@ DEFECTS = [
     ("window_hours 0 is accepted", "read_run", zero_hours_accepted),
     ("a gate status that is not a status word is believed", "read_gate", gate_word_believed),
     ("a skipped entry loses its value_in_use", "group_rows", skipped_without_value),
+    ("a number that overflows a float is read", "refuse_overflow", float),
+    ("a row with a null on one side is skipped", "is_unchanged", skip_null_on_either_side),
+    ("parse_floor cuts the fraction instead of rounding it up", "parse_floor", lambda value: cc.parse_time(value, require_offset=False)),
+    ("MAX_MESSAGES is one short", "MAX_MESSAGES", 49),
+    ("MAX_MESSAGES is one over", "MAX_MESSAGES", 51),
     ("a previous capture equal to the change time is refused", "previous_is_after",
      lambda previous, change_time: previous is not None and previous >= change_time),
 ]
@@ -472,7 +506,7 @@ class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defects_are_all_named_once(self):
         names = [description for description, _, _ in DEFECTS]
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(len(DEFECTS), 76)
+        self.assertEqual(len(DEFECTS), 81)
 
     def test_every_planted_defect_names_a_rule_of_the_module(self):
         for description, target, _ in DEFECTS:

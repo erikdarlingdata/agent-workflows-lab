@@ -1,0 +1,13 @@
+{
+  "description": "An empty answer for database_config that has no hints object (#123). The window notice of an empty answer lives under hints, so the answer cannot be read and the run stops with precondition. The one reason names answers.database_config.hints, so the workflow sees which answer is wrong.",
+  "input": {
+    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "database_config": {"status": "empty", "message": "none"},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "precondition", "continue": false, "outcome": "changes_not_watched", "sets": [], "reason_count": 1,
+    "reasons_contain": ["answers.database_config.hints must be an object"]}
+}

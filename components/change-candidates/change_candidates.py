@@ -9,6 +9,7 @@ Each rule is a small function or a constant, so that the test can plant a defect
 """
 import hashlib
 import json
+import math
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -421,7 +422,9 @@ def evaluate(doc):
         return stop_document("precondition", problems, server)
 
     # A read that does not reach back to the window start leaves changes in the missing hours unseen: unavailable, never no_change.
-    window_start = as_of - timedelta(hours=hours)
+    # The window start rounds up, as an effective_start does (parse_floor). as_of is cut to 6 digits, so a store that starts at as_of
+    # minus the window, written with a 7th digit that is not 0, would read as 1 microsecond late and stop the run (#123).
+    window_start = parse_floor(doc["as_of"]) - timedelta(hours=hours)
     cut_short = {source: truncation_of(notice, window_start) for source, notice in read_notices.items() if notice is not None}
     cut_short = {source: why for source, why in cut_short.items() if why}
     dropped = dropped_sources(read_status)
@@ -477,6 +480,15 @@ def refuse_constant(name):
     raise ValueError(f"{name} is not JSON")
 
 
+def refuse_overflow(text):
+    """A number that overflows a float (1e999) is read as Infinity, which is no more JSON than the constant is, and the row that
+    held it would be written back as text that no JSON parser reads (#123)."""
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(f"{text} is too large to read")
+    return number
+
+
 def parser_failure(error):
     if isinstance(error, RecursionError):
         return TOO_DEEP
@@ -498,7 +510,7 @@ def main(argv=None, stdin=None, stdout=None):
             else:
                 data = stdin.buffer.read() if hasattr(stdin, "buffer") else stdin.read()
             try:
-                doc = json.loads(decode(data), parse_constant=refuse_constant)
+                doc = json.loads(decode(data), parse_constant=refuse_constant, parse_float=refuse_overflow)
             except (ValueError, RecursionError) as error:
                 output = stop_document("precondition", [parser_failure(error)])
             else:

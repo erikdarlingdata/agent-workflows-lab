@@ -270,6 +270,36 @@ class PlantedSchemaDefects(unittest.TestCase):
                 self.assertTrue(check_tools.check_schema(schema), f"{plant.__name__} passed")
 
 
+class SchemaWithTheWrongShape(unittest.TestCase):
+    """#123: a null, a number or a list where the schema needs an object or a list is a problem, not a crash."""
+
+    def test_a_wrong_shape_returns_problems_and_does_not_raise(self):
+        paths = (
+            ("properties", "verdict"), ("properties", "verdict", "enum"),
+            ("properties", "status"), ("properties", "status", "enum"),
+            ("properties", "could_not_check", "items", "properties", "tool_status"),
+            ("properties", "could_not_check", "items", "properties", "tool_status", "enum"),
+            ("properties", "could_not_check", "items", "properties"), ("properties", "could_not_check", "items", "required"),
+            ("properties", "proposed_fix"), ("properties", "proposed_fix", "properties"), ("properties", "proposed_fix", "required"),
+            ("properties", "evidence"), ("properties", "evidence", "items"), ("properties", "evidence", "items", "required"),
+            ("properties",), ("required",),
+        )
+        for path in paths:
+            for bad in (None, 7, "text", [None, 3, {}]):
+                with self.subTest(path=".".join(path), bad=repr(bad)):
+                    schema = load("schema.json")
+                    node = schema
+                    for key in path[:-1]:
+                        node = node[key]
+                    node[path[-1]] = bad
+                    self.assertTrue(check_tools.check_schema(schema))
+
+    def test_a_null_inside_an_enum_is_a_problem(self):
+        schema = load("schema.json")
+        schema["properties"]["verdict"]["enum"].append(None)
+        self.assertTrue(check_tools.check_schema(schema))
+
+
 class PlantedLimitsDefects(unittest.TestCase):
     GOOD = {"max_cost_usd": 0.5, "max_minutes": 5, "max_tool_calls": 6}
 
