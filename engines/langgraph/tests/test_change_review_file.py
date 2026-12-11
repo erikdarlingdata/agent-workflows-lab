@@ -37,6 +37,9 @@ The schedule path (CR5 on #147), which the driver has not: the noted night throu
 the outside scheduler writes it. The run window answers started_by schedule and scheduled_for the start of the hour of the run's
 clock, and start_run sends both.
 
+The attempts of each set in the state (CR7): the noted night through the file, and the `sets` of the interpreter's final state hold the
+claim's answer with the attempts that it gave, equal to the claim's own answer and to the attempts that the note step got.
+
 FILE_PLANTS are defects of the file, each a text change of workflows/change-review.json run in place of the file. The named case must
 fail through the planted file, and its row must differ from the row of the file as it is. Every check prints `FLAG <name> PASS|FAIL`
 (no colon in a name: tools/ci_select.py counts those lines), and the test exits 1 on any FAIL.
@@ -166,7 +169,7 @@ class FileFlow:
         self.STEP_OF = {e["id"]: e["step"] for e in d.entries_of(self.doc).values() if "step" in e}
         self.INITIAL = {"request": {"window_end": d.lite_replay_as_of(),
                                     "change_log_collectors": d.cr.load_config()["change_log_collectors"], **(request or {})}}
-        self.thread = self.stopped_line = self.ledger = None
+        self.thread = self.stopped_line = self.ledger = self.values = None
 
     def build_graph(self, step, lite, thread_id):
         self.thread, self.stopped_line = thread_id, None
@@ -250,7 +253,8 @@ def run_graph(env, ledger, execution_id, flow, seen):
             graph.invoke(flow.INITIAL, config, durability="sync")
         except mc.StepStopped as e:  # the interpreter ends a failure stop with a stopped line (exit 1)
             flow.stopped_line = str(e)
-        end = flow.run_end(graph.get_state(config).values)
+        flow.values = graph.get_state(config).values  # the final state, for the attempts check
+        end = flow.run_end(flow.values)
     seen[:] = order
     return {"calls": calls, **end}
 
@@ -360,6 +364,25 @@ def schedule_problem():
     return order_problem(seen)
 
 
+def attempts_problem(flow):
+    """CR7: the noted night through the file; the `sets` of the interpreter's final state hold, for each claimed set, the claim's
+    answer with its attempts, equal to what the claim answered and to what the note step got. The problem, or None."""
+    row, _ = play(d.CASES[0], flow)
+    records = (flow.values or {}).get("sets")
+    claimed = [(c["body"]["change_key"], (c["answer"] or {}).get("attempts")) for c in row["calls"] if c["step"] == "change-review-claim"]
+    noted = [(c["body"]["change_key"], c["body"].get("attempts")) for c in row["calls"] if c["step"] == "change-review-write-note"]
+    if not isinstance(records, list) or not records:
+        return f"the final state has no sets: {json.dumps(records)[:200]}"
+    kept = [(r["set"]["set"]["change_key"], ((r.get("claim") or {}).get("output") or {}).get("attempts"))
+            for r in records if r.get("claim") is not None]
+    if any(attempts is None for _, attempts in kept):
+        return f"the final state's claimed sets have no attempts: {json.dumps(kept)[:200]}"
+    if claimed != [(next(c["body"]["change_key"] for c in FIXTURE["cases"]["noted"]["calls"] if c["step"] == "change-review-claim"), 1)] \
+            or kept != claimed or noted != claimed:
+        return f"attempts: claim {claimed}, note step {noted}, final state {kept}"
+    return None
+
+
 # name -> ([(text of workflows/change-review.json, its planted text), ...], the case that must fail through the planted file). Most
 # are the driver's FLOW plants (flow_driver.flow_of) written as text changes of the file.
 FILE_PLANTS = {
@@ -462,6 +485,9 @@ def main(argv):
             problem = schedule_problem()
             flags.append(("schedule noted", problem is None,
                           problem or "trigger schedule, started_by schedule and scheduled_for to start_run"))
+            problem = attempts_problem(flow)
+            flags.append(("state attempts", problem is None,
+                          problem or "each claimed set of the final state holds the attempts of its claim"))
     for name, ok, detail in flags:
         print(f"FLAG {name} {'PASS' if ok else 'FAIL'}" + (f" ({detail[:400]})" if detail else ""))
     failed = sum(1 for _, ok, _ in flags if not ok)
