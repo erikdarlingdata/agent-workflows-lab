@@ -184,6 +184,7 @@ def write_note(doc, note_dir=None):
     texts = {"md": markdown if markdown.endswith("\n") else markdown + "\n",
              "json": json.dumps(float_figures(note), indent=2, ensure_ascii=True) + "\n"}
     shown = {"md": str(paths["md"].name), "json": str(paths["json"].name)}
+    removed = None
     try:
         if doc.get("already_done"):
             return cr.result("ok", True, "already_noted", server=server, change_key=key, written=[], paths=shown,
@@ -193,7 +194,9 @@ def write_note(doc, note_dir=None):
                              reasons=["both files of the note are there, so nothing was written"])
         lone = lone_file_reason(paths)
         if lone is not None:
+            there = [p.name for p in paths.values() if p.exists()]
             remove_lone_file(paths)
+            removed = there[0]
         placed = settle(paths, texts)
     except FileLeft as e:
         return cr.result("error", False, "write_left_file", server=server, change_key=key, written=[e.name], paths=shown,
@@ -201,7 +204,12 @@ def write_note(doc, note_dir=None):
                                   f"until the stale limit, and then the next run finds {e.name} alone and writes the pair again"])
     except OSError as e:
         return cr.result("error", False, "write_failed", server=server, change_key=key, written=[], paths=shown,
-                         reasons=[f"a file of the note could not be written: {e.__class__.__name__}: {mc.shown(e, 200)}"])
+                         reasons=[f"a file of the note could not be written: {e.__class__.__name__}: {mc.shown(e, 200)}",
+                                  # L1 of the review of PR 308: the lone file was removed before the write, and a failed write puts
+                                  # nothing back, so the reader needs to be told the file is gone.
+                                  *([f"{removed}, the only file of the note that was there, was removed before the write, and it is not "
+                                     f"put back: no file of the note is there now, and the next call writes the pair again"]
+                                    if removed else [])])
     return cr.result("ok", True, "noted", server=server, change_key=key, written=placed, paths=shown,
                      reasons=[f"wrote {', '.join(placed)}", *([lone] if lone else [])])
 
