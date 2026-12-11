@@ -64,9 +64,9 @@ NOW_IN_LEDGER = {
     "scheduled_for": "$now is the clock, not a schedule time: give $run_at or a path to the time the run was due",
     "started_by": "$now is the clock, not a starter: give a path to schedule, manual or retry, the words the ledger step takes, "
                   "such as window.output.started_by",
-    # An effect key (#341): $now fits VALUE_RULE, but each engine reads the clock again at begin_step, on a pick-up after an around
-    # stop and at finish_step, so the key differs between them and the effect can run twice.
-    "effect": "$now is a reading of the clock, and each engine reads it again at begin_step, on a pick-up and at finish_step, so the "
+    # An effect key (#341): $now fits VALUE_RULE, but LangGraph reads the clock again on a pick-up after an around stop and n8n builds
+    # the key twice (begin_step and finish_step), so the key differs and the effect can run twice. Windmill refuses it at build.
+    "effect": "$now is a reading of the clock, and an engine can read it again on a pick-up or at finish_step, so the "
               "effect gets another key and can run twice: give a $ value such as $run_at, a field of a step's output or $run.<key>",
 }
 # The $ values that ledger_step takes in each role (#341), from its own rules in engines/morning-check/ledger_step.py. Every other

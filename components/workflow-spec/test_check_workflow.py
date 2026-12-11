@@ -57,7 +57,7 @@ LEDGER_FITS = {
     "effect-in-loop": "Read a field of a step's output (name.output.field), a text field of the item inside the loop (for example s.id), "
                       "$run.<key>, $engine, $execution_id, $run_key or $run_at instead",
 }
-NOW_AS_EFFECT_KEY = ("$now is a reading of the clock, and each engine reads it again at begin_step, on a pick-up and at finish_step, "
+NOW_AS_EFFECT_KEY = ("$now is a reading of the clock, and an engine can read it again on a pick-up or at finish_step, "
                      "so the effect gets another key and can run twice: give a $ value such as $run_at, a field of a step's output "
                      "or $run.<key>")
 
