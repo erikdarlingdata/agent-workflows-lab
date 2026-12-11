@@ -65,7 +65,9 @@ sys.path.insert(0, str(ROOT / "components" / "workflow-spec"))
 import check_workflow  # noqa: E402  (the checker: an engine part reads a file only after it answers continue true)
 
 RUNNER_URL = "http://host.docker.internal:5199/steps/"
-# A plain webhook path: words joined by single slashes (the rule of webhook_path_problems in tests/test_generate.py)
+# A plain webhook path: words joined by single slashes. The pattern of webhook_path_problems in tests/test_generate.py, but run on the bare
+# name, where that rule runs on the whole path (the name plus the "-generated" suffix). So it also refuses a name that ends in a slash
+# ("morning/check/"), which the path rule accepts, because the suffix hides the slash. That is stricter on purpose (#123 C37.2, PR 329 L2).
 WEBHOOK_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9_-]+)*")
 # The runner's own default max_body_bytes (step_runner.DEFAULT_MAX_BODY_BYTES, and the interpreter's MAX_BODY_BYTES): a call whose
 # body is over it is not made, and the step stops with status error and outcome body_too_large (#212). A body of exactly this many
@@ -871,8 +873,9 @@ def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES, config=None):
         # the name is the webhook path, and n8n reads a parameter that starts with "=" as an expression
         raise ValueError(f"the workflow name {doc['workflow']!r} starts with '=', which n8n reads as an expression in the webhook path")
     if not WEBHOOK_PATH.fullmatch(doc["workflow"]):
-        # the checker takes any name with text in it, as the other engines do. Here the name is the head of the webhook path, and the same
-        # rule as webhook_path_problems in the tests (#123 C37.2) keeps a space, an empty part or a slash at either end out of the export
+        # the checker takes any name with text in it, as the other engines do. Here the name is the head of the webhook path, and the
+        # pattern of webhook_path_problems in the tests (#123 C37.2) keeps a space, an empty part or a slash at either end out of the export.
+        # It is run on the bare name, so a trailing slash is refused here although the path rule accepts it behind the suffix (PR 329 L2)
         raise ValueError(f"the workflow name {doc['workflow']!r} is not a plain webhook path: n8n needs words of letters, digits, '_' and '-' "
                          "joined by single slashes, the first starting with a letter or digit")
     return Builder(doc, limits or load_limits(), max_body_bytes, load_config(doc["workflow"]) if config is None else config).build()
