@@ -765,7 +765,7 @@ class RecordLogs(unittest.TestCase):
          "two-records-for-one-server-and-collector-are-a-precondition"),
         ("no collection_log: a log with none reads as a clean empty log", "given or failed_log(answer)",
          'given or {"runs": []}', "a-record-with-no-collection-log-is-a-failed-read"),
-        # #192: a failed log read says why, in the form of the hand graph (error, "the log read gave no answer: <line>").
+        # #192: a failed log read says why, in the form of step_records.failed_log (error, "the log read gave no answer: <line>").
         ("a runner refusal of the log read reads as the fixed sentence", "given or failed_log(answer)",
          'given or {"status": "error", "message": NO_LOG}', "a-runner-refusal-of-the-log-read-says-why"),
         ("a runner refusal of the log read keeps the refusal's word, error is not written", 'word = "error"',
@@ -780,12 +780,12 @@ class RecordLogs(unittest.TestCase):
          '    if line is None:\n        line = ""\n', "a-record-with-no-collection-log-is-a-failed-read"),
         ("the step's own word is written, as a precondition", 'word = "error"',
          'word = answer.get("status") if isinstance(answer, dict) and isinstance(answer.get("status"), str) else "error"',
-         "a-step-answer-with-no-collection-log-reads-as-the-hand-graph-reads-it"),
+         "a-step-answer-with-no-collection-log-is-a-failed-read-with-the-step-messages"),
         ("the step's own word is written, as empty, which reads as a clean log", 'word = "error"',
          'word = answer.get("status") if isinstance(answer, dict) and isinstance(answer.get("status"), str) else "error"',
          "an-empty-step-answer-with-no-message-is-not-a-clean-log"),
         ("only the first message of the step answer is carried", '"; ".join(lines)', "lines[0]",
-         "a-step-answer-with-no-collection-log-reads-as-the-hand-graph-reads-it"),
+         "a-step-answer-with-no-collection-log-is-a-failed-read-with-the-step-messages"),
         ("the last line of stderr_tail is skipped", "    if lines:\n        return lines[-1]\n", "",
          "a-step-that-wrote-no-json-gives-its-last-stderr-line"),
         ("a list that is not records is accepted",

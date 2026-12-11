@@ -7,8 +7,8 @@ engines/windmill/tests/list_servers_parity.json instead: a committed file of inp
 write for it. This file checks the function rows of the fixture against the engine's one_line and token_walked and against
 mc_common's cut_whole_escapes, and the Windmill case (ListServers.test_each_row_of_the_shared_fixture_is_read_by_the_step_as_the_fixture_says
 in engines/windmill/tests/test_morning_check_flow_list_servers.py) reads the "list_servers" rows through lite_call.py and the
-step list_servers.py, against "step_want" where a row has one, else against "want". A change to one side that the other does
-not follow fails the check of the side that did not change. The hand graph that generated the "list_servers" rows is gone (#148), so nothing here writes the file again. It
+step list_servers.py, against "want". A change to one side that the other does
+not follow fails the check of the side that did not change. Nothing here writes the file. It
 prints one FLAG line for each point and exits 1 if one fails:
 - parity-fixture-token: the token of the fixture is the one that the rows were written with.
 - parity-one_line, parity-cut_whole_escapes, parity-token_walked: each function of the fixture on its rows. The token is in
@@ -19,10 +19,10 @@ prints one FLAG line for each point and exits 1 if one fails:
   text that is a string or an object, and the answers LiteMCP reads as failed calls). morning_check.LiteMCP reads it through a
   stand-in OPENER, as the interpreter's `lite` (interpreter.build_from on workflows/morning-check.json, run in this process
   and stopped after the step morning-check-list-servers), and the real step list_servers.py reads what LiteMCP gave. The
-  step's message must be the row's "step_want", else its "want". The step cuts at 200 and writes the escapes again, so it hides
+  step's message must be the row's "want". The step cuts at 200 and writes the escapes again, so it hides
   LiteMCP's own cut at 300 and its own escapes: each isError row is also read straight from LiteMCP, whose message must be what
   mc_common.shown cuts and escapes at 300 after the token is hidden. LiteMCP is the Lite client of every real run of
-  interpreter.py, and this point is what runs it on the generated rows (the hand graph that did is gone, #148).
+  interpreter.py, and this point is what runs it on the generated rows.
 """
 
 import hashlib
@@ -153,7 +153,7 @@ def check(fixture):
         ok &= flag(f"parity-{name}", not bad and len(functions[name]) >= 40, f"{len(functions[name])} rows, differ: {bad[:3]}")
     rows = fixture["list_servers"]
     lite = [r for r in rows if r["mode"] == "lite"]
-    bad = differing([{**r, "want": r.get("step_want", r["want"])} for r in lite], lite_message)
+    bad = differing(lite, lite_message)
     # The step cuts at 200 and writes the escapes again, so LiteMCP's own cut at 300 and its own escapes are not seen through the
     # step: the isError rows are also read straight from LiteMCP's answer.
     errors = [{**r, "want": error_message(r["result"])} for r in lite if error_message(r["result"]) is not None]

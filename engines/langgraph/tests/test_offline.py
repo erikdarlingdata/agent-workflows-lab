@@ -42,7 +42,7 @@ REAL = ["morning-check-run-window", "morning-check-lite-to-gate", "collection-he
         "morning-check-write-report"]
 WORKFLOW = ROOT / "workflows" / "morning-check.json"
 # The command head of every run of the graph (ruling P9d of #148: no wrapper): the interpreter runs the workflow file. Its
-# ledger step is `run-ledger`, where the hand graph called `morning-check-run-ledger`.
+# ledger step is `run-ledger`.
 CLI = [sys.executable, str(ENGINE / "interpreter.py"), "--workflow", str(WORKFLOW)]
 LEDGER = "run-ledger"
 SERVERS = ["test-a", "test-b"]
@@ -821,8 +821,7 @@ def main():
         failed_run = calls(d)[n2:]
         (d / "fail-morning-check-write-report-with-ledger").unlink()
         _, snap, _ = graph(d, port, "state", "--thread", "nightc")
-        # The interpreter stops at its `stopped` node with "Stopped at write: ..." and the step's own line, where the hand graph
-        # said "Report not written" and stayed at write_report. The ledger call that follows the write carries the stop of the
+        # The interpreter stops at its `stopped` node with "Stopped at write: ..." and the step's own line. The ledger call that follows the write carries the stop of the
         # write, and ledger_step picks `failed` from it (ledger_calls).
         recorded = (rc5 == 1 and "Stopped at write:" in st5.get("stopped", "") and "planted crash" in st5.get("stopped", "")
                     and snap.get("next") == ["stopped"]
@@ -861,10 +860,9 @@ def main():
         fixes_file = reports / f"{key_of(NIGHTS['nighta'])}.fixes.json"
         fixes = json.loads(fixes_file.read_text(encoding="utf-8")) if fixes_file.exists() else {}
         approved = [e.get("outcome") for e in fixes.get("entries") or []] == ["approved"]
-        # The hand graph took tool_data out of each investigation before the write, and the interpreter sends the whole record of
-        # the loop item (investigation, check_input and number_check as the steps answered), so tool_data is in the write body.
-        # That is not gated here: the file's flow has no way to drop a field, so a gate would only fail
-        # on the interpreter. It is shown on the line, and the write body is larger by the tool data (#148 part 9 step 6a).
+        # The interpreter sends the whole record of the loop item (investigation, check_input and number_check as the steps
+        # answered), so tool_data is in the write body. That is not gated here: the file's flow has no way to drop a field.
+        # It is shown on the line, and the write body is larger by the tool data (#148 part 9 step 6a).
         tool_data_in_write = [bool((i["investigation"].get("output") or {}).get("tool_data")) for i in inv]
         results["report"] = (bool(window.get("run_key")) and report.get("run_key") == window.get("run_key")
                              and len(found) == 3 and [i["f"]["id"] for i in inv] == found and per_finding

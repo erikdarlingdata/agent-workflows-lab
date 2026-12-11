@@ -1,5 +1,5 @@
 """The parity test of the LangGraph on-call run, case by case: workflows/oncall.json through engines/langgraph/interpreter.py.
-The hand graph of #126 part 7 (engines/langgraph/oncall.py) is gone (#148 part 9); the reference is the driver.
+The reference is the driver.
 
     python engines/langgraph/tests/test_oncall_parity.py [--case <name>] [--plants | --plant <name>]
 

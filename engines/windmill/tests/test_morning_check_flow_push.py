@@ -335,7 +335,7 @@ class Push(unittest.TestCase):
         self.assertIn(("POST", "/api/w/lab/flows/create"), calls)
 
     def test_the_push_pushes_every_file_of_workflows_and_the_schedule_files_only(self):
-        # #148 part 9: a folder of two files gives two flows, with no hand flow in them, and the schedule of the morning
+        # #148 part 9: a folder of two files gives two flows, and the schedule of the morning
         # check only. The on-call flow is new to Windmill and gets no schedule. The plants are in PUSH_PLANTS.
         self.assertEqual(two_workflow_files_problems(self.push), [])
 
@@ -461,7 +461,7 @@ class Push(unittest.TestCase):
         source = "\n".join(path.read_text(encoding="utf-8") for path in flow_test_files())
         self.assertEqual(name_problems(source), [])
         # The plant: the timed check of the stop under the name of another check of the stop of push.py again (the flow rule
-        # stop_problems that this plant used to repeat went with the hand flow, #148 part 9).
+        # stop_problems that this plant used to repeat is gone, #148 part 9).
         planted = source.replace("def timed_stop_problems(push):", "def windows_stop_problems(push):")
         self.assertEqual(name_problems(planted), ["windows_stop_problems is defined 2 times"])
 

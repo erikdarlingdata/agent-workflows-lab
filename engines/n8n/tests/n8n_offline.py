@@ -18,7 +18,7 @@ data in one branch except the loop, retries, timeouts and `onError` (a hook answ
 `$('X').first()`, `.last()` and `.all()` take no branch or run index: they read the last run of the node.
 
 PausableRun holds a run at a Wait node and resumes it, so the approval wait of the morning check runs one answer at a time. An If
-reads its first condition only, as "boolean is true", or as "exists" (a value that is not null) when its operator says so.
+reads its first condition only, as "boolean is true".
 """
 import json
 import shutil
@@ -234,10 +234,8 @@ class Run:
             return [made]
         if kind == "if":
             test = p["conditions"]["conditions"][0]
-            # "is true" is the condition of every If but "Answer came?" of the hand export, which tests that `headers` exists: n8n's
-            # exists is a value that is not undefined or null, and the offline run gives null for undefined
-            operation = test.get("operator", {}).get("operation")
-            passes = (lambda v: v is not None) if operation == "exists" else (lambda v: v is True)
+            # "is true" is the condition of every If of the generated export
+            passes = lambda v: v is True
             true, false = [], []
             for item in items:
                 (true if passes(self.expr(test["leftValue"], item, prev)) else false).append(item)

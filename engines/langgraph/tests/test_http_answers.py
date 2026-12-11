@@ -514,7 +514,7 @@ NO_ANSWER = "the log read gave no answer: "
 # Plants of morning_check.py for the stop line of a step (#702), each on its own copy: (what it changes, [(text, its
 # replacement)]). Each must fail at least one case of log_line_cases. The collection log of a log read that gave no line is
 # written by step_records.failed_log, not by morning_check.py, so no plant of morning_check.py reaches it. The cases of
-# engines/morning-check/cases/lite_to_gate (a-step-answer-with-no-collection-log-reads-as-the-hand-graph-reads-it and the
+# engines/morning-check/cases/lite_to_gate (a-step-answer-with-no-collection-log-is-a-failed-read-with-the-step-messages and the
 # cases beside it) catch that text.
 PLANTS = [
     ("the stderr line skipped", [("    if lines:\n        return lines[-1]\n", "")], "log-line"),

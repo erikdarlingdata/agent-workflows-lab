@@ -236,7 +236,7 @@ class StandInState(TypedDict, total=False):
 
 
 def stand_in(step, lite, thread_id, resume_base=None):
-    """The `build` of these cases (the hand graph is not built, #148 part 9): one node that posts one step to the runner and
+    """The `build` of these cases: one node that posts one step to the runner and
     ends. A night that the token check let through reaches that node and is counted by the test server, as the first step of
     a real night would be."""
     def send(state):

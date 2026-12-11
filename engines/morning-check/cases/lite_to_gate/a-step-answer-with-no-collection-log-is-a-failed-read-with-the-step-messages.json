@@ -1,5 +1,5 @@
 {
- "description": "A step that stopped before it read the log answers with a status and messages and no collection_log. The failed read is written as the hand graph writes it (engines/langgraph/morning_check.py, the ruling on #192): the word error, whatever word the step answered with, and \"the log read gave no answer: \" with the messages of the step joined (#192).",
+ "description": "A step that stopped before it read the log answers with a status and messages and no collection_log. The failed read is written by step_records.failed_log (the ruling on #192): the word error, whatever word the step answered with, and \"the log read gave no answer: \" with the messages of the step joined (#192).",
  "input": {
   "server": "test-server-1",
   "window_end": "2026-01-15T06:00:00Z",

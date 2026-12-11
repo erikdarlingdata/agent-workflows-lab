@@ -57,7 +57,7 @@ WORKFLOW = t.ROOT / "workflows" / "morning-check.json"
 
 def ledger_status(body):
     """The run_status the real ledger step picks for a finish_run body: the interpreter sends the stop and the report and
-    leaves the word to ledger_step.pick_run_status (the hand graph sent the word itself)."""
+    leaves the word to ledger_step.pick_run_status."""
     sys.path.insert(0, str(t.ROOT / "engines" / "morning-check"))
     import ledger_step
     return ledger_step.pick_run_status({"stop": body.get("stop"), "report": body.get("report")}, "morning-check")[0]

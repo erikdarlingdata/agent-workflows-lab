@@ -1,5 +1,5 @@
 {
- "description": "A log answer that gave no collection_log and no message (a step that stopped without a line, and a null answer) reads as a failed read of that collector: an error word with the text the hand graph writes for a step that gave no line (the ruling on #192: one text for one answer), and no run.",
+ "description": "A log answer that gave no collection_log and no message (a step that stopped without a line, and a null answer) reads as a failed read of that collector: an error word with the text step_records.failed_log writes for a step that gave no line (the ruling on #192: one text for one answer), and no run.",
  "input": {
   "server": "test-server-1",
   "window_end": "2026-01-15T06:00:00Z",
