@@ -40,6 +40,12 @@ RULES = (
 
 # A refused file: its rule, and one text for each reason it must give. Each text is found in exactly one reason,
 # and the file gives no other reason.
+def loop_field(path):
+    """The refusal of a field read after a loop id (#325), from `reads a field of` to the advice at the end. One text for every role."""
+    return (f"{path} reads a field of each, which is a loop: its value is a list of the per-item results, "
+            f"so {path} names nothing. Read each whole instead")
+
+
 FIXTURES = {
     "file-shape": ("file-shape", [
         "file-shape: colour: is not a key of schema 1", "file-shape: report: is required and missing", "file-shape: schema: must be 1"]),
@@ -196,17 +202,25 @@ FIXTURES = {
     "unique-id--decide": ("unique-id", ["unique-id: parts[1] (decide): id decide is already used by the approval step"]),
     # #325: a field of a loop's value, as the whole body and as a key, in parts, in the do list of a later loop and in report
     "path-in--loop-field": ("path-in", [
-        "path-in: parts[3] (whole) in: each.x reads a field of each, which is a loop",
-        "path-in: parts[4] (keyed) in.records: each.x reads a field of each, which is a loop",
-        "path-in: parts[5] (more).do[0] (inner_whole) in: each.x reads a field of each, which is a loop",
-        "path-in: parts[5] (more).do[1] (inner_keyed) in.records: each.x reads a field of each, which is a loop",
-        "path-in: report[0] (report_whole) in: each.x reads a field of each, which is a loop",
-        "path-in: report[1] (report_keyed) in.records: each.x reads a field of each, which is a loop"]),
+        "path-in: parts[3] (whole) in: " + loop_field("each.x"),
+        "path-in: parts[4] (keyed) in.records: " + loop_field("each.x"),
+        "path-in: parts[5] (more).do[0] (inner_whole) in: " + loop_field("each.x"),
+        "path-in: parts[5] (more).do[1] (inner_keyed) in.records: " + loop_field("each.x"),
+        "path-in: report[0] (report_whole) in: " + loop_field("each.x"),
+        "path-in: report[1] (report_keyed) in.records: " + loop_field("each.x")]),
     # #325: the same field of a loop's value, as the list of a for_each and as a key
     "path-for-each--loop-field": ("path-for-each", [
-        "path-for-each: parts[3] (over_field) for_each: each.x reads a field of each, which is a loop"]),
+        "path-for-each: parts[3] (over_field) for_each: " + loop_field("each.x")]),
     "path-key--loop-field": ("path-key", [
-        "path-key: parts[3] (keyed) key: each.x reads a field of each, which is a loop"]),
+        "path-key: parts[3] (keyed) key: " + loop_field("each.x")]),
+    # #325 follow-up: the same refusal in the three ledger start paths and in an effect key
+    "path-run-key--loop-field": ("path-run-key", [
+        "path-run-key: ledger.run_key: " + loop_field("each.x"),
+        "path-run-key: ledger.scheduled_for: " + loop_field("each.x.y"),
+        "path-run-key: ledger.started_by: " + loop_field("each.x")]),
+    "path-effect--loop-field": ("path-effect", [
+        "path-effect: parts[3] (claim_effect) effect.key: " + loop_field("each.x"),
+        "path-effect: parts[5] (more_effect) effect.key: " + loop_field("each.x.y")]),
     "path-in--empty-key": ("path-in", ["path-in: parts[1] (a): in has an empty key"]),
     "path-in--newline": ("path-in", ["path-in: parts[1] (a) in: 'window.output\\n' is not a path"]),
     "path-when--not-id": ("path-when", ["path-when: parts[1] (a): when must be an id, got 5", "path-when: parts[2] (b): when must be an id, got 'window\\n'"]),
@@ -653,6 +667,10 @@ PLANTS = [
      lambda path, scope, ctx, where, role: cw.resolve_path(path, scope, ctx, where, role), "refused/path-for-each--loop-field"),
     ("path-key", "a field of a loop is read like any readable path (#325)", "read_path",
      lambda path, scope, ctx, where, role: cw.resolve_path(path, scope, ctx, where, role), "refused/path-key--loop-field"),
+    ("path-run-key", "a field of a loop is read like any readable path in the ledger start paths (#325)", "read_path",
+     lambda path, scope, ctx, where, role: cw.resolve_path(path, scope, ctx, where, role), "refused/path-run-key--loop-field"),
+    ("path-effect", "a field of a loop is read like any readable path in an effect key (#325)", "read_path",
+     lambda path, scope, ctx, where, role: cw.resolve_path(path, scope, ctx, where, role), "refused/path-effect--loop-field"),
     ("path-in", "an empty key of in is accepted", "check_in", dropping("check_in", "empty key"), "refused/path-in--empty-key"),
     ("path-in", "a path with a trailing newline is accepted", "IDENT", OLD_IDENT, "refused/path-in--newline"),
     ("path-when", "a when that is not text is accepted", "check_when", dropping("check_when", "must be an id"), "refused/path-when--not-id"),
