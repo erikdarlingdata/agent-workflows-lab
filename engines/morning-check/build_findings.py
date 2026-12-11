@@ -17,6 +17,8 @@ Input (JSON object):
                     server_config       the answer of get_server_config (the blocked process threshold)
                     query_store_health  the answer of get_query_store_health (the newest snapshot)
                   The last three are the control reads of controls.py. Without them, an empty read cannot count as clean.
+                  An entry may hold `log_controls` (the output of lite_to_gate for this server) in place of
+                  collection_logs (#276): controls.summary_of reads it, for the same window.
     window_end    required, with window_hours: the window of the reads, which each gate output must have judged
                   (else could_not_check with precondition). Without either, the answer is precondition.
     window_hours  required, whole hours
