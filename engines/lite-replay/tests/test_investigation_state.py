@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -147,6 +148,195 @@ class LiteRules(IncidentCase):
         self.assertIn("at most 30 days ahead", properties["follow_up_at"]["description"])
         self.claim()
         self.assertEqual(self.submit(links="[]", family_of="", queries_run="[]", follow_up_at="")["status"], "reported")
+
+    def test_the_value_guard_runs_for_the_claim_the_list_and_the_submit(self):
+        """The guard that asks the binder about every value runs before the three investigation tools, as before every other tool
+        (#123). Lite's own `int` for the list limit and the report format refuses a null, and its `int?` for the claim's
+        brief_format reads one. The report that the guard refuses is not stored."""
+        def refused(name, **arguments):
+            result = self.lite.raw_call(name, arguments)["result"]
+            self.assertTrue(result["isError"], f"{name} {arguments}")
+            return json.loads(result["content"][0]["text"])
+        end = " The call was refused before it ran, because the tool cannot read this value."
+        claim = {"request_id": REQUEST_ID, "agent_id": AGENT}
+        got = refused("claim_investigation_request", **{**claim, "agent_id": 5})
+        self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "agent_id"}))
+        self.assertEqual(got["message"], "Argument 'agent_id' for tool 'claim_investigation_request' takes text, and the call sent 5."
+                                         " Accepted parameters: agent_id, brief_format, request_id." + end)
+        self.assertIn("takes a whole number with no decimal point, such as 1, and the call sent 0.5.",
+                      refused("claim_investigation_request", **{**claim, "brief_format": 0.5})["message"])
+        self.assertIn("takes a whole number, and cannot be null, and the call sent null.",
+                      refused("list_investigation_requests", limit=None)["message"])
+        self.assertIn("takes a whole number with no decimal point, such as 1, and the call sent 1.0.",
+                      refused("list_investigation_requests", limit=1.0)["message"])
+        got = refused("submit_investigation_report", **{**report(), "report_format": 1.5})
+        self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "report_format"}))
+        self.assertIn("Argument 'report_format' for tool 'submit_investigation_report' takes a whole number", got["message"])
+        self.assertIn("takes a whole number, and cannot be null, and the call sent null.",
+                      refused("submit_investigation_report", **{**report(), "report_format": None})["message"])
+        self.assertFalse(self.submit_file.exists(), "a report that the guard refuses is not stored")
+        self.assertEqual(self.claim(brief_format=None)["status"], "claimed", "a null for an int? is read as no format")
+        self.assertEqual(self.submit(report_format="1")["status"], "reported", "text of digits is the number for an int")
+
+    def refused_report(self, lite, field, sentence, **changes):
+        """The `invalid` answer of a submit with `changes`: it names `field` first and holds `field: sentence`."""
+        got = self.submit(lite, **changes)
+        self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": field}), got)
+        self.assertIn(f"{field}: {sentence}", got["message"])
+        return got
+
+    def test_links_are_https_only_with_a_cap_of_ten_as_lite_reads_them(self):
+        """Lite's InvestigationReportLinks.Validate: a JSON array of at most 10 {kind, url, key}, each url an absolute https URL with
+        no user info (#123). The replay takes the same links and refuses the same ones, in Lite's words."""
+        rule = ("A link url must be an absolute https URL with no user name or password; http, file and UNC "
+                "(\\\\server\\share or //server/share) links are refused.")
+        link = lambda **changes: {"kind": "jira", "url": "https://tickets.example.org/OPS-1", "key": "OPS-1", **changes}  # noqa: E731
+        lite = self.lite
+        self.claim(lite)
+        for what, links, field_sentence in (
+                ("an object", json.dumps(link()), "must be a JSON array of {kind, url, key}."),
+                ("a number in the array", "[1]", "item 0 is not an object."),
+                ("eleven links", json.dumps([link(url=f"https://example.org/{i}") for i in range(11)]), "11 links, over 10."),
+                ("a kind that is no kind", json.dumps([link(kind="ticket")]),
+                 "item 0 kind 'ticket' is not jira, pull_request, bug_report, commit or release."),
+                ("no kind", json.dumps([{"url": "https://example.org/a"}]),
+                 "item 0 kind '' is not jira, pull_request, bug_report, commit or release."),
+                ("http", json.dumps([link(url="http://example.org/a")]), f"item 0 url: http is refused; use https. {rule}"),
+                ("a file url", json.dumps([link(url="file:///etc/hosts")]), f"item 0 url: a file URL is refused. {rule}"),
+                ("a UNC path", json.dumps([link(url="//host/share")]),
+                 f"item 0 url: a UNC path (\\\\server\\share or //server/share) is refused. {rule}"),
+                ("a backslash", json.dumps([link(url="https:\\\\host\\share")]),
+                 f"item 0 url: a UNC path (\\\\server\\share or //server/share) is refused. {rule}"),
+                ("user info", json.dumps([link(url="https://name:word@example.org/a")]),
+                 f"item 0 url: user info (a name or password before @) is refused. {rule}"),
+                ("another scheme", json.dumps([link(url="ftp://example.org/a")]), f"item 0 url: not an https URL. {rule}"),
+                ("a blank in the url", json.dumps([link(url="https://example.org/a b")]),
+                 f"item 0 url: contains whitespace or a control character. {rule}"),
+                ("no host", json.dumps([link(url="https:///a")]), f"item 0 url: not an absolute https URL with a host. {rule}"),
+                ("a bad port", json.dumps([link(url="https://example.org:99999/a")]),
+                 f"item 0 url: not an absolute https URL with a host. {rule}"),
+                ("no url", json.dumps([{"kind": "jira"}]), f"item 0 url: missing. {rule}"),
+                ("a url that is a number", json.dumps([link(url=5)]), f"item 0 url: missing. {rule}"),
+                ("a url of 1001 characters", json.dumps([link(url="https://example.org/" + "a" * 981)]),
+                 f"item 0 url: 1001 characters, over 1000. {rule}"),
+                ("a key of 201 characters", json.dumps([link(key="k" * 201)]), "item 0 key: 201 characters, over 200."),
+                ("two links, each wrong, second named i=1", json.dumps([link(), link(kind="x", url="http://a.org/")]),
+                 f"item 1 kind 'x' is not jira, pull_request, bug_report, commit or release. item 1 url: http is refused; use https. {rule}")):
+            with self.subTest(links=what):
+                self.refused_report(lite, "links", field_sentence, links=links)
+        json_error = self.submit(lite, links="[1,")
+        self.assertEqual((json_error["status"], json_error["hints"]), ("invalid", {"parameter": "links"}))
+        self.assertRegex(json_error["message"], r"links: not valid JSON \(line 1, byte \d+\)\.")
+        self.assertFalse(self.submit_file.exists(), "a report with a link that is refused is not stored")
+        for what, links in (("ten links", json.dumps([link(url=f"https://example.org/{i}") for i in range(10)])),
+                            ("none", "[]"), ("null", " null "), ("blank", "   "),
+                            ("a scheme in capitals and a port", json.dumps([link(url="HTTPS://Example.org:8443/a?b=c#d")])),
+                            ("a key of 200 characters and blanks around it", json.dumps([link(key=" " + "k" * 200 + " ")])),
+                            ("no key", json.dumps([{"kind": "pull_request", "url": "https://example.org/pull/1"}])),
+                            ("a key that is a number", json.dumps([link(key=5)]))):
+            with self.subTest(accepted=what):
+                fresh = self.start()
+                self.claim(fresh)
+                self.assertEqual(self.submit(fresh, links=links)["status"], "reported")
+
+    def test_family_of_is_a_request_id_of_the_store_and_is_looked_up_after_the_caps(self):
+        """Lite's ValidateFamilyOf and RequestExistsAsync (#123): a UUID, not a short form, and one that names a request of the
+        store. The lookup is asked after the size caps and its problem is listed last."""
+        lite = self.lite
+        self.claim(lite)
+        self.refused_report(lite, "family_of", "not a request id. Give the full request_id, a UUID, not a short form such as its "
+                                               "first 8 characters.", family_of=REQUEST_ID[:8])
+        elsewhere = "11111111-2222-3333-4444-555555555555"
+        for text in (elsewhere, elsewhere.upper(), " {" + elsewhere + "} "):
+            with self.subTest(family_of=text):
+                self.refused_report(lite, "family_of", f"no investigation request has id {elsewhere}; give the request_id of an "
+                                                       "earlier request on this store.", family_of=text)
+        got = self.submit(lite, verdict="maybe", family_of=elsewhere, queries_run="[1]")
+        self.assertEqual(got["hints"], {"parameter": "verdict"})
+        self.assertLess(got["message"].index("verdict:"), got["message"].index("queries_run:"))
+        self.assertLess(got["message"].index("queries_run:"), got["message"].index("family_of:"))
+        got = self.submit(lite, family_of=elsewhere, queries_run=json.dumps(["select 1"] * 21))
+        self.assertEqual((got["status"], got["hints"]), ("refused", {"parameter": "queries_run", "cap": 20}), "the caps come first")
+        self.assertFalse(self.submit_file.exists())
+        for text in (REQUEST_ID, REQUEST_ID.upper(), "{" + REQUEST_ID + "}", "", "  "):
+            with self.subTest(accepted=text):
+                fresh = self.start()
+                self.claim(fresh)
+                self.assertEqual(self.submit(fresh, family_of=text)["status"], "reported")
+
+    def test_queries_run_is_an_array_of_statements_over_which_the_caps_refuse_and_never_cut(self):
+        """Lite's InvestigationReportFields.Validate and CapProblems (#123): a JSON array of strings, at most 20 of at most 2000
+        characters (UTF-16 units). Over a cap the report is `refused` with the other caps, before `invalid`."""
+        lite = self.lite
+        self.claim(lite)
+        for what, queries, sentence in (("an object", '{"a":1}', "must be a JSON array of statement strings."),
+                                        ("text", '"select 1"', "must be a JSON array of statement strings."),
+                                        ("a number in it", '["select 1", 2]', "item 1 is not a string."),
+                                        ("a null in it", '[null]', "item 0 is not a string.")):
+            with self.subTest(queries_run=what):
+                self.refused_report(lite, "queries_run", sentence, queries_run=queries)
+        self.assertRegex(self.submit(lite, queries_run="[")["message"], r"queries_run: not valid JSON \(line 1, byte \d+\)\.")
+        for what, queries, cap, sentence in (
+                ("21 statements", json.dumps(["select 1"] * 21), 20, "queries_run: 21 items, over 20."),
+                ("a statement of 2001 characters", json.dumps(["x" * 2001]), 2000, "queries_run: item 0 is 2001 characters, over 2000."),
+                ("a statement of 1001 astral characters", json.dumps(["\U0001F600" * 1001]), 2000,
+                 "queries_run: item 0 is 2002 characters, over 2000."),
+                ("the second statement", json.dumps(["x", "y" * 2001]), 2000, "queries_run: item 1 is 2001 characters, over 2000.")):
+            with self.subTest(queries_run=what):
+                got = self.submit(lite, queries_run=queries)
+                self.assertEqual((got["status"], got["hints"]), ("refused", {"parameter": "queries_run", "cap": cap}))
+                self.assertIn("The report was not stored: it is over a size cap. ", got["message"])
+                self.assertIn(sentence, got["message"])
+        with self.subTest(queries_run="a cap before invalid, listed after the other caps"):
+            got = self.submit(lite, verdict="maybe", root_cause="r" * 8001, queries_run=json.dumps(["select 1"] * 21))
+            self.assertEqual((got["status"], got["hints"]), ("refused", {"parameter": "root_cause", "cap": 8000}))
+            self.assertLess(got["message"].index("root_cause: 8001"), got["message"].index("queries_run: 21 items"))
+        self.assertFalse(self.submit_file.exists())
+        for what, queries in (("20 statements of 2000 characters", json.dumps(["x" * 2000] * 20)),
+                              ("1000 astral characters", json.dumps(["\U0001F600" * 1000])), ("none", "[]"), ("null", "null"),
+                              ("blank", " ")):
+            with self.subTest(accepted=what):
+                fresh = self.start()
+                self.claim(fresh)
+                self.assertEqual(self.submit(fresh, queries_run=queries)["status"], "reported")
+
+    def test_follow_up_at_is_a_time_after_now_and_within_30_days_by_the_clock_of_the_call(self):
+        """Lite's ValidateFollowUp judges the time against the clock (#123). A time with no offset is UTC, an offset is applied,
+        the time must be after now and at most 30 days ahead, and a text that is no time is refused. The clock is the replay's
+        own here, so no case reads the real one."""
+        now = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+        lite = self.start(clock=lambda: now, submit_file=self.submit_file)
+        self.claim(lite)
+        not_a_time = "not a time; give an ISO 8601 time such as 2026-11-01T09:00:00Z."
+        for what, text, sentence in (
+                ("a word", "tomorrow", not_a_time), ("month 13", "2026-13-01T00:00:00Z", not_a_time),
+                ("in the past", "2026-11-30T00:00:00Z", "must be after now."),
+                ("now itself", "2026-12-01T12:00:00Z", "must be after now."),
+                ("now, by an offset", "2026-12-01T13:00:00+01:00", "must be after now."),
+                ("now, with no offset, is UTC", "2026-12-01T12:00:00", "must be after now."),
+                ("a second over 30 days", "2026-12-31T12:00:01Z", "is more than 30 days ahead."),
+                ("31 days", "2027-01-01T12:00:00Z", "is more than 30 days ahead."),
+                ("a second over 30 days, by an offset", "2026-12-31T07:00:01-05:00", "is more than 30 days ahead.")):
+            with self.subTest(follow_up_at=what):
+                self.refused_report(lite, "follow_up_at", sentence, follow_up_at=text)
+        self.assertFalse(self.submit_file.exists())
+        for what, text in (("a second after now", "2026-12-01T12:00:01Z"), ("exactly 30 days ahead", "2026-12-31T12:00:00Z"),
+                           ("no offset, UTC", "2026-12-01T12:00:01"), ("an offset", "2026-12-01T13:00:01+01:00"),
+                           ("a date and a time with a space and a fraction", "2026-12-02 00:00:00.5"),
+                           ("blanks around it", "  2026-12-02T00:00:00Z  "), ("a date alone", "2026-12-02"), ("blank", " "), ("empty", "")):
+            with self.subTest(accepted=what):
+                fresh = self.start(clock=lambda: now)
+                self.claim(fresh)
+                self.assertEqual(self.submit(fresh, follow_up_at=text)["status"], "reported")
+
+    def test_without_a_clock_of_its_own_follow_up_at_is_judged_by_the_real_one(self):
+        """Lite judges follow_up_at against the time of the call, so a night that was recorded long ago does not move it (#123).
+        A week after the night is already over on every day this runs on (the night is in February 2026), and a year far ahead
+        is past 30 days."""
+        lite = self.lite
+        self.claim(lite)
+        self.refused_report(lite, "follow_up_at", "must be after now.", follow_up_at="2026-02-10T00:00:00Z")
+        self.refused_report(lite, "follow_up_at", "is more than 30 days ahead.", follow_up_at="2999-01-01T00:00:00Z")
 
     def test_a_state_file_names_its_night_and_a_file_of_another_night_is_refused(self):
         state = self.tmp / "state.json"
@@ -613,6 +803,29 @@ class Plants(unittest.TestCase):
                 return lite_replay.status_text("lease_lost", "This claim_id no longer holds the request.")
             return super().submit(arguments, state)
 
+    class NoValueGuardOnTheInvestigationTools(lite_replay.Replay):
+        def value_refusal(self, name, arguments):
+            return None
+
+    class BriefFormatRefusesANull(lite_replay.Replay):
+        def value_refusal(self, name, arguments):
+            if name == "claim_investigation_request" and arguments.get("brief_format", 0) is None:
+                return lite_replay.status_text("invalid", "Argument 'brief_format' cannot be null.")
+            return super().value_refusal(name, arguments)
+
+    class ListLimitReadsANull(lite_replay.Replay):
+        def value_refusal(self, name, arguments):
+            return super().value_refusal(name, {k: v for k, v in arguments.items() if not (k == "limit" and v is None)})
+
+    class InvestigationToolsGetTheArgumentsUnbound(lite_replay.Replay):
+        def bound(self, name, arguments):
+            return arguments
+
+    class FollowUpClockIsTheNight(lite_replay.Replay):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.clock = lambda: self.window["as_of"]
+
     @staticmethod
     def caught(case_class, method, replay_class):
         """True when the case fails or errors with `replay_class` in place of the real replay."""
@@ -633,6 +846,16 @@ class Plants(unittest.TestCase):
              "test_a_report_that_is_not_taken_changes_nothing_and_writes_no_file"),
             ("the claim_id is checked before the report", self.LeaseLostBeforeReported, TheReport,
              "test_a_second_report_with_another_claim_id_after_the_report_is_already_reported"),
+            ("no value guard on the investigation tools", self.NoValueGuardOnTheInvestigationTools, LiteRules,
+             "test_the_value_guard_runs_for_the_claim_the_list_and_the_submit"),
+            ("a null brief_format is refused", self.BriefFormatRefusesANull, LiteRules,
+             "test_the_value_guard_runs_for_the_claim_the_list_and_the_submit"),
+            ("a null list limit is read", self.ListLimitReadsANull, LiteRules,
+             "test_the_value_guard_runs_for_the_claim_the_list_and_the_submit"),
+            ("the investigation tools get the arguments unbound", self.InvestigationToolsGetTheArgumentsUnbound, LiteRules,
+             "test_the_value_guard_runs_for_the_claim_the_list_and_the_submit"),
+            ("follow_up_at is judged by the clock of the night", self.FollowUpClockIsTheNight, LiteRules,
+             "test_without_a_clock_of_its_own_follow_up_at_is_judged_by_the_real_one"),
         ]
         for what, replay_class, case_class, method in plants:
             with self.subTest(plant=what):
