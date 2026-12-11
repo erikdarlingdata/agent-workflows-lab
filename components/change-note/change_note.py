@@ -227,6 +227,12 @@ def unread_parts(result, tool_data):
     return found
 
 
+def has_summary(result):
+    """The write-up has summary text. A summary of blank space is no text, as investigation-report reads it: the note then says the agent
+    gave no answer, not that an empty explanation was kept (#123 C84.1)."""
+    return isinstance(result, dict) and isinstance(result.get("summary"), str) and bool(result["summary"].strip())
+
+
 def read_agent(investigation, number_check, verdict, problems):
     """The agent of the note, from the outputs of investigation-step and number-check as they are (null when a step did not run), as
     {summary, proposed_fix, number_check, status, unread}. It is None when no investigation ran or its answer has no summary text. An
@@ -237,7 +243,7 @@ def read_agent(investigation, number_check, verdict, problems):
         problems.append("investigation is not an object: the output of investigation-step")
         return None
     result = investigation.get("result")
-    if not (isinstance(result, dict) and isinstance(result.get("summary"), str)):
+    if not has_summary(result):
         return None
     if not agent_allowed(verdict):
         problems.append("investigation is given, and the verdict said no agent: a verdict that trusts no data is explained by nobody")
@@ -276,9 +282,15 @@ def unsupported_numbers(agent):
 
 
 def previous_captures(change):
-    """The previous capture times of the rows, each in the form of T (Lite writes them with no offset), earliest first."""
+    """The previous capture times of the rows, each in the form of T (Lite writes them with no offset), earliest first. They are ordered by
+    moment: as text, a time with a fraction sorts before the whole second it follows, because `.` comes before `Z` (#123 C22.4). A text
+    that is no time comes last."""
     texts = {row["previous_capture_time"] for row in change["rows"] if isinstance(row.get("previous_capture_time"), str)}
-    return sorted({utc_text(utc_moment(text)) if utc_moment(text) else text for text in texts})
+
+    def order(text):
+        moment = utc_moment(text)
+        return (moment is None, moment or datetime.min.replace(tzinfo=timezone.utc), text)
+    return sorted({utc_text(utc_moment(text)) if utc_moment(text) else text for text in texts}, key=order)
 
 
 def scope_line():
