@@ -23,11 +23,10 @@ Output: status, continue, servers, rows, messages.
     precondition  the input is not valid (no list, or collectors that are not a list of names). servers and rows are empty.
 
 The reading of the answer is mc_common.classify, which build_findings reads Lite's answers with, so Lite's token is hidden in
-Lite's text in the messages (#457) and the text is cut after its escapes. The same three wirings read the list today: the
-LangGraph read_servers, the n8n nodes "Servers listed?", "Servers" and "Server rows", and the Windmill modules
-"servers_listed" and "server_rows". Their server lists equal this one on a list of well formed rows (the parity rows of
-engines/morning-check/tests/test_list_servers.py, on the nights of engines/lite-replay for n8n and Windmill, and on
-lab-night-1 for LangGraph, whose test reads that night only).
+Lite's text in the messages (#457) and the text is cut after its escapes. The step "morning-check-list-servers" of
+workflows/morning-check.json runs this file, so LangGraph (interpreter.py), the generated n8n export and the built Windmill
+flow all read the list through it, and no engine parses the list on its own. The rows of
+engines/morning-check/tests/test_list_servers.py check it on the nights of engines/lite-replay.
 """
 import sys
 from pathlib import Path

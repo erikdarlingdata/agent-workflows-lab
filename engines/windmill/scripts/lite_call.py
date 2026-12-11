@@ -5,8 +5,8 @@ what an MCP client step hands over and what the morning-check steps read. In a r
 text block is then cleaned as the message of a JSON-RPC error is, with no cut (see cleaned). Content that is not a list is
 left as Lite gave it, and nothing in it is parsed. A call that failed gives {"error": {"message": ...}}, like an n8n step
 with "On Error: continue". With is_error_fails true, a result that LangGraph's LiteMCP reads as a failed call is a failed
-call too: {"error": {"message": ...}, "result_failed": True}, with the text that read_servers of LangGraph writes for it
-(#653). Those are a result with isError true, content that is not a list, no text block, and a first text that is not a
+call too: {"error": {"message": ...}, "result_failed": True}, with the text that LangGraph's LiteMCP writes for it, as
+the step list_servers.py then reads and cuts it (#653). Those are a result with isError true, content that is not a list, no text block, and a first text that is not a
 string or not JSON (see failed_text). Only "List servers" sets it. With it, the token is hidden on every path of the
 result: in the message of a refusal and in each string of a result read as data too, with the token step of failed_text
 (#696). It uses no proxy and follows no redirect, so the token
@@ -428,7 +428,7 @@ def one_line(text, limit, token):
 
 
 def cut_whole_escapes(text, limit):
-    """cut_whole_escapes of LangGraph: the first `limit` characters of the text, or fewer, so that an escape that the cut
+    """cut_whole_escapes of engines/morning-check/mc_common.py (the one LangGraph uses): the first `limit` characters of the text, or fewer, so that an escape that the cut
     would split is left out whole."""
     for m in ESCAPE.finditer(text, 0, limit + 10):
         if m.start() < limit < m.end():
@@ -463,11 +463,12 @@ def repr_text(value, token):
 
 
 def failed_text(result, tool, token):
-    """None when LangGraph's LiteMCP reads the result as data. Else the text that read_servers of LangGraph writes after
-    "list_servers answered error: " (#653). The tests are those of LiteMCP, in its order. Content that is not a list gives
+    """None when LangGraph's LiteMCP reads the result as data. Else the text that LangGraph's LiteMCP writes, with the cut that
+    list_servers.py makes, after "list_servers answered error: " (#653). The tests are those of LiteMCP, in its order. Content that is not a list gives
     a fixed text. Then isError true, no text block, or a first text that is not a string gives the first text, or
     repr_text of it, and one_line at 300. With no text block, that text is a fixed text. Then a first text that is not
-    JSON gives a fixed text. read_servers takes one_line at 300 once more, and cut_whole_escapes at 200."""
+    JSON gives a fixed text. The text then goes through one_line at 300 once more, and cut_whole_escapes at 200, as
+    list_servers.py cuts what LiteMCP gave."""
     content = result.get("content")
     if not isinstance(content, list):
         said = f"the content in the result of {tool} is not a list"
