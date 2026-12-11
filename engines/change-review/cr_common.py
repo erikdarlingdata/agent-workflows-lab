@@ -28,6 +28,7 @@ NOTE_DIR = ROOT / "reports" / "change-review"
 RUN_REPORT_DIR = ROOT / "reports" / "change-review-runs"
 
 CHANGE_KEY = re.compile(r"[0-9a-f]{64}")
+DEVICE_NAME = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])", re.IGNORECASE)  # the names Windows reserves, whatever follows a dot
 RUN_KEY = re.compile(r"[A-Za-z0-9._:-]{1,80}")
 
 
@@ -121,12 +122,20 @@ def read_tool(name, arguments, call, token):
 
 def folder_of(server):
     """The folder name of a server under the note folder: the name with every character that is not a letter, digit, dot, dash or
-    underscore written as %XX. Raises ValueError for a name that is not text, is blank, or is only dots (a path part)."""
+    underscore written as %XX. Raises ValueError for a name that is not text, is blank, or is only dots (a path part). Two more names
+    would not be folders of their own on Windows (C32.1 of #123): a name that ends in a dot (Windows drops the dot, so `srv.` would
+    share the folder of `srv`) gets its last dot written as %2E, and a device name (con, prn, aux, nul, com1 to com9, lpt1 to lpt9,
+    with any extension) gets its first character written as %XX, so the folder is a name and not the device."""
     if not isinstance(server, str) or not server.strip():
         raise ValueError("server must be a server name")
     if not server.strip("."):
         raise ValueError("server must not be only dots")
-    return quote(server, safe="")
+    folder = quote(server, safe="")
+    if folder.endswith("."):
+        folder = folder[:-1] + "%2E"
+    if DEVICE_NAME.fullmatch(folder.split(".")[0]):
+        folder = f"%{ord(folder[0]):02X}" + folder[1:]
+    return folder
 
 
 def note_paths(server, change_key, folder=None):
