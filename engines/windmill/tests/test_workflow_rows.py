@@ -57,6 +57,7 @@ CANCEL = {"error": {"name": "SuspendedDisapproved", "message": "test: the deadli
 SIZE_CASES = ("wait-refused-too-large", "wait-refused-runner-413")
 MARK = "WINDMILL-WALK"
 FLOW_JOB = "wmtestflow"
+RUN_KEY_STAMP = "20261210T070721Z"  # the time part of the run keys that test_plant_a_ledger_call_with_* plant
 # The three kinds of text that the engines' own ids and links change: the ledger key of a run (windmill:<id> here, langgraph-<thread>
 # there) and the resume link of the wait. They are one word on both sides.
 RESUME_LINK = re.compile(re.escape("http://127.0.0.1") + r":<port>/(?:api/w/[\w-]+/jobs_u/flow/resume_suspended|langgraph/morning-check/resume)/[\w-]+")
@@ -701,16 +702,29 @@ class RowCases(unittest.TestCase):
             with self.subTest(difference=name, plant="leaf"):
                 self.assertTrue(order_problems(fixture, planted_rows, DIFFERENCES), f"{name}: a flipped nested value compared equal")
 
-    def test_plant_a_ledger_call_with_another_run_key_fails(self):
+    def plant_run_key(self, other):
         # The flow itself sends the run key: the ledger calls get it from the window's output, and the key is changed there.
-        stamp = "20261210T070721Z"
-        for other in ('"windmill-other-run-id"', '"windmill:other-run-id"', f'"langgraph-{FLOW_JOB}-{stamp}"',
-                      f'"windmill-otherjob-{stamp}"', f'"windmill:{FLOW_JOB}"'):
-            flow = json.loads(json.dumps(FLOW))
-            self.assertTrue(replace_in_exprs(flow, "results.window?.output?.ledger_run_key", other), "the plant changed nothing")
-            with self.subTest(run_key=other):
-                case = case_of(P.NIGHT, self.node, flow)
-                self.assertTrue(key_problems(case), "a ledger call with another run key was one word with the flow's own")
+        flow = json.loads(json.dumps(FLOW))
+        self.assertTrue(replace_in_exprs(flow, "results.window?.output?.ledger_run_key", other), "the plant changed nothing")
+        case = case_of(P.NIGHT, self.node, flow)
+        self.assertTrue(key_problems(case), "a ledger call with another run key was one word with the flow's own")
+
+    # One test method for each other run key: each runs the whole night through a changed flow (14 s), and the five in one method were
+    # a case of 70 s on an idle box and near the 150 s limit of a case in tools/ci_case_runner.py on a busy one (#320).
+    def test_plant_a_ledger_call_with_another_run_id_fails(self):
+        self.plant_run_key('"windmill-other-run-id"')
+
+    def test_plant_a_ledger_call_with_a_colon_run_id_fails(self):
+        self.plant_run_key('"windmill:other-run-id"')
+
+    def test_plant_a_ledger_call_with_another_engine_fails(self):
+        self.plant_run_key(f'"langgraph-{FLOW_JOB}-{RUN_KEY_STAMP}"')
+
+    def test_plant_a_ledger_call_with_another_job_fails(self):
+        self.plant_run_key(f'"windmill-otherjob-{RUN_KEY_STAMP}"')
+
+    def test_plant_a_ledger_call_with_the_colon_form_fails(self):
+        self.plant_run_key(f'"windmill:{FLOW_JOB}"')
 
     def test_plant_a_check_with_an_authorization_beside_the_token_or_another_body_key_fails(self):
         rows, fixture = self.night()
