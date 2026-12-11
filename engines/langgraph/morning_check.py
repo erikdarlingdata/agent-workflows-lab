@@ -1129,6 +1129,8 @@ def checkpoint_file(path, command):
       file in place: one owned by this account that gives its group or others any right is read as readable (the sign
       below) and left as it is, as a handle that another account opened while it was readable stays on it. SQLite gives
       the journal and wal files the mode of the database file, so a file made by this engine is private and so are they.
+      On macOS an ACL entry that lets another account read the file (or write the folder) counts too (#108, acl_reason),
+      and an ACL that cannot be read counts as open.
     - Windows, `run` and `resume` (the commands that write): the folder, and the file when it is there. SQLite makes the
       -wal, -shm and -journal files with the rights of the folder, so a folder that gives read, write or the change of rights to an account other than
       this user, System and Administrators is refused. A file that is there keeps the rights it had where it was made (a
@@ -1272,6 +1274,75 @@ def open_checkpoint(target, command, mode):
     return conn
 
 
+ACL_ENTRY = re.compile(r"^\s*\d+:\s+(user|group):(\S.*?)\s+(allow|deny)\s+(\S+)\s*$")
+# The rights that `ls -le` names for an allow entry (#108). A file's read is `read`. A folder's write is what lets an account
+# make a name in it (`add_file`, `add_subdirectory`) or take one away (`delete_child`), and `write` and `append` are the
+# names of the same rights on a file.
+ACL_READ = frozenset(("read", "readdata"))
+ACL_WRITE = frozenset(("write", "writedata", "append", "add_file", "add_subdirectory", "delete_child"))
+ACL_UNREADABLE = "its ACL could not be read"
+
+
+def own_account_name():
+    """The name that `ls -le` prints for this account in an ACL entry, or None when it cannot be read."""
+    try:
+        import pwd
+        return pwd.getpwuid(os.geteuid()).pw_name
+    except (ImportError, KeyError, OSError):
+        return None
+
+
+def macos_acl_text(path):
+    """The output of `/bin/ls -led` for a path (python's standard library has no ACL call), or None when it could not be read:
+    no ls, a non-zero exit, a timeout or output that is not text. #108."""
+    try:
+        done = subprocess.run(["/bin/ls", "-led", "--", str(path)], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def acl_entries(text):
+    """The entries of the ACL lines of `ls -led` output (the first line is the file itself): (kind, name, allowed, rights)
+    for each, with the rights as a set. A line that is not an entry is skipped."""
+    found = []
+    for line in text.splitlines()[1:]:
+        m = ACL_ENTRY.match(line)
+        if m:
+            found.append((m.group(1), m.group(2), m.group(3) == "allow", set(m.group(4).split(","))))
+    return found
+
+
+def acl_reason(path, rights, verb):
+    """macOS only (#108): why the ACL of a path gives another account a right in `rights`, or None. An ACL entry is not in
+    the mode bits, so a 0600 file with an entry that lets another account read it reads as private by the mode alone (Linux
+    shows such an entry in the group bits, through the mask). An allow entry for any account but this one that holds a right
+    of `rights` counts. A deny entry never does, and nor does one for this account. An ACL that cannot be read is a reason
+    too (ACL_UNREADABLE), as rights that could not be read are on Windows: the safe side is that it is open. None on every
+    other system."""
+    if sys.platform != "darwin":
+        return None
+    text = macos_acl_text(path)
+    if text is None:
+        return ACL_UNREADABLE
+    me = own_account_name()
+    for kind, name, allowed, held in acl_entries(text):
+        if allowed and held & rights and not (kind == "user" and name == me):
+            return f"an ACL entry lets {kind} {name} {verb}"
+    return None
+
+
+def remove_acl(path):
+    """Removes every ACL entry of a file (`chmod -N`, macOS), or raises OSError (a missing chmod, a non-zero exit, a
+    timeout)."""
+    try:
+        done = subprocess.run(["/bin/chmod", "-N", "--", str(path)], capture_output=True, timeout=10, check=False)
+    except subprocess.SubprocessError as e:
+        raise OSError(type(e).__name__) from None
+    if done.returncode != 0:
+        raise OSError("chmod -N failed")
+
+
 def posix_folder_reason(folder):
     """Why a folder cannot hold the checkpoint file on Linux and macOS, or None. SQLite makes the -wal, -shm and -journal
     files by name, with the mode of the database file, so an account that can write the folder can make one of those names
@@ -1287,7 +1358,8 @@ def posix_folder_reason(folder):
         return f"its mode is {oct(info.st_mode & 0o7777)}, and its group or others can write"
     if info.st_uid not in (os.geteuid(), 0):
         return "another account owns it"
-    return None
+    # #108: on macOS an ACL entry that lets another account write is not in the mode bits (acl_reason, None elsewhere).
+    return acl_reason(folder, ACL_WRITE, "write in it")
 
 
 def narrow_existing_file(path, keep_wide=False):
@@ -1308,7 +1380,9 @@ def narrow_existing_file(path, keep_wide=False):
         return False
     if info.st_uid != os.geteuid():
         raise CheckpointRefused(f"Checkpoint file not opened: {path} is owned by another account")
-    if info.st_mode & 0o077:
+    # #108: on macOS an ACL entry that lets another account read the file is not in the mode bits (acl_reason, None elsewhere).
+    acl = acl_reason(path, ACL_READ, "read it")
+    if info.st_mode & 0o077 or acl:
         if keep_wide:
             return True
         try:
@@ -1316,6 +1390,15 @@ def narrow_existing_file(path, keep_wide=False):
         except OSError as e:
             raise CheckpointRefused(f"Checkpoint file not opened: {path} is readable by other accounts and its mode "
                                     f"could not be set to 0600: {type(e).__name__}") from None
+        if acl:
+            try:
+                remove_acl(path)
+            except OSError as e:
+                raise CheckpointRefused(f"Checkpoint file not opened: {path} is readable by other accounts ({acl}) and its "
+                                        f"ACL could not be removed: {e}") from None
+            sys.stderr.write(f"warning: {path} was readable by other accounts (mode {oct(info.st_mode & 0o777)}, {acl}), "
+                             "its mode is now 0600 and its ACL entries are removed\n")
+            return True
         sys.stderr.write(f"warning: {path} was readable by other accounts (mode {oct(info.st_mode & 0o777)}), "
                          "its mode is now 0600\n")
         return True
