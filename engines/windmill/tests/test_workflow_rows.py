@@ -196,7 +196,7 @@ class Case:
     def __init__(self, node, flow, scripts=None):
         self.node, self.flow, self.flows, self.scripts = node, flow, {}, scripts
 
-    def graph_args(self, d, proxy_port, lite_url, command, thread, *extra, interpreted=False):
+    def graph_args(self, d, proxy_port, lite_url, command, thread, *extra):
         return [sys.executable, MARK, command, str(d), str(proxy_port), lite_url, thread, *extra]
 
     def walk_args(self, argv):
@@ -279,7 +279,7 @@ def case_of(name, node, flow=FLOW, direct=False, scripts=None):
 
     P.normalize = normalize
     try:
-        out = P.run_case(name, plant, resume, interpreted=True)
+        out = P.run_case(name, plant, resume)
         walks = list(case.flows.values())
         out["_ran"] = [f for w in walks for f in w.ran]
         out["_runner_calls"] = sum(w.runner_calls for w in walks)

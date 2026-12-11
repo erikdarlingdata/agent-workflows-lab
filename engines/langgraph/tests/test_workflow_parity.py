@@ -1,13 +1,13 @@
-"""The morning-check parity fixture of the generic workflow (#179, part 4 of #148): `python engines/langgraph/tests/test_workflow_parity.py`,
-and `... --print [path]` to write the fixture again (to `path`, or to stdout between FIXTURE-BEGIN and FIXTURE-END).
+"""The morning-check parity fixture of the generic workflow (#179, part 4 of #148): `python engines/langgraph/tests/test_workflow_parity.py`.
 
-The fixture is workflows/tests/morning-check.parity.json. It is printed from today's hand-built LangGraph graph, run through
-tests/test_offline.py's runner copy with tests/record_step.py in front of each real step, on the recorded night `lab-night-1` of
-engines/lite-replay, and every engine that reads it must give the same rows (GW10 of #148). A case is one run of the graph: the
-night itself (an approval that ends the wait), a wait of two rounds (a refused answer, then a signed one), a wait that ran
-out, two waits where a signed answer is refused for its size between a refused answer and the wait's end (GW28 of #212, GW29 of
-#243), and one planted stop for each id of the workflow (a step that answers `continue` false, so the run takes the way of a
-stop). A fixed seed (SEED) picks the status word of each stop and the item that stops. A case holds:
+The fixture is workflows/tests/morning-check.parity.json, a frozen file: the rows of the LangGraph graph that the interpreter
+replaced (#148 part 9), made through tests/test_offline.py's runner copy with tests/record_step.py in front of each real step,
+on the recorded night `lab-night-1` of engines/lite-replay. Every engine that reads it must give the same rows (GW10 of #148).
+This file does not write it again: the file's text is held by a SHA-256 constant (FIXTURE_SHA256). A case is one run of the
+workflow: the night itself (an approval that ends the wait), a wait of two rounds (a refused answer, then a signed one), a wait
+that ran out, two waits where a signed answer is refused for its size between a refused answer and the wait's end (GW28 of
+#212, GW29 of #243), and one planted stop for each id of the workflow (a step that answers `continue` false, so the run takes
+the way of a stop). A fixed seed (SEED) picks the status word of each stop and the item that stops (plan). A case holds:
 - rows: one for each call, in the order the calls ended: `(case, n, kind, step, body, status, continue, answer)`. A `step` row is
   the runner's envelope of the call (`status` and `continue` of its top level, `answer` its output, and `error` and `refused`
   when it has them), as the test's recording proxy in front of the runner sees it. A `tool` row is a Lite tool call (`step`
@@ -16,10 +16,16 @@ stop). A fixed seed (SEED) picks the status word of each stop and the item that 
 - files: what the real steps wrote (the reports folder), and ledger: the calls of the run ledger.
 Ids, times, ports and folders are normalized (normalize), so the file is the same on every box.
 
+The whole bodies that the fixture keeps only as a digest are in workflows/tests/morning-check.hand-whole.json: for the cases
+lab-night-1 and stop-to_gate, each row of a step of INTERPRETER_DIFFERENCES whose body is over LIMIT, as the digest of each
+top-level key of its whole body. The comparison with the interpreter reads them (listed_form).
+
 It prints one FLAG line for each point and exits 1 if one fails:
-- workflow-fixture-generated: the committed file is the text that --print writes now, every `server` in it starts with `lab-`
-  (GW12: it holds no name of a real server), and no committed workflows/*.json holds a `families` or `collectors` value (they come
+- workflow-fixture-generated: the committed file's text is FIXTURE_SHA256, every `server` in it starts with `lab-` (GW12: it
+  holds no name of a real server), and no committed workflows/*.json holds a `families` or `collectors` value (they come
   from a settings step, GW12; a value is a reference by the workflow-spec checker's own path rule, is_reference);
+- workflow-hand-whole-complete: the frozen whole bodies name a row of the fixture's case with the same step, and every row
+  of a listed step whose body is a digest has one (workflow-plant-hand-whole-row-missing);
 - workflow-reference-rule: is_reference answers as the checker does for example.com, blocking.cpu_regression ($run.families and
   a bare id such as `lists` are paths), with a plant for each (workflow-plant-reference-*);
 - workflow-file-cross-check: every step and tool that workflows/morning-check.json names has a row in the fixture (except the
@@ -30,7 +36,7 @@ It prints one FLAG line for each point and exits 1 if one fails:
 - workflow-file-build-logs: the in maps of the file's build and to_gate entries each give the `logs` loop as `logs`, and the loop
   runs before them (PR 201 B1 and #208: the steps read the collection logs only from that input), with a plant for logs removed
   from each in map (workflow-plant-build-logs-*);
-- workflow-file-ledger-keys: the three optional ledger keys of the file say what the hand flow does (GW21, GW22a and #208):
+- workflow-file-ledger-keys: the three optional ledger keys of the file say what the fixture's ledger rows show (GW21, GW22a and #208):
   scheduled_for and started_by each read a field of the run window step's answer that start_run sends under that name in every
   case, and report is the id of the step of the row just before finish_run (workflow-plant-ledger-keys-*: each key dropped,
   report set to another step, to a path or to a step of parts, a path that reads no field of the answer, the two schedule
@@ -40,21 +46,21 @@ It prints one FLAG line for each point and exits 1 if one fails:
   a row for each Lite tool of the morning check, and the two waits of SIZE_CASES (size_refused_problems): the sized answer gets
   no check, or the runner's 413 with `refused`, and decide's resume_check is the output of the check of resume-refused, by the
   decide body rebuilt with that output (GW28 of #212, GW29 of #243);
-- workflow-record-envelope: each row of calls.jsonl that record_step.py wrote has the `status` and `continue` of the envelope
-  that the runner gave the graph for that call;
+- workflow-record-envelope: each row of calls.jsonl that record_step.py wrote, in the interpreter's run of lab-night-1, has the
+  `status` and `continue` of the envelope that the runner gave the interpreter for that call;
 - workflow-volatile-fractions: normalize reads a stamp of the run's own clock the same for a fraction of 0 to 6 digits, and
   for Python 3.10's fromisoformat (3 or 6 digits only), which the point runs under on every Python;
 - workflow-interpreter-parity: interpreter.py on workflows/morning-check.json gives lab-night-1's rows (GW19): the rows of
   each server in call order, the run-level calls in the fixture's order, the order across servers free; a row body that
-  differs by one of PR 201's differences is listed in INTERPRETER_DIFFERENCES with its reason and compared by its whole
-  body without the listed keys (nested keys too: the whole bodies of the hand graph's run of the night in the same process,
-  the fixture's digest only where that run's row is not the fixture's), each finish_run by the run_status that
+  differs by one of PR 201's differences is listed in INTERPRETER_DIFFERENCES with its reason and compared by the digest of
+  each top-level key of its whole body, without the listed keys (the interpreter's whole body, the fixture's frozen digests
+  of morning-check.hand-whole.json where its body is shrunk), each finish_run by the run_status that
   ledger_step.pick_run_status picks from the interpreter's stop and report, and its report by the whole answer of the write
   row before it (report_problems), and INTERPRETER_ONLY names the rows only the
   interpreter has (workflow-interpreter-differences-used: each listed difference names a row;
   workflow-interpreter-servers-free: another order across servers compares equal);
 - workflow-interpreter-stop-to-gate-parity: the same compare for the stop-to_gate case, where one server's to_gate stops
-  and the run goes on (GW20), against the hand graph's run of that case (its plant: the history row left out);
+  and the run goes on (GW20), against the fixture's case (its plant: the history row left out);
 - workflow-interpreter-wait-refused-*: interpreter.py's run of each case of SIZE_CASES, by the reach point's rule for it;
 - workflow-plant-*: a plant for each rule, which the rule must catch: a fixture with one row edited, a `server` of `prod-1`, a
   workflow file with a collectors value, a fixture with the stop at one id removed, a fixture with a Lite tool call left out,
@@ -67,8 +73,6 @@ It prints one FLAG line for each point and exits 1 if one fails:
   stop of error or with history's answer as its report (workflow-plant-interpreter-*).
 """
 
-import argparse
-import concurrent.futures
 import datetime
 import hashlib
 import http.server
@@ -95,6 +99,9 @@ sys.path.append(str(ROOT / "engines" / "morning-check"))
 import ledger_step  # noqa: E402
 
 FIXTURE = ROOT / "workflows" / "tests" / "morning-check.parity.json"
+# The SHA-256 of the fixture's text (LF line ends, UTF-8). The file is frozen: a change of its rows is a change of this constant.
+FIXTURE_SHA256 = "7739f94d5186882422432affc876ed007aa9950ab1b132c051c7f245ce340940"
+HAND_WHOLE = ROOT / "workflows" / "tests" / "morning-check.hand-whole.json"
 WORKFLOWS = ROOT / "workflows"
 WORKFLOW_FILE = WORKFLOWS / "morning-check.json"
 SEED = 179
@@ -135,17 +142,21 @@ IDS = [
 ]
 STEP_OF = {i: s for i, s, _, _ in IDS}
 # The two waits of GW28 (#212) and GW29 (#243), by `resume` of run_case: the process that sends the night's signed answer with a
-# body that is refused for its size, and the size of that body. 65536 is LISTEN_BODY_MAX of morning_check.py, so the approval file
+# body that is refused for its size, and the size of that body. 65536 is LISTEN_BODY_MAX of the listener (mc.LISTEN_BODY_MAX), so the approval file
 # that holds the body and the token is over it and `resume --approval` refuses it before any check. 30000 is under that cap and
 # over SMALL_MAX_BODY_BYTES, the max_body_bytes of the runner of resume-runner-413 alone, which answers the check with its 413.
 SIZE_REFUSED = {"refused-too-large": ("resume-too-large", 65536), "refused-runner-413": ("resume-runner-413", 30000)}
 SMALL_MAX_BODY_BYTES = 20000
 TOO_LARGE_WORD = "body_too_large"  # the `refused` of the runner's 413 (GW29 of #243)
-# The process of resume-wake: the graph (or interpreter.py, after --workflow) with LISTENER_WAKE set, as `listen` sets it for its
-# call at wait_until.
+# The process of resume-wake: interpreter.py (argv after the engine's folder starts with --workflow) with LISTENER_WAKE set, as
+# `listen` sets it for its call at wait_until.
 WAKE_SCRIPT = ("import sys\nsys.path.insert(0, sys.argv[1])\nimport morning_check as mc\nmc.LISTENER_WAKE.set(True)\n"
-               "if sys.argv[2] == '--workflow':\n    import interpreter\n    sys.exit(interpreter.main(sys.argv[2:]))\n"
-               "sys.exit(mc.main_or_stopped(sys.argv[2:]))\n")
+               "import interpreter\nsys.exit(interpreter.main(sys.argv[2:]))\n")
+# The process of resume-ran-out: interpreter.py with the wait's end read as passed, as wait_ran_out reads it when the box waited
+# that long. This file's own run does not start the case (its rows are frozen); the engines that play the case's processes
+# (engines/n8n/tests/test_generated_parity.py, engines/windmill/tests/test_workflow_rows.py) name the script and take its place.
+RAN_OUT_SCRIPT = ("import sys\nsys.path.insert(0, sys.argv[1])\nimport morning_check as mc\nmc.wait_ran_out = lambda wait_until: True\n"
+                  "import interpreter\nsys.exit(interpreter.main(sys.argv[2:]))\n")
 ITEM_IDS = {"log", "to_gate", "gate", "investigation", "check_input", "number_check"}  # more than one item in the night
 # `when` ids: a stop here skips every step of the list that reads it.
 SKIPPED_AFTER = {"build": "investigation-step", "variants_input": "query-variants"}
@@ -325,20 +336,20 @@ def snapshot(repo, folders, now):
     return found
 
 
-def graph_args(d, proxy_port, lite_url, command, thread, *extra, interpreted=False):
-    head = [str(t.ENGINE / "interpreter.py"), "--workflow", str(WORKFLOW_FILE)] if interpreted else [str(t.ENGINE / "morning_check.py")]
+def graph_args(d, proxy_port, lite_url, command, thread, *extra):
+    """The argv of one process of a case: interpreter.py on workflows/morning-check.json."""
+    head = [str(t.ENGINE / "interpreter.py"), "--workflow", str(WORKFLOW_FILE)]
     return [sys.executable, *head, command, "--thread", thread, "--checkpoints",
             str(d / "checkpoints.sqlite"), "--runner", f"http://127.0.0.1:{proxy_port}", "--key-file", str(d / "key"),
             "--steps", str(d / "steps.json"), "--lite-url", lite_url, *extra]
 
 
-def run_case(name, plant, resume, interpreted=False):
+def run_case(name, plant, resume):
     """One case: the night on its own runner and replay server, with `plant` = (step, word, contains) or None, and `resume` one
     of None, "signed" (the wait ends with the signed answer), "two-rounds" (a refused answer, then the signed one), "ran-out"
     (the wait's end has passed, so the process that resumes it reads the wait as run out), "refused-too-large" and
-    "refused-runner-413" (a refused answer, then a signed one refused for its size, then the wake: SIZE_REFUSED).
-    `interpreted` runs interpreter.py on workflows/morning-check.json in place of the hand graph (every process but
-    resume-ran-out). Returns the case's dict."""
+    "refused-runner-413" (a refused answer, then a signed one refused for its size, then the wake: SIZE_REFUSED). Every process
+    is interpreter.py on workflows/morning-check.json. Returns the case's dict."""
     sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
     import lite_replay  # noqa: E402
     events = Events()
@@ -410,12 +421,11 @@ def run_case(name, plant, resume, interpreted=False):
             case["runs"].append({"process": label, "exit": p.returncode, "next": said.get("next"),
                                  "stopped": said.get("stopped")})
 
-        process("run", graph_args(d, pport, lite_url, "run", thread, "--request", str(d / "request.json"), interpreted=interpreted))
+        process("run", graph_args(d, pport, lite_url, "run", thread, "--request", str(d / "request.json")))
         window = t.NIGHT_END
         if resume in ("two-rounds", *SIZE_REFUSED):
             process("resume-refused", graph_args(d, pport, lite_url, "resume", thread, "--approval",
-                                                 str(t.approve(d, thread, name="refused", signed=False, window_end=window)),
-                                                 interpreted=interpreted))
+                                                 str(t.approve(d, thread, name="refused", signed=False, window_end=window))))
         if resume in SIZE_REFUSED:
             # The night's signed answer, with a body that only its size keeps from ending the wait. Over LISTEN_BODY_MAX,
             # `resume --approval` refuses the file before any check; under it, the small runner answers the check with its 413.
@@ -423,24 +433,20 @@ def run_case(name, plant, resume, interpreted=False):
             label, size = SIZE_REFUSED[resume]
             (d / "approval-sized.json").write_text(json.dumps({**signed, "body": "x" * size}), encoding="utf-8")
             sized_port = small_proxy.server_address[1] if small_proxy is not None else pport
-            process(label, graph_args(d, sized_port, lite_url, "resume", thread, "--approval", str(d / "approval-sized.json"),
-                                      interpreted=interpreted))
+            process(label, graph_args(d, sized_port, lite_url, "resume", thread, "--approval", str(d / "approval-sized.json")))
             # The end of the wait with no call that came in, as the listener makes it at wait_until: the answer with neither a
             # header nor a body, with LISTENER_WAKE set for the process (WAKE_SCRIPT).
             (d / "wake.py").write_text(WAKE_SCRIPT, encoding="utf-8")
             (d / "approval-wake.json").write_text(json.dumps({"authorization": None, "body": None}), encoding="utf-8")
-            argv = graph_args(d, pport, lite_url, "resume", thread, "--approval", str(d / "approval-wake.json"),
-                              interpreted=interpreted)
+            argv = graph_args(d, pport, lite_url, "resume", thread, "--approval", str(d / "approval-wake.json"))
             process("resume-wake", [sys.executable, str(d / "wake.py"), str(t.ENGINE), *argv[2:]])
         if resume in ("signed", "two-rounds"):
             process("resume-signed", graph_args(d, pport, lite_url, "resume", thread, "--approval",
-                                                str(t.approve(d, thread, window_end=window)), interpreted=interpreted))
+                                                str(t.approve(d, thread, window_end=window))))
         elif resume == "ran-out":
             # The clock of the wait is the wall clock, and wait_until is minutes after the build: the process that resumes
-            # reads that end as passed, as it does when the box waited that long.
-            (d / "ran_out.py").write_text(
-                "import sys\nsys.path.insert(0, sys.argv[1])\nimport morning_check as mc\n"
-                "mc.wait_ran_out = lambda wait_until: True\nsys.exit(mc.main_or_stopped(sys.argv[2:]))\n", encoding="utf-8")
+            # reads that end as passed, as it does when the box waited that long (RAN_OUT_SCRIPT).
+            (d / "ran_out.py").write_text(RAN_OUT_SCRIPT, encoding="utf-8")
             argv = graph_args(d, pport, lite_url, "resume", thread, "--approval",
                               str(t.approve(d, thread, name="late", signed=False, window_end=window)))
             process("resume-ran-out", [sys.executable, str(d / "ran_out.py"), str(t.ENGINE), *argv[2:]])
@@ -479,7 +485,8 @@ def run_case(name, plant, resume, interpreted=False):
 def plan():
     """The cases, in order: the three that end the wait, then one stop for each id, then the two waits with an answer refused for
     its size (GW28 of #212, GW29 of #243). The seed picks each stop's status word (a failure or a clean end) and the item of a
-    stop in a for_each."""
+    stop in a for_each. The fixture holds the rows of these cases; this file runs lab-night-1, stop-to_gate and SIZE_CASES, and
+    the engines that read the fixture run them all."""
     rng = random.Random(SEED)
     cases = [("lab-night-1", None, "signed"), ("wait-two-rounds", None, "two-rounds"), ("wait-ran-out", None, "ran-out")]
     for id_, step, items, phase in IDS:
@@ -490,16 +497,9 @@ def plan():
     return cases
 
 
-def generate():
-    """The cases of the fixture, from today's graph."""
-    with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
-        cases = list(pool.map(lambda c: run_case(*c), plan()))
-    return {"schema": 1, "seed": SEED, "night": NIGHT, "cases": [{k: v for k, v in c.items() if not k.startswith("_")} for c in cases],
-            "_cases": cases}
-
-
 def dump(fixture):
-    """The file's text: one row, one file and one run on each line, so a change reads as a change of rows."""
+    """The file's text of a parsed fixture: one row, one file and one run on each line, so a change reads as a change of rows. The
+    plants of check_all write a changed copy with it and read the SHA-256 of the text."""
     def lines(items):
         return "[\n" + ",\n".join("   " + canon(i) for i in items) + "\n  ]" if items else "[]"
 
@@ -686,34 +686,37 @@ def flag(name, ok, detail):
     return ok
 
 
-def check_generated(text, fresh_text):
-    return text == fresh_text and not server_problems(json.loads(text))
+def text_sha256(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def check_all(fixture_text, fresh):
-    """Every point, for the committed text of the fixture and the cases that the graph gave now."""
-    fresh_text = dump(fresh)
+def check_generated(text):
+    """The fixture's text is the frozen one (FIXTURE_SHA256) and names only lab- servers."""
+    return text_sha256(text) == FIXTURE_SHA256 and not server_problems(json.loads(text))
+
+
+def check_all(fixture_text, night):
+    """Every point, for the committed text of the fixture and `night`, the interpreter's run of lab-night-1."""
     fixture = json.loads(fixture_text)
-    ok = flag("workflow-fixture-generated", check_generated(fixture_text, fresh_text) and not workflow_problems(WORKFLOWS),
-              f"same text as --print: {fixture_text == fresh_text}, servers not lab-: {server_problems(fixture)[:3]}, "
+    ok = flag("workflow-fixture-generated", check_generated(fixture_text) and not workflow_problems(WORKFLOWS),
+              f"sha256 is the pinned one: {text_sha256(fixture_text) == FIXTURE_SHA256}, servers not lab-: {server_problems(fixture)[:3]}, "
               f"workflow files: {workflow_problems(WORKFLOWS)[:3]}")
-    if fixture_text != fresh_text:
-        # The first line that differs, for a box whose rows are not the committed ones.
-        old, new = fixture_text.splitlines(), fresh_text.splitlines()
-        i = next((n for n, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
-        a, b = (old[i] if i < len(old) else ""), (new[i] if i < len(new) else "")
-        k = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
-        print(f"first difference: line {i + 1}, column {k}\n  committed: {a[max(0, k - 150):k + 250]}\n  now:       {b[max(0, k - 150):k + 250]}",
-              flush=True)
     reach = reach_problems(fixture) + night_problems(fixture)
     ok &= flag("workflow-fixture-reach", not reach, f"{len(fixture['cases'])} cases, missing: {reach[:4]}")
-    wrong = envelope_problems(fresh["_cases"])
-    ok &= flag("workflow-record-envelope", not wrong and any(c["_recorded"] for c in fresh["_cases"]),
-               f"differ: {wrong[:3]}")
-    # The plants. Each edits the committed text or a copy of it, and the rule it belongs to must fail.
+    wrong = envelope_problems([night])
+    ok &= flag("workflow-record-envelope", not wrong and bool(night["_recorded"]), f"differ: {wrong[:3]}")
+    frozen = frozen_problems(fixture)
+    ok &= flag("workflow-hand-whole-complete", not frozen, f"{sum(len(v) for v in frozen_whole().values())} frozen rows, problems: {frozen[:3]}")
+    # The plants. Each edits the committed text or a copy of it, and the rule it belongs to must fail. dump gives the committed
+    # text back for the unedited parse, so an edit that dump writes is the only difference from the pinned text.
     edited = json.loads(fixture_text)
     edited["cases"][0]["rows"][0]["status"] = "planted"
-    ok &= flag("workflow-plant-edited-row", not check_generated(dump(edited), fresh_text), "one row edited, so the text differs")
+    ok &= flag("workflow-plant-edited-row", not check_generated(dump(edited)) and dump(json.loads(fixture_text)) == fixture_text,
+               "one row edited, so the text differs from the pinned one")
+    cut = frozen_whole()
+    cut["lab-night-1"] = cut["lab-night-1"][1:]
+    frozen = frozen_problems(fixture, cut)
+    ok &= flag("workflow-plant-hand-whole-row-missing", any("lab-night-1" in p for p in frozen), f"problems: {frozen[:2]}")
     prod = json.loads(fixture_text)
     row = next(r for r in prod["cases"][0]["rows"] if isinstance(r.get("body"), dict) and "server" in r["body"])
     row["body"]["server"] = "prod-1"
@@ -740,7 +743,7 @@ def check_all(fixture_text, fresh):
     for c in bare["cases"]:
         c["rows"] = [r for r in c["rows"] if not (r["kind"] == "tool" and r["step"] == gone["step"])]
     ok &= flag("workflow-plant-tool-call-left-out",
-               not check_generated(dump(bare), fresh_text) and any("get_server_config" in m for m in reach_problems(bare)),
+               not check_generated(dump(bare)) and any("get_server_config" in m for m in reach_problems(bare)),
                f"reach: {reach_problems(bare)[:2]}")
     ok &= night_plants(fixture_text)
     ok &= size_refused_plants(fixture_text)
@@ -784,7 +787,7 @@ def size_refused_plants(fixture_text):
 
 def night_plants(fixture_text):
     """Plants for the points of lab-night-1 that night_problems reads: each edits a copy of the committed rows, and the reach
-    point (night_problems, not the compare with --print) must name it."""
+    point (night_problems, not the pinned text) must name it."""
     def rows(fixture, step):
         return [r for r in fixture["cases"][0]["rows"] if r["kind"] == "step" and r["step"] == step]
 
@@ -878,10 +881,10 @@ def reference_points():
 
 # ---------------------------------------------------------------- the file against the rows (part 5 of #148)
 
-# Names that the file states and the hand graph never calls, with why: no row can hold them until an interpreter calls them.
-NOT_IN_ROWS = {"morning-check-list-servers": "no wiring calls it yet: the hand graph parses the list in read_servers (README of "
+# Names that the file states and the fixture's rows never call, with why: no row can hold them until a wiring calls them.
+NOT_IN_ROWS = {"morning-check-list-servers": "no wiring calls it yet: the fixture's graph parsed the list in read_servers (README of "
                                              "engines/morning-check, `list_servers.py`)"}
-# The ledger step has one name in the file (`run-ledger`) and the other in the rows of the hand graph. It is one command.
+# The ledger step has one name in the file (`run-ledger`) and the other in the fixture's rows. It is one command.
 LEDGER_NAME = "run-ledger"
 
 
@@ -923,7 +926,7 @@ def cross_problems(doc, fixture):
 
 
 def to_gate_stop_problems(doc, fixture):
-    """GW20 on #148: the rows of stop-to_gate show the gate called after a to_gate stop (the hand graph goes on to the gate with an
+    """GW20 on #148: the rows of stop-to_gate show the gate called after a to_gate stop (the run goes on to the gate with an
     empty input), so the to_gate entry of the file must say `on_false: go_on`, or its stop skips the gate call."""
     case = next((c for c in fixture["cases"] if c["case"] == "stop-to_gate"), None)
     steps = [r for r in (case or {"rows": []})["rows"] if r["kind"] == "step"]
@@ -958,7 +961,7 @@ def build_logs_problems(doc):
 
 
 def ledger_problems(doc, fixture):
-    """GW21, GW22a and #208: the three optional ledger keys of the file against the rows of the hand flow. scheduled_for and started_by
+    """GW21, GW22a and #208: the three optional ledger keys of the file against the rows of the fixture. scheduled_for and started_by
     are `<id>.output.<field>` of an entry that ran before start_run: in every case the row of that entry's step has the field in its
     answer, and the value is the one start_run sent under the key's name. report is the bare id of the entry whose step is the row
     just before finish_run in every case that has one (finish_run sends that step's whole answer)."""
@@ -1105,45 +1108,45 @@ def cross_points(fixture_text):
 # ---------------------------------------------------------------- the interpreter against the fixture (GW19)
 
 RUN_LEVEL = "run"
-# Rows that only the interpreter has, with the reason (PR 201's difference 3).
+# Rows that only the interpreter has, with the reason (PR 201's difference 3). "The hand graph" in the reasons below is the
+# LangGraph graph that the fixture's rows were made from, which the interpreter replaced (#148 part 9).
 INTERPRETER_ONLY = {"morning-check-list-servers": "PR 201 difference 3: the file calls part 2a's list step, where the hand graph "
                                                   "parses list_servers' answer in read_servers"}
 # The row bodies of the interpreter that differ from the fixture because of one of PR 201's differences, by name:
-# (step, ledger call or None, the body keys left out of both sides, the reason). A listed row is compared by its whole body
-# without those keys (every other key, nested ones too), and by its status, continue and answer.
-# The lines are of engines/langgraph/morning_check.py.
+# (step, ledger call or None, the body keys left out of both sides, the reason). A listed row is compared by the digest of each
+# top-level key of its whole body without those keys (so a nested key counts), and by its status, continue and answer.
 INTERPRETER_DIFFERENCES = {
     "window-trigger": ("morning-check-run-window", None, ("trigger",),
                        "PR 201 difference 8: trigger comes from $run.trigger and is left out when the run gives none, where "
-                       "the hand graph defaults it to webhook (1589)"),
+                       "the hand graph defaults it to webhook"),
     "ledger-start": ("run-ledger", "start_run", ("workflow_name",),
                      "PR 201 difference 2: the interpreter adds the file's workflow_name to start_run (and the window's "
                      "scheduled_for and started_by, as the hand graph sends them)"),
     "to-gate-logs": ("morning-check-lite-to-gate", None, ("collection_logs", "schedules", "logs"),
                      "PR 201 difference 5: the run-level logs records {row, schedule, log} (GW17 amended, GW18), where the "
-                     "hand graph sends collection_logs and schedules maps (1643, 1656)"),
+                     "hand graph sends collection_logs and schedules maps"),
     "build-records": ("morning-check-build-findings", None, ("servers", "logs", "listed"),
                       "PR 201 difference 6: whole server records {srv, to_gate, gate, ...} with no logs of their own, the "
-                      "run-level logs and the list's answer, where the hand graph sends its entries with collection_logs (1673)"),
+                      "run-level logs and the list's answer, where the hand graph sends its entries with collection_logs"),
     "variants-input-records": ("morning-check-variants-input", None, ("investigations",),
                                "PR 201 difference 7: the investigations leaves are records {f, investigation, check_input, "
                                "number_check} with whole answers, where the hand graph keeps finding_id and strips "
-                               "tool_data and number_check_input (1690)"),
+                               "tool_data and number_check_input"),
     "approvals-records": ("morning-check-build-approvals", None, ("investigations", "variants_checks"),
                           "PR 201 difference 7: the investigations records, and variants_checks by finding id holds vcheck's "
-                          "whole answer, where the hand graph keeps its output only (1704)"),
+                          "whole answer, where the hand graph keeps its output only"),
     "history-records": ("morning-check-finding-history", None, ("servers", "listed", "investigations"),
                         "PR 201 differences 6 and 7: whole server records and the list's answer, where the hand graph strips "
-                        "servers to {server, gate} (1715); the investigations records"),
+                        "servers to {server, gate}; the investigations records"),
     "write-records": ("morning-check-write-report-with-ledger", None, ("servers", "listed", "investigations"),
                       "PR 201 differences 6 and 7: whole server records and the list's answer, where the hand graph strips "
-                      "servers to {server, gate} (1731); the investigations records"),
+                      "servers to {server, gate}; the investigations records"),
     "ledger-finish": ("run-ledger", "finish_run", ("run_status", "workflow_name", "stop", "report"),
                       "PR 201 difference 2: {call, run_key, workflow_name, stop, report}, and the ledger step picks run_status"),
     "fixes-records": ("morning-check-write-report", None, ("fix_tests",),
                       "PR 201 difference 7's record rule (GW15), which its list names for investigations and variants_checks "
                       "only: the fix_tests leaves are {a, fix_test}, the approved entry and fix-test's whole answer, where "
-                      "the hand graph keeps {request_id, fix_test} (1766)"),
+                      "the hand graph keeps {request_id, fix_test}"),
 }
 
 
@@ -1167,18 +1170,67 @@ def with_whole(rows, case):
             for n, r in enumerate(rows)]
 
 
+def key_digests(body):
+    """The SHA-256 of the canonical JSON of each top-level key of a body: what listed_form compares, and what the frozen file
+    holds for a body of the fixture that is kept as a digest."""
+    return {k: hashlib.sha256(canon(v).encode("ascii")).hexdigest() for k, v in body.items()}
+
+
+def listed_step(row):
+    """Whether the row is of a step that INTERPRETER_DIFFERENCES lists (the ledger under one name)."""
+    step = LEDGER_NAME if row["step"] in LEDGER_STEPS else row["step"]
+    return row["kind"] == "step" and any(of_step == step for of_step, _call, _keys, _why in INTERPRETER_DIFFERENCES.values())
+
+
+def is_shrunk(row):
+    return isinstance(row.get("body"), dict) and "sha256" in row["body"]
+
+
+def frozen_whole():
+    """The frozen file: case name -> [{n, step, keys}], the digests of each top-level key of the whole body of a row of the fixture
+    that is kept as a digest there (for the cases lab-night-1 and stop-to_gate, the rows of a listed step)."""
+    doc = json.loads(HAND_WHOLE.read_text(encoding="utf-8"))
+    return {c["case"]: c["rows"] for c in doc["cases"]}
+
+
+def frozen_problems(fixture, frozen=None):
+    """Each entry of the frozen file names a row of the fixture's case with the same step, and each row of a listed step whose body is a
+    digest in the fixture has an entry: a row without one would be compared by the digest's scalars only."""
+    frozen = frozen_whole() if frozen is None else frozen
+    problems = []
+    for name, entries in frozen.items():
+        rows = {r["n"]: r for r in next(c for c in fixture["cases"] if c["case"] == name)["rows"]}
+        for e in entries:
+            if rows.get(e["n"], {}).get("step") != e["step"]:
+                problems.append(f"{name}: entry {e['n']} {e['step']} is no row of the fixture")
+        have = {e["n"] for e in entries}
+        problems += [f"{name}: row {n} {r['step']} has no entry" for n, r in rows.items() if listed_step(r) and is_shrunk(r) and n not in have]
+    return problems
+
+
+def with_frozen(rows, name):
+    """Copies of the fixture's `rows` of case `name`, each row that the frozen file has as `frozen`: the digests of the keys of its
+    whole body, which the fixture keeps only as a digest."""
+    entries = {e["n"]: e for e in frozen_whole().get(name, [])}
+    return [{**r, "frozen": entries[r["n"]]["keys"]} if r["n"] in entries and entries[r["n"]]["step"] == r["step"] else dict(r)
+            for r in rows]
+
+
 def listed_form(row, differences):
     """The row as the comparison reads it: the ledger under one name, and for each difference of the table that names the
-    row's step (and `call`), the whole body (with_whole's, or the row's own when it was not shrunk) without the listed keys;
-    a digest's own scalars without them where no whole body is there."""
+    row's step (and `call`), the digest of each top-level key of the body without the listed keys. The keys come from the frozen
+    digests of the fixture's row (`frozen`), or the whole body (with_whole's, or the row's own when it was not shrunk), or a
+    digest's own scalars where neither is there."""
     step = LEDGER_NAME if row["step"] in LEDGER_STEPS else row["step"]
     body, answer = row.get("body"), row.get("answer")
     for name, (of_step, call, keys, _why) in differences.items():
         if of_step != step or (call is not None and field(body, "call") != call):
             continue
         whole = row.get("whole", body)
-        if isinstance(whole, dict):
-            kept = (whole.get("scalars") or {}) if "sha256" in whole else whole
+        kept = row.get("frozen")
+        if kept is None and isinstance(whole, dict):
+            kept = key_digests((whole.get("scalars") or {}) if "sha256" in whole else whole)
+        if kept is not None:
             body = {"kept": {k: v for k, v in kept.items() if k not in keys}}
     return canon([row["kind"], step, body, row["status"], row["continue"], answer])
 
@@ -1259,10 +1311,10 @@ def moved(rows, key):
     return rows
 
 
-def interpreter_points(fixture_text, case, hand=None):
-    """The interpreter's lab-night-1 against the fixture's (with the whole bodies of `hand`, the hand graph's run of the night
-    in this process), and the plants of the comparison."""
-    fixture_rows = with_whole(next(c for c in json.loads(fixture_text)["cases"] if c["case"] == NIGHT)["rows"], hand)
+def interpreter_points(fixture_text, case):
+    """The interpreter's lab-night-1 against the fixture's (with the frozen digests of the keys of its shrunk bodies), and the
+    plants of the comparison."""
+    fixture_rows = with_frozen(next(c for c in json.loads(fixture_text)["cases"] if c["case"] == NIGHT)["rows"], NIGHT)
     rows = with_whole(case["rows"], case)
     problems = (order_problems(fixture_rows, rows, INTERPRETER_DIFFERENCES) + run_status_problems(fixture_rows, rows)
                 + report_problems(case["_whole"]))
@@ -1309,13 +1361,13 @@ def interpreter_points(fixture_text, case, hand=None):
     return ok
 
 
-def interpreter_stop_points(fixture_text, fresh, name="stop-to_gate"):
+def interpreter_stop_points(fixture_text, name="stop-to_gate"):
     """The interpreter's stop-to_gate (one server's to_gate stops, and the run goes on: GW20) against the fixture's, by the
-    night's rule, with the whole bodies of the hand graph's run of that case in this process; and its plant."""
+    night's rule, with the frozen digests of the keys of the fixture's shrunk bodies; and its plant."""
     _, plant, resume = next(c for c in plan() if c[0] == name)
     want = next(c for c in json.loads(fixture_text)["cases"] if c["case"] == name)
-    case = run_case(name, plant, resume, interpreted=True)
-    fixture_rows = with_whole(want["rows"], next(c for c in fresh["_cases"] if c["case"] == name))
+    case = run_case(name, plant, resume)
+    fixture_rows = with_frozen(want["rows"], name)
     rows = with_whole(case["rows"], case)
     problems = (order_problems(fixture_rows, rows, INTERPRETER_DIFFERENCES) + run_status_problems(fixture_rows, rows)
                 + report_problems(case["_whole"]))
@@ -1335,7 +1387,7 @@ def interpreter_size_points():
     size_refused_plants."""
     ok = True
     for name, resume in SIZE_CASES.items():
-        case = run_case(name, None, resume, interpreted=True)
+        case = run_case(name, None, resume)
         problems = size_refused_problems(name, case, SIZE_REFUSED[resume][0])
         ok &= flag(f"workflow-interpreter-{name}", not problems, f"runs {case['runs']}, problems: {problems[:2]}")
     return ok
@@ -1394,23 +1446,12 @@ def volatile_points():
 
 
 def main(argv):
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--print", dest="print_to", nargs="?", const="-", help="write the fixture to a file, or to stdout")
-    args = parser.parse_args(argv[1:])
-    fresh = generate()
-    if args.print_to:
-        text = dump(fresh)
-        if args.print_to == "-":
-            print("FIXTURE-BEGIN\n" + text + "FIXTURE-END", flush=True)
-        else:
-            Path(args.print_to).write_text(text, encoding="utf-8", newline="\n")
-        return 0
-    text = FIXTURE.read_text(encoding="utf-8")  # a Windows checkout's CRLF reads as the LF that --print writes
-    ok = check_all(text, fresh)
-    hand = next(c for c in fresh["_cases"] if c["case"] == NIGHT)
-    ok &= interpreter_stop_points(text, fresh)
+    text = FIXTURE.read_text(encoding="utf-8")  # a Windows checkout's CRLF reads as the LF of the pinned text
+    night = run_case(NIGHT, None, "signed")
+    ok = check_all(text, night)
+    ok &= interpreter_stop_points(text)
     ok &= interpreter_size_points()
-    return 0 if interpreter_points(text, run_case(NIGHT, None, "signed", interpreted=True), hand) and ok else 1
+    return 0 if interpreter_points(text, night) and ok else 1
 
 
 if __name__ == "__main__":
