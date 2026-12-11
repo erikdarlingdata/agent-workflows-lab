@@ -1,0 +1,31 @@
+{
+  "description": "The hour before a time in the first hour of year 1 is not a time. It is a precondition and not a crash of the step (#123, PR 138).",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c3000000-0000-0000-0000-000000000001",
+      "claim_id": "d3000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "0001-01-01T00:30:00Z",
+        "request": {
+          "id": "c3000000-0000-0000-0000-000000000001",
+          "server": "test-server-1",
+          "family": "blocking",
+          "first_metric": "Lock wait",
+          "alert_count": 1
+        },
+        "alerts": [],
+        "findings": []
+      }
+    }
+  },
+  "expect": {
+    "status": "precondition",
+    "outcome": "bad_input",
+    "reasons_contain": [
+      "composed_at"
+    ]
+  }
+}
