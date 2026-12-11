@@ -542,6 +542,24 @@ class CallArguments(unittest.TestCase):
         text, is_error = lite.call(tool, {"server_name": "lab-b", **window})
         self.assertEqual((is_error, json.loads(text)["message"].split(" for tool ")[0]), (True, "Unknown arguments 'as_of', 'hours_back'"))
 
+    def test_get_object_locking_refuses_a_limit_that_lites_validate_top_refuses_in_its_words(self):
+        """Lite asks McpHelpers.ValidateTop of the limit (1 to MaxTop, 1000) after it resolves the server, and the refusal is an
+        `invalid` answer that names `limit` (isError false). 1 and 1000 are answered, and digits in text read as the number (#323)."""
+        lite = self.lite(MANY)
+        tool = "get_object_locking"
+        plain = lite.call(tool, {"server_name": "lab-b"})
+        for limit, sentence in ((0, "Invalid limit value '0'. Must be a positive integer (1-1000)."),
+                                (-5, "Invalid limit value '-5'. Must be a positive integer (1-1000)."),
+                                (1001, "limit value '1001' exceeds maximum of 1000. Use a smaller value."),
+                                ("0", "Invalid limit value '0'. Must be a positive integer (1-1000).")):
+            with self.subTest(limit=limit):
+                got, is_error = lite.call(tool, {"server_name": "lab-b", "limit": limit})
+                self.assertFalse(is_error)
+                self.assertEqual((got["status"], got["message"], got["hints"]), ("invalid", sentence, {"parameter": "limit"}))
+        for limit in (1, 1000, "1000"):
+            with self.subTest(limit=limit):
+                self.assertEqual(lite.call(tool, {"server_name": "lab-b", "limit": limit}), plain)
+
     def test_get_object_locking_takes_database_name_and_limit_as_in_lite(self):
         """database_name keeps the rows of that database, a blank is no filter, and a filter with no row is `empty` (#323)."""
         lite = self.lite(MANY)

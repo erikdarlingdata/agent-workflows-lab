@@ -65,6 +65,7 @@ The server binds to 127.0.0.1 only, and answers 400 to a request whose Host head
 does, so an engine that works here also works against Lite. Python 3.10 or later, standard library only.
 """
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -106,7 +107,8 @@ UNKNOWN_ARGUMENT_TOOLS = ("get_query_store_duration_trend", "get_query_duration_
 # holds each one over every database and at one width, the hour (the points of the recording are one for each hour).
 ALL_QUERY_TREND_TOOLS = ("get_query_store_duration_trend", "get_query_duration_trend")
 ALL_QUERY_TREND_BUCKET = 60
-MAX_HOURS_BACK = 168  # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
+MAX_TOP = 1000  # Lite's McpHelpers.MaxTop, the ceiling of ValidateTop for a limit
+MAX_HOURS_BACK = 168 # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
 INT_TEXT = re.compile(r"[+-]?[0-9]+", re.ASCII)
 INT_MIN, INT_MAX = -2**31, 2**31 - 1
 # The integer parameters that Lite declares as int? (a null is read as the default): every bucket_minutes, and these. The rest of
@@ -481,17 +483,28 @@ def as_doc(value):
 
 
 GUID_DIGITS = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
-# The forms of .NET's Guid.TryParse that are one id: 32 digits, the 8-4-4-4-12 groups, and the groups in braces or in parentheses.
-# White space around the text is trimmed. Python's uuid.UUID reads more (a `urn:uuid:` prefix, a hyphen anywhere) and not the
-# parentheses, so it is not the rule of Lite's id (#123).
-GUID_TEXT = re.compile(rf"\s*(?:[0-9A-Fa-f]{{32}}|{GUID_DIGITS}|\{{{GUID_DIGITS}\}}|\({GUID_DIGITS}\))\s*", re.ASCII)
+# The forms of .NET's Guid.TryParse that are one id: 32 digits, the 8-4-4-4-12 groups, the groups in braces or in parentheses, and
+# the X form, {0x...,0x...,0x...,{0x...,...}} (GUID_X, #123). The white space that char.IsWhiteSpace names is trimmed around
+# the text (dotnet_strip), the no-break space and the line separators among it. Python's uuid.UUID reads more (a `urn:uuid:`
+# prefix, a hyphen anywhere) and not the parentheses, so it is not the rule of Lite's id (#123).
+GUID_TEXT = re.compile(rf"(?:[0-9A-Fa-f]{{32}}|{GUID_DIGITS}|\{{{GUID_DIGITS}\}}|\({GUID_DIGITS}\))", re.ASCII)
+GUID_HEX = r" *0[xX]\+?([0-9A-Fa-f]+) *"  # a field of the X form: any count of digits, and a value that its width holds
+GUID_X = re.compile(r" *\{" + ",".join([GUID_HEX] * 3) + r", *\{" + ",".join([GUID_HEX] * 8) + r"\} *\} *", re.ASCII)
+GUID_X_WIDTHS = (0xFFFFFFFF, 0xFFFF, 0xFFFF) + (0xFF,) * 8
 
 
 def guid_of(value):
     """The uuid.UUID of a text in one of the forms that Guid.TryParse reads, or None for anything else."""
-    if not isinstance(value, str) or not GUID_TEXT.fullmatch(value):
+    if not isinstance(value, str):
         return None
-    return uuid.UUID(re.sub(r"[\s{}()-]", "", value))
+    text = dotnet_strip(value)
+    if GUID_TEXT.fullmatch(text):
+        return uuid.UUID(re.sub(r"[{}()-]", "", text))
+    if (m := GUID_X.fullmatch("".join(" " if dotnet_blank(c) else c for c in text))) and all(
+            int(g, 16) <= top for g, top in zip(m.groups(), GUID_X_WIDTHS)):
+        a, b, c, *rest = (int(g, 16) for g in m.groups())
+        return uuid.UUID(fields=(a, b, c, rest[0], rest[1], int.from_bytes(bytes(rest[2:]), "big")))
+    return None
 
 
 def load_investigation(night, nights_dir, recorded):
@@ -918,9 +931,16 @@ URL_RULE = ("A link url must be an absolute https URL with no user name or passw
             "(\\\\server\\share or //server/share) links are refused.")
 MAX_QUERIES_RUN, MAX_QUERY_CHARS = 20, 2000
 MAX_FOLLOW_UP_DAYS = 30
-# The ISO 8601 forms of follow_up_at that the replay reads: a date, then a time of day, then Z or an offset of hours and minutes.
-# Lite's DateTimeOffset.TryParse reads more (month names, slashes), which the replay refuses as not a time.
-FOLLOW_UP_TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,7}))?)?)?(Z|[+-]\d\d:\d\d)?", re.ASCII)
+# The forms of follow_up_at that the replay reads: a year, month and day (one or two digits, the day optional), then a time of
+# day after a T, a t or white space (and white space around the colons), then Z, z or an offset of hours and minutes (+01:00, +0100, +01, +5:30). White space
+# of any kind is read as a space (dotnet_blank), and null characters at the end are ignored, as DateTimeOffset.TryParse does.
+# Lite's parser reads more (month names, slashes, dots in the date, a time with no date, GMT, AM
+# and PM), which the replay refuses as not a time (#123).
+FOLLOW_UP_TIME = re.compile(r"(\d{4})-(\d{1,2})(?:-(\d{1,2})(?:(?: *[Tt] *| +)(\d\d) *: *(\d\d)(?: *: *(\d\d)(?:[.,](\d+))?)?)?)? *"
+                            r"(?:([Zz])|([+-])(?:(\d\d)(\d\d)|(\d{1,2})(?::(\d{1,2}))?))?\x00*", re.ASCII)
+TICKS_PER_SECOND = 10_000_000  # DateTime keeps 100 ns ticks, seven digits of a fraction
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+MAX_OFFSET_MINUTES = 14 * 60  # DateTimeOffset refuses an offset past 14 hours, and minutes past 59
 
 
 def dotnet_strip(text):
@@ -933,26 +953,73 @@ def dotnet_strip(text):
     return text[start:end]
 
 
+MAX_JSON_DEPTH = 64  # System.Text.Json's default depth for JsonNode.Parse
+
+
+def json_stop(text):
+    """The index of the first token outside strings that System.Text.Json refuses and Python's parser reads: a NaN, Infinity or
+    -Infinity literal (the index of the letters, as Lite reports it), or the bracket that opens level 65. None for no such token."""
+    depth, i, n = 0, 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c in "[{":
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                return i
+        elif c in "]}":
+            depth -= 1
+        elif text.startswith("NaN", i) or text.startswith("Infinity", i):
+            return i
+        elif text.startswith("-Infinity", i):
+            return i + 1
+        i += 1
+    return None
+
+
 def json_array_problem(text, shape):
     """(items, sentence) for a text that holds a JSON array, as links and queries_run read it (JsonNode.Parse, then an array
     test): items is a list and the sentence None, or items is None and the sentence says why not. Lite's `not valid JSON (line L,
     byte B).` takes its position from System.Text.Json, which the replay takes from Python's parser, so the words match and
-    the position can differ."""
+    the position can differ. A NaN or Infinity literal and a nesting past 64 levels, which Python reads, are refused at the
+    token where System.Text.Json stops, as Lite words them (#123)."""
+    stop = json_stop(text)
     try:
-        root = parse_evidence(text)
+        root, at = parse_evidence(text), stop
     except json.JSONDecodeError as e:
-        line_start = text.rfind("\n", 0, e.pos) + 1
-        return None, f"not valid JSON (line {e.lineno}, byte {len(text[line_start:e.pos].encode('utf-8')) + 1})."
+        root, at = None, e.pos if stop is None or e.pos < stop else stop
     except ValueError:
+        root, at = None, stop
+    if at is not None:
+        line_start = text.rfind("\n", 0, at) + 1
+        return None, f"not valid JSON (line {text.count(chr(10), 0, at) + 1}, byte {len(text[line_start:at].encode('utf-8', 'surrogatepass')) + 1})."
+    if root is None:
         return None, "not valid JSON."
     if not isinstance(root, list):
         return None, f"must be a JSON array of {shape}."
     return root, None
 
 
+HOST_TEXT = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?", re.ASCII)
+
+
+def ipv6_text(text):
+    """True for the text of an IPv6 address, with or without a zone after a percent sign."""
+    try:
+        ipaddress.IPv6Address(text)
+    except ValueError:
+        return False
+    return True
+
+
 def url_problem(url):
     """Lite's InvestigationReportLinks.UrlProblem: None for an absolute https URL with a host and no user info. Lite's last
-    check is Uri.TryCreate, which the replay reads as a host that is not empty and a port that is digits up to 65535."""
+    check is Uri.TryCreate, which the replay reads as a host that is not empty, a port that is digits up to 65535 and only one
+    of them, an ASCII host of labels of letters, digits, hyphens and underscores with one dot between them (and one at the end), and a
+    bracketed host that closes and holds an IPv6 address, which Lite lets anything but a port follow. A host with other characters than ASCII is taken as it is (#123)."""
     if not isinstance(url, str) or dotnet_blank(url):
         return "missing."
     if utf16_len(url) > MAX_URL_CHARS:
@@ -971,9 +1038,15 @@ def url_problem(url):
     authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
     if "@" in authority:
         return "user info (a name or password before @) is refused."
-    host, port = authority, ""
-    if ":" in authority and not authority.endswith("]"):  # a name or an address with a port, never a bracketed IPv6 address
-        host, _, port = authority.rpartition(":")
+    if authority.startswith("["):  # a bracketed host must close and hold an IPv6 address, then at most a port
+        inside, closed, after = authority[1:].partition("]")
+        host, port = inside, after[1:] if after.startswith(":") else ""  # Uri.TryCreate takes `[::1]x` and `[::1]]` as the host
+        if not closed or not ipv6_text(inside):
+            return "not an absolute https URL with a host."
+    else:
+        host, _, port = authority.partition(":")
+        if ":" in port or not HOST_TEXT.fullmatch(host) and host.isascii():  # at most one port, and an ASCII host of dotted labels
+            return "not an absolute https URL with a host."
     if not host or (port and not (port.isascii() and port.isdigit() and int(port) <= 65535)):
         return "not an absolute https URL with a host."
     return None
@@ -1002,6 +1075,15 @@ def links_problem(text):
         if key is not None and utf16_len(key) > MAX_KEY_CHARS:
             problems.append(f"item {i} key: {utf16_len(key)} characters, over {MAX_KEY_CHARS}.")
     return " ".join(problems) if problems else None
+
+
+def links_recorded(text):
+    """The number of distinct urls of a links value that links_problem passed, which is what Lite's ReportedAnswer gives as
+    links_recorded: each link once per url (ordinal), the first kept. 0 for no links."""
+    if not isinstance(text, str) or dotnet_blank(text) or dotnet_strip(text) in ("[]", "null"):
+        return 0
+    items, _ = json_array_problem(text, "{kind, url, key}")
+    return len({item["url"] for item in items}) if items else 0
 
 
 def queries_run_items(text):
@@ -1034,24 +1116,31 @@ def queries_run_caps(text):
 
 def follow_up_problem(text, now):
     """Lite's InvestigationReportFields.ValidateFollowUp: None for a blank text or an ISO 8601 time after `now` and at most 30
-    days ahead (a time with no offset is UTC), else the sentence. `now` is an aware UTC datetime."""
+    days ahead (a time with no offset is UTC), else the sentence. `now` is an aware UTC datetime. The time is kept in 100 ns ticks
+    as .NET keeps it: a fraction of more than seven digits is rounded at the eighth, and an offset past 14 hours or with more than
+    59 minutes is not a time (#123)."""
     if not isinstance(text, str) or dotnet_blank(text):
         return None
     not_a_time = "not a time; give an ISO 8601 time such as 2026-11-01T09:00:00Z."
-    m = FOLLOW_UP_TIME.fullmatch(dotnet_strip(text))
+    m = FOLLOW_UP_TIME.fullmatch("".join(" " if dotnet_blank(c) else c for c in dotnet_strip(text)))
     if m is None:
         return not_a_time
-    year, month, day, hour, minute, second, fraction, offset = m.groups()
+    year, month, day, hour, minute, second, fraction, zulu, sign, hhmm_hours, hhmm_minutes, hours, minutes = m.groups()
+    offset_minutes = (int(hhmm_hours or hours or 0) * 60 + int(hhmm_minutes or minutes or 0)) if sign else 0
+    if sign and (int(hhmm_minutes or minutes or 0) > 59 or offset_minutes > MAX_OFFSET_MINUTES):
+        return not_a_time
     try:
-        moment = datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0),
-                          int((fraction or "0")[:6].ljust(6, "0")), tzinfo=timezone.utc)
-        if offset not in (None, "Z"):
-            moment -= (1 if offset[0] == "+" else -1) * timedelta(hours=int(offset[1:3]), minutes=int(offset[4:6]))
+        moment = datetime(int(year), int(month), int(day or 1), int(hour or 0), int(minute or 0), int(second or 0), tzinfo=timezone.utc)
+        moment -= (1 if sign == "+" else -1) * timedelta(minutes=offset_minutes) if sign else timedelta(0)
     except (ValueError, OverflowError):
         return not_a_time
-    if moment <= now:
+    digits = fraction or ""
+    ticks = int(digits[:7].ljust(7, "0")) + (1 if len(digits) > 7 and digits[7] >= "5" else 0)
+    moment_ticks = (moment - EPOCH) // timedelta(seconds=1) * TICKS_PER_SECOND + ticks
+    now_ticks = (now - EPOCH) // timedelta(microseconds=1) * 10
+    if moment_ticks <= now_ticks:
         return "must be after now."
-    if moment > now + timedelta(days=MAX_FOLLOW_UP_DAYS):
+    if moment_ticks > now_ticks + MAX_FOLLOW_UP_DAYS * 86400 * TICKS_PER_SECOND:
         return f"is more than {MAX_FOLLOW_UP_DAYS} days ahead."
     return None
 
@@ -1360,6 +1449,13 @@ class Replay:
                 return refusal("wait_type", "wait_type must be text.")
         if (text := self.pick_server(name, arguments)[1]) is not None:
             return text
+        limit = arguments.get("limit")
+        if name == "get_object_locking" and isinstance(limit, int) and not isinstance(limit, bool):
+            # Lite asks McpHelpers.ValidateTop after it resolves the server and before it reads (#323): 1 to MaxTop.
+            if limit <= 0:
+                return refusal("limit", f"Invalid limit value '{limit}'. Must be a positive integer (1-{MAX_TOP}).")
+            if limit > MAX_TOP:
+                return refusal("limit", f"limit value '{limit}' exceeds maximum of {MAX_TOP}. Use a smaller value.")
         if name == "get_query_duration_trend":
             # This tool asks ValidateWindow with the same 168-hour ceiling first (McpQueryTools), then the width (#123).
             if (text := hours_back_refusal(arguments.get("hours_back"))) is not None:
@@ -1414,8 +1510,8 @@ class Replay:
     def object_locking_page(name, text, arguments):
         """The recorded get_object_locking answer as Lite filters it (#323): `database_name` keeps the rows of that database (a
         blank is no filter), and a filter that leaves no row answers Lite's `empty` status. `limit` is accepted and not applied: the
-        nights hold one object row for a server, so a cap of 1 or more keeps every row (a limit under 1 is Lite's ValidateTop
-        refusal, which this does not mirror). Any other tool, and an answer that holds no `objects` list, is given as recorded."""
+        nights hold one object row for a server, so a cap of 1 or more keeps every row (a limit Lite's ValidateTop refuses is
+        refused before this, in `refused`). Any other tool, and an answer that holds no `objects` list, is given as recorded."""
         if name != "get_object_locking":
             return text
         try:
@@ -1606,7 +1702,10 @@ class Replay:
             self.submit_file.write_text(json.dumps(arguments, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         self.state.write({**state, "report": {"claim_id": claim["claim_id"]}})
         note = arguments.get("proposed_note")
-        return json.dumps({**facts["reported"], "proposed_note": "pending" if isinstance(note, str) and note.strip() else None})
+        answer = {**facts["reported"], "proposed_note": "pending" if isinstance(note, str) and note.strip() else None}
+        if recorded := links_recorded(arguments.get("links")):  # Lite's ReportedAnswer adds the count only when a link was kept
+            answer["links_recorded"] = recorded
+        return json.dumps(answer)
 
     def with_read_time(self, name, text):
         """The answer of get_server_config with `captured_at` of night.json, the time the night's state was read. A live

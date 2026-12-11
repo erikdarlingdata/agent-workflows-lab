@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -185,6 +186,81 @@ class LiteRules(IncidentCase):
         self.assertIn(f"{field}: {sentence}", got["message"])
         return got
 
+    def test_follow_up_at_takes_the_offsets_and_ticks_that_dotnet_takes(self):
+        """DateTimeOffset.TryParse refuses an offset past 14 hours or with more than 59 minutes, keeps seven digits of a fraction
+        and reads an offset with no colon or with an hour alone (PR 313 review, L1)."""
+        now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)
+        not_a_time = "not a time; give an ISO 8601 time such as 2026-11-01T09:00:00Z."
+        for offset in ("+14:30", "-14:01", "-23:59", "+01:60", "+24:00", "+15:00"):
+            with self.subTest(refused=offset):
+                self.assertEqual(lite_replay.follow_up_problem("2026-12-11T09:00:00" + offset, now), not_a_time)
+        for text in ("2026-12-11T09:00:00+14:00", "2026-12-11T09:00:00-14:00", "2026-12-11T09:00:00+0100", "2026-12-11T09:00:00+01",
+                     "2026-12-11T09:00:00+5:00", "2026-12-11T09:00:00z", "2026-12-11T09:00:00 Z", "2026-12-11t09:00:00Z",
+                     "2026-12-11T09:00:00,5Z", "2026-12-11 09:00:00 +01:00", "2026-12-11" + chr(0xA0) + "09:00:00Z"):
+            with self.subTest(accepted=text):
+                self.assertIsNone(lite_replay.follow_up_problem(text, now))
+        too_far = "is more than 30 days ahead."
+        for text, expected in (("2027-01-09T12:00:00Z", None), ("2027-01-09T12:00:00.0000000Z", None),
+                               ("2027-01-09T12:00:00.0000001Z", too_far), ("2027-01-09T12:00:00.00000009Z", too_far),
+                               ("2027-01-09T12:00:00.00000001Z", None), ("2026-12-10T12:00:00.0000001Z", None)):
+            with self.subTest(ticks=text):
+                self.assertEqual(lite_replay.follow_up_problem(text, now), expected)
+
+    def test_a_link_host_that_uri_trycreate_refuses_is_refused(self):
+        """An ASCII host is labels of letters, digits, hyphens and underscores with a dot between them, a bracketed host closes
+        around an IPv6 address, and the authority holds one port (PR 313 review, L2)."""
+        for url in ("https://a..b/", "https://.a/", "https://a<b/", "https://a|b/", "https://a%b/", "https://a+b/", "https://a'b/",
+                    "https://a~b/", "https://[::1/", "https://[]/", "https://[g::1]/", "https://host:80:90/", "https://[::1]:80:90/"):
+            with self.subTest(refused=url):
+                self.assertEqual(lite_replay.url_problem(url), "not an absolute https URL with a host.")
+        for url in ("https://a.b/", "https://a.b./", "https://a_b-c.example.org:8443/x", "https://[::1]/", "https://[::1]:8080/",
+                    "https://[::1]x/", "https://b" + chr(0xFC) + "cher.de/", "https://1.2.3.4/"):
+            with self.subTest(accepted=url):
+                self.assertIsNone(lite_replay.url_problem(url))
+
+    def test_a_report_with_links_answers_links_recorded_as_lite_does(self):
+        """Lite's ReportedAnswer adds links_recorded, the count of distinct urls, only when a link was kept (PR 313 review, L4)."""
+        link = lambda url: {"kind": "jira", "url": url, "key": "OPS-1"}  # noqa: E731
+        for what, links, expected in (("none", "[]", None), ("no value", None, None),
+                                      ("one", json.dumps([link("https://example.org/a")]), 1),
+                                      ("two of one url", json.dumps([link("https://example.org/a")] * 2), 1),
+                                      ("two urls", json.dumps([link("https://example.org/a"), link("https://example.org/b")]), 2)):
+            with self.subTest(links=what):
+                fresh = self.start()
+                self.claim(fresh)
+                answer = self.submit(fresh) if links is None else self.submit(fresh, links=links)
+                self.assertEqual(answer["status"], "reported")
+                self.assertEqual(answer.get("links_recorded"), expected)
+
+    def test_a_request_id_is_trimmed_and_read_as_guid_tryparse_does(self):
+        """Guid.TryParse trims every character that char.IsWhiteSpace names, and reads the X form (PR 313 review, L5)."""
+        wanted = uuid.UUID("0f8fad5b-d9cb-469f-a165-70867728950e")
+        x_form = "{0x0f8fad5b,0xd9cb,0x469f,{0xa1,0x65,0x70,0x86,0x77,0x28,0x95,0x0e}}"
+        for text in (chr(0xA0) + str(wanted) + chr(0x2028), chr(0x3000) + str(wanted), "{" + str(wanted) + "}" + chr(0x85),
+                     x_form, " " + x_form + chr(0xA0), x_form.replace(",", ", "), x_form.upper().replace("0X", "0x")):
+            with self.subTest(accepted=ascii(text)):
+                self.assertEqual(lite_replay.guid_of(text), wanted)
+        for text in ("{0x0f8fad5b,0xd9cb,0x469f,{0xa165,0x65,0x70,0x86,0x77,0x28,0x95,0x0e}}", x_form[:-1], "{0x1,0x2,0x3,0x4}",
+                     "0x" + "0" * 32, chr(0x200B) + str(wanted)):
+            with self.subTest(refused=ascii(text)):
+                self.assertIsNone(lite_replay.guid_of(text))
+        self.assertEqual(lite_replay.family_of_id(chr(0xA0) + str(wanted)), (wanted, None))
+
+    def test_a_nan_literal_and_a_nesting_past_64_levels_get_the_words_of_a_json_error(self):
+        """System.Text.Json refuses NaN, Infinity and a nesting past 64 levels with its line and byte, which Python's parser
+        reads, so the replay gave other words (PR 313 review, L6)."""
+        for what, text, expected in (("NaN", "[NaN]", "not valid JSON (line 1, byte 2)."),
+                                     ("minus Infinity", "[-Infinity]", "not valid JSON (line 1, byte 3)."),
+                                     ("NaN on line 3", "[1,\n2,\n NaN]", "not valid JSON (line 3, byte 2)."),
+                                     ("level 65", "[" * 65 + "]" * 65, "not valid JSON (line 1, byte 65)."),
+                                     ("level 65 in an object", '{"a":' + "[" * 64 + "]" * 64 + "}", "not valid JSON (line 1, byte 69)."),
+                                     ("level 65 before a NaN", "[" * 65 + "NaN" + "]" * 65, "not valid JSON (line 1, byte 65)."),
+                                     ("NaN before level 65", "[NaN," + "[" * 70 + "]" * 70 + "]", "not valid JSON (line 1, byte 2).")):
+            for field, call in (("links", lite_replay.links_problem), ("queries_run", lambda t: lite_replay.queries_run_items(t)[1])):
+                with self.subTest(what=what, field=field):
+                    self.assertEqual(call(text), expected)
+        self.assertEqual(lite_replay.links_problem("[" * 64 + "]" * 64), "item 0 is not an object.")
+
     def test_links_are_https_only_with_a_cap_of_ten_as_lite_reads_them(self):
         """Lite's InvestigationReportLinks.Validate: a JSON array of at most 10 {kind, url, key}, each url an absolute https URL with
         no user info (#123). The replay takes the same links and refuses the same ones, in Lite's words."""
@@ -231,7 +307,7 @@ class LiteRules(IncidentCase):
         for what, links in (("ten links", json.dumps([link(url=f"https://example.org/{i}") for i in range(10)])),
                             ("none", "[]"), ("null", " null "), ("blank", "   "),
                             ("a scheme in capitals and a port", json.dumps([link(url="HTTPS://Example.org:8443/a?b=c#d")])),
-                            ("a key of 200 characters and blanks around it", json.dumps([link(key=" " + "k" * 200 + " ")])),
+                            ("a key of 200 characters and blanks around it", json.dumps([link(key=" " + "k" * 200 + "\u00a0")])),
                             ("no key", json.dumps([{"kind": "pull_request", "url": "https://example.org/pull/1"}])),
                             ("a key that is a number", json.dumps([link(key=5)]))):
             with self.subTest(accepted=what):
