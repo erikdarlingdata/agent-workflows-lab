@@ -106,6 +106,10 @@ ALL_QUERY_TREND_TOOLS = UNKNOWN_ARGUMENT_TOOLS
 ALL_QUERY_TREND_BUCKET = 60
 MAX_HOURS_BACK = 168  # Lite's McpHelpers.MaxHoursBack, the ceiling of get_wait_trend's window
 INT_TEXT = re.compile(r"[+-]?[0-9]+", re.ASCII)
+INT_MIN, INT_MAX = -2**31, 2**31 - 1
+# The integer parameters that Lite declares as int? (a null is read as the default): every bucket_minutes, and these. The rest of
+# the integer parameters are int, which refuses a null (McpToolParameterTypes records the type of each parameter).
+NULLABLE_INTEGERS = (("get_collection_health", "hours_back"), ("get_collection_log", "limit"), ("claim_investigation_request", "brief_format"))
 # Lite's TrendBuckets (PerformanceMonitor.Common/Mcp) for get_wait_trend: a width of 1 to 1440 minutes, at most 1500 points
 # when the caller names it, and when the caller leaves it out the narrowest width of the ladder that gives 200 points or fewer.
 BUCKET_LADDER = (1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440)
@@ -174,6 +178,72 @@ def int_from_text(value):
             if -2**31 <= number < 2**31:
                 return number
     return value
+
+
+def binder_int(value):
+    """The int that Lite's binder reads from an argument sent for an `int` parameter, or None when it cannot read one: a JSON
+    integer within an int, or digits in text (`"5"`). A number with a fraction or an exponent (0.5, 60.0), a boolean, a list and
+    a number past int range are not read (#123)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if INT_MIN <= value <= INT_MAX else None
+    number = int_from_text(value)
+    return number if isinstance(value, str) and isinstance(number, int) else None
+
+
+def out_of_range_word(value):
+    """"too large" or "too small" for a whole number outside an int (a JSON integer, or text of an optional sign and digits),
+    else None: McpArgumentValueCheck.OutOfRange. A value that is not a whole number is not out of range, it has no decimal point
+    to give (#123)."""
+    text = str(value) if isinstance(value, int) and not isinstance(value, bool) else value if isinstance(value, str) else None
+    if text is None:
+        return None
+    negative = text.startswith("-")
+    digits = text[1:] if negative or text.startswith("+") else text
+    if not digits or not re.fullmatch(r"[0-9]+", digits, re.ASCII):
+        return None
+    digits = digits.lstrip("0")
+    if len(digits) > 20:
+        return "too small" if negative else "too large"
+    whole = int(digits or "0") * (-1 if negative else 1)
+    return "too large" if whole > INT_MAX else "too small" if whole < INT_MIN else None
+
+
+def whole_number_of(parameter):
+    """"a whole number of hours" for hours_back, from the unit word in the name of the parameter, or "a whole number" when the
+    name has none (McpUnknownArgumentGuard.WholeNumberOf)."""
+    unit = next((s for s in parameter.split("_") if s.lower() in ("hours", "days", "minutes", "seconds")), None)
+    return "a whole number" if unit is None else f"a whole number of {unit.lower()}"
+
+
+def shorten(raw):
+    """The value as sent, cut at 40 UTF-16 units with Lite's suffix (McpHelpers.Truncate), so a long text cannot flood the answer."""
+    if utf16_len(raw) <= 40:
+        return raw
+    return raw.encode("utf-16-le", "surrogatepass")[:80].decode("utf-16-le", "ignore") + "... (truncated)"
+
+
+def value_problem(tool, key, value, kind, nullable):
+    """The sentence of Lite's McpArgumentValueCheck.Problem for an argument its parameter cannot read, else None. `kind` is the
+    type that tools.json gives the parameter: an integer is an int, a string is text, a boolean is a bool. A null is read by text
+    and by a nullable parameter, and is refused for the others (#123)."""
+    prefix = f"Argument '{key}' for tool '{tool}' takes "
+    takes = {"integer": whole_number_of(key), "boolean": "true or false", "string": "text"}.get(kind)
+    if takes is None:
+        return None
+    if value is None:
+        return None if kind == "string" or nullable else f"{prefix}{takes}, and cannot be null, and the call sent null."
+    sent = shorten(json.dumps(value, ensure_ascii=False))
+    if kind == "string":
+        return None if isinstance(value, str) else f"{prefix}{takes}, and the call sent {sent}."
+    if kind == "boolean":
+        return None if isinstance(value, bool) else f"{prefix}{takes}, and the call sent {sent}."
+    if binder_int(value) is not None:
+        return None
+    if (direction := out_of_range_word(value)) is not None:
+        return f"{prefix}{takes}, and the call sent {sent}, which is {direction}."
+    return f"{prefix}{takes} with no decimal point, such as 1, and the call sent {sent}."
 
 
 def dotnet_blank(text):
@@ -990,10 +1060,28 @@ class Replay:
         """bucket_minutes as Lite reads it: a whole number given as digits in text is that number (#197)."""
         return int_from_text(arguments.get("bucket_minutes"))
 
+    def value_refusal(self, name, arguments):
+        """The text of Lite's refusal for an argument whose parameter cannot read its value, or None (McpUnknownArgumentGuard's
+        value check, which asks the binder). Every answer of Lite with isError true comes from the guard, so a value that the
+        binder cannot read (0.5 or 60.0 for an integer, a number for text, a null for an int) is refused here with isError true
+        before any tool reads it, and a value it reads is passed on. Only a key that tools.json lists is judged (#123)."""
+        listed = self.tool(name).get("inputSchema", {}).get("properties", {})
+        problems = []
+        for key in sorted(k for k in arguments if k in listed):
+            nullable = key == "bucket_minutes" or (name, key) in NULLABLE_INTEGERS
+            if (sentence := value_problem(name, key, arguments[key], listed[key].get("type"), nullable)) is not None:
+                problems.append((key, sentence))
+        if not problems:
+            return None
+        return refusal(problems[0][0], " ".join(s for _, s in problems) + f" Accepted parameters: {', '.join(sorted(listed))}. "
+                       "The call was refused before it ran, because the tool cannot read "
+                       + ("this value." if len(problems) == 1 else "these values."))
+
     def guard_refusal(self, name, arguments):
         """The text of Lite's argument guard (McpUnknownArgumentGuard), or None: it answers with isError true before the tool
-        runs. A key that the tool does not list is refused for the tools in UNKNOWN_ARGUMENT_TOOLS (Refuse), then a required
-        argument that the call leaves out (RefuseMissingRequired, which counts a key sent as null as present) (#197)."""
+        runs. A key that the tool does not list is refused for the tools in UNKNOWN_ARGUMENT_TOOLS (Refuse), then a value that
+        its parameter cannot read (value_refusal), then a required argument that the call leaves out (RefuseMissingRequired,
+        which counts a key sent as null as present) (#197)."""
         schema = self.tool(name).get("inputSchema", {})
         listed = schema.get("properties", {})
         accepted = ", ".join(sorted(listed))  # ordinal order, as Lite lists them
@@ -1011,6 +1099,8 @@ class Replay:
             sentence += (" The call was refused rather than run without it, because an argument this tool does not "
                          "declare would have been dropped and the answer would have been to a different question.")
             return refusal(unknown[0], sentence)
+        if (text := self.value_refusal(name, arguments)) is not None:
+            return text
         if missing := sorted(k for k in schema.get("required", []) if k not in arguments):
             named = ", ".join(f"'{k}'" for k in missing)
             sentence = (f"Missing required argument{'' if len(missing) == 1 else 's'} {named} for tool '{name}'. "
@@ -1114,6 +1204,8 @@ class Replay:
         if not isinstance(arguments, dict):
             return rpc_error(request_id, -32602, f"the arguments of {name} must be an object")
         if self.investigation is not None and name in INVESTIGATION_TOOLS:
+            if (text := self.value_refusal(name, arguments)) is not None:  # the same guard, before the tool (#123)
+                return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
             return {"jsonrpc": "2.0", "id": request_id, "result": self.investigate(name, arguments)}
         if (text := self.guard_refusal(name, arguments)) is not None:
             return {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
