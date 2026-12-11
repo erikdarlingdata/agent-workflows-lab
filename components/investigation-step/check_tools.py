@@ -437,7 +437,10 @@ def _status_rules(output, tools):
         parts = []
     if not isinstance(evidence, list):
         evidence = []
-    words = [PART_TO_STATUS.get(p.get("tool_status"), p.get("tool_status")) for p in parts if isinstance(p, dict)]
+    # #123: a list or object tool_status is unhashable, so the dict lookup raised TypeError and the step answered "the
+    # step crashed" with no schema reason. Only a string is read here: the schema check reports the wrong type.
+    words = [PART_TO_STATUS.get(p["tool_status"], p["tool_status"]) for p in parts
+             if isinstance(p, dict) and isinstance(p.get("tool_status"), str)]
     problems = []
     if status == "ok" and parts:
         problems.append("$: status is ok but could_not_check lists parts that were not read, so the status is not ok")
