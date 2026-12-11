@@ -5,7 +5,7 @@
  "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
  "parts": [
   {"id": "window", "step": "morning-check-run-window"},
-  {"id": "a", "effect": {"key": "$now", "around": [], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
+  {"id": "a", "effect": {"key": "$run_at", "around": [], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
  ],
  "report": []
 }
