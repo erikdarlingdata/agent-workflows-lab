@@ -253,7 +253,7 @@ def stand_in(step, lite, thread_id, resume_base=None):
 def launch(engine, args):
     """main_or_stopped of the engine file with the stand-in build: the process of `--launch` (what a command line of the
     engine's own file would run, with the stand-in in place of the build of a workflow file)."""
-    return load(engine).main_or_stopped(args, build=stand_in, ended=interpreter.ended)
+    return load(engine).main_or_stopped(args, build=stand_in, pick_up=lambda *a: None, ended=interpreter.ended)
 
 
 def in_process(mc, token, args):
@@ -262,7 +262,7 @@ def in_process(mc, token, args):
     os.environ = {**saved, "LITE_MCP_TOKEN": token}
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = mc.main_or_stopped(args, build=stand_in, ended=interpreter.ended)
+            rc = mc.main_or_stopped(args, build=stand_in, pick_up=lambda *a: None, ended=interpreter.ended)
     except BaseException as e:  # argparse's SystemExit or a crash: the case fails, and the line names the class only
         rc = f"raised-{type(e).__name__}"
     finally:

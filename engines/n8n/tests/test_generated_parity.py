@@ -175,7 +175,7 @@ class Shim:
         return subprocess.run(argv, *args, **kwargs)
 
 
-def graph_args(d, proxy_port, lite_url, command, thread, *extra, interpreted=False):
+def graph_args(d, proxy_port, lite_url, command, thread, *extra):
     return [sys.executable, MARKER, command, thread, str(d), str(proxy_port), lite_url, *extra]
 
 
