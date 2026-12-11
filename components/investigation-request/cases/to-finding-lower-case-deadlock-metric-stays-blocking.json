@@ -1,0 +1,30 @@
+{
+  "description": "A lower-case deadlocks detected is not the metric Lite writes, so the kind stays blocking (#123, PR 138).",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c3000000-0000-0000-0000-000000000001",
+      "claim_id": "d3000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {
+          "id": "c3000000-0000-0000-0000-000000000001",
+          "server": "test-server-1",
+          "family": "blocking",
+          "first_metric": "deadlocks detected",
+          "alert_count": 1
+        },
+        "alerts": [],
+        "findings": []
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "finding": {
+      "kind": "blocking"
+    }
+  }
+}
