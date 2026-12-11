@@ -318,7 +318,7 @@ class TheLogWindows(unittest.TestCase):
         lite = self.lite(NIGHT, log_windows=True)
         for label, arguments in (("after the end", log_call("2026-03-10T13:00:00Z", 2)), ("before the start", log_call("2026-03-09T12:00:00Z", 25)),
                                  ("no as_of", {k: v for k, v in log_call("2026-03-09T12:00:00Z", 6).items() if k != "as_of"}),
-                                 ("hours_back true", log_call("2026-03-09T12:00:00Z", True)), ("hours_back 0", log_call("2026-03-09T12:00:00Z", 0))):
+                                 ("hours_back in text, before the start", log_call("2026-03-09T12:00:00Z", "25")), ("hours_back 0", log_call("2026-03-09T12:00:00Z", 0))):
             with self.subTest(window=label):
                 got, is_error = lite.call("get_collection_log", arguments)
                 self.assertTrue(is_error)
@@ -385,6 +385,14 @@ def shift_cxpacket(minutes):
     return lambda d: edit(d, "get_wait_trend", shift)
 
 
+def shift_qs(minutes):
+    def shift(doc):
+        for point in doc[SERVER]["trend"]:
+            moved = datetime.strptime(point["time"], "%Y-%m-%dT%H:%M:%S.0000000") + timedelta(minutes=minutes)
+            point["time"] = moved.strftime("%Y-%m-%dT%H:%M:%S.0000000")
+    return lambda d: edit(d, "get_query_store_duration_trend", shift)
+
+
 def zero_and_null_rates(folder):
     """Point 3 of CXPACKET has a rate of 0 and point 5 has none, and the stats total is the sum of the other points."""
     def blank(doc):
@@ -418,6 +426,12 @@ RULES = {
     "one_change": [
         ("the change time of the read is not the marker's", lambda d: edit(d, "get_server_config_changes", lambda doc: doc[SERVER][
             "changes"][0].update(change_time="2026-03-09T21:00:00.0000000Z")), "is not the one of change.json"),
+        ("the setting of the read is not the marker's", lambda d: edit(d, "get_server_config_changes", lambda doc: doc[SERVER][
+            "changes"][0].update(configuration_name="not the setting of change.json")), "is not the one of change.json"),
+        ("the change is after the run window", lambda d: (
+            edit(d, "get_server_config_changes", lambda doc: doc[SERVER]["changes"][0].update(
+                change_time="2026-03-11T20:00:00.0000000Z", previous_capture_time="2026-03-11T19:00:00.0000000Z")),
+            edit(d, "change", lambda doc: doc.update(change_time="2026-03-11T20:00:00Z"))), "outside the run window"),
         ("the previous capture is three hours before", lambda d: edit(d, "get_server_config_changes", lambda doc: doc[SERVER][
             "changes"][0].update(previous_capture_time="2026-03-09T17:00:00.0000000Z")), "at most two hours"),
         ("the previous capture is two hours and one second before", lambda d: edit(d, "get_server_config_changes", lambda doc: doc[
@@ -456,6 +470,12 @@ RULES = {
                                             edit(d, "get_wait_trend", lambda doc: doc.clear())), "must be the same wait types"),
         ("a trend for a wait type that the stats lack", lambda d: edit(d, "get_wait_trend", lambda doc: doc.update(
             {SERVER + "/WRITELOG": {**doc[SERVER + "/CXPACKET"], "wait_type": "WRITELOG"}})), "must be the same wait types"),
+        ("a wait type with a slash, which no call can reach", lambda d: (
+            edit(d, "get_wait_stats", lambda doc: next(w for w in doc[SERVER]["waits"] if w["wait_type"] == "CXPACKET").update(
+                wait_type="CX/PACKET")),
+            edit(d, "get_wait_trend", lambda doc: doc.update({SERVER + "/CX/PACKET": {**doc.pop(SERVER + "/CXPACKET"),
+                                                                                       "wait_type": "CX/PACKET"}}))),
+         "a slash, which no call can reach"),
         ("a trend that says it is for another wait type", lambda d: edit(d, "get_wait_trend", lambda doc: doc[
             SERVER + "/CXPACKET"].update(wait_type="WRITELOG")), "says it is for WRITELOG"),
     ],
@@ -465,12 +485,28 @@ RULES = {
         ("a total that is 1.5 ms off", stats_total_of_cxpacket(cxpacket_total() + 1.5), "sums to"),
         ("a bucket length that is a float", lambda d: edit(d, "get_wait_trend", lambda doc: doc[SERVER + "/CXPACKET"].update(
             bucket_minutes=15.0)), "needs a bucket_minutes and a trend"),
+        ("a negative rate that cancels a positive one", lambda d: edit(d, "get_wait_trend", lambda doc: doc[SERVER + "/CXPACKET"][
+            "trend"][3].update(wait_time_ms_per_second=-doc[SERVER + "/CXPACKET"]["trend"][3]["wait_time_ms_per_second"])),
+         "null or a number of at least 0"),
+        ("a rate in text", lambda d: edit(d, "get_wait_trend", lambda doc: doc[SERVER + "/CXPACKET"]["trend"][3].update(
+            wait_time_ms_per_second="5")), "null or a number of at least 0"),
+        ("a rate that is a boolean", lambda d: edit(d, "get_wait_trend", lambda doc: doc[SERVER + "/CXPACKET"]["trend"][3].update(
+            wait_time_ms_per_second=True)), "null or a number of at least 0"),
+        ("a total in text", lambda d: edit(d, "get_wait_stats", lambda doc: doc[SERVER]["waits"][1].update(
+            total_wait_time_ms="9")), "sums to"),
     ],
     "points_in_window": [
         ("a hole in the Query Store series", lambda d: edit(d, "get_query_store_duration_trend", trend_without(10)),
          "not one span apart"),
         ("a Query Store series that runs past as_of", lambda d: edit(d, "get_query_store_duration_trend", lambda doc: doc[SERVER][
             "trend"].append({"time": "2026-03-10T12:00:00.0000000", "elapsed_ms_per_second": 120})), "inside the run window"),
+        # the total of the stats is kept equal to the sum of the points that are left, so that only the hole is wrong
+        ("a hole in a wait series", lambda d: (
+            edit(d, "get_wait_trend", lambda doc: doc[SERVER + "/CXPACKET"]["trend"].pop(10)),
+            stats_total_of_cxpacket(cxpacket_total() - recording("get_wait_trend")[SERVER + "/CXPACKET"]["trend"][10][
+                "wait_time_ms_per_second"] * 15 * 60)(d)), "not one span apart"),
+        ("a wait series that runs past as_of", shift_cxpacket(1440), "inside the run window"),
+        ("a Query Store series that starts before the window", shift_qs(-1440), "inside the run window"),
         ("a Query Store series with one point", lambda d: edit(d, "get_query_store_duration_trend", lambda doc: doc[SERVER].update(
             trend=doc[SERVER]["trend"][:1])), "at least two points"),
         ("the first wait point is one span before the window start", shift_cxpacket(-15), "inside the run window"),
@@ -536,6 +572,35 @@ class Refusals(unittest.TestCase):
                     change(folder)
                     self.assertEqual(self.replay_class("n", tmp).change["server"], SERVER)
 
+    def test_a_recording_with_the_wrong_kind_of_value_is_refused_at_start_and_never_a_traceback(self):
+        """A null where a rule reads a time, a list or a number, and a width no timedelta holds, raised TypeError or OverflowError
+        out of the constructor, and main() catches ValueError and OSError only (#123)."""
+        def width_no_timedelta_holds(folder):
+            def huge(doc):
+                doc[SERVER + "/CXPACKET"]["bucket_minutes"] = 10 ** 20
+                for point in doc[SERVER + "/CXPACKET"]["trend"]:
+                    point["wait_time_ms_per_second"] = 0
+            edit(folder, "get_wait_trend", huge)
+            stats_total_of_cxpacket(0)(folder)
+
+        cases = [
+            ("a run with no collection_time", lambda d: edit(d, "get_collection_log", lambda doc: doc[SERVER + "/server_config"][
+                "runs"].append({"collector": "server_config", "collection_time": None, "status": "SUCCESS"}))),
+            ("runs that are null", lambda d: edit(d, "get_collection_log", lambda doc: doc[SERVER + "/server_config"].update(runs=None))),
+            ("a wait type that is a list", lambda d: edit(d, "get_wait_stats", lambda doc: doc[SERVER]["waits"][0].update(
+                wait_type=["CXPACKET"]))),
+            ("servers that are null", lambda d: edit(d, "list_servers", lambda doc: doc["_"].update(servers=None))),
+            ("a width that no timedelta holds", width_no_timedelta_holds),
+        ]
+        for what, change in cases:
+            with self.subTest(what=what):
+                with tempfile.TemporaryDirectory() as tmp:
+                    folder = copy_night(tmp)
+                    change(folder)
+                    with self.assertRaises(ValueError) as caught:
+                        self.replay_class("n", tmp)
+                self.assertIn("does not agree with itself", str(caught.exception))
+
     def test_every_rule_of_the_replay_has_cases(self):
         self.assertEqual([r.__name__ for r in lite_replay.CHANGE_RULES], ["rule_" + name for name in RULES])
 
@@ -546,6 +611,8 @@ class Refusals(unittest.TestCase):
             ("a marker with no setting", lambda d: edit(d, "change", lambda doc: doc.pop("setting")), "needs a setting"),
             ("a marker with a time that is not one", lambda d: edit(d, "change", lambda doc: doc.update(change_time="soon")),
              "needs a change_time"),
+            ("a marker with a time that has no offset", lambda d: edit(d, "change", lambda doc: doc.update(
+                change_time=doc["change_time"].rstrip("Z"))), "needs a change_time that is an ISO 8601 time with an offset"),
             ("no recording of the wait stats", lambda d: (d / "get_wait_stats.json").unlink(), "needs a recording of get_wait_stats"),
         ]
         for what, change, words in cases:
