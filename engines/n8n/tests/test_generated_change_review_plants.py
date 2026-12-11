@@ -8,9 +8,9 @@ The rows are those of engines/change-review/tests/parity.json, run on an export 
 FILE_PLANTS are defects of workflows/change-review.json, each a text change of the file made in memory. The export is generated from the
 planted file with generate.generate, and the named rows must fail through it. They are the plants that engines/langgraph/tests/
 test_change_review_file.py and engines/windmill/tests/test_change_review_rows.py run on the same file, with the same text and the same
-case (the plants that both tests run once). Not carried over: the three Windmill plants of the schedule path ("window with no trigger",
-"start_run with no started_by", "start_run with no scheduled_for"). Their case plays the file from the schedule trigger, and the rows of
-the fixture start this export at the webhook only.
+case (the plants that both tests run once), and the three Windmill plants of the schedule path ("window with no trigger", "start_run
+with no started_by", "start_run with no scheduled_for"). The case of those three is `schedule noted`: the row noted played from the
+schedule trigger (the parity test's schedule_problem), where the others are rows of the fixture played from the webhook.
 
 GENERATOR_PLANTS are defects inside generate.py itself, the faults of the copy of `report` that a file with `ledger.report_before_start`
 true gets before start_run (GW37, PR 292): the copy dropped (a clean stop at plan ends quietly), and the copy kept after a failure stop
@@ -35,6 +35,8 @@ generate = parity.generate
 SECOND_RUN = parity.SECOND_RUN
 GENERATE_PY = HERE.parent / "generate.py"
 SOURCE_TEXT = parity.SOURCE.read_bytes().decode("utf-8")
+
+SCHEDULE = "schedule noted"  # the case of the schedule path: the row noted, started by the Schedule trigger
 
 # name -> ([(text of workflows/change-review.json, its planted text), ...], the rows that must all fail through the export of the planted file)
 FILE_PLANTS = {
@@ -87,6 +89,12 @@ FILE_PLANTS = {
     # The note step cannot end the claim (CR3): it gets no ledger run key.
     "file write_note with no ledger": ([(', "ledger_run_key": "window.output.ledger_run_key", "attempts": "claim.output.attempts"}', '}')],
                                        ("noted",)),
+    # CR5: the run window gets no trigger, so a scheduled run reads as a manual one.
+    "file window with no trigger": ([('"trigger": "$run.trigger", ', '')], (SCHEDULE,)),
+    # CR5: start_run gets no started_by (null, a manual run for the ledger).
+    "file start_run with no started_by": ([(', "started_by": "window.output.started_by"', '')], (SCHEDULE,)),
+    # CR5: start_run gets no scheduled_for.
+    "file start_run with no scheduled_for": ([('"scheduled_for": "window.output.scheduled_for", ', '')], (SCHEDULE,)),
 }
 
 # name -> ([(text of generate.py, its planted text), ...], the rows that must all fail through the export that the planted generator makes)
@@ -125,9 +133,16 @@ def generator_export(name):
     return module.generate(json.loads(SOURCE_TEXT))
 
 
+def problem_of(case, export=None):
+    """The problem of one case through the export, or None: the schedule case plays the row noted from the Schedule trigger."""
+    if case == SCHEDULE:
+        return parity.schedule_problem("noted", export)
+    return parity.row_problem(case, export)
+
+
 def passing(export, cases):
-    """The rows of `cases` that pass through the export, which must be none."""
-    return [case for case in cases if parity.row_problem(case, export) is None]
+    """The cases that pass through the export, which must be none."""
+    return [case for case in cases if problem_of(case, export) is None]
 
 
 class Plants(unittest.TestCase):
@@ -136,7 +151,7 @@ class Plants(unittest.TestCase):
     def test_the_file_as_it_is_passes_every_row_that_a_plant_names(self):
         for name in sorted({case for _, cases in {**FILE_PLANTS, **GENERATOR_PLANTS}.values() for case in cases}):
             with self.subTest(case=name):
-                self.assertIsNone(parity.row_problem(name))
+                self.assertIsNone(problem_of(name))
 
     def test_every_plant_changes_its_export(self):
         for name in FILE_PLANTS:
@@ -150,7 +165,7 @@ class Plants(unittest.TestCase):
         for name, (_, cases) in {**FILE_PLANTS, **GENERATOR_PLANTS}.items():
             for case in cases:
                 with self.subTest(plant=name, case=case):
-                    self.assertIn(case, parity.FIXTURE["cases"])
+                    self.assertIn(case, [*parity.FIXTURE["cases"], SCHEDULE])
 
     def test_every_file_plant_fails_its_rows(self):
         for name, (_, cases) in FILE_PLANTS.items():
