@@ -29,7 +29,7 @@ THE PATH RULE, written once (field-2's rule, GW13). A value that a module takes 
   - one object literal of such paths and JSON constants: ({ key: path, other: "text" });
   - a plain path and `?? {}`, for a whole body read from a step that goes on (GW20);
   - as a value of that object literal, the trimmed form of a loop (#276): TRIM_HEAD called with a plain path, keep (null or a list of
-    names) and drop (a list of lists of names), which cuts the records as project_records.py does;
+    names), drop (a list of lists of names) and where (null, or [the names of a field, a plain path]), which cuts the records as project_records.py does;
 and nothing else. plain_problems(expr) says what is wrong with an expression. The only other expressions are the fixed templates:
 a branch test (a plain path === true, branch_problems), a loop iterator (a plain path), the clock of $now (NOW), and the end of
 the wait (STOP_AFTER_IF) and its retry (RETRY_IF).
@@ -43,13 +43,15 @@ NAME =r"[A-Za-z_][A-Za-z0-9_]*"
 ROOTS = rf"(?:results\.{NAME}|flow_input\.iter\.value|flow_input\.(?!iter(?![A-Za-z0-9_])){NAME}|resume)"
 PATH = rf"{ROOTS}(?:\?\.{NAME})*"
 CONSTANT = r'(?:true|false|null|-?[0-9]+(?:\.[0-9]+)?|"(?:[^"\\]|\\.)*")'
-# The trimmed form of a loop in `in` (#276): TRIM_HEAD called with the path of the loop's records, keep (null or the names) and drop
-# (the dotted paths, each split into its parts). TRIM_HEAD is the rules of components/workflow-spec/project_records.py in JavaScript,
+# The trimmed form of a loop in `in` (#276): TRIM_HEAD called with the path of the loop's records, keep (null or the names), drop
+# (the dotted paths, each split into its parts) and where (null, or the field split into its names and the plain path of `equals`).
+# TRIM_HEAD is the rules of components/workflow-spec/project_records.py in JavaScript,
 # one fixed text, so the entry is a plain path plus the constants of the file: no code of the file's reaches an expression.
 # It is one expression with no `return`, no semicolon and no statement, as the flow's own rules need: Windmill reads an input
 # expression that holds `return` as a function body. The recursive cut is passed to itself, and `reduce` stands for the loop.
 TRIM_HEAD = (
-    "((r, k, d) => ((obj) => ((cut) => Array.isArray(r) ? r.map((o) => !obj(o) ? o : "
+    "((r, k, d, w) => ((obj) => ((cut) => Array.isArray(r) ? (w === null ? r : r.filter((o) => typeof w[1] === 'string' && "
+    "w[0].reduce((c, f) => obj(c) && Object.prototype.hasOwnProperty.call(c, f) ? c[f] : undefined, o) === w[1])).map((o) => !obj(o) ? o : "
     "d.reduce((c, p) => cut(cut, c, p), k === null ? o : Object.fromEntries(Object.entries(o).filter(([x]) => k.includes(x))))) : r)"
     "((cut, v, p) => !obj(v) || !Object.prototype.hasOwnProperty.call(v, p[0]) ? v : "
     "p.length === 1 ? Object.fromEntries(Object.entries(v).filter(([x]) => x !== p[0])) : "
@@ -59,7 +61,8 @@ TRIM_HEAD = (
 )
 STRING = r'"(?:[^"\\]|\\.)*"'
 NAMES = rf"\[(?:{STRING}(?:, {STRING})*)?\]"
-TRIM_CALL = rf"{re.escape(TRIM_HEAD)}\({PATH}, (?:null|{NAMES}), \[(?:{NAMES}(?:, {NAMES})*)?\]\)"
+WHERE = rf"(?:null|\[{NAMES}, {PATH}\])"
+TRIM_CALL = rf"{re.escape(TRIM_HEAD)}\({PATH}, (?:null|{NAMES}), \[(?:{NAMES}(?:, {NAMES})*)?\], {WHERE}\)"
 ENTRY = rf"{NAME}: (?:{PATH}|{CONSTANT}|{TRIM_CALL})"
 PATH_RE = re.compile(PATH)
 OBJECT_RE = re.compile(rf"\(\{{(?: {ENTRY}(?:, {ENTRY})* )?\}}\)")
@@ -240,7 +243,11 @@ class Builder:
         project_records.py). keep and drop are the file's own constants, drop with each dotted path split into its parts."""
         keep = "null" if v.get("keep") is None else json.dumps(v["keep"])
         drop = json.dumps([path.split(".") for path in v.get("drop") or []])
-        return f"{TRIM_HEAD}({self.path(v['path'], scope, now_id)}, {keep}, {drop})"
+        where = v.get("where")
+        # `equals` is read as any path is. A path that reads nothing gives undefined in the flow, which keeps no record, as a value
+        # that is not a string does in project_records.py.
+        cond = "null" if where is None else f"[{json.dumps(where['field'].split('.'))}, {self.path(where['equals'], scope, now_id)}]"
+        return f"{TRIM_HEAD}({self.path(v['path'], scope, now_id)}, {keep}, {drop}, {cond})"
 
     def value(self, v, scope, now_id):
         if isinstance(v, dict) and "path" in v:

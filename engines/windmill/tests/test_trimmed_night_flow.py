@@ -34,6 +34,11 @@ def four_bodies(case):
     return {name: [r["body"] for r in case["_whole"] if r["kind"] == "step" and r["step"] == name] for name in T.FOUR}
 
 
+def to_gate_bodies(case):
+    """The whole bodies of the lite-to-gate calls, in call order (one for each server of the night)."""
+    return [r["body"] for r in case["_whole"] if r["kind"] == "step" and r["step"] == T.TO_GATE]
+
+
 def by_value(value):
     """The value with each number of a zero fraction as a whole number: the JavaScript of the flow has one number type, so the
     cost_usd of 0.0 that a step answered is 0 in the flow's body (test_workflow_rows.py reads numbers by value for this)."""
@@ -85,6 +90,14 @@ class TrimmedNightCases(unittest.TestCase):
             at = next((i for i, (a, b) in enumerate(zip(wm, interp)) if a != b), min(len(wm), len(interp)))
             self.assertEqual(wm, interp, f"{name}: bodies of {size(self.wm_bodies[name][0])} and {size(self.int_bodies[name][0])} bytes "
                                          f"differ at {at}: {wm[max(0, at - 60):at + 60]!r} and {interp[max(0, at - 60):at + 60]!r}")
+
+    def test_each_to_gate_body_of_the_flow_is_the_body_of_the_interpreter_and_holds_only_its_own_records(self):
+        wm, interp = to_gate_bodies(self.windmill), to_gate_bodies(self.interpreter)
+        self.assertEqual(len(wm), T.NIGHT_SERVERS)
+        self.assertEqual(json.dumps(by_value(wm)), json.dumps(by_value(interp)))
+        for body in wm:
+            self.assertEqual(len(body["logs"]), T.NIGHT_COLLECTORS, body["server"])
+            self.assertEqual({record["row"]["server"] for record in body["logs"]}, {body["server"]})
 
     def test_the_bodies_are_trimmed(self):
         body = {name: self.wm_bodies[name][0] for name in T.FOUR}
